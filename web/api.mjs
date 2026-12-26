@@ -534,6 +534,10 @@ export class Api {
         const job = () => {
           admitted?.();
           if (reading && this.peopleChecking) return PEOPLE_CHECKING;
+          // Recheck the reader on reconnect and each busy retry without
+          // opting the command into whileBusy's continuing retry policy.
+          if (!read && data.kind === 'topic.read_through' && options?.automaticRead && !options.automaticRead())
+            throw new DOMException('The sighting was cancelled.', 'AbortError');
           if (read && !foreground && options?.whileBusy && !options.whileBusy())
             throw new DOMException('The read was cancelled.', 'AbortError');
           this.rememberPeopleRead(reading);

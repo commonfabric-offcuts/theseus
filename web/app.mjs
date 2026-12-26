@@ -1264,6 +1264,30 @@ function readingAllowed() {
     !$('messages').hidden && !$('messages').inert && !authorityReviewPending() && !review.open && !$('for-you-sheet')?.open &&
     document.visibilityState === 'visible' && document.hasFocus();
 }
+// Core scopes operation lookups to the signed-in actor. Receipts echo the
+// operation, instance and range, but not the actor or authority. Fence those
+// against the original page for both direct replies and recovered receipts.
+async function sendSighting(request) {
+  const client = api, actor = bootstrap.actor, epoch = listAccessEpoch;
+  const { authority_id, authority_epoch } = request.expected.authority;
+  const current = () => api === client && !retired && !registry.disposed && !client.signedOut &&
+    !client.peopleChecking && epoch === listAccessEpoch && !authorityReviewPending() &&
+    bootstrap.instance_id === request.instance_id && bootstrap.actor === actor &&
+    bootstrap.authority.authority_id === authority_id && bootstrap.authority.authority_epoch === authority_epoch;
+  if (!current()) return;
+  const answer = await client.command(request, { automaticRead: current });
+  if (!current() || answer?.recorded !== true || answer.instance_id !== request.instance_id ||
+      answer.operation_id !== request.operation_id || answer.kind !== request.kind) return;
+  if (answer.status === 'rejected' && answer.error?.code) return answer;
+  const { result } = answer, { from_seq, seq, seen_revisions } = request.args;
+  if (answer.status !== 'committed' || answer.error || result?.topic_id !== request.target.topic_id ||
+      result.from_seq !== from_seq || result.seq !== seq || !result.seen_revisions ||
+      typeof result.seen_revisions !== 'object' || Array.isArray(result.seen_revisions)) return;
+  // Core may omit entries edited since the sighting. Only the exact subset
+  // it could have seen in this request is evidence for the reading owners.
+  if (Object.entries(result.seen_revisions).some(([id, revision]) => seen_revisions[id] !== revision)) return;
+  return answer;
+}
 function floatingReadingPanels(windows = messageWindows?.hasWindows ? messageWindows : null) {
   if (windows) return windows.readingPanels();
   if (topic?.kind !== 'conversation') return null;
@@ -6166,7 +6190,7 @@ async function readDossierNew(stack, mark, unread = newOnPage) {
   if (!afterCard?.isConnected || (document.activeElement !== card && document.activeElement !== afterCard)) return;
   card = select();
   if (!card || !onScreen(card) || drawnRevision(card.querySelector(':scope > .message-preview')) !== revision) return;
-  const key = JSON.stringify([topicId, item.id, revision, authority]);
+  const key = JSON.stringify([bootstrap.instance_id, bootstrap.actor, topicId, item.id, revision, authority]);
   let envelope = dossierNewReads.get(key);
   if (!envelope) {
     envelope = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'topic.read_through',
@@ -6174,17 +6198,14 @@ async function readDossierNew(stack, mark, unread = newOnPage) {
       args: { from_seq: item.seq, seq: item.seq, seen_revisions: { [item.id]: revision } } };
     dossierNewReads.set(key, envelope);
   }
-  const receipt = await api.command(envelope, { onChecked: () => {
-    if (dossierNewReads.get(key) === envelope) dossierNewReads.delete(key);
-  } });
+  const receipt = await sendSighting(envelope);
   // A recorded refusal ends this operation too; a later explicit press is
   // a new act. Only an unconfirmed attempt retains its exact request.
-  if (receipt?.recorded === true && receipt.operation_id === envelope.operation_id) dossierNewReads.delete(key);
-  if (receipt?.recorded !== true || receipt.operation_id !== envelope.operation_id || receipt.status !== 'committed' ||
-      receipt.result?.topic_id !== topicId || receipt.result.from_seq !== item.seq || receipt.result.seq !== item.seq)
+  if (receipt && dossierNewReads.get(key) === envelope) dossierNewReads.delete(key);
+  if (!same()) return;
+  if (receipt?.status !== 'committed')
     throw Error('Reading this message was not confirmed. Press New to try again.');
   if (receipt.result.seen_revisions?.[item.id] !== revision) return;
-  if (!same()) return;
   if (act) {
     const { envelope: clearing } = marks.envelope(act.messageId, false, act.revision);
     const clear = await marks.send(act.messageId, false, act.revision);
@@ -13180,10 +13201,10 @@ async function initialize() {
   });
   readThrough = new ReadThrough({ send: (topicId, from, seq, versions) => {
     const { authority_id, authority_epoch } = bootstrap.authority;
-    return api.command({ v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'topic.read_through',
+    return sendSighting({ v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'topic.read_through',
       target: { topic_id: topicId }, expected: { authority: { authority_id, authority_epoch } },
       args: sightingArgs(from, seq, versions) }).then(receipt => {
-      if (receipt?.result?.acknowledged > 0) {
+      if (receipt?.status === 'committed' && receipt.result.acknowledged > 0) {
         refreshOpeningUnread(receipt);
         readThrough.pinsChanged?.();
         if (receipt.result.topic_id === topic?.id || topicKnowledge) {

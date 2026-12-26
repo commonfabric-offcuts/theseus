@@ -108,6 +108,23 @@ test('exact revisions coalesce without lending the old sighting to the new words
   assert.equal(await sight(4, 2), null);
 });
 
+test('1829 a late view of older words cannot consume the next retry of a failed edit at the same sequence', async () => {
+  const calls = [];
+  const reads = new ReadThrough({ send: async (topic, from, seq, versions) => {
+    const revision = versions.get(seq).revision;
+    calls.push(revision);
+    if (calls.length === 1) throw Error('lost');
+    return { recorded: true, status: 'committed', result: { seen_revisions: { m: revision } } };
+  } });
+  const see = revision => reads.seenMessage('t', { id: 'm', seq: 4, revision });
+  await see(2);
+  await see(1);
+  await see(2);
+  assert.equal(calls.at(-1), 2);
+  assert.equal(calls.filter(n => n === 2).length, 2);
+  assert.equal(await see(2), null);
+});
+
 // Each call answers with the receipt of the report that carries its range, so
 // the page can tell what its own sighting settled (TopicViews.sighted): null
 // only when the call reported nothing new, and UNKNOWN when the report failed,

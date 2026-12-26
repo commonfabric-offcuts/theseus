@@ -86,7 +86,10 @@ export class ReadThrough {
       .then(receipt => receipt ?? UNKNOWN, () => UNKNOWN)
       .then(receipt => {
         if (receipt?.recorded === true && receipt.status !== 'rejected') {
-          const confirmed = range[3] ? [...range[3]].filter(([, { id, revision }]) =>
+          // An older visible copy can report after a newer edit failed.
+          // Its old receipt must not suppress the edit's next sighting.
+          const confirmed = range[3] ? [...range[3]].filter(([seq, { id, revision }]) =>
+            revision >= (state.edits.get(seq) ?? 1) &&
             receipt.result?.seen_revisions?.[id] === revision).map(([seq]) => [seq, seq]) : coverage(range);
           const settled = [...reopened].reduce(withoutSequence, confirmed);
           state.confirmed = settled.reduce(merge, state.confirmed);
