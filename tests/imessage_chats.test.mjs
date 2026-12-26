@@ -176,6 +176,41 @@ test('1810 look-alikes block consent and retry in every view while preserving No
   }
 });
 
+test('1810 a missing chat removes Read, Retry and hello after a stale tap in Settings or an Ask', async () => {
+  for (const [display_name, label] of [['Family', '+1 ··· 0012'], [null, 'a···@e···.test']]) {
+    for (const state of ['asked', 'declined', 'stopped', 'failed']) {
+      const row = { ...chat, display_name, state, members: [chat.members[0], { label, owner: false }],
+        error: state === 'failed' ? 'reader_not_ready' : null };
+      const disappear = owner => async () => {
+        owner.item = { ...row, lookalike: 'absent' };
+        throw Object.assign(Error('stale'), { code: 'REVISION_CONFLICT' });
+      };
+      const settings = fixture(row);
+      settings.owner.review = disappear(settings.owner);
+      await showGroupChats(settings.host, settings.owner, () => true);
+      const button = settings.host.querySelector('button');
+      assert.equal(button.text, state === 'failed' ? 'Try again' : 'Read this chat');
+      await button.onclick();
+      assert.equal(settings.host.querySelector('button'), null);
+      assert.ok(settings.host.text.includes(label));
+      assert.ok(settings.host.text.includes('This chat is no longer available.'));
+      if (!['asked', 'failed'].includes(state)) continue;
+      for (const feed of [false, true]) {
+        const f = ask(row, feed);
+        await f.ready;
+        f.owner.review = disappear(f.owner);
+        await f.press(0);
+        assert.equal(f.host.querySelector('.chat-state').text, 'This chat is no longer available.');
+        assert.equal(f.buttons[0].hidden, true);
+        assert.equal(f.buttons[0].disabled, true);
+        assert.equal(f.host.querySelector('input'), null);
+        assert.ok(f.host.text.includes(label));
+        if (state === 'asked') assert.equal(f.buttons[1].disabled, false);
+      }
+    }
+  }
+});
+
 test('1810 a new look-alike blocks a stale Ask even if its own sequence did not change', async () => {
   const f = ask(chat);
   await f.ready;

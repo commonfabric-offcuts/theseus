@@ -296,6 +296,58 @@ class ChatCase(IntakeFixture):
             self.scan()
             self.apply(self.approve(self.chats(ask_id=first["ask_id"])[0]))
 
+    def test_missing_candidates_cannot_approve_or_retry_even_without_a_visible_twin(self):
+        for i, (one, two, title) in enumerate((("+15555550012", "+15556660012", "Family"),
+                                                ("alex@example.test", "avery@else.test", None))):
+            with self.subTest(title=title):
+                left = dict(chat=f"any;+;left{i}", other=one, display=title)
+                right = dict(chat=f"any;+;right{i}", other=two, display=title)
+                first = self.offer(**left)
+                if i:
+                    work = self.approve(first)
+                    self.helper("settle", work["alias"], work["seq"], "failed:reader_not_ready")
+                else:
+                    self.committed(self.change(first, "decline"))
+                second = self.offer(**right)
+                self.committed(self.change(second, "decline"))
+                saved = [row for row in self.chats() if row["display_name"] == title]
+                self.assertEqual(len(saved), 2)
+                label = "a···@e···.test" if i else "+1 ··· 0012"
+                for row in saved:
+                    self.assertEqual(row["members"][1]["label"], label)
+                    self.assertEqual(row["lookalike"], "candidate")
+                    (self.directory / (row["digest"] + ".json")).unlink()
+                self.scan()
+                for row in saved:
+                    current, = self.chats(ask_id=row["ask_id"])
+                    self.assertEqual(current, dict(row, lookalike="absent"))
+                    self.assertIn(current, self.chats())
+                    for greet in (False, True):
+                        self.rejected(self.change(row, "approve", greet), "REVISION_CONFLICT")
+                self.assertEqual(self.helper("pending"), [])
+                returned = self.offer(**left)
+                self.assertIsNone(returned["lookalike"])
+                self.assertEqual(returned["members"][1]["label"], label)
+                missing, = self.chats(ask_id=second["ask_id"])
+                self.assertEqual(missing["lookalike"], "absent")
+                self.rejected(self.change(missing, "approve"), "REVISION_CONFLICT")
+                self.offer(**right)
+                for row in saved:
+                    self.assertEqual(self.chats(ask_id=row["ask_id"]), [row])
+                    self.rejected(self.change(row, "approve"), "REVISION_CONFLICT")
+                self.assertEqual(self.helper("pending"), [])
+
+    def test_one_missing_chat_blocks_stale_approval_but_allows_dismissal(self):
+        for more in ((), ("another@fixture.invalid",)):
+            row = self.offer(more=more)
+            (self.directory / (row["digest"] + ".json")).unlink()
+            self.scan()
+            current, = self.chats(ask_id=row["ask_id"])
+            self.assertEqual(current["lookalike"], None if more else "absent")
+            self.rejected(self.change(row, "approve", True), "FORBIDDEN" if more else "REVISION_CONFLICT")
+            self.committed(self.change(row, "decline"))
+            self.assertEqual(self.helper("pending"), [])
+
     def test_equal_masks_guard_retry_keep_stop_and_ignore_different_titles_and_same_people(self):
         first = self.offer(display="Family")
         self.helper("settle", self.approve(first)["alias"], 2, "failed:reader_not_ready")

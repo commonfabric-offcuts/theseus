@@ -128,13 +128,21 @@ def _present(db, chat, present=True):
         _put(db, own + alias, True if present and kind == current else None)
 
 
+def _can_start(chat):
+    return len(chat["members"]) == 2 and (chat["state"] in ("asked", "stopped", "declined")
+            or chat["state"] == "failed" and chat["error"] in RETRY)
+
+
 def _lookalike(db, chat):
+    # A saved row outlives its candidate. An empty index must not grant consent.
+    if not _metadata(db, _pair(chat) + chat["alias"]):
+        return "absent" if _can_start(chat) else None
     # Seek on either side of this guest. Even many chats with the same
     # people do not require scanning the group or the rest of the page.
     for kind, prefix, own in _consent_keys(chat):
         for lo, hi in ((prefix, own), (own + "~", prefix + "~")):
             if db.execute("SELECT 1 FROM metadata WHERE key>=? AND key<? LIMIT 1", (lo, hi)).fetchone():
-                return kind if _metadata(db, _pair(chat) + chat["alias"]) else "absent"
+                return kind
     return None
 
 
@@ -365,8 +373,12 @@ def change(store, db, actor, envelope):
     _revision(envelope["expected"], "chat_seq", chat["seq"])
     action, greet, state = args["action"], args["greet"], chat["state"]
     alias, guid = chat["alias"], chat["guid"]
-    if action == "approve" and _lookalike(db, chat):
-        raise Refusal("REVISION_CONFLICT", "Another chat looks the same. Check Group chats in Settings.")
+    if action == "approve":
+        require(_can_start(chat))
+        blocked = _lookalike(db, chat)
+        if blocked:
+            reason = "This chat is no longer available." if blocked == "absent" else "Another chat looks the same."
+            raise Refusal("REVISION_CONFLICT", reason + " Check Group chats in Settings.")
     require(not greet or action == "approve" and not ambiguous(db, chat))
     if action == "decline":
         require(state == "asked")
@@ -375,8 +387,6 @@ def change(store, db, actor, envelope):
         require(not _metadata(db, BUSY + guid))
         active = _metadata(db, THREAD + guid)
         if action == "approve":
-            require(len(chat["members"]) == 2 and (state in ("asked", "stopped", "declined")
-                    or state == "failed" and chat["error"] in RETRY))
             require(active == chat["replaces"])
             if active:
                 predecessor = _chat(db, active)
