@@ -202,7 +202,7 @@ export class StackFeed {
   // being up over the page, it goes to that place at once.
   // reply(id, card): the Reader on a message, the cursor in the reply (a title bar's Reply). menu(item, anchor):
   // the menu a right-click on a message opens, from anchor (a title bar's ⋯). colorOf: as arrangeStacks takes it.
-  constructor({ list, messages, viewer, instanceId, authority, send, beginTiming, keep, unread, headerUnread, nameOf, actorName = nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, status = () => {}, line = () => null,
+  constructor({ list, messages, viewer, instanceId, authority, send, beginTiming, keep, unread, headerUnread, nameOf, actorName = nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, previewStar = null, status = () => {}, line = () => null,
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, replyToDossier = null, canReplyToDossier = () => true, menu = () => {},
     earlierReplies = null, readCoverRevisions = null, readCoverRevision = null, archiveCounts = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
@@ -210,7 +210,7 @@ export class StackFeed {
     focusOpenHeading = null, foldArchive = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
     openCover = null, coverSlot = null, floatingEntry = null,
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
-    Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCounts, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
+    Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, previewStar, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCounts, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
     this.replyToDossier = replyToDossier;
     this.canReplyToDossier = canReplyToDossier;
@@ -818,6 +818,23 @@ export class StackFeed {
     const timing = folding ? timingCall(this, 'beginTiming', 'fold') : null;
     const queued = timingCall(timing, 'span', 'session_queue');
     if (kind === 'stack.place') this.state.replyPlaces.delete(item.stack_position?.root_id ?? item.id);
+    if (kind === 'message.star' && this.previewStar) {
+      const stack = this.stackFor(item.id);
+      const root = stack ? dossierOf(stack) : item.stack_position?.root_id ?? item.id;
+      const title = args.starred && !item.withheld && stack && !stack.head.withheld
+        ? this.dossierName(item.id) || dossierPreview(stack.head) || 'Untitled dossier' : null;
+      const finish = this.previewStar(item.topic_id, root, title);
+      if (finish) {
+        // The existing replay path carries these callbacks until Core gives a
+        // definitive answer. A lost receipt is not a refusal.
+        const saved = committed, failed = refused;
+        committed = result => { finish(); saved?.(result); };
+        refused = error => {
+          finish(error instanceof ActFailure ? notSaved(args.starred ? 'starring this message' : 'removing the star', notTaken(error)) : error.message);
+          failed?.(error);
+        };
+      }
+    }
     const shown = shownAct(kind, args, this.viewer, this.clock());
     const shows = [[item.id, shown], ...also];
     if (!quiet && !QUIET.has(kind)) for (const [id] of shows) this.acted(id);
@@ -868,7 +885,10 @@ export class StackFeed {
   // something else. A refusal is said until that read shows the card (answered).
   // A failure after Core recorded the act (reading positions) says itself.
   failed(act, error, first) {
-    if (!(error instanceof ActFailure)) { this.paintNotice(); this.status(error); this.reread(); return; }
+    if (!(error instanceof ActFailure)) {
+      if (act.kind === 'message.star') act.refused?.(error);
+      this.paintNotice(); this.status(error); this.reread(); return;
+    }
     const op = error.envelope.operation_id, what = doing(act.kind, act.item, act.args, act.kind.startsWith('stack.') ? this.dossierName(act.item.id) : null), why = waiting(error);
     this.notices.delete(op);
     if (why) {
@@ -1159,11 +1179,14 @@ export class StackFeed {
     const root = dossierOf(stack), anchor = stack.head.id;
     if (this.gone || this.headerStars.has(root) || this.archivingNotice?.action.root === root) return;
     const starred = this.state.starredMembers?.get(root);
+    let cancelPreview;
     if (!starred) this.headerStars.add(root);
     try {
       if (starred) { await this.jumpToDossierStar(stack, starred); return; }
       if ([...this.doubts.values()].some(act => act.kind === 'message.star' && act.item.id === root)) { this.paintNotice(); return; }
       if (this.pending.get(root)?.some(mark => 'starred' in mark)) return;
+      if (!stack.head.withheld) cancelPreview = this.previewStar?.(stack.head.topic_id, root,
+        this.dossierName(anchor) || dossierPreview(stack.head) || 'Untitled dossier');
       // Read one named message, without inserting it into the loaded page or
       // navigating there. Its identity and revision must both come from Core.
       const page = await this.readNamed('topic_messages', { topic_id: stack.head.topic_id, message_ids: [root] });
@@ -1184,11 +1207,21 @@ export class StackFeed {
       // owns the command, revision fence, uncertain-result recovery and More.
       await this.cardAct(anchor, () => {
         const sent = this.toggleStar(known, true, current, { quiet: true });
+        cancelPreview?.(null);
+        cancelPreview = null;
         this.arrange(); return sent;
       });
       if (!this.gone) this.say('Starred, for you only');
-    } catch (error) { if (!this.gone && !(error instanceof ActFailure)) this.status(error); }
-    finally { if (!starred) this.headerStars.delete(root); }
+    } catch (error) {
+      if (!this.gone && !(error instanceof ActFailure)) {
+        cancelPreview?.(error.message);
+        cancelPreview = null;
+        this.status(error);
+      }
+    } finally {
+      cancelPreview?.(null);
+      if (!starred) this.headerStars.delete(root);
+    }
   }
   toggleStar(item, starred, stack, options = {}) {
     const position = stack && positionOf(stack);

@@ -30,6 +30,7 @@ import { Api, Deadline, repeatBusyRead, sessionRefused, waitForRead, depart, sta
 import { bindingOf, supportsAdmission } from './freshness.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
 import { unavailableTopicLink } from './topic-link-route.mjs';
+import { TopicPreview } from './topic-preview.mjs';
 import { TopicOpeningTiming } from './action-timing.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
 import { prefetchNewBuild } from './new-build-prefetch.mjs';
@@ -216,6 +217,7 @@ export class Shell {
     build = buildOf(doc?.querySelector?.('script[type=module][src]')?.src), served = servedBuild,
     pause = buildPause } = {}) {
     Object.assign(this, { doc, win, load, reads, build, served, pause });
+    this.topicPreview = new TopicPreview(doc);
     this.prefetchBuild = prefetchNewBuild(doc, win);
     // The run's guards on leaving (guard), and whether the page holds its
     // reads for a load it asked for (leave) until it goes or stays.
@@ -344,6 +346,7 @@ export class Shell {
   // asked while it started goes as it would with no feed page up.
   failed(page) {
     if (page !== this.page || this.handles) return;
+    this.topicPreview?.clear();
     this.dropOpening();
     this.feed = false; this.landing = null; this.writing = false;
     const owed = this.owed; this.owed = null;
@@ -368,6 +371,7 @@ export class Shell {
   // page is never sent (Superseded).
   ready(handles, { deferNavigation = false } = {}) {
     if (!this.page) return;
+    this.topicPreview?.close();
     this.dropOpening();
     // A newer choice queued while this run started owns the next action even
     // after owed is handed to its microtask, including a departure it refuses.
@@ -433,6 +437,17 @@ export class Shell {
         return answer;
       });
       return repeatBusyRead(attempt, current, () => new Superseded());
+    }
+    // The visible topic's dossier stars must not queue behind workspace
+    // counts. A move during an attempt or retry still cancels publication.
+    if (name === 'stars' && readClass === 'foreground' && args.topic_id === handles?.topic?.id) {
+      const wanted = () => handles === this.handles && current();
+      return repeatBusyRead(async () => {
+        if (!wanted()) throw new Superseded();
+        const answer = await read();
+        if (!wanted()) throw new Superseded();
+        return answer;
+      }, wanted, () => new Superseded());
     }
     // The unread badge must follow a confirmed read even if the other rail
     // has a background read waiting on the same lane as draft recovery.
@@ -623,6 +638,8 @@ export class Shell {
     }
   }
   pausePeopleMoves() {
+    this.accountDisplay = null;
+    this.topicPreview?.clear();
     this.cancelTopicCreationPaint();
     this.outline?.clearSnapshot?.();
     this.peopleMoveEpoch++;
@@ -648,6 +665,9 @@ export class Shell {
     // semantics keep belonging to the authorized source until admission.
     for (const row of rows) row.setAttribute('data-topic-opening', '');
     root.setAttribute('data-topic-switch-pending', '');
+    const source = this.page;
+    this.topicPreview?.remember(this.handles);
+    this.topicPreview?.show(this.handles, rows[0]);
     const opening = this.openingNotice = { line, shown: false, show: near => {
       opening.shown = true;
       if (!line) return;
@@ -656,9 +676,16 @@ export class Shell {
       line.textContent = title ? 'Opening ' + title + '…' : 'Opening topic…';
       line.hidden = Boolean(this.waitingToOpen);
     } };
+    // After a long wait the existing source draft remains reachable.
+    // Reveal the source, including its send guard, before the editor opens.
+    const writing = this.doc.getElementById('new-message');
+    const resume = () => this.topicPreview?.close();
+    writing?.addEventListener?.('click', resume, true);
     const slow = setTimeout(opening.show, 500);
     return () => {
       clearTimeout(slow);
+      writing?.removeEventListener?.('click', resume, true);
+      if (this.page === source || this.leaving || this.peopleFenced) this.topicPreview?.close();
       for (const row of rows) row.removeAttribute('data-topic-opening');
       if (line) {
         line.hidden = true;
@@ -747,6 +774,7 @@ export class Shell {
       const fence = () => {
         if (sessionLost || this.page !== page || opening !== this.opening || !current() || controller.signal.aborted) return;
         sessionLost = true;
+        this.topicPreview?.clear();
         waitingForBuild = false;
         this.dropOpening();
         controller.abort();
@@ -758,7 +786,10 @@ export class Shell {
       void opening.bootstrap.then(fresh => {
         if (!Object.entries(bindingOf(fresh)).every(([key, value]) => value === opening.binding[key])) fence();
       }, refused);
-      void snapshot.catch(refused);
+      void snapshot.catch(error => {
+        if (this.opening === opening && current()) this.topicPreview?.clear();
+        refused(error);
+      });
     };
     try {
       allowed = !confirm || this.mayLeave(way);
@@ -958,6 +989,7 @@ export class Shell {
   // The previous module or its bootstrap could not finish. Confirm contact
   // again before handing this address to the browser.
   async recoverLoad() {
+    this.topicPreview?.clear();
     this.cancelTopicCreationPaint();
     if (this.build) {
       this.reconnecting(true);
@@ -1127,6 +1159,7 @@ export class Shell {
   // for leaves the page up, and the page reads again as soon as it is seen to
   // stay (heed).
   leave(href = null, { replace = false } = {}) {
+    this.topicPreview?.close();
     if (this.peopleFenced) return;
     const pending = pendingRailNameWrites(this.doc);
     if (pending) {
@@ -1159,6 +1192,7 @@ export class Shell {
   cameBack() { if (!this.leaving) return; this.leaving = false; this.reads.stay(); }
   // The newest ask while no run is up stands for every one before it.
   owe(ask) {
+    this.topicPreview?.close();
     this.cancelTopicCreationPaint();
     this.dropOpening();
     this.confirming?.abort();
@@ -1243,6 +1277,7 @@ export class Shell {
   // The run that was the page goes as an unload ends it; the page's parts
   // are put back as index.html drew them; a fresh run reads the new place.
   move(cached) {
+    if (!this.openingNotice) this.topicPreview?.remember(this.handles);
     this.moving = true;
     this.peopleChanged = null;
     const page = this.page, scope = this.scope;
@@ -1261,6 +1296,7 @@ export class Shell {
     body.className = this.pristine.className;
     this.doc.title = this.title;
     restore(body, this.pristine);
+    this.topicPreview?.transfer();
     this.drawer.close();
     this.win.scrollTo(0, 0);
     this.cachedRun = cached;

@@ -4951,6 +4951,18 @@ function topicOutsideAudience(id) {
 // Only the label changes; all record lookup, color and routing keep the ID.
 const historicalActors = new Map();
 let paintedRetiredRevision = 0;
+// The account tile survives an in-place move. A directory that has not
+// answered yet must not turn a known reader into “Someone” for a frame.
+function accountDisplay() {
+  const key = JSON.stringify(bindingOf(bootstrap));
+  const held = shell.accountDisplay;
+  const name = displayActor(bootstrap.actor);
+  if (bootstrap.person || retired) return name;
+  if (name === 'Someone' || name === 'Person')
+    return held?.key === key && held.token === api.token ? held.name : name;
+  shell.accountDisplay = { key, token: api.token, name };
+  return name;
+}
 function displayActor(id) {
   if (!id) return id;
   const historical = historicalActors.get(id);
@@ -5512,6 +5524,10 @@ function feedOf() {
     keptSwipeArrival: root => openDossiers?.beginKeptSwipe(root),
     currentDossier: views?.dossierPaging ? root => openDossiers?.setCurrent(root) : null,
     unsent: id => views?.removals.get(id)?.kind === 'unsent',
+    previewStar: (id, root, title) => {
+      if (!retired && !topicUnavailable && topic && (!id || topic.id === id))
+        return shell.outline?.dossiers?.previewStar(topic.id, root, title);
+    },
     starsChanged: () => {
       if (!views?.dossierPaging) return;
       openDossiers?.invalidate();
@@ -10981,6 +10997,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     wikiFiling?.close();
     dossierLift?.close();
     desktopTopicBar?.setAvailable(false);
+    shell?.topicPreview?.clear();
     topicUnavailable = true; ++listAccessEpoch;
     topicPins?.dispose(); topicPins = null;
     singleDossier?.wheelhouse?.clear();
@@ -11912,7 +11929,7 @@ async function initialize() {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') run(() => healthLight.load()); });
     run(() => healthLight.load());
   }
-  deviceSettings.account(bootstrap, displayActor(bootstrap.actor), async () => {
+  deviceSettings.account(bootstrap, accountDisplay(), async () => {
     await peopleWriting('keepPeopleWriting');
     await changePeopleSession(window, signal => endPeopleSession(api, undefined, signal));
     await pausePeopleSession('signed-out');
@@ -13470,6 +13487,7 @@ async function initialize() {
     compose: composeFromTopic, topic, topicRail, openDossiers, openingNotebook, outlineActorCheckpoint: actorCheckpoint, sharedLinks,
     prioritizeTopicList: () => atUnread && registry.inline?.editors.reply.openingRecovery === 'checking',
     deferOutlineStars: true,
+    invalidatePreview: () => shell.topicPreview.clear(),
     // A second move may already be owed while recovery still owns this run.
     starContinuationCurrent: () => !retired && !topicUnavailable && !shell.owed && !shell.leaving && !shell.restoringHistory && !shell.peopleFenced,
     topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topicWithWaitCounts(topic), askRevision, askDossier,
@@ -14043,7 +14061,7 @@ async function refreshDirectory(fresh = false) {
     outsideDirectory = new Map(items.filter(person => person.outside === true).map(person => [actorId(person), person]));
     directoryNames = new Map(items.map(person => [actorId(person), person.name]));
     fillNames($('directory-names'), items, personChoice);
-    if (!bootstrap.person) deviceSettings.renameViewer(displayActor(bootstrap.actor));
+    if (!bootstrap.person) deviceSettings.renameViewer(accountDisplay());
     teamPanel?.paintPeople(); teamPanel?.paintChoices();
     const onTopic = topic && shell.handles?.topic?.id === topic.id;
     const hasParticipants = onTopic && views?.participants;

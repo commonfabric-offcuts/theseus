@@ -412,3 +412,95 @@ for (const pages of [false, true]) {
     });
   }
 }
+
+function changingStars() {
+  const f = fixture(), doc = miniDocument();
+  const { outline } = f.subject;
+  Object.assign(outline, { doc, message: doc.byId('notice') });
+  Object.assign(outline.handles, { topic: {id: 't'}, api: {token: 'actor'} });
+  Object.assign(f.state, { box:doc.byId('box'), visible:true, parent:doc.byId('parent'), links:new Map() });
+  f.subject.states = new Map([['t', f.state]]);
+  delete f.subject.paint;
+  f.subject.place = () => {};
+  return f;
+}
+
+test('1824 two pending replies share a non-link, preserve older stars and say why a write failed', async () => {
+  const {subject, state, queue, page} = changingStars();
+  queue.push(page([star(2, 'old')]));
+  await subject.load(state);
+  const old = state.links.get('old');
+  const a = subject.previewStar('t', 'r', 'Read this');
+  const b = subject.previewStar('t', 'r', 'Read this');
+  assert.equal(state.box.children.length, 2);
+  assert.equal(state.box.children[0].tagName, 'SPAN');
+  assert.equal(state.links.get('old'), old);
+  assert.equal(state.stars.length, 1);
+  a('Not saved');
+  assert.equal(state.box.children.length, 2);
+  b('Access changed');
+  assert.equal(state.box.children.length, 1);
+  assert.equal(subject.outline.message.textContent, 'Access changed');
+  assert.equal(subject.outline.message.hidden, false);
+});
+
+test('1824 a confirmed star and then unstar outrun a held list and discard its stale answer', async () => {
+  const {subject, state, calls, queue, page} = changingStars();
+  let release;
+  queue.push(() => new Promise(resolve => { release = resolve; }),
+    page([star(5, 'r'), star(4, 'r')]), page([]));
+  const held = subject.load(state);
+  await Promise.resolve();
+  const done = subject.previewStar('t', 'r', 'Read this');
+  done();
+  await state.busy;
+  assert.equal(calls.length, 2);
+  assert.equal(state.links.get('r').pageTarget.message, 'r');
+  assert.equal(state.box.children.length, 1);
+  subject.previewStar('t', 'r', null)();
+  await state.busy;
+  release(page([star(3, 'old')])());
+  await held;
+  assert.equal(state.box.children.length, 0);
+  assert.deepEqual(state.stars, []);
+});
+
+test('1824 a changed reader discards provisional text and cannot issue a late refresh', () => {
+  const {subject, state, calls} = changingStars();
+  const done = subject.previewStar('t', 'r', 'Private');
+  subject.begin();
+  done();
+  assert.equal(state.box.children.length, 0);
+  assert.equal(calls.length, 0);
+  subject.outline.handles.topicReadAllowed = () => false;
+  assert.equal(subject.previewStar('t', 'r', 'Private'), undefined);
+  assert.equal(state.box.children.length, 0);
+});
+
+test('1824 a foreground star can finish while the count turn is blocked', async () => {
+  const shell = Object.create(Shell.prototype);
+  const handles = {topic:{id:'t'}};
+  const calls = [];
+  Object.assign(shell, { handles, inTurn: () => { throw Error('counts held'); },
+    read: async name => {calls.push(name); return 'ok';} });
+  assert.equal(await shell.view('stars', {topic_id:'t'}, 'foreground'), 'ok');
+  await assert.rejects(shell.view('stars', {topic_id:'t'}, 'foreground', () => false));
+  assert.deepEqual(calls, ['stars']);
+});
+
+test('1824 a phone can star, then remove the last star before the drawer opens', async () => {
+  const {subject, queue, page} = changingStars();
+  subject.states.clear();
+  const done = subject.previewStar('t', 'r', 'Held title');
+  const state = subject.states.get('t');
+  assert.equal(state.box.children[0].dataset.starPending, 'r');
+  assert.equal(state.links.size, 0);
+  queue.push(page([star(3, 'r')]), page([]));
+  done();
+  await state.busy;
+  assert.equal(state.links.get('r').pageTarget.message, 'r');
+  subject.previewStar('t', 'r', null)();
+  await state.busy;
+  assert.equal(state.links.size, 0);
+  assert.equal(state.box.children.length, 0);
+});
