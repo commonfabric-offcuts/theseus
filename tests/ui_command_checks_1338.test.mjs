@@ -502,3 +502,53 @@ test('1856 an interrupted idempotent retry checks the second gap once without a 
   assert.equal(f.api.commandChecks.pending.size, 0);
   assert.equal(f.host.children.length, 0);
 });
+
+for (const mode of ['recover', 'refuse', 'cancel', 'unknown']) {
+  test(`1856 a second gap during a held receipt lookup stays quiet through ${mode}`, async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
+    const change = request('draft.save'), abort = new AbortController();
+    const read = { name: 'operation', args: { operation_id: change.operation_id } };
+    let gate, settled = false;
+    const f = fixture((data, n) => {
+      if (n <= 2) throw TypeError('interrupted');
+      return response(mode === 'unknown' ? unknown(change) : receipt(change));
+    });
+    f.api.connectionMissed = () => { gate = Promise.withResolvers(); };
+    f.api.connectionGate = () => gate?.promise;
+    const resume = allowed => { const prior = gate; gate = null; prior.resolve(allowed); };
+    const turn = () => new Promise(resolve => setImmediate(resolve));
+    const saving = f.api.command(change, { signal: abort.signal }).finally(() => { settled = true; });
+    saving.catch(() => {});
+    await turn();
+    assert.deepEqual(f.calls, [change]);
+    resume(true);
+    await turn();
+    assert.deepEqual(f.calls, [change, read]);
+    assert.ok(gate);
+    assert.equal(f.host.children.length, 0);
+    if (mode === 'refuse') resume(false);
+    else if (mode === 'cancel') abort.abort();
+    else t.mock.timers.tick(61000);
+    await turn();
+    assert.equal(f.host.children.length, 0);
+    assert.deepEqual(f.calls, [change, read]);
+    if (mode === 'refuse' || mode === 'cancel') {
+      assert.ok(settled);
+      await assert.rejects(saving);
+      if (gate) resume(true);
+      await turn();
+      assert.deepEqual(f.calls, [change, read]);
+      assert.equal(f.api.commandChecks.pending.size, 0);
+      return;
+    }
+    assert.equal(settled, false);
+    assert.equal(f.api.commandChecks.pending.size, 1);
+    resume(true);
+    if (mode === 'unknown') await assert.rejects(saving);
+    else assert.deepEqual(await saving, receipt(change));
+    assert.deepEqual(f.calls, [change, read, read]);
+    assert.equal(f.api.commandChecks.pending.size, Number(mode === 'unknown'));
+    assert.equal(f.host.children.length, Number(mode === 'unknown'));
+    if (mode === 'unknown') assert.match(f.host.children[0].textContent, /Check again/);
+  });
+}

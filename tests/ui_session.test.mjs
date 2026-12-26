@@ -2287,7 +2287,7 @@ test('1753 switching before debounce journals an idle save before the departure 
   } finally { release.resolve(); }
 });
 
-for (const mode of ['lost answer', 'lost request', 'interrupted retry', 'refused retry'])
+for (const mode of ['lost answer', 'lost request', 'interrupted retry', 'refused retry', 'lost lookup', 'closed lookup'])
 test('1856 the active editor checks each gap once without stacking notices: ' + mode, { timeout: 12000 }, async t => {
   const { session, editor, api, state } = await fixture(t);
   const { CommandChecks } = await import('../web/command-checks.mjs');
@@ -2296,6 +2296,7 @@ test('1856 the active editor checks each gap once without stacking notices: ' + 
   doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc });
   const host = doc.byId('page-notices'), gate = deferred(), stopped = deferred();
   const next = deferred(), interrupted = deferred(), calls = [];
+  const dropLookup = mode === 'lost lookup' || mode === 'closed lookup';
   let refused = 0, mounted = 0;
   const append = host.append.bind(host);
   host.append = line => { ++mounted; append(line); };
@@ -2309,10 +2310,11 @@ test('1856 the active editor checks each gap once without stacking notices: ' + 
         if (mode === 'interrupted retry') throw TypeError('lost retry response');
         return Response.json(result);
       }
-      if (mode === 'lost answer') assert.equal((await api.command(data)).status, 'committed');
+      if (mode === 'lost answer' || dropLookup) assert.equal((await api.command(data)).status, 'committed');
       throw TypeError('lost connection');
     }
     calls.push([data.name, data.args.operation_id]);
+    if (dropLookup && calls.length === 2) throw TypeError('lost receipt lookup');
     return Response.json(await api.view(data.name, data.args));
   });
   client.commandChecks = new CommandChecks(client, host, () => true);
@@ -2332,21 +2334,21 @@ test('1856 the active editor checks each gap once without stacking notices: ' + 
   client.connectionGate = () => false;
   gate.resolve(true);
   const expected = [['draft.save', id], ['operation', id]];
-  if (mode !== 'lost answer') expected.push(['draft.save', id]);
-  if (mode === 'interrupted retry') {
+  if (mode !== 'lost answer' && !dropLookup) expected.push(['draft.save', id]);
+  if (mode === 'interrupted retry' || dropLookup) {
     await interrupted.promise;
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(host.children.length, 0);
     client.connectionGate = () => false;
-    next.resolve(true);
-    expected.push(['operation', id]);
+    next.resolve(mode !== 'closed lookup');
+    if (mode !== 'closed lookup') expected.push(['operation', id]);
   }
   const result = await saved;
   assert.deepEqual(calls, expected);
   assert.equal(mounted, 0);
   assert.equal(client.commandChecks.pending.size, 0);
   assert.equal(refused, Number(mode === 'refused retry'));
-  if (refused) {
+  if (refused || mode === 'closed lookup') {
     assert.equal(result, null);
     assert.equal(editor.dirty, true);
     assert.equal(session.unsettledSave().envelope.operation_id, id);

@@ -216,14 +216,15 @@ export class CommandChecks {
 
   // A click during an automatic check joins it. A failed check is no
   // verdict and must not trap the caller (in particular a draft or navigation).
-  lookup(row) {
+  lookup(row, heldReceipt = false) {
     if (row.reading) return row.reading;
     const deadline = new Deadline(4000, 'Theseus couldn’t check yet.');
     row.reading = deadline.bound(row.query.then(args => args && this.current() && !this.api.signedOut
       ? this.api.view('operation', args, { readClass: row.automaticRead ? 'background' : 'foreground',
-        whileBusy: row.automaticRead, retryBusy: !row.automaticRead, signal: deadline.signal }) : null))
+        heldReceipt, whileBusy: row.automaticRead, retryBusy: !row.automaticRead, signal: deadline.signal }) : null))
       .catch(error => {
         if (sessionRefused(error)) row.refused = true;
+        else if (heldReceipt && noAnswer(error)) row.nextGap = error.reconnect || this.api.connectionGate?.();
         return null;
       }).finally(() => { row.reading = null; });
     return row.reading;
@@ -231,14 +232,21 @@ export class CommandChecks {
 
   async afterRecovery(row, options, failure, back) {
     try {
-      await waitForConnection(back, options, failure);
-      if (row.receipt) return row.receipt;
-      if (!this.active(row)) throw failure;
+      for (;;) {
+        await waitForConnection(back, options, failure);
+        if (row.receipt) return row.receipt;
+        if (!this.active(row)) throw failure;
+        // A lost operation read may start a new gap. Keep the same hidden
+        // row and only restart the lookup, never the original command.
+        row.nextGap = null;
+        const answer = await this.lookup(row, true);
+        if (!row.nextGap || row.nextGap === back) return answer;
+        back = row.nextGap;
+      }
     } catch (error) {
       if (this.pending.get(row.operation_id) === row) this.pending.delete(row.operation_id);
       throw error;
     }
-    return this.lookup(row);
   }
 
   async run(request, send, options = {}) {

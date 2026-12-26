@@ -534,9 +534,13 @@ export class Api {
     const foreground = read && options?.readClass !== 'background';
     // Existing background reads can confirm HTTP recovery if the socket alone fails.
     const connectionManaged = path === '/api/command' || path === '/api/view' && foreground;
+    // A held receipt has a bounded read per connection. Its owner waits
+    // between connections, outside that read's deadline.
+    const heldReceipt = foreground && data?.name === 'operation' && options?.heldReceipt;
     const signal = options?.signal;
     const send = async (reading = null, replay = true) => {
       const opening = connectionManaged && this.connectionGate?.();
+      if (opening && heldReceipt) throw Object.assign(notAnswering(), { reconnect: opening });
       if (opening) await waitForConnection(opening, options);
       if (reading && this.peopleChecking) await this.waitForPeople(options?.signal);
       timingCall(options?.timing, 'mark', 'api_queue');
@@ -564,6 +568,10 @@ export class Api {
       let answer;
       try { answer = await (read && options?.readTurn ? options.readTurn(dispatch) : dispatch()); }
       catch (error) {
+        if (heldReceipt) {
+          if (noAnswer(error)) error.reconnect = this.connectionGate?.();
+          throw error;
+        }
         if (replay && foreground && sessionRefused(error) && error.renewal) {
           await waitForConnection(error.renewal, options, error);
           if (reading.token === this.token) throw error;
