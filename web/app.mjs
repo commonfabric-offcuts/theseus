@@ -7763,7 +7763,7 @@ const markReads = new ChangeRefresh((openingTrigger, signal) => {
       : await registry.cleanup.list(view);
     signal?.throwIfAborted();
     return checkedView(answer, bootstrap.instance_id);
-  })
+  }, openingTrigger === 'initial')
     .then(read => { if (read) landed(); return read; });
 }, () => !retired && !topicUnavailable && !registry.disposed);
 
@@ -12084,6 +12084,10 @@ async function initialize() {
   if (!opening && openingBackground) { openingBackground.release(); openingBackground = null; }
   if (retired || supersededOpening()) return;
   const latestContentCommit = () => live?.browserVersions?.content ?? live?.seq ?? 0;
+  const openingAccess = listAccessEpoch;
+  const freshOpening = () => !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending() &&
+    listAccessEpoch === openingAccess && Number.isSafeInteger(opening?.commit) &&
+    opening.commit >= Math.max(bootstrap.transport?.live?.seq ?? 0, latestContentCommit()) ? opening : null;
   let noteThrough = opening?.commit;
   // Reuse the confirmed page only while its owning Notebook is at the same
   // version. If the page moved meanwhile, its current owner still wins.
@@ -12775,6 +12779,7 @@ async function initialize() {
   // After any recorded answer to a mark, this page shows what Core now holds,
   // with or without the live stream.
   marks = new Marks({ api, instanceId: bootstrap.instance_id, authority: () => registry.runtime.current, cancelOpen: () => registry.cancelOpen(),
+    openingPage: () => freshOpening()?.marks,
     recorded: receipt => {
       if (receipt?.result?.changed === true) refreshOpeningUnread(receipt);
       attention?.refresh();
@@ -13243,7 +13248,7 @@ async function initialize() {
   });
   // The rail shows only this topic's outcome. A message's Add to pipeline
   // follows the Pipeline row's read.
-  const pipeline = pipelineSection(topic.workspace_id, false, paintReaderMark); pipelineRow = pipeline.row;
+  const pipeline = pipelineSection(topic.workspace_id, false, paintReaderMark, freshOpening()?.pipelineRow); pipelineRow = pipeline.row;
   outcomeScope = new OutcomeScope({ workspaceId: topic.workspace_id, kind: 'topic', rail: document.querySelector('.rail'), home: $('outcomes-home'),
     attention, deferAttention: openingMessageLink, open: openDestination, sections: partner ? [] : [pipeline,
       { name: 'topics', node: $('topic-navigation'), load: openingTrigger => {
@@ -14930,8 +14935,8 @@ function pipelineSend(kind,target,args,expected={},operation_id=crypto.randomUUI
 // The rail's Pipeline row (D19), placed by the outcome's rail between the
 // topics, and read with the rail on every commit.
 // loaded hears each read (a message's Add to pipeline shows only while the pipeline is on).
-function pipelineSection(workspace,current,loaded=()=>{}) {
-  const row=new PipelineRow({section:$('pipeline-navigation'),host:$('pipeline-links'),workspace,current,read:pipelineView,reader:bootstrap.actor});
+function pipelineSection(workspace,current,loaded=()=>{},opening=null) {
+  const row=new PipelineRow({section:$('pipeline-navigation'),host:$('pipeline-links'),workspace,current,read:pipelineView,reader:bootstrap.actor,opening});
   return {name:'pipeline',node:$('pipeline-navigation'),row,load:openingTrigger=>row.load(openingTrigger).then(read=>{loaded(read);return read;})};
 }
 // The rail's Skills and tools (docs/skills-and-tools.md): the outcome's own and
