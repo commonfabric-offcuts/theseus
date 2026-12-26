@@ -10,13 +10,14 @@ import sys
 from time import monotonic, sleep
 
 from .authority import AuthorityError
-from .contract import Refusal, StoreError
+from .contract import Refusal, StoreError, _identifier
 from . import media_removal
 from .instance_copy import create_dev_copy
 from .migrations import migrate
 from .profile import ProfileError, load_profile, read_binding, validated_store
-from .releases import release_row
+from .releases import _commit, _number, release_row
 from .store import StoreOpenError
+from .store import cli_direct_read, cli_read_wait
 
 
 class Parser(argparse.ArgumentParser):
@@ -105,14 +106,32 @@ def _record(path):
         raise Refusal("INVALID_ARGUMENT", "No readable release record at %s: %s" % (path, error))
 
 
-def _record_release(profile, record):
-    """Retry a fixed release record against the same binding within one time budget."""
-    release_row(record)  # Refuse malformed input before waiting for the database.
+def _validate_disk_reading(record):
+    """Reject malformed operator input before opening the store for pipeline and deployment checks."""
+    fields = {"workspace_id", "release", "commit", "before_bytes", "after_bytes"}
+    if not isinstance(record, dict) or set(record) != fields:
+        raise Refusal("INVALID_ARGUMENT", "A disk reading names its workspace, release, commit and both available byte counts")
+    _identifier(record["workspace_id"], "workspace_id")
+    _number(record["release"], "release", 2 ** 31)
+    _commit(record["commit"], "commit")
+    for field in ("before_bytes", "after_bytes"):
+        value = record[field]
+        if type(value) is not int or not 0 <= value < 2 ** 53:
+            raise Refusal("INVALID_ARGUMENT", "Available disk bytes are nonnegative whole numbers")
+
+
+def _record_release(profile, record, *, disk=False):
+    """Retry a fixed release record or cleanup reading against the same binding within one time budget."""
+    if disk:
+        _validate_disk_reading(record)
+    else:
+        release_row(record)
     deadline = monotonic() + 60
     while True:
         try:
             # Recheck access on every attempt, without reopening either input file.
-            return validated_store(profile).record_release(record)
+            store = validated_store(profile)
+            return store.record_release_disk(record) if disk else store.record_release(record)
         except (ProfileError, StoreOpenError) as error:
             if error.code != "DATABASE_BUSY" or not error.retryable:
                 raise
@@ -141,19 +160,18 @@ def _run(options):
         if profile.db_path != Path(options.db).resolve() or profile.instance_id != options.instance:
             raise Refusal("BINDING_MISMATCH", "The profile binds another database or instance")
         return migrate(profile.db_path, options.instance, profile.binding, options.to)
-    if options.verb == "record-release":
-        return _record_release(read_binding(options.profile), _record(options.record))
+    if options.verb in ("record-release", "record-release-disk"):
+        return _record_release(read_binding(options.profile), _record(options.record),
+                               disk=options.verb == "record-release-disk")
     profile = load_profile(options.profile)
     if options.verb == "passkey-setup-link":
         return profile.store().make_passkey_setup_link(options.person, profile.actor_id, options.origin)
     if options.verb == "passkey-list":
-        return profile.store().list_person_passkeys(options.person, profile.actor_id)
+        return cli_direct_read(profile.store().list_person_passkeys, options.person, profile.actor_id)
     if options.verb == "passkey-revoke":
         return profile.store().revoke_person_passkey(options.credential, profile.actor_id)
     if options.verb == "person-disable":
         return profile.store().disable_passkey_person(options.person, profile.actor_id)
-    if options.verb == "record-release-disk":
-        return profile.store().record_release_disk(_record(options.record))
     if options.verb == "attach-judgment":
         return profile.store().attach_judgment(options.release, _record(options.record))
     if options.verb == "conversation-start":
@@ -168,7 +186,7 @@ def _run(options):
     if options.verb == "remove-attachments":
         record = _record(options.record)
         if options.plan:
-            return {"approval_record": media_removal.plan(profile.store(), profile.actor_id, record)}
+            return {"approval_record": cli_direct_read(media_removal.plan, profile.store(), profile.actor_id, record)}
         return media_removal.remove(profile.store(), profile.actor_id, record)
     return profile.store().register_actor(options.id, options.kind, options.name)
 
@@ -205,7 +223,8 @@ def main(argv=None, *, stdout=None, stderr=None):
                      "       aim-next-admin remove-attachments --profile /abs/profile.json --record /abs/list.json [--plan]\n")
         return 2
     try:
-        result, code = dict(_run(options), ok=True), 0
+        with cli_read_wait():
+            result, code = dict(_run(options), ok=True), 0
     except Refusal as error:
         result, code = {"ok": False, "error": {"code": error.code, "message": error.message, "retryable": False}}, 2
     except (AuthorityError, ProfileError, StoreOpenError) as error:
