@@ -1818,7 +1818,8 @@ function drawCoverImage(attachment, messageId, topicId, className = 'cover-paylo
     !topicUnavailable && !authorityReviewPending() && !host.closest('[hidden], details:not([open]), dialog:not([open])');
   paintThumb(host, JSON.stringify([source, attachment.id, attachment.sha256]), async () => {
     if (!available()) return null;
-    const media = await api.media(bootstrap.instance_id, attachment, source, { messagePicture: true });
+    const media = await api.media(bootstrap.instance_id, attachment, source,
+      { messagePicture: true, readClass: 'background', whileBusy: available });
     return available() && media.inline ? media.blob : null;
   }, undefined, { alt: 'Open ' + (attachment.name || 'cover image'), cardControl: true,
     imageSource: { attachment, source_ref: source, topic_id: topicId, useMessagePictures: className === 'cover-payload-image' } });
@@ -4947,7 +4948,7 @@ function paintCardDocuments(card, item, pinCurrent) {
 }
 // A card's image, read through its message, so only a reader of the message gets it (item 474).
 const cardImageBytes = id => async attachment => (await api.media(
-  bootstrap.instance_id, attachment, { kind: 'message', id }, { messagePicture: true })).blob;
+  bootstrap.instance_id, attachment, { kind: 'message', id }, { messagePicture: true, readClass: 'background' })).blob;
 function bindCardImageMenus(card, item, pinCurrent) {
   for (const host of card.querySelectorAll('.card-image')) {
     const attachment = host.cardAttachment;

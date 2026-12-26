@@ -748,7 +748,10 @@ export class Api {
     if (!holds?.size) return null;
     // A direct conversation still needs its initial transcript to paint.
     // A supplemental dossier page can wait for the admitted previews.
-    const secondary = options?.readClass === 'background' && ['workspace', 'source', 'stack_positions'].includes(name);
+    // Link labels and reply hints are optional. The same foreground views
+    // can authorize a landing or a Send and must still run immediately.
+    const secondary = options?.readClass === 'background' &&
+      ['workspace', 'source', 'stack_positions', 'topic', 'id_links', 'reply_destination'].includes(name);
     return secondary || openingBackgroundViews.has(name) || (name === 'topic_messages' && args?.dossier_id)
       ? new DeferredOpeningRead(holds) : null;
   }
@@ -895,9 +898,17 @@ export class Api {
     const send = async reading => {
       if (this.peopleChecking) await this.waitForPeople(options?.signal);
       const answer = await attempted(this, () => {
+        // An observed thumbnail may become visible on the first layout.
+        // Check at dispatch, after any session or departure wait.
+        if (options?.readClass === 'background' && this.openingReadHolds?.size)
+          return new DeferredOpeningRead(this.openingReadHolds);
         this.rememberPeopleRead(reading);
         return this.readMedia(instanceId, attachment, sourceRef, options);
       }, options?.signal, reading);
+      if (answer instanceof DeferredOpeningRead) {
+        await answer.resume(options);
+        return send(reading);
+      }
       return answer === PEOPLE_CHECKING ? send(reading) : answer;
     };
     return this.confirmedPeopleRead(send, options?.signal);
