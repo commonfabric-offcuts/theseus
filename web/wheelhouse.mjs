@@ -4,7 +4,7 @@ import { answerFeedback, instantAnswer, watchAnswerFeedback } from './answer-fee
 import { snoozeChip, wakeWords } from './ask-snooze.mjs';
 import { snoozeOwner, choiceControls, noResponseChip } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
-import { askPreview } from './ask-preview.mjs';
+import { askPreview, fillAskOpening } from './ask-preview.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { forYouWords } from './for-you-row.mjs';
 import { foldInMotion } from './fold-motion.mjs';
@@ -258,11 +258,11 @@ export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false,
   const formatted = forYouWords(doc, words, { partial, partialFences: !expanded && !prompt });
   if (preview && !ask.withheld) {
     const opening = doc.createElement('span');
-    opening.className = 'ask-opening';
+    opening.className = preview.opening || !prompt ? 'ask-opening' : 'ask-prompt';
     if (expanded) opening.classList.add('ask-expanded');
     question.append(opening);
     if (preview.opening) {
-      opening.append(...forYouWords(doc, preview.opening));
+      fillAskOpening(doc, opening, preview, forYouWords(doc, preview.opening));
       const caption = doc.createElement('span');
       caption.className = 'ask-prompt';
       caption.append(...formatted);

@@ -19,7 +19,7 @@ const long = 'The north approach remains closed until the survey team finishes i
 const examples = [
   ['river', 'Both routes cross `river`.', 'Survey the `west` bank?', 'Survey the **west** bank?', '~~~sh\n' + code + '\n~~~'],
   ['bridge', 'The bridge is open. Use the east trail?', 'Use the east trail?', 'Use the east trail?', 'Check [the map](https://example.test/map).'],
-  ['north', long, 'Wait until Friday?', 'Wait until Friday?', 'Ask the park ranger.'],
+  ['north', long + ' Wait until Friday?', 'Wait until Friday?', 'Wait until Friday?', 'Ask the park ranger.'],
   ['shore', 'The water is rising. ' + 'Check the river gauge before reopening the walking route along the shore. '.repeat(3) +
     '[Survey map](https://example.test/late).', 'Put signs by the shore?', 'Consider the tide.', 'Meet at the pier.'],
   ['command', '`' + command + '` lists safe routes.', 'Run the survey?', 'Run the survey?', 'Check the report.'],
@@ -122,6 +122,36 @@ try {
         assert.ok(Math.abs(size.height - 3 * size.leading) <= 2, JSON.stringify(size));
         assert.ok(size.full > size.height, JSON.stringify(size));
       };
+      // A line clamp retains the text and its range even when it never paints.
+      const bounds = async (host, text) => host.evaluate((root, question) => {
+        const choices = [...root.querySelectorAll('button[data-option]')].filter(button =>
+          /^(Yes|No)$/u.test(button.dataset.option) && button.getClientRects().length);
+        // Wide outcome cards put the answer group alongside the question.
+        const boxes = choices.map(button => button.getBoundingClientRect());
+        const top = Math.min(...boxes.map(box => box.top)), left = Math.min(...boxes.map(box => box.left));
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        const visible = [];
+        for (let node; (node = walker.nextNode());) {
+          const at = node.data.indexOf(question);
+          if (at < 0 || node.parentElement.closest('[hidden]')) continue;
+          const range = new Range();
+          range.setStart(node, at);
+          range.setEnd(node, at + question.length);
+          const rects = [...range.getClientRects()];
+          if (rects.length && rects.every(rect => {
+            if (!rect.width || !rect.height || (rect.bottom > top + 1 && rect.right > left + 1)) return false;
+            for (let el = node.parentElement; el; el = el.parentElement) {
+              const style = getComputedStyle(el), box = el.getBoundingClientRect();
+              if (style.visibility === 'hidden' ||
+                  (['hidden', 'clip'].includes(style.overflowY) && (rect.top < box.top - 1 || rect.bottom > box.bottom + 1)) ||
+                  (['hidden', 'clip'].includes(style.overflowX) && (rect.left < box.left - 1 || rect.right > box.right + 1))) return false;
+              if (el === root) break;
+            }
+            return true;
+          })) visible.push(rects.map(rect => [rect.top, rect.bottom, rect.right]));
+        }
+        return { visible, choices: choices.length, top, left };
+      }, text);
       const check = async (s, surface, host) => {
         await host.waitFor();
         await host.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
@@ -130,19 +160,27 @@ try {
         const words = (await host.innerText()).replace(/\s+/gu, ' ').replace(/ (?=[?.])/gu, '');
         const count = words.split(s.text).length - 1;
         const lines = await host.locator('.ask-opening').first().evaluateAll(nodes => nodes.map(el => ({
-          text: el.innerText, height: el.getBoundingClientRect().height, leading: parseFloat(getComputedStyle(el).lineHeight),
+          text: el.innerText, height: (el.querySelector('.ask-excerpt') ?? el).getBoundingClientRect().height,
+          leading: parseFloat(getComputedStyle(el).lineHeight),
         })));
         const labels = await host.locator('[role="group"][aria-label]').evaluateAll(nodes =>
           nodes.map(node => node.getAttribute('aria-label')).filter(label => label.includes('blue')));
-        results.push({ width, surface, name: s.name, words, count, lines, labels });
+        const question = ['north', 'bridge'].includes(s.name) ? await bounds(host, s.text) : null;
+        results.push({ width, surface, name: s.name, words, count, lines, labels, question });
         console.log(width, surface, s.name, count, words.slice(0, 146));
         await page.screenshot({ path: join(out, [width, surface, s.name].join('-') + '.png') });
         if (side === 'control' || side === 'held') {
           if (side === 'control' && surface !== 'outcome' && !['shore', 'blue', 'crossing'].includes(s.name)) assert.ok(count >= 2, words);
-          if (side === 'held' && ['waiting', 'cover'].includes(surface) && s.name === 'blue') assert.equal(count, 2);
+          if (side === 'held' && question) console.log('Bounds', width, surface, s.name, JSON.stringify(question));
           return;
         }
         assert.equal(count, 1, words);
+        if (question) {
+          assert.equal(question.visible.length, 1, JSON.stringify({ width, surface, question, words }));
+          assert.equal(question.choices, 2);
+          if (surface !== 'outcome' || phone)
+            assert.ok(question.visible[0].every(([, bottom]) => bottom <= question.top + 1));
+        }
         if (s.name === 'blue' || s.name === 'crossing') {
           if (['cover', 'waiting', 'outcome'].includes(surface)) assert.deepEqual(labels, [s.text]);
           if (s.name === 'crossing') {
@@ -160,7 +198,7 @@ try {
           }
         }
         if (surface === 'waiting' && s.name === 'north') {
-          assert.equal(lines[0].text, long);
+          assert.equal(lines[0].text.replace(/\s+/gu, ' ').trim(), long + ' ' + s.text);
           assert.equal(await host.locator('.wh-explanation').innerText(), 'Ask the park ranger.');
           return;
         }
@@ -181,8 +219,8 @@ try {
         }
         if (s.name === 'shore') assert.ok(words.startsWith('The water') || words.includes('The water is rising.'), words);
         if (s.name === 'north') {
-          await clamped(host.locator('.ask-opening').first());
-          assert.equal(lines[0].text, long);
+          await clamped(host.locator('.ask-excerpt').first());
+          assert.equal(lines[0].text.replace(/\s+/gu, ' ').trim(), long + ' ' + s.text);
         }
         if (s.name === 'river') {
           assert.ok(words.indexOf('Both routes') >= 0 && words.indexOf('Both routes') < words.indexOf(s.text), words);
@@ -200,7 +238,7 @@ try {
           const opening = host.locator('.ask-opening').first(), prompt = host.locator('.ask-prompt').first();
           for (let i = 0; i < 2; i++) {
             await opening.evaluate(node => { node.style.inlineSize = '6em'; });
-            await clamped(opening);
+            assert.equal((await bounds(host, s.text)).visible.length, 1);
             assert.equal(await prompt.isVisible(), false);
             await opening.evaluate(node => { node.style.inlineSize = ''; });
             assert.equal(await prompt.isVisible(), false);
@@ -216,15 +254,15 @@ try {
         await row.locator('.wh-content:not([aria-busy])').waitFor({ state: 'attached' });
         await check(s, 'waiting', row);
         if (await row.locator('.wh-expanded').count()) await press(row.locator('.wh-disclosure'));
-        if (s.name === 'north' && side !== 'control') {
+        if (s.name === 'north' && side === 'src') {
           const opening = row.locator('.ask-opening');
           for (let i = 0; i < 2; i++) {
-            await clamped(opening);
-            assert.equal(await opening.innerText(), long);
+            await clamped(opening.locator('.ask-excerpt').first());
+            assert.equal((await bounds(row, s.text)).visible.length, 1);
             await page.screenshot({ path: join(out, width + '-waiting-less.png') });
             await press(row.locator('.wh-disclosure'));
             await row.locator('.wh-content:not([aria-busy])').waitFor({ state: 'attached' });
-            assert.equal(await opening.innerText(), long);
+            assert.equal((await bounds(row, s.text)).visible.length, 1);
             await press(row.locator('.wh-disclosure'));
           }
         }

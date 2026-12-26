@@ -215,8 +215,9 @@ the same status. Collapsed pills stay compact.
 
 Each question shows the author, time, question and answers. When the Ask
 includes its message, the cover, **For you** and **Waiting on you** show
-the opening paragraph in bold. Long openings show three lines and an
-ellipsis. Moving keyboard focus to a link or copy button inside an opening
+the opening paragraph in bold. The full question stays visible. Long passages
+before or after it show three lines and an ellipsis. Moving keyboard
+focus to a link or copy button inside an opening
 reveals the rest. In **Waiting on you**, **More** expands the opening in
 place and **Less** shortens it again. The question appears beneath the
 opening only when the opening does not already say it. The remaining

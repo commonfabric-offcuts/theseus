@@ -3825,6 +3825,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 .wh-question > .wh-ask:has(> .ask-opening) {display:block}
 .agent-card-wait-source.ask-prompt,
 :is(.ask-opening,.for-you-context):focus-within {overflow:visible;-webkit-line-clamp:unset}
-.ask-opening:not(.ask-expanded):not(:has(.md-fence)):not(:focus-within) {
+.ask-opening:not(.ask-expanded, .ask-includes-question, :has(.md-fence), :focus-within),
+.ask-opening:not(.ask-expanded, :focus-within) .ask-excerpt {
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden;
 }

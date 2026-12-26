@@ -101,6 +101,17 @@ test('1727 keeps a distinct opening and the original prompt once, before the rem
   assert.equal(wait.ask_context.body, body);
 });
 
+test('1727 a complete question without context never receives the opening clamp', () => {
+  const text = 'Should the board approve ' + 'all of the following options '.repeat(6) + 'today?';
+  for (const body of [text, '**' + text + '**', text + '\n\nThe proposal is ready.']) {
+    const wait = { actor_id: 'owner', ask_id: 'm-ask', revision: 1, text,
+      ask_context: { body, revision: 1, truncated: false } };
+    const sheet = coverSheet(miniDocument(), { owner: 'owner', waiting: [wait] }, context());
+    assert.equal(of(sheet, 'ask-opening').length, 0);
+    assert.equal(of(sheet, 'ask-prompt')[0].text, text);
+  }
+});
+
 test('1215 skips blank lines before a repeated opening question', () => {
   const text = 'Which folders should move?';
   const body = '\n \n' + text + '\n\nBoth folders are ready.';

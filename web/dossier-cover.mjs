@@ -28,7 +28,7 @@ import { linkNode, writtenLink } from './links.mjs';
 import { clock, timeNode } from './times.mjs';
 import { askNodes, wireCodeWords, composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence, withoutInlineEmphasis } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
-import { askPreview } from './ask-preview.mjs';
+import { askPreview, fillAskOpening } from './ask-preview.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDeepDive, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, revealCoverDetails, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
 import { refreshCoverRowChoices } from './cover-row-choices.mjs';
@@ -1197,13 +1197,13 @@ export function coverSheet(doc, cover, context, previous = null) {
     }
     if (preview?.opening) {
       const opening = element(doc, 'strong', 'ask-opening cover-words');
-      opening.append(...askNodes(preview.opening, { doc }));
+      fillAskOpening(doc, opening, preview, askNodes(preview.opening, { doc }));
       wireCodeWords(opening, { doc });
       row.append(opening);
       words.classList.add('ask-prompt');
       words.hidden = preview.repeated;
     } else if (preview) {
-      words.classList.add('ask-opening');
+      words.classList.add('ask-prompt');
     }
     // A richer caption borrowed from the message has different source
     // offsets. Only the actual cover text can supply a cover passage.

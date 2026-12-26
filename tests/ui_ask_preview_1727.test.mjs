@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { miniDocument } from './fixtures/mini_dom.mjs';
-import { askPreview } from '../web/ask-preview.mjs';
-import { inlineWords } from '../web/message-format.mjs';
+import { askPreview, fillAskOpening } from '../web/ask-preview.mjs';
+import { askNodes, inlineWords } from '../web/message-format.mjs';
 
 function preview(body, caption, truncated = false) {
   return askPreview(miniDocument(), Object.freeze({ body, revision: 2, truncated }), caption);
@@ -93,4 +93,37 @@ test('1727 bounds a cut read at the last complete word and never treats its frag
   assert.equal(decision.caption, 'Run now?');
   assert.equal(decision.rest.truncated, true);
   assert.equal(preview('The river is open.\n\nUse the bridge.', null).caption, 'The river is open.');
+});
+
+function renderOpening(body, caption) {
+  const doc = miniDocument(), opening = doc.createElement('strong');
+  const result = preview(body, caption);
+  assert.ok(result.repeated);
+  fillAskOpening(doc, opening, result, askNodes(result.opening, { doc }));
+  return opening;
+}
+
+test('1727 clips only context around a matching question, keeping its original emphasis, link and code', () => {
+  const context = 'The north trail remains closed until the survey finishes.';
+  for (const [before, after] of [[context, ''], ['', context], [context, context]]) {
+    const body = '**' + [before, 'Use   [the map](https://example.test/map) or `blue`?', after].filter(Boolean).join(' ') + '**';
+    const opening = renderOpening(body, 'Use the map or blue?');
+    assert.ok(opening.classList.contains('ask-includes-question'));
+    assert.equal(opening.text.replace(/\s+/gu, ' '), [before, 'Use the map or blue?', after].filter(Boolean).join(' '));
+    assert.deepEqual(opening.querySelectorAll('.ask-excerpt').map(node => node.text.trim()), [before, after].filter(Boolean));
+    for (const node of opening.querySelectorAll('a,code')) {
+      assert.ok(node.closest('strong'));
+      assert.equal(node.closest('.ask-excerpt'), null);
+    }
+    assert.equal(opening.querySelector('a').href, 'https://example.test/map');
+    assert.equal(opening.querySelector('code').text, 'blue');
+  }
+});
+
+test('1727 keeps a short trailing question inline and unclipped at any width', () => {
+  const body = 'The bridge is open. Use the east trail?';
+  const opening = renderOpening(body, 'Use the east trail?');
+  assert.equal(opening.text, body);
+  assert.ok(opening.classList.contains('ask-includes-question'));
+  assert.equal(opening.querySelector('.ask-excerpt'), null);
 });

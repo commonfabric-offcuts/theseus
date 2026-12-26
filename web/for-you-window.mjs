@@ -19,7 +19,7 @@ import { glyph } from './glyphs.mjs';
 import { readFailure } from './freshness.mjs';
 import { holdInteraction, interactionTarget, watchReadingIntent } from './interaction-anchor.mjs';
 import { refreshesContent, refreshesReading, reloader } from './live.mjs';
-import { askPreview } from './ask-preview.mjs';
+import { askPreview, fillAskOpening } from './ask-preview.mjs';
 import { wireCodeWords, withoutInlineEmphasis } from './message-format.mjs';
 import { attachmentTitle } from './message-preview.mjs';
 import { openMessageMenu } from './message-menu.mjs';
@@ -2521,10 +2521,10 @@ export class ForYouWindow {
     }
     const opening = preview?.opening ? node(doc, 'strong', 'ask-opening') : null;
     if (opening) {
-      opening.append(...forYouWords(doc, preview.opening));
+      fillAskOpening(doc, opening, preview, forYouWords(doc, preview.opening));
       heading.before(opening);
       heading.classList.add('ask-prompt');
-    } else if (preview) heading.classList.add('ask-opening');
+    } else if (preview) heading.classList.add(excerpt || !wait.text ? 'ask-opening' : 'ask-prompt');
     const summary = forYouContext(doc, preview?.rest, title);
     const status = node(doc, 'span', 'cover-answer-status');
     status.setAttribute('role', 'status');

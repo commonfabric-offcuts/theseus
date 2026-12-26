@@ -1,4 +1,4 @@
-import { askNodes, inlineWordRange, inlineWords, parseBlocks, withoutInlineEmphasis } from './message-format.mjs';
+import { askNodes, inlineWordRange, inlineWords, parseBlocks, splitInlineAt, withoutInlineEmphasis } from './message-format.mjs';
 
 const normalized = words => words.replace(/\s+/gu, ' ').trim();
 const plain = source => normalized(inlineWords(source));
@@ -12,6 +12,43 @@ function questionIndex(opening, question) {
         !(word.test(question.at(-1)) && word.test(opening[end] ?? ''))) return at;
   }
   return -1;
+}
+
+// Keep the question in the original markup, outside any line clamp. Short
+// openings can stay together even if a narrow card wraps them onto more lines.
+export function fillAskOpening(doc, opening, preview, nodes) {
+  if (!preview.repeated || opening.classList.contains('ask-expanded')) {
+    opening.append(...nodes);
+    return;
+  }
+  opening.classList.add('ask-includes-question');
+  const text = nodes.map(node => node.textContent || node.text || '').join('');
+  const words = normalized(text), question = plain(preview.caption);
+  const at = questionIndex(words, question);
+  if (words.length <= 40 || at < 0) {
+    opening.append(...nodes);
+    return;
+  }
+  // Map the folded whitespace back to the rendered text before splitting.
+  const offset = index => {
+    let pos = 0;
+    for (const match of text.matchAll(/\S+/gu)) {
+      if (index <= pos + match[0].length) return match.index + index - pos;
+      pos += match[0].length + 1;
+    }
+  };
+  const [through, after] = splitInlineAt(doc, nodes, offset(at + question.length));
+  const [before, focus] = splitInlineAt(doc, through, offset(at), { keepLinkInTail: true });
+  const excerpt = parts => {
+    if (!parts.length) return;
+    const span = doc.createElement('span');
+    span.className = 'ask-excerpt';
+    span.append(...parts);
+    opening.append(span);
+  };
+  excerpt(before);
+  opening.append(...focus);
+  excerpt(after);
 }
 
 // The same label needn't be the same link. When only one version marks
