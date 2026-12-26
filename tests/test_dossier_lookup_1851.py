@@ -43,11 +43,11 @@ class DossierLookup(ReaderCase):
         )
         return ids
 
-    def traced(self, read, *args, **kwargs):
+    def traced(self, operation, *args, **kwargs):
         queries = []
         self.db.set_trace_callback(queries.append)
         try:
-            return read(*args, **kwargs), queries
+            return operation(*args, **kwargs), queries
         finally:
             self.db.set_trace_callback(None)
 
