@@ -1188,6 +1188,11 @@ export class FolderSelection {
     }
     change.undone = true;
     change.cancelRename?.();
+    const queued = this.deferredRenames.findIndex(({ action }) => action.creationId === operationId);
+    if (queued !== -1) {
+      this.deferredRenames.splice(queued, 1)[0].resolve?.();
+      this.keep();
+    }
     this.cancelRename?.();
     const envelope = this.envelope(handles, edit ? 'folder.edit_undo' : 'folder.place_undo',
       { workspace_id: outcome.id, operation_id: operationId }, {});

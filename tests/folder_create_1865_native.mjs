@@ -23,7 +23,7 @@ try {
     report.push(row);
     let hold, delayRoot = false, armedRoot = false, refusalGate, unconfirmNext = false;
     const reconciled = [], gates = [];
-    let unknownOperation;
+    let unknownOperation, recoveryRefresh;
     try {
       const { origin, actor } = await control({ method: 'ready' });
       const initialTopic = await control({ method: 'navigation_topics', topics: [{ id: 'folder-1865', title: 'Folder test' }] });
@@ -67,6 +67,16 @@ try {
           if (args.operation_id === unknownOperation?.operation_id) {
             return route.fulfill({ json: unknownOperation });
           }
+          if (args.operation_id === recoveryRefresh?.operationId) {
+            const receipt = await route.fetch();
+            recoveryRefresh.armed = true;
+            return route.fulfill({ response: receipt });
+          }
+        }
+        if (recoveryRefresh?.armed && name === 'workspace_topics' && args.scope === 'root') {
+          recoveryRefresh.armed = false;
+          recoveryRefresh.held = true;
+          await recoveryRefresh.gate.promise;
         }
         if (armedRoot && delayRoot && name === 'workspace_topics' && args.scope === 'root') {
           delayRoot = false;
@@ -225,24 +235,48 @@ try {
       assert.equal(row.commands.filter(request => request.kind === 'folder.rename' && request.target.folder_id === undoneId).length, 0);
       assert.equal(await workspace.locator(`[data-folder-id="${undoneId}"]`).count(), 0);
 
-      unconfirmNext = true;
-      const unconfirmedStart = row.commands.length;
-      assert.equal(await add(rootAdd), true);
-      await page.keyboard.insertText('Reconciled after timeout');
-      await page.keyboard.press('Enter');
-      await workspace.locator('button.ol-folder-draft-status:visible').waitFor();
-      assert.equal(await page.locator('.ol-selection-bar').isVisible(), false, 'a pending Add only shows its row marker');
-      unknownOperation = null;
-      const reload = page.waitForEvent('domcontentloaded');
-      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
-      await reload;
-      await page.locator('body[data-ready=true]').waitFor();
-      if (phone && !await page.locator('#outline').isVisible()) await page.locator('#rail-open').tap();
-      if (await disclosure.getAttribute('aria-expanded') === 'false') await press(disclosure);
+      const recoverAdd = async (name, gate) => {
+        unconfirmNext = true;
+        const started = row.commands.length;
+        assert.equal(await add(rootAdd), true);
+        await page.keyboard.insertText(name);
+        await page.keyboard.press('Enter');
+        await workspace.locator('button.ol-folder-draft-status:visible').waitFor();
+        assert.equal(await page.locator('.ol-selection-bar').isVisible(), false, 'a pending Add only shows its row marker');
+        const operationId = unknownOperation.operation_id;
+        if (gate) recoveryRefresh = { operationId, gate };
+        unknownOperation = null;
+        const reload = page.waitForEvent('domcontentloaded');
+        await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+        await reload;
+        await page.locator('body[data-ready=true]').waitFor();
+        if (phone && !await page.locator('#outline').isVisible()) await page.locator('#rail-open').tap();
+        if (await disclosure.getAttribute('aria-expanded') === 'false') await press(disclosure);
+        return { started, operationId };
+      };
+      const { started: unconfirmedStart } = await recoverAdd('Reconciled after timeout');
       await workspace.getByText('Reconciled after timeout', { exact: true }).waitFor();
       const reconciledWrites = row.commands.slice(unconfirmedStart).filter(request => request.kind === 'folder.create');
       assert.equal(reconciledWrites.length, 1);
       assert.ok(reconciled.includes(reconciledWrites[0].operation), 'recovery checks the original operation before any resend');
+
+      const releaseRecovery = Promise.withResolvers();
+      gates.push(releaseRecovery);
+      const discardedName = 'Discarded after reload';
+      const { operationId: discardedCreation } = await recoverAdd(discardedName, releaseRecovery);
+      const recoveredUndo = page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true });
+      await recoveredUndo.waitFor();
+      assert.equal(recoveryRefresh.held, true, 'the recovered create refresh is held');
+      const hasQueuedRename = () => page.evaluate(creationId => Object.keys(sessionStorage)
+        .filter(key => key.startsWith('aim-next.folder-action.v1:'))
+        .some(key => JSON.parse(sessionStorage.getItem(key)).renames?.some(rename => rename.creationId === creationId)),
+      discardedCreation);
+      assert.equal(await hasQueuedRename(), true, 'recovery kept the submitted name through reload');
+      const undoneRecovery = command('folder.place_undo', request => request.target.operation_id === discardedCreation);
+      await press(recoveredUndo);
+      assert.equal((await (await undoneRecovery).json()).status, 'committed');
+      assert.equal(await hasQueuedRename(), false, 'Undo removes the matching queued rename from tab storage');
+      releaseRecovery.resolve();
 
       const escaped = command('folder.create');
       assert.equal(await add(rootAdd), true);
@@ -253,6 +287,7 @@ try {
       await defaultLabel.waitFor();
       assert.equal(await defaultLabel.textContent(), 'New folder');
       assert.equal(row.commands.filter(request => request.args.name === 'Ignore this name').length, 0);
+      assert.equal(row.commands.filter(request => request.args.name === discardedName).length, 0);
       const source = await control({ method: 'agent_view', actor, name: 'workspace_topics',
         args: { workspace_id: 'w1', scope: 'root', limit: 25 } });
       assert.deepEqual(source.folders.filter(folder => names.includes(folder.name)).map(folder => folder.name).sort(), names);
