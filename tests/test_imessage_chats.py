@@ -409,6 +409,81 @@ class ChatCase(IntakeFixture):
         self.assertEqual(self.chats(ask_id=first["ask_id"])[0]["state"], "applied")
         self.assertEqual(self.chats(ask_id=other["ask_id"])[0]["state"], "stopped")
 
+    def test_stop_invalidates_all_prepared_replacements_before_scan(self):
+        original = self.offer()
+        self.apply(self.approve(original))
+        active, = self.chats()
+        offers = [self.offer(other="+155555500" + suffix) for suffix in ("33", "44")]
+        other = self.offer(chat="iMessage;+;unrelated", other="+15555550088")
+        self.committed(self.change(active, "stop"))
+        current = []
+        for old in offers:
+            self.rejected(self.change(old, "approve", True), "REVISION_CONFLICT")
+            new, = self.chats(ask_id=old["ask_id"])
+            self.assertEqual(new["seq"], old["seq"] + 1)
+            self.assertFalse(new["changed"])
+            current.append(new)
+        self.assertEqual(self.chats(ask_id=other["ask_id"]), [other])
+        stop, = self.helper("pending")
+        self.helper("settle", stop["alias"], stop["seq"], "stopped")
+        self.scan()
+        self.scan()
+        for old, new in zip(offers, current):
+            self.rejected(self.change(old, "approve", True), "REVISION_CONFLICT")
+            self.assertEqual(self.chats(ask_id=old["ask_id"]), [new])
+        self.assertEqual(self.helper("pending"), [])
+        row = self.approve(current[0])
+        self.assertIsNone(row["replaces"])
+        self.apply(row)
+        self.rejected(self.change(current[1], "approve", True), "REVISION_CONFLICT")
+        following, = self.chats(ask_id=current[1]["ask_id"])
+        self.assertEqual(self.approve(following)["replaces"], row["alias"])
+
+    def test_stop_and_reapply_same_predecessor_cannot_restore_a_stale_choice(self):
+        original = self.offer()
+        self.apply(self.approve(original))
+        active, = self.chats()
+        old = self.offer(other="+15555550033")
+        self.committed(self.change(active, "stop"))
+        stop, = self.helper("pending")
+        self.helper("settle", stop["alias"], stop["seq"], "stopped")
+        stopped, = self.chats(ask_id=active["ask_id"])
+        self.apply(self.approve(stopped))
+        self.rejected(self.change(old, "approve", True), "REVISION_CONFLICT")
+        new, = self.chats(ask_id=old["ask_id"])
+        self.assertTrue(new["changed"])
+        self.assertEqual(self.approve(new)["replaces"], original["alias"])
+
+    def test_verified_rediscovery_after_candidate_gone_needs_fresh_approval(self):
+        item = self.offer()
+        self.apply(self.approve(item))
+        active, = self.chats()
+        (self.directory / (item["digest"] + ".json")).unlink()
+        self.committed(self.change(active, "stop"))
+        stop, = self.helper("pending")
+        self.helper("settle", stop["alias"], stop["seq"], "stopped")
+        row = self.approve(self.chats()[0], True)
+        self.helper("settle", row["alias"], row["seq"], "failed:candidate_gone")
+        failed, = self.chats()
+        self.scan()
+        self.assertEqual(self.chats(), [failed])
+        self.rejected(self.change(failed, "approve"), "FORBIDDEN")
+        with patch("tools.imessage_send_mcp.send_imessage") as sender:
+            returned = self.offer()
+            self.scan()
+            self.assertEqual(self.chats(), [returned])
+            self.assertEqual((returned["state"], returned["error"], returned["seq"]),
+                             ("asked", None, failed["seq"] + 1))
+            self.assertNotEqual(returned["ask_id"], item["ask_id"])
+            waits = self.owner.view("owner", "for_you", {"window": True})["items"]
+            self.assertEqual([w["wait"]["ask_id"] for w in waits], [returned["ask_id"]])
+            self.assertEqual(self.helper("pending"), [])
+            self.rejected(self.change(failed, "approve", True), "REVISION_CONFLICT")
+            self.apply(row, False)
+            sender.assert_not_called()
+            self.apply(self.approve(returned))
+            sender.assert_not_called()
+
     def test_clean_scan_is_required_to_clear_a_missing_twin(self):
         first = self.offer()
         other = self.offer(chat="any;+;twin")

@@ -82,6 +82,7 @@ export class AskChoices {
       if (receipt.recorded || receipt.status === 'committed') this.reviewActs.delete(key);
       if (receipt.status !== 'committed') {
         const error = Error(receipt.error?.message ?? 'Could not update the Ask.');
+        error.code = receipt.error?.code;
         error.recorded = receipt.recorded === true;
         throw error;
       }

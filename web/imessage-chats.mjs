@@ -89,6 +89,10 @@ export async function bindChatAsk(group, row, owner, current, buttons, card) {
     if (live()) card?.finish();
   }
   function details() {
+    const checked = hello?.checked ?? true;
+    hello = null;
+    body.replaceChildren();
+    primary.querySelector('.ask-choice-label').textContent = chat.members.length === 2 ? 'Read this chat' : 'Dismiss';
     const title = question(chat, agent);
     group.setAttribute('aria-label', title);
     if (card) card.heading.textContent = title;
@@ -108,7 +112,7 @@ export async function bindChatAsk(group, row, owner, current, buttons, card) {
       const label = node(doc, 'label', 'chat-hello');
       hello = doc.createElement('input');
       hello.type = 'checkbox';
-      hello.checked = true;
+      hello.checked = checked;
       hello.onchange = () => {
         primary.querySelector('.ask-choice-label').textContent = hello.checked ? 'Read and say hello' : 'Read this chat';
       };
@@ -117,7 +121,7 @@ export async function bindChatAsk(group, row, owner, current, buttons, card) {
       body.append(label, node(doc, 'em', 'chat-quote', `“${agent} is reading this chat from now on.”`));
     }
   }
-  async function load() {
+  async function load(conflict = false) {
     try {
       const result = await read(owner, { ask_id: row.ask_id });
       // Phone rows are built before their sheet is opened. Fill a detached
@@ -125,12 +129,13 @@ export async function bindChatAsk(group, row, owner, current, buttons, card) {
       if (!owner.current() || (chat && !live())) return;
       const [next] = result.chats;
       if (!next || next.ask_id !== row.ask_id || (chat && chat.digest !== next.digest)) throw Error();
-      const first = !chat;
+      const redraw = !chat || (conflict && next.state === 'asked' && next.seq !== chat.seq);
       chat = next;
       agent = result.agent;
-      if (first) details();
+      if (redraw) details();
       stateLine(line, chat, agent, false);
       const waiting = chat.state === 'asked';
+      if (conflict && redraw && waiting) line.textContent = 'This chat changed. Check it and choose again.';
       for (const chip of group.querySelectorAll('button')) chip.disabled = !waiting;
       if (hello) hello.disabled = !waiting;
       if (pending(chat)) doc.defaultView.setTimeout(() => { if (live()) void load(); }, 1500);
@@ -156,9 +161,10 @@ export async function bindChatAsk(group, row, owner, current, buttons, card) {
     try {
       await change(owner, chat, action, action === 'approve' && Boolean(hello?.checked));
       if (live()) await load();
-    } catch {
+    } catch (error) {
       card?.hold(false);
-      line.textContent = 'Couldn’t confirm the change. Check Group chats in Settings.';
+      if (error?.code === 'REVISION_CONFLICT' && live()) await load(true);
+      else line.textContent = 'Couldn’t confirm the change. Check Group chats in Settings.';
     } finally { busy = false; }
   }
   primary.onclick = event => press(event, decline ? 'approve' : 'decline');

@@ -497,7 +497,7 @@ acceptance by Messages. Device delivery remains unverified.
 
 The reader offers chat identities in a separate reader-owned `candidates`
 directory. The hosted receiver checks the lease, file and membership digest
-before opening one For you Ask per chat and membership. It writes no candidate
+before opening a For you Ask for that exact membership. It writes no candidate
 receipt. Only the direct owner's signed-in session can see the masked details
 in `imessage_chats` or approve, decline or stop via `imessage_chat.change`.
 Filter the view by `ask_id`, or follow its `after` alias for the next 32
@@ -507,6 +507,12 @@ a boolean `greet`. Only approval can request a greeting. An ordinary
 reply or choice cannot enable reading. Settings → Group chats also lets the
 owner start later or stop reading. Existing Terminal enrollments need new
 approval. Neither enrollment nor greeting grants anyone Theseus access.
+
+Stopping or replacing a chat invalidates outstanding choices for that thread
+in the same transaction. A stale tap refreshes the card for another decision.
+Only an applied predecessor can be replaced. A verified file returning after
+`candidate_gone` offers one fresh Ask, without resuming reading or greeting.
+Repeated scans leave approved and applied chats unchanged.
 
 The local helper uses the disabled relay's bound profile with
 `tools/imessage_replies.py --profile P chats pending` to list approvals and
@@ -519,8 +525,9 @@ A requested greeting is reserved once at activation and sent by the hosted
 receiver after commit. Check Messages if its result is uncertain. A missing
 receipt never triggers a retry. A second chat with the same members blocks
 sending until the other chat is gone. A complete, unchanged directory scan
-can clear a missing candidate. Applied chats keep their protection after
-the reader removes their files.
+can clear a missing candidate. The reader retains a candidate while consent
+and the same eligible membership persist. An applied chat keeps its
+protection even if its candidate file disappears.
 
 Direct events stay at v1. Group v2 adds `from` for the member alias and uses
 `alias` for the chat. The same 16 KiB cap applies. Both versions share the

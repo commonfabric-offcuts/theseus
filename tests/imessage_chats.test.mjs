@@ -133,3 +133,35 @@ test('1810 Not now confirms no reading or greeting and points to Settings withou
   assert.match(statusWords(f.owner.item, agent, true), /^Not now · first seen /);
   assert.doesNotMatch(statusWords({ ...f.owner.item, members: [...chat.members, { label: 'another' }] }, agent), /Settings/);
 });
+
+test('1810 a stale card redraws the current chat and waits for another explicit choice', async () => {
+  const f = ask({ ...chat, changed: true });
+  await f.ready;
+  const hello = f.host.querySelector('input');
+  hello.checked = false;
+  hello.onchange();
+  const review = f.owner.review;
+  f.owner.review = async () => {
+    f.owner.item = { ...chat, seq: 2, changed: false };
+    throw Object.assign(Error('stale'), { code: 'REVISION_CONFLICT' });
+  };
+  await f.press(0);
+  assert.equal(f.card.heading.textContent, 'Kalyan was added to a group chat · Family');
+  assert.equal(f.host.querySelector('.chat-state').text, 'This chat changed. Check it and choose again.');
+  assert.equal(f.host.querySelector('input').checked, false);
+  assert.equal(f.buttons[0].text, 'Read this chat');
+  assert.ok(f.buttons.every(b => !b.disabled));
+  assert.deepEqual(f.calls, []);
+  f.owner.review = review;
+  await f.press(0);
+  assert.deepEqual(f.calls, [{ action: 'approve', greet: false }]);
+});
+
+test('1810 a transport failure does not look like a fresh choice', async () => {
+  const f = ask(chat);
+  await f.ready;
+  f.owner.review = async () => { throw Error('offline'); };
+  await f.press(0);
+  assert.match(f.host.querySelector('.chat-state').text, /Couldn’t confirm the change/);
+  assert.ok(f.buttons.every(b => b.disabled));
+});

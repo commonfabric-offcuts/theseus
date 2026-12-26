@@ -20,6 +20,7 @@ HELLO = "imessage-chat-hello:"
 ACTIVE = "imessage-chat-active:"
 EPOCH = "imessage-chat-epoch"
 THREAD = "imessage-chat-thread:"
+CHOICE = "imessage-chat-choice:"
 BUSY = "imessage-chat-busy:"
 PAIR = "imessage-chat-pair:"
 RETRY = ("reader_not_ready", "write_failed")
@@ -90,9 +91,28 @@ def ambiguous(db, chat):
                       (prefix, prefix + "~", prefix + chat["alias"])).fetchone() is not None
 
 
+def _choices(guid):
+    return CHOICE + _hash(guid) + ":"
+
+
+def _retarget(store, db, guid, person, active):
+    # Only this thread's outstanding decisions can name the moving predecessor.
+    # Fence them in the same transaction, even when the next scan is delayed.
+    prefix = _choices(guid)
+    for value, in db.execute("SELECT value FROM metadata WHERE key>=? AND key<?", (prefix, prefix + "~")).fetchall():
+        other = _chat(db, json.loads(value))
+        require(other["guid"] == guid and other["state"] not in ("approved", "applied", "stopping"))
+        if other["replaces"] != active:
+            other.update(replaces=active, seq=other["seq"] + 1)
+            _put(db, CHAT + other["alias"], other)
+            store._change(db, "actor", person, "imessage_chat", other["alias"], other["seq"])
+
+
 def _save(db, chat):
     alias = chat["alias"]
     _put(db, CHAT + alias, chat)
+    selectable = chat["state"] not in ("approved", "applied", "stopping")
+    _put(db, _choices(chat["guid"]) + alias, alias if selectable else None)
     if chat["state"] == "applied":
         epoch = (_metadata(db, EPOCH) or 0) + 1
         _put(db, EPOCH, epoch)
@@ -133,7 +153,7 @@ def _offer(store, db, binding, topic, chat, person):
     question = dict(actor_id=person, text=body, options=options, default=options[0], reason=None)
     args = dict(body=body, intent="ask", addressees=[person],
                 ask_wait=dict(root_id=None, cover_revision=0, questions=[question]))
-    op = "imsg-chat-" + chat["digest"]
+    op = f"imsg-chat-{chat['digest']}-{chat['seq']}"
     result, affected = store._publish(db, assistant, op, topic["id"], store._writing(args), topic=topic,
                                       record_only=True, addressed_only=True, fold_answered=False)
     mid, now = result["message_id"], _now_ms()
@@ -157,14 +177,13 @@ def receive(consumer, candidate, check):
             return False
         require(old["digest"] == digest)
         _owner(old, _direct(store, db, binding))
-        return _metadata(db, _pair(old) + alias) and not replacement(db, old)
+        return _metadata(db, _pair(old) + alias) and not needs_update(db, old)
 
-    def replacement(db, old):
-        # A thread can revert to a previously seen membership. Bind its
-        # Settings action to the current predecessor without duplicating the Ask.
-        active = _metadata(db, THREAD + old["guid"])
-        if old["state"] not in ("approved", "applied", "stopping") and active != old["replaces"]:
-            return active
+    def needs_update(db, old):
+        if old["state"] in ("approved", "applied", "stopping"):
+            return False
+        return (old["error"] == "candidate_gone"
+                or _metadata(db, THREAD + old["guid"]) != old["replaces"])
 
     if consumer._read("relay", known):
         return False
@@ -178,10 +197,14 @@ def receive(consumer, candidate, check):
         if old:
             require(old["digest"] == digest)
             _owner(old, direct)
-            active = replacement(db, old)
-            if active:
-                old.update(replaces=active, seq=old["seq"] + 1)
+            if needs_update(db, old):
+                rediscovered = old["error"] == "candidate_gone"
+                old.update(replaces=_metadata(db, THREAD + old["guid"]), seq=old["seq"] + 1)
+                if rediscovered:
+                    old.update(state="asked", error=None, greet=False, by=None, at_ms=None)
                 _save(db, old)
+                if rediscovered:
+                    _offer(store, db, binding, topic, old, person)
                 store._change(db, "actor", person, "imessage_chat", alias, old["seq"])
             elif _metadata(db, _pair(old) + alias):
                 return False
@@ -293,11 +316,16 @@ def change(store, db, actor, envelope):
         if action == "approve":
             require(len(chat["members"]) == 2 and (state in ("asked", "stopped", "declined")
                     or state == "failed" and chat["error"] in RETRY))
-            require(not active or active == chat["replaces"])
-            chat["replaces"] = active
+            require(active == chat["replaces"])
+            if active:
+                predecessor = _chat(db, active)
+                require(predecessor["state"] == "applied" and predecessor["guid"] == guid
+                        and predecessor["by"] == actor)
             new_state = "approved"
         else:
             require(action == "stop" and state == "applied" and active == alias)
+            _retarget(store, db, guid, actor, None)
+            chat["replaces"] = None
             new_state = "stopping"
         _put(db, BUSY + guid, alias)
 
@@ -349,11 +377,14 @@ def settle(consumer, alias, seq, outcome, since=None):
         require(chat["state"] == ("stopping" if outcome == "stopped" else "approved"))
         if outcome == "applied":
             require(chat["at_ms"] <= since <= _now_ms() and _metadata(db, THREAD + chat["guid"]) == chat["replaces"])
+            _retarget(store, db, chat["guid"], person, alias)
             if chat["replaces"]:
                 prior = _chat(db, chat["replaces"])
                 require(prior["guid"] == chat["guid"] and prior["state"] == "applied" and prior["by"] == person)
-                prior.update(state="stopped", seq=prior["seq"] + 1, at_ms=since, applied_ms=None, greet=False)
+                prior.update(state="stopped", seq=prior["seq"] + 1, at_ms=since, applied_ms=None, greet=False,
+                             replaces=None)
                 _save(db, prior)
+                chat["replaces"] = None
             if chat["greet"]:
                 greeting.update(id=f"hello.{alias}.{seq}", group=alias, attachments=[],
                                 text=_agent(store, db, binding) + " is reading this chat from now on.")
