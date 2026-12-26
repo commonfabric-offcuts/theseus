@@ -185,7 +185,12 @@ def run_child(command, held, *, env=None, descriptors=(), nice=None, set_nice=No
     for signum in RUN_SIGNALS:
         signal.signal(signum, forward)
     if nice is not None:
-        say('command priority: nice {}'.format(nice))
+        # The live slot already records the priority. A failed diagnostic
+        # must leave the wrapper waiting and forwarding signals.
+        try:
+            os.write(2, f'lane-lock: command priority: nice {nice}\n'.encode())
+        except OSError:
+            pass
     return child.wait()
 
 

@@ -49,12 +49,12 @@ class LaneLockTest(unittest.TestCase):
                 pass
         self.tmp.cleanup()
 
-    def start(self, action, label, name, code=0, cwd=None, *, background=False):
+    def start(self, action, label, name, code=0, cwd=None, *, background=False, stderr=subprocess.PIPE):
         marker, release = self.dir / (name + '.started'), self.dir / (name + '.release')
         mode = ['--background'] if background else []
         proc = subprocess.Popen(
             [sys.executable, str(TOOL), action, *mode, '--label', label, '--', *held_command(marker, release, code)],
-            env=self.env, cwd=cwd, stderr=subprocess.PIPE, text=True,
+            env=self.env, cwd=cwd, stderr=stderr, text=True,
         )
         self.procs.append(proc)
         return proc, marker, release
@@ -134,6 +134,24 @@ class LaneLockTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2)
         self.assertIn('unrecognized arguments: --background', result.stderr)
+
+    def test_closed_priority_log_keeps_supervising_the_child(self):
+        for background in (False, True):
+            with self.subTest(background=background):
+                label = 'closed priority log {}'.format(background)
+                reader, writer = os.pipe()
+                os.close(reader)
+                try:
+                    proc, marker, release = self.start('run', label, str(background), code=3,
+                                                       background=background, stderr=writer)
+                finally:
+                    os.close(writer)
+                self.until(marker.exists, 'the silent command starts')
+                self.assertIsNone(proc.poll(), 'the wrapper stays with the command after logging fails')
+                self.assertIn(label, self.status())
+                release.touch()
+                self.assertEqual(proc.wait(WAIT), 3)
+                self.assertNotIn(label, self.status())
 
     def test_commands_can_detect_an_inherited_run_or_landing_admission(self):
         command = [sys.executable, '-I', '-c',
