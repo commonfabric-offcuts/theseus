@@ -2118,13 +2118,16 @@ export class InlineComposer {
         item: editor.submissions?.find(item => item.status === 'preparing' && !item.detached) };
       this.sendOpening = completion;
       if (captureSend && completion.item) captureSend(completion.item);
-      // Register the usual landing immediately, but keep a keyboard send in
-      // the sheet until this submission is confirmed.
-      if (!openSent && completion.item && this.callbacks.pending?.(p, editor, completion.item) === true && !pencilCurrent) {
+      // The visible pending card owns this send while the journal and Core
+      // catch up. A docked DM keeps focus for the next message.
+      if (!openSent && completion.item && this.callbacks.pending?.(p, editor, completion.item, pencilCurrent) === true) {
         completion.leftPending = true;
-        this.bar.fold();
-        if (this.sheet?.open) { this.sentClosing = completion; this.sheet.close(); }
-        this.callbacks.pendingFocus?.(completion.item);
+        if (!this.direct) {
+          this.bar.fold();
+          if (this.sheet?.open) { this.sentClosing = completion; this.sheet.close(); }
+          if (this.cardReply && pencilCurrent?.()) this.replyPencil.sheet.close();
+          this.callbacks.pendingFocus?.(completion.item);
+        }
       }
       const result = await sent;
       if (result?.status === 'refused' && !result.detached && pencilCurrent?.() &&
