@@ -250,11 +250,11 @@ def connection(path, *, write=False, code='CANDIDATE_INVALID', policy='immutable
     # The guarded backup reads the original on either side of a stopped
     # journal change. Its relaxation must never apply to a sealed bundle.
     require(require_delete is None or (require_delete is False and policy == 'live'))
-    require(policy in ('immutable', 'live', 'original') and (not write or policy == 'immutable'))
+    require(policy in ('immutable', 'staged', 'live', 'original') and (not write or policy == 'immutable'))
     # A bundle and an unpublished candidate are single-file snapshots. A
     # normal read-only WAL open may create sidecars or fail on read-only
     # media. Never use immutable for a live source or original observation.
-    sealed = policy == 'immutable'
+    sealed = policy in ('immutable', 'staged')
     immutable = sealed and not write
 
     def observe():
@@ -264,6 +264,15 @@ def connection(path, *, write=False, code='CANDIDATE_INVALID', policy='immutable
         return original_checked(path) if policy == 'original' else checked(path, code=code)
 
     before = observe()
+    if policy == 'staged':
+        # Immutable SQLite reports DELETE in either mode. Check the sealed
+        # candidate's write/read versions before publication without creating
+        # sidecars. Bundles may still need conversion during private staging.
+        # https://www.sqlite.org/fileformat2.html#file_format_version_numbers
+        versions = b'\x02\x02' if journal.preferred() == 'wal' else b'\x01\x01'
+        with opened(path, code=code) as fd:
+            require(facts(os.fstat(fd)) == facts(before), code)
+            require(os.pread(fd, 2, 18) == versions, code)
     busy_ms = 5000 if write else 250
     flags = '?mode=rw' if write else '?mode=ro&immutable=1' if immutable else '?mode=ro'
     db = sqlite3.connect(Path(path).as_uri() + flags,
@@ -286,7 +295,7 @@ def connection(path, *, write=False, code='CANDIDATE_INVALID', policy='immutable
             require(mode == expected or (write and mode == 'delete'), refusal)
         after = checked(path, code=code) if write else observe()
         require(identity(after) == identity(before), code)
-        if policy == 'immutable':
+        if sealed:
             require(facts(after) == facts(before), code)
         if write and mode != expected:
             journal.select(db, expected)

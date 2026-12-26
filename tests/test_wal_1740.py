@@ -216,3 +216,47 @@ class JournalTests(unittest.TestCase):
             with closing(store._connect(self.path)[0]) as db:
                 self.assertEqual(db.execute('SELECT id FROM actors WHERE id=?', (name,)).fetchone()[0], name)
                 self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+
+
+@fixed
+class StagedJournalTests(unittest.TestCase):
+    def check_refusal(self, origin, anchor, store, candidate, publish, destination_anchor=None):
+        original = io.read_record(anchor)
+        before = io.read_metadata(origin)
+        sealed = io.hash_file(candidate)
+        self.assertFalse(migrate(origin, store.instance_id, store.binding, journal_mode='wal')['migrated'])
+        for _ in range(2):
+            with self.assertRaises(io.RecoveryError) as caught:
+                publish()
+            self.assertEqual(caught.exception.code, 'CANDIDATE_INVALID')
+            self.assertEqual(io.read_record(anchor), original)
+            if destination_anchor is not None:
+                self.assertFalse(destination_anchor.exists())
+            Store(origin, store.instance_id, expected_binding=store.binding)
+            self.assertEqual(io.read_metadata(origin, policy='live'), before)
+            self.assertEqual(io.hash_file(candidate), sealed)
+            for suffix in ('-wal', '-shm', '-journal'):
+                self.assertFalse(Path(str(candidate) + suffix).exists())
+
+    def test_recovery_checks_staged_mode_before_replacing_the_anchor(self):
+        from test_recovery_activation import RecoveryActivationCase
+        case = RecoveryActivationCase()
+        self.addCleanup(case.doCleanups)
+        with patch.object(journal, 'preferred', return_value='delete'):
+            case.setUp()
+            request = case.request()
+            case.prepared(request)
+        self.check_refusal(case.path, case.anchor, case.store, Path(request['candidate_path']),
+                           lambda: recovery.activate(request))
+
+    def test_relocation_checks_staged_mode_before_retiring_the_source(self):
+        from aim_next import relocation_cutover
+        from test_authority_cutover import CutoverCase
+        case = CutoverCase()
+        self.addCleanup(case.doCleanups)
+        with patch.object(journal, 'preferred', return_value='delete'):
+            case.setUp()
+            source = case.fx
+            candidate, anchor, _ = source.targets()
+        self.check_refusal(source.db, source.anchor, source.store, candidate,
+                           lambda: relocation_cutover.publish_relocation(case.request), anchor)

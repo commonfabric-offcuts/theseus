@@ -147,6 +147,12 @@ Live source/published-candidate observations permit size/time changes from norma
 commits while retaining identity, private-file and binding/runtime checks. SQLite
 online backup supplies a consistent snapshot. Immutable bundles and unpublished
 candidates retain their stronger unchanged-facts and content-hash checks.
+Before recovery replaces the anchor or relocation retires the source, the
+sealed candidate's SQLite read and write versions must match the serving
+journal mode. A stage prepared before a mode switch can therefore fail with
+`CANDIDATE_INVALID`. Preserve that stage and rebuild from the verified bundle
+or source under the serving runtime with a fresh ID and destination. Never
+rewrite a sealed candidate to change its mode.
 
 Readback never writes or flushes and never returns `binding`. Its statuses are
 `not_started`, `preparation_incomplete`, `prepared`, `published_observed`, `stale`,

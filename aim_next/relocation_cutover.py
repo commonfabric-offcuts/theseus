@@ -182,7 +182,7 @@ def _current_destination(claim, *, published):
         require(io.identity(io.checked(Path(path), True)) == pair, 'CUTOVER_IDENTITY_CHANGED')
     # Until publication, keep the staged database sealed. A normal WAL
     # read here creates sidecars and invalidates a retry after retirement.
-    metadata = io.read_metadata(db, policy='live' if published else 'immutable')
+    metadata = io.read_metadata(db, policy='live' if published else 'staged')
     require(all(metadata[k] == v for k, v in claim['stage']['metadata'].items() if k not in ('commit_seq', 'commit_id')),
             'CUTOVER_DESTINATION_CHANGED')
     return metadata
