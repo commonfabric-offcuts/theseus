@@ -42,7 +42,29 @@ try {
           parents.push(nested.result.folder.id);
         }
       }
-      page.on('pageerror', error => row.faults.push(error.message));
+      let viewChanged = 0;
+      let reloadPhase = 'before-reload';
+      page.on('pageerror', error => {
+        row.faults.push(error.message);
+        if (phase === 'recovered-refusals') (row.pageErrors ??= []).push({ phase: reloadPhase, stack: error.stack });
+      });
+      const pendingViews = new Set();
+      if (phase === 'recovered-refusals') {
+        page.on('request', request => {
+          if (!request.url().endsWith('/api/view')) return;
+          pendingViews.add(request);
+          viewChanged = Date.now();
+        });
+        for (const event of ['requestfinished', 'requestfailed']) {
+          page.on(event, request => {
+            if (!pendingViews.delete(request)) return;
+            viewChanged = Date.now();
+            if (event === 'requestfailed') (row.failedReads ??= []).push({
+              phase: reloadPhase, view: request.postDataJSON()?.name, error: request.failure()?.errorText,
+            });
+          });
+        }
+      }
       page.setDefaultTimeout(12000);
       await page.addInitScript(look => {
         localStorage.setItem('theseus-look', look);
@@ -148,10 +170,17 @@ try {
       if (phase === 'recovered-refusals') {
         const folderRow = id => workspace.locator(`.ol-folder[data-folder-id="${id}"]`);
         const forceReload = async () => {
+          // Leave the rejected command unconfirmed, but let the old page's
+          // folder reads settle before navigating away.
+          const deadline = Date.now() + 5000;
+          while ((pendingViews.size || Date.now() - viewChanged < 250) && Date.now() < deadline) await delay(25);
+          assert.equal(pendingViews.size, 0, 'the old page has no reads left in flight');
+          reloadPhase = 'reloading';
           await page.reload({ waitUntil: 'domcontentloaded' });
           await page.locator('body[data-ready=true]').waitFor();
           if (phone && !await page.locator('#outline').isVisible()) await page.locator('#rail-open').tap();
           if (await disclosure.getAttribute('aria-expanded') === 'false') await press(disclosure);
+          reloadPhase = 'after-reload';
         };
         const recoverRejection = async ({ kind, code, name, start, parentId }) => {
           const receipt = Promise.withResolvers();
@@ -198,14 +227,21 @@ try {
         };
         for (const id of parents) {
           const heading = folderRow(id).locator(':scope > .ol-folder-name');
-          if (await heading.getAttribute('aria-expanded') === 'false') await press(heading);
+          if (await heading.getAttribute('aria-expanded') !== 'false') continue;
+          if (phone) await press(heading);
+          else await heading.press('Space');
         }
         const leaf = folderRow(parents.at(-1));
         await recoverRejection({
           kind: 'folder.create', code: 'FOLDER_DEPTH', name: 'Willow',
           start: async () => {
-            if (!phone) await leaf.locator(':scope > .ol-folder-name').hover();
-            await press(leaf.locator(':scope > .ol-folder-actions .ol-new-folder'));
+            const heading = leaf.locator(':scope > .ol-folder-name');
+            const nestedAdd = leaf.locator(':scope > .ol-folder-actions .ol-new-folder');
+            if (phone) await press(nestedAdd);
+            else {
+              await heading.focus();
+              await nestedAdd.press('Enter');
+            }
           },
           parentId: parents.at(-1),
         });
