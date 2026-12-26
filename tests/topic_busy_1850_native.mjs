@@ -38,7 +38,7 @@ try {
   const selected = async t => {
     assert.equal(new URL(page.url()).searchParams.get('topic'),t.id);
     assert.equal(await row(t).getAttribute('aria-current'),'page');
-    assert.notEqual(await row(home).getAttribute('aria-current'),'page');
+    assert.notEqual(await row(t === home ? other : home).getAttribute('aria-current'),'page');
   };
   const ready = async t => {
     await page.locator('body[data-ready=true] #topic-title').filter({hasText:t.title}).waitFor();
@@ -47,7 +47,7 @@ try {
     await page.locator('.topic-preview').waitFor({state:'detached'});
     assert.equal(await page.getByText('Try again in a moment.', {exact:true}).count(),0);
   };
-  const cases = mode === 'control' ? ['once'] : ['once','twice','header','dossiers','superseded','replace','forbidden','denied','session','direct'];
+  const cases = mode === 'control' ? ['once'] : ['once','twice','header','dossiers','superseded','replace','forbidden','dossierDenied','denied','session','direct'];
   for (scenario of cases) {
     page = await browser.newPage({viewport:{width:Number(width),height:phone ? 844 : 900}, isMobile:phone, hasTouch:phone,
       colorScheme:look === 'black' ? 'dark' : 'light', reducedMotion:'reduce'});
@@ -65,7 +65,7 @@ try {
       await row(other).waitFor();
       before = await page.evaluate(() => history.length);
     }
-    const counts = {}, lane = ['dossiers','replace'].includes(scenario) ? 'topic_dossiers' : 'topic';
+    const counts = {}, lane = ['dossiers','replace','dossierDenied'].includes(scenario) ? 'topic_dossiers' : 'topic';
     let recover = false;
     await page.route('**/api/view', async route => {
       const {name,args} = route.request().postDataJSON();
@@ -74,7 +74,7 @@ try {
         const refuse = (code,message) => route.fulfill({status:200,json:{error:{code,message}}}).catch(() => {});
         if (name === 'topic' && scenario === 'session' && n >= 2)
           return route.fulfill({status:401,json:{error:{code:'PERSON_SESSION_REQUIRED',message:'Session ended.'}}}).catch(() => {});
-        if (name === 'topic_opening' && scenario === 'denied' || name === 'topic' && scenario === 'forbidden' && n === 2)
+        if (name === 'topic_opening' && scenario === 'denied' || name === lane && ['forbidden','dossierDenied'].includes(scenario) && n === 2)
           return refuse('FORBIDDEN','This topic is unavailable.');
         if (name === 'topic_opening' || name === lane && !recover && scenario !== 'once' && (scenario !== 'twice' || n === 1))
           return refuse('DATABASE_BUSY','Try again in a moment.');
@@ -109,14 +109,19 @@ try {
       assert.equal(await page.locator('#inline-writing-body:enabled:visible,#new-message:visible').count(),0);
       assert.equal(await page.getByRole('button',{name:'Try again',exact:true}).count(),0);
       await shot(scenario);
-    } else if (scenario === 'denied' || scenario === 'forbidden') {
+    } else if (['denied','forbidden','dossierDenied'].includes(scenario)) {
       await page.getByText('This topic is unavailable.', {exact:false}).first().waitFor();
       await page.locator('.topic-preview').waitFor({state:'detached'});
-      assert.equal(counts.topic ?? 0,scenario === 'denied' ? 0 : 2);
+      assert.equal(counts[lane] ?? 0,scenario === 'denied' ? 0 : 2);
       assert.equal(await page.locator('#start-reload:visible,#topic-switch-status button:visible').count(),0);
-      assert.equal(new URL(page.url()).searchParams.get('topic'),scenario === 'denied' ? home.id : other.id);
-      if (scenario === 'forbidden') assert.equal(await page.locator('#inline-writing-body:enabled:visible').count(),0);
+      await ready(home);
+      await selected(home);
       await shot(scenario);
+      if (phone && !await page.locator('#rail.open').count()) await drawer();
+      await press(row(last));
+      await ready(last);
+      await selected(last);
+      assert.equal(await page.evaluate(() => history.length),before+1);
     } else if (scenario === 'superseded' || scenario === 'replace') {
       await page.waitForURL(url => url.searchParams.get('topic') === other.id);
       if (scenario === 'replace') await page.getByRole('button',{name:'Try again',exact:true}).waitFor();

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Api } from '../web/api.mjs';
+import { Places, Shell } from '../web/in-place-navigation.mjs';
 import { readTopicOpening } from '../web/topic-opening.mjs';
 
 const topic_id = 't-' + 'a'.repeat(32);
@@ -100,4 +101,47 @@ test('1850 a lost session after busy returns immediately to the session owner', 
   assert.equal(refusals, 1);
   assert.equal(calls, 2);
   assert.deepEqual(waits, [250]);
+});
+
+function refusedArrival() {
+  const shell = new Shell(), traversals = [], refused = [];
+  const arrival = {}, history = { state: { aimPlace: 8 }, go: offset => traversals.push(offset) };
+  Object.assign(shell, {
+    places: new Places(history), placeOfRun: 8, inPlaceRun: true, arrivalWasPushed: true, page: arrival,
+    topicPreview: { panel: {}, close() { this.panel = null; } },
+    route: () => ({ kind:'topic', id:'source' }),
+  });
+  let confirm;
+  const source = { started: new Promise(resolve => { confirm = resolve; }), refused: why => refused.push(why) };
+  shell.move = async () => { shell.runs++; shell.page = source; };
+  return { shell, arrival, traversals, source, confirm, refused };
+}
+
+test('1850 only the active pushed visit can return to its source after a refusal', () => {
+  for (const guard of [{ handles:{} }, { owed:{go:{}} }, { doc:{body:{dataset:{peopleSession:'ended'}}} }, { leaving:true },
+    { arrivalWasPushed:false }, { placeOfRun:6 }, { page:{} }, { inPlaceRun:false }, { topicPreview:null }]) {
+    const { shell, arrival, traversals } = refusedArrival();
+    Object.assign(shell, guard);
+    assert.equal(shell.returnFromRefusedTopic(arrival, Error('Denied')),false);
+    assert.deepEqual(traversals,[]);
+  }
+});
+
+for (const owner of ['source','other','signed out']) test('1850 refusal notice belongs to the restored page, ' + owner, async () => {
+  const { shell, arrival, traversals, source, confirm, refused } = refusedArrival();
+  const error = Error('This topic is unavailable.');
+  assert.equal(shell.returnFromRefusedTopic(arrival,error),true);
+  assert.equal(shell.returnFromRefusedTopic(arrival,error),false);
+  assert.deepEqual(traversals,[-1]);
+  const restoring = shell.popstate({state:{aimPlace:7}});
+  await Promise.resolve();
+  assert.equal(shell.page,source);
+  assert.equal(shell.places.index,7);
+  assert.equal(shell.topicPreview.panel,null);
+  assert.deepEqual(refused,[]);
+  if (owner === 'other') shell.page = {};
+  if (owner === 'signed out') shell.doc = {body:{dataset:{peopleSession:'ended'}}};
+  confirm(true);
+  await restoring;
+  assert.deepEqual(refused,owner === 'source' ? [error] : []);
 });

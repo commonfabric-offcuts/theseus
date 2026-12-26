@@ -688,7 +688,9 @@ three quiet waits (250, 750 and 1500 ms). Readers with that policy share each
 attempt until the last reader leaves. A busy destination keeps its provisional
 heading and selection. **Try again** repeats the blocked read in place. It
 does not add history or enable writing before the destination is verified.
-Access and session refusals stop the retry.
+Access and session refusals stop the retry. When the separate read refuses
+access after the switch, the browser returns to the prior history entry,
+reads that page afresh and explains why the switch failed.
 
 After the feed, editor and waiting roots, Core uses any remaining space for
 `marks` (the reader's first page of up to 50 marks in this topic) and then

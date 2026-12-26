@@ -353,6 +353,17 @@ export class Shell {
     if (owed?.pop) this.leave();
     else if (owed) { this.leave(routeHref(owed.go ?? owed.open)); owed.resolve?.(false); }
   }
+  // A busy prepared read can leave the access decision to a later header
+  // or dossier read. The source was already retired. Traverse back to its
+  // actual entry and start a fresh, authorized run there before reporting why.
+  returnFromRefusedTopic(page, error) {
+    if (page !== this.page || this.handles || this.owed || this.leaving || this.peopleFenced ||
+        !this.inPlaceRun || !this.arrivalWasPushed || !this.topicPreview?.panel ||
+        this.restoringHistory || this.places.index !== this.placeOfRun) return false;
+    this.returningRefusal = { page, error };
+    this.places.restore(this.placeOfRun - 1);
+    return true;
+  }
   // A newer rail choice reached the shell after admission but before the
   // topic run became ready. No new writing can exist on the skipped run.
   skipSupersededTopic(page, route) {
@@ -1256,7 +1267,24 @@ export class Shell {
   async popstate(event) {
     this.cameBack();
     const said = this.places.popped(event.state), to = this.route();
-    if (said.ignore) { this.settleOwed(); return; }
+    if (said.ignore) {
+      const refusal = this.returningRefusal;
+      this.returningRefusal = null;
+      if (!refusal || refusal.page !== this.page || this.peopleFenced || this.leaving) {
+        this.settleOwed();
+        return;
+      }
+      this.topicPreview.close();
+      this.dropOpening();
+      this.arrivalWasPushed = this.writing = false;
+      this.landing = null;
+      const run = this.runs + 1;
+      await this.move(this.cachedRun);
+      const source = this.page;
+      if (this.runs === run && await source?.started && this.page === source &&
+          !this.peopleFenced && !this.leaving && !this.owed) source.refused?.(refusal.error);
+      return;
+    }
     if (this.peopleFenced) { this.places.restore(this.placeOfRun); return; }
     const sheet = this.railSheet;
     if (sheet && said.to === sheet.back && said.from === sheet.back + 1) {

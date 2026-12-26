@@ -11714,6 +11714,7 @@ async function firstTopicRead(name, args) {
           { retryBusy: 'opening', whileBusy: current, signal: controller.signal });
         return checkedView(answer, bootstrap.instance_id);
       } catch (error) {
+        if (current() && readFailure(error).kind === 'forbidden') thisRun.refusedOpening = error;
         if (!current() || !isBusy(error)) throw error;
         const preview = shell.topicPreview.panel;
         const line = preview?.querySelector('.preview-opening') ?? $('topic-switch-status');
@@ -17934,6 +17935,7 @@ function begin(starting = start) {
   guide.offer($('instance-label'));
   return thisRun.started = Promise.resolve().then(starting).then(() => true, error => {
     if (shell.skipSupersededTopic(thisRun, shell.begun) || retired || shell.peopleFenced) return false;
+    if (thisRun.refusedOpening && thisRun.refusedOpening === error && shell.returnFromRefusedTopic(thisRun, error)) return false;
     if (shell.begun?.kind === 'topic' && readFailure(error).kind === 'forbidden') {
       shell.failed(thisRun);
       blockingStatus(error);
