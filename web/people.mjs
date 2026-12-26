@@ -27,7 +27,7 @@ export async function readDirectory(api, instanceId, { pages = 10, readClass = '
   const items = [];
   let cursor = null;
   for (let n = 0; n < pages; n++) {
-    const answer = checkedView(await api.view('actors', { limit: PAGE, ...(cursor === null ? {} : { cursor }) }, { readClass }), instanceId);
+    const answer = checkedView(await api.view('actors', { limit: PAGE, ...(cursor === null ? {} : { cursor }) }, { readClass, readCause: 'actors' }), instanceId);
     for (const item of answer.items) items.push(item);
     cursor = answer.next_cursor;
     if (cursor === null) break;

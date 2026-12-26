@@ -6,6 +6,7 @@ import { checkedView } from '../web/freshness.mjs';
 import { displayRead, displayView, LiveReads, ReadNotices } from '../web/read-notices.mjs';
 import { oneAtATime, Shell } from '../web/in-place-navigation.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
+import { TopicSharedLinks } from '../web/topic-shared-links.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -317,4 +318,21 @@ test('1486 retiring a scoped rail while queued drops the attempt before transpor
   held.resolve();
   await blocker;
   await assert.rejects(queued, { name: 'Superseded' });
+});
+
+test('1822 topic link refreshes through the page adapter keep their own cause', async () => {
+  const calls = [];
+  const api = new Api('test', async (url, { body, headers }) => {
+    const { name, args } = JSON.parse(body);
+    calls.push([name, headers['X-AIM-Read-Class'], headers['X-AIM-Read-Cause']]);
+    return Response.json({ instance_id: 'i', topic_id: args.topic_id, items: [], next_cursor: null });
+  });
+  const begin = app.indexOf('read: async (args, current)', app.indexOf('new TopicSharedLinks('));
+  const read = new Function('api', 'bootstrap', 'checkedView', 'displayView',
+    'return ({' + app.slice(begin, app.indexOf('    changed: options =>', begin)) + '}).read;');
+  const links = new TopicSharedLinks({ topicId: 't-private', limit: 5, current: () => true,
+    changed: () => {}, read: read(api, { instance_id: 'i' }, checkedView, displayView) });
+  await links.start();
+  await links.refresh();
+  assert.deepEqual(calls, [['topic_links', 'background', 'topic_links'], ['topic_links', 'background', 'topic_links']]);
 });

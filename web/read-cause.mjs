@@ -10,6 +10,8 @@ const resources = new Set([
 
 export function refreshCause(key) {
   const family = typeof key === 'string' && key.split(':', 1)[0];
+  // A changed topic tip queues both the new cards and the reader's neighbors.
+  if (family === 'messages' || family === 'neighbors') return 'topic';
   return resources.has(family) ? family : 'other';
 }
 

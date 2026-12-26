@@ -13449,7 +13449,7 @@ async function initialize() {
     current: () => !retired && shell.page === thisRun && !registry.disposed && !topicUnavailable &&
       !authorityReviewPending() && !freshness?.stopped && !api.signedOut,
     read: async (args, current) => {
-      const answer = await displayView(api, 'topic_links', args, { readClass: 'background', whileBusy: current });
+      const answer = await displayView(api, 'topic_links', args, { readClass: 'background', readCause: 'topic_links', whileBusy: current });
       return checkedView(answer, bootstrap.instance_id);
     },
     changed: options => {

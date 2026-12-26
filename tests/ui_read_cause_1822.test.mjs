@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Api } from '../web/api.mjs';
+import { readDirectory } from '../web/people.mjs';
+import { TopicViews } from '../web/topic-views.mjs';
 import { Freshness, actorBaseline, initialViews } from '../web/freshness.mjs';
 
 const bootstrap = { instance_id: 'fixture', actor: 'a-private', authority: { authority_id: 'a', authority_epoch: 'e' },
@@ -79,4 +81,36 @@ test('1822 browser readers with different causes share the first dispatch', asyn
     api.view('source', { id: 'm-private' }, { readCause })));
   assert.deepEqual(one, two);
   assert.deepEqual(calls.map(c => c.headers[cause]), ['edit']);
+});
+
+test('1822 the two refreshes queued by a new topic tip retain the topic cause', async t => {
+  const { api, calls } = fixture();
+  const dirty = [];
+  const views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, invalidate: key => dirty.push(key) });
+  await views.refresh('topic', 2, async () => ({
+    instance_id: bootstrap.instance_id, topic: { id: topicId, version: 2 },
+    participants: [], summary: { topic_id: topicId, latest_message_id: 'm-private' },
+  }));
+  assert.deepEqual(dirty, ['messages', 'neighbors']);
+  const watcher = new Freshness({ api, bootstrap, topicId, checkpoint: checkpoint(topic, 0),
+    read: action => action({ readClass: 'background' }), yieldRead: async () => {},
+    refresh: async (key, version, read) => {
+      await read(key === 'messages' ? 'topic_messages' : 'source', { id: 'm-private' });
+      return true;
+    } });
+  t.after(() => watcher.dispose());
+  for (const key of dirty) watcher.invalidate(key, 2);
+  await watcher.request({ changes: false });
+  assert.deepEqual(calls.map(c => [c.name, c.headers[cause]]), [['topic_messages', 'topic'], ['source', 'topic']]);
+});
+
+test('1822 directory continuations keep the actors cause and their requested lane', async () => {
+  const calls = [];
+  const api = new Api('fixture', async (url, { headers, body }) => {
+    const { name, args } = JSON.parse(body);
+    calls.push([name, headers[cause], headers['X-AIM-Read-Class']]);
+    return Response.json({ instance_id: 'fixture', items: [], next_cursor: args.cursor ? null : 'a-private' });
+  });
+  await readDirectory(api, 'fixture', { readClass: 'foreground' });
+  assert.deepEqual(calls, [['actors', 'actors', 'foreground'], ['actors', 'actors', 'foreground']]);
 });
