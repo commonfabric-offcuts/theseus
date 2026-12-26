@@ -142,6 +142,12 @@ try {
       // for the read count and use the independent ready time for layout.
       const readyFrame = sample.frames.find(f => f.time >= ready);
       const writingFrame = sample.frames.find(f => f.field);
+      // Pop out is suppressed on unframed cards. A hidden Show all next
+      // to it must not leave a margin beneath the conversation message.
+      const rows = document.querySelectorAll('#messages .reply-stack[data-unframed=true] .message-reactions');
+      sample.emptyMargins = [...rows].filter(row => row.children.length === 1 &&
+        row.firstElementChild.matches('.message-card-tools') && getComputedStyle(row.firstElementChild).display === 'none')
+        .map(row => parseFloat(getComputedStyle(row).marginTop));
       const held = !!window.releaseSummary;
       window.releaseSummary?.();
       return { ...sample, paint, ready, pre, first, readyFrame, writingFrame, held };
@@ -156,6 +162,7 @@ try {
   assert.equal(report.trials.length, 8);
   if (mode === 'after') for (const trial of report.trials) {
     assert.ok(trial.record.first_card_ms > 0);
+    assert.ok(trial.emptyMargins.every(value => value === 0), JSON.stringify(trial.emptyMargins));
     assert.deepEqual(trial.pre.map(r => r.name).sort(), ['/api/bootstrap', '/api/build', 'topic_opening']);
     // A deferred lookup still has to run. A linked Reader can move the
     // picture out of view before its visibility callback.
