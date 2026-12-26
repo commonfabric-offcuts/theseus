@@ -13,14 +13,22 @@ import hashlib, json, re, subprocess, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import config, decisions, migrate_record  # noqa: E402
+import board_reads, config, decisions, migrate_record  # noqa: E402
 
 item, dossier, attempt = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
-AN = config.cli()
+AN, BOARD_INSTANCE = config.cli_and_instance()
 
 
 def refuse(why):
     print('REFUSED: %s' % why); sys.exit(2)
+
+
+def read_board(args):
+    try:
+        _, rows = board_reads.read_json(AN + ['--json'], args, BOARD_INSTANCE)
+        return rows
+    except ValueError as error:
+        refuse(str(error))
 
 
 suite = (attempt / 'node-suite.out').read_text() if (attempt / 'node-suite.out').exists() else ''
@@ -59,10 +67,8 @@ if not (isinstance(spec.get('piece'), str) and (group or isinstance(spec.get('ap
         and all(type(number) is int and number > 0 for number in items)
         and len(set(items)) == len(items) and items[0] == int(item)):
     refuse('SPEC.json does not name this landing with its piece and approved head')
-out = subprocess.run(AN + ['item', config.get('workspace'), item, '--json'], capture_output=True, text=True)
-if out.returncode != 0 or not out.stdout.strip():
-    refuse('item %s unreadable' % item)
-record = json.loads(out.stdout.splitlines()[0]); record = record.get('item') or record
+record = read_board(['item', config.get('workspace'), item])[0]
+record = record.get('item') or record
 # The approval sits on the build piece (kind 'piece') this landing carries, given after its current freeze of the head
 # the landing merges; the release piece carries none.
 mine = [p for p in (record.get('pieces') or []) if p.get('id') == spec['piece']]
@@ -88,11 +94,8 @@ def board_read(read):
     """The message SPEC.json carry_read names, read back from the board, or None when it is not there."""
     if not (isinstance(read, dict) and isinstance(read.get('seq'), int) and read.get('topic') and read.get('id')):
         refuse('SPEC.json carry_read must name the topic, seq and id of fable\'s read of the carry')
-    got = subprocess.run(AN + ['--json', 'read', read['topic'], '--after', str(read['seq'] - 1), '--limit', '1'],
-                         capture_output=True, text=True)
-    if got.returncode != 0:
-        return None
-    return decisions.message_from_read([json.loads(x) for x in got.stdout.split('\n') if x.strip()], read['id'])
+    got = read_board(['read', read['topic'], '--after', str(read['seq'] - 1), '--limit', '1'])
+    return decisions.message_from_read(got, read['id'])
 
 
 def read_group_proofs():
@@ -123,11 +126,7 @@ def read_group_proofs():
     proofs = []
     for source in sources:
         number = source['number']
-        got = subprocess.run(AN + ['item', config.get('workspace'), str(number), '--json'],
-                             capture_output=True, text=True)
-        if got.returncode:
-            refuse(f'item {number} is unreadable')
-        member = json.loads(got.stdout.splitlines()[0])['item']
+        member = read_board(['item', config.get('workspace'), str(number)])[0]['item']
         source_piece = next((piece for piece in member['pieces'] if piece['id'] == source['piece_id']), {})
         if source_piece.get('kind') != 'piece' or source_piece.get('approval') != source['observation']['approval']:
             refuse(f'item {number} no longer names its checked source approval')

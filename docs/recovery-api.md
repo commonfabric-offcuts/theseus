@@ -47,11 +47,38 @@ metadata/media rows. Its SHA256 is a caller-pinned content identity, not a
 signature against a malicious operator. Pending media bytes are not ready bytes.
 Snapshot uses SQLite backup in 64-page steps. Deploy passes `bounded_copy=True`
 while serving, giving the SQLite copy a 20-second deadline even when writes
-restart it. The stopped backup can finish a copy that keeps making progress.
-A busy attempt or an expired copy returns retryable `DATABASE_BUSY`.
-An unsuccessful bounded attempt removes its partial bundle. A completed
-backup reports its bundle directory identity and `snapshot_at_ms`, the time
-the SQLite copy completed, separately from the manifest.
+restart it. Pre-merge and stopped backups can take longer while progressing.
+All three allow 5 seconds of continuous contention and 20 seconds of
+contention across the copy. A busy or locked callback, or a successful step
+with a flat or rising remaining page count, starts a wait. A decrease from
+the previous successful step ends the continuous wait. After a restart, time
+spent re-copying pages still counts toward the cumulative limit until fewer
+pages remain than on any previous pass. Each interval counts only once.
+SQLite callbacks enforce these limits. A completed copy needs no further
+contention retries, but the online deadline still applies on the final step.
+
+For a WAL source, all three paths read the commit identity in one read
+transaction and keep that snapshot through the last SQLite step. Writers
+can commit during the copy without restarting it. Later commits stay on
+the source. The reader releases its snapshot on success or failure. For
+DELETE sources, writers can still commit between steps and restart the copy.
+After copying, the writer switches the private snapshot to DELETE journaling
+before it closes and publishes the bundle. The source keeps its journal mode.
+The completed snapshot opens read-only from a read-only directory as a
+single SQLite file.
+
+A completed backup reports its bundle directory identity and the last
+included `commit_seq` and `commit_id` as strings from the verified copy.
+Compare both with the inspected manifest's `metadata` to confirm the restore
+boundary. `snapshot_at_ms` records when SQLite finished copying, which can
+be later than the last included commit. The result also includes `copy_seconds`
+for SQLite alone, `busy_callbacks` and `busy_seconds` for busy or locked steps,
+and `stalled_steps` and `stall_seconds` for steps without new progress.
+These measures stay outside the manifest. A timeout or busy error returns
+retryable `DATABASE_BUSY` with the same measures and `bundle_path` in its
+evidence. The exception text includes the measures for pre-merge diagnostics.
+Busy failures and unsuccessful bounded attempts remove their partial bundle.
+
 Ready backup media first try a Darwin copy-on-write clone from the verified
 source descriptor, then fall back to the exclusive independent byte copy if
 the clone is unavailable or fails. Both paths verify the size, hash and stable

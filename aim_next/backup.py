@@ -17,6 +17,102 @@ from .recovery_io import RecoveryError, require
 
 MANIFEST_LIMIT = 16 * 1024 * 1024
 SQLITE_COPY_TIMEOUT_SECONDS = 20.
+SQLITE_BUSY_STREAK_SECONDS = 5.
+
+
+class _CopyProgress:
+    """Bound observed contention independently of the optional wall deadline."""
+
+    def __init__(self, root, bounded):
+        self.root = root
+        self.bounded = bounded
+        self.remaining = self.min_remaining = None
+        self.repeated = False
+        self.stall_since = None
+        self.busy = False
+        self.copy_seconds = self.busy_seconds = self.stall_seconds = 0.
+        self.busy_callbacks = self.stalled_steps = 0
+
+    def copy(self, source, snapshot):
+        self.started = time.perf_counter()
+        try:
+            source.backup(snapshot, pages=64, progress=self, sleep=.01)
+            self.copy_seconds = time.perf_counter() - self.started
+        except sqlite3.Error:
+            self._sample()
+            raise
+
+    def _sample(self):
+        # Charge the interval *after* a stalled callback, including the wait
+        # until the next successful step. A late first BUSY starts at zero.
+        elapsed = time.perf_counter() - self.started
+        if self.busy:
+            self.busy_seconds += elapsed - self.copy_seconds
+        elif self.repeated:
+            self.stall_seconds += elapsed - self.copy_seconds
+        self.copy_seconds = elapsed
+
+    def __call__(self, status, remaining, total):
+        self._sample()
+        # CPython 3.9 lacks SQLITE_BUSY/LOCKED constants. These steps can
+        # report stale counts, so use only SQLITE_OK to track page progress.
+        self.busy = status in (5, 6)
+        self.repeated = status == 0 and self.min_remaining is not None and remaining >= self.min_remaining
+        if self.busy:
+            self.busy_callbacks += 1
+        elif self.repeated:
+            self.stalled_steps += 1
+
+        # Deploy keeps its wall deadline on every callback. SQLITE_DONE needs
+        # no more retries, even if the final step crossed a contention limit.
+        if self.bounded and self.copy_seconds >= SQLITE_COPY_TIMEOUT_SECONDS:
+            raise self.busy_error()
+        if status == 101:
+            return
+        if (self.busy_seconds + self.stall_seconds >= SQLITE_COPY_TIMEOUT_SECONDS
+                or (self.stall_since is not None
+                    and self.copy_seconds - self.stall_since >= SQLITE_BUSY_STREAK_SECONDS)):
+            raise self.busy_error()
+
+        # A restarted pass can advance locally while re-copying old pages.
+        # Only the cumulative budget charges that work until a new minimum.
+        stalled = status == 0 and self.remaining is not None and remaining >= self.remaining
+        if (self.busy or stalled) and self.stall_since is None:
+            self.stall_since = self.copy_seconds
+        if status == 0:
+            previous = total if self.remaining is None else self.remaining
+            if remaining < previous:
+                self.stall_since = None
+            self.remaining = remaining
+            if not self.repeated:
+                self.min_remaining = remaining
+
+    def telemetry(self):
+        return dict(copy_seconds=self.copy_seconds, busy_seconds=self.busy_seconds,
+                    busy_callbacks=self.busy_callbacks, stall_seconds=self.stall_seconds,
+                    stalled_steps=self.stalled_steps)
+
+    def busy_error(self):
+        # The installed pre-merge tool sees the exception text on failure.
+        metrics = self.telemetry()
+        detail = ', '.join(f'{key}={value}' for key, value in metrics.items())
+        return RecoveryError('DATABASE_BUSY', f'DATABASE_BUSY during backup ({detail})',
+                             retryable=True, evidence=dict(bundle_path=str(self.root), **metrics))
+
+
+@contextmanager
+def _pin_wal_snapshot(source):
+    # A long read in rollback mode would block writers between backup steps.
+    if source.execute('PRAGMA main.journal_mode').fetchone() != ('wal',):
+        yield None
+        return
+    source.execute('BEGIN')
+    try:
+        # BEGIN is deferred. Read the boundary now to establish the snapshot
+        # before the first step, and check it against the private copy later.
+        yield io.metadata(source, 'BUNDLE_INVALID')
+    finally:
+        source.rollback()
 
 
 def media_rows(db):
@@ -113,6 +209,7 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
     bundle_identity = None
     complete = False
     discard_partial = bounded_copy
+    progress = _CopyProgress(root, bounded_copy)
     try:
         root.mkdir(mode=0o700)
         bundle_identity = io.identity(io.checked(root, True, 'BUNDLE_INVALID'))
@@ -121,27 +218,28 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
         fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         os.close(fd)
         with authority.shared() as fence, blob_lock(authority):
-            with io.connection(path, code='ORIGINAL_UNAVAILABLE', policy='live') as source:
+            with io.connection(path, code='ORIGINAL_UNAVAILABLE', require_delete=False, policy='live') as source:
                 snapshot = sqlite3.connect(str(target), isolation_level=None)
                 try:
-                    started = time.perf_counter()
-                    def progress(status, remaining, total):
-                        # CPython 3.9 exposes callback result numbers, not the
-                        # SQLITE_BUSY/LOCKED constants introduced later.
-                        # A writer can restart the copy without a busy status.
-                        elapsed = time.perf_counter() - started
-                        if ((bounded_copy and elapsed >= SQLITE_COPY_TIMEOUT_SECONDS)
-                                or (status in (5, 6) and elapsed >= .25)):
-                            raise RecoveryError('DATABASE_BUSY', retryable=True)
                     with timings.phase('copy'):
-                        source.backup(snapshot, pages=64, progress=progress, sleep=.01)
-                    snapshot_at_ms = time.time_ns() // 1_000_000
+                        # The target is private. Exclusive locking keeps SQLite
+                        # from leaving shared-memory sidecars during conversion.
+                        snapshot.execute('PRAGMA main.locking_mode=EXCLUSIVE')
+                        with _pin_wal_snapshot(source) as pinned:
+                            progress.copy(source, snapshot)
+                            snapshot_at_ms = time.time_ns() // 1_000_000
+                        if snapshot.execute('PRAGMA main.journal_mode=DELETE').fetchone() != ('delete',):
+                            raise RecoveryError('BACKUP_UNCONFIRMED', 'The snapshot could not switch to DELETE journaling')
                 finally:
                     snapshot.close()
+                for suffix in ('-journal', '-wal', '-shm'):
+                    if os.path.lexists(str(target) + suffix):
+                        raise RecoveryError('BACKUP_UNCONFIRMED', 'The snapshot has a SQLite sidecar')
                 fence.verify()
             with io.connection(target, code='BUNDLE_INVALID') as snapshot:
                 snapshot.execute('BEGIN')
                 metadata = io.metadata(snapshot, 'BUNDLE_INVALID')
+                require(pinned is None or metadata == pinned, 'BACKUP_UNCONFIRMED')
                 require(metadata['instance_id'] == instance_id and all(metadata[k] == v for k,v in expected_binding.items()),
                         'BUNDLE_INVALID')
                 media = media_rows(snapshot)
@@ -168,16 +266,18 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
             os.replace(temporary, root/'manifest.json')
             io.flush_path(root, True)
         result = dict(bundle_path=str(root), bundle_digest=io.digest_record(manifest), bundle_identity=bundle_identity,
-                      snapshot_at_ms=snapshot_at_ms, timings_seconds=timings.seconds)
+                      commit_seq=metadata['commit_seq'], commit_id=metadata['commit_id'],
+                      snapshot_at_ms=snapshot_at_ms, timings_seconds=timings.seconds, **progress.telemetry())
         complete = True
         return result
     except RecoveryError as error:
         discard_partial = discard_partial or error.code == 'DATABASE_BUSY'
         raise
     except (OSError, sqlite3.Error, KeyboardInterrupt, ValueError, UnicodeError) as error:
-        code = 'DATABASE_BUSY' if io.busy(error) else 'BACKUP_UNCONFIRMED'
-        discard_partial = discard_partial or code == 'DATABASE_BUSY'
-        raise RecoveryError(code, retryable=code == 'DATABASE_BUSY', evidence={'bundle_path': str(root)}) from error
+        if io.busy(error):
+            discard_partial = True
+            raise progress.busy_error() from error
+        raise RecoveryError('BACKUP_UNCONFIRMED', evidence={'bundle_path': str(root)}) from error
     finally:
         if discard_partial and not complete and bundle_identity is not None:
             try:

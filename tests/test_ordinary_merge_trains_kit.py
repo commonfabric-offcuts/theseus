@@ -837,7 +837,7 @@ class LandingScriptsMultiItemTest(unittest.TestCase):
         instance_dir.mkdir(parents=True, exist_ok=True)
         profile = root / "profile.json"
         profile.write_text(json.dumps({
-            "v": 2,
+            "v": 2, "instance_id": "inst-1",
             "db_path": str((instance_dir / "data.sqlite3").resolve()),
             "actor_id": "neon",
         }) + "\n", encoding="utf-8")
@@ -1016,12 +1016,16 @@ class LandingScriptsMultiItemTest(unittest.TestCase):
                 f"#!{sys.executable}\n"
                 "import json, sys\n"
                 "num = int(sys.argv[sys.argv.index('item') + 2])\n"
+                "from pathlib import Path\n"
+                "marker = Path(__file__).with_suffix(f'.busy-{num}')\n"
+                "if not marker.exists():\n"
+                "    marker.touch()\n    print('DATABASE_BUSY: unavailable', file=sys.stderr)\n    sys.exit(75)\n"
                 f"items = {items!r}\n"
                 f"heads = {dict(zip(items, heads))!r}\n"
                 "pieces = [{'id': f'p-{num}', 'kind': 'piece', 'freeze': {'head_commit': heads[num], 'at_ms': 1699999999000},"
                 " 'approval': {'at_ms': 1700000000000}},"
                 f" {{'id': 'r-750', 'kind': 'release', 'items': items, 'commit': {merge!r}}}]\n"
-                "print(json.dumps({'item': {'title': f'Title {num}', 'pieces': pieces}}))\n",
+                "print(json.dumps({'instance_id': 'inst-1', 'item': {'title': f'Title {num}', 'pieces': pieces}}))\n",
                 encoding="utf-8",
             )
             fake_cli.chmod(0o700)
@@ -1175,7 +1179,7 @@ class LandingScriptsMultiItemTest(unittest.TestCase):
                 "import json, sys\n"
                 "args = sys.argv[1:]\n"
                 "if 'releases' in args:\n"
-                f"    print(json.dumps({{'items': [{{'release': 749, 'commit': {base!r}}}]}}))\n"
+                f"    print(json.dumps({{'instance_id': 'inst-1', 'items': [{{'release': 749, 'commit': {base!r}}}]}}))\n"
                 "elif 'binding' in args:\n"
                 "    print(json.dumps({'v': 1, 'binding': {'instance_id': 'inst-1', 'actor_id': 'seat'}}))\n"
                 "elif 'view' in args:\n"
@@ -1567,13 +1571,13 @@ class CompareAutoBisectTest(unittest.TestCase):
                 "import json, sys\n"
                 "args = sys.argv[1:]\n"
                 "if 'releases' in args:\n"
-                f"    print(json.dumps({{'items': [{{'release': 809, 'commit': {base!r}}}]}}))\n"
+                f"    print(json.dumps({{'instance_id': 'inst-1', 'items': [{{'release': 809, 'commit': {base!r}}}]}}))\n"
                 "elif 'binding' in args:\n"
                 "    print(json.dumps({'v': 1, 'binding': {'instance_id': 'inst-1', 'actor_id': 'bisect-fixture'}}))\n"
                 "elif 'view' in args:\n"
                 f"    print(json.dumps({{'instance_id': 'inst-1', 'workspace_id': 'first-steps', 'facts': {{'release_options': {offer_options!r}}}}}))\n"
                 "elif 'item' in args:\n"
-                "    print(json.dumps({'item': {'piece': {'id': 'p-101', 'kind': 'piece', 'topic': {'id': 't-train'}}, 'stage': {'stage_id': 'wait'}}}))\n"
+                "    print(json.dumps({'instance_id': 'inst-1', 'item': {'piece': {'id': 'p-101', 'kind': 'piece', 'topic': {'id': 't-train'}}, 'stage': {'stage_id': 'wait'}}}))\n"
                 "else:\n"
                 "    print(json.dumps({}))\n",
                 encoding="utf-8",

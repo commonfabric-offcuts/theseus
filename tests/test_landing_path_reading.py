@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -11,6 +12,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 from tools.landing import landing_path_reading as tool
+from tools.landing import cleanup_released_work as cleanup
 from tools.landing import compare_ordinary, release_group
 
 
@@ -79,6 +81,164 @@ class BindingReadCase(unittest.TestCase):
             self.check_lookup([_answer({"error": error}, 75)], "The tool returned an invalid binding error")
         self.check_lookup([subprocess.CompletedProcess([], 0, b"{", b"DATABASE_BUSY")],
                           "The tool returned no complete JSON (exit 0)")
+
+
+class BoardReadCase(unittest.TestCase):
+    def setUp(self):
+        self.binding = {"actor_id": "builder", "instance_id": "i"}
+        self.cli = ["bound-cli", "--profile", "selected"]
+        self.busy = _answer({"recorded": False, "error": {"code": "DATABASE_BUSY", "retryable": True,
+                                                         "message": "Temporarily unavailable"}}, 75)
+        with patch.object(tool.config, "cli", return_value=self.cli), \
+                patch.object(tool, "_run", return_value=_answer({"v": 1, "binding": self.binding})):
+            self.recorder = tool.Recorder({"seat": "builder", "coordinator": "/fixture", "work": "/fixture",
+                                           "workspace": "first"})
+
+    def test_cleanup_retries_just_the_busy_page_with_identical_input(self):
+        first = _answer({"instance_id": "i", "items": [{"release": 9}], "next_cursor": "next"})
+        last = _answer({"instance_id": "i", "items": [{"release": 8}], "next_cursor": None})
+        with patch.object(tool, "_run", side_effect=[first, self.busy, last]) as run, patch("time.sleep") as sleep:
+            self.assertEqual(cleanup.releases({}, {8}, recorder=self.recorder), [{"release": 9}, {"release": 8}])
+        sleep.assert_called_once()
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(run.call_args_list[1], run.call_args_list[2])
+        argv, data = run.call_args.args
+        self.assertEqual(argv, [*self.cli, "view", "-"])
+        self.assertEqual(json.loads(data), {"v": 1, "binding": self.binding,
+                         "view": {"name": "releases", "args": {"limit": 50, "order": "deployment", "cursor": "next"}}})
+
+    def test_cleanup_runs_once_after_busy_and_never_on_persistent_contention(self):
+        latest = _answer({"instance_id": "i", "items": [{"release": 8, "items": [71], "source": "deploy"}]})
+        busy = subprocess.CompletedProcess([], 75, b"", b"DATABASE_BUSY: unavailable")
+        with tempfile.TemporaryDirectory() as work, patch.object(cleanup, "Recorder", return_value=self.recorder), \
+                patch.object(cleanup, "clean") as clean, patch("time.sleep") as sleep:
+            settings = {"work": work}
+            with patch.object(tool, "_run", side_effect=[busy, latest]):
+                cleanup.prune_before_backup(settings)
+            clean.assert_called_once_with(settings, 71, 8, recorder=self.recorder)
+            clean.reset_mock()
+            sleep.reset_mock()
+            with patch.object(tool, "_run", return_value=busy) as run:
+                with self.assertRaisesRegex(tool.Refused, "DATABASE_BUSY: unavailable"):
+                    cleanup.prune_before_backup(settings)
+                self.assertEqual(run.call_count, 6)
+                self.assertEqual(sleep.call_count, 5)
+                clean.assert_not_called()
+
+    def test_busy_requires_consistent_unrecorded_refusal_and_exit_75(self):
+        error = {"code": "DATABASE_BUSY", "message": "busy"}
+        for result in (_answer({"error": error}, 1), _answer({"error": error}, 0),
+                       _answer({"error": dict(error, retryable=False)}, 75),
+                       _answer({"error": error, "recorded": True}, 75),
+                       _answer({"error": error, "instance_id": "other"}, 75),
+                       _answer({"error": error, "binding": self.binding}, 75),
+                       _answer({"error": {"code": "BINDING_MISMATCH"}}, 75),
+                       _answer({"error": {"code": "AUTHORITY_BUSY", "message": "DATABASE_BUSY"}}, 75),
+                       subprocess.CompletedProcess([], 75, b"partial", b"DATABASE_BUSY: busy"),
+                       subprocess.CompletedProcess([], 75, b"", b"DATABASE_BUSY: busy\nFORBIDDEN: stop")):
+            with self.subTest(result=result), patch.object(tool, "_run", return_value=result) as run, \
+                    patch("time.sleep") as sleep:
+                with self.assertRaises(tool.Refused):
+                    self.recorder.view("operation", {})
+                run.assert_called_once()
+                sleep.assert_not_called()
+
+    def test_only_a_matching_topic_header_can_precede_the_busy_refusal(self):
+        header = {"instance_id": "i", "topic": {"id": "t", "title": "a\u2028b\u2029c"}}
+        busy = {"instance_id": "i", "error": {"code": "DATABASE_BUSY", "retryable": True}}
+        page = {"instance_id": "i", "items": []}
+        cli = self.cli + ["--json"]
+        args = ["read", "t", "--after", "6", "--limit", "1"]
+
+        def response(code, *rows):
+            raw = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+            return subprocess.CompletedProcess([], code, raw, "")
+
+        ok = response(0, header, page)
+        with patch("subprocess.run", side_effect=[response(75, header, busy), ok]) as run, patch("time.sleep") as sleep:
+            self.assertEqual(tool.board_reads.read_json(cli, args, "i"), (ok.stdout, [header, page]))
+            self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+            sleep.assert_called_once()
+
+        foreign = response(0, dict(header, topic={"id": "other"}), page)
+        with patch("subprocess.run", return_value=foreign) as run:
+            with self.assertRaisesRegex(ValueError, "requested topic"):
+                tool.board_reads.read_json(cli, args, "i")
+            run.assert_called_once()
+
+        for command, prefix, refusal in (
+                (args, [dict(header, topic={"id": "other"})], busy),
+                (args, [dict(header, instance_id="other")], busy),
+                (args, [{"topic": header["topic"]}], busy),
+                (args, [dict(header, items=[])], busy),
+                (args, [dict(header, error={})], busy),
+                (args, [header, page], busy),
+                (args, [header], dict(busy, instance_id="other")),
+                (args, [header], {"error": busy["error"]}),
+                (args, [header], dict(busy, recorded=True)),
+                (args, [header], dict(busy, error={"code": "AUTHORITY_BUSY"})),
+                (["item", "first", "8"], [header], busy)):
+            result = response(75, *prefix, refusal)
+            with self.subTest(command=command, result=result), patch("subprocess.run", return_value=result) as run, \
+                    patch("time.sleep") as sleep:
+                with self.assertRaisesRegex(ValueError, "exited 75"):
+                    tool.board_reads.read_json(cli, command, "i")
+                run.assert_called_once()
+                sleep.assert_not_called()
+
+    def test_busy_item_keeps_unicode_separators_inside_the_json_record(self):
+        cli = self.cli + ["--json"]
+        args = ["item", "first", "8"]
+        busy = subprocess.CompletedProcess([], 75, "", "DATABASE_BUSY: unavailable")
+        for separator in ("\u2028", "\u2029", "\u0085"):
+            item = {"instance_id": "i", "item": {"number": 8, "description": "before" + separator + "after"}}
+            context = {"work_context": {"instance_id": "i"}}
+            raw = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in (item, context))
+            success = subprocess.CompletedProcess([], 0, raw, "")
+            with self.subTest(separator=separator), patch("subprocess.run", side_effect=[busy, success]) as run, \
+                    patch("time.sleep") as sleep:
+                self.assertEqual(tool.board_reads.read_json(cli, args, "i"), (raw, [item]))
+                sleep.assert_called_once()
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+
+    def test_direct_read_requires_each_view_and_its_optional_context_to_confirm_identity(self):
+        item = {"instance_id": "i", "item": {"number": 8}}
+        context = {"work_context": {"instance_id": "i"}}
+        for rows, valid in (([item], True), ([item, context], True), ([{"item": {}}, context], False),
+                            ([item, {"items": []}], False), ([item, {"work_context": {"instance_id": "other"}}], False)):
+            raw = "".join(json.dumps(row) + "\n" for row in rows)
+            response = subprocess.CompletedProcess([], 0, raw, "")
+            with self.subTest(rows=rows), patch("subprocess.run", return_value=response) as run:
+                args = (self.cli + ["--json"], ["item", "first", "8"], "i")
+                if valid:
+                    self.assertEqual(tool.board_reads.read_json(*args), (raw, [item]))
+                else:
+                    with self.assertRaisesRegex(ValueError, "confirm the selected instance"):
+                        tool.board_reads.read_json(*args)
+                run.assert_called_once()
+
+    def test_budget_expires_during_read_or_sleep(self):
+        for ticks, sleeps in (((0, 60), 0), ((0, 0, 60), 1)):
+            with self.subTest(ticks=ticks), patch("time.monotonic", side_effect=ticks), \
+                    patch.object(tool, "_run", return_value=self.busy) as run, patch("time.sleep") as sleep:
+                with self.assertRaisesRegex(tool.Refused, "DATABASE_BUSY"):
+                    cleanup.releases({}, {8}, recorder=self.recorder)
+                run.assert_called_once()
+                self.assertEqual(sleep.call_count, sleeps)
+
+    def test_chart_write_preserves_the_code_and_both_streams_without_replay(self):
+        self.busy.stderr = b"separate diagnostic"
+        with tempfile.TemporaryDirectory() as root, patch.object(tool, "_run", return_value=self.busy) as run, \
+                patch("sys.stderr", new_callable=io.StringIO) as diagnostics:
+            pending = Path(root) / "event.pending"
+            pending.touch()
+            with self.assertRaisesRegex(tool.Refused, "DATABASE_BUSY: Temporarily unavailable"):
+                self.recorder._refresh_chart_event("m-chart", pending)
+            self.assertTrue(pending.exists())
+            run.assert_called_once()
+            self.assertIn(self.busy.stdout.decode(), diagnostics.getvalue())
+            self.assertIn(self.busy.stderr.decode(), diagnostics.getvalue())
 
 
 class LandingPathReadingCase(unittest.TestCase):
