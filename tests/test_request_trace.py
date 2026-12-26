@@ -230,7 +230,7 @@ with sqlite3.connect(uri, uri=True, timeout=0, isolation_level=None) as db:
     def test_http_read_cause_is_bounded_and_absent_from_commands(self):
         httpd = self.serve_reads()
         with patch.dict(os.environ, {SETTING: self.setting}):
-            for cause in ('changes_topic', 'changes_actor', 'sidebar_check', 'edit', 'reaction'):
+            for cause in ('changes_topic', 'changes_actor', 'sidebar_check', 'edit', 'reaction', 'wheelhouse', 'open_dossiers'):
                 self.read_http(httpd, cause)
                 self.assertEqual(self.records()['view/workspaces']['read_cause'], cause)
             for supplied in ((), ('edit:m-private',), ('a-private',), ('x' * 8000,), ('edit', 'reaction'),

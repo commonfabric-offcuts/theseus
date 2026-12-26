@@ -29,7 +29,7 @@ configuration = ContextVar('sqlite_request_trace_configuration', default=None)
 _READ_CAUSES = frozenset({
     'changes_topic', 'changes_actor', 'changes_workspace', 'sidebar_check', 'rail_view',
     'topic', 'acts', 'actors', 'topic_workspace', 'workspace_members', 'availability', 'starred',
-    'dossier_move', 'dossier_view', 'dossier_draft', 'topic_links', 'reader_writing',
+    'dossier_move', 'open_dossiers', 'dossier_view', 'dossier_draft', 'topic_links', 'reader_writing',
     'memory', 'notebook', 'knowledge', 'knowledge_card', 'wiki_discussions', 'wiki_documents', 'wiki_photos',
     'whisper', 'reaction', 'question', 'withdrawal', 'removal', 'design', 'edit', 'edit_placement',
     'answered_in', 'yours', 'edit_session', 'discussion', 'wheelhouse',

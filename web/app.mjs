@@ -5150,7 +5150,8 @@ function registerOneDossierWorkflow(view) {
   const open = id => { if (target() && view.enabled) void Promise.resolve(view.open(id)).catch(status); };
   const wheelOptions = {
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
-    bootstrap, topicId, viewer: bootstrap.actor, read: readRecordCover, nameOf: displayActor,
+    bootstrap, topicId, viewer: bootstrap.actor,
+    read: (view, args) => readRecordCover(view, args, 'wheelhouse'), nameOf: displayActor,
     openDestination, openComingUp,
     open: id => view.enabled ? open(id) : run(() => jumpOpenDossier(id, target)),
     reply: (row, opener) => run(() => replyToChoice(row, opener)),
@@ -5422,7 +5423,7 @@ function registerOneDossierWorkflow(view) {
 }
 
 // The page's reply stacks and what the person does to them, made with the first messages.
-async function readRecordCover(view, args) {
+async function readRecordCover(view, args, readCause) {
   const paging = views?.dossierPaging, access = listAccessEpoch, sourceViews = views;
   if (!registry || !openDossierPage(paging, access)) return null;
   if (stackFeed?.singleDossierWorkflow?.flight) {
@@ -5430,7 +5431,7 @@ async function readRecordCover(view, args) {
     if (views !== sourceViews || !openDossierPage(paging, access)) return null;
   }
   let answer, failure;
-  try { answer = await registry.cleanup.list(options => api.view(view, args, options)); }
+  try { answer = await registry.cleanup.list(options => api.view(view, args, { ...options, readCause })); }
   catch (error) { failure = error; }
   if (stackFeed?.singleDossierWorkflow?.flight) await stackFeed.singleDossierWorkflow.flight;
   await pressHold.over();
@@ -10110,7 +10111,7 @@ async function readOpenDossiers(args, current, tag, { whileBusy } = {}) {
     answer = checkedView(await registry.cleanup.list(options =>
       api.view(tag ? 'topic_open_dossiers_by_tag' : 'topic_open_dossiers',
         { topic_id: topicId, ...args, ...workflow, ...(tag ? { name: tag.name } : { include_notices: true }) },
-        { ...options, whileBusy })), bootstrap.instance_id);
+        { ...options, whileBusy, readCause: 'open_dossiers' })), bootstrap.instance_id);
   } finally {
     // Even a read started before lift repaints the Dock on success or error.
     if (center?.flight) await center.flight;
@@ -14782,7 +14783,9 @@ async function initializeOutcomePage(route) {
     let refreshSerial=0,permitted=false;
     let targetReady = false;
     outcomeWheelhouse = new TopicWheelhouse({
-      bootstrap, workspaceId: route.id, viewer: bootstrap.actor, read: pipelineView, openComingUp,
+      bootstrap, workspaceId: route.id, viewer: bootstrap.actor,
+      read: async (name, args) => checkedView(
+        await api.view(name, args, { readClass: 'foreground', readCause: 'wheelhouse' }), bootstrap.instance_id), openComingUp,
       authority: () => bootstrap.authority, command: (request, options) => api.command(request, options),
       status, nameOf: displayActor, openDestination, current: () => current() && permitted && !shell.peopleFenced,
       pill: id => participantPill(outcomeMembers?.find(person => person.actor_id === id) ?? { actor_id: id }),
