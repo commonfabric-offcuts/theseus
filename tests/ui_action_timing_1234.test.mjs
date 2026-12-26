@@ -318,6 +318,34 @@ test('Health exposes incomplete and drop limits alongside own slowest observatio
   assert.match(line.details.join(' '), /Frame callbacks do not prove pixels/); assert.match(line.details.join(' '), /loaded build loaded-build/);
 });
 
+test('a crowded reply open spends bytes on one call name per request and keeps its phases', async () => {
+  let id = 0;
+  const f = fixture({ uuid: () => String(++id).padStart(36, 'a') });
+  const trace = f.owner.begin('reply_open');
+  const names = ['topic_messages', 'message_acts', 'stack_positions'];
+  const api = new Api('fixture-token', async () => {
+    f.advance(120);
+    return new Response(JSON.stringify({ instance_id: 'instance' }),
+      { headers: { 'Server-Timing': 'aim_admission;dur=2, aim_store;dur=8' } });
+  });
+  for (const name of names) {
+    for (let n = 0; n < 2; n++) trace.mark('api_queue');
+    await api.attempt('/api/view', { name }, { timing: trace });
+  }
+  trace.finish();
+
+  const original = JSON.stringify(trace.row);
+  const withoutCalls = JSON.stringify(trace.row, (key, value) => key === 'call' ? undefined : value);
+  const addedBytes = names.reduce((total, name) => total + Buffer.byteLength(`,"call":"${name}"`), 0);
+  assert.equal(Buffer.byteLength(original) - Buffer.byteLength(withoutCalls), addedBytes);
+  assert.deepEqual(trace.row.phases.filter(phase => phase.call).map(phase => [phase.name, phase.call]),
+    names.map(name => ['fetch_dispatch', name]));
+  const bytes = Buffer.byteLength(original);
+  assert.ok(bytes > 3700 && bytes <= 4096, `crowded trace is ${bytes} bytes`);
+  assert.equal(trace.snapshot().phases.length, trace.row.phases.length);
+  assert.equal(trace.snapshot().dropped_phases, 0);
+});
+
 test('Health shows the slowest named request and latest sends without guessing old or unfinished calls', async () => {
   const f = fixture(), trace = f.owner.begin('send');
   const api = new Api('fixture-token', async (_url, options) => {
@@ -333,22 +361,20 @@ test('Health shows the slowest named request and latest sends without guessing o
   trace.finish();
   const row = trace.snapshot();
   assert.equal(row.phases.find(phase => phase.name === 'api_queue').call, undefined);
-  assert.deepEqual(row.phases.filter(phase => phase.name === 'response_headers').map(phase => phase.call),
-    ['topic_messages', 'message.send']);
+  assert.deepEqual(row.phases.filter(phase => phase.call).map(({ name, call }) => [name, call]),
+    ['topic_messages', 'message.send', 'workspace_team'].map(call => ['fetch_dispatch', call]));
   for (const phase of row.phases.filter(phase => phase.call)) assert.ok(phase.request);
   assert.doesNotMatch(JSON.stringify(row), /private-topic|private writing|should_not_be_kept/);
   assert.ok(Buffer.byteLength(JSON.stringify(row)) < 3900);
   assert.ok(row.phases.length < 32);
 
-  const compact = structuredClone(row);
-  for (const phase of compact.phases) if (phase.name !== 'fetch_dispatch') delete phase.call;
   const oldTab = f.owner.begin('send').snapshot();
   oldTab.outcome = 'complete'; oldTab.build = 'earlier-build';
   const now = 1000000;
   const line = healthLines({ runner: {}, agents: [], tab_performance: {
     retained: 2, record_limit: 256, retention_ms: 3600000, window_start_ms: now, window_end_ms: now,
     counts: { complete: 2, failed: 0, incomplete: 0, running: 0 }, cap_dropped: 0, expired: 0, local_lost: 0,
-    report_failures: 0, slowest: [{ ...row, kind: 'reply_open' }], latest_sends: [compact, oldTab], unfinished: [],
+    report_failures: 0, slowest: [{ ...row, kind: 'reply_open' }], latest_sends: [row, oldTab], unfinished: [],
   } }, { now }).find(line => line.key === 'action-timing');
   const details = line.details.slice(3, 7);
   assert.match(details[0], /^reply_open: 92 ms · complete · slowest call topic_messages 80 ms · loaded build loaded-build/);

@@ -597,12 +597,12 @@ export class Api {
     timingCall(timing, 'link', operation);
     timingCall(timing, 'count', 'requests');
     const call = path === '/api/view' ? data.name : path === '/api/command' ? data.kind : undefined;
-    const fields = { request: request ?? null, operation, ...(request && call ? { call } : {}) };
+    const fields = { request: request ?? null, operation };
     // Only this opaque identity may match a ResourceTiming entry. No URL is recorded.
     const tagged = request && timingCall(timing, 'wantsResourceTag') !== false;
     const url = tagged ? path + '?__aim_timing=' + encodeURIComponent(request) : path;
     if (path === '/api/view') timingCall(timing, 'mark', 'followup_read', fields);
-    timingCall(timing, 'mark', 'fetch_dispatch', fields);
+    timingCall(timing, 'mark', 'fetch_dispatch', { ...fields, call });
     if (path === '/api/view') this.openingTiming?.starAttempt?.(data.name);
     let response;
     try {

@@ -49,19 +49,17 @@ function trimReportPhases(row, tooLarge, below) {
   }
 }
 
-function compactRequestDetails(row) {
-  const dispatches = new Map(row.phases
-    .filter(phase => phase.name === 'fetch_dispatch' && phase.request)
-    .map(phase => [phase.request, phase]));
-  // Every milestone can recover the operation and call through its dispatch.
-  const phases = row.phases.map(phase => {
-    const dispatch = dispatches.get(phase.request);
-    if (!dispatch || dispatch === phase) return phase;
-    const compact = { ...phase };
-    if (dispatch.operation === phase.operation) compact.operation = null;
-    if (dispatch.call === phase.call) delete compact.call;
-    return compact;
-  });
+function compactRequestOperations(row) {
+  const operations = new Map();
+  for (const phase of row.phases) {
+    if (phase.name === 'fetch_dispatch' && phase.request && phase.operation) {
+      operations.set(phase.request, phase.operation);
+    }
+  }
+  // The dispatch still correlates the operation with every milestone sharing its request ID.
+  const phases = row.phases.map(phase =>
+    phase.name !== 'fetch_dispatch' && operations.get(phase.request) === phase.operation
+      ? { ...phase, operation: null } : phase);
   return { ...row, phases };
 }
 
@@ -265,7 +263,7 @@ class ActionTrace {
         this.row.phases.splice(index, 1);
       }
       const phase = { name, at_ms: finite(at_ms), duration_ms: duration_ms === null ? null : finite(duration_ms), request, operation, clock };
-      if (request && typeof call === 'string' && callIdentifier.test(call)) phase.call = call;
+      if (name === 'fetch_dispatch' && request && typeof call === 'string' && callIdentifier.test(call)) phase.call = call;
       this.row.phases.push(phase);
     });
   }
@@ -341,7 +339,7 @@ class ActionTrace {
     if (row.kind === 'send') {
       trimReportPhases(row, tooLarge, admissionPriority);
       if (!tooLarge(row)) return row;
-      const compact = compactRequestDetails(row);
+      const compact = compactRequestOperations(row);
       trimReportPhases(compact, tooLarge, requestPriority);
       if (!tooLarge(compact)) return compact;
       // If the required milestones still cannot fit, retain the original links for survivors.
