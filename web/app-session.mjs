@@ -599,7 +599,7 @@ export class EditorRegistry {
   }
 
   async open(sourceRef, { topicId, opener, mode = 'reply', replyCard = null, fromCardReply = false, timing = null,
-    previewSource = null, currentSource = () => true, openingTrigger, linkedWriting = null } = {}) {
+    previewSource = null, currentSource = () => true, openingTrigger, linkedWriting = null, inspectArchive = false } = {}) {
     // Reserve before local keeping so queued cleanup cannot overtake the open.
     let foreground = this.cleanup.foreground();
     const token = ++this.generation;
@@ -695,7 +695,7 @@ export class EditorRegistry {
     const source = sourceUnavailable ? { instance_id: this.bootstrap.instance_id, source_ref: copy(sourceRef),
       topic_id: topicId ?? null, title: 'Source unavailable', body: '', attachments: [] } : sourceAnswer;
     const presentation = { token, source, sourceAuthority, sourceUnavailable, destinationAvailable: state.destination_available,
-      editors: { reply, note }, mode, opener, mark: state.mark ?? null, replyCard, fromCardReply, timing };
+      editors: { reply, note }, mode, opener, mark: state.mark ?? null, replyCard, fromCardReply, timing, inspectArchive };
     this.pendingOpen = null;
     this.current = presentation; await this.present(presentation);
     if (token !== this.generation || this.disposed) return null;

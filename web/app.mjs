@@ -1328,6 +1328,9 @@ function noteRead() {
   if (source) {
     sightNewArrivals();
     if (registry.current.sourceUnavailable || source.source_ref.kind !== 'message' || source.topic_id !== topic.id) return;
+    // An explicit look at an archived dossier leaves its reading state
+    // alone. Stepping to a different message gets a new presentation.
+    if (registry.current.inspectArchive) return;
     views.opened(source.seq);
     const { id } = source.source_ref, revision = revisionOf(source);
     const item = views.messages.get(id);
@@ -2278,7 +2281,7 @@ function rememberEditBodyClick(id, card, event, opened) {
 }
 // act: what the person's act of reading captured (Marks.capture), for a card
 // or Read it; every other open passes none and clears nothing.
-async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null, replyTopicId = topic.id, sourceShown = null, linkedWriting = null, still = () => true } = {}) {
+async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null, replyTopicId = topic.id, sourceShown = null, linkedWriting = null, still = () => true, inspectArchive = false } = {}) {
   if (!still()) return null;
   if (holdCardReplyRestores && !linkedWriting) { status('Reply recovery is not ready.'); return null; }
   if (reader.pendingSource) reader.finishClose();
@@ -2300,7 +2303,7 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
         return release;
       },
     } : {};
-    const presentation = await marks.open(registry, ref, { topicId: replyTopicId, opener, mode, replyCard, fromCardReply, timing, openingTrigger: sourceShown ? 'linked_reader' : undefined, linkedWriting, ...preview }, act);
+    const presentation = await marks.open(registry, ref, { topicId: replyTopicId, opener, mode, replyCard, fromCardReply, timing, openingTrigger: sourceShown ? 'linked_reader' : undefined, linkedWriting, inspectArchive, ...preview }, act);
     // A cancelled open can resolve null. Even a returned presentation must
     // still be the current, available source actually shown by the Reader.
     const source = presentation?.source;
@@ -5953,7 +5956,7 @@ function refusedDossierRead(error) {
   return ['FORBIDDEN', 'NOT_FOUND'].includes(readFailure(error).code);
 }
 
-async function landMessageTarget(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
+async function landMessageTarget(id, { serial = ++landingSerial, current = () => true, dossier = false, readClosed = false, exact = false,
   waiting = false, question = false, foldCover = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
   if (views.directMessages && !windowOnly) {
     if (!current() || serial !== landingSerial) return false;
@@ -5968,14 +5971,14 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
   const stillLanding = () => sameNavigation() && current();
   const mine = () => stillLanding() && generation === registry.generation;
   if (!mine()) return false;
-  const openExact = (withdrawn = false) => {
+  const openExact = ({ withdrawn = false, inspectArchive = false } = {}) => {
     if (foldCover || windowOnly || !mine() || (cardOnly && !(starRoot && withdrawn))) return null;
     if (shell.drawer?.isOpen()) shell.drawer.close();
-    return openSource({ kind: 'message', id }, document.activeElement, null, 'reply', null, { still: stillLanding });
+    return openSource({ kind: 'message', id }, document.activeElement, null, 'reply', null, { still: stillLanding, inspectArchive });
   };
   const local = exact ? feedMessages().get(id) : null;
   if (local && ownWithdrawnQuestion(local, bootstrap.actor)) {
-    return (!starRoot || local.stack_position?.root_id === starRoot) && Boolean(await openExact(true));
+    return (!starRoot || local.stack_position?.root_id === starRoot) && Boolean(await openExact({ withdrawn: true }));
   }
   const addressed = (dossier || starRoot) && singleDossier?.enabled ? singleDossier : null;
   const refuse = error => {
@@ -6003,11 +6006,11 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
   }
   const inStarDossier = () => !starRoot || feedMessages().get(id)?.stack_position?.root_id === starRoot;
   if (!mine() || !inStarDossier()) return refuse();
-  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact(true));
+  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact({ withdrawn: true }));
   const restoring = messageWindows?.restoreForLanding(id);
   if (restoring) await restoring;
   if (!mine() || !inStarDossier()) return refuse();
-  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact(true));
+  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact({ withdrawn: true }));
   if (addressed?.trashed(starRoot || id)) return refuse();
   if (cardOnly && messageEntries.get(id)?.dataset.id !== id && stackFeed.landingEntry(id)?.dataset.id !== id) return false;
   // A loaded same-topic target can land during the rail's tap handler,
@@ -6043,6 +6046,14 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
       } else {
         const prepared = root && prepareSingleDossier(root, mine);
         if (!(prepared === true || await prepared) || !mine()) return refuse();
+        // The addressed page already confirmed this archived root. A second
+        // member read cannot make it a queue choice. Open its original instead.
+        if (readClosed && dossier && !starRoot && id === root && addressed?.placement(root) === 'closed') {
+          const shown = await openExact({ inspectArchive: true });
+          if (!shown || !stillLanding() || addressed !== singleDossier || !addressed.enabled) return false;
+          addressed.clear();
+          return true;
+        }
         if (!await ensureSingleDossier(root, mine, prepared === true, allowKept)) {
           if (addressed?.trashed(root)) return refuse();
           return !dossier && Boolean(await openExact());
@@ -6991,6 +7002,9 @@ function readerAside() {
 }
 function paintReaderAside() {
   const button = $('reader-aside'), offer = readerAside();
+  const root = readerFeedItem()?.stack_position?.root_id;
+  const placement = root && singleDossier?.enabled && singleDossier.placement(root);
+  $('reader-closed').hidden = placement !== 'closed' && placement !== 'kept';
   button.hidden = !offer;
   if (!offer) return;
   const words = `${offer.below ? 'Bring back' : 'Archive'}: ${offer.count} ${offer.count === 1 ? 'message' : 'messages'}`;
@@ -13876,7 +13890,7 @@ async function initialize() {
             const question = anchoredLand === 'question' || anchoredLand === 'cover';
             const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation, { preview: anchoredLand === 'preview' }) :
               await landOnMessage(anchored, { serial: arrivalNavigation, current, dossier: anchoredDossier,
-                question, exact: question, foldCover: anchoredLand === 'cover', source: anchoredSource });
+                readClosed: !menuArrival, question, exact: question, foldCover: anchoredLand === 'cover', source: anchoredSource });
             if (!landed) return;
           } finally { finishDossierArrival(); }
         } else if (!await landOnMessage(anchored, { source: anchoredSource })) return;
@@ -14597,7 +14611,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
       const question = target.land === 'question' || target.land === 'cover';
       if (question && reader?.dialog.open) await reader.close('parent');
       if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
-        question, exact: question, foldCover: target.land === 'cover', drawnStarredDossier: target.drawnStarredDossier })) return false;
+        readClosed: !target.act, question, exact: question, foldCover: target.land === 'cover', drawnStarredDossier: target.drawnStarredDossier })) return false;
       if (landing === landingSerial && target.act) return openDossierMenuRoute(target.message, target);
     });
     if (!reader?.dialog.open && messageWindows?.canLand(target.message)) {

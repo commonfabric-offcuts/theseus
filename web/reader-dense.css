@@ -22,6 +22,7 @@ dialog#reader[open]:not([data-card-reply]){
   #reader-stepping{display:flex;gap:1px}
   .reader-heading{padding-top:.05rem}
   .reader-title-row{gap:.3rem}
+  #reader-closed{flex:none;color:var(--sheet-quiet);font-size:.75rem}
   #reader-title{font-size:.95rem;font-weight:650;line-height:1.35}
   .reader-title-row>button:not(.connection-dot){min-width:0;min-height:0;width:1.4rem;height:1.4rem;padding:0;border:0;border-radius:.35rem;font-size:.85rem;color:var(--sheet-quiet);background:transparent}
   .reader-title-row>button:not(.connection-dot):hover{background:var(--soft);color:var(--ink)}
