@@ -463,6 +463,7 @@ export function healthLines(answer, { now, feed } = {}) {
   const timing = answer.tab_performance;
   const ms = value => Number.isFinite(value) ? `${Math.round(value)} ms` : 'unavailable';
   const outcome = row => {
+    if (row.outcome === 'failed' && row.failure === 'unknown') return 'unconfirmed';
     const failure = row.failure === 'unknown' ? 'unconfirmed' : row.failure;
     return failure ? `${row.outcome} (${failure})` : row.outcome;
   };

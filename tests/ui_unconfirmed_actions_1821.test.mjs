@@ -35,7 +35,8 @@ function checkTiming(trace, failure) {
   assert.equal(row.failure, failure);
   const label = failure === 'unknown' ? 'unconfirmed' : failure;
   const slow = details(row).find(line => line.startsWith(row.kind + ':'));
-  assert.ok(slow.includes(row.outcome + ' (' + label + ')'), slow);
+  const expected = row.outcome === 'failed' && failure === 'unknown' ? 'unconfirmed' : row.outcome + ' (' + label + ')';
+  assert.equal(slow.split(' · ')[1], expected);
 }
 
 test('1821 thumb observations depend on the answer, whether shown on the card or thrown', async () => {
@@ -110,7 +111,11 @@ test('1821 Health uses the same label on slow and unfinished actions, keeping ex
       const lines = details({ ...row, outcome, failure }).filter(line => /^(?:Unfinished )?send:/.test(line));
       assert.equal(lines.length, outcome === 'failed' ? 1 : 2);
       const label = failure === 'unknown' ? 'unconfirmed' : failure;
-      for (const line of lines) assert.ok(line.includes(outcome + (label ? ' (' + label + ')' : '')), line);
+      const expected = failure === 'unknown' && outcome === 'failed' ? 'unconfirmed' : outcome + (label ? ' (' + label + ')' : '');
+      for (const line of lines) {
+        const status = line.startsWith('Unfinished ') ? line.split(': ')[1].split(';')[0] : line.split(' · ')[1];
+        assert.equal(status, expected, line);
+      }
     }
   }
 });
