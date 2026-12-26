@@ -119,11 +119,14 @@ class CoreCapacityCase(PipelineCase):
         with mock.patch.object(self.store, "_topic", side_effect=restricted):
             automatic = self.health(topic=None)
             self.assertNotIn("error", automatic, automatic)
-            self.assertNotIn("_FRONT_PAGE_ROOT_LIMIT", {row["name"] for row in automatic["core_capacity"]})
+            row = self.by_name(automatic, "_FRONT_PAGE_ROOT_LIMIT")
+            self.assertEqual((row["count"], row["status"], row["scope"]), (None, "unavailable", {"kind": "topic"}))
             self.assertEqual(self.health()["error"]["code"], "FORBIDDEN")
         with mock.patch.object(core_capacity, "DEFAULT_TOPIC_LIMIT", 1):
             automatic = self.health(topic=None)
-            self.assertNotIn("_FRONT_PAGE_ROOT_LIMIT", {row["name"] for row in automatic["core_capacity"]})
+            row = self.by_name(automatic, "_FRONT_PAGE_ROOT_LIMIT")
+            self.assertEqual((row["count"], row["status"], row["scope"]), (None, "unavailable", {"kind": "topic"}))
+            self.assertIn("choose a readable topic with --topic", "\n".join(report_lines(automatic, str)))
             self.assertEqual(self.by_name(self.health(), "_FRONT_PAGE_ROOT_LIMIT")["scope"]["id"], "t1")
 
     def test_cli_capacity_is_opt_in(self):

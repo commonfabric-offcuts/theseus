@@ -96,7 +96,7 @@ def measure(db, actor, workspace_id, topic):
     if workspace_id is not None:
         scope = {"kind": "outcome", "id": workspace_id}
         for name, label, history, select, limit in (
-            ("_RECORD_STAGE_LIMIT", "Stage entries", outcome_asks._stage_asks(column="1"),
+            ("_RECORD_STAGE_LIMIT", "Stage entries", outcome_asks._stage_asks(),
              outcome_asks._RECORD_STAGE_ROWS, outcome_asks._RECORD_STAGE_LIMIT),
             ("_RECORD_TARGET_LIMIT", "Target revisions",
              "SELECT 1 FROM outcome_target_revisions WHERE workspace_id=:workspace",
@@ -104,11 +104,13 @@ def measure(db, actor, workspace_id, topic):
         ):
             count = _record_count(db, workspace_id, history, select, limit)
             readings.append(_reading(name, label, scope, count, limit))
+    scope = {"kind": "topic"}
+    count = None
     if topic is not None:
-        limit = dossier_feed._FRONT_PAGE_ROOT_LIMIT
-        scope = {"kind": "topic", "id": topic["id"]}
+        scope["id"] = topic["id"]
         count = dossier_feed.front_page_root_count(db, actor, topic)
-        readings.append(_reading("_FRONT_PAGE_ROOT_LIMIT", "Open dossier roots", scope, count, limit))
+    readings.append(_reading("_FRONT_PAGE_ROOT_LIMIT", "Open dossier roots", scope, count,
+                             dossier_feed._FRONT_PAGE_ROOT_LIMIT))
     return readings
 
 
@@ -120,6 +122,8 @@ def report_lines(readings):
         count, limit = reading["count"], reading["limit"]
         if count is None:
             usage = f"unavailable (limit {limit:,})"
+            if scope == {"kind": "topic"}:
+                usage += " · choose a readable topic with --topic"
         else:
             prefix = "at least " if reading["at_least"] else ""
             usage = f"{prefix}{count:,}/{limit:,} ({prefix}{reading['percent']}%)"

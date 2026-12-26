@@ -69,13 +69,13 @@ def _held_ask(db, topic_id, writer):
     return None
 
 
-def _stage_asks(filter_sql="", *, column="ask_message_id"):
+def _stage_asks(filter_sql=""):
     # Both existing indexes start with the stage entry's outcome. An entry
     # keeps the piece's outcome even if the dossier moves away from its Ask.
     return (
-        f"SELECT {column} FROM pipeline_stage_entries INDEXED BY open_entries "
+        "SELECT ask_message_id FROM pipeline_stage_entries INDEXED BY open_entries "
         "WHERE workspace_id=:workspace AND left_ms IS NULL " + filter_sql +
-        f" UNION ALL SELECT {column} FROM pipeline_stage_entries INDEXED BY stage_history "
+        " UNION ALL SELECT ask_message_id FROM pipeline_stage_entries INDEXED BY stage_history "
         "WHERE workspace_id=:workspace AND left_ms IS NOT NULL " + filter_sql
     )
 

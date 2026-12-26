@@ -487,7 +487,8 @@ release outcome by default. The front-page limit applies to the reader's
 open dossier roots in one topic. Use `health --topic TOPIC` for a different
 readable topic. By default, the report uses the active topic with the most
 public messages in the readable release outcome, using its saved summary.
-If there are more than 1,024 active topics, specify a topic explicitly.
+Above 1,024 active topics or without a readable default, the report asks for
+a topic explicitly.
 The outcome probes bound the history they can inspect before counting the
 matching rows. If an outcome history or the chosen topic's message history
 exceeds its read budget, that count is unavailable. Routine CLI and page Health reads, normal topic
