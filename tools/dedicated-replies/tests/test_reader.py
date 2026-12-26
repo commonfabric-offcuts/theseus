@@ -307,6 +307,33 @@ class Intake(unittest.TestCase):
         self.tick("ready", metadata=True)
         self.assertFalse(list(self.candidates.iterdir()))
 
+    def test_candidate_ahead_of_clock_does_not_override_the_lease(self):
+        self.activate()
+        chat = self.group_chat()
+        # A later pass published metadata, then exited before checkpointing.
+        # The clock is corrected to a time after the last valid lease check.
+        path = self.candidates / (GROUP["digest"] + ".json")
+        contents = encoded(dict(v=1, digest=GROUP["digest"], display_name=None,
+                                first_seen_ms=self.now + 5000, guid=GROUP["chat"],
+                                identifier=GROUP["identifier"], members=sorted([HANDLE, MATE])))
+        write(path, contents)
+        original = path.stat().st_ino
+        self.append(chats=chat)
+        self.tick("ready", metadata=True)
+        direct = self.append()
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {direct})
+        self.assertEqual((path.stat().st_ino, path.read_bytes()), (original, contents))
+        # Moving before the saved lease check still revokes the generation.
+        self.tick("staleConsent", delta=-1, metadata=True, disabled=True)
+
+    def test_candidate_with_invalid_discovery_time_still_fails_closed(self):
+        self.group_chat()
+        self.activate()
+        path = self.candidates / (GROUP["digest"] + ".json")
+        write(path, encoded(dict(json.loads(path.read_bytes()), first_seen_ms=0)))
+        self.tick("invalidRecord", metadata=True, disabled=True)
+
     def test_group_candidates_require_exact_direct_member_and_valid_joins(self):
         self.db.executemany("INSERT INTO handle VALUES(?,?)", [
             ("+12025550199", "iMessage"), (HANDLE.upper(), "iMessage"), ("no", "iMessage"),

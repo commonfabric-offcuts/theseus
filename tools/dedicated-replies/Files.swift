@@ -241,10 +241,12 @@ struct Candidate: Decodable {
                 try dir.remove(name)
                 continue
             }
+            // Discovery can outlive an interrupted pass and a clock correction.
+            // The checkpoint and lease govern consent, never the file's age.
             guard let data = try dir.read(name, limit: recordLimit),
                   let original = try? JSONDecoder().decode(Self.self, from: data),
                   original.digest == key, original.guid == item.guid, original.members == item.members,
-                  original.first_seen_ms > 0, original.first_seen_ms <= item.first_seen_ms,
+                  original.first_seen_ms > 0,
                   try original.encoded() == data else { throw Fault.invalidRecord }
             if original.identifier == item.identifier {
                 missing[key] = nil
