@@ -267,6 +267,42 @@ class ReadThroughCase(AgentLoopCase):
         self.assertLess(max(steps), steps[0] + 250, steps)
         self.assertEqual(len(self.pending("agent-a")), 2001)
 
+    def test_repeated_read_probes_one_ordinary_delivery_per_addressed_message(self):
+        self.committed(self.through(10 ** 9))
+        self.committed(self.post(actor="owner", topic="t2", addressees=["agent-a"]))
+        self.seed_addressed(40, "t2", "pending")
+        self.seed_addressed(12, "t1", "acknowledged")
+        # An unrelated direct backlog keeps the addressed walk in play even
+        # when nothing in this topic remains to acknowledge.
+        def repeat():
+            receipt, costs = measured(lambda: self.through(10 ** 9))
+            self.assertEqual(self.committed(receipt)["acknowledged"], 0)
+            return costs
+
+        before = repeat()
+        self.seed_addressed(500, "t2", "acknowledged")
+        after = repeat()
+        query, = [q for q in after["statements"] if "FROM message_addressees" in q and "JOIN deliveries" in q]
+        plan = [row[-1] for row in self.sql("EXPLAIN QUERY PLAN " + query)]
+        self.assertTrue(any("SEARCH" in step and "ordinary_message_delivery" in step for step in plan), plan)
+        self.assertLess(after["vm_steps"], before["vm_steps"] + 250)
+        self.consistent()
+
+    def test_addressed_walk_cannot_settle_a_different_group(self):
+        message = self.committed(self.post(actor="owner"))["message_id"]
+        self.participation("agent-a", False)
+        self.participation("agent-a", True)
+        # Model an address pointing at an old subscription. Even if this
+        # address exists, only the direct group is eligible on this walk.
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("INSERT INTO message_addressees SELECT topic_id,'agent-a',seq FROM messages WHERE id=?", (message,))
+        for _ in range(3):
+            self.committed(self.post(actor="owner", topic="t2", addressees=["agent-a"]))
+        before = self.pending("agent-a")
+        self.assertEqual(self.committed(self.through(10 ** 9))["acknowledged"], 0)
+        self.assertEqual(self.pending("agent-a"), before)
+        self.consistent()
+
     def test_read_through_settles_the_same_rows_whichever_walk_answers(self):
         # The direct group is read by whichever walk finishes first: few
         # pending with a long addressed range, or the reverse, with settled
@@ -290,10 +326,18 @@ class ReadThroughCase(AgentLoopCase):
                 expected = [row for row in mine if row[1] == "t1" and start <= row[2] <= end]
                 # first, the subscribed copy of the other reader's message, and the cut
                 self.assertEqual(len(expected), 3, mine)
+                marker = self.sql("SELECT max(seq) FROM changes")[0][0]
+                schedule = "SELECT wake_generation, next_due_ms FROM recipient_schedule WHERE recipient_id='agent-a'"
+                generation, due = self.sql(schedule)[0]
                 result = self.committed(self.through(end, from_seq=start))
                 self.assertEqual(result["acknowledged"], len(expected))
                 self.assertEqual(self.pending("agent-a"), [row for row in mine if row not in expected])
                 self.assertEqual(self.pending("agent-b"), others)
+                changed = self.sql("SELECT resource_id FROM changes WHERE seq>? AND scope_kind='actor' AND scope_id='agent-a' "
+                                   "AND resource_kind='delivery' AND version=2 ORDER BY seq", (marker,))
+                self.assertEqual(changed, [(row[0],) for row in expected])
+                self.assertEqual(self.committed(self.through(end, from_seq=start))["acknowledged"], 0)
+                self.assertEqual(self.sql(schedule), [(generation + len(expected), due)])
                 self.consistent()
 
     def test_cancelled_subscription_is_not_settled_by_read_through(self):

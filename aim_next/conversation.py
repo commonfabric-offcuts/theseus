@@ -650,9 +650,14 @@ class Conversation:
             return []
         pending = db.execute("SELECT d.*,m.topic_id AS message_topic_id,m.seq AS message_seq FROM deliveries d INDEXED BY pending_group_deliveries "
                              "CROSS JOIN messages m ON m.id=d.message_id WHERE d.group_id=? AND d.state='pending' ORDER BY d.seq", (group["id"],))
+        # Probe one ordinary delivery per address, in the same group as the
+        # pending walk. A self-addressed Ask can also have an answer receipt.
         addressed = db.execute("SELECT d.* FROM message_addressees a CROSS JOIN messages m ON m.seq=a.seq "
-                               "LEFT JOIN deliveries d ON d.message_id=m.id AND d.recipient_id=a.actor_id AND d.revision=1 "
-                               "WHERE a.topic_id=? AND a.actor_id=? AND a.seq>=? AND a.seq<=? ORDER BY a.seq", (topic_id, actor, start, through))
+                               "LEFT JOIN deliveries d INDEXED BY ordinary_message_delivery "
+                               "ON d.message_id=m.id AND d.recipient_id=a.actor_id AND d.revision=1 "
+                               "AND d.answer_id IS NULL AND d.group_id=? "
+                               "WHERE a.topic_id=? AND a.actor_id=? AND a.seq>=? AND a.seq<=? ORDER BY a.seq",
+                               (group["id"], topic_id, actor, start, through))
         walks = ((pending, lambda row: row["message_topic_id"] == topic_id and start <= row["message_seq"] <= through, []),
                  (addressed, lambda row: row["state"] == "pending", []))
         try:
