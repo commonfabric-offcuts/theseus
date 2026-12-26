@@ -72,8 +72,18 @@ def project(source):
                      "memory_notebooks": "NOT (scope_kind='topic' AND scope_id IN omitted)",
                      "changes": "NOT (scope_kind IN ('topic','topic_knowledge') AND scope_id IN omitted)",
                      "search_documents": "NOT (scope_kind IN ('topic','topic_knowledge') AND scope_id IN omitted)"}.get(name, "1")
-            columns = ", ".join(ident(r[1]) for r in db.execute("PRAGMA main.table_info(" + ident(name) + ")"))
-            db.execute(f"INSERT INTO main.{ident(name)} ({columns}) SELECT {columns} FROM baseline.{ident(name)} WHERE {where}")
+            keys = [r[1] for r in db.execute("PRAGMA main.table_info(" + ident(name) + ")")]
+            columns = ", ".join(map(ident, keys))
+            # An open topic may have started from a message in a closed
+            # topic. Project its optional pointer as null if the referenced
+            # message is gone. Never cascade that omission into open history.
+            fields = [
+                f"CASE WHEN {ident(key)} IN omitted_messages THEN NULL ELSE {ident(key)} END"
+                if name == "topics" and key in ("source_message_id", "state_message_id") else ident(key)
+                for key in keys
+            ]
+            db.execute(f"INSERT INTO main.{ident(name)} ({columns}) "
+                       f"SELECT {', '.join(fields)} FROM baseline.{ident(name)} WHERE {where}")
         for kind, _, sql in schema:
             if kind in ("index", "view"):
                 db.execute(sql)

@@ -44,7 +44,9 @@ thread CPU is accounted separately. For the history experiment add
 `--pruned` to `--rehearsal` instead. This builds a second database from the
 closed clone, omitting archived and completed topic histories and dependent
 rows, rebuilding search, and checking foreign keys, open records and database
-integrity. It is a test fixture only. Repacking also changes index layout.
+integrity. In that new fixture, an open topic keeps its history but receives
+a null source or state pointer if the referenced message was omitted.
+Pointers to retained messages stay intact. Repacking also changes index layout.
 The two optional workloads are mutually exclusive.
 
 ## Reading results

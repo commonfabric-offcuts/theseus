@@ -104,6 +104,9 @@ class WalkthroughTest(unittest.TestCase):
             self.assertEqual(receipt["status"], "committed")
             self.assertEqual(store.view(actor, "topic", target)["topic"]["state"], "done")
             with closing(sqlite3.connect(path)) as db:
+                source = db.execute("SELECT id FROM messages WHERE topic_id=? LIMIT 1", (plan["filed"],)).fetchone()[0]
+                db.execute("UPDATE topics SET source_message_id=? WHERE id=?", (source, plan["home"]))
+                db.execute("UPDATE topics SET source_message_id=? WHERE id=?", (plan["card"], plan["away"]))
                 for name in ("filed", "home"):
                     db.execute("INSERT INTO memory_notebooks VALUES ('topic',?,1)", (plan[name],))
                     db.execute("INSERT INTO memory_items(id,scope_kind,scope_id,creator_id,current_revision) "
@@ -117,6 +120,10 @@ class WalkthroughTest(unittest.TestCase):
             self.assertGreater(count, 0)
             with closing(sqlite3.connect(other)) as db:
                 self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(db.execute("SELECT source_message_id FROM topics WHERE id=?",
+                                            (plan["home"],)).fetchone(), (None,))
+                self.assertEqual(db.execute("SELECT source_message_id FROM topics WHERE id=?",
+                                            (plan["away"],)).fetchone(), (plan["card"],))
                 self.assertEqual(db.execute("SELECT scope_id FROM memory_notebooks").fetchall(), [(plan["home"],)])
                 self.assertEqual(db.execute("SELECT id FROM memory_items").fetchall(), [("home",)])
                 self.assertEqual(db.execute("SELECT item_id FROM memory_revisions").fetchall(), [("home",)])
@@ -128,6 +135,9 @@ class WalkthroughTest(unittest.TestCase):
                                              (plan["filed"],)).fetchone())
                 self.assertGreater(db.execute("SELECT count(*) FROM sqlite_schema WHERE type='trigger'").fetchone()[0], 0)
             self.assertEqual(store.view(actor, "topic", target)["topic"]["state"], "done")
+            with closing(sqlite3.connect(path)) as original:
+                self.assertEqual(original.execute("SELECT source_message_id FROM topics WHERE id=?",
+                                                  (plan["home"],)).fetchone(), (source,))
             with self.assertRaises(FileExistsError):
                 project(path)
         self.assertFalse(other.exists())
