@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections import OrderedDict
 from unittest.mock import patch
 
@@ -20,12 +22,12 @@ class DossierLookup(ReaderCase):
             isolated.start()
             self.addCleanup(isolated.stop)
 
-    def replies(self, count):
+    def replies(self, count, *, root=None, prefix="reply"):
         # A private reply between public ones puts two readers on opposite
         # sides of the page boundary, with the same preview and attention IDs.
-        ids = ["reply-%d" % n for n in range(count)]
+        ids = ["%s-%d" % (prefix, n) for n in range(count)]
         # Reply 2 is a child of reply 0, so traversal order differs from seq.
-        parents = [self.root] * count
+        parents = [root or self.root] * count
         parents[2] = ids[0]
         self.db.executemany(
             "INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,"
@@ -41,14 +43,17 @@ class DossierLookup(ReaderCase):
         )
         return ids
 
-    def test_member_listing_seeks_messages_by_id(self):
-        self.replies(5)
+    def traced(self, read, *args, **kwargs):
         queries = []
         self.db.set_trace_callback(queries.append)
         try:
-            exchanges._dossier(self.store, self.db, "owner", self.topic, self.root)
+            return read(*args, **kwargs), queries
         finally:
             self.db.set_trace_callback(None)
+
+    def test_member_listing_seeks_messages_by_id(self):
+        self.replies(5)
+        _, queries = self.traced(exchanges._dossier, self.store, self.db, "owner", self.topic, self.root)
         listing, = [q for q in queries if "author.kind AS author_kind" in q]
         plan = [row[3] for row in self.db.execute("EXPLAIN QUERY PLAN " + listing)]
         self.assertFalse(any(step.split()[:2] == ["SCAN", "m"] for step in plan), plan)
@@ -82,3 +87,48 @@ class DossierLookup(ReaderCase):
 
     def test_feed_with_99_or_100_replies(self):
         self.check_boundary(100)
+
+    def check_feed_reads(self, count):
+        ids = self.replies(count)
+        for actor, visible in (("owner", ids), ("other-reader", ids[:3] + ids[4:])):
+            with self.subTest(actor=actor, replies=len(visible)):
+                args = self.store, self.db, actor, self.topic
+                feed = *args, [self.root], [self.root, ids[-1], ids[-2]], {ids[0]}, 100
+                cold, queries = self.traced(exchanges.feed_layouts, *feed)
+                self.assertEqual(self.root in cold, len(visible) < 100)
+                listings = [q for q in queries if "author.kind AS author_kind" in q]
+                self.assertEqual(len(listings), int(len(visible) < 100))
+                probes = [q for q in queries if "FROM members LIMIT 101" in q]
+                self.assertEqual(len(probes), 1)
+
+                # An explicit page still needs the full projection. This warms
+                # the separate large snapshot even when the feed skipped it.
+                (page, projection, _), queries = self.traced(
+                    exchanges.page, *args, self.root, None, 100, layout=True)
+                self.assertEqual(page, [self.root] + list(reversed(visible[-99:])))
+                self.assertEqual(list(projection[0]), visible)
+                self.assertFalse(any("FROM members LIMIT" in q for q in queries))
+                warm, queries = self.traced(exchanges.feed_layouts, *feed)
+                self.assertEqual(warm, cold)
+                self.assertFalse(any("FROM members LIMIT" in q or "author.kind AS author_kind" in q
+                                     for q in queries))
+
+    def test_feed_reads_99_and_100_visible_replies(self):
+        self.check_feed_reads(100)
+
+    def test_feed_reads_100_and_101_visible_replies(self):
+        self.check_feed_reads(101)
+
+    def test_skipped_dossier_leaves_room_for_another_roots_extra_row(self):
+        ids = self.replies(100)
+        self.db.execute(
+            "INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id,sent_ms) "
+            "VALUES ('other','t1','owner','Other','[]','[]','[]','other',1)")
+        other = self.replies(4, root="other", prefix="extra")
+        preview = [self.root, ids[-1], ids[-2], "other", other[-1], other[-2]]
+        attention = {ids[0], other[1]}
+        for limit in (32, 100):
+            layouts = exchanges.feed_layouts(self.store, self.db, "owner", self.topic,
+                                             [self.root, "other"], preview, attention, limit)
+            self.assertEqual(list(layouts), ["other"])
+            self.assertEqual(layouts["other"][0], [other[1], other[0]])

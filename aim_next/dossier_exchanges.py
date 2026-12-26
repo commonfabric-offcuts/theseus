@@ -207,7 +207,7 @@ def _possible_waits(db, groups, topic):
     )}
 
 
-def _dossier(store, db, actor, topic, root):
+def _dossier(store, db, actor, topic, root, *, for_feed=False):
     from .stacks import MEMBERS
 
     global _large_snapshot
@@ -229,6 +229,16 @@ def _dossier(store, db, actor, topic, root):
             return cached
         if _large_snapshot is not None and _large_snapshot[0] == key:
             return _large_snapshot[1]
+    if for_feed:
+        # MEMBERS includes the root. Stop at the first size the feed cannot
+        # group, before loading and sorting the full exchange projection.
+        bound = LIMITS["page_max"] + 1
+        count = db.execute(
+            MEMBERS + " SELECT count(*) FROM (SELECT id FROM members LIMIT :bound)",
+            {"root": root, "actor": actor, "bound": bound},
+        ).fetchone()[0]
+        if count == bound:
+            return None
     rows = db.execute(
         MEMBERS + " SELECT m.id,m.seq,m.sent_ms,m.author_id,m.reply_to,m.intent,m.private_to,author.kind AS author_kind,"
         "removal.kind AS removed,act.label,act.label_key "
@@ -333,8 +343,11 @@ def feed_layouts(store, db, actor, topic, roots, preview_ids, attention_ids, row
             break
         if not _eligible(db, actor, root):
             continue
-        members, *projection = _dossier(store, db, actor, topic, root)
-        if not _can_group(projection[1]) or len(members) >= LIMITS["page_max"]:
+        snapshot = _dossier(store, db, actor, topic, root, for_feed=True)
+        if snapshot is None or len(snapshot[0]) >= LIMITS["page_max"]:
+            continue
+        members, *projection = snapshot
+        if not _can_group(projection[1]):
             continue
         extras = [identity for _, identity in reversed(members) if identity not in known]
         new_rows = sum(mid not in attention_ids for mid in extras)
