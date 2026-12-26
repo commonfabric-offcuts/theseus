@@ -69,6 +69,33 @@ class CoreCapacityCase(PipelineCase):
                 self.assertEqual((row["count"], row["status"]), (None, "unavailable"))
                 roots.assert_not_called()
 
+    def test_front_page_budget_uses_the_same_visible_history_as_the_root_count(self):
+        for number in range(6):
+            self.post(f"Public reply {number}", actor="owner", reply_to=self.opening["id"])
+        unsent = self.post("Removed before exposure", actor="owner")
+        self.committed(self.command("message.unsend", target={"message_id": unsent}, actor="owner"))
+
+        def reading(actor):
+            row = self.by_name(self.health(actor=actor), "_FRONT_PAGE_ROOT_LIMIT")
+            return row["count"], row["status"]
+
+        with mock.patch.object(dossier_feed, "_FRONT_PAGE_ROOT_LIMIT", 2):
+            self.assertEqual(reading("agent-b"), (1, "ok"))
+            whisper = self.post("Private note", actor="owner", whisper=True, addressees=["agent-a"])
+            for actor in ("owner", "agent-a"):
+                self.assertEqual(reading(actor), (2, "capacity"))
+            self.assertEqual(reading("agent-b"), (1, "ok"))
+            self.post("Private reply", actor="agent-a", whisper=True, addressees=["owner"], reply_to=whisper,
+                      reply_without_quote="This answers the whole note.")
+            for actor in ("owner", "agent-a"):
+                self.assertEqual(reading(actor), (None, "unavailable"))
+            self.assertEqual(reading("agent-b"), (1, "ok"))
+
+            self.post("The last public reply within the budget", actor="owner", reply_to=self.opening["id"])
+            self.assertEqual(reading("agent-b"), (1, "ok"))
+            self.post("A public reply above the budget", actor="owner", reply_to=self.opening["id"])
+            self.assertEqual(reading("agent-b"), (None, "unavailable"))
+
     def test_workspace_counts_and_forecasts_are_scoped_and_preserve_exact_usage(self):
         self.committed(self.on(ships_in_releases=True))
         self.committed(self.command("workspace.create", {"id": "w2", "title": "Other outcome", "purpose": "Another scope"}))

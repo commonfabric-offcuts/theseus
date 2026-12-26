@@ -316,12 +316,16 @@ class VisibleWaitDossiers:
         return self.visible[root]
 
 
-def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None, count_trashed=False):
+def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None, count_trashed=False,
+                     visible_sequences=None):
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
     parent_visible = VISIBLE.replace("m.", "parent.")
     params = {"actor": actor, "topic": topic["id"], "now": _now_ms()}
     source, narrowed = "messages m INDEXED BY topic_messages", ""
+    if visible_sequences is not None:
+        source = "json_each(:visible_sequences) visible CROSS JOIN messages m ON m.seq=visible.value"
+        params["visible_sequences"] = json.dumps(visible_sequences)
     if tag is not None:
         source, narrowed = TAGGED_ROOTS_SOURCE, TAGGED_ROOTS_SCOPE
         params["workspace"], params["tag"] = tag
@@ -358,16 +362,17 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None,
 
 
 def front_page_root_count(db, actor, topic):
-    # The rail can resolve archived roots through a topic's history. Bound
-    # that whole input before reusing its placement rules on a Health read.
+    # Budget and walk the same reader-visible history. Private messages for
+    # other readers and unsent messages cannot change this reading.
     message_budget = 4 * _FRONT_PAGE_ROOT_LIMIT
-    size = db.execute(
-        "SELECT count(*) FROM (SELECT 1 FROM messages INDEXED BY topic_messages WHERE topic_id=? LIMIT ?)",
-        (topic["id"], message_budget + 1),
-    ).fetchone()[0]
-    if size > message_budget:
+    sequences = [seq for seq, in db.execute(
+        "SELECT m.seq FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND "
+        + VISIBLE + " LIMIT :limit",
+        {"topic": topic["id"], "actor": actor, "limit": message_budget + 1},
+    )]
+    if len(sequences) > message_budget:
         return None
-    rows = _topic_root_rows(db, actor, topic, count_trashed=True)
+    rows = _topic_root_rows(db, actor, topic, count_trashed=True, visible_sequences=sequences)
     open_roots = (row for row, _, in_feed in _page_placements(db, actor, topic["id"], rows, True, {}) if in_feed)
     return sum(1 for _ in islice(open_roots, _FRONT_PAGE_ROOT_LIMIT + 1))
 

@@ -484,7 +484,8 @@ when the indexed probe stops at limit + 1. The instance rows are aggregate
 operational counts and include no record IDs, names or message content.
 The stage and target counts include only records with an Ask in the readable
 outcome, using the release outcome by default. The front-page limit applies to the reader's
-open dossier roots in one topic. Use `health --topic TOPIC` for a different
+open dossier roots in one topic. Its history budget counts only messages the
+reader can see, including their own whisper conversations. Use `health --topic TOPIC` for a different
 readable topic. By default, the report uses the active topic with the most
 public messages in the readable release outcome, using its saved summary.
 Above 1,024 active topics or without a readable default, the report asks for
