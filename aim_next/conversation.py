@@ -1618,7 +1618,7 @@ class Conversation:
         return result
 
     def _view_topic_messages(self, db, actor, args, *, dossier_preview_ids=None, dossier_context=None,
-                             dossier_layouts=None, opening_budget=None):
+                             dossier_layouts=None, opening_budget=None, sent_placement=False):
         topic = self._topic(db, actor, args.get("topic_id"))
         # Named messages are read alone: a page's position, size or form would be a second question.
         if args.get("message_ids") is not None and set(args) & {"cursor", "direction", "limit", "items", "audience"}:
@@ -1864,6 +1864,10 @@ class Conversation:
         from .dossier_move import membership_revision
         answer = {"membership_revision": membership_revision(db, topic["id"], actor), "instance_id": self.instance_id, "items": items, "next_cursor": last if len(rows) > len(items) else None,
                   "relevant_versions": {"topic": topic["version"]}, **self._new_line(db, actor, topic["id"])}
+        if sent_placement and len(rows) > 1:
+            # The normal limit+1 lookahead already found the previous visible
+            # message. Global sequence numbers alone cannot prove continuity.
+            answer["previous"] = {"id": rows[1]["id"], "seq": rows[1]["seq"]}
         if args.get("window_snapshot"):
             from .stacks import _seen_seq
             answer.update(topic_id=topic["id"], topic_title=_topic_display_title(db, actor, topic),
