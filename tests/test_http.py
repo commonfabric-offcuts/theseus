@@ -24,7 +24,7 @@ class FakeStore:
                           "continuity": "initial"}
         self.actor_kind = "human"
 
-    def command(self, actor, envelope):
+    def command(self, actor, envelope, *, place_sent=False):
         self.calls.append(("command", actor, envelope))
         if envelope["kind"] == "explode":
             raise RuntimeError("private database path and token must not escape")

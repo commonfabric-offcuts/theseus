@@ -67,7 +67,7 @@ class StoreProbe:
                         "continuity": "initial"}, "actor_kind": "human"}
                 return {"instance_id": "admission-test", "name": name}
 
-            def command(self, actor, envelope):
+            def command(self, actor, envelope, *, place_sent=False):
                 self.name = "command"
                 probe.step(self.name, "callback")
                 return {"recorded": True, "status": "committed"}

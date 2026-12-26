@@ -190,6 +190,32 @@ for (const outcome of ['ready', 'cancelled', 'denied', 'unsent during keeping', 
   assert.equal(discarded, available ? 1 : 0);
 });
 
+test('1814 placement only reaches the live publisher, never the receipt, successor draft or recovery journal', async t => {
+  const f = await fixture(t), gate = deferred(), entered = deferred();
+  const placed = { items:[{ body:'Private transient projection' }] };
+  const published = [];
+  f.session.published = (_editor, item, _timing, page) => published.push({item, page});
+  f.transport.command = async envelope => {
+    const receipt = await f.api.command(envelope);
+    if (envelope.kind !== 'message.send') return receipt;
+    entered.resolve();
+    await gate.promise;
+    return {...receipt, placed};
+  };
+  f.editor.edit({body:'A'});
+  const sending = f.session.send();
+  await entered.promise;
+  f.editor.edit({body:'Independent B'});
+  gate.resolve();
+  await sending;
+  assert.equal(published.length,1);
+  assert.deepEqual(published[0].page,placed);
+  assert.equal(Object.hasOwn(published[0].item.receipt,'placed'),false);
+  assert.equal(f.editor.draft.body,'Independent B');
+  assert.doesNotMatch(JSON.stringify(f.session.attempts),/Private transient projection/);
+  assert.doesNotMatch(JSON.stringify((await f.storage.own(f.editor.key)).snapshot),/Private transient projection/);
+});
+
 test('send drains the in-flight A save, prepares exact A and lets B save while public send waits', async t => {
   const f = await fixture(t), saved = deferred(), releaseSave = deferred(), sending = deferred(), releaseSend = deferred();
   let held = false;

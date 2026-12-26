@@ -281,8 +281,8 @@ class SharedStoreHTTPTests(unittest.TestCase):
         actual_store = self.store
 
         class DelayAfterCommit:
-            def command(self, actor, envelope):
-                result = actual_store.command(actor, envelope)
+            def command(self, actor, envelope, *, place_sent=False):
+                result = actual_store.command(actor, envelope, place_sent=place_sent)
                 committed.set()
                 release_ack.wait(3)
                 return result
