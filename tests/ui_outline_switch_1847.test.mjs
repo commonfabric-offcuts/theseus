@@ -406,6 +406,8 @@ async function withPeople() {
   const people = f.subject.peopleRail = Object.assign(Object.create(PeopleRail.prototype),
     { outline:f.subject, doc:f.subject.doc, items:[], dmWaiting:0 });
   f.subject.paintWaitingCount = () => {};
+  delete f.subject.changeContext;
+  f.subject.pages = {loaded:f.outcomes,items:[...f.outcomes.values()],next:null};
   const reads = [];
   const person = {id:'reader2', name:'Jordan', dm_topic_id:'dm', asks_waiting:1};
   const start = (options = {}) => {
@@ -463,8 +465,7 @@ for (const hold of ['people','for_you']) test('a quiet switch retries an interru
 for (const mixed of [false,true]) test('a directory change removes a disabled teammate on switch ' +
     (mixed ? 'alongside a targeted reorder' : 'without rereading any topic lists'), async () => {
   const f = await withPeople(), lists = [];
-  Object.assign(f.subject,{pages:{loaded:f.outcomes,items:[...f.outcomes.values()],next:null},
-    restoreSnapshotScroll(){},refreshFolders(){},reload:dirty=>f.subject.load(dirty),
+  Object.assign(f.subject,{restoreSnapshotScroll(){},refreshFolders(){},reload:dirty=>f.subject.load(dirty),
     async loadTopics(outcome){lists.push(outcome.id);return true;}});
   f.start();
   await flush();
@@ -484,5 +485,40 @@ for (const mixed of [false,true]) test('a directory change removes a disabled te
     await flush();
     assert.deepEqual(f.reads,[]);
     assert.deepEqual(lists,[]);
+  }
+});
+
+test('a late directory response cannot restore a disabled teammate after the next switch', async () => {
+  const f = await withPeople(), gate = Promise.withResolvers();
+  f.subject.reload = dirty => f.subject.load(dirty);
+  f.start();
+  await flush();
+  f.reads.length = 0;
+  f.change('reader','actors',bootstrap.instance_id);
+  f.start({workspace:'b',hold:'people',gate});
+  await flush();
+  assert.deepEqual(f.reads,['people']);
+  f.start({items:[]});
+  await flush();
+  assert.deepEqual(f.people.items,[]);
+  gate.resolve({instance_id:'fixture',items:[f.person]});
+  await flush();
+  assert.deepEqual(f.people.items,[]);
+  assert.equal(f.people.dmWaiting,0);
+  assert.deepEqual(f.reads,['people','people']);
+});
+
+test('changing and resetting a teammate color refreshes People alone', async () => {
+  const f = await withPeople();
+  f.subject.reload = dirty => f.subject.load(dirty);
+  f.start();
+  await flush();
+  f.reads.length = 0;
+  for (const color of ['rose',null]) {
+    f.change('reader','color',f.person.id);
+    f.start({workspace:color ? 'b' : 'a',items:[{...f.person,color}]});
+    await flush();
+    assert.equal(f.people.items[0].color,color);
+    assert.deepEqual(f.reads.splice(0),['people','for_you']);
   }
 });

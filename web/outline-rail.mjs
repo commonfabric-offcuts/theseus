@@ -660,7 +660,8 @@ export class OutlineRail {
       pages.set(id, new Set(state.stars.map(item => item.item_id)));
       scopes.push({ kind: 'topic', id });
     }
-    return { scopes, topics, starredTopics, pages, pictureTopics };
+    const people = this.handles?.bootstrap?.actor_kind === 'human' && Boolean(this.peopleRail);
+    return { scopes, topics, starredTopics, pages, pictureTopics, people };
   }
   confirmSnapshot(bootstrap) {
     const key = this.sessionFenced() ? null : outlineSnapshotKey(bootstrap, this.sessionMarker());
