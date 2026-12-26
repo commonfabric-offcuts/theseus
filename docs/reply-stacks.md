@@ -2026,6 +2026,8 @@ marks. A jump can use the feed's loaded dossier without reading messages
 again.
 
 The Dock row's `activity_ms` is the send time of that same visible member.
+When the message predates saved send times, ordinary and tagged Dock rows
+omit the field and Calendar groups the row under “Date unavailable.”
 Calendar orders the loaded Dock rows by this date while continuing to load
 pages on demand with the ordinary Dock cursor. Sticky groups and row dates
 use the reader's local calendar. The browser remembers the reader's Calendar

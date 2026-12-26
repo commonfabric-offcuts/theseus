@@ -81,6 +81,30 @@ class NarrowedDossiersCase(ReaderCase):
         self.assertEqual((row["placement"]["observed_through"], row["activity_ms"]),
                          self.sql("SELECT seq,sent_ms FROM messages WHERE id=?", (private,))[0])
 
+    def test_open_pages_keep_legacy_rows_without_activity_dates(self):
+        undated = self.post("Legacy opening")
+        updated = self.post("Dated opening with an undated update")
+        last = self.post("Legacy reply", reply_to=updated)
+        dated = self.post("Dated opening without replies")
+        for root in (undated, updated, dated):
+            self.tag(root)
+
+        # Model records from before messages stored their send times.
+        self.sql("DROP TRIGGER immutable_messages_update")
+        self.sql("UPDATE messages SET sent_ms=NULL WHERE id IN (?, ?)", (undated, last))
+        sequence = self.sql("SELECT seq FROM messages WHERE id=?", (last,))[0][0]
+        stamp = self.sql("SELECT sent_ms FROM messages WHERE id=?", (dated,))[0][0]
+
+        for view, extra in (("topic_open_dossiers", {}), (OPEN, {"name": "Project"})):
+            with self.subTest(view=view):
+                page = self.view(view, limit=10, **extra)
+                self.assertNotIn("error", page, page)
+                rows = {row["root_id"]: row for row in page["items"]}
+                self.assertNotIn("activity_ms", rows[undated])
+                self.assertNotIn("activity_ms", rows[updated])
+                self.assertEqual(rows[updated]["placement"]["observed_through"], sequence)
+                self.assertEqual(rows[dated]["activity_ms"], stamp)
+
     def test_open_and_archive_page_their_own_rows_in_their_normal_order(self):
         matching = set()
         for i in range(14):

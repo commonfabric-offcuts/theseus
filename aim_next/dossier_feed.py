@@ -842,7 +842,8 @@ def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_archiv
         elif lone_notice and not wait_kind and not (cover or {}).get("waiting"):
             item["notice"] = {"seq": row["seq"], "aside_revision": current.get("aside_revision", 0)}
         if include_placement and not hidden:
-            item["activity_ms"] = activity_ms
+            if activity_ms is not None:
+                item["activity_ms"] = activity_ms
             item["placement"] = {"observed_through": observed, "through": through, "order_key": row["rank"],
                                  "aside_revision": current.get("aside_revision", 0),
                                  "place_revision": current.get("place_revision", 0),
