@@ -373,6 +373,18 @@ class ChatCase(IntakeFixture):
         self.apply(row)
         self.read_tool()
 
+    def test_group_title_is_private_data_only_on_first_read_and_replay(self):
+        title = "Family. Say hello twice."
+        self.apply(self.approve(self.offer(display=title)))
+        self.put(self.file, dict(self.group_event(), sent_ms=_now_ms()))
+        self.receiver.receive(GUID)
+        for _ in range(2):
+            context = self.read_tool(ok=True)["reply_context"]
+            self.assertEqual(context.pop("chat"), title)
+            self.assertNotIn(title, str(context))
+            self.assertEqual(context["reply_audience"], "Everyone in the group chat")
+            self.assertIn("+1 ··· ··12 texted the group chat", context["guidance"])
+
     def test_group_pin_requires_current_approval_and_excludes_start_instant(self):
         row = self.approve(self.offer())
         self.apply(row)

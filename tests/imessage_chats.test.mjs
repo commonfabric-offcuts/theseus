@@ -104,10 +104,36 @@ test('1810 reading survives every greeting outcome without a retry button', asyn
     await f.ready;
     assert.ok(f.buttons.every(b => b.disabled));
     assert.ok(f.host.querySelector('.chat-state').text.endsWith(message));
-    assert.match(statusWords(item, agent, true), /^Reading · since /);
+    assert.match(statusWords(item, agent, true), /^Reading · with \+1 ··· ··12 · since /);
     assert.doesNotMatch(statusWords(item, agent, true), /hello/);
     assert.equal(f.timers.length, 1);
   }
+});
+
+test('1810 Settings distinguishes same-name chats before consent and binds the chosen guest', async () => {
+  const { host, owner } = fixture();
+  const other = { ...chat, alias: 'g-123456abcdef', digest: '123456abcdef'.padEnd(64, '0'),
+    members: [chat.members[0], { label: '+1 ··· ··85', owner: false }] };
+  const unnamed = { ...chat, display_name: null };
+  owner.api.view = async () => ({ instance_id: 'instance', agent, chats: [chat, other, unnamed] });
+  const targets = [];
+  owner.review = async (_key, _kind, target) => { targets.push(target); throw Error('offline'); };
+  await showGroupChats(host, owner, () => true);
+  const rows = host.querySelectorAll('.chat-setting');
+  assert.equal(rows[2].querySelector('strong').text, 'Chat with +1 ··· ··12');
+  assert.match(rows[2].querySelector('.chat-state').text, /^Not now · first seen /);
+  for (const [index, item] of [chat, other].entries()) {
+    const row = rows[index], line = row.querySelector('.chat-state'), guest = item.members[1].label;
+    assert.equal(row.querySelector('strong').text, 'Family');
+    assert.ok(line.text.startsWith('Not now · with ' + guest + ' · first seen '));
+    const press = row.querySelector('button').onclick();
+    assert.equal(line.text, 'Setting up… · with ' + guest);
+    await press;
+    assert.ok(line.text.includes(guest));
+    assert.deepEqual(targets[index], { alias: item.alias, digest: item.digest });
+  }
+  assert.match(statusWords({ ...chat, members: [chat.members[0], { label: 'Sam' }] }, agent, true),
+    /^Not now · with Sam · first seen /);
 });
 
 test('1810 Settings offers retry for exactly two reader errors and stop only after activation', async () => {
@@ -119,6 +145,7 @@ test('1810 Settings offers retry for exactly two reader errors and stop only aft
     await showGroupChats(f.host, f.owner, () => true);
     const button = f.host.querySelector('button');
     assert.equal(button?.text, expected);
+    assert.match(f.host.querySelector('.chat-state').text, / · with \+1 ··· ··12/);
     assert.doesNotMatch(f.host.text, /undefined/);
     if (!button) continue;
     await button.onclick();
@@ -135,7 +162,7 @@ test('1810 Not now confirms no reading or greeting and points to Settings withou
   assert.equal(f.host.querySelector('.chat-state').text,
     'Not now. Nothing was read or sent. You can change this in Settings › Group chats.');
   assert.equal(f.host.querySelector('.chat-state').querySelector('button'), null);
-  assert.match(statusWords(f.owner.item, agent, true), /^Not now · first seen /);
+  assert.match(statusWords(f.owner.item, agent, true), /^Not now · with \+1 ··· ··12 · first seen /);
   assert.doesNotMatch(statusWords({ ...f.owner.item, members: [...chat.members, { label: 'another' }] }, agent), /Settings/);
 });
 

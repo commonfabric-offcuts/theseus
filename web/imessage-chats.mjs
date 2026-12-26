@@ -8,6 +8,7 @@ function when(ms) {
 }
 
 const guests = chat => chat.members.filter(m => !m.owner).map(m => m.label).join(', ');
+const namedGuest = chat => chat.display_name ? ' · with ' + guests(chat) : '';
 const tooMany = agent => `${agent} reads chats with you and one other person for now.`;
 const pending = chat => ['approved', 'stopping'].includes(chat.state) || chat.greeting === 'sending';
 const retryable = chat => chat.state === 'failed' && ['reader_not_ready', 'write_failed'].includes(chat.error);
@@ -21,9 +22,10 @@ export function question(chat, agent) {
 }
 
 export function statusWords(chat, agent, settings = false) {
+  const guest = settings ? namedGuest(chat) : '';
   if (chat.state === 'applied') {
     const time = clock(chat.applied_ms);
-    if (settings) return 'Reading · since ' + time;
+    if (settings) return 'Reading' + guest + ' · since ' + time;
     const greeting = {
       uncertain: 'The hello may not have sent. Check Messages.',
       refused: "Couldn't say hello.",
@@ -40,11 +42,11 @@ export function statusWords(chat, agent, settings = false) {
       reader_not_ready: "the Mac reader isn't running. Try again in a minute.",
       write_failed: "the Mac couldn't save the change. Try again.",
     }[chat.error];
-    return "Couldn't start reading: " + reason;
+    return "Couldn't start reading" + (guest ? guest + ' · ' : ': ') + reason;
   }
-  if (pending(chat)) return 'Setting up…';
-  if (chat.state === 'stopped') return 'Stopped · stopped ' + when(chat.at_ms);
-  if (settings) return 'Not now · first seen ' + when(chat.first_seen_ms);
+  if (pending(chat)) return 'Setting up…' + guest;
+  if (chat.state === 'stopped') return 'Stopped' + guest + ' · stopped ' + when(chat.at_ms);
+  if (settings) return 'Not now' + guest + ' · first seen ' + when(chat.first_seen_ms);
   if (chat.state === 'asked') return '';
   return chat.members.length === 2
     ? 'Not now. Nothing was read or sent. You can change this in Settings › Group chats.'
@@ -210,11 +212,13 @@ export async function showGroupChats(page, owner, visible) {
         button.onclick = async () => {
           if (!live() || button.disabled) return;
           button.disabled = true;
-          line.textContent = 'Setting up…';
+          line.textContent = 'Setting up…' + namedGuest(chat);
           try {
             await change(owner, chat, stop ? 'stop' : 'approve');
             if (live()) await showGroupChats(page, owner, visible);
-          } catch { line.textContent = 'Couldn’t confirm the change. Reopen Group chats to check.'; }
+          } catch {
+            line.textContent = 'Couldn’t confirm the change. Reopen Group chats to check.' + namedGuest(chat);
+          }
         };
         entry.append(button);
       }

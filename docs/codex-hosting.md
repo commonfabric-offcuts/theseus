@@ -538,8 +538,10 @@ reader's arrival order and recovery. Old wakes keep their original permissions.
 Once any group is reading, new wakes name neither person nor chat. Only the
 assistant's private read validates the event version, chat and sender before
 returning text. Its `reply_context` provides a name or masked sender label and an optional identity,
-chat, reply audience and instructions separately from `event`. Unknown chat
-or member aliases are refused. A group reply requires this completed read
+chat, reply audience and instructions separately from `event`. A guest may
+choose the title, so only the private `chat` field carries it. Guidance and
+status checks use a fixed group label. Unknown chat or member aliases are
+refused. A group reply requires this completed read
 even if a trusted consumer has already fetched the event.
 
 Group replies use only the approved group destination. A refused group send
@@ -551,8 +553,8 @@ reader still accepts incoming text only from the enrolled thread.
 A masked sender has no Theseus rights. Answer only requests meant for the
 assistant. Skip talk between group members. Anything only the direct owner
 can authorize still waits for that person. Use only information everyone in
-the chat may see. When a send is uncertain, the same time-only Ask names the
-chat and sender and goes privately to the owner in Theseus. Check status and
+the chat may see. When a send is uncertain, the same time-only Ask identifies
+the group reply and sender and goes privately to the owner. Check status and
 Dismiss keep their existing behavior.
 
 #### Review a possible reminder change
