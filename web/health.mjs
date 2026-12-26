@@ -110,6 +110,8 @@ function mailWatcherPhrase(watcher, now) {
 
 // What is wrong, as sentences, most urgent first; [] when nothing is.
 // behind: the answer is from before the live feed last came back, and the read after it has not answered.
+const externalDeliveryOverdue = agent => agent.external_delivery_overdue === true && Number.isInteger(agent.waiting_since_ms);
+
 export function healthProblems(answer, { now, feed, behind = false } = {}) {
   const problems = [];
   const alert = answer.host_attention;
@@ -177,6 +179,11 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
     const item = agent.not_answering;
     problems.push(`${actorName(agent)} has not answered its last ${count(item.count)} wakes${Number.isInteger(item.since_ms) ? `, since ${at(item.since_ms, now)}` : ''}; ${plural(agent.waiting, 'message waits', 'messages wait')} for it.`);
   }
+  for (const agent of agents) {
+    if (externalDeliveryOverdue(agent)) {
+      problems.push(`${actorName(agent)} hasn't picked up its messages since ${at(agent.waiting_since_ms, now)}, so its watcher may have stopped.`);
+    }
+  }
   const machine = answer.machine;
   if (overloaded(machine)) {
     problems.push(`The Mac is overloaded: its load is ${machine.load[0]} on ${machine.cpus} cores, so everything here may be slow.`);
@@ -229,6 +236,10 @@ function agentLines(agent, now, sending) {
   const state = agent.execution ? ({idle:'idle',working:'working',waiting:'waiting for a reply',stopping:'stopping',stopped:'stopped',failed:'last turn failed',unavailable:'runtime unavailable'}[agent.execution.state] ?? 'state unavailable') : agent.failing ? "can't be woken" : agent.not_answering ? 'not answering' : agent.waking ? 'being woken now'
     : !agent.route ? 'not woken here' : agent.waiting > 0 ? 'wakes going out' : 'all caught up';
   const details = [];
+  const refused = agent.ask_refusals;
+  if (refused) {
+    details.push(`Sends refused: ${plural(refused.question_in_tell, 'question in a Tell', 'questions in Tells')}, ${plural(refused.choices_needed, 'Ask', 'Asks')} without choices or Go ahead.`);
+  }
   const replacement = agent.execution?.replacement;
   const age = (now ?? Date.now()) - replacement?.committed_ms;
   const replaced = Number.isInteger(replacement?.committed_ms) && age >= 0 && age < 24 * 60 * 60 * 1000
@@ -263,8 +274,10 @@ function agentLines(agent, now, sending) {
   } else {
     details.push('This Theseus has no route to wake it: it reads its work when it looks.');
   }
-  return { summary: `${actorName(agent)} — ${state} · ${waiting}${replaced ? ' · context replaced' : ''}`, details,
-    agent: agent.actor_id, roles: agent.roles, execution: agent.execution, bad: Boolean(agent.failing || agent.not_answering) };
+  const overdue = externalDeliveryOverdue(agent);
+  return { summary: `${actorName(agent)} — ${state} · ${waiting}${overdue ? ' · not picking up messages' : ''}${replaced ? ' · context replaced' : ''}`, details,
+    agent: agent.actor_id, roles: agent.roles, execution: agent.execution,
+    bad: Boolean(agent.failing || agent.not_answering || overdue) };
 }
 
 // Settings can find the standard rows before the first Health read. Conditional

@@ -1,4 +1,3 @@
-import { refreshesContent } from './live.mjs';
 import { boardFavicon } from './waiting-favicon.mjs';
 
 // The Health link that heads every page (docs/health.md): quiet while Core
@@ -79,16 +78,15 @@ export class HealthLight {
     // Behind the latest commit with nothing from the feed to say it: read it,
     // unless the read running began at that commit already.
     const behind = !this.best || this.best.seq < this.known;
-    // An explicit null means there is no public notice. Older feeds omit
-    // this field and still need the shared Health read for release notices.
+    // Current feeds include the release observation, even when it is null.
+    // A red-only frame updates the link without implying a notice or polling.
     const complete = answer && Object.hasOwn(event.health, 'release');
     if (complete && this.observe && this.feed() === 'live' && answer.seq >= Math.max(this.known, this.floor)
         && this.observed !== answer.seq) {
       this.observed = answer.seq;
       this.observe({ instance_id: this.instanceId, commit_seq: answer.seq, red: answer.red, release: event.health.release });
     }
-    const shared = !complete && this.observe && event && refreshesContent(event);
-    if (this.feed() === 'live' && (behind || shared) && !(this.running && this.asking >= this.known)) return this.load();
+    if (this.feed() === 'live' && behind && !(this.running && this.asking >= this.known)) return this.load();
     return null;
   }
 

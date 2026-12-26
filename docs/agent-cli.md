@@ -19,6 +19,14 @@ the CLI keeps attachment/outbox file I/O inside its sandbox. It supports the
 bounded verbs below; long `watch` refuses there because hosted delivery owns
 waking the agent. A missing or stale endpoint never falls back to a profile.
 See [Codex hosting](codex-hosting.md).
+
+The broker allows up to 8 MiB of UTF-8 JSON, including the result wrapper,
+for replies to `workspace_topics` and `topic`. The ordinary page budget
+still applies first. A Build page also carries every topic being
+built, even at limit one. Opening a topic returns its full title, which can
+take 6 MiB after JSON escaping. Larger replies still return
+`RESPONSE_TOO_LARGE`. Requests, other views and media keep their usual limits.
+
 The launcher uses Python's isolated mode. The supported explicit interpreter
 form is `/usr/bin/python3 -I /absolute/bin/aim-next ...`, as in the example below.
 
@@ -613,9 +621,8 @@ Everyday `post`/`reply` fill this when `--ask-wait` is omitted: the last line
 ending in `?`, or the first nonempty line if there is none, of the agent's own
 writing, skipping quote lines and stripping leading @names. If no authored
 words remain, it uses "Please respond to this message." Give choices with
-`--option TEXT` and `--default TEXT`, use `--go-ahead` for permission, or
-give a reason why the person needs to write their own answer with
-`--open-answer REASON`. The reason is recorded with the cover wait.
+`--option TEXT` and `--default TEXT`, or use `--go-ahead` for permission.
+The person can always press **Other…** and write an answer.
 Replies read the actual root and cover revision. `--ask-wait JSON` overrides
 this with literal metadata; read `cover MESSAGE` for its root and revision,
 or use null/0 for a new root. With explicit `--option` choices, `--closes TEXT`
@@ -625,8 +632,16 @@ saved metadata even if the cover has since changed; different words still
 refuse. In `--json`
 mode these derived reads add result lines before the publication receipt; a
 view result alone never proves sending. Raw commands
-without metadata refuse without publication. Prepared writing and
-`target --ask-in TOPIC --ask-wait JSON` use the same rule. See
+without metadata refuse without publication. Core records `CHOICES_NEEDED`
+for a new agent Ask to a person with no choices or Go ahead, and
+`QUESTION_IN_TELL` for a question in an agent Tell to a person, including
+when editing its words. It inspects authored prose outside quotations, code
+and link destinations.
+An old Ask review card can still be reviewed while a new Ask is sent.
+When an agent’s topic state change creates an Ask for a person, it offers
+**No reply needed** alongside **Other…**. The topic keeps waiting until they answer.
+Prepared writing and `target --ask-in TOPIC --ask-wait JSON` use the same
+rule. See
 [asking-person-cover.md](asking-person-cover.md).
 
 It waits on the person until an eligible answer to that exact question; `topics` shows it as "asked owner since 2026-11-05 22:10", and the
@@ -984,8 +999,15 @@ are absolute local times.
 - `stages OUTCOME [--set FILE]` lists the stages, or replaces them from JSON
   and lists them as read back (`READ_BACK_UNCONFIRMED`, exit 1, when that
   read fails after the stages were recorded).
+- `similar OUTCOME "text"` lists up to five close matches in this outcome’s
+  open items and items finished in the last 30 days. Each line gives the
+  number, title, section and score out of 100. Exact titles come first.
+  Punctuation and common filler words are ignored.
 - `add OUTCOME --title T [--size S] [--section S] [--group G] [--needs N,M] [--from MSG,...] [--note N] [--raised-by A] TEXT`
-  adds an item; `add-source OUTCOME N --from MSG,...|--page ID|--note N` adds
+  checks the proposed title with the same search and prints close matches
+  to stderr before filing. The warning needs no answer. Filing proceeds
+  even if the lookup is unavailable. The JSON receipt is unchanged.
+  `add-source OUTCOME N --from MSG,...|--page ID|--note N` adds
   where it came from.
 - `move OUTCOME N --above M | --below M | --to SECTION [--note TEXT] | --undo EVENT [--underway] [--because MSG]`.
   An item being built moved `--to next|later|candidates` with `--note "why"`
@@ -1170,16 +1192,16 @@ read it through participation alone. Whispers leave follower reasons untouched.
 Leaving an optional agent out settles their unread public deliveries for the
 dossier and clears the waits on those asks as the dossier moves.
 
-## Permission and open answers
+## Permission and choices
 
 Use `--go-ahead` on an Ask for permission to act. An agent's Ask to a person
-needs `--option` choices, `--go-ahead`, or `--open-answer REASON`. A bare
-Ask returns `CHOICES_NEEDED` before uploads or publication. A literal
-`--ask-wait` can supply choices or a real reason for an open answer.
-`--option` and `--open-answer` select a regular Ask automatically.
-With `--go-ahead` or `--open-answer`, multiple authored questions or numbered
-items require separate Asks when no choices are given. Use `--exchange` on
-each reply to keep its wait open alongside the others.
+needs `--option` choices or `--go-ahead`. A bare Ask returns `CHOICES_NEEDED`
+before uploads or publication. A literal `--ask-wait` can supply choices.
+`--option` selects a regular Ask automatically. Previously recorded Asks
+with open answers remain answerable and keep their original receipts.
+With `--go-ahead`, multiple authored questions or numbered items need
+separate Asks. Use `--exchange` on each reply to keep its wait open alongside
+the others.
 Use person or agent IDs with `--asks`. An unavailable ID is reported before
 the CLI asks for a permission or answer mode.
 For other Asks, explicitly choose `--go-ahead` or `--no-go-ahead`.

@@ -16,6 +16,17 @@ rules decide what a whisper counts for:
 
 A whisper never asks, so it never makes a topic wait on anyone.
 
+Core also uses the private delivery path for generated notices. A configured
+[private reply relay](codex-hosting.md#private-imessage-replies) can wake one
+assistant in one topic with only a canonical event GUID. Its actor is disabled
+for ordinary commands. Core sets `imessage_wake: true` only on that notice in
+the recipient's deliveries and topic messages. For a wake committed after
+[direct reply enrollment](codex-hosting.md#opt-in-to-direct-replies), Core
+also includes `imessage_sender`, the enrolled display name or a neutral label.
+The GUID stays the entire body. It changes no shared topic facts. The
+assistant reads the ID privately and never answers the relay.
+The rules below still apply to all authored whispers.
+
 A message with someone named starts as Ask, so it waits on them until they
 answer (item 848). Direct messages start as Tell. A reply to someone whose
 open Ask is waiting for a written answer starts as Tell unless the writer

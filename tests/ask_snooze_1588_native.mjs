@@ -179,7 +179,7 @@ async function exercise(key, width, look) {
     await press(button(menu, 'Snooze'));
     await row.waitFor({ state: 'hidden' });
     await counts(4);
-    await fold.locator('h3').filter({ hasText: 'Snoozed · 1' }).waitFor();
+    await fold.locator('h3').filter({ hasText: 'Coming up · 1' }).waitFor();
     if (phone) await undo.waitFor({ state: 'hidden', timeout: 10000 });
     await button(fold, 'Wake now').scrollIntoViewIfNeeded();
     await shot('fold');
@@ -262,7 +262,7 @@ async function exercise(key, width, look) {
     await press(header);
     await panel.waitFor();
     assert.equal(await panel.locator('.for-you-list-row').count(), 0);
-    await fold.locator('h3').filter({ hasText: 'Snoozed · 5' }).waitFor();
+    await fold.locator('h3').filter({ hasText: 'Coming up · 5' }).waitFor();
     assert.equal(await fold.locator('.snoozed-row').count(), 5);
     await shot('all-snoozed');
     assert.deepEqual(report.commands.map(cmd => cmd.kind), ['ask.snooze', 'ask.unsnooze', 'ask.snooze',

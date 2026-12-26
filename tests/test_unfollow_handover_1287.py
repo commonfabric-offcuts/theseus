@@ -33,8 +33,8 @@ class UnfollowHandover(ReaderCase):
             args.pop("intent")
         if by.startswith("agent-") and intent == "ask":
             args["ask_wait"] = {"root_id": None, "cover_revision": 0, "questions": [
-                {"actor_id": actor, "text": args["body"], "options": [], "default": None,
-                 "reason": "Open question."} for actor in recipients]}
+                {"actor_id": actor, "text": args["body"], "options": ["Proceed", "Wait"], "default": "Wait",
+                 "reason": None} for actor in recipients]}
         return self.committed(self.command("message.post", args, {"topic_id": "t1"}, actor=by))["message_id"]
 
     def pending(self, actor):
@@ -355,8 +355,8 @@ class UnfollowBlocking(test_blocking_asks.BlockingCase):
         piece = self.committed(self.start(topic="t2"))["piece_id"]
         held = self.asked(topic="t2", blocks={"kind": "piece", "ref": piece},
                           ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
-                              "actor_id": "owner", "text": "Shall I restart it?", "options": [],
-                              "default": None, "reason": "A question about this piece."}]})
+                              "actor_id": "owner", "text": "Shall I restart it?", "options": ["Proceed", "Wait"], "default": "Wait",
+                              "reason": None}]})
         self.committed(self.command("outcome.unfollow_set", {"unfollowed": True},
                                     {"workspace_id": "w1"}, {"unfollow_revision": 0}))
         self.assertEqual([x["message_id"] for x in self.store.view("owner", "attention", {})["blocking"]], [held])

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
 import hmac
 import html
@@ -38,6 +39,7 @@ from . import web_build
 from .delegation import OPERATOR_WRITER
 
 
+JSON_GZIP_MIN_BYTES = 1024
 MEDIA_CHUNK = 65536
 MEDIA_HEADER_BYTES = 8192
 MEDIA_RATE = 256 * 1024
@@ -555,7 +557,17 @@ class Handler(BaseHTTPRequestHandler):
                           separators=(",", ":")).encode("utf-8")
         if isinstance(value, dict) and isinstance(value.get("error"), dict) and value["error"].get("code") == "DATABASE_BUSY":
             self.server.busy_answers.count(add=True)
-        self._send(status, body, "application/json; charset=utf-8")
+        # Core has already bounded the decoded view. Negotiate only the wire
+        # representation, separately for each client of a shared read.
+        variant = self.response_cookie is None and len(body) >= JSON_GZIP_MIN_BYTES
+        encoded = False
+        headers = getattr(self, "headers", None)  # Parser errors can precede headers.
+        if variant and headers is not None and web_build.accepts_gzip(headers.get_all("Accept-Encoding", [])):
+            packed = gzip.compress(body, compresslevel=1, mtime=0)
+            if len(packed) < len(body):
+                body = packed
+                encoded = True
+        self._send(status, body, "application/json; charset=utf-8", gzip_variant=variant, encoded=encoded)
 
     def _error(self, status: int, code: str, message: str):
         self._json_response(status, {"recorded": False, "error": {

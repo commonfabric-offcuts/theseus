@@ -55,7 +55,7 @@ import json
 import math
 import re
 
-from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size
+from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size
 from .operation_records import NOT_RUN_NOTICE
 from .delivery import _now_ms
 from .dossier_attachment_titles import AttachmentTitles, wordless_sql
@@ -1677,9 +1677,39 @@ class Stacks:
         return [{'kind': 'acts', 'id': message['topic_id'], 'version': version}]
 
     def _view_message_acts(self, db, actor, args):
-        """The acts as they stand for the reader on one topic's messages, newest message first, paged by sequence:
-        only messages with any, and only messages the reader may see. `version` is the newest act the reader hears of."""
+        """Read visible acts by message ID, by exact version, or newest first on messages with acts.
+        `version` is the newest act the reader hears of."""
         topic = self._topic(db, actor, args.get("topic_id"))
+        if "message_ids" in args:
+            from .message_edit import plain
+            ids = args["message_ids"]
+            if (set(args) - {"topic_id", "message_ids"} or not isinstance(ids, list)
+                    or not 1 <= len(ids) <= LIMITS["page_max"]
+                    or len({_identifier(mid, "message_id") for mid in ids}) != len(ids)):
+                raise Refusal("INVALID_ARGUMENT", "Name one to 100 distinct message IDs and the topic alone")
+            # Seek by ID even for scattered originals. The tag clock survives
+            # removal of a reader's last tag, which must send an explicit [].
+            rows = db.execute(
+                "SELECT m.id,m.seq,g.act_version FROM json_each(:ids) requested "
+                "CROSS JOIN messages m ON m.id=requested.value "
+                "LEFT JOIN target_tags g INDEXED BY target_tags_act_owner "
+                "ON g.target_kind='dossier' AND g.target_id=m.id AND g.topic_id=:topic "
+                "AND g.actor_id=:actor AND g.act_version IS NOT NULL "
+                "AND EXISTS (SELECT 1 FROM actors WHERE id=:actor AND kind='human') "
+                "WHERE m.topic_id=:topic AND " + VISIBLE,
+                {"topic": topic["id"], "actor": actor, "ids": json.dumps(ids)}).fetchall()
+            found = current_acts(db, actor, [row["id"] for row in rows], page_lookup=True)
+            items = []
+            for row in rows:
+                acts = found.get(row["id"], dict(EMPTY))
+                if row["act_version"] is not None:
+                    acts.setdefault("tags", [])
+                items.append({"message_id": row["id"], "seq": row["seq"], "acts": acts})
+            answer = {"instance_id": self.instance_id, "topic_id": topic["id"],
+                      "version": _seen_acts(db, actor, topic["id"]), "items": items}
+            if len(_json(plain(answer)).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+                raise Refusal("VIEW_TOO_LARGE", "The named acts cannot fit in one bounded response")
+            return answer
         if "versions" in args:
             versions = args["versions"]
             if (set(args) - {"topic_id", "versions"} or type(versions) is not list or not 1 <= len(versions) <= 50
@@ -1816,20 +1846,26 @@ class Stacks:
         dossiers = {}
         if topic:
             roots = StackRoots(db, actor)
-            openings = {}
+            page_roots = {}
             for row in rows[:limit]:
                 root = roots.root(row["id"])
+                page_roots[row["id"]] = root
+            # Only the name is shown. Read distinct roots together without projecting
+            # linked items or cover section times for each starred dossier.
+            acts = current_acts(db, actor, page_roots.values(), source_items=False, section_times=False)
+            openings = {}
+            for message_id, root in page_roots.items():
                 if root not in dossiers:
                     first = db.execute("SELECT m.id,m.attachments,m.author_id,m.sent_ms," + wordless_sql() + " AS wordless,"
                                        + words("m", chars=1024) + " AS preview FROM messages m WHERE m.id=?", (root,)).fetchone()
-                    name = current_acts(db, actor, [root]).get(root, {}).get("name")
+                    name = acts.get(root, {}).get("name")
                     hidden, removal = withheld(root), value(db, root)
                     attachments = [] if hidden else json.loads(first["attachments"])
                     dossiers[root] = {"id": root, "name": name["text"] if name else "", "body": first["preview"], "removal": removal,
                                       "withheld": hidden, "attachments": [{"name": a.get("name", "a file")} for a in attachments]}
                     if attachments and first["wordless"] and not (name or removal):
                         openings[root] = (first, attachments)
-                dossiers[row["id"]] = dossiers[root]
+                dossiers[message_id] = dossiers[root]
             titles = AttachmentTitles(db, (attachments for _, attachments in openings.values()))
             for root, (first, attachments) in openings.items():
                 dossier = dossiers[root]

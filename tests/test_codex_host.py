@@ -1262,7 +1262,8 @@ class ActedThenClosedCase(HostCase):
         runner.event("host_dispatch", outcome="handed", mode="start")
         self.serial += 1
         receipt = self.store.command(AGENT, {"v": 1, "instance_id": INSTANCE, "operation_id": "op-agent-%d" % self.serial,
-                                             "kind": "message.post", "target": {"topic_id": "t1"}, "args": {"body": "On it"},
+                                             "kind": "message.post", "target": {"topic_id": "t1"},
+                                             "args": {"body": "On it", "divergence_reason": "Independent work during outage"},
                                              "expected": {"authority": dict(self.pin)}})
         self.assertEqual(receipt["status"], "committed", receipt)
         for number in range(FAILING_AFTER):
@@ -1775,7 +1776,7 @@ class FramingCase(unittest.TestCase):
         self.assertEqual(label, "ask_in_theseus")
         self.assertNotIn("result", response, "no empty result may pretend a person answered")
         self.assertIn("post TOPIC --asks PERSON", response["error"]["message"])
-        for guidance in ("--option", "--default", "Other…", "--open-answer REASON"):
+        for guidance in ("--option", "--default", "Other…", "--go-ahead"):
             self.assertIn(guidance, response["error"]["message"])
         expected = {
             "item/commandExecution/requestApproval": {"decision": "decline"},

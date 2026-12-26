@@ -126,7 +126,7 @@ ask_waits = AskWaits().ask_waits
 
 
 def waiting_timer_asks(db, reader, shown):
-    """Batch ask_waits for a human reader's visible, active, non-withdrawn timer sources.
+    """Batch ask_waits for a reader's visible, active, non-withdrawn sources.
 
     A deliverable can outlive its question. A topic wait proves only that
     *some* question remains, even when the timer no longer has a payload.
