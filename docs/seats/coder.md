@@ -60,6 +60,11 @@ Posts are not rules; only that page is.
 - When wrapping tests with `tools/lane_lock.py run` outside your hosted seat's
   work directory, set `THESEUS_LANE_SEAT` to your bound actor ID so slot wait
   measurements identify your lane.
+- While Live is active, wrap discretionary builder tests with
+  `tools/lane_lock.py run --background --label LABEL -- COMMAND`. The child
+  runs at nice 15 or keeps its inherited lower CPU priority. The slot record
+  and the command log include the applied nice value. Reboot jobs and release
+  comparisons use the default inherited priority.
 - Before handing off, search for every other caller, consumer and entry path
   of what you changed, and say in the hand-off what each does now. Then do
   the changed action twice in a row.

@@ -49,10 +49,13 @@ class LaneLockTest(unittest.TestCase):
                 pass
         self.tmp.cleanup()
 
-    def start(self, action, label, name, code=0, cwd=None):
+    def start(self, action, label, name, code=0, cwd=None, *, background=False):
         marker, release = self.dir / (name + '.started'), self.dir / (name + '.release')
-        proc = subprocess.Popen([sys.executable, str(TOOL), action, '--label', label, '--'] + held_command(marker, release, code),
-                                env=self.env, cwd=cwd, stderr=subprocess.PIPE, text=True)
+        mode = ['--background'] if background else []
+        proc = subprocess.Popen(
+            [sys.executable, str(TOOL), action, *mode, '--label', label, '--', *held_command(marker, release, code)],
+            env=self.env, cwd=cwd, stderr=subprocess.PIPE, text=True,
+        )
         self.procs.append(proc)
         return proc, marker, release
 
@@ -91,6 +94,46 @@ class LaneLockTest(unittest.TestCase):
         release.touch()
         self.assertEqual(proc.wait(WAIT), 3)
         self.assertNotIn('1174 green', self.status())
+
+    def test_background_priority_is_inherited_and_recorded(self):
+        current = os.getpriority(os.PRIO_PROCESS, 0)
+        probe = [
+            sys.executable, '-I', '-c',
+            'import json, os, pathlib, subprocess, sys; '
+            'slot = pathlib.Path(os.environ["THESEUS_LOCK_DIR"]) / "run-slot-0"; '
+            'priority = os.getpriority(os.PRIO_PROCESS, 0); '
+            'child = subprocess.check_output([sys.executable, "-I", "-c", '
+            '"import os; print(os.getpriority(os.PRIO_PROCESS, 0))"], text=True); '
+            'print(json.dumps([priority, int(child), json.loads(slot.read_text())["nice"]]))',
+        ]
+        cases = [
+            (current, False),
+            (current, True),
+            (current, True),
+            (max(current, 15), True),
+            (max(current, 17), True),
+            (max(current, 15), False),
+        ]
+        for inherited, background in cases:
+            with self.subTest(inherited=inherited, background=background):
+                prefix = ['/usr/bin/nice', '-n', str(inherited - current)] if inherited != current else []
+                mode = ['--background'] if background else []
+                result = subprocess.run(
+                    [*prefix, sys.executable, str(TOOL), 'run', *mode, '--label', 'priority fixture', '--', *probe],
+                    env=self.env, capture_output=True, text=True, check=True, timeout=WAIT,
+                )
+                expected = max(inherited, 15) if background else inherited
+                self.assertEqual(json.loads(result.stdout), [expected] * 3)
+                self.assertIn(f'command priority: nice {expected}', result.stderr)
+        self.assertEqual(os.getpriority(os.PRIO_PROCESS, 0), current)
+
+    def test_background_is_only_a_run_option(self):
+        result = subprocess.run(
+            [sys.executable, str(TOOL), 'landing', '--background', '--label', 'refused', '--', 'true'],
+            env=self.env, capture_output=True, text=True, timeout=WAIT,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('unrecognized arguments: --background', result.stderr)
 
     def test_commands_can_detect_an_inherited_run_or_landing_admission(self):
         command = [sys.executable, '-I', '-c',
@@ -216,7 +259,7 @@ class LaneLockTest(unittest.TestCase):
         self.assertEqual(fourth.wait(WAIT), 0)
 
     def test_a_killed_wrapper_keeps_its_slot_until_its_command_dies(self):
-        runs = [self.start('run', 'lane {}'.format(i), 'k{}'.format(i)) for i in range(3)]
+        runs = [self.start('run', 'lane {}'.format(i), 'k{}'.format(i), background=i == 0) for i in range(3)]
         for _, marker, _ in runs:
             self.until(marker.exists, 'three runs start')
         os.kill(runs[0][0].pid, signal.SIGKILL)
