@@ -54,7 +54,7 @@ import { clearAnswerFeedbackReply, hasLocalWaitCountFeedback, topicWaitFeedback,
 import { canSnooze, openSnooze, sendTimer, wakeAsk } from './ask-snooze.mjs';
 import { AskChoices, snoozeOwner, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, dossierCoverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, messageWindowUpdate } from './cover-refresh.mjs';
-import { focusCoverAction, refreshRunReplies, runServices } from './cover-actions.mjs';
+import { finishCoverRecovery, focusCoverAction, refreshRunReplies, runServices } from './cover-actions.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
@@ -7616,8 +7616,12 @@ async function askFromCover(id, topicId, button, quote, recipient) {
   if (composer.appendQuote(quote, presentation) && recipient) composer.addName(recipient);
 }
 
+function coverWritingAllowed(topicId) {
+  return !shell.peopleFenced && !topic?.archived && coverActionAvailable(topicId);
+}
+
 function coverWritingAvailable(topicId) {
-  return !holdCardReplyRestores && !shell.peopleFenced && !topic?.archived && coverActionAvailable(topicId);
+  return !holdCardReplyRestores && coverWritingAllowed(topicId);
 }
 
 function coverAskRecipient(keeper, topicId) {
@@ -11965,7 +11969,8 @@ async function initialize() {
   configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverImage, payloadFiles: drawCoverPayloadFiles,
     runs: runServices({ api, binding: () => ({ instance_id: bootstrap.instance_id, authority: registry?.runtime.current ?? bootstrap.authority }),
       canSchedule: () => bootstrap.actor_kind === 'human',
-      canRun: topicId => coverWritingAvailable(topicId) && topic?.reader_may_say === true && !topic.replaced_by,
+      writingReady: () => !holdCardReplyRestores,
+      canRun: topicId => coverWritingAllowed(topicId) && topic?.reader_may_say === true && !topic.replaced_by,
       changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); },
       knownReply: id => views?.messages.get(id),
       // Keep a post-edit read independent of any pre-edit answer still in flight.
@@ -12463,6 +12468,7 @@ async function initialize() {
       await initializeInlineComposer(recoveryAccess === listAccessEpoch ? state : null, pending ? openTiming : null, retryTopicWriting);
       if (retired || !registry.inline || registry.disposed || shell.peopleFenced || topicUnavailable || authorityReviewPending()) return;
       holdCardReplyRestores = false;
+      finishCoverRecovery(document);
       $('inline-composer').inert = false;
       $('messages').inert = false;
       $('things').inert = false;

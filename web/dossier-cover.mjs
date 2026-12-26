@@ -1643,7 +1643,7 @@ const waitReviewTier = wait => wait.check && askCheckTier({ wait: { ...wait.chec
 // A key for what a cover shows a reader, so a sheet is drawn again only when it changes.
 export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover, context.topicId)) ? JSON.stringify([
   cover.stands, cover.hero, cover.chart_asks, cover.waiting, cover.answered_choices, cover.no_responses, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
-  cover.actions?.length && [cover.actions, coverActions?.runs?.canRun(context.topicId),
+  cover.actions?.length && [cover.actions, coverActions?.runs?.canRun(context.topicId), coverActions?.runs?.preparingRun?.(context.topicId),
     cover.actions.map(action => runReplyKey(action, coverActions?.runs))],
   cover.waiting?.map(waitReviewTier),
   cover.closed_asks?.map(entry => [entry, clock.now() - entry.check.closed_ms >= checkDayLimit]),
