@@ -34,8 +34,16 @@ try {
       const parentId = seed.result.folder.id;
       page.on('pageerror', error => row.faults.push(error.message));
       page.setDefaultTimeout(12000);
-      await page.addInitScript(look => localStorage.setItem('theseus-look', look),
-        engine === 'webkit' ? 'paper' : 'dark');
+      await page.addInitScript(look => {
+        localStorage.setItem('theseus-look', look);
+        document.addEventListener('click', event => {
+          if (!event.target.closest('.ol-new-folder')) return;
+          window.folderFocus = new Promise(resolve => requestAnimationFrame(() => {
+            const input = document.activeElement;
+            resolve(input?.getAttribute('aria-label') === 'Folder name');
+          }));
+        }, true);
+      }, engine === 'webkit' ? 'paper' : 'dark');
       await page.goto(origin + '/?topic=folder-1865');
       await page.locator('body[data-ready=true]').waitFor();
       if (phone && !await page.locator('#outline').isVisible()) await page.locator('#rail-open').tap();
@@ -87,15 +95,6 @@ try {
         }
         await hold?.(request);
         await route.continue();
-      });
-      await page.evaluate(() => {
-        document.addEventListener('click', event => {
-          if (!event.target.closest('.ol-new-folder')) return;
-          window.folderFocus = new Promise(resolve => requestAnimationFrame(() => {
-            const input = document.activeElement;
-            resolve(input?.getAttribute('aria-label') === 'Folder name');
-          }));
-        }, true);
       });
       const add = async button => {
         if (!phone) {
@@ -234,7 +233,12 @@ try {
       await workspace.locator('button.ol-folder-draft-status:visible').waitFor();
       assert.equal(await page.locator('.ol-selection-bar').isVisible(), false, 'a pending Add only shows its row marker');
       unknownOperation = null;
+      const reload = page.waitForEvent('domcontentloaded');
       await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+      await reload;
+      await page.locator('body[data-ready=true]').waitFor();
+      if (phone && !await page.locator('#outline').isVisible()) await page.locator('#rail-open').tap();
+      if (await disclosure.getAttribute('aria-expanded') === 'false') await press(disclosure);
       await workspace.getByText('Reconciled after timeout', { exact: true }).waitFor();
       const reconciledWrites = row.commands.slice(unconfirmedStart).filter(request => request.kind === 'folder.create');
       assert.equal(reconciledWrites.length, 1);

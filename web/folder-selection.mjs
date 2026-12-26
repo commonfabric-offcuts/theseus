@@ -28,8 +28,9 @@ export function placementWords(topics, folders) {
 }
 
 const keptKind = mode => mode === 'inside' ? 'folder.create' : kindOf(mode);
-const keptAction = ({ outcome, envelope, mode, name, creationId, anchors, orderScope }) => ({
+const keptAction = ({ outcome, envelope, mode, name, creationId, anchors, orderScope, folderDraft, queuedName }) => ({
   workspaceId: outcome.id, envelope, mode, name, creationId, anchors, orderScope,
+  ...(mode === 'inside' && { queuedName: folderDraft?.name ?? queuedName }),
 });
 
 function restoredAction(saved, bootstrap) {
@@ -49,8 +50,10 @@ function restoredAction(saved, bootstrap) {
   const anchors = saved.mode === 'create' && Array.isArray(saved.anchors)
     ? saved.anchors.slice(0, 500).filter(key => typeof key === 'string' && /^(folder|topic):.+$/s.test(key)) : [];
   const orderScope = typeof saved.orderScope === 'string' ? saved.orderScope : undefined;
+  const queuedName = saved.mode === 'inside' && typeof saved.queuedName === 'string' && saved.queuedName.trim()
+    ? saved.queuedName : undefined;
   return { outcome: { id: saved.workspaceId }, envelope, mode: saved.mode, name: saved.name, creationId: saved.creationId,
-    anchors, orderScope, restored: true };
+    anchors, orderScope, queuedName, restored: true };
 }
 
 export function leavesPlacement({ before, after }, dest, scope) {
@@ -145,9 +148,11 @@ export class FolderSelection {
       this.runDeferredRename();
     });
     this.doc.defaultView.addEventListener?.('beforeunload', event => {
-      const unkeptNames = [...this.folderDrafts].some(draft =>
-        !draft.rename && (draft.queued || draft.editing && draft.input.value.trim() !== newFolderName));
-      if (unkeptNames || (this.deferredRenames.length || this.pending?.mode === 'rename') && !this.keep()) {
+      const pendingDraft = this.pending?.folderDraft;
+      const unkeptNames = [...this.folderDrafts].some(draft => !draft.rename &&
+        (draft.queued || draft.editing && draft.input.value.trim() !== newFolderName &&
+          (draft !== pendingDraft || !draft.name)));
+      if (unkeptNames || (pendingDraft?.name || this.deferredRenames.length || this.pending?.mode === 'rename') && !this.keep()) {
         event.preventDefault();
         event.returnValue = '';
       }
@@ -721,6 +726,7 @@ export class FolderSelection {
     draft.name = name;
     draft.input.readOnly = true;
     if (draft.row.folder.id) this.queueFolderName(draft);
+    else if (this.pending?.folderDraft === draft) this.keep();
   }
 
   queueFolderName(draft) {
@@ -787,6 +793,7 @@ export class FolderSelection {
     draft.status.hidden = draft.check.hidden = true;
     if (answer.status !== 'committed') {
       this.failFolderDraft(draft, answer);
+      this.keep();
       return;
     }
     const { outcome, row, parentId } = draft;
@@ -808,10 +815,11 @@ export class FolderSelection {
       row.button.setAttribute('aria-expanded', 'false');
       outcome.folders.rows.set(folder.id, row);
     }
-    outcome.folders.identify(draft.row, folder);
+    outcome.folders.identify(draft.row, known?.folder.revision > folder.revision ? known.folder : folder);
     if (!known) this.outline.folderCreationActions(outcome, row);
     draft.creationId = undo?.operation_id;
     draft.namingRevision = folder.revision;
+    this.queueFolderName(draft);
     const change = { outcome, operationId: draft.creationId, folder,
       cancelRename: () => this.removeFolderDraft(draft) };
     const words = parentId ? `Made a folder inside “${outcome.folders.rows.get(parentId)?.folder.name ?? outcome.item.title}”`
@@ -1089,6 +1097,12 @@ export class FolderSelection {
       return;
     }
     const inside = mode === 'inside';
+    if (inside && action.queuedName) {
+      const { folder, undo } = result;
+      const envelope = this.envelope(handles, 'folder.rename', { workspace_id: outcome.id, folder_id: folder.id },
+        { name: action.queuedName }, { folder_revision: folder.revision });
+      this.deferredRenames.push({ action: { mode: 'rename', outcome, envelope, creationId: undo?.operation_id } });
+    }
     if (!inside && mode !== 'move') {
       this.clear();
       const returnTo = this.surface ? this.anchor?.link : outcome.name;
