@@ -97,6 +97,15 @@ dialog#reader[open]:not([data-card-reply]){
     &>.compose-head>.save-status:hover>.save-time{display:inline}
     &>.compose-head>.save-status>[data-save=device]{color:var(--ink)}
     &>.compose-head>.save-status>[data-save=attention]{color:var(--warn);font-weight:600}
+    /* Keep the controls in place when the save sign has a message to read. */
+    &>.compose-head:has(>.save-status>[data-save]:not(:empty,[data-save=saved],[data-save=saving])){
+      flex-wrap:wrap;
+      &>.compose-actions{margin-inline-start:auto}
+      &>.save-status{
+        order:11;flex:1 0 100%;min-inline-size:0;margin-inline:0;justify-content:flex-start;
+        &>span{white-space:normal;overflow-wrap:anywhere}
+      }
+    }
     &>.compose-head>.note-chip{min-height:0;height:var(--sheet-chip-h);padding:0 .55rem;border-radius:.45rem;font-size:.75rem}
 
     /* Who sees it, opened: the sheet's panel, closed with its quiet ×. */
@@ -166,8 +175,9 @@ dialog#reader[open][data-layout=wide]:not([data-card-reply]) #reader-composer te
     & > .save-status { grid-column: 2; }
     /* A delayed save can grow from a dot to a full sentence. Give it
        the full width without squeezing either the recipient or Send. */
-    & > .save-status:has(> :is([data-save=device], [data-save=attention])) {
+    & > .save-status:has(> [data-save]:not(:empty,[data-save=saved],[data-save=saving])) {
       grid-column: 1 / -1;
+      grid-row: auto;
       order: 11;
       margin-inline: 0;
       justify-content: flex-start;

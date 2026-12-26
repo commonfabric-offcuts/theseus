@@ -304,6 +304,11 @@ let topicSharedLinks = null;
 let desktopTopicBar = null, singleDossier = null, singleDossierStarted = false;
 let settings = null, topicTools = null, topicRail, topicNavigation, outcomeRail, outcomeReferences, outcomeScope = null, inlineDiscovery = null, readerShowings = 0, participantsPanel = null, outcomeMembers = null, colors = null;
 let outcomePencil = null;
+function reconnectCleanup() {
+  registry?.cleanup.reconnected();
+  outcomePencil?.registry?.cleanup.reconnected();
+}
+window.addEventListener('online', reconnectCleanup);
 let intentJournal, intentOpening, outcomeCreation, readThrough, cardObserver, middleObserver, marks = null, commitReload = null, pageReads = null;
 let pipelineRow = null, pipelineAddFor = null;
 // An outcome page's Notebook page shown in place (page-here.mjs), and that outcome.
@@ -377,7 +382,7 @@ const reviewState = editor => {
   // A discovery pass alone is not a warning. Preserve the path to an
   // actual unresolved copy or upload even when the current draft is saved.
   const writing = editor.authorityRecovery || (editor.sendConflict ?? editor.conflict) ||
-    editor.openingRecovery === 'retry' || editor.cleanupError || unsettled;
+    editor.openingRecovery === 'retry' || unsettled;
   const images = editor.uploadOpaque || editor.imageStorageError || retained ||
     editor.recoveryDiscovery && editor.openingRecovery !== 'checking' && (editor.imageCopiesNext || editor.imageCopies?.size);
   const recovery = writing || images || editor.openingRecovery || editor.recoveryDiscovery;
@@ -11485,6 +11490,7 @@ const unheard = heard(settleOwed);
 function reached() {
   if (api?.peopleChecking) return;
   registry?.resumeHeld();
+  reconnectCleanup();
   topicKnowledge?.activeDiscussions?.resume();
   for (const writer of retiringWikiWriters.keys()) void keepRetiringWikiWriter(writer);
 }

@@ -346,6 +346,14 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] #inline-composer :is(.notice,.review-chips,.save-status,.attachments,.compose-panel) {
   grid-column:1/-1; min-width:0;
 }
+/* Track the live region's message as an attribute so WebKit restores the
+   row when a quiet save changes to a warning. */
+#messages[data-direct] #inline-composer .save-status:has(> #inline-save-state[data-save-message=yes]:not([data-save=saved],[data-save=saving])) {
+  display:flex;
+  grid-row:10;
+  margin-block-start:.25rem;
+  > span { white-space:normal; overflow-wrap:anywhere }
+}
 #messages[data-direct] #inline-mode-panel { display:block; grid-column:2; grid-row:9; width:100%; min-width:0; padding:0; margin:0; border:0; background:none }
 #messages[data-direct] #inline-writing-body {
   --fit:content; box-sizing:border-box; display:block; min-height:34px; max-height:32dvh; width:100%;

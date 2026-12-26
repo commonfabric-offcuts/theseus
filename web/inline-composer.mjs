@@ -71,6 +71,7 @@ function wikiMessageHasContent(editor) {
 function paintSaveStatus(node, message, sign) {
   const compact = (sign === 'saving' || sign === 'saved') && node.closest?.('#new-message-sheet');
   node.dataset.save = sign;
+  node.dataset.saveMessage = message ? 'yes' : '';
   node.ariaLabel = compact ? message : null;
   const split = compact && sign === 'saving' ? message.indexOf(' — ') : -1;
   if (split < 0) {
