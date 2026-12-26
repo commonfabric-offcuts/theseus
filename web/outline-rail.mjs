@@ -442,7 +442,8 @@ export class OutlineRail {
     const run = this.run, current = () => this.handles === handles && this.run === run;
     this.sidebarChanges = new SidebarChanges({ bootstrap, current, invalidatePreview: handles.invalidatePreview,
       read: (name, args, readClass) => handles.view(name, args, readClass), context: () => this.changeContext(),
-      outcomesKey: this.outcomesKey, actorCheckpoint: handles.outlineActorCheckpoint, onMemoryStars: handles.onMemoryStars });
+      outcomesKey: this.outcomesKey, actorCheckpoint: handles.outlineActorCheckpoint,
+      workspaceCheckpoint: handles.outlineWorkspaceCheckpoint, onMemoryStars: handles.onMemoryStars });
     const returns = this.sidebarChanges.enabled && handles.live && 'seq' in handles.live
       ? new OutlineReturn(handles.live, this.doc.visibilityState === 'visible') : null;
     let full = true;
@@ -1942,6 +1943,13 @@ export class OutlineRail {
           if (!current()) throw new Superseded();
           let handles = this.handles;
           if (handles?.topicRail === outcome.rail && handles?.topicReadAllowed?.() === false) throw Error('The runtime changed. Review saved writing before reloading.');
+          // Feed the opening page through the same list, Conversation, folder and
+          // ownership checks as a network response. Never seed the folder tree.
+          if (cards && name === 'workspace_topics' && query.scope === 'root' && query.order_scope === 'level' &&
+              query.build === false && query.limit === PAGE && Object.keys(query).length === 5) {
+            const opening = handles?.takeOpeningTopics?.(query.workspace_id);
+            if (opening) return opening;
+          }
           const background = openingTrigger === 'folder-sync';
           const answer = await displayRead(() => (handles ??= this.handles)?.api, name, query,
             () => this.read(name, query, background ? 'background' : 'foreground', current, background ? undefined : openingTrigger),
