@@ -88,14 +88,18 @@ class _RecordAskRead:
 
     def receipts(self, workspace_id):
         if workspace_id not in self.by_workspace:
-            stages = self.db.execute(_stage_asks() + " LIMIT :limit",
-                                     {"workspace": workspace_id, "limit": _RECORD_STAGE_LIMIT + 1}).fetchall()
+            # Bound the Ask rows we retain, even when most of the history has no Ask.
+            stages = self.db.execute(
+                _stage_asks("AND ask_message_id IS NOT NULL") + " LIMIT :limit",
+                {"workspace": workspace_id, "limit": _RECORD_STAGE_LIMIT + 1},
+            ).fetchall()
             targets = self.db.execute(
                 "SELECT ask_message_id FROM outcome_target_revisions "
-                "WHERE workspace_id=? LIMIT ?", (workspace_id, _RECORD_TARGET_LIMIT + 1),
+                "WHERE workspace_id=? AND ask_message_id IS NOT NULL LIMIT ?",
+                (workspace_id, _RECORD_TARGET_LIMIT + 1),
             ).fetchall()
             self.by_workspace[workspace_id] = (
-                {row[0] for row in stages + targets if row[0] is not None}
+                {row[0] for row in stages + targets}
                 if len(stages) <= _RECORD_STAGE_LIMIT and len(targets) <= _RECORD_TARGET_LIMIT else None
             )
         return self.by_workspace[workspace_id]
