@@ -16,7 +16,7 @@ import { showAgentSendReceipt } from './agent-send-receipt.mjs';
 import { ComposeBar } from './compose-bar.mjs';
 import { holdPlace } from './sheet-holder.mjs';
 import { topicBehindPencil } from './topic-navigation.mjs';
-import { currentImages, imageBarrier } from './upload-state.mjs';
+import { currentImages, imageBarrier, openingCheck } from './upload-state.mjs';
 import { composerWidth } from './composer-width.mjs';
 import { PencilHeight } from './pencil-height.mjs';
 import { ReaderLayout } from './layout.mjs';
@@ -66,13 +66,36 @@ function wikiMessageHasContent(editor) {
     currentImages(editor).length > 0 || imageBarrier(editor);
 }
 
+function clearOpeningCheck(node) {
+  if (node.dataset.openingCheck === undefined) return;
+  delete node.dataset.openingCheck;
+  node.removeAttribute('title');
+}
+
 // A pencil save can lose its second clause, then its first, as the row
 // narrows. Keep the whole announcement on the same live region throughout.
 function paintSaveStatus(node, message, sign) {
+  clearOpeningCheck(node);
   const compact = (sign === 'saving' || sign === 'saved') && node.closest?.('#new-message-sheet');
   node.dataset.save = sign;
   node.dataset.saveMessage = message ? 'yes' : '';
   node.ariaLabel = compact ? message : null;
+  // Only this transient check may share the normal docked status slot.
+  // Keep the full live announcement and leave retry and device warnings
+  // in their own rows, even when they also have no save sign.
+  if (message === openingCheck && node.id === 'inline-save-state' &&
+      node.closest?.('#messages:not([data-direct]) > #new-message-sheet:not([open], .notebook-mode) > ' +
+        '#inline-composer:not([data-agent-day-composer], [data-kind=dossier-reply])')) {
+    node.dataset.openingCheck = '';
+    node.title = message;
+    const full = node.ownerDocument.createElement('span'), short = node.ownerDocument.createElement('span');
+    full.className = 'sr-only';
+    full.textContent = message;
+    short.setAttribute('aria-hidden', 'true');
+    short.textContent = 'Checking…';
+    node.replaceChildren(full, short);
+    return;
+  }
   const split = compact && sign === 'saving' ? message.indexOf(' — ') : -1;
   if (split < 0) {
     node.textContent = message;
@@ -645,6 +668,7 @@ export class InlineComposer {
     this.routedReceipt = receipt;
   }
   paintRoutedReceipt(status, receipt) {
+    clearOpeningCheck(status);
     if (receipt.link && status.contains(receipt.link)) return;
     const label = status.ownerDocument.createElement('span');
     label.textContent = 'Sent to ' + destinationName(receipt.target);

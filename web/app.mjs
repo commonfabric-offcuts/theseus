@@ -11077,6 +11077,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     dossierLift?.close();
     desktopTopicBar?.setAvailable(false);
     shell.topicPreview?.clear();
+    shell.topicPanels?.close();
     shell.outline?.dossiers?.clearPreviews();
     topicUnavailable = true; ++listAccessEpoch;
     topicPins?.dispose(); topicPins = null;
@@ -12344,7 +12345,8 @@ async function initialize() {
   }
   railTag = savedRailTag();
   here = { workspaceId: topic.workspace_id, outcomesKey: live?.outcomes ?? bootstrap.outline_version,
-    title: partner ? 'People' : topic.outcome_title ?? (newTopicArrival ? 'This outcome' : topic.workspace_id), view: null, conversation: topic.kind === 'conversation' };
+    title: partner ? 'People' : topic.outcome_title ?? shell.outline?.knownOutcomeTitle?.(bootstrap, topic.workspace_id) ??
+      (newTopicArrival || shell.outline?.phone ? 'This outcome' : topic.workspace_id), view: null, conversation: topic.kind === 'conversation' };
   document.body.toggleAttribute('data-outcome-conversation', here.conversation);
   const dossierPaging = views.dossierPaging = !partner && ['topic', 'conversation'].includes(topic.kind) ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
@@ -13531,6 +13533,14 @@ async function initialize() {
   if (linkedNotice) linkedNotice.hidden = false;
   if (singleDossier && typeof registerOneDossierWorkflow === 'function')
     registerOneDossierWorkflow(singleDossier);
+  if (singleDossier && !views.directMessages) {
+    const single = singleDossier.enabled;
+    // The automatic One selection lands on a dossier header. Only a
+    // previous unscrolled selection returns to the top of the page.
+    const top = !anchored && !pageAnchor && !route.act && !atUnread && !atLatest && !atWaiting &&
+      !hasSavedPlace && (single ? place?.single && place.atTop : place?.atTop || !messageAnswer.oldest_unread);
+    shell.topicPanels?.open(bootstrap, topic.id, { single, top, session: shell.peopleMoveEpoch });
+  }
   if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
   else views.messagesPage(messageAnswer, { initial: true });
   if (memoryAnswer) views.memoryPage(memoryAnswer, { initial: true });
@@ -13762,13 +13772,19 @@ async function initialize() {
     });
     const pins = topicPins, view = singleDossier;
     stackFeed.pinItems = item => pins.menuItems(item);
-    pins.pinsChanged = () => { if (current() && menu?.lit) menu.paintBar(); };
+    pins.pinsChanged = () => {
+      if (!current()) return;
+      shell.topicPanels?.pinsReady(true);
+      if (menu?.lit) menu.paintBar();
+    };
     readThrough.pinsShown = () => pins.readShown();
     readThrough.pinsChanged = () => pins.schedule();
     void initialWriting.then(() => {
       if (current()) afterPaint(window, () => () => {
         if (!current()) return;
-        void pins.start();
+        void pins.start()?.then(confirmed => {
+          if (!confirmed && !retired && pins === topicPins) shell.topicPanels?.pinsReady(false);
+        });
         if (view === singleDossier && view?.wheelhouse) {
           view.feedHost = $('feed-wheelhouse');
           if (!view.enabled && !stackFeed.noticePage) view.wheelhouse.showFeed(view.feedHost);
