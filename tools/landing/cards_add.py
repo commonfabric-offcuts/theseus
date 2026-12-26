@@ -9,7 +9,7 @@ import datetime, re, subprocess, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import config  # noqa: E402
+import board_reads, config  # noqa: E402
 
 
 def scratch(body):
@@ -46,17 +46,21 @@ def live_time(releases, release):
 
 def main(item, release):
     posts, note = Path(config.get('posts')), config.get('cards_note')
-    cli = config.cli()
+    cli, instance = config.cli_and_instance()
     path = posts / ('card-%s.md' % item)
-    record = subprocess.run(cli + ['releases', '--limit', '20'], capture_output=True, text=True).stdout
-    card = re.sub(r'release (NNN|\d+) at (TIME|\d+:\d\d [AP]M)', 'release %s at %s' % (release, live_time(record, release)), path.read_text())
+    record = board_reads.read_cli(cli, ['releases', '--limit', '20'], instance)
+    if record.returncode:
+        return record.returncode
+    card = re.sub(r'release (NNN|\d+) at (TIME|\d+:\d\d [AP]M)', 'release %s at %s' % (release, live_time(record.stdout, release)), path.read_text())
     path.write_text(card)
     title = card.split('\n')[0]
     for _ in range(3):
-        read = subprocess.run(cli + ['note', 'read', note], capture_output=True, text=True)
+        read = board_reads.read_cli(cli, ['note', 'read', note], instance)
+        if read.returncode:
+            return read.returncode
         revision = re.search(r'revision (\d+)', read.stdout.split('\n')[0] if read.stdout else '')
-        if read.returncode or not revision:
-            raise SystemExit('REFUSED: the cards page %s did not read: %s' % (note, (read.stdout + read.stderr)[-300:]))
+        if not revision:
+            raise SystemExit('REFUSED: the cards page %s did not read: %s' % (note, read.stdout + read.stderr))
         body = '\n'.join(read.stdout.split('\n')[2:])
         if title in body:
             print('card %s on the page: already there at revision %s' % (item, revision.group(1)))
@@ -65,10 +69,13 @@ def main(item, release):
         new.write_text(insert(body, card))
         out = subprocess.run(cli + ['note', 'revise', note, '--expected', revision.group(1), str(new)], capture_output=True, text=True)
         last = (out.stdout.strip().split('\n') or [''])[-1]
-        if 'revised' in last:
+        if not out.returncode and 'revised' in last:
             print('card %s on the page: %s' % (item, last))
             return 0
-        print('cards (expected %s): %s' % (revision.group(1), last))
+        board_reads.report_failure(out)
+        # Only a confirmed revision conflict warrants preparing a fresh write.
+        if out.returncode != 2 or not out.stderr.startswith(('rejected REVISION_CONFLICT:', 'REVISION_CONFLICT:')):
+            return out.returncode or 1
     return 1
 
 
