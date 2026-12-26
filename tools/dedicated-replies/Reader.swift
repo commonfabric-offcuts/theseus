@@ -13,15 +13,23 @@ private struct Lease: Codable {
     }
 }
 
-private func health(_ dir: Directory, _ code: Fault, _ now: Int64, expired: Bool = false) throws {
+private func health(_ dir: Directory, _ code: Fault, _ now: Int64, expired: Bool = false,
+                    first: FirstFault? = nil, recovered: Bool = false) throws {
     var fields: [String: Any] = ["code": code.rawValue, "at_ms": now]
-    if expired && code != .expired { fields["expired_ms"] = now }
+    if recovered {
+        fields["code"] = Fault.lapsed.rawValue
+        if code != .ready && code != .expired { fields["report"] = code.rawValue }
+    }
+    if let first { fields["first_fault"] = ["code": first.code, "at_ms": first.at_ms] as [String: Any] }
+    if expired && (code != .expired || recovered) { fields["expired_ms"] = now }
     _ = try dir.publish("status.json", canonical(fields), replaceStatus: true)
 }
 
-private func lease(_ dir: Directory, _ enabled: Bool, _ generation: Int64, _ now: Int64) throws {
-    let record = Lease(enabled: enabled, generation: generation, expires_ms: now + leaseMS)
-    _ = try dir.publish("status.json", record.data(), replaceStatus: true)
+@discardableResult
+private func lease(_ dir: Directory, _ enabled: Bool, _ generation: Int64, _ now: Int64) throws -> Data {
+    let data = try Lease(enabled: enabled, generation: generation, expires_ms: now + leaseMS).data()
+    _ = try dir.publish("status.json", data, replaceStatus: true)
+    return data
 }
 
 final class Reader {
@@ -30,6 +38,7 @@ final class Reader {
     let validateGroup: () throws -> Void
     private var blockedGeneration: Int64 = 0
     private(set) var watching = false
+    private(set) var busyUntil: Int64?
 
     init(_ paths: Locations, clock: @escaping () -> Int64, validateGroup: @escaping () throws -> Void) {
         self.paths = paths
@@ -41,12 +50,14 @@ final class Reader {
     @discardableResult
     func tick() -> Fault {
         watching = false
+        busyUntil = nil
         var locked: Directory?
         var ledger: Ledger?
         var shared: Directory?
         var generation: Int64 = 0
         let now = clock()
-        var deadline = now + leaseMS
+        let deadline = now + leaseMS
+        var publicExpiry: Int64?
         var retryPolicy: Data?
         var expired = false
         do {
@@ -81,20 +92,27 @@ final class Reader {
             }
             guard policy.enabled else {
                 try lease(spool.replies, false, generation, now)
-                try store.save(Checkpoint(generation: generation, policy: "", store: "", activation: 0,
-                                          boundary: 0, checked: now, cursor: 0, high: 0, active: false))
+                var paused = Checkpoint(generation: generation, policy: "", store: "", activation: 0,
+                                        boundary: 0, checked: now, cursor: 0, high: 0, active: false)
+                if previous?.generation == generation { paused.first_fault = previous?.first_fault }
+                paused.disable(.paused, at: now)
+                try store.save(paused)
                 try spool.sweep(discard: true)
-                try health(dir, .paused, now, expired: expired)
+                try health(dir, .paused, now, expired: expired, first: paused.first_fault)
                 return .paused
             }
 
             retryPolicy = raw
+            var expectedLease: Data?
             func verify(_ messages: Messages) throws {
                 try dir.recheck()
                 try spool.replies.recheck()
                 try spool.acks.recheck()
                 try messages.recheck()
                 try require(try Policy.load(dir, paths.host).1 == raw, .changedIdentity)
+                if let expectedLease {
+                    try require(try replies.read("status.json", limit: 256) == expectedLease, .staleConsent)
+                }
                 let current = clock()
                 try require(current >= now && current < deadline, .staleConsent)
             }
@@ -119,19 +137,45 @@ final class Reader {
             }
 
             guard generation > blockedGeneration, var state = previous, state.active, state.generation == generation,
-                  let prior, prior.enabled, prior.generation == generation, now >= state.checked,
-                  prior.expires_ms == state.checked + leaseMS, now < prior.expires_ms else {
+                  let prior, prior.enabled, prior.generation == generation,
+                  state.accepts(prior.expires_ms, at: now) else {
                 if expired { throw Fault.expired }
                 throw Fault.staleConsent
             }
             try require(state.policy == fingerprint, .changedIdentity)
-            deadline = prior.expires_ms
+            publicExpiry = prior.expires_ms
+            expectedLease = existing
             let messages = try Messages(paths)
             let snapshotTime = clock()
             try require(messages.identity == state.store, .replacedStore)
             try require(messages.high >= state.high && state.high >= state.cursor &&
                         state.cursor >= state.boundary, .cursorRegression)
-            try spool.sweep()
+            // Establish the same store, policy, cursor and safe spool before
+            // making a fresh grant visible. Contention here cannot renew it.
+            let lapsed = now >= prior.expires_ms
+            let skip = lapsed && policy.lapse == .skip
+            try verify(messages)
+            try spool.sweep(discard: skip)
+            if skip {
+                state.activation = snapshotTime
+                state.boundary = messages.high
+                state.cursor = messages.high
+            }
+            state.high = messages.high
+            let recovered = lapsed || state.renewal?.lapsed == true
+            state.renewal = Renewal(observed: prior.expires_ms, pending: deadline, lapsed: recovered)
+            // Commit the skip boundary with both expiries. A second stop
+            // replaces the pair using the lease actually observed on disk.
+            try store.save(state)
+            #if OFFLINE
+            interruptFixture("before_publish")
+            #endif
+            try verify(messages)
+            expectedLease = try lease(replies, true, generation, now)
+            publicExpiry = deadline
+            #if OFFLINE
+            interruptFixture("after_publish")
+            #endif
             var deferred = false
             for id in try messages.batch(after: state.cursor) {
                 let candidate: Event?
@@ -145,34 +189,47 @@ final class Reader {
                 if let event = candidate {
                     try verify(messages)
                     if try !spool.publish(event) { break }
+                    #if OFFLINE
+                    interruptFixture("after_event")
+                    #endif
                 }
                 state.cursor = id
             }
             try verify(messages)
-            state.high = messages.high
-            state.checked = now
-            try store.save(state)
             let result = deferred ? Fault.early : spool.report
-            try health(dir, result, now, expired: expired)
-            try lease(spool.replies, true, generation, now)
+            // Record recovery before dropping its durable marker. A crash after
+            // checkpointing must not leave the previous pass's health on disk.
+            if recovered { try health(dir, result, now, expired: expired, recovered: true) }
+            state.checked = now
+            state.renewal = nil
+            try store.save(state)
+            #if OFFLINE
+            interruptFixture("after_checkpoint")
+            #endif
+            if !recovered { try health(dir, result, now, expired: expired) }
             watching = true
-            return result
+            return recovered && result == .ready ? .lapsed : result
         } catch {
             let failure = error as? Fault ?? .database
-            if failure == .busy, let dir = locked, let retryPolicy, clock() < deadline,
+            if failure == .busy, let dir = locked, let retryPolicy,
                (try? Policy.load(dir, paths.host).1) == retryPolicy {
-                // Do not extend the public lease or move the cursor on contention.
-                try? health(dir, .busy, now, expired: expired)
+                // An expired grant remains expired while the snapshot is busy.
+                // The regular timer can try recovery even after fast retries end.
+                busyUntil = publicExpiry
+                let first = try? ledger?.load()?.first_fault
+                try? health(dir, .busy, now, expired: expired, first: first)
                 return .busy
             }
             blockedGeneration = max(blockedGeneration, generation)
+            var first: FirstFault?
             if var state = try? ledger?.load() {
-                state.active = false
+                state.disable(failure, at: now)
+                first = state.first_fault
                 try? ledger?.save(state)
             }
-            if let dir = locked { try? health(dir, failure, now, expired: expired) }
+            if let dir = locked { try? health(dir, failure, now, expired: expired, first: first) }
             if let replies = shared ?? (try? paths.repliesDirectory()) {
-                try? lease(replies, false, max(1, generation), now)
+                _ = try? lease(replies, false, max(1, generation), now)
             }
             return failure
         }
@@ -184,6 +241,7 @@ final class Service {
     let timer = DispatchSource.makeTimerSource(queue: .main)
     private var watches: [String: (identity: String, source: DispatchSourceFileSystemObject)] = [:]
     var scheduled = false
+    private var pendingRetry: DispatchWorkItem?
 
     init(_ reader: Reader) { self.reader = reader }
 
@@ -219,11 +277,14 @@ final class Service {
     }
 
     func refresh(retry: Bool = true) {
+        pendingRetry?.cancel()
+        pendingRetry = nil
         let result = reader.tick()
-        if retry && (result == .busy || result == .early) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(5)) {
-                self.refresh(retry: false)
-            }
+        let retryBusy = reader.busyUntil.map { reader.clock() + 5_000 <= $0 } ?? retry
+        if (result == .busy && retryBusy) || (result == .early && retry) {
+            let work = DispatchWorkItem { [weak self] in self?.refresh(retry: false) }
+            pendingRetry = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(5), execute: work)
         }
         watch(reader.paths.privatePath + "/policy.json")
         for path in [reader.paths.dbPath + "-wal", reader.paths.home + "/Library/Messages"] {
