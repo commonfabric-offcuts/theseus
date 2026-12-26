@@ -402,6 +402,8 @@ html[data-topic-preview] #main #topic-switch-status{opacity:0}
 .topic-preview .topic-header-tabs{display:flex;gap:1.5rem;height:2.75rem;border-bottom:1px solid var(--line);margin-bottom:3rem}
 .topic-preview .topic-header-tab:first-child{color:var(--ink);box-shadow:inset 0 -2px var(--accent)}
 .topic-preview .preview-opening{margin:0;font-size:.8rem;font-weight:500}
+.topic-preview .preview-opening button,#topic-switch-status button{pointer-events:auto;margin-inline-start:.5rem}
+.topic-preview:has(.preview-opening button){overflow:auto;pointer-events:auto}
 @media (max-width:760px),(pointer:coarse){
   #outline .ol-folder-loading:not([hidden]){height:var(--rail-touch-row);line-height:var(--rail-touch-row)}
   .topic-preview{top:5.2rem}

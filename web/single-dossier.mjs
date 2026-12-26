@@ -71,6 +71,7 @@ export class SingleDossierView {
   }
 
   modeChanged() {
+    this.addressRefused = false;
     this.dock.setSingleDossierMode({ available: this.available, enabled: this.enabled });
     this.paint({ modeChanged: true });
     this.notify();
@@ -85,18 +86,27 @@ export class SingleDossierView {
     return rows;
   }
 
+  trashed(root, record = this.dossierRecord(root)) {
+    const { stack_position: position, acts } = record ?? {};
+    if (position?.root_id !== root) return false;
+    const latest = (acts?.trash_revision ?? -1) > (position.trash_revision ?? -1) ? acts : position;
+    return Boolean(latest.trashed);
+  }
+
   // A saved place or cached page can predate a dismissal. Check the root
   // again at selection, including receipts newer than its member page.
   canCenter(root, allowKept = false) {
-    const { stack_position: position, acts } = this.dossierRecord(root) ?? {};
-    if (position?.root_id !== root) return false;
-    const trash = (acts?.trash_revision ?? -1) > (position.trash_revision ?? -1) ? acts : position;
-    if (trash.trashed) return false;
+    const record = this.dossierRecord(root);
+    const { stack_position: position, acts } = record ?? {};
+    if (position?.root_id !== root || this.trashed(root, record)) return false;
     const newer = (acts?.aside_revision ?? -1) > (position.aside_revision ?? -1);
     const archived = newer ? acts.aside != null && acts.aside >= position.at.messages : position.below;
     if (!archived) return true;
     const placement = newer ? acts : position;
-    return allowKept && !placement.aside_done?.ask_id && Boolean(placement.aside_until_ms || placement.aside_keep || position.starred?.length);
+    // A reader's star still addresses an answered Ask. It does not put
+    // that Ask back in the ordinary queue or make it a saved-place choice.
+    return allowKept && Boolean(position.starred?.length ||
+      !placement.aside_done?.ask_id && (placement.aside_until_ms || placement.aside_keep));
   }
 
   // The opening is a prefix of the same open roots in the same order as
@@ -185,12 +195,27 @@ export class SingleDossierView {
     if (root === this.root) return;
     if (this.root && position !== undefined) this.positions.set(this.root, position);
     this.root = root;
+    this.addressRefused = false;
     this.inspectingKept = inspectingKept;
     this.paint();
     this.notify();
   }
 
-  clear() { this.select(null); }
+  clear() {
+    // Notices can replace an unavailable address with no selected root.
+    if (this.addressRefused) {
+      this.addressRefused = false;
+      this.notify();
+    }
+    this.select(null);
+  }
+
+  refuseAddress() {
+    this.returning = null;
+    this.clear();
+    this.addressRefused = true;
+    this.notify();
+  }
 
   notify() {
     // The center and all rows are ready before the workflow starts a new read.

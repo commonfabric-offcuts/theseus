@@ -9,5 +9,6 @@ export async function resolveLegacyConversation(shell, view) {
   const resolver = /  \/\/ An outcome's conversation is its one topic[\s\S]*?(?=  \/\/ The saved feed position precedes)/.exec(app)?.[0];
   assert.ok(resolver, 'the current app owns the legacy Conversation resolver');
   return runInNewContext(`(async () => { let route = shell.route(); ${resolver} return topicId; })()`,
-    { shell, retired: false, location: shell.win.location, api: { view }, bootstrap: {}, validate: value => value });
+    { shell, retired: false, openingId: null, supersededOpening: () => false,
+      location: shell.win.location, api: { view }, bootstrap: {}, validate: value => value });
 }
