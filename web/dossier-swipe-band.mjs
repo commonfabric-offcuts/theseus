@@ -83,7 +83,7 @@ export function foldDossierRow(row, focus = row.ownerDocument.activeElement, eli
   if (focused) {
     const siblings = [...list.children], at = siblings.indexOf(item);
     const neighbor = [...siblings.slice(at + 1), ...siblings.slice(0, at).reverse()]
-      .find(sibling => !sibling.hidden && eligible(sibling));
+      .find(sibling => !sibling.hidden && sibling.querySelector('button') && eligible(sibling));
     const next = neighbor?.querySelector('button') ?? row.closest('dialog')?.querySelector('h2') ??
       row.closest('details')?.querySelector(':scope > summary') ?? list;
     if (next === list) list.tabIndex = -1;

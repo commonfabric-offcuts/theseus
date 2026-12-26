@@ -44,6 +44,43 @@ class NarrowedDossiersCase(ReaderCase):
         self.assertEqual(len({item[identity] for item in output}), len(output))
         return output
 
+    def test_open_pages_date_the_same_latest_visible_member_that_supplies_the_sequence(self):
+        self.participation("other-reader", True)
+        with patch("aim_next.conversation._now_ms", return_value=1_765_000_000_000):
+            earlier = self.post("Earlier opening")
+        with patch("aim_next.conversation._now_ms", return_value=1_765_100_000_000):
+            newer = self.post("Newer opening without replies")
+        with patch("aim_next.conversation._now_ms", return_value=1_765_200_000_000):
+            visible = self.post("Latest public update", reply_to=earlier)
+        with patch("aim_next.conversation._now_ms", return_value=1_765_300_000_000):
+            private = self.post("Private update", actor="other-reader", reply_to=earlier,
+                                whisper=True, addressees=["agent-a"])
+        self.tag(earlier)
+        self.tag(newer)
+
+        expected = {
+            root: self.sql("SELECT seq,sent_ms FROM messages WHERE id=?", (message,))[0]
+            for root, message in ((earlier, visible), (newer, newer))
+        }
+        for view, extra in (("topic_open_dossiers", {}), (OPEN, {"name": "Project"})):
+            with self.subTest(view=view):
+                page = self.view(view, limit=1, **extra)
+                rows = {}
+                while True:
+                    self.assertNotIn("error", page, page)
+                    for row in page["items"]:
+                        if row["root_id"] in expected:
+                            rows[row["root_id"]] = (row["placement"]["observed_through"], row["activity_ms"])
+                    if page["next_cursor"] is None:
+                        break
+                    page = self.view(view, limit=1, cursor=page["next_cursor"], **extra)
+                self.assertEqual(rows, expected)
+
+        page = self.view("topic_open_dossiers", actor="agent-a", limit=10)
+        row = next(row for row in page["items"] if row["root_id"] == earlier)
+        self.assertEqual((row["placement"]["observed_through"], row["activity_ms"]),
+                         self.sql("SELECT seq,sent_ms FROM messages WHERE id=?", (private,))[0])
+
     def test_open_and_archive_page_their_own_rows_in_their_normal_order(self):
         matching = set()
         for i in range(14):

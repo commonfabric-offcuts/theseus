@@ -2025,6 +2025,14 @@ include newer members already loaded in the feed. Quiet preserves unread
 marks. A jump can use the feed's loaded dossier without reading messages
 again.
 
+The Dock row's `activity_ms` is the send time of that same visible member.
+Calendar orders the loaded Dock rows by this date while continuing to load
+pages on demand with the ordinary Dock cursor. Sticky groups and row dates
+use the reader's local calendar. The browser remembers the reader's Calendar
+choice separately for each topic. A topic starts in Calendar when its Dock
+count reaches 20 before the reader makes a choice. This does not move
+dossiers in the feed or change their saved places.
+
 `topic_files_by_tag`, `topic_pages_by_tag` and `topic_links_by_tag` take
 `topic_id`, `name` and optional `limit` and `cursor`. The first page
 returns the total before pagination. Pass the section's last `next_cursor`
