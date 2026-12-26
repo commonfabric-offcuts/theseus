@@ -3,7 +3,7 @@ import { PersonPage, privatePartner } from './person-pages.mjs';
 import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoots, visibleWaitTotal, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
-import { afterPaint, holdAfterPaint } from './after-paint.mjs';
+import { afterPaint, holdAfterPaint, onLayout } from './after-paint.mjs';
 import { TopicPins, picturePagePin } from './topic-pins.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, finishUnpainted, timingCall } from './action-timing.mjs';
 import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, fileOpenActions, openAttachment, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
@@ -4600,7 +4600,12 @@ function paintViews(kind, reactionId = null) {
     noteRead(); return;
   }
   const holdHeader = kind === 'messages' && holdFeedArrivals($('messages'), arrivalsForFeed);
-  const paint = () => keepListAnchor(() => {
+  // A fresh dossier page has no reading position yet. Keep the normal
+  // anchor path for existing cards, local writing and subsequent arrivals.
+  const openingFeed = kind === 'messages' && !laidOut && dossierPaging && stackFeed?.newestSeen == null &&
+    !holdHeader && !pressHold.down && !messageEntries.size && !hasPendingSendCards($('messages')) &&
+    !typingField(document.activeElement);
+  const draw = () => {
   if (kind === 'messages') {
     topicAgents?.page?.topicRoster?.paintFirst();
   }
@@ -4678,16 +4683,22 @@ function paintViews(kind, reactionId = null) {
   }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);
-    placeLine(); menu?.paint(); paintDossierSourceStatus();
+    placeLine(); menu?.paint(undefined, { openingFeed }); paintDossierSourceStatus();
   }
   if (kind === 'messages') {
     paintMessageContext(); syncCardReplies(); paintSubmittedWriting();
   }
-  }, null, { incoming: kind === 'messages', coverChange: kind === 'messages', holdHeader });
+  };
   const recordArrival = kind === 'messages' && arrivalsForFeed?.size && views.dossierPaging &&
     document.scrollingElement && !$('messages').hidden
     ? beforeRecordArrival(arrivalsForFeed, holdHeader ? null : feedInteraction($('messages')), holdHeader) : null;
-  paint();
+  if (openingFeed) {
+    // Stack arrangement nests a hold inside this paint. It belongs to
+    // the same empty feed, including while the first nodes are detached.
+    anchorDepth++;
+    try { draw(); } finally { anchorDepth--; }
+    rememberListAnchor();
+  } else keepListAnchor(draw, null, { incoming: kind === 'messages', coverChange: kind === 'messages', holdHeader });
   if (holdHeader) offerHeldRepliesAbove($('messages'));
   if (recordArrival) afterRecordArrival(recordArrival);
   if (kind === 'messages') noteRead();
@@ -4702,15 +4713,24 @@ function topicWindowOptions() {
   for (const id of stackFeed?.noticePage?.roots.keys() ?? []) pins.add(id);
   if (messageWindows) for (const id of messageWindows.pins()) pins.add(id);
   const active = document.activeElement;
-  const selection = document.getSelection?.();
-  const ranges = selection && !selection.isCollapsed ? Array.from({ length: selection.rangeCount }, (_, n) => selection.getRangeAt(n)) : [];
+  // Recheck reservations while building the first stacks, but a document
+  // selection cannot intersect the entries until they are attached.
+  let ranges;
+  const selected = node => {
+    if (node.isConnected === false) return false;
+    if (!ranges) {
+      const selection = document.getSelection?.();
+      ranges = selection && !selection.isCollapsed ? Array.from({ length: selection.rangeCount }, (_, n) => selection.getRangeAt(n)) : [];
+    }
+    return ranges.some(range => range.intersectsNode(node));
+  };
   for (const [id, entry] of messageEntries) {
     if (pressHold.down) pins.add(id);
     if (!messageWindows?.isMoved(id) && (halfShown.has(Number(entry.dataset.seq)) || atMiddle.has(Number(entry.dataset.seq)))) {
       pins.add(id); visible.push(id);
     }
     if (entry.contains(active)) pins.add(id);
-    if (ranges.some(range => range.intersectsNode(entry))) pins.add(id);
+    if (selected(entry)) pins.add(id);
   }
   // Covers are siblings of canonical message entries. Protect the current
   // displayed head, letting the existing planner reserve its dossier root.
@@ -4720,7 +4740,7 @@ function topicWindowOptions() {
     if (!cover?.isConnected || !messageEntries.has(id) || !cover.getClientRects().length) continue;
     const box = cover.getBoundingClientRect();
     const shown = box.height > 0 && box.width > 0 && box.bottom > 0 && box.top < innerHeight;
-    if (shown || cover.contains(active) || ranges.some(range => range.intersectsNode(cover))) pins.add(id);
+    if (shown || cover.contains(active) || selected(cover)) pins.add(id);
     if (shown) visible.push(id);
   }
   for (const source of [reader?.source, registry?.current?.source]) {
@@ -13588,6 +13608,14 @@ async function initialize() {
     const current = () => !retired && !topicUnavailable && gesture === readingGesture && landing === landingSerial;
     const beforeRead = openingBackground?.waiting;
     if (place?.atTop && !place.single) return;
+    // The incoming rail can remove the previous topic's unread banner.
+    // Measure a resident destination with the new header in place, before
+    // the first paint. A gesture or a later navigation owns the scroll.
+    const destination = hasSavedPlace && !place.single ? place.root : messageAnswer.unread_dossier_id;
+    if (destination && views.messages.has(destination) && document.visibilityState === 'visible') {
+      await new Promise(resolve => onLayout(window, resolve));
+      if (!current() || singleDossier?.enabled) return;
+    }
     if (hasSavedPlace && !place.single && await landAtDossierHeader(place.root, place.offset, null, { current, keepSaved: true, beforeRead })) return;
     if (hasSavedPlace && !current()) return;
     if (messageAnswer.oldest_unread)

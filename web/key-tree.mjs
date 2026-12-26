@@ -17,7 +17,7 @@
 // keys would (selectOnPress, the outline's, item 462). The row keeps focus
 // without a ring so ↑ ↓ and → go on from it after its own act runs.
 import { keyAction } from './pane-keys.mjs';
-import { afterPaint } from './after-paint.mjs';
+import { afterPaint, onLayout, swipeLanding } from './after-paint.mjs';
 import { revealSelection } from './reveal.mjs';
 import { reach } from './arrow-reach.mjs';
 
@@ -95,11 +95,14 @@ export class KeyTree {
       else if (!event.relatedTarget) queueMicrotask(() => { if (left.isConnected && !left.closest('[inert]') && !this.holds(this.doc.activeElement)) this.wanted = false; });
     });
   }
-  // Give the changed rows a paint before reading their visibility.
+  // An idle tree can read visibility with the other rows at layout.
+  // Keep focus handoffs and moving dossiers on the settled frame.
   soon() {
     if (this.queued) return;
     this.queued = true;
-    afterPaint(this.doc.defaultView, () => {
+    const win = this.doc.defaultView;
+    const schedule = !this.wanted && win?.ResizeObserver && !swipeLanding(win) ? onLayout : afterPaint;
+    schedule(win, () => {
       this.queued = false;
       const measured = this.measure();
       return () => {

@@ -4,7 +4,7 @@ export class OlderFeed {
     Object.assign(this, { feed, end, ready, load, failed, win, doc });
     const direction = end ? 1 : -1;
     const keys = end ? ['End', 'PageDown', 'ArrowDown'] : ['Home', 'PageUp', 'ArrowUp'];
-    this.y = win.scrollY; this.intent = false; this.pending = false; this.disposed = false;
+    this.intent = false; this.pending = false; this.disposed = false;
     this.listeners = [];
     const on = (name, fn) => { win.addEventListener(name, fn, { passive: true }); this.listeners.push([name, fn]); };
     on('pointerdown', () => { this.intent = false; });
@@ -30,6 +30,7 @@ export class OlderFeed {
       else this.intent = false;
     });
     on('scroll', () => {
+      if (!this.intent) return;
       const y = win.scrollY, movement = (y - this.y) * direction;
       if (movement < 0) this.intent = false;
       this.y = y;
@@ -63,6 +64,9 @@ export class OlderFeed {
   }
   towardEdge(target, options) {
     if (this.disposed || this.pending || !this.pageOwns(target, options) || !this.ready()) return false;
+    // Only a gesture can admit a page. Opening and resetting a feed need
+    // neither a direction nor a synchronous scroll position.
+    if (!this.intent) this.y = this.win.scrollY;
     this.intent = true;
     return this.nearEdge() ? this.request() : false;
   }
@@ -73,7 +77,7 @@ export class OlderFeed {
     this.pending = true;
     Promise.resolve().then(() => { if (!this.disposed && this.ready()) return this.load(); })
       .catch(error => { if (!this.disposed) this.failed(error); })
-      .finally(() => { this.pending = false; this.intent = false; this.y = this.win.scrollY; });
+      .finally(() => { this.pending = false; this.intent = false; });
     return true;
   }
   dispose() {

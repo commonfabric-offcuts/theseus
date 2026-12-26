@@ -1,4 +1,5 @@
 import { pairFeedFence } from './feed-fence-copy.mjs';
+import { onLayout } from './after-paint.mjs';
 import { detailParts, detailRanges, stripDetails } from './card-details.mjs';
 import { applyTextDisplayRules } from './text-display-rules.mjs';
 import { replyBasisPresentation, replyBasisMark } from './reply-basis.mjs';
@@ -1025,21 +1026,41 @@ function el(doc, tag, className, children = [], span = null) {
 // phone, which hides scrollbars, shows that a table goes on. It is repainted
 // when the box scrolls and when it or what it holds changes size.
 let sizes = null;
+const firstEdges = new WeakSet();
 export function paintEdges(box) {
+  measureEdges(box)();
+}
+function measureEdges(box) {
   const more = box.scrollWidth - box.clientWidth;
-  box.classList.toggle('md-more-left', more > 1 && box.scrollLeft > 1);
-  box.classList.toggle('md-more-right', more > 1 && box.scrollLeft < more - 1);
+  const left = box.scrollLeft;
+  return () => {
+    box.classList.toggle('md-more-left', more > 1 && left > 1);
+    box.classList.toggle('md-more-right', more > 1 && left < more - 1);
+  };
 }
 function edgeFades(box, held) {
   box.addEventListener('scroll', () => paintEdges(box), { passive: true });
   if (typeof globalThis.ResizeObserver !== 'function') return;
   sizes ??= new globalThis.ResizeObserver(entries => {
+    const boxes = new Set();
     for (const { target } of entries) {
       if (!target.isConnected) { sizes.unobserve(target); continue; }
-      paintEdges(target.classList.contains('md-scrolls') ? target : target.parentNode);
+      const wrap = target.classList.contains('md-scrolls') ? target : target.parentNode;
+      if (!firstEdges.has(wrap)) boxes.add(wrap);
     }
+    for (const paint of Array.from(boxes, measureEdges)) paint();
   });
   box.classList.add('md-scrolls');
+  // Read new tables alongside Copy and card clips, before other observers
+  // write their styles. The persistent observer owns subsequent resizes.
+  const win = box.ownerDocument?.defaultView;
+  if (win?.requestAnimationFrame) {
+    firstEdges.add(box);
+    onLayout(win, () => {
+      const paint = box.isConnected && measureEdges(box);
+      return () => { firstEdges.delete(box); if (paint) paint(); };
+    });
+  }
   sizes.observe(box);
   if (held) sizes.observe(held);
 }
