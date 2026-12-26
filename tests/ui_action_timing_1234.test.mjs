@@ -875,10 +875,13 @@ test('1830 one dossier Unstar waits for every member and the final header draw',
   feed.messages = () => messages;
   const header = { isConnected: true, dataset: { starred: 'true' } };
   card.closest = () => ({ dataset: { stack: item.id }, querySelector: () => header });
-  const sent = feed.timeDossierUnstar(item.id, item.id, () => true, async starGroup => {
-    for (const member of messages.values())
-      await feed.act('message.star', member, { starred: false }, [], { starGroup });
-  });
+  const position = { root_id: item.id, starred: [item.id, other.id], at: { messages: 2, acts: 2 } };
+  for (const member of messages.values())
+    Object.assign(member, { topic_id: 'private-topic', stack_position: position });
+  feed.readNamed = async () => ({ instance_id: 'instance', items: [...messages.values()] });
+  feed.reread = feed.say = () => {};
+  feed.status = error => assert.fail(error.message);
+  const sent = feed.unstarDossier(item, { head: item, replies: [other] });
   await started.promise; f.advance(350); feed.draw();
   await f.owner.flush(); assert.deepEqual(f.sent, []); assert.equal(f.frames.size, 0);
   last.resolve(); await sent;

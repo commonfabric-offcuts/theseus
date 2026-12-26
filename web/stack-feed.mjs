@@ -65,6 +65,36 @@ export function stackActEnvelope({ instanceId, authority, kind, item, args, plac
     expected: { [`${field}_revision`]: item.acts?.[`${field}_revision`] ?? 0,
       ...(placeRevision !== undefined && { place_revision: placeRevision }), authority: { authority_id, authority_epoch } }, args };
 }
+// One Unstar may remove several member stars. Include the named reads and
+// every write in one sample. An early member cannot confirm the gesture.
+async function timeDossierUnstar(feed, root, anchor, current, remove) {
+  const timing = timingCall(feed, 'beginTiming', 'star');
+  if (!timing) return remove(null);
+  const group = { timing, saved: new Map() }, authority = feed.authority();
+  let result;
+  try { result = await remove(group); }
+  catch (error) {
+    timingCall(timing, 'finish', 'failed', error instanceof ActFailure ? timingFailure(notTaken(error).kind) : 'unknown');
+    throw error;
+  }
+  const observe = () => {
+    const entry = feed.cardEntryFor(anchor), section = entry?.closest?.('.reply-stack');
+    const header = section?.querySelector('.stack-star');
+    const settled = [...group.saved].every(([id, revision]) => {
+      const member = feed.messages().get(id) ?? feed.standIns.get(id);
+      return !feed.pending.get(id)?.some(mark => 'starred' in mark) &&
+        (!member || member.acts.star_revision === revision && member.acts.starred === false);
+    });
+    if (group.saved.size && settled && current() && !feed.gone && samePin(authority, feed.authority()) &&
+        entry?.dataset.id === anchor && section?.dataset.stack === root && header?.isConnected &&
+        header.dataset.starred === 'false' && !feed.state.starredMembers?.get(root)?.ids.length)
+      finishPaint(timing, 'star_confirmed_dom');
+    else timingCall(timing, 'finish', 'incomplete', 'retired');
+  };
+  feed.press.after(observe, () => timingCall(observe, 'call'));
+  return result;
+}
+
 // Timing is observational. It cannot authorize a write or replace an act's
 // existing refusal and reconciliation paths.
 export function savedStar(request, receipt) {
@@ -1296,48 +1326,19 @@ export class StackFeed {
       this.arrange(); this.say('Star taken off');
     });
   }
-  // One Unstar may remove several member stars. Include the named reads and
-  // every write in one sample. An early member cannot confirm the gesture.
-  async timeDossierUnstar(root, anchor, current, remove) {
-    const timing = timingCall(this, 'beginTiming', 'star');
-    if (!timing) return remove(null);
-    const group = { timing, saved: new Map() }, authority = this.authority();
-    let result;
-    try { result = await remove(group); }
-    catch (error) {
-      timingCall(timing, 'finish', 'failed', error instanceof ActFailure ? timingFailure(notTaken(error).kind) : 'unknown');
-      throw error;
-    }
-    const observe = () => {
-      const entry = this.cardEntryFor(anchor), section = entry?.closest?.('.reply-stack');
-      const header = section?.querySelector('.stack-star');
-      const settled = [...group.saved].every(([id, revision]) => {
-        const member = this.messages().get(id) ?? this.standIns.get(id);
-        return !this.pending.get(id)?.some(mark => 'starred' in mark) &&
-          (!member || member.acts.star_revision === revision && member.acts.starred === false);
-      });
-      if (group.saved.size && settled && current() && !this.gone && samePin(authority, this.authority()) &&
-          entry?.dataset.id === anchor && section?.dataset.stack === root && header?.isConnected &&
-          header.dataset.starred === 'false' && !this.state.starredMembers?.get(root)?.ids.length)
-        finishPaint(timing, 'star_confirmed_dom');
-      else timingCall(timing, 'finish', 'incomplete', 'retired');
-    };
-    this.press.after(observe, () => timingCall(observe, 'call'));
-    return result;
-  }
   async unstarDossier(item, stack) {
     try {
       const position = positionOf(stack), source = { ...item, id: position.root_id, stack_position: position };
       const current = () => !this.gone;
       if (this.keepArchivedStarred && position.below) {
-        const restore = await this.timeDossierUnstar(source.id, stack.head.id, current,
+        const restore = await timeDossierUnstar(this, source.id, stack.head.id, current,
           group => this.removeDossierStars(source, current, group));
         if (restore && !this.gone && this.rootOf(stack)?.position.below &&
             !this.state.starred.has(position.root_id) && !this.dossierInFeed(position.root_id)) {
           this.showUnstarUndo(this.dossierName(position.root_id) || dossierPreview(stack.head) || 'Dossier', position.root_id, restore);
         }
       } else {
-        await this.timeDossierUnstar(source.id, stack.head.id, current, starGroup =>
+        await timeDossierUnstar(this, source.id, stack.head.id, current, starGroup =>
           unstarDossier(source, { instanceId: this.instanceId, read: this.readNamed, current,
             send: member => this.act('message.star', member, { starred: false }, [], { starGroup }) }));
       }
@@ -1345,7 +1346,7 @@ export class StackFeed {
     } catch (error) { if (!this.gone && !(error instanceof ActFailure)) this.status(error); }
   }
   async unstarKeptDossier(item, current) {
-    const restore = await this.timeDossierUnstar(item.id, item.id, current, group => this.removeDossierStars(item, current, group));
+    const restore = await timeDossierUnstar(this, item.id, item.id, current, group => this.removeDossierStars(item, current, group));
     return restore && this.remember(restore, { kind: 'kept-dossier' });
   }
   async removeDossierStars(item, current, starGroup) {
