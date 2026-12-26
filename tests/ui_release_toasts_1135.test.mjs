@@ -348,3 +348,59 @@ test('1744 live release start, failure and recovery use the committed light alon
   assert.deepEqual(seen, [10, 11, 12, 13, 14]);
   assert.equal(reads, 0);
 });
+
+test('1856 one quiet line follows the gap and its send guard without taking the keyboard', async () => {
+  for (const planned of [false, true]) {
+    const f = fixture(), field = f.doc.createElement('textarea');
+    f.doc.body.append(field); field.focus();
+    if (planned) f.owner.observe(answer(starting()));
+    f.owner.start(true, true);
+    const found = () => f.doc.body.querySelectorAll('.reconnect-status');
+    const line = found()[0], ready = f.owner.gap.ready;
+    const words = planned ? 'Theseus is restarting · your writing is kept' : 'Reconnecting · your writing is kept';
+    assert.equal(found().length, 1);
+    assert.equal(line.textContent, words);
+    field.value = 'more writing';
+    f.advance(59999); f.owner.start(false, true);
+    assert.equal(line.textContent, words);
+    f.advance(60000);
+    assert.equal(line.textContent, words + ' · Taking longer than usual.');
+    assert.equal(f.owner.sendHeld(), true);
+    assert.equal(line.textContent, 'Sends when Theseus is back · Taking longer than usual.');
+    assert.equal(found().length, 1);
+    assert.equal(f.doc.activeElement, field);
+    f.owner.recovered();
+    assert.equal(await ready, true);
+    assert.equal(found().length, 0);
+    assert.equal(f.owner.sendHeld(), false);
+    assert.equal(field.value, 'more writing');
+    f.owner.start(false, true);
+    assert.equal(found()[0].textContent, 'Reconnecting · your writing is kept');
+    f.owner.dispose();
+    assert.equal(found().length, 0);
+  }
+});
+
+test('1856 a session refusal ends the gap and never opens a second hold', async () => {
+  for (const code of ['SESSION_REQUIRED', 'PERSON_SESSION_REQUIRED']) {
+    const f = fixture();
+    f.owner.start(true, true);
+    const ready = f.owner.gap.ready;
+    const api = new Api('old', async () => Response.json({ error: { code } }, { status: 401 }));
+    let misses = 0;
+    api.connectionMissed = () => ++misses;
+    api.refused = error => f.owner.sessionRefused(error, () => {});
+    await assert.rejects(api.view('health_light', {}, { readClass: 'background' }), { status: 401 });
+    assert.equal(misses, 0);
+    assert.equal(f.owner.gap, null);
+    assert.equal(await ready, false);
+    assert.equal(f.doc.body.querySelector('.reconnect-status'), null);
+    assert.equal(f.doc.body.querySelector('.session-action').querySelector('button').textContent,
+      code === 'PERSON_SESSION_REQUIRED' ? 'Sign in' : 'Reload');
+    f.owner.start(false);
+    assert.equal(f.owner.gap, null);
+    f.owner.recovered();
+    assert.equal(f.doc.body.querySelector('.session-action'), null);
+    f.owner.dispose();
+  }
+});

@@ -533,7 +533,8 @@ export class TopicNavigation {
         item.id === id && !item.detached && item.topicId === editor.context.topicId &&
         item.prepareOperationId && item.sendOperationId)));
     const sendGuard = () => {
-      if ((registry.hasInFlightSend && !protectedSends()) || this.sending?.()) throw Error('Wait for the send to finish before changing topics.');
+      if ((registry.hasInFlightSend && !protectedSends()) || this.sending?.())
+        throw Object.assign(Error('Wait for the send to finish before changing topics.'), { pendingSend: true });
     };
     const imagesAttached = () => writingImagesAttached(editors);
     const localFailure = cause => Error('Keep this page open because some writing or image bytes could not be saved on this device. Free space and try again.', { cause });

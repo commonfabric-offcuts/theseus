@@ -1,5 +1,6 @@
 // Use the existing live feed and health_light release observation. The
 // timer only changes the notice and never makes a request.
+import { mountToast } from './toast-tray.mjs';
 import { contact } from './api.mjs';
 import { connectionRow } from './lines.mjs';
 import { ConnectionPanel } from './connection-panel.mjs';
@@ -55,7 +56,7 @@ export class ReleaseToasts {
   }
 
   start(stopped, proven = false) {
-    if (this.disposed) return;
+    if (this.disposed || this.sessionAction) return;
     if (!this.gap) {
       let resume;
       const ready = new Promise(resolve => { resume = resolve; });
@@ -71,6 +72,39 @@ export class ReleaseToasts {
       gap.proven = true;
       gap.heldSince = this.now();
     }
+    this.paint();
+  }
+
+  sendHeld() {
+    if (!this.gap) return false;
+    this.gap.sendHeld = true;
+    this.paint();
+    return true;
+  }
+
+  // Keep the line in the existing tray, clear of the focused composer. The
+  // connection panel continues to own diagnostics and manual refreshes.
+  showGap(gap, delayed) {
+    const words = gap.sendHeld ? 'Sends when Theseus is back'
+      : gap.updating ? 'Theseus is restarting · your writing is kept' : 'Reconnecting · your writing is kept';
+    const text = words + (delayed ? ' · Taking longer than usual.' : '');
+    if (!gap.line) {
+      gap.line = this.panel.node('div', 'page-toast reconnect-status');
+      gap.line.setAttribute('role', 'status');
+      gap.line.setAttribute('aria-atomic', 'true');
+      gap.notice = mountToast(this.doc, gap.line, { tone: 'note', persistent: true, topLayer: true });
+    }
+    if (gap.line.textContent !== text) gap.line.textContent = text;
+  }
+
+  sessionRefused(error, reload) {
+    if (this.disposed || this.sessionAction) return;
+    this.finish(false);
+    const line = this.panel.node('div', 'page-toast session-action');
+    line.setAttribute('role', 'status');
+    const action = error.details.error.code === 'PERSON_SESSION_REQUIRED' ? 'Sign in' : 'Reload';
+    line.append('Your session ended. ', this.panel.button('connection-action', action, reload));
+    this.sessionAction = mountToast(this.doc, line, { persistent: true, topLayer: true });
     this.paint();
   }
 
@@ -105,6 +139,7 @@ export class ReleaseToasts {
     const age = gap ? now - gap.began : 0;
     const visible = age >= 3000;
     const red = gap?.proven && now - gap.heldSince >= 60000;
+    if (gap && (gap.proven || gap.sendHeld || visible)) this.showGap(gap, red);
     const due = [];
     const warnings = [...this.warnings.values()]
       .filter(entry => {
@@ -142,6 +177,8 @@ export class ReleaseToasts {
   }
 
   recovered() {
+    this.sessionAction?.dismiss();
+    this.sessionAction = null;
     if (!this.gap) return;
     this.finish(true);
     this.paint();
@@ -149,6 +186,7 @@ export class ReleaseToasts {
 
   finish(ready) {
     this.timers.clearTimeout(this.timer);
+    this.gap?.notice?.dismiss();
     this.gap?.resume(ready);
     this.gap = null;
     delete this.doc.documentElement.dataset.reconnecting;
@@ -167,6 +205,7 @@ export class ReleaseToasts {
 
   dispose() {
     this.disposed = true;
+    this.sessionAction?.dismiss();
     this.finish(false);
     connectionRow(this.doc, null);
     this.warnings.clear();

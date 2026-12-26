@@ -2556,6 +2556,12 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .toast-tray[data-scroll] { max-height:var(--toast-max-height); overflow-y:auto; pointer-events:auto; }
 .toast-tray[popover]:not(:popover-open){display:none}
 .toast-tray::backdrop{pointer-events:none}
+.toast-tray > :is(.reconnect-status, .session-action) {
+  box-sizing:border-box; max-width:100%; padding:.5rem .85rem; border:1px solid var(--line);
+  border-radius:.65rem; background:var(--panel); color:var(--ink); font-size:.875rem; line-height:1.4;
+  text-align:center; overflow-wrap:anywhere; pointer-events:auto;
+}
+.toast-tray > .reconnect-status { pointer-events:none; }
 .toast-tray > .release-toast {
   display:flex; align-items:center; gap:.65rem; box-sizing:border-box; position:relative;
   min-height:2.75rem; min-width:0; max-width:100%; margin:0; padding:.45rem .85rem;

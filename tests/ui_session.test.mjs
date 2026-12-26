@@ -2286,3 +2286,41 @@ test('1753 switching before debounce journals an idle save before the departure 
     assert.equal((await f.state()).draft.body, 'Newer draft');
   } finally { release.resolve(); }
 });
+
+for (const delivered of [true, false]) test('1856 the active editor checks one receipt after a lost ' +
+    (delivered ? 'answer' : 'request'), async t => {
+  const { session, editor, api, state } = await fixture(t);
+  const { CommandChecks } = await import('../web/command-checks.mjs');
+  const { miniDocument } = await import('./fixtures/mini_dom.mjs');
+  const doc = miniDocument(), create = doc.createElement;
+  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc });
+  const host = doc.byId('page-notices'), gate = deferred(), stopped = deferred();
+  const calls = [];
+  const client = session.api = new Api('fixture', async (path, { body }) => {
+    const data = JSON.parse(body);
+    if (path === '/api/command') {
+      calls.push([data.kind, data.operation_id]);
+      if (calls.length > 1) return Response.json(await api.command(data));
+      if (delivered) assert.equal((await api.command(data)).status, 'committed');
+      throw TypeError('lost connection');
+    }
+    calls.push([data.name, data.args.operation_id]);
+    return Response.json(await api.view(data.name, data.args));
+  });
+  client.commandChecks = new CommandChecks(client, host, () => true);
+  client.connectionMissed = () => { client.connectionGate = () => gate.promise; stopped.resolve(); };
+  editor.edit({ body: 'Keep the first version.' });
+  const saved = session.save();
+  await stopped.promise;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(host.children.length, 0);
+  assert.equal(editor.dirty, true);
+  const id = session.unsettledSave().envelope.operation_id;
+  client.connectionGate = () => false;
+  gate.resolve(true);
+  assert.equal((await saved).status, 'committed');
+  assert.deepEqual(calls, [['draft.save', id], ['operation', id], ...(delivered ? [] : [['draft.save', id]])]);
+  assert.equal(host.children.length, 0);
+  assert.equal(editor.dirty, false);
+  assert.equal((await state()).draft.body, editor.draft.body);
+});

@@ -416,3 +416,65 @@ test('1338 notices distinguish actions without exposing message bodies, IDs or w
     assert.ok(!label.includes(kind) && !label.includes('secret'));
   }
 });
+
+test('1856 a lost draft answer waits silently then checks the original operation once', async () => {
+  for (const mode of ['saved', 'unknown', 'no answer', 'closed', 'retired']) {
+    const change = request('draft.save'), gate = Promise.withResolvers();
+    const f = fixture((data, n) => {
+      if (n === 1 || mode === 'no answer') throw TypeError('offline');
+      return response(mode === 'unknown' ? unknown(change) : receipt(change));
+    });
+    let waiting = false;
+    f.api.connectionMissed = () => { waiting = true; };
+    f.api.connectionGate = () => waiting && gate.promise;
+    const save = f.api.command(change);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.host.children.length, 0, mode);
+    assert.equal(f.api.commandChecks.pending.size, 1);
+    assert.deepEqual(f.calls, [change]);
+    if (mode === 'retired') f.stale.value = true;
+    waiting = false;
+    if (mode === 'no answer') f.api.connectionMissed = () => {};
+    gate.resolve(mode !== 'closed');
+    if (mode === 'saved') assert.deepEqual(await save, receipt(change));
+    else await assert.rejects(save);
+    const checked = !['closed', 'retired'].includes(mode);
+    const warned = checked && mode !== 'saved';
+    assert.equal(f.host.children.length, Number(warned), mode);
+    assert.equal(f.api.commandChecks.pending.size, Number(warned), mode);
+    if (warned) assert.match(f.host.children[0].textContent, /Couldn’t confirm saving your draft/);
+    assert.deepEqual(f.calls, checked ? [change, { name: 'operation', args: { operation_id: 'original' } }] : [change]);
+  }
+});
+
+test('1856 a Theseus unconfirmed answer still gets its normal notice during a gap', async () => {
+  const change = request('draft.save');
+  const f = fixture((data, n) => n === 1 ? missing() : response(receipt(change)));
+  f.api.connectionGate = () => f.calls.length && Promise.resolve(true);
+  let shown = false;
+  const append = f.host.append.bind(f.host);
+  f.host.append = el => { shown = true; append(el); };
+  assert.deepEqual(await f.api.command(change), receipt(change));
+  assert.ok(shown);
+});
+
+test('1856 a session refusal before dispatch or at the held lookup never adds Check again', async () => {
+  for (const queued of [true, false]) {
+    const gate = Promise.withResolvers(), change = request('draft.save');
+    const f = fixture(data => {
+      if (data.kind) throw TypeError('offline');
+      return response({ error: { code: 'SESSION_REQUIRED' } }, 401);
+    });
+    let waiting = queued;
+    f.api.connectionGate = () => waiting && gate.promise;
+    f.api.connectionMissed = () => { waiting = true; };
+    const save = f.api.command(change);
+    await new Promise(resolve => setImmediate(resolve));
+    waiting = false;
+    gate.resolve(!queued);
+    await assert.rejects(save);
+    assert.equal(f.host.children.length, 0);
+    assert.equal(f.api.commandChecks.pending.size, 0);
+    assert.equal(f.calls.length, queued ? 0 : 2);
+  }
+});

@@ -309,6 +309,11 @@ test('an attempt that got no answer, with nothing answered since it began, makes
       up();
       const before = sockets.length, doubted = sockets.at(-1);
       showLine(line, await failureOf(attempt(new Api('session', async () => answer()))));
+      if (what === 'a refused session') {
+        assert.deepEqual([sockets.length - before, doubted.closed, feed.state, said(line)], [0, false, 'live', ''],
+          name + ': session renewal owns this refusal, without a second reconnect');
+        continue;
+      }
       assert.deepEqual([sockets.length - before, doubted.closed, feed.state, said(line) !== ''], [1, true, 'down', true],
         `${name}, ${what}: the feed reads live, nothing answered since the attempt began, yet it got no answer: the feed is opened again and the line shows`);
       up();

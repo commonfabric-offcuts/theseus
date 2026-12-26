@@ -11642,6 +11642,7 @@ async function resumeSession(result) {
   if (shell.reloadHiddenBuild()) return;
   if (forYouWindow?.fenced) forYouWindow.refresh();
   if (result === 'renewed' && resumedToken !== api.token) {
+    if (releaseToasts?.sessionAction) releaseToasts.recovered();
     resumedToken = api.token;
     live?.reopen(); attention?.refresh();
     for (const { editor } of registry?.sessions.values() ?? []) {
@@ -11735,7 +11736,12 @@ async function initialize() {
   const token = document.querySelector('meta[name="aim-next-session"]')?.content;
   if (!token || token === '__AIM_SESSION_TOKEN__') throw Error('This page needs a session from the Theseus server.');
   resolveIdsWith(null);
-  api = new Api(token); api.refused = () => run(reconnect);
+  api = new Api(token);
+  api.refused = error => {
+    if (retired || api.signedOut || api.peopleChecking) return;
+    releaseToasts?.sessionRefused(error, () => shell.leave());
+    run(reconnect);
+  };
   const client = api;
   api.commandChecks = new CommandChecks(api, $('page-notices'), () => !retired && api === client);
   api.readNotices = new ReadNotices($('page-notices'),
@@ -14557,7 +14563,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
 // Why the page stayed, said by the topic line: for a move the guard refused,
 // and for one the shell refused once it had read the build (in-place-navigation.mjs, decide).
 function stayedWhy(error, said = () => error) {
-  if (retired) return;
+  if (retired || error?.pendingSend && releaseToasts?.sendHeld()) return;
   const notice = $('topic-navigation-status');
   showLine(notice, said());
   if (pageToasts) return;
@@ -14587,6 +14593,12 @@ function recoverToast() {
   if (freshness) freshness.failures = 0;
   if (reconnecting) freshness?.restartLag();
   releaseToasts.recovered();
+  if (reconnecting && !retired && !api.signedOut && !api.peopleChecking) {
+    for (const { editor } of registry?.sessions.values() ?? []) {
+      if (editor.dirty && !editor.authorityRecovery && !editor.conflict && !editor.unavailable &&
+          !registry.serverSaves.has(editor.key)) registry.schedule(editor);
+    }
+  }
   healthLight?.paint();
 }
 // painted hears the outcome rows after each read (the outcome page's "Also waiting on you" line).

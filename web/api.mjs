@@ -168,6 +168,9 @@ export const attemptOf = error => {
   }
   return null;
 };
+// Session renewal also counts as unreached for existing read owners, but
+// only an absent response can close the transport gate.
+export const noAnswer = error => attemptOf(error)?.details === null;
 export function unreached(error) {
   const at = attemptOf(error);
   return Boolean(at) && (at.details === null || sessionRefused(at));
@@ -338,7 +341,7 @@ async function attempted(api, attempt, signal, read = null) {
     if (error instanceof AttemptError) {
       error.began = began;
       if (!unreached(error)) { doubted = false; answered(false); }
-      else if (!signal?.aborted && contact.answered <= began) {
+      else if (noAnswer(error) && !signal?.aborted && contact.answered <= began) {
         unansweredAttempt(began); api.connectionMissed?.();
       }
       if (sessionRefused(error)) api.refused(error);
@@ -446,8 +449,11 @@ export function waitForRead(wait, signal) {
 }
 
 // Waiting for the shared session must not keep a retired action alive.
-async function waitForConnection(ready, options, error) {
-  if (!await waitForRead(ready, options?.signal)) throw error ?? notAnswering();
+export async function waitForConnection(ready, options, error) {
+  if (!await waitForRead(ready, options?.signal)) {
+    // A closed gate before dispatch has no operation for Core to confirm.
+    throw error ?? Object.assign(notAnswering(), { beforeDispatch: true });
+  }
   if (options?.whileBusy?.() === false) throw new DOMException('The request was cancelled.', 'AbortError');
 }
 
@@ -555,11 +561,14 @@ export class Api {
       catch (error) {
         // The reply journal reconciles its own operations. Reconnecting
         // must not redeliver an interrupted publication behind its back.
-        const back = replay && !options?.journaledSend && connectionManaged && !signal?.aborted && unreached(error) && this.connectionGate?.();
+        const back = replay && !options?.journaledSend && connectionManaged && !signal?.aborted && noAnswer(error) && this.connectionGate?.();
         if (!back) throw error;
-        // A reconnect can replay the saved command inside request(), before
-        // its owner sees the interrupted attempt. Show that wait as well.
-        if (!read && unconfirmed(error)) this.commandChecks?.waiting(data, options);
+        // Receipt checks own interrupted commands. Pass the exact gap back
+        // to run() so recovery cannot race the saved transport replay.
+        if (!read && this.commandChecks?.checksReceipt?.(data, options)) {
+          error.reconnect = back;
+          throw error;
+        }
         await waitForConnection(back, options, error);
         return send(reading, false);
       }
