@@ -112,6 +112,9 @@ class CoreCapacityCase(PipelineCase):
                                     {"aside_revision": 0}, actor="agent-b"))
         with closing(sqlite3.connect(self.path)) as db:
             db.row_factory = sqlite3.Row
+            # SQLite can invoke the progress handler while preparing SQL.
+            # Load the schema before comparing the VM work of the reads.
+            self.assertEqual(dossier_feed.front_page_root_count(db, "agent-b", {"id": "t1"}), 0)
 
             def measure():
                 steps = 0
