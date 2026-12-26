@@ -4715,15 +4715,22 @@ function topicWindowOptions() {
   const active = document.activeElement;
   // Recheck reservations while building the first stacks, but a document
   // selection cannot intersect the entries until they are attached.
-  const selection = [...messageEntries.values()].some(entry => entry.isConnected) ? document.getSelection?.() : null;
-  const ranges = selection && !selection.isCollapsed ? Array.from({ length: selection.rangeCount }, (_, n) => selection.getRangeAt(n)) : [];
+  let ranges;
+  const selected = node => {
+    if (node.isConnected === false) return false;
+    if (!ranges) {
+      const selection = document.getSelection?.();
+      ranges = selection && !selection.isCollapsed ? Array.from({ length: selection.rangeCount }, (_, n) => selection.getRangeAt(n)) : [];
+    }
+    return ranges.some(range => range.intersectsNode(node));
+  };
   for (const [id, entry] of messageEntries) {
     if (pressHold.down) pins.add(id);
     if (!messageWindows?.isMoved(id) && (halfShown.has(Number(entry.dataset.seq)) || atMiddle.has(Number(entry.dataset.seq)))) {
       pins.add(id); visible.push(id);
     }
     if (entry.contains(active)) pins.add(id);
-    if (ranges.some(range => range.intersectsNode(entry))) pins.add(id);
+    if (selected(entry)) pins.add(id);
   }
   // Covers are siblings of canonical message entries. Protect the current
   // displayed head, letting the existing planner reserve its dossier root.
@@ -4733,7 +4740,7 @@ function topicWindowOptions() {
     if (!cover?.isConnected || !messageEntries.has(id) || !cover.getClientRects().length) continue;
     const box = cover.getBoundingClientRect();
     const shown = box.height > 0 && box.width > 0 && box.bottom > 0 && box.top < innerHeight;
-    if (shown || cover.contains(active) || ranges.some(range => range.intersectsNode(cover))) pins.add(id);
+    if (shown || cover.contains(active) || selected(cover)) pins.add(id);
     if (shown) visible.push(id);
   }
   for (const source of [reader?.source, registry?.current?.source]) {

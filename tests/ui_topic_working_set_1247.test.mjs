@@ -266,6 +266,9 @@ test('1247 focus, edit, Reader, held press and exact placing receipt consume pro
   env.pressHold.down = false; env.document.getSelection = () => ({ isCollapsed: false, rangeCount: 1,
     getRangeAt: () => ({ intersectsNode: entry => entry === other }) });
   assert.ok(getOptions().pins.has('m2'), 'a dragged text range protects every intersected card');
+  entry.isConnected = other.isConnected = false;
+  env.document.getSelection = () => assert.fail('detached cards cannot own a document selection');
+  assert.equal(getOptions().pins.has('m2'), false);
 });
 
 test('1247 pending reply placement survives window pressure; actual adoption hands protection to focused canonical content', () => {
