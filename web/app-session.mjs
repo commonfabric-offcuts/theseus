@@ -66,6 +66,12 @@ export class DraftWarnings {
     this.paint();
   }
 
+  messageMode(key, topicId, messageId) {
+    const draft = this.drafts.get(key);
+    return draft?.topicId === topicId && draft.source.kind === 'message' && draft.source.id === messageId
+      ? draft.kind : null;
+  }
+
   paint() {
     if (this.disposed || !this.drafts.size && !this.toast && !this.fields?.size) return;
     let away;

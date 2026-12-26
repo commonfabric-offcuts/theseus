@@ -112,6 +112,8 @@ async function lookupArgs(request) {
 const retryUnknown = new Set(['message.mark', 'message.fold', 'message.star', 'topic.read_through', 'stack.clear_new',
   'topic.update', 'workspace.update', 'outcome.end_set', 'outcome.unfollow_set', 'outline.order_set', 'topic_pin.set']);
 
+const privateSave = kind => kind === 'draft.save' || kind === 'note.save';
+
 export class CommandChecks {
   constructor(api, host, current) {
     Object.assign(this, { api, host, current });
@@ -172,7 +174,7 @@ export class CommandChecks {
       else if (!row.reading) {
         this.paint(row, true);
         void this.lookup(row).then(answer => {
-          this.paint(row, false);
+          this.offer(row);
           // Closing the notice removes it from observe() while the read
           // can still confirm the request for its original control.
           const receipt = row.receipt ?? answer;
@@ -200,11 +202,27 @@ export class CommandChecks {
   // is running. Yield the line immediately, keeping the original lookup.
   hold() {
     for (const row of this.pending.values()) {
-      if (row.checking && (row.reading || row.resume)) {
+      if (row.checking === false && privateSave(row.kind)) this.offer(row);
+      else if (row.checking && (row.reading || row.resume)) {
         this.hide(row);
         row.resume?.();
       }
     }
+  }
+
+  // A manual check may be idle or finishing when contact is lost. Keep
+  // its original button without issuing another read on reconnection.
+  offer(row, previous) {
+    if (!privateSave(row.kind)) return this.paint(row, false);
+    if (row.refused || !this.active(row)) return this.retire(row);
+    const back = this.api.connectionGate?.();
+    if (!back || back === previous) return this.paint(row, false);
+    this.hide(row);
+    void back.then(ready => {
+      if (row.checking !== undefined || this.pending.get(row.operation_id) !== row) return;
+      if (ready) this.offer(row, back);
+      else this.retire(row);
+    });
   }
 
   paint(row, checking) {
@@ -354,8 +372,8 @@ export class CommandChecks {
     }
     // The editor may resume its own private, fenced save after this exact
     // unknown. It must not repeat the receipt read or replay a public act.
-    if (unknown && (kind === 'draft.save' || kind === 'note.save')) {
-      if (back) failure.checkedUnknown = true;
+    if (privateSave(kind)) {
+      if (unknown && back) failure.checkedUnknown = true;
       // EditorSession supplies the retry flag even on its last attempt.
       // Its journal still owns the same save after that retry is spent.
       if (Object.hasOwn(options, 'retryPrivateSave')) {
@@ -364,7 +382,7 @@ export class CommandChecks {
       }
     }
     row.onChecked = options.onChecked;
-    this.paint(row, false);
+    this.offer(row);
     throw failure;
   }
 }

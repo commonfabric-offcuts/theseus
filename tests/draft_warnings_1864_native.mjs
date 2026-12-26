@@ -13,7 +13,7 @@ const width = Number(size), phone = width === 390;
 assert.ok(out && [390, 1280].includes(width) && ['chromium', 'webkit'].includes(engine));
 await mkdir(out, { recursive: true });
 const { [engine]: type } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['app-session.mjs', 'command-checks.mjs', 'open-dossiers.mjs']);
+const build = pencilBuild(['app-session.mjs', 'command-checks.mjs', 'in-place-navigation.mjs', 'open-dossiers.mjs']);
 const report = { engine, width, commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), cases: [] };
 const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live',
   '--teardown-observations', join(out, 'teardown.jsonl')]);
@@ -25,7 +25,8 @@ try {
     args: ['--disable-background-networking', '--use-mock-keychain', '--password-store=basic'] } : {});
   report.version = browser.version();
   for (const mode of modes.length ? modes : ['direct', 'intervening']) {
-    const intervening = mode === 'intervening';
+    // Pass note for the desktop Reader case, which never sends a message.
+    const intervening = mode === 'intervening', note = mode === 'note', blocked = note ? 1 : 17;
     const a = 'garden-' + mode, b = 'library-' + mode;
     const topics = [{ id: a, title: 'Garden plans' }, { id: b, title: 'Library hours' }];
     for (const result of await control({ method: 'navigation_topics', topics })) assert.equal(result.status, 'committed');
@@ -35,7 +36,8 @@ try {
     const row = { mode, checks: [], attempts: [], sends: [], errors: [], samples: [] };
     report.cases.push(row);
     page.on('pageerror', error => row.errors.push(error.message));
-    const field = page.locator('#inline-writing-body'), sign = page.locator('#inline-save-state');
+    const field = page.locator('#inline-writing-body'), editor = note ? page.locator('#reader[open] #writing-body') : field;
+    const sign = page.locator(note ? '#save-state' : '#inline-save-state');
     const corner = page.locator('.draft-save-warning'), gap = page.locator('.reconnect-status');
     const press = element => phone ? element.tap() : element.click();
     const ready = async id => {
@@ -77,7 +79,7 @@ try {
       const intercept = async route => {
         const data = route.request().postDataJSON();
         if (data.kind === 'message.send') row.sends.push(data.operation_id);
-        if (data.kind === 'draft.save' && data.args.topic_id === a && !restoring) {
+        if (!restoring && (note ? data.kind === 'note.save' : data.kind === 'draft.save' && data.args.topic_id === a)) {
           original ??= data;
           assert.deepEqual(data, original);
           row.attempts.push(data.operation_id);
@@ -97,14 +99,22 @@ try {
         row.errors.push(error.stack);
         return route.abort().catch(() => {});
       }));
-      await field.fill(words);
+      if (note) {
+        await page.locator('#messages .message-card:visible').first().click({ button: 'right', position: { x: 6, y: 6 } });
+        await press(page.getByText('Reader', { exact: true }).filter({ visible: true }).first());
+        await editor.waitFor();
+        await press(page.locator('#plus-button'));
+        await press(page.locator('#toggle-note'));
+        await page.locator('#note-chip').waitFor();
+      }
+      await editor.fill(words);
       const take = async () => {
         for (let i = 0; i < 300 && !pending; ++i) await sleep(40);
         assert.ok(pending, 'expected the same journaled save');
         const route = pending; pending = null;
         return route;
       };
-      for (let attempt = 1; attempt <= 17; ++attempt) {
+      for (let attempt = 1; attempt <= blocked; ++attempt) {
         const route = await take();
         if (intervening) await contact();
         down = true; failedRead = intervening;
@@ -129,13 +139,17 @@ try {
       await sign.filter({ hasText: 'not yet saved to Theseus' }).waitFor();
       assert.equal((await snapshot()).total, 0);
       await shot('editor');
-      assert.equal(row.attempts.length, 18);
+      assert.equal(row.attempts.length, blocked + 1);
       assert.equal(new Set(row.attempts).size, 1);
       assert.equal(row.checks.filter(check => check.failed).length, intervening ? 17 : 0);
+      if (note) {
+        await press(page.locator('#reader-close'));
+        await corner.waitFor();
+      }
       await visit(b);
       assert.equal(await field.inputValue(), '');
       await corner.waitFor();
-      assert.match(await corner.innerText(), /Garden plans/);
+      assert.match(await corner.innerText(), note ? /Fixture conversation|Garden plans/ : /Garden plans/);
       assert.equal((await snapshot()).total, 1);
       await shot('away');
       restoring = true;
@@ -144,6 +158,18 @@ try {
       await last.fulfill({ response: accepted });
       await press(corner.getByRole('button', { name: 'Open draft' }));
       await ready(a);
+      if (note) {
+        await editor.waitFor();
+        await page.locator('#note-chip').waitFor();
+        assert.equal(await editor.inputValue(), words);
+        assert.equal(await field.inputValue(), '');
+        assert.equal(row.sends.length, 0);
+        await corner.waitFor({ state: 'detached' });
+        await shot('returned');
+        assert.deepEqual(row.errors, []);
+        row.passed = true;
+        continue;
+      }
       assert.equal(await field.inputValue(), words);
       await sign.filter({ hasText: /^Saved to Theseus$/ }).waitFor();
       assert.equal((await snapshot()).total, 0);

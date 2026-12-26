@@ -651,3 +651,57 @@ test('1864 an unheld private save hands its visible check to the editor even aft
     assert.equal(f.api.commandChecks.pending.size, 0);
   }
 });
+
+test('1864 idle and manual private checks both yield to a later gap without losing their receipt', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const kind of ['draft.save', 'note.save']) {
+    const change = request(kind), reading = Promise.withResolvers();
+    let gate;
+    const f = fixture((data, n) => n === 4 ? reading.promise : n === 5 ? response(receipt(change)) : missing());
+    f.api.connectionGate = () => gate?.promise;
+    const save = assert.rejects(f.api.command(change));
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(1200);
+    await save;
+    const checks = f.api.commandChecks, row = checks.pending.get(change.operation_id);
+    assert.equal(f.calls.length, 3);
+    assert.equal(f.host.children[0], row.line);
+    for (const manual of [false, true]) {
+      if (manual) {
+        row.button.onclick();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(f.calls.length, 4);
+      }
+      gate = Promise.withResolvers();
+      checks.hold();
+      assert.equal(f.host.children.length, 0);
+      if (manual) {
+        reading.resolve(missing());
+        await row.reading;
+        assert.equal(f.host.children.length, 0);
+      }
+      gate.resolve(true); gate = null;
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(f.host.children.length, 1);
+      assert.equal(f.host.children[0], row.line);
+    }
+    row.button.onclick();
+    await row.reading;
+    assert.equal(f.host.children.length, 0);
+    assert.equal(checks.pending.size, 0);
+    assert.equal(f.calls.filter(data => data.kind).length, 1);
+  }
+});
+
+test('1864 failed reads give the journal no permission to resend and leave no competing private check', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fixture(() => missing());
+  const save = assert.rejects(f.api.command(request('note.save'), { retryPrivateSave: true }),
+    error => error.checking && !error.checkedUnknown);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(1200);
+  await save;
+  assert.equal(f.calls.length, 3);
+  assert.equal(f.api.commandChecks.pending.size, 0);
+  assert.equal(f.host.children.length, 0);
+});

@@ -407,7 +407,9 @@ export class Shell {
         : () => turn(() => handles.view(name, args, readClass, wanted ? active : undefined, openingTrigger, signal));
       return repeatBusyRead(read, active, () => new Superseded());
     };
-    Object.assign(mine, handles, { route, current, inTurn: own, view, outcomeChoice: this.arrivingOutcomeChoice });
+    Object.assign(mine, handles, { route, current, inTurn: own, view, outcomeChoice: this.arrivingOutcomeChoice,
+      draftKey: this.arrivingDraftKey });
+    this.arrivingDraftKey = null;
     this.arrivingOutcomeChoice = null;
     this.handles = mine; this.read = handles.view;
     for (const listener of this.listeners) listener.ready?.(mine);
@@ -1069,6 +1071,7 @@ export class Shell {
       // Home menu actions belong only to the accepted move, never to the
       // URL, a history traversal, or a later visit to the same outcome.
       this.arrivingOutcomeChoice = !popped && target.kind === 'workspace' ? way.noteOpening?.outcomeChoice : null;
+      this.arrivingDraftKey = !popped && target.kind === 'topic' && target.message ? way.noteOpening?.draftKey : null;
       this.arrivalWasPushed = !popped;
       if (!popped) this.places.push(routeHref(target));
       this.landing = newTopic ? null : landing;

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DraftWarnings } from '../web/app-session.mjs';
 import { OpenDossiers } from '../web/open-dossiers.mjs';
+import { Shell } from '../web/in-place-navigation.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 function fixture() {
@@ -91,4 +92,39 @@ test('1864 a held connection silences the rail error and retry control without l
   rail.setReconnecting(false);
   assert.equal(rail.status.words, 'Could not load Dossiers.');
   assert.equal(rail.status.moreWords, 'Try again');
+});
+
+test('1864 Open draft carries the message editor through one accepted move only for the same destination', () => {
+  for (const kind of ['note', 'reply']) {
+    const f = fixture();
+    f.editor.context.kind = kind;
+    const owner = new DraftWarnings(f.doc, f.binding, f.options);
+    owner.update(f.session, () => 'Garden plans');
+    f.lines()[0].children[1].onclick();
+    const [draft] = f.actions;
+    owner.dispose();
+    const next = new DraftWarnings(f.doc, f.binding, f.options);
+    const target = { kind: 'topic', id: draft.topicId, message: draft.source.id };
+    const urls = [];
+    const shell = Object.assign(Object.create(Shell.prototype), {
+      page: {}, places: { push: url => urls.push(url) }, listeners: [],
+      move() { this.ready({ initialRoute: target }, { deferNavigation: true }); },
+    });
+    const way = { target, noteOpening: { draftKey: draft.key } };
+    shell.proceed(way, true);
+    const key = shell.handles.draftKey;
+    assert.equal(next.messageMode(key, 'garden', 'rose'), kind);
+    assert.equal(next.messageMode(key, 'garden', 'bud'), null);
+    assert.equal(next.messageMode(key, 'library', 'rose'), null);
+    assert.equal(urls.length, 1);
+    assert.doesNotMatch(urls[0], /draftKey|note|reply/);
+    shell.move();
+    assert.equal(next.messageMode(shell.handles.draftKey, 'garden', 'rose'), null);
+    shell.proceed({ ...way, popped: true }, true);
+    assert.equal(next.messageMode(shell.handles.draftKey, 'garden', 'rose'), null);
+    next.dispose();
+    const other = new DraftWarnings(f.doc, { ...f.binding, actor_id: 'visitor' }, f.options);
+    assert.equal(other.messageMode(key, 'garden', 'rose'), null);
+    other.dispose();
+  }
 });
