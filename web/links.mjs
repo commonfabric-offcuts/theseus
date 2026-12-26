@@ -158,10 +158,10 @@ export function webLinks(text, { partial = false, meter } = {}) {
 
 // One cache for the current page, including misses. Coalesce cards drawn
 // together and share in-flight reads with later renders of the same IDs.
-let lookup = null, proseIds = null, stopLookup = null;
+let lookup = null, peekId = null, proseIds = null, stopLookup = null;
 export function resolveIdsWith(read, prose = null, limit = 50) {
   stopLookup?.();
-  stopLookup = lookup = null;
+  stopLookup = lookup = peekId = null;
   proseIds = prose;
   if (!read || !Number.isSafeInteger(limit) || limit < 1) return;
   const cache = new Map(), pending = new Map(), controller = new AbortController();
@@ -201,6 +201,7 @@ export function resolveIdsWith(read, prose = null, limit = 50) {
       }
     }
   }
+  peekId = id => cache.get(id);
   lookup = id => {
     if (!cache.has(id)) {
       cache.set(id, new Promise(resolve => pending.set(id, resolve)));
@@ -247,6 +248,7 @@ function idNode(doc, words, mark, topicId) {
   const draw = (result, previous) => {
     const a = anchor(doc, result.title, result);
     a.title = words; a.dataset.bareId = '';
+    a.dataset.sourceLabel = result.title;
     a.dataset.words = String(words.length);
     return mark(a, previous);
   };
@@ -256,9 +258,19 @@ function idNode(doc, words, mark, topicId) {
   const listed = answer && topicId && listedName(topicId);
   const label = typeof listed === 'string' && listed;
   const held = mark(label ? doc.createElement('span') : doc.createTextNode(words));
-  if (label) { held.textContent = label; held.dataset.words = String(words.length); }
+  if (label) {
+    held.textContent = label;
+    held.dataset.words = String(words.length);
+    held.dataset.sourceLabel = words;
+  }
   answer?.then(result => {
-    if (result === undefined || (!result && !label)) return;
+    if (lookup !== find || result === undefined || (!result && !label)) return;
+    // Copy can use a confirmed destination even while a selection holds
+    // the original, noninteractive span in place.
+    if (label && result) {
+      held.dataset.sourceLabel = result.title;
+      held.dataset.confirmedHref = routeHref(result.route);
+    }
     const replace = () => {
       if (lookup !== find || !held.parentNode || (label ? held.textContent !== label : held.data !== words)) return;
       // Replacing a selection endpoint removes it from the native Range.
@@ -310,7 +322,21 @@ const shortName = route => route.message ? 'message' : route.page ? 'notebook pa
 // It must never initiate a request of its own.
 export function cardPreviewLabel(link, onNamed) {
   if (!named(link)) return null;
-  const name = listedName(link.route.id);
+  const id = link.route.id;
+  if (link.bare && peekId) {
+    // An omission from id_links overrides a retained outline title. A
+    // heading drawn first can join the body's lookup after this paint.
+    const peek = peekId, answer = peek(id);
+    if (answer === null) return null;
+    if (answer?.route) return answer.title;
+    if (onNamed) queueMicrotask(() => {
+      const pending = peek(id);
+      if (pending !== undefined) Promise.resolve(pending).then(result => {
+        if (peekId === peek && result !== undefined) onNamed();
+      });
+    });
+  }
+  const name = listedName(id);
   if (typeof name === 'string' && name) return shown(link.route, name);
   if (link.bare) return null;
   if (name?.then && onNamed) name.then(title => { if (title) onNamed(); }, () => {});
@@ -326,8 +352,10 @@ function topicLink(doc, words, link, place, card) {
     const a = place(anchor(doc, shortName(link.route), link));
     a.dataset.words = String(words.length);
     a.title = words;
+    a.dataset.sourceLabel = words;
     if (pending) name.then(title => {
       if (!title) return;
+      a.dataset.sourceLabel = shown(link.route, title);
       const replace = () => {
         const selection = doc.getSelection?.();
         if (selection && !selection.isCollapsed && selection.containsNode(a, true)) {
@@ -343,8 +371,11 @@ function topicLink(doc, words, link, place, card) {
   if (!pending) {
     if (link.bare && !(typeof name === 'string' && name)) return place(doc.createTextNode(words));
     const a = place(anchor(doc, words, link));
-    if (card) a.title = words;
     showName(a, words, link, name);
+    if (card) {
+      a.title = words;
+      a.dataset.sourceLabel = a.textContent;
+    }
     return a;
   }
   const a = place(anchor(doc, words, link)), held = link.bare ? place(doc.createTextNode(words)) : a;

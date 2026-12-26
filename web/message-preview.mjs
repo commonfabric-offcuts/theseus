@@ -10,7 +10,7 @@
 // ellipsis shortens a line too long for its row. A line over 200 characters,
 // as long as a stack's name may be, ends at a word with "…".
 // Pipeline titles keep their own rule (pipeline-words.mjs, firstLine).
-import { parseBlocks, proseIdOffsets } from './message-format.mjs';
+import { automaticLinks, parseBlocks, proseIdOffsets } from './message-format.mjs';
 import { replyBasisPresentation, replyWords } from './reply-basis.mjs';
 import { bareIds, cardPreviewLabel, webLinks } from './links.mjs';
 import { isPictureAttachment } from './api.mjs';
@@ -148,16 +148,20 @@ export function attachmentTitle(item) {
 // the opening's own words keep their precedence on full-message surfaces.
 export function dossierPreview(item, { card = false, onNamed } = {}) {
   const line = previewLine(item);
-  if (card && !line.code && line.text && !line.raw.includes('`') && !line.raw.includes('](') &&
-      (line.text.includes('://') || line.text.includes('t-'))) {
+  if (card && !line.code && line.text && (line.raw.includes('://') || line.raw.includes('t-'))) {
+    const source = line.paragraph ?? line.raw;
+    const marked = /[`\[\\]/.test(source), base = marked ? line.offset ?? 0 : 0;
+    const links = marked ? automaticLinks(source, { partial: line.partial })
+      : webLinks(line.raw, { partial: line.partial });
     let start = 0, result = '';
-    for (const link of webLinks(line.text, { partial: line.partial })) {
+    for (const link of links) {
+      if (link.start < base || link.end > base + line.raw.length) continue;
       const label = cardPreviewLabel(link, onNamed);
       if (!label) continue;
-      result += line.text.slice(start, link.start) + label;
-      start = link.end;
+      result += dropEmphasis(line.raw.slice(start, link.start - base)) + label;
+      start = link.end - base;
     }
-    if (start) line.text = result + line.text.slice(start);
+    if (start) line.text = (result + dropEmphasis(line.raw.slice(start))).replace(/\s+/g, ' ').trim();
   }
   if (line.text) return previewText(item, line);
   return attachmentTitle(item) || fallbackAttachmentPreview(visibleAttachments(item));

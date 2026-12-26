@@ -146,3 +146,18 @@ test('1859 a generated card heading shares an address name without initiating a 
   assert.equal(heading, 'See Garden for details.');
   assert.equal(dossierPreview({ body: 'Ask ' + id }, { card: true }), 'Ask Garden');
 });
+
+test('1859 code and an authored target protect only their own spans in a generated heading', async t => {
+  const { nameTopicsWith } = await import('../web/links.mjs');
+  const previous = globalThis.location;
+  globalThis.location = new URL('https://example.test/');
+  t.after(() => { globalThis.location = previous; nameTopicsWith(() => null); });
+  const id = 't-' + 'e'.repeat(32), address = location.origin + '/?topic=' + id;
+  nameTopicsWith(() => assert.fail('a heading must not read'), key => key === id && 'A **garden**');
+  const show = body => dossierPreview({ body }, { card: true });
+  assert.equal(show('Use `git` then ' + address + ' for **details**.'), 'Use git then A **garden** for details.');
+  assert.equal(show('[Pin](' + address + ') and ' + address), '[Pin](' + address + ') and A **garden**');
+  assert.equal(show('`' + id + '` then ' + id), id + ' then A **garden**');
+  assert.equal(show('`' + address + '\nmore` then ' + address), address);
+  assert.equal(dossierPreview({ body: '`git` ' + address, preview: true }, { card: true }), 'git ' + address);
+});
