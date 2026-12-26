@@ -121,3 +121,15 @@ test('1810 Settings offers retry for exactly two reader errors and stop only aft
     assert.match(f.host.text, /Setting up…/);
   }
 });
+
+test('1810 Not now confirms no reading or greeting and points to Settings without a new action', async () => {
+  const f = ask(chat);
+  await f.ready;
+  await f.press(1);
+  assert.deepEqual(f.calls, [{ action: 'decline', greet: false }]);
+  assert.equal(f.host.querySelector('.chat-state').text,
+    'Not now. Nothing was read or sent. You can change this in Settings › Group chats.');
+  assert.equal(f.host.querySelector('.chat-state').querySelector('button'), null);
+  assert.match(statusWords(f.owner.item, agent, true), /^Not now · first seen /);
+  assert.doesNotMatch(statusWords({ ...f.owner.item, members: [...chat.members, { label: 'another' }] }, agent), /Settings/);
+});

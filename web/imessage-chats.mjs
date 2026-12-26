@@ -44,7 +44,11 @@ export function statusWords(chat, agent, settings = false) {
   }
   if (pending(chat)) return 'Setting up…';
   if (chat.state === 'stopped') return 'Stopped · stopped ' + when(chat.at_ms);
-  return settings ? 'Not now · first seen ' + when(chat.first_seen_ms) : chat.state === 'asked' ? '' : 'Not now';
+  if (settings) return 'Not now · first seen ' + when(chat.first_seen_ms);
+  if (chat.state === 'asked') return '';
+  return chat.members.length === 2
+    ? 'Not now. Nothing was read or sent. You can change this in Settings › Group chats.'
+    : 'Not now';
 }
 
 function node(doc, tag, className, words = '') {
