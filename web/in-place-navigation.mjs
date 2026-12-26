@@ -638,6 +638,7 @@ export class Shell {
     }
   }
   pausePeopleMoves() {
+    this.page?.openingRead?.abort();
     this.accountDisplay = null;
     this.topicPreview?.clear();
     this.cancelTopicCreationPaint();
@@ -699,7 +700,7 @@ export class Shell {
       clearTimeout(slow);
       writing?.removeEventListener?.('click', resume, true);
       if (this.page === source || this.leaving || this.peopleFenced) this.topicPreview?.close();
-      for (const row of rows) row.removeAttribute('data-topic-opening');
+      if (!this.topicPreview?.arriving) for (const row of rows) row.removeAttribute('data-topic-opening');
       if (line) {
         line.hidden = true;
         line.textContent = '';
@@ -1211,6 +1212,7 @@ export class Shell {
   cameBack() { if (!this.leaving) return; this.leaving = false; this.reads.stay(); }
   // The newest ask while no run is up stands for every one before it.
   owe(ask) {
+    if (ask.open || ask.go || ask.pop) this.page?.openingRead?.abort();
     this.topicPreview?.close();
     this.cancelTopicCreationPaint();
     this.dropOpening();

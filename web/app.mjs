@@ -58,7 +58,7 @@ import { focusCoverAction, refreshRunReplies, runServices } from './cover-action
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
-import { Api, Deadline, repeatBusyRead, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN, sessionRefused } from './api.mjs';
+import { Api, Deadline, isBusy, waitForRead, repeatBusyRead, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN, sessionRefused } from './api.mjs';
 import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
@@ -11699,6 +11699,42 @@ function holdOpeningReads(reads) {
   return { waiting: hold.waiting, release, cancel };
 }
 
+// Keep the admitted visit and its checkpoints while the first header or
+// dossier page is busy. A manual retry resumes just that read, never startup.
+async function firstTopicRead(name, args) {
+  const client = api, controller = new AbortController();
+  const current = () => !retired && shell.page === thisRun && api === client &&
+    !shell.peopleFenced && !client.signedOut && !controller.signal.aborted &&
+    !shell.owed?.go && !shell.owed?.open && !shell.owed?.pop;
+  thisRun.openingRead = controller;
+  try {
+    for (;;) {
+      try {
+        const answer = await displayView(client, name, args,
+          { retryBusy: 'opening', whileBusy: current, signal: controller.signal });
+        return checkedView(answer, bootstrap.instance_id);
+      } catch (error) {
+        if (!current() || !isBusy(error)) throw error;
+        const preview = shell.topicPreview.panel;
+        const line = preview?.querySelector('.preview-opening') ?? $('topic-switch-status');
+        const again = node('button', 'Try again');
+        again.type = 'button';
+        const retry = new Promise(resolve => { again.onclick = resolve; });
+        line.hidden = false;
+        line.replaceChildren('Theseus is busy. ', again);
+        try { await waitForRead(retry, controller.signal); }
+        finally {
+          again.onclick = null;
+          line.textContent = preview ? 'Opening…' : '';
+          line.hidden = !preview;
+        }
+      }
+    }
+  } finally {
+    thisRun.openingRead = null;
+  }
+}
+
 let openingBackground;
 let startup = null;
 function start() {
@@ -11715,6 +11751,7 @@ function start() {
     }
   }).catch(error => {
     openingBackground?.cancel();
+    thisRun.openingRead?.abort();
     throw error;
   }).finally(() => { startup = null; });
   return startup;
@@ -12200,7 +12237,7 @@ async function initialize() {
     read: (name, args) => api.view(name, args, { readClass: 'background' }).then(answer => checkedView(answer, bootstrap.instance_id)),
     current: () => views === headViews && !registry?.disposed && !topicUnavailable && !authorityReviewPending(),
     changed: () => paintViews('messages') });
-  const result = opening?.header ?? validate(await displayView(api, 'topic', { topic_id: topicId })); topic = result.topic;
+  const result = opening?.header ?? await firstTopicRead('topic', { topic_id: topicId }); topic = result.topic;
   views.topic = topic; views.participants = result.participants;
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
   const partner = privatePartner(topic, result.participants, bootstrap.actor);
@@ -12363,9 +12400,9 @@ async function initialize() {
           .then(answer => validate(answer).workspace).catch(() => null);
       }
     } else [messageAnswer, memoryAnswer, , workspace, , outcomeMembers] = await Promise.all([
-      (dossierPaging ? displayView(api, 'topic_dossiers', { topic_id: topicId, ...answerDismissalArgs(bootstrap, shell.forYouDismissals) }) :
-        displayView(api, 'topic_messages', { topic_id: topicId, audience: 'all', direction: 'before', limit: 30 }))
-        .then(answer => checkedView(answer, bootstrap.instance_id)),
+      dossierPaging ? firstTopicRead('topic_dossiers', { topic_id: topicId, ...answerDismissalArgs(bootstrap, shell.forYouDismissals) }) :
+        displayView(api, 'topic_messages', { topic_id: topicId, audience: 'all', direction: 'before', limit: 30 })
+          .then(answer => checkedView(answer, bootstrap.instance_id)),
       displayView(api, 'memory_items', { owner_scope: views.scope, limit: 20 }).then(answer => checkedView(answer, bootstrap.instance_id)),
       colorsRead ?? colors.load('foreground').catch(() => {}),
       partner ? null : api.view('workspace', { workspace_id: topic.workspace_id }).then(answer => validate(answer).workspace).catch(() => null),
@@ -17896,6 +17933,12 @@ document.addEventListener('keydown', event => { if (asksForGuide(event)) { event
 function begin(starting = start) {
   guide.offer($('instance-label'));
   return thisRun.started = Promise.resolve().then(starting).then(() => true, error => {
+    if (shell.skipSupersededTopic(thisRun, shell.begun) || retired || shell.peopleFenced) return false;
+    if (shell.begun?.kind === 'topic' && readFailure(error).kind === 'forbidden') {
+      shell.failed(thisRun);
+      blockingStatus(error);
+      return false;
+    }
     const again = node('button', 'Reload this page'); again.type = 'button'; again.id = 'start-reload'; again.onclick = () => shell.leave();
     blockingStatus([error, again]);
     shell.failed(thisRun);

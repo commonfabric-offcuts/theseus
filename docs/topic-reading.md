@@ -682,6 +682,14 @@ use space left after the ordinary feed and editor. If the required views cannot 
 read and the browser uses the separate reads. Links that first resolve a
 message or Notebook page retain their own opening paths.
 
+If `topic_opening` returns `DATABASE_BUSY`, the browser uses the ordinary
+destination reads. Only the first `topic` and `topic_dossiers` reads opt into
+three quiet waits (250, 750 and 1500 ms). Readers with that policy share each
+attempt until the last reader leaves. A busy destination keeps its provisional
+heading and selection. **Try again** repeats the blocked read in place. It
+does not add history or enable writing before the destination is verified.
+Access and session refusals stop the retry.
+
 After the feed, editor and waiting roots, Core uses any remaining space for
 `marks` (the reader's first page of up to 50 marks in this topic) and then
 `pipeline_row` (the row for the topic's workspace). Each field uses the

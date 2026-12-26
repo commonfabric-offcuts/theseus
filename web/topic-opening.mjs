@@ -31,7 +31,7 @@ export async function readTopicOpening(api, bootstrap, topicId, options, dismiss
     // An earlier server or full page can still open
     // through the ordinary reads. An access refusal follows the page's guard.
     const code = error.details?.error?.code ?? error.code;
-    if (['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW'].includes(code)) return null;
+    if (['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW', 'DATABASE_BUSY'].includes(code)) return null;
     throw error;
   }
   return confirmTopicOpening(answer, bootstrap, topicId);
