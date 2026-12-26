@@ -1,5 +1,5 @@
 import { actorName, nameForId } from './actor-names.mjs';
-import { timingCall } from './action-timing.mjs';
+import { timingCall, timingFailure } from './action-timing.mjs';
 import { questionOf, terminalQuestion } from './question-state.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 // Thumbs-up and go-ahead answers on a message (docs/thumbs.md).
@@ -349,9 +349,9 @@ export class Reactions {
       const thrown = failure && (!said || answer.kind === 'unreached' ? unsaved(failure, answer) : (current() && said(failure), null));
       // Whatever the answer, the message's reactions as Core holds them now.
       try { const value = await this.read(item.id, timing); if (current()) { this.learned(value, kind, timing); learnedConfirmed = committed; } } catch { /* the next commit reads them again */ }
-      if (thrown) { observation = 'failed'; observationFailure = 'transport'; throw thrown; }
       if (committed && current()) { this.recorded(receipt); observation = 'complete'; observationFailure = null; return receipt; }
-      observation = 'failed'; observationFailure = 'refused';
+      observation = 'failed'; observationFailure = timingFailure(answer?.kind);
+      if (thrown) throw thrown;
       return null;
     } finally {
       this.busy.delete(item.id);

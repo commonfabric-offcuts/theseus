@@ -424,6 +424,12 @@ success clears it. A rejection explains that the action could not be saved.
 The browser translates the server's internal explanation before any page or
 inline notice can display it.
 
+Automatic reading reports, including the read sent when opening **New**,
+check for a lost receipt quietly. They make at most two receipt lookups.
+Only a matching operation for the same reader, authority, topic, range and
+message revisions can confirm a sighting. **Mark all read** still offers
+**Check again** until the action settles or the reader dismisses the notice.
+
 Feed actions and folder selections keep their own retry and Undo rules.
 Other actions first look up the receipt for the saved operation. A check
 never creates a fresh command. An explicit unknown result can retry a
