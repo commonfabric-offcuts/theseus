@@ -223,12 +223,23 @@ class VerifyPublishedRelease(unittest.TestCase):
 
     def test_historical_retry_uses_the_original_runner_receipt(self):
         folder = self.source()
+        spec = json.loads((folder / 'SPEC.json').read_text())
+        spec.update(piece='source', topic='topic', review_head=spec['approved_head'])
+        self.write(folder / 'SPEC.json', spec)
+        self.recorder.settings = {'workspace': 'build'}
+        self.recorder.view.side_effect = [
+            {'items': self.records, 'next_cursor': None},
+            {'item': {'number': 498, 'shipped': {'release': 9}, 'pieces': [
+                dict(kind='piece', id='source', topic={'id': 'topic'}, approval=dict(seq=1, at_ms=2),
+                     freeze=dict(head_commit=spec['approved_head'], at_ms=1, judged=False)),
+                dict(kind='release', items=[498], commit=self.records[0]['commit'], source_piece_ids=['source'],
+                     stages_so_far=[{'left_outcome': 'shipped'}])]}}]
         (self.live / 'next').write_text('Later release\n')
         now = self.commit('Later verified release')
         self.records.insert(0, {'release': 10, 'source': 'deploy', 'commit': now, 'items': [510]})
         result = self.verify(folder)
         self.assertEqual(result['runtime']['observed'], 'original deployment')
-        self.assertEqual(self.recorder.view.call_count, 1)
+        self.assertEqual([call.args[0] for call in self.recorder.view.call_args_list], ['releases', 'pipeline_item'])
 
 
 if __name__ == '__main__':
