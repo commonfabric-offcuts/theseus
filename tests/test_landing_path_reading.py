@@ -485,6 +485,7 @@ class LandingPathReadingCase(unittest.TestCase):
                 self.assertEqual(release_group.publish_recorded(folder), 6)
                 self.assertEqual(run.call_count, 2)
                 (publication / "postpublication-complete").write_text("14\n")
+                (folder / "warm-14.started").write_text("publish-original\n")
                 self.assertEqual(release_group.publish_recorded(folder), 0)
                 self.assertEqual(run.call_count, 2)
 

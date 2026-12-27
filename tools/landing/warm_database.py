@@ -49,7 +49,7 @@ def inherited_locks():
 
 
 @contextmanager
-def publication_locks(label):
+def publication_locks(label, work):
     # In-line publication already owns both exclusive locks. Reassert on
     # the inherited open file descriptions without unlocking or downgrading.
     # A standalone retry must exclude a new landing for the whole read.
@@ -63,6 +63,10 @@ def publication_locks(label):
         else:
             for name in LOCKS:
                 stack.enter_context(host_work.lock(name, fcntl.LOCK_SH | fcntl.LOCK_NB))
+        # Other releases and direct housekeeping use this same cleanup lock.
+        fd = os.open(work / '.released-work.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        stack.callback(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
 
 
@@ -92,7 +96,7 @@ def warm(settings, publication, release):
     spec = read_json(folder / 'SPEC.json')
     if type(release) is not int or release < 1 or spec['release'] != release:
         raise ValueError('different release')
-    with publication_locks(f"{release} {spec['items'][0]}"):
+    with publication_locks(f"{release} {spec['items'][0]}", folder.parent):
         check_receipt(publication / 'verify.exit', b'0')
         check_receipt(publication / 'cleanup.exit', b'0')
         marker_ms = check_receipt(publication / 'postpublication-complete', str(release).encode())
@@ -108,7 +112,7 @@ def warm(settings, publication, release):
         if head != verified['commit']:
             raise ValueError('live checkout changed')
         deployed = read_json(folder / 'deploy' / '10-verify.json')['deployed_at']
-        report = dict(release=release, commit=head, deployed_at=deployed, cleanup_ms=marker_ms)
+        report = dict(instance_id=instance_id, release=release, commit=head, deployed_at=deployed, cleanup_ms=marker_ms)
         claim = folder / f'warm-{release}.started'
         if pressure() != b'1':
             raise ValueError('memory pressure is not normal')

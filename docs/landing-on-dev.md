@@ -184,6 +184,15 @@ activation findings from the released source. A later retry of an older
 publication uses the original deployment health receipt and identifies it as
 historical evidence.
 
+Before the first release with the kit’s warm pass, stop the old host
+follower and confirm no queued or running read remains. Keep it disabled
+while the kit owns warming. Two independent readers would scan the same
+database twice.
+
+`publish.sh` holds the landing folder’s exclusive `.publication.lock`
+through cleanup and the read. A concurrent retry for that folder stops
+before creating another attempt. The read also takes the housekeeping
+lock (`.released-work.lock`) without waiting to exclude other sweeps.
 After cleanup succeeds, `publish.sh` writes the release number to
 `postpublication-complete`. In that same attempt the kit checks both exit
 receipts, current service verification, the instance ID against the
@@ -198,8 +207,13 @@ The publication directory keeps `warm-database.cmd`, `warm-database.exit`
 and `warm-database.out`. A warning leaves the successful publication intact.
 The landing folder’s `warm-RELEASE.started` names the attempt that claimed
 the read, including after an interruption. A retry cannot repeat that read.
-The JSON receipt records deployment, marker and completion times and bytes
-read. Check residency separately on an isolated full-size database for
+If group publication stops after writing the marker but before claiming
+the read, group recovery runs just the missing read. It keeps the original
+marker and saves separate receipts under `warm-recovery-*`.
+Confirm one `read` result across publication and recovery attempts for
+the matching instance ID, release and commit. A start claim alone does
+not prove a completed read. The JSON receipt records deployment, marker
+and completion times and bytes read. Check residency separately on an isolated full-size database for
 normal and delayed publication. Report the time to 95% from both deployment
 and cleanup, then check sustained residency and server disk reads. The
 two-minute target starts at the matching cleanup marker.

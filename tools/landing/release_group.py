@@ -22,6 +22,7 @@ import config  # noqa: E402
 import decisions  # noqa: E402
 import github_commands  # noqa: E402
 import migrate_record  # noqa: E402
+from publication_lock import publication_lock  # noqa: E402
 import startup_archive_carry  # noqa: E402
 from warm_database import inherited_locks  # noqa: E402
 from compare_ordinary import _head, _result  # noqa: E402
@@ -1474,16 +1475,37 @@ def verified_release(folder, settings, spec):
     return {"merge": merge, "schema": migration, "attempt": attempt}
 
 
+def recover_warm(publication, release):
+    """Resume only an unclaimed read. Never rewrite the original marker or its sealed receipts."""
+    folder = publication.parent
+    try:
+        with publication_lock(folder) as lease:
+            if (folder / f"warm-{release}.started").exists():
+                return
+            receipts = Path(mkdtemp(prefix="warm-recovery-", dir=folder))
+            command = ["/usr/bin/python3", "-IB", str(KIT / "warm_database.py"), str(publication), str(release)]
+            _keep(receipts / "command.json", _json_bytes(command))
+            with (receipts / "warm-database.out").open("xb") as out:
+                status = subprocess.run(command, check=False, stdout=out, stderr=subprocess.STDOUT,
+                                        pass_fds=(lease, *inherited_locks())).returncode
+            _keep(receipts / "warm-database.exit", f"{status}\n".encode())
+            if status:
+                print(f"WARNING: database warm pass incomplete for release {release}. See {receipts}")
+    except (OSError, ValueError, Refused) as error:
+        print(f"WARNING: could not resume the database warm pass for release {release}: {error}")
+
+
 def publish_recorded(folder):
     settings = config.load()
     spec = json.loads((folder / "SPEC.json").read_text())
     result = verified_release(folder, settings, spec)
     if result is None:
         return 3
-    complete = any(path.is_file() and not path.parent.is_symlink() and not path.is_symlink()
-                   and path.read_text().strip() == str(spec["release"])
-                   for path in folder.glob("publish-*/postpublication-complete"))
+    complete = next((path.parent for path in folder.glob("publish-*/postpublication-complete")
+                     if path.is_file() and not path.parent.is_symlink() and not path.is_symlink()
+                     and path.read_text().strip() == str(spec["release"])), None)
     if complete:
+        recover_warm(complete, spec["release"])
         print(f"Release {spec['release']} is already live and published.")
         return 0
     print(f"Release {spec['release']} is already verified live. Resuming publication from {result['attempt']}.", flush=True)

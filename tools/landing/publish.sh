@@ -17,6 +17,11 @@ else
   F=$(cd "$A/../.." && pwd -P) || exit 2
 fi
 REL=$(spec "$F" release) || exit 2
+if [ -z "${THESEUS_PUBLICATION_FD:-}" ]; then
+  exec /usr/bin/python3 -IB "$K/publication_lock.py" "$F" "$@"
+fi
+/usr/bin/python3 -IB "$K/publication_lock.py" "$F" || exit 2
+unset THESEUS_PUBLICATION_FD
 EVIDENCE=(/usr/bin/python3 -I "$K/dossier_evidence.py" "$ITEM" "$POSTS/dossier-$ITEM.txt" "$A")
 if [ "$MODE" = "--verified-group" ]; then
   /usr/bin/python3 -I "$K/release_group.py" verify-publication "$F" "$A" || exit 2

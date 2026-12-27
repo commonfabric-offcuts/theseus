@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import selectors
 import subprocess
 from unittest.mock import patch
 
@@ -11,7 +12,7 @@ import test_landing_kit as fixture
 
 
 class PublicationHook(fixture.Seat):
-    def test_only_successful_cleanup_runs_the_hook_and_a_warning_keeps_publication(self):
+    def publication(self):
         folder = Path(self.settings['work']) / '1300-land'
         attempt = folder / 'attempts' / 'A'
         attempt.mkdir(parents=True)
@@ -21,6 +22,10 @@ class PublicationHook(fixture.Seat):
         posted.mkdir()
         (posted / 'published-release').write_text('9\n')
         (self.kit / 'verify_published_release.py').write_text("print('verified published release')\n")
+        return folder, attempt
+
+    def test_only_successful_cleanup_runs_the_hook_and_a_warning_keeps_publication(self):
+        folder, attempt = self.publication()
         (self.kit / 'warm_database.py').write_text(
             "from pathlib import Path\nimport sys\np = Path(sys.argv[1])\n"
             "assert (p / 'cleanup.exit').read_text().strip() == '0'\n"
@@ -37,6 +42,35 @@ class PublicationHook(fixture.Seat):
         self.assertIn('WARNING', result.stdout)
         self.assertEqual((completed.parent / 'warm-database.out').read_text(), 'hook after cleanup\n')
         self.assertEqual((completed.parent / 'warm-database.exit').read_text(), '2\n')
+
+    def test_standalone_retry_cannot_reenter_cleanup_during_the_scan(self):
+        folder, attempt = self.publication()
+        cleanup = self.kit / 'cleanup_released_work.py'
+        cleanup.write_text(f"with open({str(folder / 'sweeps')!r}, 'a') as out: out.write('sweep\\n')\n"
+                           "print('cleaned')\n")
+        # Hold the first process in its warm hook until the contender has exited.
+        (self.kit / 'warm_database.py').write_text(
+            "import os, sys\nos.write(int(os.environ['READY_FD']), b'1')\n"
+            "assert sys.stdin.readline() == 'finish\\n'\nprint('read')\n")
+        read, write = os.pipe()
+        with os.fdopen(read, 'rb') as ready, os.fdopen(write, 'wb') as signal, \
+                selectors.DefaultSelector() as selector, subprocess.Popen(
+                    ['/bin/bash', str(self.kit / 'publish.sh'), '1300', str(attempt)],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                    env=dict(self.env, READY_FD=str(write)), pass_fds=(write,)) as first:
+            signal.close()
+            try:
+                selector.register(ready, selectors.EVENT_READ)
+                self.assertTrue(selector.select(10))
+                self.assertEqual(ready.read(1), b'1')
+                result = self.run_kit('publish.sh', 1300, attempt)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('another publication', result.stderr)
+                self.assertEqual((folder / 'sweeps').read_text(), 'sweep\n')
+            finally:
+                out, err = first.communicate('finish\n', timeout=10)
+            self.assertEqual(first.returncode, 0, out + err)
+        self.assertEqual(len(list(folder.glob('publish-*/cleanup.exit'))), 1)
 
 
 class WarmPass(fixture.Seat):
@@ -91,6 +125,7 @@ class WarmPass(fixture.Seat):
         with patch.object(self.warm, 'regular_file', side_effect=record):
             result = self.read()
             self.assertEqual(result['status'], 'read')
+            self.assertEqual((result['instance_id'], result['release']), ('landing-fixture', 9))
             self.assertEqual(result['bytes'], self.database.stat().st_size)
             self.assertLessEqual(result['cleanup_ms'], result['completed_ms'])
             self.assertEqual(result['deployed_at'], '2026-12-26T17:30:00-08:00')
@@ -185,6 +220,22 @@ class WarmPass(fixture.Seat):
         self.pressure.side_effect = check_locks
         self.assertEqual(self.read()['status'], 'read')
 
+    def test_direct_housekeeping_and_read_exclude_each_other(self):
+        with (self.folder.parent / '.released-work.lock').open('ab') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                self.read()
+            self.assertFalse(self.claim.exists())
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+            def check_mutex():
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return b'1'
+
+            self.pressure.side_effect = check_mutex
+            self.assertEqual(self.read()['status'], 'read')
+
     def test_inherited_pair_must_match_and_stay_exclusive(self):
         with self.warm.host_work.lock('landing-pending', fcntl.LOCK_EX) as pending, \
                 self.warm.host_work.lock('landing-running', fcntl.LOCK_EX) as running:
@@ -216,6 +267,12 @@ class WarmPass(fixture.Seat):
 
 class ResumedGroup(fixture.Seat):
     def test_group_retry_preserves_the_wrappers_locks_across_python_and_bash(self):
+        self.retry_group(after_marker=False)
+
+    def test_restart_after_marker_recovers_only_the_unclaimed_scan(self):
+        self.retry_group(after_marker=True)
+
+    def retry_group(self, *, after_marker):
         import release_group
         import warm_database
 
@@ -242,6 +299,13 @@ class ResumedGroup(fixture.Seat):
         (self.kit / 'release_group.py').write_text('import sys\nassert sys.argv[1] == "verify-publication"\n')
         proof = dict(release=9, items=[1300, 1301], instance_id='landing-fixture',
                      runtime={'observed': 'live'}, commit=head)
+        if after_marker:
+            (first / 'verify.exit').write_text('0\n')
+            (first / 'RELEASE-VERIFICATION.json').write_text(json.dumps(proof))
+            (first / 'cleanup.exit').write_text('0\n')
+            marker = first / 'postpublication-complete'
+            marker.write_text('9\n')
+            marker_ns = marker.stat().st_mtime_ns
         (self.kit / 'verify_published_release.py').write_text(
             f"import sys\nfrom pathlib import Path\nPath(sys.argv[4]).write_text({json.dumps(proof)!r})\n"
             "print('verified published release')\n")
@@ -258,7 +322,16 @@ class ResumedGroup(fixture.Seat):
                 os.write(fd, b'{"label":"9 1300"}')
             self.assertEqual(release_group.publish_recorded(folder), 0)
             self.assertEqual(release_group.publish_recorded(folder), 0)
-        receipt, = folder.glob('publish-*/warm-database.out')
+        if after_marker:
+            self.assertEqual(list(folder.glob('publish-*')), [first])
+            self.assertEqual(marker.stat().st_mtime_ns, marker_ns)
+            receipt, = folder.glob('warm-recovery-*/warm-database.out')
+            self.assertEqual(json.loads(receipt.read_text())['cleanup_ms'], marker_ns // 1_000_000)
+            expected = first
+        else:
+            self.assertFalse(list(folder.glob('warm-recovery-*')))
+            receipt, = folder.glob('publish-*/warm-database.out')
+            expected = receipt.parent
         self.assertEqual(json.loads(receipt.read_text())['bytes'], len(b'fixture'))
         self.assertEqual((receipt.parent / 'warm-database.exit').read_text(), '0\n')
-        self.assertEqual((folder / 'warm-9.started').read_text().strip(), receipt.parent.name)
+        self.assertEqual((folder / 'warm-9.started').read_text().strip(), expected.name)
