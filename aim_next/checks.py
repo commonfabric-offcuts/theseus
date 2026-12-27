@@ -725,10 +725,10 @@ class Checks:
         if not coordinator or coordinator == actor:
             raise Refusal("INVALID_RECIPIENT", "A check notice needs a coordinator other than its reporter")
         check_id = _identifier(target["check_id"], "check_id")
-        run = db.execute("SELECT u.* FROM check_runs u JOIN check_readings r ON r.run_id=u.id "
-                         "WHERE u.id=? AND u.workspace_id=? AND r.check_id=? AND u.recorded_by=? "
-                         "AND u.source='release-check' AND u.trial_of IS NULL AND u.base_for_commit IS NULL",
-                         (_identifier(target["run_id"], "run_id"), workspace["id"], check_id, actor)).fetchone()
+        # A skipped check has no reading. Its notice must still be in this reporter's operator-saved plan.
+        run = db.execute("SELECT * FROM check_runs WHERE id=? AND workspace_id=? AND recorded_by=? "
+                         "AND source='release-check' AND trial_of IS NULL AND base_for_commit IS NULL",
+                         (_identifier(target["run_id"], "run_id"), workspace["id"], actor)).fetchone()
         if not run:
             raise Refusal("FORBIDDEN", "Only the reporter of a recorded release check can send its notice")
         notice = next((n for step in _loads(run["steps"], []) if isinstance(step, dict) and step.get("name") == speed_checks.STEP

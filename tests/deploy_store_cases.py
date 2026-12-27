@@ -266,6 +266,48 @@ class DeployAgainstStoreCases:
         self.assertEqual(self.live_view()["speed_reports"], [])
         self.assert_speed_notice_history()
 
+    def test_speed_hold_and_skipped_native_check_each_notify_once_after_lost_answers(self):
+        self.speed_pair()
+        # Live had native results. The candidate has no native reading and no allowance for fewer checks.
+        summary = json.loads(self.summary.read_text())
+        summary["steps"] = [step for step in summary["steps"] if not step["name"].startswith("native-")]
+        self.summary.write_text(json.dumps(dict(summary, passed=False)))
+        record = admin.main
+
+        def lost_record(*args, **kwargs):
+            self.assertEqual(record(*args, **kwargs), 0)
+            return 1
+
+        with mock.patch.object(admin, "main", side_effect=lost_record):
+            self.assertIn("was not written", self.deploy())
+        original = self.speed_snapshot()
+        [report] = self.live_view()["speed_reports"]
+        planned = {item["check_id"]: item["operation"] for item in report["notices"]}
+        self.assertEqual(set(planned), {"browser-checks", self.speed_check})
+        target = {"workspace_id": "w1", "run_id": report["run_id"], "check_id": "browser-checks"}
+        self.assertEqual(self.sql("SELECT check_id FROM check_readings WHERE run_id=? AND check_id='browser-checks'",
+                                  (report["run_id"],)), [])
+        self.rejected(self.command("check.notify", {}, target, actor="owner", op=planned["browser-checks"]), "FORBIDDEN")
+        self.rejected(self.command("check.notify", {}, dict(target, check_id="units"), actor="agent-b"), "NOT_FOUND")
+        write = deploy.as_reporter
+
+        def lost_answer(config, verb, *args):
+            result = write(config, verb, *args)
+            if verb == "check-notify":
+                raise deploy.Refused("lost " + args[2])
+            return result
+
+        with mock.patch.object(deploy, "as_reporter", side_effect=lost_answer):
+            self.assertCountEqual(self.deploy().splitlines(), ["lost browser-checks", "lost " + self.speed_check])
+        for _ in range(2):
+            self.assertIn("pending owner acceptance", self.deploy())
+            self.assertEqual(self.live_view()["speed_reports"], [])
+            self.assertEqual(self.speed_snapshot(), original)
+            posts = self.sql("SELECT s.ref,m.operation_id FROM messages m JOIN message_subjects s ON s.message_id=m.id "
+                             "WHERE m.author_id='agent-b' AND s.kind='check'")
+            self.assertCountEqual(posts, planned.items())
+        self.assertEqual(self.measure.call_count, 2)
+
     def test_speed_outbox_saved_before_dispatch_survives_a_changed_destination(self):
         sample = json.dumps(self.speed_pair(existing=True))
         stale = self.live_view()

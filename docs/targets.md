@@ -190,8 +190,10 @@ The reporter sends `check.notify` with target `{workspace_id, run_id, check_id}`
 empty arguments and the planned operation. This request contains no recipient
 or message text. In the same transaction Core verifies the operator's stored
 plan, reporter, live base, owner allowances and operation, addresses the current
-coordinator and publishes the stored words. It replies to the public opening
-of the planned fix topic if still open, otherwise it starts a new topic.
+coordinator and publishes the stored words. A skipped check can have a
+planned notice even though it has no reading. Only the original reporter
+can send it. Core replies to the public opening of the planned fix topic
+if still open, otherwise it starts a new topic.
 A delivered notice counts once as a public post in the reporter's Team
 activity, recent topics and calendar. The same reader permissions apply
 as for any other public message, including when the reporter belongs to
