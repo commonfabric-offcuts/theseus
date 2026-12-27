@@ -31,7 +31,7 @@ test('only canonical topic and unread destinations use the opening snapshot', ()
   const route = { kind: 'topic', id };
   assert.equal(openingTopic(route), id);
   assert.equal(openingTopic({ ...route, at: 'unread' }), id);
-  for (const destination of [{ ...route, id: 'By name' }, { ...route, message: 'm' },
+  for (const destination of [{ ...route, id: 'By name' }, { ...route, message: '' },
     { ...route, page: 'p', revision: '2' }, { ...route, act: 'topic-settings' }, { kind: 'conversation', id }]) {
     assert.equal(openingTopic(destination), null);
   }
@@ -196,4 +196,38 @@ test('a receipt or live read ahead of the first draw retires old opening data', 
   await rail.load('commit');
   await rail.load();
   assert.equal(rail.on, false);
+});
+
+test('1831 message, landing-only and starred addresses share a read bound to that message', async () => {
+  const message = 'm-' + '1'.repeat(32), route = { kind: 'topic', id, message };
+  for (const fields of [{}, { land: true }, { land: 'dossier' }]) {
+    assert.equal(openingTopic({ ...route, ...fields }), id);
+  }
+  for (const fields of [{ id: 'label' }, { act: 'discussion-answer' }, { land: 'waiting' }, { land: 'preview' },
+    { land: 'question' }, { land: 'cover' }, { page: 'p' }, { at: 'latest' }, { view: 'agents' }]) {
+    assert.equal(openingTopic({ ...route, ...fields }), null);
+  }
+  const answer = { ...fixture(), commit_seq: 16, landing: { instance_id: 'instance', topic_id: id,
+    source_ref: { kind: 'message', id: message }, seq: 9, dossier: { root_id: 'root' } } };
+  const calls = [];
+  const api = { view: async (name, args) => { calls.push({ name, args }); return answer; } };
+  for (let i = 0; i < 2; i++) {
+    const result = await readTopicOpening(api, bootstrap, id, undefined, null, message);
+    assert.equal(result.landing, answer.landing);
+  }
+  assert.deepEqual(calls, Array(2).fill({ name: 'topic_opening', args: { topic_id: id, message_id: message } }));
+  for (const landing of [undefined, null, ...[{ instance_id: 'wrong' }, { topic_id: 'other' }, { source_ref: { id: message } },
+    { source_ref: { kind: 'message', id: 'other' } }, { seq: 0 }, { seq: '8' }, { dossier: {} }, { dossier: null }]
+    .map(change => ({ ...answer.landing, ...change }))]) {
+    assert.equal(confirmTopicOpening({ ...answer, landing }, bootstrap, id, message), null);
+  }
+});
+
+test('1831 incompatible linked reads fall back without accepting an access refusal', async () => {
+  for (const code of ['UNKNOWN_VIEW', 'VIEW_TOO_LARGE', 'INVALID_ARGUMENT', 'FORBIDDEN']) {
+    const api = { view: async () => ({ instance_id: 'instance', error: { code } }) };
+    const read = readTopicOpening(api, bootstrap, id, undefined, null, 'm');
+    if (code === 'FORBIDDEN') await assert.rejects(read, error => error.details.error.code === code);
+    else assert.equal(await read, null);
+  }
 });

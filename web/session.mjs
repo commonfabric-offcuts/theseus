@@ -556,12 +556,21 @@ export class EditorSession {
     try {
       receipt = await this.api.command(copy(entry.envelope), {
         timing, journaledSend: !entry.ticket, placeSent: entry.envelope.kind === 'message.send',
+        retryPrivateSave: !!entry.ticket && retries > 0,
       });
     } catch (error) {
       if (this.registered?.() === false) return null;
       entry.error = attemptError(error);
-      if (sessionRefused(error)) {
-        // A refused session is refused before Core reads the request, so the
+      if (entry.ticket && error.reconnect) {
+        // CommandChecks already waited for this gap and looked up the
+        // original save. Only a scoped unknown permits the same CAS retry.
+        if (error.checkedUnknown) entry.dispatched = false;
+        await this.persist(timing);
+        return error.checkedUnknown && retries > 0
+          ? this.dispatch(entry, { retries: retries - 1, timing }) : null;
+      }
+      if (sessionRefused(error) || error.beforeDispatch) {
+        // A closed gate or refused session stopped this before Core, so the
         // act is undelivered: it waits for the new session, as the same
         // session would only be refused again.
         entry.dispatched = false;

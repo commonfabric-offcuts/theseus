@@ -243,7 +243,11 @@ both the emoji and existing reactions. The same actor-scoped `reaction`
 change refreshes message cards. Retractions hide emoji, and a whisper's
 reaction and its change are visible only to its two participants.
 
-Opening the page picker reads `emoji_suggestions` with empty arguments. Its
+The first picker open in a viewer's tab session reads `emoji_suggestions`
+with empty arguments. Loading a topic does no picker work. Each open keeps
+the same Frequent buttons and placement while the catalog loads below them.
+A saved row for this instance and viewer can paint immediately. A successful
+read or recorded emoji change refreshes the row for the next open. The
 `emoji` list ranks up to eight current reactions on public messages in
 topics the reader can see. Whispers and retracted messages do not contribute.
 The picker fills open spaces with common choices. Its category grid uses
