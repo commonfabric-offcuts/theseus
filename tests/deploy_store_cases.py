@@ -167,6 +167,29 @@ class DeployAgainstStoreCases:
         return self.sql("SELECT topic_id,reply_to,body FROM messages WHERE author_id='agent-b' "
                         "AND body LIKE '%[Measurements]%' ORDER BY seq")
 
+    def assert_speed_notice_history(self):
+        """Retries count once for a reader of this outcome. A shared reporter grants no access."""
+        [(message, when)] = self.sql("SELECT m.id,o.recorded_ms FROM messages m JOIN operations o "
+                                    "ON o.actor_id=m.author_id AND o.id=m.operation_id "
+                                    "WHERE m.author_id='agent-b' AND o.kind='check.notify'")
+        day = datetime.datetime.fromtimestamp(when / 1000, datetime.timezone.utc).date().isoformat()
+        self.committed(self.command("workspace.create", {"id": "other", "title": "Other", "team": ["agent-b"]},
+                                    actor="other-reader"))
+        for reader, workspace, visible in (("owner", "w1", True), ("other-reader", "other", False)):
+            def items(view, **args):
+                return self.store.view(reader, view, dict(args, workspace_id=workspace))["items"]
+
+            with self.subTest(reader=reader):
+                activity = next(row["last_recorded_act"] for row in items("workspace_team") if row["actor_id"] == "agent-b")
+                card = items("workspace_team_cards", actor_ids=["agent-b"])[0]
+                topics = items("workspace_team_card_topics", actor_id="agent-b")
+                calendar = items("workspace_team_card_calendar", actor_ids=["agent-b"], start_date=day, time_zone="UTC")[0]
+                expected = [message] if visible else []
+                self.assertEqual([row["post"]["id"] for row in card["topics"]], expected)
+                self.assertEqual([row["post"]["id"] for row in topics], expected)
+                self.assertEqual(calendar["days"][0]["post_count"], len(expected))
+                self.assertEqual(activity, {"recorded_ms": when, "source": {"kind": "message", "id": message}} if visible else None)
+
     def test_speed_new_dossier_records_first_and_recovers_lost_record_answer(self):
         self.speed_pair()
         record = admin.main
@@ -192,6 +215,7 @@ class DeployAgainstStoreCases:
         self.assertEqual(self.speed_snapshot(), original)
         self.assertEqual(len(self.speed_messages()), 1)
         self.assertEqual(self.measure.call_count, 2)
+        self.assert_speed_notice_history()
 
     def test_speed_existing_dossier_retries_refusal_then_lost_reply_answer(self):
         self.speed_pair(existing=True)
@@ -240,6 +264,7 @@ class DeployAgainstStoreCases:
         self.assertIn("[Measurements](https://theseus.example/?measurements=w1)", body)
         self.assertEqual(self.speed_snapshot(), original)
         self.assertEqual(self.live_view()["speed_reports"], [])
+        self.assert_speed_notice_history()
 
     def test_speed_outbox_saved_before_dispatch_survives_a_changed_destination(self):
         sample = json.dumps(self.speed_pair(existing=True))

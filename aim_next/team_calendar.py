@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .contract import LIMITS, READABLE, Refusal, _identifier, _json
 from .delivery import _now_ms
 from .removal import VISIBLE
+from .team import PUBLICATION_KINDS
 from .team_activity import ACTIVITY_ARGS, HOURLY_COUNTS, HOURS, hourly_activity
 
 
@@ -17,8 +18,6 @@ RECORDS_BEGIN = date(2026, 11, 26)
 TIMED_RECORDS_BEGIN = date(2026, 12, 1)
 HISTORY_ZONE = ZoneInfo("America/Los_Angeles")
 CALENDAR_DAYS = 14
-PUBLICATION_KINDS = """('message.post','message.send','topic.create_and_send','opening.publish',
-                        'release_card.create','assessment.finish','tool.record','target.propose','topic.update')"""
 
 OPERATION_POST = """
     CROSS JOIN messages m INDEXED BY sqlite_autoindex_messages_2

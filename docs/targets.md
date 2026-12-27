@@ -192,6 +192,11 @@ or message text. In the same transaction Core verifies the operator's stored
 plan, reporter, live base, owner allowances and operation, addresses the current
 coordinator and publishes the stored words. It replies to the public opening
 of the planned fix topic if still open, otherwise it starts a new topic.
+A delivered notice counts once as a public post in the reporter's Team
+activity, recent topics and calendar. The same reader permissions apply
+as for any other public message, including when the reporter belongs to
+several Teams.
+
 The hold note names the original release, stage entry, piece revision and
 write. Recovery skips a committed note or a changed entry or revision, so
 a later note survives. A retry checks public receipts before routing pending

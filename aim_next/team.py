@@ -48,7 +48,7 @@ SETUP_OUTCOMES = (" FROM workspace_members m JOIN workspaces w ON w.id=m.workspa
                   "WHERE m.actor_id=:actor AND NOT " + ENDED)
 SETUP_ORGANISES = "(w.owner_id=:actor OR w.coordinator_id=:actor)"
 
-MESSAGE_WRITES = ("message.post", "message.send", "topic.create_and_send", "opening.publish", "message.edit",
+MESSAGE_WRITES = ("message.post", "message.send", "topic.create_and_send", "opening.publish", "check.notify", "message.edit",
                   "message.withdraw", "message.retract", "release_card.create", "release_card.update",
                   "stack.name", "stack.birth", "stack.cover")
 
@@ -63,10 +63,10 @@ CARD_HISTORY_TOKEN_BYTES = 24
 _CARD_HISTORY_CURSORS = OrderedDict()
 _CARD_HISTORY_CURSORS_LOCK = Lock()
 CARD_PUBLICATION_KINDS = ("message.post", "message.send", "topic.create_and_send", "opening.publish",
-                          "release_card.create", "assessment.finish", "tool.record", "target.propose", "topic.update")
+                          "check.notify", "release_card.create", "assessment.finish", "tool.record", "target.propose", "topic.update")
 CARD_MENTIONS = re.compile(r"^(?:@[A-Za-z0-9_.-]+(?=[\s,:;!?]|$)[\s,:;]*)+")
-CARD_PUBLICATIONS = ("o.kind IN (" + ",".join(repr(kind) for kind in CARD_PUBLICATION_KINDS)
-                     + ") AND m.private_to IS NULL AND " + VISIBLE)
+PUBLICATION_KINDS = "(" + ",".join(repr(kind) for kind in CARD_PUBLICATION_KINDS) + ")"
+CARD_PUBLICATIONS = "o.kind IN " + PUBLICATION_KINDS + " AND m.private_to IS NULL AND " + VISIBLE
 # Ownership keeps a workspace membership row. An ordinary topic keeps
 # its creator's participation row, even if inactive. An agent can create a
 # standing Conversation without a participation row, so include that route.
