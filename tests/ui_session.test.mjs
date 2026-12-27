@@ -2063,9 +2063,18 @@ for (const name of ['wrong instance', 'wrong operation', 'wrong kind', 'wrong su
 for (const failure of ['throw', 'timeout']) {
   test(`original publication lookup ${failure} refuses without creating another act`, async t => {
     const f = await retainedPublication(t), late = deferred();
-    f.runtime.readTimeoutMs = 30;
-    f.transport.view = async (name, args) => {
+    const originalPublication = f.session.originalPublication.bind(f.session);
+    f.session.originalPublication = item => {
+      // read() captures the deadline synchronously, after the authority probe.
+      const normalTimeout = f.runtime.readTimeoutMs;
+      f.runtime.readTimeoutMs = 30;
+      try { return originalPublication(item); }
+      finally { f.runtime.readTimeoutMs = normalTimeout; }
+    };
+    const lookupSignals = [];
+    f.transport.view = async (name, args, options) => {
       if (name === 'operation' && args.operation_id === f.item.sendOperationId) {
+        lookupSignals.push(options.signal);
         if (failure === 'throw') throw Error('Connection lost');
         return late.promise;
       }
@@ -2074,6 +2083,8 @@ for (const failure of ['throw', 'timeout']) {
     const before = liveWriting(f), count = f.calls.length;
     await assert.rejects(f.session.correctPreparation(f.item, f.remote, f.editor.localVersion,
       { acknowledgePossiblePriorPublication: true }), /original.*(confirmation|publication)|reconcil/i);
+    assert.equal(lookupSignals.length, 1);
+    assert.equal(lookupSignals[0].aborted, failure === 'timeout');
     late.resolve(f.originalReceipt); await new Promise(resolve => setImmediate(resolve));
     assert.equal(f.calls.length, count); assert.deepEqual(liveWriting(f), before);
     assert.equal(f.item.correctedBy, undefined); assert.equal(f.item.receipt, null);
