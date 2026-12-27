@@ -254,10 +254,18 @@ inode, instance, path and manifest digest. For pre-merge, match
 copies cannot serve as rollbacks. Publication can reuse the original
 `published-release` marker on retry. A retired copy needs successful
 verification, `cleanup.exit` zero and `postpublication-complete` for its
-release together in the completed attempt. The current and previous
-pre-deploy rollbacks must both be newer and pass a fresh content check.
-The current publication can supply a verified rollback during its own
-cleanup. Its own backups stay in place.
+release together in exactly one completed attempt. Every attempt needs
+a finished `phases.txt` record. Directory times cannot establish retry order.
+The current and previous pre-deploy rollbacks must both be newer and pass
+a fresh content check. During cleanup the publisher identifies its own
+verified attempt with `THESEUS_PUBLICATION_ATTEMPT`. That single unfinished
+attempt can supply the current rollback. Its backups stay in place.
+
+Before discard, cleanup locks the landing work directory itself and scans
+every landing again, including open and stopped work. The kit takes a
+shared lock on that directory to start a publication or install a new
+backup reference. Cleanup skips a busy writer. For manual references,
+first put the copy on hold under `.released-work.lock` as described above.
 
 Cleanup takes an exclusive lease and checks for open files twice. Failure
 to confirm exclusive use keeps the source. A pre-merge manifest is saved

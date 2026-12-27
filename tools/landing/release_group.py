@@ -18,6 +18,7 @@ import time
 
 KIT = Path(__file__).resolve().parent
 sys.path[:0] = [str(KIT), str(KIT.parent)]
+import backup_claims  # noqa: E402
 import config  # noqa: E402
 import decisions  # noqa: E402
 import github_commands  # noqa: E402
@@ -1202,7 +1203,8 @@ def _bisect_failed_compare(settings, folder, receipts, spec, recorder, live, car
                 sub_spec.pop("group_startup_archive", None)
             if sub_folder != group_folder(work, sub_spec):
                 raise Refused("Prepared survivor folder does not match the passing subset items")
-            _atomic_write(sub_folder / "SPEC.json", _json_bytes(sub_spec))
+            with backup_claims.lock(sub_folder.parent):
+                _atomic_write(sub_folder / "SPEC.json", _json_bytes(sub_spec))
         else:
             sub_spec = template_spec
             reused_dir = bisect_root / f"reused-{'-'.join(map(str, sub_items))}-{sub_candidate[:12]}"

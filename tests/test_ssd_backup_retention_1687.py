@@ -124,6 +124,7 @@ class ConfiguredSSD(unittest.TestCase):
         marker = self.proof / 'published-release'
         earlier = self.folder / 'publish-first'
         earlier.mkdir()
+        (earlier / 'phases.txt').write_text('verify exit 1\ncleanup not reached\n')
         marker.rename(earlier / marker.name)
         complete = self.proof / 'postpublication-complete'
         complete.rename(earlier / complete.name)
@@ -138,6 +139,22 @@ class ConfiguredSSD(unittest.TestCase):
         fixtures.age(self.folder)
         os.utime(self.proof, None)
         self.assertCountEqual(self.clean()['removed'], [str(self.old), str(self.pre)])
+
+    def test_running_retry_with_an_older_directory_time_still_protects_the_landing(self):
+        retry = self.folder / 'publish-retry'
+        retry.mkdir()
+        fixtures.age(retry)
+        os.utime(self.proof, None)
+        self.assertLess(retry.stat().st_mtime_ns, self.proof.stat().st_mtime_ns)
+        self.protected()
+        (retry / 'phases.txt').write_text('verify exit 1\ncleanup not rea')
+        fixtures.age(retry)
+        self.protected()
+        (retry / 'phases.txt').write_text('verify exit 0\ncleanup exit 0\n')
+        (retry / 'postpublication-complete').write_text('101')
+        fixtures.age(retry)
+        self.protected()
+        self.open_files.assert_not_called()
 
     def test_discarded_or_missing_copies_cannot_replace_a_real_rollback(self):
         source = self.work / '3-land' / 'deploy' / '04-backup.json'
@@ -290,6 +307,77 @@ class ConfiguredSSD(unittest.TestCase):
         self.protected()
         self.open_files.assert_not_called()
 
+    def test_new_stop_in_another_landing_during_final_probe_blocks_discard(self):
+        self.holds(paths=[str(self.pre)])
+        other = self.work / '55-land'
+
+        def intervene(*args):
+            if self.open_files.call_count == 2:
+                other.mkdir()
+                (other / 'STOP.json').write_text(json.dumps(dict(error='retain ' + str(self.old))))
+
+        self.open_files.side_effect = intervene
+        with patch.object(backup, 'discard') as discard:
+            self.protected()
+            discard.assert_not_called()
+        self.assertEqual(self.open_files.call_count, 2)
+        self.assertEqual(list((self.work / '.backup-retirements').glob('*.intent')), [])
+
+    def test_writers_and_retirement_are_mutually_exclusive_through_discard(self):
+        self.holds(paths=[str(self.pre)])
+        with ssd.backup_claims.lock(self.work):
+            self.protected()
+        self.assertTrue(self.old.is_dir())
+        original = backup.discard
+
+        def discard(*args, **kw):
+            fd = os.open(self.work, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            finally:
+                os.close(fd)
+            original(*args, **kw)
+
+        with patch.object(backup, 'discard', side_effect=discard):
+            self.assertEqual(self.clean()['removed'], [str(self.old)])
+        with ssd.backup_claims.lock(self.work, retiring=True):
+            pass
+
+    def test_reference_writers_and_publication_start_take_the_same_work_lock(self):
+        from tools import deploy
+
+        other = self.work / '55-land'
+        (other / 'deploy').mkdir(parents=True)
+        (other / 'deploy-resume').mkdir()
+        write, create = Path.write_text, ssd.backup_claims.mkdtemp
+        writes = []
+
+        def check():
+            with self.assertRaises(BlockingIOError):
+                with ssd.backup_claims.lock(self.work, retiring=True):
+                    self.fail('unserialized backup reference')
+
+        def receipt(path, *args, **kw):
+            check()
+            writes.append(path)
+            return write(path, *args, **kw)
+
+        def begin(**kw):
+            check()
+            return create(**kw)
+
+        with patch.object(Path, 'write_text', receipt), patch.object(ssd.backup_claims, 'mkdtemp', begin):
+            ssd.backup_claims.write(other, 'STOP.json', dict(error=str(self.old)))
+            ssd.backup_claims.write(other, 'PRE-MERGE-BACKUP.json', dict(bundle_path=str(self.pre)))
+            for name in ('deploy', 'deploy-resume'):
+                deploy.record(other / name, '04-backup', dict(path=str(self.old)))
+            retry = Path(ssd.backup_claims.begin_publication(other))
+        self.assertEqual(len(writes), 4)
+        self.assertEqual(retry.parent, other)
+        self.assertTrue(retry.is_dir() and retry.name.startswith('publish-'))
+        self.protected()
+
     def test_last_instant_hold_or_change_to_a_keeper_blocks_discard(self):
         self.holds(paths=[str(self.pre)])
         db = self.previous / 'data.sqlite3'
@@ -373,7 +461,14 @@ class ConfiguredSSD(unittest.TestCase):
         run = self.work / '3-land' / 'publish-run'
         (run / 'cleanup.exit').unlink()
         (run / 'postpublication-complete').unlink()
-        result = self.clean()
+        (run / 'phases.txt').unlink()
+        self.protected()
+        with patch.dict(os.environ, THESEUS_PUBLICATION_ATTEMPT=str(run)):
+            crashed = run.parent / 'publish-crashed'
+            crashed.mkdir()
+            self.protected()
+            crashed.rmdir()
+            result = self.clean()
         self.assertCountEqual(result['removed'], [str(self.old), str(self.pre)])
         self.assertTrue(self.current.exists() and self.previous.exists())
 

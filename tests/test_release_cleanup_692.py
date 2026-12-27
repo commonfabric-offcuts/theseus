@@ -54,6 +54,7 @@ class ReleasedBackups(unittest.TestCase):
         proof = {'instance_id': self.instance, 'release': release, 'commit': merger, 'items': [item]}
         (folder / 'publish-run' / 'RELEASE-VERIFICATION.json').write_text(json.dumps(proof if verified else {}))
         (folder / 'publish-run' / 'published-release').write_text(str(release))
+        (folder / 'publish-run' / 'phases.txt').write_text('verify exit 0\ncleanup exit 0\n')
         (folder / 'SPEC.json').write_text(json.dumps(dict(release=release, items=[item])))
         (folder / 'DEPLOY-END.json').write_text(json.dumps(dict(release=release, exit=0, merge=merger)))
         for name, value in [('verify.exit', 0), ('cleanup.exit', 0), ('postpublication-complete', release)]:

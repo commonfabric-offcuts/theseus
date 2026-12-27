@@ -925,8 +925,13 @@ class PublishedWork(kit_fixture.Seat):
         folder, attempt, *_ = self.published_fixture()
         script = self.kit / 'cleanup_released_work.py'
         for code, warning in [(0, False), (2, True), (0, True)]:
-            script.write_text(('import sys\nprint("Backup retention warning: low space", file=sys.stderr)\n'
-                               if warning else '') + 'raise SystemExit(%s)\n' % code)
+            script.write_text('import os, sys\nfrom pathlib import Path\n'
+                              'run = Path(os.environ["THESEUS_PUBLICATION_ATTEMPT"])\n'
+                              'assert run.parent == Path(sys.argv[3]).resolve().parent.parent\n'
+                              'assert (run / "verify.exit").read_text().strip() == "0"\n'
+                              'assert not (run / "phases.txt").exists()\n'
+                              + ('print("Backup retention warning: low space", file=sys.stderr)\n'
+                                 if warning else '') + 'raise SystemExit(%s)\n' % code)
             result = self.run_kit('publish.sh', '1300', attempt)
             self.assertEqual('Backup retention warning: low space' in result.stderr, warning)
             # The empty-output case has cleanup.exit 0 but step rejects it.

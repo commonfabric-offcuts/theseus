@@ -15,7 +15,7 @@ import time
 
 from aim_next import backup, recovery_io as io
 from tools.backup_retention import exclusive_bundle, LANDING_NAME, _free_bytes
-from tools.landing import config, release_backup_cleanup as release, released_evidence_archive as archive
+from tools.landing import backup_claims, config, release_backup_cleanup as release, released_evidence_archive as archive
 
 GIB = 1 << 30
 DAY = 86400
@@ -98,30 +98,55 @@ def publication(folder, row, instance_id, current):
     published = [p / 'published-release' for p in attempts if present(p / 'published-release')]
     require(len(published) == 1 and marker(published[0], number), 'missing or conflicting publication marker')
     expected = dict(instance_id=instance_id, release=number, items=row['items'], commit=row['commit'])
-    # A new retry may be using an older packet. Never retire during that retry.
-    stamps = {p: p.stat().st_mtime_ns for p in attempts}
-    attempt = max(stamps, key=stamps.get)
-    require(list(stamps.values()).count(stamps[attempt]) == 1, 'ambiguous publication retry')
+    # Directory times cannot order retries. finish() records phases last,
+    # including for a failed attempt. A partial file is not a finished attempt.
+    unfinished, completed, phases = [], [], {}
+    for path in attempts:
+        receipt = path / 'phases.txt'
+        if not present(receipt):
+            unfinished.append(path)
+        else:
+            with archive.regular_file(receipt) as stream:
+                data = stream.read(4096)
+                rows = [line for line in data.splitlines() if line.startswith((b'verify ', b'cleanup '))]
+                require(not stream.read(1) and data.endswith(b'\n') and len(rows) == 2 and
+                        re.fullmatch(rb'verify (exit [0-9]+|not reached)', rows[0]) and
+                        re.fullmatch(rb'cleanup (exit [0-9]+|not reached)', rows[1]),
+                        'incomplete publication phases')
+                phases[path] = rows
+        if present(path / 'postpublication-complete'):
+            completed.append(path)
+    if unfinished:
+        require(current and len(unfinished) == 1 and not completed
+                and os.environ.get('THESEUS_PUBLICATION_ATTEMPT') == str(unfinished[0]),
+                'unfinished publication retry')
+        attempt = unfinished[0]
+    else:
+        require(len(completed) == 1 and phases[completed[0]] == [b'verify exit 0', b'cleanup exit 0'],
+                'missing or conflicting completed publication')
+        attempt = completed[0]
     proof = read(attempt / 'RELEASE-VERIFICATION.json')
     require(all(proof.get(k) == v for k, v in expected.items()) and marker(attempt / 'verify.exit', 0),
             'no matching verified publication')
     complete = attempt / 'postpublication-complete'
-    if marker(attempt / 'cleanup.exit', 0) and marker(complete, number):
+    if not unfinished:
+        require(marker(attempt / 'cleanup.exit', 0) and marker(complete, number),
+                'incomplete prior publication')
         return max(p.lstat().st_mtime for p in [complete, published[0], attempt / 'cleanup.exit',
-                                                attempt / 'verify.exit', attempt / 'RELEASE-VERIFICATION.json'])
+                                                attempt / 'verify.exit', attempt / 'RELEASE-VERIFICATION.json',
+                                                *(p / 'phases.txt' for p in phases)])
     # The current publication has no completion marker during its own cleanup.
     # Its inspected rollback may protect others, but nothing here can be retired.
-    require(current and not present(complete) and not present(attempt / 'cleanup.exit'),
-            'incomplete prior publication')
+    require(not present(attempt / 'cleanup.exit'), 'publisher is no longer in cleanup')
     return float('inf')
 
 
-def claims(work, root, releases, instance_id, *, only=None):
+def claims(work, root, releases, instance_id):
     """Collect all references, including incomplete and stopped attempts outside proof_specs."""
     owners = defaultdict(set)
     valid = {}
     referenced = re.compile(re.escape(str(root) + '/') + r'([a-z0-9-]+-[0-9]{8}T[0-9]{6})')
-    for folder in (work.iterdir() if only is None else only):
+    for folder in work.iterdir():
         if not folder.name.endswith('-land'):
             continue
         require(folder.is_dir() and not folder.is_symlink(), 'ambiguous landing directory')
@@ -307,13 +332,11 @@ def retire(settings, claim, instance_id, releases, keepers, worktrees, overflow,
     work = Path(settings['work']).resolve(strict=True)
     archived = None
 
-    def recheck(*, final=False):
+    def recheck():
         numbers, protected = protections(settings, root, instance_id, worktrees)
         require(claim.number not in numbers and not overlaps(path, protected), 'held release or protected path')
-        # Scan all landings before the final probe. After it, check only
-        # these exact receipts, holds and file identities under the leases.
-        current = claims(work, root, releases, instance_id, only={claim.folder, *(k.folder for k in keepers)}
-                         if final else None)
+        # A closed file in any other landing can name a new rollback hold.
+        current = claims(work, root, releases, instance_id)
         require(current.get(path) == claim, 'backup evidence changed')
         for keeper, snapshot in keepers.items():
             require(current.get(keeper.path) == keeper and keeper.number > claim.number
@@ -363,16 +386,17 @@ def retire(settings, claim, instance_id, releases, keepers, worktrees, overflow,
         done = ledger / (key + '.json')
         require(not present(done) and not present(intent), 'prior retirement requires review')
         require(recheck()[0] == source, 'backup changed before intent')
-        persist(intent, record)
-        try:
-            check_open_files(path, fd)
-            require(recheck(final=True)[0] == source, 'backup changed before removal')
-        except ERRORS:
-            # No discard started. A newly active reader or hold can be retried.
-            intent.unlink()
-            archive.sync_directory(ledger)
-            raise
-        backup.discard(path, list(claim.identity), locked_fd=fd)
+        with backup_claims.lock(work, retiring=True):
+            persist(intent, record)
+            try:
+                check_open_files(path, fd)
+                require(recheck()[0] == source, 'backup changed before removal')
+            except ERRORS:
+                # No discard started. A newly active reader or hold can be retried.
+                intent.unlink()
+                archive.sync_directory(ledger)
+                raise
+            backup.discard(path, list(claim.identity), locked_fd=fd)
         archive.sync_directory(root)
         after = _free_bytes(root)
         record.update(free_after=after, free_change_bytes=after - before, reclaimed_bytes=max(0, after - before),

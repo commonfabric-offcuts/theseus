@@ -28,7 +28,7 @@ else
   [ -z "$MODE" ] || { echo "STOP: unknown publication mode $MODE"; exit 2; }
   [ "$(cat "$A/land.exit" 2>/dev/null)" = 0 ] || { echo "STOP: $A holds no successful deploy (land.exit); nothing to publish"; exit 2; }
 fi
-P=$(mktemp -d "$F/publish-$(date '+%Y%m%d-%H%M%S')-XXXXXX") || exit 2
+P=$(/usr/bin/python3 -I "$K/backup_claims.py" --begin-publication "$F") || exit 2
 PHASES="evidence dossier card"
 EXTRA=$(/usr/bin/python3 -I -c '
 import json, sys
@@ -83,7 +83,7 @@ step "$P" verify "verified published release" /usr/bin/python3 -I "$K/verify_pub
   finish "PUBLISHED $ITEM. Verification needs attention in $P." 3
 CLEANUP=(/usr/bin/python3 -I "$K/cleanup_released_work.py" "$ITEM" "$REL")
 [ "$MODE" = --judged ] || CLEANUP+=("$A")
-step "$P" cleanup "" "${CLEANUP[@]}"
+THESEUS_PUBLICATION_ATTEMPT="$P" step "$P" cleanup "" "${CLEANUP[@]}"
 cleanup_status=$?
 # step also checks the receipts. A warning or a missing match must never
 # replace its verdict. The detached publisher captures stderr in its log.
