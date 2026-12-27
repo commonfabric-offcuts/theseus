@@ -86,27 +86,37 @@ export class SingleDossierView {
     return rows;
   }
 
-  trashed(root, record = this.dossierRecord(root)) {
+  trashed(root, sourceActs = null, record = this.dossierRecord(root)) {
     const { stack_position: position, acts } = record ?? {};
-    if (position?.root_id !== root) return false;
-    const latest = (acts?.trash_revision ?? -1) > (position.trash_revision ?? -1) ? acts : position;
-    return Boolean(latest.trashed);
+    // A Reader source may learn of Trash after the member page, or
+    // have started before a more recent local Undo.
+    let latest = position?.root_id === root ? position : null;
+    for (const receipt of [acts, sourceActs]) {
+      if ((receipt?.trash_revision ?? -1) > (latest?.trash_revision ?? -1)) latest = receipt;
+    }
+    return Boolean(latest?.trashed);
   }
 
   // A saved place or cached page can predate a dismissal. Check the root
   // again at selection, including receipts newer than its member page.
-  canCenter(root, allowKept = false) {
+  placement(root) {
     const record = this.dossierRecord(root);
     const { stack_position: position, acts } = record ?? {};
-    if (position?.root_id !== root || this.trashed(root, record)) return false;
+    if (!root || position?.root_id !== root || this.trashed(root, null, record)) return null;
     const newer = (acts?.aside_revision ?? -1) > (position.aside_revision ?? -1);
     const archived = newer ? acts.aside != null && acts.aside >= position.at.messages : position.below;
-    if (!archived) return true;
+    if (!archived) return 'open';
     const placement = newer ? acts : position;
     // A reader's star still addresses an answered Ask. It does not put
     // that Ask back in the ordinary queue or make it a saved-place choice.
-    return allowKept && Boolean(position.starred?.length ||
-      !placement.aside_done?.ask_id && (placement.aside_until_ms || placement.aside_keep));
+    const kept = position.starred?.length ||
+      !placement.aside_done?.ask_id && (placement.aside_until_ms || placement.aside_keep);
+    return kept ? 'kept' : 'closed';
+  }
+
+  canCenter(root, allowKept = false) {
+    const placement = this.placement(root);
+    return placement === 'open' || allowKept && placement === 'kept';
   }
 
   // The opening is a prefix of the same open roots in the same order as

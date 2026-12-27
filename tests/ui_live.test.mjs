@@ -65,6 +65,102 @@ test('a late first frame and a coalesced commit keep actual content and reading 
   assert.equal(refreshesContent(upgraded.events.at(-1)), false, 'The first stamped exposure covers no new content.');
 });
 
+const stamped = (seq, versions = {}) => ({ seq, browser_versions: { content: seq, reading: 1, for_you: 2, ...versions } });
+
+test('1860 only the writing tab skips the exact save in either arrival order', async () => {
+  for (const frameFirst of [true, false]) {
+    const writer = fixture(), peer = fixture();
+    for (const tab of [writer, peer]) { tab.live.start(); tab.sockets[0].send(stamped(8)); }
+    const envelope = { kind: 'draft.save', operation_id: 'save', instance_id: 'test', target: { draft_id: 'draft' },
+      expected: { draft_revision: 1 }, args: { source_ref: { kind: 'message', id: 'source' }, generation: 'g', body: 'new' } };
+    const receipt = { kind: 'draft.save', operation_id: 'save', instance_id: 'test', status: 'committed', recorded: true,
+      result: { draft_id: 'draft', generation: 'g', draft_revision: 2 } };
+    const sendFrame = () => { for (const tab of [writer, peer]) tab.sockets[0].send({ ...stamped(9), health: { red: [], seq: 9 } }); };
+    const api = new Api('fixture', async (_, options) => {
+      assert.equal(options.headers['X-AIM-Draft-Echo'], '1');
+      assert.deepEqual(JSON.parse(options.body), envelope);
+      if (frameFirst) sendFrame();
+      return { ok: true, json: async () => ({ ...receipt, reply_commit_seq: 9 }) };
+    });
+    api.live = writer.live;
+    api.commandChecks = { run: async (_, send) => { const answer = await send(); assert.deepEqual(answer, receipt); return answer; } };
+    assert.deepEqual(await api.command(envelope), receipt);
+    if (!frameFirst) sendFrame();
+    assert.equal(refreshesContent(writer.events.at(-1)), false);
+    assert.equal(writer.events.at(-1).health.seq, 9);
+    assert.equal(writer.times.jobs.size, 0);
+    assert.equal(refreshesContent(peer.events.at(-1)), true);
+    writer.sockets[0].send(stamped(10));
+    assert.equal(refreshesContent(writer.events.at(-1)), true, 'the next edit still wakes the writer');
+  }
+});
+
+test('1860 an old server or a nonmatching receipt cannot suppress another writer', async () => {
+  const envelope = { kind: 'draft.save', operation_id: 'mine', instance_id: 'test', target: { draft_id: 'd' },
+    expected: { draft_revision: 1 }, args: { source_ref: { kind: 'message', id: 'm' }, generation: 'g', body: 'text' } };
+  const result = { draft_id: 'd', generation: 'g', draft_revision: 2 };
+  for (const change of [{ reply_commit_seq: undefined }, { recorded: false }, { operation_id: 'theirs' },
+    { instance_id: 'other' }, { status: 'rejected' }, { result: { ...result, generation: 'next' } },
+    { result: { ...result, draft_id: 'foreign' } }, { result: { ...result, draft_revision: 3 } }]) {
+    const { live, sockets, events } = fixture();
+    live.start(); sockets[0].send(stamped(8));
+    const api = new Api('fixture', async () => {
+      sockets[0].send(stamped(9));
+      return Response.json({ kind: 'draft.save', operation_id: 'mine', instance_id: 'test',
+        status: 'committed', recorded: true, result, reply_commit_seq: 9, ...change });
+    });
+    api.live = live;
+    const answer = await api.command(envelope);
+    assert.equal(Object.hasOwn(answer, 'reply_commit_seq'), false);
+    assert.equal(events.at(-1).seq, 9);
+    assert.equal(refreshesContent(events.at(-1)), true);
+  }
+});
+
+test('1860 no skipped refresh on gap, missing stamp, reading, notice or competing write', () => {
+  for (const frame of [stamped(10), { seq: 9 }, stamped(9, { for_you: null }),
+    stamped(9, { reading: 9 }), stamped(9, { for_you: 9 })]) {
+    const { live, sockets, events } = fixture();
+    live.start(); sockets[0].send(stamped(8));
+    live.beginDraft()(frame.seq);
+    sockets[0].send(frame);
+    assert.equal(refreshesContent(events.at(-1)), true);
+    if (frame.browser_versions?.reading === 9) assert.equal(refreshesReading(events.at(-1)), true);
+  }
+  for (const failure of ['gap', 'another save', 'unconfirmed', 'timeout', 'reconnect', 'resync', 'next frame']) {
+    const { live, sockets, events, times } = fixture();
+    live.start(); sockets[0].send(stamped(8));
+    const confirm = live.beginDraft();
+    sockets[0].send(stamped(9));
+    assert.equal(events.at(-1).seq, 8);
+    if (failure === 'gap') confirm(10);
+    if (failure === 'another save') live.beginDraft();
+    if (failure === 'unconfirmed') confirm();
+    if (failure === 'timeout') assert.equal(times.run(), 150);
+    if (failure === 'reconnect') { sockets[0].drop(); live.wake(); sockets[1].send(stamped(9)); }
+    if (failure === 'resync') live.cancelDraft();
+    if (failure === 'next frame') sockets[0].send(stamped(10));
+    confirm(9);
+    assert.deepEqual(events.filter(e => e.kind === 'commit' && e.seq === 9).map(refreshesContent), [true], failure);
+    assert.equal(times.jobs.size, 0);
+  }
+});
+
+test('1860 resync and a lost socket invalidate even a receipt that arrived first', async () => {
+  for (const resync of [true, false]) {
+    const { live, sockets, events } = fixture();
+    live.start(); sockets[0].send(stamped(8));
+    live.beginDraft()(9);
+    if (resync) {
+      const api = new Api('fixture', async () => ({ ok: true, json: async () => ({ error: { code: 'RESYNC_REQUIRED' } }) }));
+      api.live = live;
+      await api.view('changes', {}).catch(error => assert.equal(error.body?.error?.code, 'RESYNC_REQUIRED'));
+    } else { sockets[0].drop(); live.wake(); }
+    sockets.at(-1).send(stamped(9));
+    assert.equal(refreshesContent(events.at(-1)), true);
+  }
+});
+
 test('identical views share only an in-flight read, with independent cancellation and response objects', async () => {
   const requests = [];
   const api = new Api('fixture', (path, options) => new Promise(resolve => {
