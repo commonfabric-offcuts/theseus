@@ -123,10 +123,11 @@ class ReleasedWork(unittest.TestCase):
 
         actor = SimpleNamespace(
             options=SimpleNamespace(repo=str(self.live), base=self.head, head=self.head, piece='p-old',
-                                    broker=None, profile='/fixture/profile.json', work_copy=[], keep_evidence=[]),
+                                    broker=None, profile='/fixture/profile.json', work_copy=[], keep_evidence=[],
+                                    check_design=False),
             profile=SimpleNamespace(db_path=self.parent / 'instance' / 'data.sqlite3'),
             binding={'instance_id': 'fixture', 'actor_id': 'blue'},
-            view=Mock(return_value={'workspace_id': 'w', 'piece_revision': 6}),
+            view=Mock(return_value={'workspace_id': 'w', 'piece_revision': 6, 'design_source': None}),
             command=Mock(side_effect=cleanup.Refused('closed piece')),
         )
         with patch.object(cli_outcome, 'source_diff', return_value=[]), patch.object(
@@ -142,12 +143,13 @@ class ReleasedWork(unittest.TestCase):
 
         seat = self.parent / 'seat-bound'
         options = SimpleNamespace(repo=str(self.live), base=self.head, head=self.head, piece='p-old',
-                                  broker='/fixture/socket', profile=None, work_copy=[], keep_evidence=[])
+                                  broker='/fixture/socket', profile=None, work_copy=[], keep_evidence=[],
+                                  check_design=False)
         actor = SimpleNamespace(
             options=options, profile=SimpleNamespace(db_path=self.parent / 'instance' / 'data.sqlite3',
                                                      outbox_path=seat / 'outbox'),
             binding={'instance_id': 'fixture', 'actor_id': 'blue'},
-            view=Mock(return_value={'workspace_id': 'w', 'piece_revision': 6}),
+            view=Mock(return_value={'workspace_id': 'w', 'piece_revision': 6, 'design_source': None}),
             command=Mock(return_value={'freeze': {'judged': False, 'piece_revision': 7}}),
             out=Mock(),
         )
@@ -484,7 +486,9 @@ class ReleasedWork(unittest.TestCase):
         (declared / 'proof').write_text('before')
         drive = self.parent / 'archive'
         self.settings['archive_root'] = str(drive)
-        self.assertTrue(self.clean()['archive_unavailable'])
+        # A missing folder under a mounted /Volumes drive is creatable.
+        with patch.object(os.path, 'ismount', return_value=False):
+            self.assertTrue(self.clean()['archive_unavailable'])
         self.assertTrue(declared.is_dir())
         self.assertTrue((folder / 'attempts').is_dir())
         drive.mkdir()

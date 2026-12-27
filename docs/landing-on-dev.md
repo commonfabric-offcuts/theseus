@@ -267,8 +267,10 @@ shared lock on that directory to start a publication or install a new
 backup reference. Cleanup skips a busy writer. For manual references,
 first put the copy on hold under `.released-work.lock` as described above.
 
-Cleanup takes an exclusive lease and checks for open files twice. Failure
-to confirm exclusive use keeps the source. A pre-merge manifest is saved
+Cleanup takes an exclusive lease and checks for open files twice. On
+Darwin, the verbose lsof report must show only the lease and explicitly
+account for each unused file and subdirectory. A partial report, a warning
+or an unknown format keeps the source. A pre-merge manifest is saved
 in the landing. A configured archive must be verifiably on another device
 and its copy must pass readback before the pre-deploy original can go.
 A missing or same-device archive leaves the original in place. The SSD

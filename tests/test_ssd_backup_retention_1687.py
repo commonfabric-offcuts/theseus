@@ -43,6 +43,7 @@ class ConfiguredSSD(unittest.TestCase):
         self.current = Path(current['bundle_path'])
         self.trees = {self.live}
         self.free = self.patched(ssd, '_free_bytes', return_value=59 * ssd.GIB)
+        self.observe = ssd.check_open_files
         self.open_files = self.patched(ssd, 'check_open_files')
 
     def patched(self, owner, name, **kw):
@@ -168,12 +169,22 @@ class ConfiguredSSD(unittest.TestCase):
         self.open_files.assert_not_called()
 
     def test_a_replacement_with_identical_bytes_is_not_a_verified_rollback(self):
-        moved = self.fixture.root / 'original'
+        moved = self.fixture.root / 'saved-current-rollback'
         self.current.rename(moved)
         shutil.copytree(moved, self.current)
         self.assertNotEqual(moved.stat().st_ino, self.current.stat().st_ino)
         self.protected()
         self.open_files.assert_not_called()
+
+    @unittest.skipUnless(Path('/usr/sbin/lsof').is_file(), 'Darwin lsof')
+    def test_native_inspection_retains_a_reader_and_then_allows_one_retirement(self):
+        self.holds(paths=[str(self.pre)])
+        self.open_files.side_effect = self.observe
+        with (self.old / 'data.sqlite3').open('rb'):
+            self.protected()
+        self.assertEqual(self.clean()['removed'], [str(self.old)])
+        self.assertEqual(self.open_files.call_count, 3)
+        self.assertEqual(self.clean()['removed'], [])
 
     def test_shared_readers_and_an_unrelated_replacement_survive(self):
         with backup.reading_bundle(self.pre), backup.reading_bundle(self.old):
@@ -514,26 +525,39 @@ class ConfiguredSSD(unittest.TestCase):
 
 
 class FileObservation(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        media = self.root / 'media'
+        media.mkdir(mode=0o700)
+        self.files = [self.root / 'manifest.json', self.root / 'data.sqlite3', media / 'attachment']
+        for child in self.files:
+            child.write_bytes(b'isolated')
+
     @unittest.skipUnless(Path('/usr/sbin/lsof').is_file(), 'Darwin lsof')
     def test_local_probe_observes_the_lease_and_a_reader_without_flock(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            child = root / 'data.sqlite3'
-            child.write_bytes(b'isolated')
-            with ssd.exclusive_bundle(root, tuple(backup.io.identity(root.stat()))) as fd:
-                ssd.check_open_files(root, fd)
+        root = self.root
+        with ssd.exclusive_bundle(root, tuple(backup.io.identity(root.stat()))) as fd:
+            ssd.check_open_files(root, fd)
+            for child in self.files:
                 with child.open('rb'), self.assertRaises(ValueError):
                     ssd.check_open_files(root, fd)
-                ssd.check_open_files(root, fd)
+            ssd.check_open_files(root, fd)
 
-    def test_require_a_positive_complete_observation_of_just_our_lease(self):
-        output = 'p%d\nf17\n' % os.getpid()
-        for status, stdout, stderr in ((0, output, ''), (1, '', ''), (0, output, 'warning'),
-                                       (0, output + 'f18\n', ''), (0, output + 'p3\nf4\n', '')):
-            with self.subTest(stdout=stdout, stderr=stderr), patch.object(
+    def test_require_exact_lease_and_every_closed_entry(self):
+        lease = 'p%d\nf17\n' % os.getpid()
+        closed = ['lsof: no file use located: %s\n' % p for p in [*self.files, self.root / 'media']]
+        output = lease + ''.join(closed)
+        with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, output, '')):
+            ssd.check_open_files(self.root, 17)
+        for status, stdout, stderr in ((0, output, ''), (1, '', ''), (1, output, 'warning'),
+                                       (2, output, ''), (1, output[:-1], ''), (1, lease, ''),
+                                       (1, ''.join(closed), ''), (1, output.replace('f17', 'f16'), ''),
+                                       (1, output.replace(closed[1], closed[0]), ''),
+                                       (1, output.replace(closed[2], ''), ''),
+                                       (1, output + 'f18\n', ''), (1, output + 'p3\nf4\n', '')):
+            with self.subTest(status=status, stdout=stdout, stderr=stderr), patch.object(
                     subprocess, 'run', return_value=subprocess.CompletedProcess([], status, stdout, stderr)):
-                if status or stderr or stdout != output:
-                    with self.assertRaises(ValueError):
-                        ssd.check_open_files(Path('/fixture'), 17)
-                else:
-                    ssd.check_open_files(Path('/fixture'), 17)
+                with self.assertRaises(ValueError):
+                    ssd.check_open_files(self.root, 17)

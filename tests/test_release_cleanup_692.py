@@ -139,7 +139,9 @@ class ReleasedBackups(unittest.TestCase):
         _new_pre, _current = self.released(692, 584, 8)
         overflow = self.fixture.root / 'overflow'
         self.settings['archive_root'] = str(overflow)
-        self.assertEqual(self.clean()['archived'], [])
+        # A missing folder under a mounted /Volumes drive is creatable.
+        with patch.object(os.path, 'ismount', return_value=False):
+            self.assertEqual(self.clean()['archived'], [])
         self.assertTrue(Path(old['bundle_path']).is_dir())
         overflow.mkdir()
         with backup.reading_bundle(old['bundle_path']):

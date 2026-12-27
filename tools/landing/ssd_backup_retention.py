@@ -275,12 +275,19 @@ def observed_size(path):
 
 
 def check_open_files(path, fd):
-    # Count the exact lease as a positive control. No output, partial output,
-    # timeout, or another descriptor (even in this process) cannot prove safety.
-    probe = subprocess.run(['/usr/sbin/lsof', '-nP', '-Fpf', '+D', str(path)],
+    # Darwin lsof +D exits 1 for unmatched names. With -V it must explicitly
+    # account for *every* closed entry as well as finding our exact lease.
+    # Never accept a bare exit code, an incomplete walk or another descriptor.
+    media = path / 'media'
+    with io.opened(media, directory=True) as directory:
+        children = [media, path / 'manifest.json', path / 'data.sqlite3']
+        children.extend(media / name for name in os.listdir(directory))
+    expected = ['lsof: no file use located: ' + str(child) for child in children]
+    probe = subprocess.run(['/usr/sbin/lsof', '-nP', '-V', '-Fpf', '+D', str(path)],
                            capture_output=True, text=True, timeout=15)
-    require(probe.returncode == 0 and not probe.stderr and
-            probe.stdout.splitlines() == ['p%d' % os.getpid(), 'f%d' % fd],
+    fields = probe.stdout.splitlines()
+    require(probe.returncode == 1 and not probe.stderr and probe.stdout.endswith('\n') and
+            fields[:2] == ['p%d' % os.getpid(), 'f%d' % fd] and sorted(fields[2:]) == sorted(expected),
             'open file or inconclusive open-file check')
 
 
