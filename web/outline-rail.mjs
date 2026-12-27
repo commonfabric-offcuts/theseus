@@ -754,10 +754,22 @@ export class OutlineRail {
         dossiers: this.dossiers.snapshot(known), pages: this.notebookStars.snapshot(known),
         scrollTop: this.phone || this.oneOutcome ? undefined : this.savedScrollTop ?? this.host.closest('.rail')?.scrollTop });
   }
+  railIdentity(bootstrap) {
+    return JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority?.authority_id,
+      bootstrap.authority?.authority_epoch, this.snapshotKey]);
+  }
+  // The admitted topic can paint before its workspace read. Only borrow a
+  // label from this session's outline, never a link or a provisional ID.
+  knownOutcomeTitle(bootstrap, id) {
+    if (this.sessionFenced() || !this.snapshotKey ||
+        this.snapshotKey !== outlineSnapshotKey(bootstrap, this.sessionMarker())) return;
+    const current = this.identity === this.railIdentity(bootstrap);
+    const item = (current ? this.pages : this.savedProjection?.outcomes)?.loaded.get(id);
+    if (item?.title && !item.provisional) return item.title + (item.title_truncated ? '…' : '');
+  }
   initialize(bootstrap, pageMax = PAGE) {
     this.confirmSnapshot(bootstrap);
-    const identity = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority?.authority_id,
-      bootstrap.authority?.authority_epoch, this.snapshotKey]);
+    const identity = this.railIdentity(bootstrap);
     if (this.started && this.identity === identity) return;
     this.retainedSidebar = null;
     if (this.started) this.clearRows();
@@ -781,6 +793,30 @@ export class OutlineRail {
       this.savedProjection = null;
     }
     this.newOutcomeLine();
+  }
+  // Names for feed links come only from the current reader's retained
+  // outline. Never open a fold or create a list to find one.
+  listedTopicName(id, reader) {
+    if (!reader || this.sessionFenced() || this.bootstrap?.actor !== reader.actor ||
+        this.bootstrap?.instance_id !== reader.instance_id) return null;
+    const listed = rail => {
+      if (!rail || rail.denied) return null;
+      for (const { pages } of rail.lists) {
+        const item = pages.started && pages.loaded.get(id);
+        if (item?.title) return item.title;
+      }
+    };
+    for (const outcome of this.outcomes.values()) {
+      if (outcome.rail?.denied || !this.pages?.loaded.has(outcome.id)) continue;
+      if (this.conversationTopicId(outcome) === id) return outcome.item.title;
+      const title = listed(outcome.rail);
+      if (title) return title;
+      for (const row of outcome.folders.rows.values()) {
+        const name = listed(row.rail);
+        if (name) return name;
+      }
+    }
+    return null;
   }
   // The topic page consumes the same retained rail as its outcome home.
   topicsFor(bootstrap, topic, pageMax) {

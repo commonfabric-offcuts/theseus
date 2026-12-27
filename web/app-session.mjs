@@ -433,10 +433,18 @@ export class EditorRegistry {
     const noteUpdated = note && this.sessionFor(note).acceptSharedSave(state.note);
     const updated = { updated: true, presentation: p, reader: Boolean(reader) };
     if (!fence || !state.destination_available || !state.draft) return noteUpdated ? updated : true;
-    // An edit while reading either box still needs this confirmation.
-    // Let freshness retry against the new writing while it is on screen.
-    if (!same(session.sharedReplyFence({ forSave: true }), fence)) {
+    const next = session.sharedReplyFence({ forSave: true });
+    if (!same(next, fence)) {
       if (noteUpdated) { session.sharedRefreshDue = editor.visibleReply; return updated; }
+      // A keystroke during a card read must not restart the whole read
+      // when Core confirms the exact version already acknowledged here.
+      // Never adopt the fetched body over newer typing. A different
+      // writer's save or a new send cycle still needs another read.
+      const draft = editor.draft;
+      if (!reader && !composer && editor.visibleReply && next && next.cycle === fence.cycle &&
+          same(next.authority, fence.authority) && draft.revision > 0 && state.draft.id === draft.id &&
+          state.draft.generation === draft.generation && state.draft.revision === draft.revision &&
+          Number.isSafeInteger(draft.reply_through) && state.submissions.reply_through === draft.reply_through) return true;
       return !editor.visibleReply;
     }
     const previous = fence.snapshot.draft.reply_through;
@@ -578,7 +586,17 @@ export class EditorRegistry {
       persisted: (saved, snapshot) => {
         const row = { id: this.journal.id(editor.key), writerId: this.journal.writerId, stamp: 'eligibility',
           active: 1, scope: JSON.stringify([context.instanceId, context.actor]), editorKey: editor.key, snapshot };
-        if (eligible(row, context) || snapshot.format === 2) this.cleanup.request(saved);
+        if (snapshot.format === 2) return this.cleanup.request(saved);
+        if (!eligible(row, context)) return;
+        const writing = this.localWrites.get(editor.key);
+        if (!writing?.continuous || writing.version !== snapshot.localVersion) return this.cleanup.request(saved);
+        // The maximum-delay save fired while keys were still arriving.
+        // Keep the recovery copy and run its usual proof only if this
+        // version survives a pause. The next edit gets its own proof.
+        this.timers.setTimeout(() => {
+          if (!this.disposed && this.sessions.get(editor.key) === saved &&
+              this.localWrites.get(editor.key) === writing) this.cleanup.request(saved);
+        }, this.saveDelayMs)?.unref?.();
       },
       prepared: (_editor, _item, options) => {
         if (editor.dirty && editor.draft.generation && !editor.conflict && !editor.authorityRecovery) this.schedule(editor);
@@ -685,7 +703,7 @@ export class EditorRegistry {
   }
 
   async open(sourceRef, { topicId, opener, mode = 'reply', replyCard = null, fromCardReply = false, timing = null,
-    previewSource = null, currentSource = () => true, openingTrigger, linkedWriting = null } = {}) {
+    previewSource = null, currentSource = () => true, openingTrigger, linkedWriting = null, inspectArchive = false, confirmStep = null } = {}) {
     // Reserve before local keeping so queued cleanup cannot overtake the open.
     let foreground = this.cleanup.foreground();
     const token = ++this.generation;
@@ -696,7 +714,7 @@ export class EditorRegistry {
     await this.keepBeforeStep(this.interactive);
     if (this.cards?.size) await this.keepEditorsLocal([...this.cards.values()].flatMap(p => Object.values(p.editors)));
     const sourceAuthority = copy(this.runtime.current);
-    const previewsSource = previewSource && !this.current && mode === 'reply' && !replyCard && !fromCardReply && sourceRef.kind === 'message';
+    const previewsSource = previewSource && !confirmStep && !this.current && mode === 'reply' && !replyCard && !fromCardReply && sourceRef.kind === 'message';
     const current = () => !this.disposed && !this.peopleSignedOut && token === this.generation && currentSource();
     const ownsOpen = source => current() && (!previewsSource || same(this.runtime.current, sourceAuthority)) &&
       (!source || currentSource(source));
@@ -763,6 +781,14 @@ export class EditorRegistry {
     if (!sourceUnavailable && !confirmed(sourceAnswer)) throw Error('The full source identity could not be confirmed.');
     const availableSource = sourceUnavailable ? null : sourceAnswer;
     if (!ownsOpen(availableSource)) return null;
+    // The source and editor can both be slow. Confirm an archived reply's
+    // placement after both arrive and before it can replace the current text.
+    if (confirmStep) {
+      if (!availableSource) return null;
+      foreground?.release(); foreground = null;
+      await foregroundRead(this.cleanup, confirmStep, current);
+      if (!ownsOpen(availableSource)) return null;
+    }
     const context = { instanceId: this.bootstrap.instance_id, actor: this.bootstrap.actor, sourceRef, topicId };
     // The fresh list stands even if this open is dropped below; the view is told.
     this.setPending(editorKey({ ...context, kind: 'reply' }), copy(state.submissions));
@@ -781,7 +807,7 @@ export class EditorRegistry {
     const source = sourceUnavailable ? { instance_id: this.bootstrap.instance_id, source_ref: copy(sourceRef),
       topic_id: topicId ?? null, title: 'Source unavailable', body: '', attachments: [] } : sourceAnswer;
     const presentation = { token, source, sourceAuthority, sourceUnavailable, destinationAvailable: state.destination_available,
-      editors: { reply, note }, mode, opener, mark: state.mark ?? null, replyCard, fromCardReply, timing };
+      editors: { reply, note }, mode, opener, mark: state.mark ?? null, replyCard, fromCardReply, timing, inspectArchive };
     this.pendingOpen = null;
     this.current = presentation; await this.present(presentation);
     if (token !== this.generation || this.disposed) return null;
@@ -799,11 +825,11 @@ export class EditorRegistry {
     ++this.generation; this.pendingOpen = null; this.activity(); return true;
   }
 
-  persistLocal(editor) {
+  persistLocal(editor, typing = false) {
     const session = this.sessionFor(editor), marker = { version: editor.localVersion, pending: true };
     this.localWrites.set(editor.key, marker);
     // persist captures now; it does not wait behind a command or session queue.
-    const saved = session.persist();
+    const saved = session.persist(undefined, typing);
     this.changed(editor);
     const settled = () => { marker.pending = false; this.changed(editor); };
     saved.then(() => { this.savedAt(editor).device = this.timers.now(); settled(); }, settled);
@@ -811,7 +837,7 @@ export class EditorRegistry {
   }
 
   edited(editor) {
-    const saved = this.persistLocal(editor);
+    const saved = this.persistLocal(editor, editor.visibleReply && editor.sourceRef.kind === 'message');
     if (!editor.authorityRecovery && !editor.conflict && !editor.unavailable) this.schedule(editor);
     return saved;
   }
@@ -821,7 +847,11 @@ export class EditorRegistry {
     let pending = this.scheduled.get(editor.key);
     const save = () => { this.flush(editor).catch(error => { editor.journalError = error.message; this.changed(editor); }); };
     if (!pending) {
-      pending = { maximum: this.timers.setTimeout(save, this.maxSaveDelayMs) };
+      pending = { maximum: this.timers.setTimeout(() => {
+        const writing = this.localWrites.get(editor.key);
+        if (writing && editor.visibleReply && editor.sourceRef.kind === 'message') writing.continuous = true;
+        save();
+      }, this.maxSaveDelayMs) };
       this.scheduled.set(editor.key, pending);
     }
     if (pending.idle !== undefined) this.timers.clearTimeout(pending.idle);
@@ -1133,7 +1163,10 @@ export class EditorRegistry {
 
   async neighbors(presentation, { read } = {}) {
     const source = presentation.source;
-    if (source.source_ref.kind !== 'message' || !Number.isInteger(source.seq) || presentation.sourceUnavailable) return { previous: null, next: null };
+    // An archived address inspects one dossier. Topic-wide neighbours are
+    // neither its members nor its boundaries, including on a freshness pass.
+    if (presentation.inspectArchive || source.source_ref.kind !== 'message' || !Number.isInteger(source.seq) ||
+        presentation.sourceUnavailable) return { previous: null, next: null };
     const generation = ++this.neighborGeneration;
     const args = direction => ({ topic_id: source.topic_id, cursor: source.seq, audience: 'reader', direction, limit: 1 });
     let reads;

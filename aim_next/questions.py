@@ -222,8 +222,10 @@ class Questions(AskReview):
         if root == message_id:
             return [], [], []
         recipients = set(json.loads(message['addressees'])) - {actor}
+        # Start with this dossier and seek each message by id. Starting with
+        # the author's index visits all their other dossiers on every Ask.
         candidates = db.execute(MEMBERS + " SELECT m.id,m.seq,m.topic_id,m.author_id,m.addressees,m.private_to,m.intent,m.sent_ms,e.label "
-            "FROM members p JOIN messages m ON m.id=p.id "
+            "FROM members p CROSS JOIN messages m ON m.id=p.id "
             "LEFT JOIN message_exchanges e ON e.id=(SELECT latest.id FROM message_exchanges latest "
             "WHERE latest.message_id=m.id ORDER BY latest.revision DESC LIMIT 1) "
             "WHERE m.id<>:new AND m.author_id=:actor AND m.intent='ask' AND m.private_to IS NULL "

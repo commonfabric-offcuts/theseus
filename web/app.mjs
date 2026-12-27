@@ -3,7 +3,7 @@ import { PersonPage, privatePartner } from './person-pages.mjs';
 import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoots, visibleWaitTotal, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
-import { afterPaint, holdAfterPaint } from './after-paint.mjs';
+import { afterPaint, holdAfterPaint, onLayout } from './after-paint.mjs';
 import { TopicPins, picturePagePin } from './topic-pins.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, finishUnpainted, timingCall } from './action-timing.mjs';
 import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, fileOpenActions, openAttachment, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
@@ -21,6 +21,7 @@ import { MessageChanges } from './message-changes.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
 import { OlderFeed } from './older-feed.mjs';
 import { NOTICE_DOCK_ROOT, OpenDossiers } from './open-dossiers.mjs';
+import { dossierCalendarKey } from './dossier-calendar.mjs';
 import { topicCloseUI } from './topic-close-ui.mjs';
 import { QuestionStates, configureQuestionStates, questionOf, questionPill, Resolutions, terminalQuestion } from './question-state.mjs';
 import { DiscardReview, copyId, readableCopy, pendingReplies, discardCopy, canClear, clearEarlierReply, earlierId, settledReply } from './recovery-discard.mjs';
@@ -54,7 +55,7 @@ import { clearAnswerFeedbackReply, hasLocalWaitCountFeedback, topicWaitFeedback,
 import { canSnooze, openSnooze, sendTimer, wakeAsk } from './ask-snooze.mjs';
 import { AskChoices, snoozeOwner, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, dossierCoverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, messageWindowUpdate } from './cover-refresh.mjs';
-import { focusCoverAction, refreshRunReplies, runServices } from './cover-actions.mjs';
+import { finishCoverRecovery, focusCoverAction, refreshRunReplies, runServices } from './cover-actions.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
@@ -198,7 +199,7 @@ import { linkURL } from './workspace-links.mjs';
 import { parseDeck } from './deck.mjs';
 import { cardDetails } from './card-details.mjs';
 import { PressHold } from './press-hold.mjs';
-import { readerSteps } from './stack-order.mjs';
+import { archiveReaderSteps, readerSteps } from './stack-order.mjs';
 import { headerClick, refreshFoldCue, dossierHandle, preparedDossierOf, wholeFoldedReplies } from './reply-stacks.mjs';
 import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
@@ -1362,6 +1363,9 @@ function noteRead() {
   if (source) {
     sightNewArrivals();
     if (registry.current.sourceUnavailable || source.source_ref.kind !== 'message' || source.topic_id !== topic.id) return;
+    // An explicit look at an archived dossier leaves its reading state
+    // alone, including while stepping through its replies.
+    if (registry.current.inspectArchive) return;
     views.opened(source.seq);
     const { id } = source.source_ref, revision = revisionOf(source);
     const item = views.messages.get(id);
@@ -1571,6 +1575,12 @@ async function present(presentation, timing = null) {
 // topic's message (opened from an About link) is no part of this page's view.
 function onPage(presentation, core) {
   const here = presentation?.source?.topic_id === topic?.id;
+  if (presentation?.inspectArchive) {
+    const root = presentation.source.dossier?.root_id;
+    if (!here || !root || presentation.sourceUnavailable || !singleDossier?.enabled ||
+        singleDossier.trashed(root)) return { next: null, previous: null };
+    return archiveReaderSteps(presentation.source.source_ref.id, root, views.messages.values(), bootstrap.actor);
+  }
   return readerSteps(presentation?.source?.source_ref, core, here ? stackPage(stackState($('messages')), feedMessages()) : null);
 }
 // Core's word on the Reader's neighbours is kept with what it shows (core),
@@ -1584,6 +1594,40 @@ function takeNeighbors(presentation, core) {
   // While a message is edited the Reader steps nowhere; what it may step to once the edit ends is kept for then.
   if (reader?.editing) { reader.stepsBefore = [!presentation.neighbors.previous, !presentation.neighbors.next]; return; }
   $('previous-message').disabled = !presentation.neighbors.previous; $('next-message').disabled = !presentation.neighbors.next;
+}
+// Only a deliberate step reads the next source and its editor. Keep the
+// current Reader and writing in place while they arrive. A slow step owns
+// its own status so it cannot clear a newer notice or another step.
+let archiveProgress = null;
+async function stepArchive(presentation, ref) {
+  const view = singleDossier, root = presentation.source.dossier.root_id;
+  // A reply carries its own acts, not the root's Trash receipt. Ask for
+  // its current position only on a deliberate step, never on opening.
+  let position = null;
+  const confirmStep = ref.id === root ? null : async options => {
+    const topic_id = presentation.source.topic_id;
+    const answer = checkedView(await api.view('stack_positions', { topic_id, message_ids: [ref.id] }, options), bootstrap.instance_id);
+    const found = answer.items?.find(item => item.message_id === ref.id)?.stack_position;
+    if (answer.topic_id !== topic_id || found?.root_id !== root || view.trashed(root, found))
+      throw Error('This message is no longer available in this dossier.');
+    position = found;
+  };
+  const admitArchive = source => view === singleDossier && view.enabled &&
+    !view.trashed(root, source?.source_ref?.id === root ? source.acts : position) &&
+    (!source || source.dossier?.root_id === root && source.topic_id === presentation.source.topic_id);
+  const opening = openSource(ref, presentation.opener, null, 'reply', null, { admitArchive, confirmStep });
+  const token = registry.pendingOpen;
+  const timer = setTimeout(() => {
+    if (!token || registry.pendingOpen !== token || registry.current !== presentation || !reader.dialog.open) return;
+    const progress = document.createElement('span');
+    progress.className = 'reader-step-progress';
+    progress.setAttribute('role', 'status');
+    progress.textContent = 'Opening…';
+    $('reader-stepping').append(progress);
+    archiveProgress = { token, progress };
+  }, 300);
+  try { await opening; }
+  finally { clearTimeout(timer); }
 }
 // The position includes stars beyond the loaded reply window. Read only
 // missing cards for displayed dossiers. A sparse read repaints the list, so
@@ -1852,7 +1896,8 @@ function drawCoverImage(attachment, messageId, topicId, className = 'cover-paylo
     !topicUnavailable && !authorityReviewPending() && !host.closest('[hidden], details:not([open]), dialog:not([open])');
   paintThumb(host, JSON.stringify([source, attachment.id, attachment.sha256]), async () => {
     if (!available()) return null;
-    const media = await api.media(bootstrap.instance_id, attachment, source, { messagePicture: true });
+    const media = await api.media(bootstrap.instance_id, attachment, source,
+      { messagePicture: true, readClass: 'background', whileBusy: available });
     return available() && media.inline ? media.blob : null;
   }, undefined, { alt: 'Open ' + (attachment.name || 'cover image'), cardControl: true,
     imageSource: { attachment, source_ref: source, topic_id: topicId, useMessagePictures: className === 'cover-payload-image' } });
@@ -2312,7 +2357,7 @@ function rememberEditBodyClick(id, card, event, opened) {
 }
 // act: what the person's act of reading captured (Marks.capture), for a card
 // or Read it; every other open passes none and clears nothing.
-async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null, replyTopicId = topic.id, sourceShown = null, linkedWriting = null, still = () => true } = {}) {
+async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null, replyTopicId = topic.id, sourceShown = null, linkedWriting = null, still = () => true, admitArchive = null, confirmStep = null } = {}) {
   if (!still()) return null;
   if (holdCardReplyRestores && !linkedWriting) { status('Reply recovery is not ready.'); return null; }
   if (reader.pendingSource) reader.finishClose();
@@ -2321,12 +2366,12 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
   const from = registry.interactive, currentTopic = topic, currentViews = views, accessEpoch = listAccessEpoch;
   const samePage = source => still() && request === opening && !retired && !shell.peopleFenced && !api.signedOut &&
     topic?.id === currentTopic.id && views === currentViews && accessEpoch === listAccessEpoch &&
-    !(source && ref.kind === 'message' && views.removals?.get(ref.id)?.kind === 'unsent');
+    !(source && ref.kind === 'message' && views.removals?.get(ref.id)?.kind === 'unsent') &&
+    (!admitArchive || admitArchive(source));
   views.retain(views.currentItem, ref.kind === 'memory' ? ref.id : null);
   status('');
   try {
     const preview = reader.showAdmittedSource ? {
-      currentSource: samePage,
       previewSource: (source, token) => {
         if (topicUnavailable || authorityReviewPending()) return null;
         const release = reader.showAdmittedSource(source, { opener, topics: [currentTopic], token });
@@ -2334,7 +2379,7 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
         return release;
       },
     } : {};
-    const presentation = await marks.open(registry, ref, { topicId: replyTopicId, opener, mode, replyCard, fromCardReply, timing, openingTrigger: sourceShown ? 'linked_reader' : undefined, linkedWriting, ...preview }, act);
+    const presentation = await marks.open(registry, ref, { topicId: replyTopicId, opener, mode, replyCard, fromCardReply, timing, openingTrigger: sourceShown ? 'linked_reader' : undefined, linkedWriting, inspectArchive: Boolean(admitArchive), confirmStep, currentSource: samePage, ...preview }, act);
     // A cancelled open can resolve null. Even a returned presentation must
     // still be the current, available source actually shown by the Reader.
     const source = presentation?.source;
@@ -2987,10 +3032,12 @@ function topicHeaderInView() {
   const viewport = window.visualViewport, top = viewport?.offsetTop ?? 0;
   const bottom = top + (viewport?.height ?? innerHeight);
   const bar = desktopTopicBar?.bar;
-  const headerParts = [$('main').querySelector(':scope > .topic-header'), $('topic-target'),
-    bar?.hasAttribute('data-pinned') ? null : bar];
+  const headerParts = [$('main').querySelector(':scope > .topic-header'), $('topic-target'), bar];
   return headerParts.some(node => {
     if (!node || node.hidden) return false;
+    // A landing moves the sticky tabs before the pin observer runs. Use
+    // its live threshold so a panel painted in that gap holds the feed.
+    if (node === bar && desktopTopicBar.pinEdge.getBoundingClientRect().top < 0) return false;
     const box = node.getBoundingClientRect();
     return box.height > 0 && box.bottom > top && box.top < bottom;
   });
@@ -4654,7 +4701,12 @@ function paintViews(kind, reactionId = null) {
     noteRead(); return;
   }
   const holdHeader = kind === 'messages' && holdFeedArrivals($('messages'), arrivalsForFeed);
-  const paint = () => keepListAnchor(() => {
+  // A fresh dossier page has no reading position yet. Keep the normal
+  // anchor path for existing cards, local writing and subsequent arrivals.
+  const openingFeed = kind === 'messages' && !laidOut && dossierPaging && stackFeed?.newestSeen == null &&
+    !holdHeader && !pressHold.down && !messageEntries.size && !hasPendingSendCards($('messages')) &&
+    !typingField(document.activeElement);
+  const draw = () => {
   if (kind === 'messages') {
     topicAgents?.page?.topicRoster?.paintFirst();
   }
@@ -4732,16 +4784,22 @@ function paintViews(kind, reactionId = null) {
   }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);
-    placeLine(); menu?.paint(); paintDossierSourceStatus();
+    placeLine(); menu?.paint(undefined, { openingFeed }); paintDossierSourceStatus();
   }
   if (kind === 'messages') {
     paintMessageContext(); syncCardReplies(); paintSubmittedWriting();
   }
-  }, null, { incoming: kind === 'messages', coverChange: kind === 'messages', holdHeader });
+  };
   const recordArrival = kind === 'messages' && arrivalsForFeed?.size && views.dossierPaging &&
     document.scrollingElement && !$('messages').hidden
     ? beforeRecordArrival(arrivalsForFeed, holdHeader ? null : feedInteraction($('messages')), holdHeader) : null;
-  paint();
+  if (openingFeed) {
+    // Stack arrangement nests a hold inside this paint. It belongs to
+    // the same empty feed, including while the first nodes are detached.
+    anchorDepth++;
+    try { draw(); } finally { anchorDepth--; }
+    rememberListAnchor();
+  } else keepListAnchor(draw, null, { incoming: kind === 'messages', coverChange: kind === 'messages', holdHeader });
   if (holdHeader) offerHeldRepliesAbove($('messages'));
   if (recordArrival) afterRecordArrival(recordArrival);
   if (kind === 'messages') noteRead();
@@ -4756,15 +4814,24 @@ function topicWindowOptions() {
   for (const id of stackFeed?.noticePage?.roots.keys() ?? []) pins.add(id);
   if (messageWindows) for (const id of messageWindows.pins()) pins.add(id);
   const active = document.activeElement;
-  const selection = document.getSelection?.();
-  const ranges = selection && !selection.isCollapsed ? Array.from({ length: selection.rangeCount }, (_, n) => selection.getRangeAt(n)) : [];
+  // Recheck reservations while building the first stacks, but a document
+  // selection cannot intersect the entries until they are attached.
+  let ranges;
+  const selected = node => {
+    if (node.isConnected === false) return false;
+    if (!ranges) {
+      const selection = document.getSelection?.();
+      ranges = selection && !selection.isCollapsed ? Array.from({ length: selection.rangeCount }, (_, n) => selection.getRangeAt(n)) : [];
+    }
+    return ranges.some(range => range.intersectsNode(node));
+  };
   for (const [id, entry] of messageEntries) {
     if (pressHold.down) pins.add(id);
     if (!messageWindows?.isMoved(id) && (halfShown.has(Number(entry.dataset.seq)) || atMiddle.has(Number(entry.dataset.seq)))) {
       pins.add(id); visible.push(id);
     }
     if (entry.contains(active)) pins.add(id);
-    if (ranges.some(range => range.intersectsNode(entry))) pins.add(id);
+    if (selected(entry)) pins.add(id);
   }
   // Covers are siblings of canonical message entries. Protect the current
   // displayed head, letting the existing planner reserve its dossier root.
@@ -4774,7 +4841,7 @@ function topicWindowOptions() {
     if (!cover?.isConnected || !messageEntries.has(id) || !cover.getClientRects().length) continue;
     const box = cover.getBoundingClientRect();
     const shown = box.height > 0 && box.width > 0 && box.bottom > 0 && box.top < innerHeight;
-    if (shown || cover.contains(active) || ranges.some(range => range.intersectsNode(cover))) pins.add(id);
+    if (shown || cover.contains(active) || selected(cover)) pins.add(id);
     if (shown) visible.push(id);
   }
   for (const source of [reader?.source, registry?.current?.source]) {
@@ -5001,7 +5068,7 @@ function paintCardDocuments(card, item, pinCurrent) {
 }
 // A card's image, read through its message, so only a reader of the message gets it (item 474).
 const cardImageBytes = id => async attachment => (await api.media(
-  bootstrap.instance_id, attachment, { kind: 'message', id }, { messagePicture: true })).blob;
+  bootstrap.instance_id, attachment, { kind: 'message', id }, { messagePicture: true, readClass: 'background' })).blob;
 function bindCardImageMenus(card, item, pinCurrent) {
   for (const host of card.querySelectorAll('.card-image')) {
     const attachment = host.cardAttachment;
@@ -6008,7 +6075,7 @@ function refusedDossierRead(error) {
   return ['FORBIDDEN', 'NOT_FOUND'].includes(readFailure(error).code);
 }
 
-async function landMessageTarget(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
+async function landMessageTarget(id, { serial = ++landingSerial, current = () => true, dossier = false, readClosed = false, exact = false,
   waiting = false, question = false, foldCover = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
   if (views.directMessages && !windowOnly) {
     if (!current() || serial !== landingSerial) return false;
@@ -6023,14 +6090,14 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
   const stillLanding = () => sameNavigation() && current();
   const mine = () => stillLanding() && generation === registry.generation;
   if (!mine()) return false;
-  const openExact = (withdrawn = false) => {
+  const openExact = ({ withdrawn = false, admitArchive = null } = {}) => {
     if (foldCover || windowOnly || !mine() || (cardOnly && !(starRoot && withdrawn))) return null;
     if (shell.drawer?.isOpen()) shell.drawer.close();
-    return openSource({ kind: 'message', id }, document.activeElement, null, 'reply', null, { still: stillLanding });
+    return openSource({ kind: 'message', id }, document.activeElement, null, 'reply', null, { still: stillLanding, admitArchive });
   };
   const local = exact ? feedMessages().get(id) : null;
   if (local && ownWithdrawnQuestion(local, bootstrap.actor)) {
-    return (!starRoot || local.stack_position?.root_id === starRoot) && Boolean(await openExact(true));
+    return (!starRoot || local.stack_position?.root_id === starRoot) && Boolean(await openExact({ withdrawn: true }));
   }
   const addressed = (dossier || starRoot) && singleDossier?.enabled ? singleDossier : null;
   const refuse = error => {
@@ -6058,11 +6125,11 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
   }
   const inStarDossier = () => !starRoot || feedMessages().get(id)?.stack_position?.root_id === starRoot;
   if (!mine() || !inStarDossier()) return refuse();
-  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact(true));
+  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact({ withdrawn: true }));
   const restoring = messageWindows?.restoreForLanding(id);
   if (restoring) await restoring;
   if (!mine() || !inStarDossier()) return refuse();
-  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact(true));
+  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact({ withdrawn: true }));
   if (addressed?.trashed(starRoot || id)) return refuse();
   if (cardOnly && messageEntries.get(id)?.dataset.id !== id && stackFeed.landingEntry(id)?.dataset.id !== id) return false;
   // A loaded same-topic target can land during the rail's tap handler,
@@ -6098,6 +6165,24 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
       } else {
         const prepared = root && prepareSingleDossier(root, mine);
         if (!(prepared === true || await prepared) || !mine()) return refuse();
+        // The addressed page already confirmed this archived root. A second
+        // member read cannot make it a queue choice. Open its original instead.
+        if (readClosed && dossier && !starRoot && id === root && addressed?.placement(root) === 'closed') {
+          // EditorRegistry checks the source before both provisional and
+          // final display. Only the current address may replace the center.
+          const admitArchive = source => {
+            if (!stillLanding() || addressed !== singleDossier || !addressed.enabled) return false;
+            if (!source || source.instance_id !== bootstrap.instance_id ||
+                source.source_ref?.kind !== 'message' || source.source_ref.id !== root) return true;
+            if (!addressed.trashed(root, source.acts)) return true;
+            if (!addressed.addressRefused) addressed.refuseAddress();
+            return false;
+          };
+          const shown = await openExact({ admitArchive });
+          if (!shown || !stillLanding() || addressed !== singleDossier || !addressed.enabled) return false;
+          addressed.clear();
+          return true;
+        }
         if (!await ensureSingleDossier(root, mine, prepared === true, allowKept)) {
           if (addressed?.trashed(root)) return refuse();
           return !dossier && Boolean(await openExact());
@@ -7046,6 +7131,9 @@ function readerAside() {
 }
 function paintReaderAside() {
   const button = $('reader-aside'), offer = readerAside();
+  const root = readerFeedItem()?.stack_position?.root_id;
+  const placement = root && singleDossier?.enabled && singleDossier.placement(root);
+  $('reader-closed').hidden = placement !== 'closed' && placement !== 'kept';
   button.hidden = !offer;
   if (!offer) return;
   const words = `${offer.below ? 'Bring back' : 'Archive'}: ${offer.count} ${offer.count === 1 ? 'message' : 'messages'}`;
@@ -7670,8 +7758,12 @@ async function askFromCover(id, topicId, button, quote, recipient) {
   if (composer.appendQuote(quote, presentation) && recipient) composer.addName(recipient);
 }
 
+function coverWritingAllowed(topicId) {
+  return !shell.peopleFenced && !topic?.archived && coverActionAvailable(topicId);
+}
+
 function coverWritingAvailable(topicId) {
-  return !holdCardReplyRestores && !shell.peopleFenced && !topic?.archived && coverActionAvailable(topicId);
+  return !holdCardReplyRestores && coverWritingAllowed(topicId);
 }
 
 function coverAskRecipient(keeper, topicId) {
@@ -10278,6 +10370,7 @@ async function readOpenDossiers(args, current, tag, { whileBusy } = {}) {
         !Number.isSafeInteger(answer.notice_unread) || answer.notice_unread < 0)) ||
       answer.next_cursor !== null && !answer.items.length ||
       answer.items.some(row => typeof row.root_id !== 'string' || typeof row.title !== 'string' ||
+        (row.activity_ms !== undefined && (!Number.isSafeInteger(row.activity_ms) || row.activity_ms < 0 || row.activity_ms > 8.64e15)) ||
         (row.notice !== undefined && (!Number.isSafeInteger(row.notice?.seq) || row.notice.seq < 1 ||
           !Number.isSafeInteger(row.notice.aside_revision) || row.notice.aside_revision < 0)) ||
         (row.reply_draft !== undefined && typeof row.reply_draft !== 'boolean') ||
@@ -11132,6 +11225,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     dossierLift?.close();
     desktopTopicBar?.setAvailable(false);
     shell.topicPreview?.clear();
+    shell.topicPanels?.close();
     shell.outline?.dossiers?.clearPreviews();
     topicUnavailable = true; ++listAccessEpoch;
     topicPins?.dispose(); topicPins = null;
@@ -11896,6 +11990,7 @@ async function initialize() {
   const token = document.querySelector('meta[name="aim-next-session"]')?.content;
   if (!token || token === '__AIM_SESSION_TOKEN__') throw Error('This page needs a session from the Theseus server.');
   resolveIdsWith(null);
+  topicNames.clear();
   api = new Api(token);
   api.refused = error => {
     if (retired || api.signedOut || api.peopleChecking) return;
@@ -11945,7 +12040,11 @@ async function initialize() {
     if (stale()) throw new DOMException('The session ended.', 'AbortError');
     return checkedView(answer, instance).items;
   }, proseIdOffsets, bootstrap.limits?.id_links);
-  if (preparedOpening?.authored(bootstrap) && !notebookReturning()) openingBackground = holdOpeningReads(api);
+  // A plain rail switch, a star and a message link all carry an admitted
+  // snapshot. Keep the original fallback if that snapshot cannot be used.
+  if (preparedOpening && !notebookReturning() &&
+      (preparedOpening.authored(bootstrap) || (!arrivalRoute.page && !arrivalRoute.act)))
+    openingBackground = holdOpeningReads(api);
   let identity = null;
   renewal ??= new SessionRenewal({ api, bootstrap, live: () => live, makeApi: fresh => new Api(fresh),
     unavailable: reason => run(() => identity && readPeopleSessionMarker(window)?.pending
@@ -12021,7 +12120,8 @@ async function initialize() {
   configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverImage, payloadFiles: drawCoverPayloadFiles,
     runs: runServices({ api, binding: () => ({ instance_id: bootstrap.instance_id, authority: registry?.runtime.current ?? bootstrap.authority }),
       canSchedule: () => bootstrap.actor_kind === 'human',
-      canRun: topicId => coverWritingAvailable(topicId) && topic?.reader_may_say === true && !topic.replaced_by,
+      writingReady: () => !holdCardReplyRestores,
+      canRun: topicId => coverWritingAllowed(topicId) && topic?.reader_may_say === true && !topic.replaced_by,
       changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); },
       knownReply: id => views?.messages.get(id),
       // Keep a post-edit read independent of any pre-edit answer still in flight.
@@ -12087,6 +12187,7 @@ async function initialize() {
       recoverToast();
     };
     live = new Live({ token, initialSeq: bootstrap.transport.live.seq, renewing: () => renewal?.running });
+    api.live = live;
     live.listen(event => {
       if (refreshesContent(event) || refreshesReading(event)) api.invalidateViews?.();
       if (event.kind === 'refused') {
@@ -12410,7 +12511,8 @@ async function initialize() {
   }
   railTag = savedRailTag();
   here = { workspaceId: topic.workspace_id, outcomesKey: live?.outcomes ?? bootstrap.outline_version,
-    title: partner ? 'People' : topic.outcome_title ?? (newTopicArrival ? 'This outcome' : topic.workspace_id), view: null, conversation: topic.kind === 'conversation' };
+    title: partner ? 'People' : topic.outcome_title ?? shell.outline?.knownOutcomeTitle?.(bootstrap, topic.workspace_id) ??
+      (newTopicArrival || shell.outline?.phone ? 'This outcome' : topic.workspace_id), view: null, conversation: topic.kind === 'conversation' };
   document.body.toggleAttribute('data-outcome-conversation', here.conversation);
   const dossierPaging = views.dossierPaging = !partner && ['topic', 'conversation'].includes(topic.kind) ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
@@ -12441,6 +12543,7 @@ async function initialize() {
       openLink: root => window.open(routeHref({ ...topicTarget(topicId, root), land: 'dossier' }), '_blank',
         'noopener,noreferrer'),
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
+      calendarKey: bootstrap.actor_kind === 'human' ? dossierCalendarKey(bootstrap.instance_id, bootstrap.actor, topicId) : null,
       currentChanged: syncForYouDossier, chooseView: bootstrap.actor_kind === 'human' ? chooseDossierView : null,
       openNotices: openDockNotices,
       feedInvalidated: () => singleDossier?.wheelhouse?.feedRowsChanged(),
@@ -12529,6 +12632,7 @@ async function initialize() {
       await initializeInlineComposer(recoveryAccess === listAccessEpoch ? state : null, pending ? openTiming : null, retryTopicWriting);
       if (retired || !registry.inline || registry.disposed || shell.peopleFenced || topicUnavailable || authorityReviewPending()) return;
       holdCardReplyRestores = false;
+      finishCoverRecovery(document);
       $('inline-composer').inert = false;
       $('messages').inert = false;
       $('things').inert = false;
@@ -12934,7 +13038,8 @@ async function initialize() {
       const presentation = registry.current, neighbors = onPage(presentation, presentation.core ?? await registry.neighbors(presentation));
       if (!registry.isCurrent(presentation)) return;
       const ref = direction < 0 ? neighbors?.previous : neighbors?.next;
-      if (ref) await openSource(ref, presentation.opener);
+      if (ref && presentation.inspectArchive) await stepArchive(presentation, ref);
+      else if (ref) await openSource(ref, presentation.opener);
     },
     destination: value => run(() => switchDestination(value)),
     destinations: (host, source, topicId) => offerConversation(host, source, topicId),
@@ -12985,7 +13090,13 @@ async function initialize() {
       forYouWindow?.syncPoppedOut();
       forYouWindow?.refresh(0);
     },
-    activity: () => { inline.paintStatus(); reader.paintStatus(); cardReplies?.paint(); draftWarnings?.paint(); },
+    activity: () => {
+      if (archiveProgress && archiveProgress.token !== registry.pendingOpen) {
+        archiveProgress.progress.remove();
+        archiveProgress = null;
+      }
+      inline.paintStatus(); reader.paintStatus(); cardReplies?.paint(); draftWarnings?.paint();
+    },
     closed: presentation => {
       if (reader.presentation === presentation) { reader.finishClose?.(); revokeMedia(); views.retain(null, null); }
       cardReplies?.readerClosed(presentation); cardReplies?.paint();
@@ -13598,13 +13709,23 @@ async function initialize() {
   if (linkedNotice) linkedNotice.hidden = false;
   if (singleDossier && typeof registerOneDossierWorkflow === 'function')
     registerOneDossierWorkflow(singleDossier);
+  if (singleDossier && !views.directMessages) {
+    const single = singleDossier.enabled;
+    // The automatic One selection lands on a dossier header. Only a
+    // previous unscrolled selection returns to the top of the page.
+    const top = !anchored && !pageAnchor && !route.act && !atUnread && !atLatest && !atWaiting &&
+      !hasSavedPlace && (single ? place?.single && place.atTop : place?.atTop || !messageAnswer.oldest_unread);
+    shell.topicPanels?.open(bootstrap, topic.id, { single, top, session: shell.peopleMoveEpoch });
+  }
   if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
   else views.messagesPage(messageAnswer, { initial: true });
   if (memoryAnswer) views.memoryPage(memoryAnswer, { initial: true });
   if (messageAnswer.items?.length) openTiming?.cardsShown();
   if (openingBackground) {
     const release = openingBackground.release;
-    if (openTiming?.firstCard) void openTiming.firstCard.then(release);
+    // Yield the paint callback before starting the deferred work. Otherwise
+    // all of the queued view setup runs inside the animation frame.
+    if (openTiming?.firstCard) void openTiming.firstCard.then(() => setTimeout(release, 0));
     else release();
   }
   // What is drawn above the messages after they paint, in their column: the
@@ -13655,6 +13776,14 @@ async function initialize() {
     const current = () => !retired && !topicUnavailable && gesture === readingGesture && landing === landingSerial;
     const beforeRead = openingBackground?.waiting;
     if (place?.atTop && !place.single) return;
+    // The incoming rail can remove the previous topic's unread banner.
+    // Measure a resident destination with the new header in place, before
+    // the first paint. A gesture or a later navigation owns the scroll.
+    const destination = hasSavedPlace && !place.single ? place.root : messageAnswer.unread_dossier_id;
+    if (destination && views.messages.has(destination) && document.visibilityState === 'visible') {
+      await new Promise(resolve => onLayout(window, resolve));
+      if (!current() || singleDossier?.enabled) return;
+    }
     if (hasSavedPlace && !place.single && await landAtDossierHeader(place.root, place.offset, null, { current, keepSaved: true, beforeRead })) return;
     if (hasSavedPlace && !current()) return;
     if (messageAnswer.oldest_unread)
@@ -13830,13 +13959,19 @@ async function initialize() {
     });
     const pins = topicPins, view = singleDossier;
     stackFeed.pinItems = item => pins.menuItems(item);
-    pins.pinsChanged = () => { if (current() && menu?.lit) menu.paintBar(); };
+    pins.pinsChanged = () => {
+      if (!current()) return;
+      shell.topicPanels?.pinsReady(true);
+      if (menu?.lit) menu.paintBar();
+    };
     readThrough.pinsShown = () => pins.readShown();
     readThrough.pinsChanged = () => pins.schedule();
     void initialWriting.then(() => {
       if (current()) afterPaint(window, () => () => {
         if (!current()) return;
-        void pins.start();
+        void pins.start()?.then(confirmed => {
+          if (!confirmed && !retired && pins === topicPins) shell.topicPanels?.pinsReady(false);
+        });
         if (view === singleDossier && view?.wheelhouse) {
           view.feedHost = $('feed-wheelhouse');
           if (!view.enabled && !stackFeed.noticePage) view.wheelhouse.showFeed(view.feedHost);
@@ -13872,6 +14007,7 @@ async function initialize() {
     const openApi = api;
     const build = actionTimings?.build ?? 'unversioned';
     openTiming.finish({ topicId, messageCount: result.summary.message_count, build, actions: actionTimings,
+      serverBuild: bootstrap.build, confirmedBuild: () => shell.confirmedBuild,
       current: () => !shell.peopleFenced && !openApi.signedOut,
       starsStarted, starsCurrent: () => !retired && !shell.owed && !shell.leaving && !shell.peopleFenced,
       send: row => actionReporter({ instanceId: bootstrap.instance_id, send: envelope => openApi.command(envelope),
@@ -13953,7 +14089,7 @@ async function initialize() {
             const question = anchoredLand === 'question' || anchoredLand === 'cover';
             const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation, { preview: anchoredLand === 'preview' }) :
               await landOnMessage(anchored, { serial: arrivalNavigation, current, dossier: anchoredDossier,
-                question, exact: question, foldCover: anchoredLand === 'cover', source: anchoredSource });
+                readClosed: !menuArrival, question, exact: question, foldCover: anchoredLand === 'cover', source: anchoredSource });
             if (!landed) return;
           } finally { finishDossierArrival(); }
         } else if (!await landOnMessage(anchored, { source: anchoredSource })) return;
@@ -13978,6 +14114,9 @@ async function initialize() {
             }
             if (!current()) return;
           }
+          // The combined read supplies a position, never authority to show
+          // the text. Keep the Reader's separate authorization after paint.
+          if (openingBackground && (!await openingBackground.waiting || !still())) return;
           const shown = await openSource(draft?.source ?? { kind: 'message', id: anchored }, card || $('main'), null,
             draft?.kind ?? 'reply', null, { land: true, replyTopicId: draft?.topicId, still: draft ? still : undefined,
             linkedWriting, sourceShown: openingMessageLink ? () => {
@@ -14087,7 +14226,7 @@ function composeFromTopic(target, opener) {
 }
 
 function readyRails(workspaceId, handles = {}, options = {}) {
-  shell.ready({ api, bootstrap, live, personPage, beginTiming, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
+  shell.ready({ api, bootstrap, live, personPage, holdSourceReads: () => holdOpeningReads(api), beginTiming, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     followingChanged: () => { attention?.refresh(); forYouWindow?.refresh(0); },
     forYouOutcomes: items => forYouWindow?.setOutcomes(items),
     forYouDismissals, openRailForYou: bootstrap.actor_kind === 'human' ? opener => run(() => openRailForYou(opener)) : null,
@@ -14558,22 +14697,35 @@ openLinksWith((target, title, link, writtenQuery) => openDestination(target, tit
 const topicNames = new Map();
 function knownTopicName(id) {
   if (topic?.id === id) return topicDisplayTitle(topic) || null;
+  if (topicRail?.denied) return null;
   const listed = topicRail?.title(id);
-  return listed && listed !== id ? listed : null;
+  if (listed && listed !== id) return listed;
+  return shell.outline?.listedTopicName?.(id, bootstrap) ?? null;
 }
 function topicName(id) {
   const known = knownTopicName(id);
   if (known) return known;
   if (!api || !bootstrap) return null;
   if (!topicNames.has(id)) {
-    topicNames.set(id, api.view('topic', { topic_id: id }, { readClass: 'background' }).then(answer => {
+    const client = api;
+    topicNames.set(id, client.view('topic', { topic_id: id }, { readClass: 'background' }).then(answer => {
+      if (retired || api !== client || client.signedOut) return null;
       const found = checkedView(answer, bootstrap.instance_id).topic;
-      return found?.id === id ? topicDisplayTitle(found) || null : null;
-    }).catch(error => { if (readFailure(error).kind !== 'forbidden') topicNames.delete(id); return null; }));
+      const title = found?.id === id ? topicDisplayTitle(found) || null : null;
+      // Subsequent cards can paint the name synchronously.
+      if (title) topicNames.set(id, title);
+      return title;
+    }).catch(error => {
+      if (client === api && readFailure(error).kind !== 'forbidden') topicNames.delete(id);
+      return null;
+    }));
   }
   return topicNames.get(id);
 }
-nameTopicsWith(topicName);
+nameTopicsWith(topicName, id => knownTopicName(id) || topicNames.get(id), draw => {
+  if (retired || !views) return draw();
+  return keepListAnchor(draw, null, { incoming: true, holdHeader: topicHeaderInView() });
+});
 function navigateDestination(target, still, title, started, opening, depart) {
   // The departure guard checked the editors. Check other writing before the drawer
   // closes or the caller records a move. The shell checks again after I/O.
@@ -14678,7 +14830,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
       const question = target.land === 'question' || target.land === 'cover';
       if (question && reader?.dialog.open) await reader.close('parent');
       if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
-        question, exact: question, foldCover: target.land === 'cover', drawnStarredDossier: target.drawnStarredDossier })) return false;
+        readClosed: !target.act, question, exact: question, foldCover: target.land === 'cover', drawnStarredDossier: target.drawnStarredDossier })) return false;
       if (landing === landingSerial && target.act) return openDossierMenuRoute(target.message, target);
     });
     if (!reader?.dialog.open && messageWindows?.canLand(target.message)) {

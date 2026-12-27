@@ -56,11 +56,15 @@ export class RailForYou {
       row.toggleAttribute('data-clear-close', rail.scrollTop > 0 && top < this.padding + 44);
       row.toggleAttribute('data-stuck', rail.scrollTop > 0 && top <= this.padding + .5);
     };
-    this.sizes = new doc.defaultView.ResizeObserver(() => {
-      if (!row.offsetHeight) return;
+    let height;
+    this.sizes = new doc.defaultView.ResizeObserver(entries => {
+      const size = entries?.find(entry => entry.target === row)?.borderBoxSize?.[0];
+      if (size) height = Math.round(size.blockSize);
+      else if (height === undefined || entries?.some(entry => entry.target === row)) height = row.offsetHeight;
+      if (!height) return;
       this.padding = parseFloat(doc.defaultView.getComputedStyle(rail).paddingTop);
-      rail.style.setProperty('--ol-for-you-height', row.offsetHeight + 'px');
       this.stick();
+      rail.style.setProperty('--ol-for-you-height', height + 'px');
     });
     this.sizes.observe(row);
     this.sizes.observe(rail);

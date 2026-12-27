@@ -307,6 +307,16 @@ export class Deadline {
 }
 // Theseus's JSON answer to a response, or null when what answered was not Theseus.
 const answerOf = response => response.json().then(publicAnswer).catch(() => null);
+// A rail read can already be queued when the user switches topics.
+// Return its wait to the caller so it holds neither a lane nor a rail turn.
+class DeferredOpeningRead {
+  constructor(holds) { this.waiting = Promise.all(holds); }
+  async resume({ signal, whileBusy } = {}) {
+    const results = await waitForRead(this.waiting, signal);
+    if (results.includes(false) || signal?.aborted || (whileBusy && !whileBusy())) throw readReason(signal);
+  }
+}
+
 const PEOPLE_CHECKING = Symbol('people identity check in progress');
 // Every attempt an Api makes: when it began, and, when Theseus answered it
 // (what it asked for, or a refusal of Theseus's own), that it did (contact).
@@ -326,7 +336,7 @@ async function attempted(api, attempt, signal, read = null) {
   if (signal) { if (!out.has(signal)) out.set(signal, new Set()); out.get(signal).add(entry); }
   try {
     const result = await attempt();
-    if (result !== PEOPLE_CHECKING) {
+    if (result !== PEOPLE_CHECKING && !(result instanceof DeferredOpeningRead)) {
       if (!signal?.aborted && busyCode(result?.error?.code)) problem('Theseus was busy');
       doubted = false; answered(Boolean(read && !result?.error)); api.connectionAnswered?.(result, connection);
     }
@@ -465,7 +475,10 @@ export async function waitForConnection(ready, options, error) {
 
 const openingBackgroundViews = new Set([
   'health_light', 'attention', 'conversation', 'memory_items', 'changes', 'actors', 'pipeline_row', 'marks',
-  'outcome_light', 'workspace_members', 'pipeline',
+  'outcome_light', 'workspace_members', 'pipeline', 'topic_open_dossiers', 'topic_open_dossiers_by_tag',
+  'workspace_counts', 'workspace_topics', 'outline_star_pages', 'topic_dossier_counts', 'dossier_topic_tags',
+  'people', 'capabilities', 'coming_up', 'for_you', 'colors', 'topic_pulse', 'topic_links',
+  'topic_pins', 'topic_unread', 'wakes', 'stars', 'dossier_moves', 'message_acts',
 ]);
 
 export class Api {
@@ -550,6 +563,10 @@ export class Api {
         const job = () => {
           admitted?.();
           if (reading && this.peopleChecking) return PEOPLE_CHECKING;
+          if (path === '/api/view') {
+            const deferred = this.deferredOpeningRead(data.name, data.args, options);
+            if (deferred) return deferred;
+          }
           // Recheck the reader on reconnect and each busy retry without
           // opting the command into whileBusy's continuing retry policy.
           if (!read && data.kind === 'topic.read_through' && options?.automaticRead && !options.automaticRead())
@@ -593,6 +610,10 @@ export class Api {
         await waitForConnection(back, options, error);
         return send(reading, false);
       }
+      if (answer instanceof DeferredOpeningRead) {
+        await answer.resume(options);
+        return send(reading, replay);
+      }
       // A private read queued before the check must yield its foreground slot to confirmation.
       return answer === PEOPLE_CHECKING ? send(reading, replay) : answer;
     };
@@ -612,7 +633,7 @@ export class Api {
     if (this.peopleChecking) return this.waitForPeople(signal).then(() => this.acceptPeopleRead(answer, signal));
     return answer;
   }
-  async attempt(path, data, { signal, readClass, readCause, timing, passiveSession, reader, placeSent, journaledSend } = {}) {
+  async attempt(path, data, { signal, readClass, readCause, timing, passiveSession, reader, placeSent, journaledSend, draftEcho } = {}) {
     const view = path === '/api/view' && data.name !== 'operation' ? data.name : null;
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
     const read = path === '/api/view' || path === '/api/bootstrap';
@@ -647,6 +668,7 @@ export class Api {
         headers: { Authorization: `Bearer ${this.token}`, ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
           ...(path === '/api/command' && placeSent && journaledSend && data.kind === 'message.send' && !('for_actor' in data)
             ? { 'X-AIM-Send-Placement': '1' } : {}),
+          ...(draftEcho && path === '/api/command' && data.kind === 'draft.save' ? { 'X-AIM-Draft-Echo': '1' } : {}),
           ...(path === '/api/bootstrap' && passiveSession ? { 'X-AIM-Session-Check': 'passive' } : {}),
           ...(read ? { 'X-AIM-Read-Cause': readCauseLabel(data, readCause) } : {}),
           ...(read && readClass ? { 'X-AIM-Read-Class': readClass } : {}) },
@@ -679,6 +701,7 @@ export class Api {
         timingCall(timing, 'mark', 'resource_stall', { ...fields, duration_ms: Math.max(0, exact[0].requestStart - exact[0].fetchStart) });
     } catch { /* Missing/evicted entries are unavailable, never estimated. */ }
     body = publicAnswer(body, view);
+    if (body?.error?.code === 'RESYNC_REQUIRED') this.live?.cancelDraft();
     // A busy view can also be a JSON answer with HTTP 200. Reader page
     // validation must not mistake it for a malformed page or a lost draft.
     if (!response.ok || reader && view && busyCode(body?.error?.code) ||
@@ -705,10 +728,32 @@ export class Api {
     const saved = JSON.parse(JSON.stringify(envelope));
     const changesContent = saved.kind !== 'performance.record';
     if (changesContent) this.invalidateViews();
-    const send = () => this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing,
+    const repeatDraft = saved.kind === 'draft.save' && saved.args?.source_ref?.kind === 'message' &&
+      saved.expected?.draft_revision > 0 && typeof saved.args.body === 'string' && saved.args.body.trim() &&
+      !saved.args.attachments?.length && !('for_actor' in saved);
+    const send = () => this.retryBusy(() => repeatDraft && this.live
+      ? this.saveDraft(saved, options) : this.request('/api/command', saved, options), options?.signal, options?.timing,
       { current: options?.whileBusy });
     const result = changesContent && !options?.journaledSend && this.commandChecks ? this.commandChecks.run(saved, send, options) : send();
     return result.finally(() => { if (changesContent) this.invalidateViews(); });
+  }
+  async saveDraft(saved, options) {
+    const finish = this.live.beginDraft();
+    let seq;
+    try {
+      const answer = await this.request('/api/command', saved, { ...options, draftEcho: Boolean(finish) });
+      if (!answer || !Object.hasOwn(answer, 'reply_commit_seq')) return answer;
+      // Neither the recovery journal nor command checks may retain this
+      // one-response hint. Replayed operations return only the receipt.
+      const { reply_commit_seq, ...receipt } = answer;
+      if (receipt.kind === saved.kind && receipt.instance_id === saved.instance_id && receipt.operation_id === saved.operation_id &&
+          receipt.status === 'committed' && receipt.recorded === true && !receipt.error &&
+          receipt.result && receipt.result.draft_id === saved.target?.draft_id && receipt.result.generation === saved.args.generation &&
+          receipt.result.draft_revision === saved.expected.draft_revision + 1) seq = reply_commit_seq;
+      return receipt;
+    } finally {
+      if (finish) queueMicrotask(() => finish(seq));
+    }
   }
   // Readers already waiting may finish. A new reader must not join a view
   // sent before a write or before the page heard about a relevant commit.
@@ -722,14 +767,22 @@ export class Api {
     return { waiting, finish: allowed => { holds.delete(waiting); resolve(allowed); } };
   }
 
-  view(name, args = {}, options) {
+  deferredOpeningRead(name, args, options) {
     const holds = this.openingReadHolds;
-    if (holds?.size && openingBackgroundViews.has(name)) return waitForRead(Promise.all(holds), options?.signal).then(results => {
-      const { signal, whileBusy } = options ?? {};
-      if (results.includes(false) || signal?.aborted || whileBusy && !whileBusy())
-        throw readReason(signal);
-      return this.view(name, args, options);
-    });
+    if (!holds?.size) return null;
+    // A direct conversation still needs its initial transcript to paint.
+    // A supplemental dossier page can wait for the admitted previews.
+    // Link labels and reply hints are optional. The same foreground views
+    // can authorize a landing or a Send and must still run immediately.
+    const secondary = options?.readClass === 'background' &&
+      ['workspace', 'source', 'stack_positions', 'topic', 'id_links', 'reply_destination'].includes(name);
+    return secondary || openingBackgroundViews.has(name) || (name === 'topic_messages' && args?.dossier_id)
+      ? new DeferredOpeningRead(holds) : null;
+  }
+
+  view(name, args = {}, options) {
+    const deferred = this.deferredOpeningRead(name, args, options);
+    if (deferred) return deferred.resume(options).then(() => this.view(name, args, options));
     const positions = name === 'topic_messages' || name === 'stack_positions';
     const query = positions && this.positionFormat === POSITION_FORMAT && !Object.prototype.hasOwnProperty.call(args, 'position_format')
       ? { ...args, position_format: POSITION_FORMAT } : args;
@@ -866,12 +919,25 @@ export class Api {
   }
 
   media(instanceId, attachment, sourceRef, options) {
+    // Capture this visit before an identity wait can outlive its cancellation.
+    // A new hold may also begin during that wait, so recheck at dispatch.
+    if (options?.readClass === 'background' && this.openingReadHolds?.size)
+      return new DeferredOpeningRead(this.openingReadHolds).resume(options)
+        .then(() => this.media(instanceId, attachment, sourceRef, options));
     const send = async reading => {
       if (this.peopleChecking) await this.waitForPeople(options?.signal);
       const answer = await attempted(this, () => {
+        // An observed thumbnail may become visible on the first layout.
+        // Check at dispatch, after any session or departure wait.
+        if (options?.readClass === 'background' && this.openingReadHolds?.size)
+          return new DeferredOpeningRead(this.openingReadHolds);
         this.rememberPeopleRead(reading);
         return this.readMedia(instanceId, attachment, sourceRef, options);
       }, options?.signal, reading);
+      if (answer instanceof DeferredOpeningRead) {
+        await answer.resume(options);
+        return send(reading);
+      }
       return answer === PEOPLE_CHECKING ? send(reading) : answer;
     };
     return this.confirmedPeopleRead(send, options?.signal);

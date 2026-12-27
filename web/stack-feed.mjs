@@ -1510,9 +1510,14 @@ export class StackFeed {
       this.newestSeen = newest;
       return;
     }
+    // An addressed archive can contain the viewer’s earlier answer, newer
+    // than any loaded neighbor. Reading it is not a new reply to deal with.
+    const view = this.singleDossierWorkflow?.view;
     const mine = this.newestSeen === null ? []
-      : items.filter(item => (item.seq > this.newestSeen || arrivals?.has(item.id)) &&
-        item.author_id === this.viewer && (item.reply_to || this.actsOf(item.id).joined));
+      : items.filter(item => item.author_id === this.viewer &&
+        (arrivals?.has(item.id) || item.seq > this.newestSeen &&
+          !(view?.pendingJump && view.placement(item.stack_position?.root_id) === 'closed')) &&
+        (item.reply_to || this.actsOf(item.id).joined));
     for (const item of mine) this.state.kept.add(item.id);
     this.arrange(reading);
     this.newestSeen = Math.max(this.newestSeen ?? newest, newest);
