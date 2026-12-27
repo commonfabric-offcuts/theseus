@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { openingTopic } from '../web/topic-opening.mjs';
+import { firstActiveQuestionOf } from '../web/topic-navigation.mjs';
 import { checkedView } from '../web/freshness.mjs';
 import { ownWithdrawnQuestion } from '../web/question-withdrawal.mjs';
 
@@ -187,12 +188,19 @@ test('1869 a confirmed position cannot revive a withdrawn Ask on the cover or su
 // Run the page's opening and arrival branches together. A route-only test would
 // miss a snapshot that was admitted by the shell but discarded by the page.
 const id = 't-' + '8'.repeat(32);
-const bootstrap = { instance_id: 'instance', actor: 'reader' };
 const admission = between("  const anchored = route.kind === 'topic'", '  if (!opening && openingBackground)');
+const freshness = between('  const latestContentCommit =', '  let noteThrough =');
+const installHeader = between('  const result = opening?.header', '  const partner = privatePartner');
 const arrival = between('    if (anchored && anchoredLand) {', '    } else if (anchored) {') + '}';
 const wait = between('async function landOnTopicWait(', '// The header New act');
 const message = 'm-' + '8'.repeat(32);
-async function openLanding(land, { prepared = false, code, checking = false, newer = false, replaced = false } = {}) {
+async function openLanding(land, { prepared = false, code, checking = false, newer = false, replaced = false, seq = 16 } = {}) {
+  const bootstrap = { instance_id: 'instance', actor: 'reader', transport: { live: { seq } } };
+  const header = (checking, replacement = false) => {
+    const asks = [{ actor_id: bootstrap.actor, message_id: message, checking, since_ms: 1 }];
+    if (replacement) asks.push({ actor_id: bootstrap.actor, message_id: 'replacement', since_ms: 2 });
+    return { topic: { id, asks } };
+  };
   const route = { kind: 'topic', id, message, land }, calls = [], landed = [], tasks = [];
   const landing = { instance_id: bootstrap.instance_id, topic_id: id, source_ref: { kind: 'message', id: message },
     dossier: { root_id: 'original' }, seq: 9 };
@@ -207,7 +215,7 @@ async function openLanding(land, { prepared = false, code, checking = false, new
   const readTopicOpening = async (_api, _bootstrap, topic_id, _options, _dismissals, message_id) => {
     calls.push(['topic_opening', { topic_id, message_id }]);
     if (['FORBIDDEN', 'NOT_FOUND'].includes(code)) throw Object.assign(Error(code), { code });
-    return code ? null : { commit: 16, landing };
+    return code ? null : { commit: 16, landing, header: header(checking) };
   };
   const snapshot = prepared ? await readTopicOpening(api, bootstrap, id, undefined, null, message) : undefined;
   const env = {
@@ -216,10 +224,15 @@ async function openLanding(land, { prepared = false, code, checking = false, new
     notebookReturning: () => false, shell: { rename() {} }, location: {}, readingGesture: 0, retired: false,
     firstReading: Promise.resolve(), arrivalNavigation: 1, landingSerial: 1, still: () => true,
     run: fn => tasks.push(fn()), finishDossierArrival() {},
-    topic: { id, asks: checking ? [{ message_id: message, checking: true }] : [] },
+    topic: null, live: { seq: newer ? 17 : seq },
+    firstTopicRead: async (name, args) => {
+      calls.push([name, args]);
+      assert.equal(name, 'topic');
+      return header(checking || seq > 16, seq > 16);
+    },
     listAccessEpoch: 0, topicUnavailable: false, authorityReviewPending: () => false, reader: null,
     registry: { cleanup: { list: fn => fn({}) } }, views: {}, showLine() {}, $() {},
-    validDossierCounts: answer => answer, firstActiveQuestionOf: () => null,
+    validDossierCounts: answer => answer, firstActiveQuestionOf,
     dossierRootForMessage: async key => { calls.push(['lookup', key]); return 'original'; },
     singleDossier: { enabled: true }, prepareSingleDossier: async () => true, releaseTopArrivals() {},
     feedMessages: () => new Map(), pendingPayload: () => true,
@@ -227,13 +240,13 @@ async function openLanding(land, { prepared = false, code, checking = false, new
     messageWindows: { landCoverWait: (root, key) => replaced ? null : ({ focus() { landed.push({ root, key }); } }),
       restoreForLanding() {} }, lightWaitingCard() {},
     landOnMessage: (key, options) => { landed.push({ key, ...options }); return true; },
-    stayedWhy: error => { throw error.cause ?? error; }, newer,
+    stayedWhy: error => { throw error.cause ?? error; },
   };
   if (replaced) env.views.dossierPaging = {};
-  const opening = await run('return (async () => {\n' + wait + admission +
-    'const freshOpening = () => newer ? null : opening;\n' + arrival + '\nreturn opening; })()', env);
+  const opening = await run('return (async () => {\n' + wait + admission + freshness +
+    installHeader + arrival + '\nreturn opening; })()', env);
   await Promise.all(tasks);
-  return { calls, landed, opening, landing };
+  return { calls, landed, opening, landing, topic: env.views.topic };
 }
 
 for (const land of ['waiting', 'preview', 'question', 'cover']) {
@@ -267,10 +280,27 @@ for (const land of ['waiting', 'preview', 'question', 'cover']) {
       assert.equal(opening, null);
       assert.deepEqual(landed.map(target => target.key), [message]);
       assert.deepEqual(calls.map(([name]) => name), ['question', 'cover'].includes(land)
-        ? ['topic_opening', 'source'] : land === 'preview' ? ['topic_opening', 'lookup'] : ['topic_opening']);
+        ? ['topic_opening', 'source', 'topic'] : land === 'preview' ? ['topic_opening', 'topic', 'lookup'] : ['topic_opening', 'topic']);
     }
   });
 }
+
+test('1869 a newer bootstrap rejects the old wait header before it can focus the previous Ask', async () => {
+  // The parallel opening saw the named Ask at 16. At 17 it is Checking.
+  // No changes have arrived to repair an incorrectly installed header.
+  for (const prepared of [true, false]) {
+    const wait = await openLanding('waiting', { prepared, seq: 17 });
+    assert.deepEqual(wait.landed.map(target => target.key), ['replacement']);
+    assert.equal(wait.landed[0].source, null);
+    assert.equal(wait.opening, null);
+    assert.equal(wait.topic.asks[0].checking, true);
+    assert.deepEqual(wait.calls.map(([name]) => name), ['topic_opening', 'topic']);
+    const preview = await openLanding('preview', { prepared, seq: 17 });
+    assert.equal(preview.opening, null);
+    assert.deepEqual(preview.calls.map(([name]) => name), ['topic_opening', 'topic', 'lookup']);
+    assert.deepEqual(preview.landed.map(target => target.key), [message]);
+  }
+});
 
 test('1869 a new wait uses its own position after Checking and a stale preview resolves its source again', async () => {
   const { calls, landed } = await openLanding('waiting', { checking: true });

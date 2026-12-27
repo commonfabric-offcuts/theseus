@@ -12282,14 +12282,18 @@ async function initialize() {
   const loadOpening = () => preparedSnapshot === undefined
     ? readTopicOpening(api, bootstrap, topicId, undefined, shell.forYouDismissals, anchored) : preparedSnapshot;
   let opening, anchoredSource;
-  if (anchored && !atWaiting) {
+  if (anchored) {
     try {
       opening = await loadOpening();
       if (retired || supersededOpening()) return;
+      // A prepared header can still show an Ask that entered Checking before
+      // bootstrap. Reject the whole snapshot before choosing the current wait.
       if (opening && opening.commit < (bootstrap.transport?.live?.seq ?? 0)) opening = null;
-      anchoredSource = opening?.landing ?? checkedView(await api.view('source', { source_ref: { kind: 'message', id: anchored } },
-        { readClass: 'foreground', openingTrigger: 'link_destination' }), bootstrap.instance_id);
-      topicId = anchoredSource.topic_id;
+      if (!atWaiting) {
+        anchoredSource = opening?.landing ?? checkedView(await api.view('source', { source_ref: { kind: 'message', id: anchored } },
+          { readClass: 'foreground', openingTrigger: 'link_destination' }), bootstrap.instance_id);
+        topicId = anchoredSource.topic_id;
+      }
     } catch (error) {
       if (supersededOpening()) return;
       if (openingMessageLink) attention.refresh();
@@ -12322,9 +12326,7 @@ async function initialize() {
   // The saved feed position precedes topic, messages and Notebook startup reads.
   if (supersededOpening()) return;
   try {
-    // Named waits skip the ordinary source lookup above. Use the same authorized
-    // opening for their position, then let landOnTopicWait resolve the current wait.
-    if (!anchored || atWaiting) opening = await loadOpening();
+    if (!anchored) opening = await loadOpening();
   } catch (error) {
     if (supersededOpening()) return;
     throw error;
