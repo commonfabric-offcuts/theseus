@@ -681,6 +681,17 @@ An unsupported timing source or an interval still unfinished at reporting
 has a null value. Browser resource measurements exclude URLs and request
 arguments.
 
+When the loaded script and authenticated bootstrap have matching build stamps,
+fresh page reports add six optional fields from the navigation entry.
+`document_dns_ms` and `document_connect_ms` measure lookup and connection
+durations. `document_tls_ms` measures the part of connection time from a
+positive secure connection start. `document_request_start_ms`,
+`document_response_start_ms` and `document_response_end_ms` are offsets from
+navigation start to request, first byte and last byte. Equal marks record
+zero. Missing marks and an unavailable TLS start give null. Older records and
+in-place switches omit these fields. The same release ships the browser
+reporter and Core validation so older servers keep receiving the original keys.
+
 Newer reports include the time to acquire the journal lock, open or upgrade
 IndexedDB, initialize the topic editor and start finding recoverable drafts in
 `waits_ms`. A missing phase never started or did not finish before the page was

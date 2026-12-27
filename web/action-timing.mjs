@@ -444,6 +444,19 @@ function taskTime(start, end, Observer, later) {
   });
 }
 
+function documentPhases(nav, elapsed) {
+  const span = (start, end) => Number.isFinite(start) && Number.isFinite(end) &&
+    start >= 0 && end >= start && end - start <= elapsed ? end - start : null;
+  return {
+    document_dns_ms: span(nav?.domainLookupStart, nav?.domainLookupEnd),
+    document_connect_ms: span(nav?.connectStart, nav?.connectEnd),
+    document_tls_ms: nav?.secureConnectionStart > 0 ? span(nav.secureConnectionStart, nav.connectEnd) : null,
+    document_request_start_ms: span(nav?.startTime, nav?.requestStart),
+    document_response_start_ms: span(nav?.startTime, nav?.responseStart),
+    document_response_end_ms: span(nav?.startTime, nav?.responseEnd),
+  };
+}
+
 export class TopicOpeningTiming {
   constructor(kind, { clock = openingNow, started = null, paint = openingFrame, later = callback => setTimeout(callback, 0),
     perf = globalThis.performance, Observer = globalThis.PerformanceObserver, agent = globalThis.navigator?.userAgent ?? '' } = {}) {
@@ -537,7 +550,7 @@ export class TopicOpeningTiming {
     };
   }
 
-  finish({ topicId, messageCount, build, send, actions, current, starsStarted, starsCurrent = current }) {
+  finish({ topicId, messageCount, build, serverBuild, send, actions, current, starsStarted, starsCurrent = current }) {
     if (this.finished) return;
     this.finished = true;
     const ready = this.clock();
@@ -560,13 +573,17 @@ export class TopicOpeningTiming {
         v: 1, kind: 'topic_open', opening: this.kind, id: crypto.randomUUID(), topic_id: topicId,
         messages: messageCount, build, browser: browserKind(this.agent), device: deviceKind(this.agent),
         started_ms: Math.round((this.perf?.timeOrigin ?? Date.now() - this.clock()) + this.start),
-        elapsed_ms: elapsed(end), document_ms: elapsed(nav?.responseEnd || null),
+        elapsed_ms: elapsed(end), document_ms: elapsed(nav?.responseEnd),
         script_loaded_ms: script?.responseEnd >= this.start ? elapsed(script.responseEnd) : null,
         script_ran_ms: elapsed(this.scriptTime), first_card_ms: elapsed(firstCard),
         burst_ms: elapsed(this.burstTime), ready_ms: elapsed(ready),
         reads: this.reads.map(row => ({ ...row })), dropped_reads: this.dropped, tasks, waits_ms: { ...this.waits },
         star_reads: starReads,
       };
+      // These keys ship with Core's allowlist. An older bootstrap would reject the entire report.
+      if (this.kind === 'cold' && build && build !== 'unversioned' && build === serverBuild) {
+        Object.assign(row, documentPhases(nav, row.elapsed_ms));
+      }
       if (actions) await actions.reportOpening(row, send);
       else await send(row);
     };
