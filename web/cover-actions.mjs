@@ -133,7 +133,8 @@ function createRow(doc) {
   let action, ctx, services, revision, timer, request, confirmed;
   let busy = false, confirming = false, expanded = false, notice = '', painted;
   const eligible = () => ctx.viewer && !ctx.readOnly && ctx.rootId && Number.isSafeInteger(revision);
-  const writable = () => !!(eligible() && services?.canRun(ctx.topicId));
+  const permitted = () => !!(eligible() && services?.canRun(ctx.topicId));
+  const writable = () => permitted() && ctx.current?.() !== false;
   const current = () => confirmed ? { ...action, open: confirmed } : action;
   const openRun = (result, text = 'Open the run ›') => linkNode(doc, text, {
     route: { kind: 'topic', id: ctx.topicId, message: result.run_message_id }, written: true,
@@ -210,9 +211,12 @@ function createRow(doc) {
   function paint() {
     clock.clearTimeout(timer);
     const now = clock.now(), value = current(), last = value.open ?? value.runs[0];
-    const write = writable(), state = runPhase(value, now), running = state === 'running';
-    const preparing = !write && !!(eligible() && services?.preparingRun?.(ctx.topicId) && ctx.current?.() !== false);
-    const showControls = write || preparing;
+    const state = runPhase(value, now), running = state === 'running';
+    const live = ctx.current?.() !== false, ready = permitted(), write = live && ready;
+    // A stale source can keep its mounted controls inert until refreshed.
+    // Revocation still removes them, even if the journal has just opened.
+    const showControls = (live || controls.contains(run)) &&
+      (ready || !!(eligible() && services?.preparingRun?.(ctx.topicId)));
     if (!write || running) confirming = false;
     const phase = busy ? 'sending' : confirming ? 'confirm' : state;
     const owner = ctx.nameOf(action.owner);
@@ -225,7 +229,7 @@ function createRow(doc) {
       paintStatus(phase, last, owner, last && age(now - last.at_ms), showControls);
       if (active === why && row.contains(why)) why.focus({ preventScroll: true });
     }
-    run.disabled = preparing;
+    run.disabled = showControls && !write;
     if (showControls) {
       if (!controls.contains(run)) controls.append(run);
       if (confirming) {
@@ -233,10 +237,10 @@ function createRow(doc) {
       } else { prompt.remove(); cancel.remove(); }
       run.textContent = busy ? 'Starting…' : running ? 'Running…' : 'Run';
       run.setAttribute('aria-label', (confirming ? 'Run now' : run.textContent) + ' · ' + action.text);
-      if (preparing && !busy && !running) run.removeAttribute('aria-disabled');
+      if (run.disabled && !busy && !running) run.removeAttribute('aria-disabled');
       else run.setAttribute('aria-disabled', String(busy || running));
     } else controls.replaceChildren();
-    schedule(action, ctx, services, revision, writable, controls, run, preparing);
+    schedule(action, ctx, services, revision, writable, controls, run, run.disabled);
     if (notice) { error.textContent = notice; if (!row.contains(error)) row.append(error); }
     else error.remove();
     if (active === cancel && !confirming && write) run.focus({ preventScroll: true });
@@ -266,7 +270,7 @@ function createRow(doc) {
   why.onclick = event => { event.stopPropagation(); expanded = !expanded; paint(); };
   run.onclick = async event => {
     event.stopPropagation();
-    if (!row.isConnected || run.disabled || busy || !writable() || ctx.current?.() === false ||
+    if (!run.isConnected || run.disabled || busy || !writable() ||
         runPhase(current(), clock.now()) === 'running' || event.detail > 1) return;
     notice = '';
     if (action.risky && !confirming) { confirming = true; paint(); run.focus({ preventScroll: true }); return; }

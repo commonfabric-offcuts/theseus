@@ -22,7 +22,7 @@ function setup(t) {
     drawCoverActions(doc, host, { ...cover, actions: value ? [value] : [] }, { ...ctx, ...context }, runs);
     return { run: host.querySelector('.cover-action-run'), chip: host.querySelector('.cover-action-schedule') };
   };
-  return { doc, host, root, state, draw, key: () => coverKey(cover, ctx) };
+  return { doc, host, root, state, runs, draw, key: () => coverKey(cover, ctx) };
 }
 
 test('1870 the scheduled row keeps its nodes and focus through recovery without a feed repaint', async t => {
@@ -52,6 +52,9 @@ test('1870 a pending cover still needs a writer, a current source and a schedula
     assert.deepEqual(draw(scope), { run: null, chip: null });
   state.current = false;
   assert.deepEqual(draw(), { run: null, chip: null });
+  state.ready = true;
+  assert.deepEqual(draw(), { run: null, chip: null });
+  state.ready = false;
   state.current = true;
   assert.equal(draw({ privateRoot: true }).chip, null);
   state.human = false;
@@ -64,7 +67,7 @@ test('1870 a pending cover still needs a writer, a current source and a schedula
   assert.deepEqual(draw(), { run: null, chip: null });
 });
 
-test('1870 revocation, removal or stale context during recovery cannot revive a schedule', async t => {
+test('1870 revocation and removal during recovery cannot revive a schedule', async t => {
   const { state, root, draw } = setup(t);
   const { run } = draw();
   state.permitted = false;
@@ -75,18 +78,46 @@ test('1870 revocation, removal or stale context during recovery cannot revive a 
   state.ready = false;
   state.permitted = true;
   draw();
-  state.current = false;
-  state.ready = true;
-  finishCoverRecovery(root);
-  assert.equal(root.querySelector('.cover-action-schedule'), null);
-  await run.onclick({ stopPropagation() {} });
-  state.current = true;
-  state.ready = false;
-  draw();
   draw({}, null);
   state.ready = true;
   finishCoverRecovery(root);
   assert.equal(root.querySelector('.cover-action'), null);
+});
+
+test('1870 stale recovery keeps both controls disabled until a current paint can send once', async t => {
+  const { state, root, runs, draw } = setup(t);
+  const sent = [];
+  runs.request = (root, id, revision) => ({ root, id, revision });
+  runs.send = async request => { sent.push(request); };
+  const { chip, run } = draw();
+  state.current = false;
+  state.ready = true;
+  finishCoverRecovery(root);
+  const stale = { run: run.disabled, clock: chip.disabled, handler: chip.onclick, mounted: root.contains(chip) && root.contains(run) };
+  const press = () => run.onclick({ stopPropagation() {} });
+  await press();
+  assert.equal(sent.length, 0);
+  state.current = true;
+  const restored = draw();
+  assert.equal(restored.run, run);
+  assert.equal(restored.chip, chip);
+  assert.ok(!run.disabled && !chip.disabled && typeof chip.onclick === 'function');
+  await press();
+  assert.deepEqual(sent, [{ root: 'message', id: 'soil', revision: 7 }]);
+  assert.deepEqual(stale, { run: true, clock: true, handler: null, mounted: true });
+});
+
+test('1870 a retained stale row loses its controls if permission is revoked', async t => {
+  const { state, root, draw } = setup(t);
+  const { chip, run } = draw();
+  state.current = false;
+  state.ready = true;
+  finishCoverRecovery(root);
+  state.permitted = false;
+  finishCoverRecovery(root);
+  assert.ok(!root.contains(chip) && !root.contains(run));
+  state.current = state.permitted = true;
+  await run.onclick({ stopPropagation() {} });
 });
 
 test('1870 a late plan takes the existing clock slot before or after readiness', t => {

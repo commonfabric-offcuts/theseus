@@ -1,4 +1,4 @@
-// From each checkout: node /path/to/this/test OUTPUT control|verify WIDTH paper|black [action|note|late|retry].
+// From each checkout: node /path/to/this/test OUTPUT control|held|verify WIDTH paper|black [action|note|late|retry].
 // Delay real responses so each panel paints alone, in both orders. Keep one fixture open at a time.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -18,6 +18,51 @@ const browser = await chromium.launch({ executablePath: process.env.AIM_CHROME,
   args: ['--disable-background-networking', '--use-mock-keychain', '--password-store=basic'] });
 const session = await browser.newBrowserCDPSession();
 
+// Exercise a pinned source changing under an already mounted row. Use the
+// served renderer and real buttons, but count requests locally instead of
+// sending anything. The Feed measurements are complete before this probe.
+async function staleSource(page, stack, run, press, shot) {
+  await stack.evaluate(async section => {
+    const entry = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
+    const { drawCoverActions, finishCoverRecovery, runServices } = await import(new URL('cover-actions.mjs', entry).href);
+    const host = section.querySelector('.cover-actions');
+    const state = { ready: false, current: true, sends: 0 };
+    const services = runServices({ writingReady: () => state.ready, canRun: () => true,
+      binding: () => ({ instance_id: 'fixture', authority: { authority_id: 'fixture', authority_epoch: 1 } }) });
+    services.send = async request => { if (request.kind === 'action.run') state.sends++; };
+    const draw = () => drawCoverActions(document, host, { revision: 7, actions: [
+      { id: 'soil', owner: 'fixture-notebook-agent', text: 'Check the soil', runs: [],
+        schedule: { kind: 'every_hours', every_hours: 1, tz: 'UTC', next_ms: Date.now() + 3600000 } },
+    ] }, { viewer: 'lee', topicId: 'garden', rootId: section.dataset.stack,
+      nameOf: id => id, current: () => state.current }, services);
+    draw();
+    host.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const button = host.querySelector('.cover-action-run');
+    window.coverProbe = phase => {
+      if (phase === 'stale') {
+        state.current = false;
+        state.ready = true;
+        finishCoverRecovery(section);
+        button.click();
+      }
+      if (phase === 'restored') { state.current = true; draw(); }
+      const clock = host.querySelector('.cover-action-schedule');
+      const box = button.getBoundingClientRect();
+      return { phase, sends: state.sends, disabled: button.disabled, clockDisabled: clock?.disabled,
+        sameRun: host.contains(button), x: box.x, y: box.y, height: host.offsetHeight,
+        entry: section.querySelector('.message-card[data-id]').getBoundingClientRect().top,
+        composer: document.getElementById('inline-composer').getBoundingClientRect().top };
+    };
+  });
+  const states = [];
+  for (const phase of ['pending', 'stale', 'restored', 'sent']) {
+    if (phase === 'sent') await press(run);
+    states.push(await page.evaluate(phase => window.coverProbe(phase), phase));
+    if (phase !== 'sent') await shot(phase);
+  }
+  return states;
+}
+
 async function exercise(width, look, kind) {
   const retry = kind === 'retry';
   const phone = width === 390, label = [width, look, kind].join('-');
@@ -29,6 +74,7 @@ async function exercise(width, look, kind) {
   page.setDefaultTimeout(8000);
   let gates;
   const visits = [], faults = [];
+  let source;
   page.on('pageerror', e => faults.push(e.message));
   const shot = phase => page.screenshot({ path: join(out, label + '-' + phase + '.png') });
   const release = () => { for (const gate of Object.values(gates ?? {})) gate.resolve(); gates = null; };
@@ -269,6 +315,15 @@ async function exercise(width, look, kind) {
       await picker.waitFor({ state: 'detached' });
       assert.ok(await chip.evaluate(el => document.activeElement === el));
     }
+    if (kind === 'action' && mode !== 'control') {
+      source = await staleSource(page, stack, run, press, shot);
+      assert.deepEqual(source.map(s => s.sends), [0, 0, 0, 1]);
+      assert.ok(source.every(s => s.sameRun));
+      if (mode === 'verify') {
+        for (const key of ['disabled', 'clockDisabled']) assert.deepEqual(source.slice(0, 3).map(s => s[key]), [true, true, false]);
+        for (const key of ['x', 'y', 'height', 'entry', 'composer']) assert.equal(new Set(source.slice(0, 3).map(s => s[key])).size, 1, key);
+      }
+    }
     assert.deepEqual(sent, []);
     assert.deepEqual(faults, []);
   } catch (error) {
@@ -278,7 +333,7 @@ async function exercise(width, look, kind) {
     throw error;
   } finally {
     release();
-    await writeFile(join(out, label + '.json'), JSON.stringify({ visits, faults }, null, 2));
+    await writeFile(join(out, label + '.json'), JSON.stringify({ visits, faults, source }, null, 2));
     await page.close();
     fixture.stdin.end();
     assert.equal((await exit).code, 0, errors());

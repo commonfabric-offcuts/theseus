@@ -299,9 +299,10 @@ export function scheduleControl(doc) {
   chip.setAttribute('aria-haspopup', 'dialog');
   chip.setAttribute('aria-expanded', 'false');
   let key, close;
-  return function update(action, ctx, services, revision, canWrite, controls, run, preparing) {
-    const allowed = () => services?.schedule && !ctx.privateRoot && services.canSchedule() && ctx.current?.() !== false;
-    const next = (preparing || canWrite()) && allowed() && JSON.stringify([preparing, ctx.viewer, ctx.rootId, ctx.topicId,
+  return function update(action, ctx, services, revision, canWrite, controls, run, disabled) {
+    const allowed = () => services?.schedule && !ctx.privateRoot && services.canSchedule();
+    const visible = (disabled || canWrite()) && (ctx.current?.() !== false || (disabled && controls.contains(chip)));
+    const next = visible && allowed() && JSON.stringify([disabled, ctx.viewer, ctx.rootId, ctx.topicId,
       revision, action.id, action.text, action.risky, action.owner, pickerPlan(action.schedule), action.waiting_on, action.ask_id, action.confirmation_slot_ms]);
     if (key !== next) {
       close?.();
@@ -327,11 +328,11 @@ export function scheduleControl(doc) {
     }
     if (!key) return;
     if (!controls.contains(chip)) controls.insertBefore(chip, run);
-    chip.disabled = preparing;
-    if (preparing) { chip.onclick = null; return; }
+    chip.disabled = disabled;
+    if (disabled) { chip.onclick = null; return; }
     chip.onclick = event => {
       event.stopPropagation();
-      const current = () => key === next && chip.isConnected && !chip.disabled && canWrite() && allowed();
+      const current = () => key === next && chip.isConnected && !chip.disabled && canWrite() && allowed() && ctx.current?.() !== false;
       if (!current() || chip.getAttribute('aria-expanded') === 'true') return;
       close = showPicker(doc, chip, action, current, {
         request: value => services.schedule(ctx.rootId, action.id, revision, value),

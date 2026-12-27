@@ -363,12 +363,15 @@ test('an open failure credits the agent who actually replied after an action cha
 });
 
 test('a stale pin cannot start a run, and the current pin may confirm and send exactly once', async t => {
-  let current = false;
+  let current = true;
   const { draw, requests } = setup(t);
   const row = draw({ risky: 'Post the map.' }, 7, { ...ctx, current: () => current });
   const button = row.querySelector('.cover-action-run');
+  // Invalidate an already painted button before its click can be handled.
+  current = false;
   await press(button);
   assert.equal(row.dataset.phase, 'ready');
+  assert.equal(requests.length, 0);
   current = true;
   await press(button);
   await button.onclick({ detail: 2, stopPropagation() {} });
