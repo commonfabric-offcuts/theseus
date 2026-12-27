@@ -23,6 +23,7 @@ import decisions  # noqa: E402
 import github_commands  # noqa: E402
 import migrate_record  # noqa: E402
 import startup_archive_carry  # noqa: E402
+from warm_database import inherited_locks  # noqa: E402
 from compare_ordinary import _head, _result  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes, _keep  # noqa: E402
 import lane_lock  # noqa: E402
@@ -1487,7 +1488,7 @@ def publish_recorded(folder):
         return 0
     print(f"Release {spec['release']} is already verified live. Resuming publication from {result['attempt']}.", flush=True)
     status = subprocess.run(("/bin/bash", str(KIT / "publish.sh"), str(spec["items"][0]), str(result["attempt"]),
-                             "--verified-group"), check=False).returncode
+                             "--verified-group"), check=False, pass_fds=inherited_locks()).returncode
     # Exit 3 is reserved for a group without a verified release to resume.
     return 6 if status else 0
 

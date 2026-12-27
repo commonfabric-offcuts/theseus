@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+from unittest.mock import patch
+
+import test_landing_kit as fixture
+
+
+class PublicationHook(fixture.Seat):
+    def test_only_successful_cleanup_runs_the_hook_and_a_warning_keeps_publication(self):
+        folder = Path(self.settings['work']) / '1300-land'
+        attempt = folder / 'attempts' / 'A'
+        attempt.mkdir(parents=True)
+        (attempt / 'land.exit').write_text('0\n')
+        (folder / 'SPEC.json').write_text(json.dumps({'items': [1300], 'release': 9}))
+        posted = folder / 'publish-original'
+        posted.mkdir()
+        (posted / 'published-release').write_text('9\n')
+        (self.kit / 'verify_published_release.py').write_text("print('verified published release')\n")
+        (self.kit / 'warm_database.py').write_text(
+            "from pathlib import Path\nimport sys\np = Path(sys.argv[1])\n"
+            "assert (p / 'cleanup.exit').read_text().strip() == '0'\n"
+            "assert (p / 'postpublication-complete').read_text().strip() == sys.argv[2] == '9'\n"
+            "print('hook after cleanup')\nsys.exit(2)\n")
+        cleanup = self.kit / 'cleanup_released_work.py'
+        cleanup.write_text("raise SystemExit(1)\n")
+        self.assertEqual(self.run_kit('publish.sh', 1300, attempt).returncode, 3)
+        self.assertFalse(list(folder.glob('publish-*/warm-database.*')))
+        cleanup.write_text("print('cleaned')\n")
+        result = self.run_kit('publish.sh', 1300, attempt)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        completed, = folder.glob('publish-*/postpublication-complete')
+        self.assertIn('WARNING', result.stdout)
+        self.assertEqual((completed.parent / 'warm-database.out').read_text(), 'hook after cleanup\n')
+        self.assertEqual((completed.parent / 'warm-database.exit').read_text(), '2\n')
+
+
+class WarmPass(fixture.Seat):
+    def setUp(self):
+        super().setUp()
+        import warm_database
+        self.warm = warm_database
+        self.folder = Path(self.settings['work']) / '1300-land'
+        self.publication = self.folder / 'publish-original'
+        self.publication.mkdir(parents=True)
+        (self.folder / 'SPEC.json').write_text(json.dumps({'items': [1300], 'release': 9}))
+        (self.folder / 'deploy').mkdir()
+        (self.folder / 'deploy/10-verify.json').write_text('{"deployed_at":"2026-12-26T17:30:00-08:00"}')
+        self.database = Path(self.settings['instance']) / 'data.sqlite3'
+        self.database.parent.mkdir()
+        self.database.write_bytes(b'x' * (2 * warm_database.BLOCK + 17))
+        self.claim = self.folder / 'warm-9.started'
+        self.proof = dict(release=9, items=[1300], runtime={'observed': 'live'}, commit='a' * 40)
+        self.complete()
+        self.enter(patch.dict(os.environ, {'THESEUS_LOCK_DIR': self.env['THESEUS_LOCK_DIR']}))
+        self.pressure = self.enter(patch.object(warm_database, 'pressure', return_value=b'1'))
+        self.head = self.enter(patch.object(subprocess, 'check_output', return_value='a' * 40))
+
+    def enter(self, patcher):
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def complete(self):
+        for name, value in [('verify.exit', '0'), ('cleanup.exit', '0'), ('postpublication-complete', '9'),
+                            ('RELEASE-VERIFICATION.json', json.dumps(self.proof))]:
+            (self.publication / name).write_text(value + '\n')
+
+    def read(self):
+        return self.warm.warm(self.settings, self.publication, 9)
+
+    def test_one_bounded_sequential_read_per_release_including_retry(self):
+        original = self.warm.regular_file
+        reads = []
+
+        def record(path):
+            stream = original(path)
+            if path == self.database:
+                read = stream.read
+
+                def measured(size):
+                    reads.append((stream.tell(), size))
+                    return read(size)
+                stream.read = measured
+            return stream
+
+        with patch.object(self.warm, 'regular_file', side_effect=record):
+            result = self.read()
+            self.assertEqual(result['status'], 'read')
+            self.assertEqual(result['bytes'], self.database.stat().st_size)
+            self.assertLessEqual(result['cleanup_ms'], result['completed_ms'])
+            self.assertEqual(result['deployed_at'], '2026-12-26T17:30:00-08:00')
+            self.assertEqual(self.claim.read_text(), 'publish-original\n')
+            self.publication = self.folder / 'publish-retry'
+            self.publication.mkdir()
+            self.complete()
+            self.assertEqual(self.read()['status'], 'already started')
+        block = self.warm.BLOCK
+        self.assertEqual(reads, [(0, block), (block, block), (2 * block, 17)])
+
+    def test_separate_attempts_cannot_supply_each_others_receipts(self):
+        other = self.folder / 'publish-first'
+        other.mkdir()
+        for name in ['postpublication-complete', 'cleanup.exit', 'verify.exit']:
+            receipt = self.publication / name
+            receipt.rename(other / name)
+            with self.assertRaises(FileNotFoundError):
+                self.read()
+            receipt.symlink_to(other / name)
+            with self.assertRaises(OSError):
+                self.read()
+            receipt.unlink()
+            receipt.write_text('8\n')
+            with self.assertRaises(ValueError):
+                self.read()
+            self.complete()
+        self.assertFalse(self.claim.exists())
+        self.pressure.assert_not_called()
+
+    def test_historical_publication_and_advanced_checkout_do_not_warm(self):
+        self.proof['runtime']['observed'] = 'original deployment'
+        self.complete()
+        with self.assertRaisesRegex(ValueError, 'current'):
+            self.read()
+        self.proof['runtime']['observed'] = 'live'
+        self.complete()
+        self.head.return_value = 'b' * 40
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            self.read()
+        self.assertFalse(self.claim.exists())
+
+    def test_abnormal_unknown_or_failed_pressure_probe_never_opens_database(self):
+        self.database.unlink()
+        for level in (b'2', b'4', b'', b'01'):
+            self.pressure.return_value = level
+            with self.assertRaisesRegex(ValueError, 'pressure'):
+                self.read()
+        self.pressure.side_effect = subprocess.TimeoutExpired('sysctl', 3)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.read()
+        self.assertFalse(self.claim.exists())
+
+    def test_database_symlink_and_profile_mismatch_are_refused(self):
+        self.database.unlink()
+        self.database.symlink_to(self.folder / 'SPEC.json')
+        with self.assertRaises(SystemExit):
+            self.read()
+        self.database.unlink()
+        other = Path(self.settings['profile'])
+        profile = json.loads(other.read_text())
+        profile['db_path'] += '.other'
+        other.write_text(json.dumps(profile))
+        with self.assertRaises(SystemExit):
+            self.read()
+        self.assertFalse(self.claim.exists())
+
+    def test_either_foreign_lock_stops_publication_even_with_environment_hint(self):
+        with patch.dict(os.environ, {'LANDING_LOCK_HELD': '1'}):
+            for name in self.warm.LOCKS:
+                with self.warm.host_work.lock(name, fcntl.LOCK_EX):
+                    with self.assertRaises(BlockingIOError):
+                        self.read()
+        self.assertFalse(self.claim.exists())
+        self.assertEqual(self.read()['status'], 'read')
+
+    def test_standalone_holds_both_locks_for_the_read(self):
+        def check_locks():
+            for name in self.warm.LOCKS:
+                with self.assertRaises(BlockingIOError):
+                    with self.warm.host_work.lock(name, fcntl.LOCK_EX | fcntl.LOCK_NB):
+                        self.fail('another landing entered')
+            return b'1'
+        self.pressure.side_effect = check_locks
+        self.assertEqual(self.read()['status'], 'read')
+
+    def test_inherited_pair_must_match_and_stay_exclusive(self):
+        with self.warm.host_work.lock('landing-pending', fcntl.LOCK_EX) as pending, \
+                self.warm.host_work.lock('landing-running', fcntl.LOCK_EX) as running:
+            for fd in (pending, running):
+                os.write(fd, b'{"label":"8 1300"}')
+            with self.assertRaisesRegex(ValueError, 'different landing'):
+                self.read()
+            for fd in (pending, running):
+                os.pwrite(fd, b'{"label":"9 1300"}', 0)
+            self.assertEqual(self.read()['status'], 'read')
+            for name in self.warm.LOCKS:
+                with self.assertRaises(BlockingIOError):
+                    with self.warm.host_work.lock(name, fcntl.LOCK_SH | fcntl.LOCK_NB):
+                        self.fail('landing lock downgraded')
+
+    def test_interrupted_scan_cannot_be_repeated(self):
+        original = self.warm.regular_file
+
+        def interrupted(path):
+            stream = original(path)
+            if path == self.database:
+                stream.read = lambda size: b''
+            return stream
+        with patch.object(self.warm, 'regular_file', side_effect=interrupted):
+            with self.assertRaisesRegex(OSError, 'shrank'):
+                self.read()
+        self.assertEqual(self.read()['status'], 'already started')

@@ -184,6 +184,25 @@ activation findings from the released source. A later retry of an older
 publication uses the original deployment health receipt and identifies it as
 historical evidence.
 
+After cleanup succeeds, `publish.sh` writes the release number to
+`postpublication-complete`. In that same attempt the kit checks both exit
+receipts, current service verification and the Live commit. With normal
+macOS memory pressure it reads the selected instance’s `data.sqlite3`
+sequentially once, up to its size at open. The landing’s own exclusive
+pending and running locks cover both backups and publication. Standalone
+publication takes both locks shared without waiting and skips the read if
+another landing holds either. Historical releases never warm a later deployment.
+
+The publication directory keeps `warm-database.cmd`, `warm-database.exit`
+and `warm-database.out`. A warning leaves the successful publication intact.
+The landing folder’s `warm-RELEASE.started` names the attempt that claimed
+the read, including after an interruption. A retry cannot repeat that read.
+The JSON receipt records deployment, marker and completion times and bytes
+read. Check residency separately on an isolated full-size database for
+normal and delayed publication. Report the time to 95% from both deployment
+and cleanup, then check sustained residency and server disk reads. The
+two-minute target starts at the matching cleanup marker.
+
 Set `cleanup_root` to the build-master seat’s work directory. In each
 `SPEC.json`, declare the seat’s own source and control checkout paths with
 their checkout evidence in `cleanup.worktrees`. While setting up the landing,

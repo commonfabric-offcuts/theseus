@@ -86,4 +86,8 @@ CLEANUP=(/usr/bin/python3 -I "$K/cleanup_released_work.py" "$ITEM" "$REL")
 step "$P" cleanup "" "${CLEANUP[@]}" ||
   finish "PUBLISHED $ITEM. Cleanup needs attention in $P." 3
 printf '%s\n' "$REL" > "$P/postpublication-complete" || finish "PUBLISHED $ITEM. Could not record completed verification and cleanup in $P." 3
+# A cache read is advisory. Never undo or retry a successful publication for it.
+if ! step "$P" warm-database "" /usr/bin/python3 -IB "$K/warm_database.py" "$P" "$REL" >/dev/null; then
+  echo "WARNING: database warm pass incomplete for release $REL. See $P/warm-database.out"
+fi
 finish "PUBLISHED $ITEM release $REL: $(cat "$POSTS/release-$REL.id" 2>/dev/null)" 0
