@@ -133,6 +133,22 @@ def turn_completed(db, attempt_id, recipient_id, now):
     _turn_in(db, topics, None, recipient_id, now)
 
 
+def work_for_topics(db, topic_ids, viewer):
+    """Read only the wait flags used for work, without excerpts or per-topic SQL parameters."""
+    if not topic_ids:
+        return {}
+    waits = {topic_id: (False, False) for topic_id in topic_ids}
+    for topic, said, ask in db.execute(
+            "SELECT q.topic_id,t.kind<>'conversation' AND q.said,q.ask_message_id IS NOT NULL "
+            "FROM json_each(?) ids CROSS JOIN topic_waiting q ON q.topic_id=ids.value "
+            "CROSS JOIN topics t ON t.id=q.topic_id WHERE t.kind<>'conversation' OR EXISTS "
+            "(SELECT 1 FROM conversation_waits c WHERE c.ask_id=q.ask_message_id AND c.actor_id=q.actor_id)",
+            (json.dumps(topic_ids),)):
+        if said or ask:
+            waits[topic] = (said, ask)
+    return work_by_topic(db, waits, viewer)
+
+
 def work_by_topic(db, waits, viewer):
     """{topic_id: {observed, seen_ms, by, how, waits}} as viewer sees the topics in waits ({topic_id: (said, asks)}).
 

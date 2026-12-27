@@ -44,6 +44,73 @@ class RetirementUndoCase(unittest.TestCase):
             item = db.execute('SELECT * FROM retirements WHERE id=?', (identity,)).fetchone()
             return self.store._finalize_retirement(db, item, self.now)
 
+    def check_inherited_tell(self, later):
+        self.create_topic()
+        agent = self.invite()
+        inherited = self.post('For my successor', intent='tell', addressees=[agent])
+        question = 'Should I proceed?'
+        wait = dict(root_id=None, cover_revision=0, questions=[
+            dict(actor_id='owner', text=question, options=['Proceed', 'Wait'], default='Wait', reason=None)])
+        ask = self.post(question, actor='agent-b', intent='ask', addressees=['owner', 'agent-b'], ask_wait=wait)
+        for revision, thumbed in enumerate((True, False, True)):
+            self.committed(self.command('message.thumb', {'thumbed': thumbed}, {'message_id': ask},
+                                        {'thumb_revision': revision}))
+            if thumbed:
+                (answer,), = self.sql("SELECT id FROM deliveries WHERE message_id=? AND answer_id IS NOT NULL "
+                                      "AND state='pending'", (ask,))
+                self.committed(self.command('delivery.ack', target={'delivery_id': answer}, actor='agent-b'))
+        receipt = self.committed(self.handoff(agent))
+        self.now = receipt['undo_until_ms']
+        self.assertEqual(self.finalize(receipt['retirement_id'])['deliveries'], 1)
+        outside = [self.post('Later', intent='tell', addressees=['agent-b']) for _ in range(later)]
+        low, high = [self.sql('SELECT seq FROM messages WHERE id=?', (m,))[0][0] for m in (inherited, ask)]
+        self.assertEqual(self.sql("SELECT seq FROM message_addressees WHERE actor_id='agent-b' AND topic_id='t1' "
+                                  "AND seq BETWEEN ? AND ?", (low, high)), [(high,)])
+        self.assertEqual(self.sql("SELECT count(*) FROM deliveries WHERE message_id=? AND recipient_id='agent-b' "
+                                  "AND answer_id IS NOT NULL AND state='acknowledged'", (ask,)), [(2,)])
+        pending = "SELECT message_id FROM deliveries WHERE recipient_id='agent-b' AND state='pending' ORDER BY seq"
+        self.assertEqual(self.sql(pending), [(inherited,)] + [(m,) for m in outside])
+        for count in (1, 0):
+            read = self.command('topic.read_through', {'from_seq': low, 'seq': high}, {'topic_id': 't1'}, actor='agent-b')
+            self.assertEqual(self.committed(read)['acknowledged'], count)
+            self.assertEqual(self.sql(pending), [(m,) for m in outside])
+            self.assertEqual(self.sql("SELECT pending_count FROM recipient_schedule WHERE recipient_id='agent-b'"), [(later,)])
+
+    def test_inherited_tell_with_fewer_pending_rows_than_messages(self):
+        self.check_inherited_tell(0)
+
+    def test_inherited_tell_with_two_pending_rows_and_two_thumb_receipts(self):
+        self.check_inherited_tell(1)
+
+    def test_inherited_tell_with_more_pending_rows_than_messages(self):
+        self.check_inherited_tell(2)
+
+    def test_inherited_correction_requires_explicit_ack(self):
+        self.create_topic()
+        agent = self.invite()
+        # One already settled address lets the old pending walk win a tie.
+        self.post('Earlier', intent='tell', addressees=['agent-b'])
+        self.committed(self.command('topic.read_through', {'seq': 10 ** 9}, {'topic_id': 't1'}, actor='agent-b'))
+        message = self.post('Original words', intent='tell', addressees=[agent])
+        self.assertNotIn('error', self.store.view(agent, 'source', {'source_ref': {'kind': 'message', 'id': message}}))
+        (original,), = self.sql('SELECT id FROM deliveries WHERE message_id=? AND recipient_id=?', (message, agent))
+        self.committed(self.command('delivery.ack', target={'delivery_id': original}, actor=agent))
+        self.committed(self.command('message.edit', {'body': 'Corrected words'}, {'message_id': message},
+                                    {'message_revision': 1}))
+        receipt = self.committed(self.handoff(agent))
+        self.now = receipt['undo_until_ms']
+        self.assertEqual(self.finalize(receipt['retirement_id'])['deliveries'], 1)
+        (seq,), = self.sql('SELECT seq FROM messages WHERE id=?', (message,))
+        (correction,), = self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='agent-b' AND revision=2",
+                                  (message,))
+        for args in ({'seq': seq}, {'from_seq': seq, 'seq': seq, 'seen_revisions': {message: 2}}):
+            result = self.committed(self.command('topic.read_through', args, {'topic_id': 't1'}, actor='agent-b'))
+            self.assertEqual(result['acknowledged'], 0)
+            self.assertEqual(self.sql('SELECT state FROM deliveries WHERE id=?', (correction,)), [('pending',)])
+            self.post('Later', intent='tell', addressees=['agent-b'])
+        self.committed(self.command('delivery.ack', target={'delivery_id': correction}, actor='agent-b'))
+        self.assertEqual(self.sql('SELECT state FROM deliveries WHERE id=?', (correction,)), [('acknowledged',)])
+
     def test_finalization_rearms_an_older_delivery_during_the_successor_turn(self):
         self.create_topic()
         agent = self.invite()

@@ -40,10 +40,12 @@ try {
           default: options[0] ?? null, reason: options.length ? null : 'The ranger needs your own wording.' }] } } });
     return message_id;
   };
-  const boundary = await ask(3, cut);
+  const boundary = await ask(3, cut, ['Station', 'Gate']);
   const choice = await ask(0, '**' + title + '**', ['Today', 'Tomorrow']);
   const permission = await ask(1, '**Send** the *updated* `map.pdf` to [the rangers](' + route + ')?', [], true);
-  const open = await ask(2, 'What are the **new hours**?');
+  // An edited permission keeps an Open action without a valid answer fence.
+  const open = await ask(2, 'May I update the hours?', [], true);
+  await commit({ method: 'agent_edit', sender: agent, message_id: open, body: 'What are the **new hours**?' });
   let revision = 0;
   const update = async () => {
     const headline = 'Trail map edition ' + (revision + 1) + ' is ready for review.';
@@ -68,7 +70,7 @@ try {
     const today = row(choice).locator('button[data-option="Today"]');
     const yes = row(permission).locator('button[data-answer="yes"]');
     const jump = row(open).locator('.wh-open');
-    const link = row(permission).locator('.wh-question a');
+    const link = row(permission).locator('.wh-question a.for-you-link');
     const check = (ok, why) => { if (!ok) failures.push(key + ' ' + why); };
     try {
       await page.goto(origin + '/?workspace=w1');
@@ -88,7 +90,7 @@ try {
         const detail = el.querySelector('.wh-detail');
         return { text: el.textContent, detail: detail.textContent,
           strong: el.querySelector('strong')?.textContent, em: el.querySelector('em')?.textContent,
-          code: el.querySelector('code')?.textContent, links: [...el.querySelectorAll('a')].map(a => a.href) };
+          code: el.querySelector('code')?.textContent, links: [...el.querySelectorAll('a:not(.wh-ask, .wh-topic-link)')].map(a => a.href) };
       });
       const [bold, mixed, hours, clipped] = await Promise.all([choice, permission, open, boundary].map(measure));
       results.push({ key, bold, mixed, hours, clipped });
@@ -122,7 +124,7 @@ try {
         assert.ok(await yes.isVisible());
       }
       if (look === 'black') {
-        await press(row(choice).locator('.ask-choice-other'));
+        await press(row(choice).getByRole('button', { name: 'Reply…', exact: true }));
         await page.waitForURL(url => url.searchParams.get('topic') === topics[0].id);
       } else if (!phone) {
         await press(jump);

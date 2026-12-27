@@ -12,8 +12,8 @@ import time
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(REPO), str(REPO / "tests")]
-from rehearsal_checks import changed_tables, snapshot  # noqa: E402
-from aim_next.sqlite_runtime import BINARY, installed, sqlite3  # noqa: E402
+from rehearsal_checks import changed_tables, check_runtime, snapshot  # noqa: E402
+from aim_next.sqlite_runtime import sqlite3  # noqa: E402
 from aim_next.contract import StoreError  # noqa: E402
 from aim_next.recovery_io import RecoveryError  # noqa: E402
 from fixtures.scale_1250 import copy_seed, verify  # noqa: E402
@@ -67,8 +67,7 @@ def compare(source, output, checkout, before, after, prepare_old=False, require_
     report = {"ok": False, "fixture": str(source), "checkout": str(checkout), "from_version": before, "to_version": after}
     started = time.monotonic()
     try:
-        if (installed(checkout.resolve().parent) is None) != (BINARY is None):
-            raise RuntimeError("The rehearsal and candidate must use the same SQLite runtime")
+        report["managed_runtime"] = check_runtime(checkout)
         if not before.isdecimal() or not after.isdecimal() or int(before) >= int(after):
             raise ValueError("Supply an earlier source schema and a later candidate schema")
         report["head"] = git(checkout, "rev-parse", "HEAD")

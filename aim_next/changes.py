@@ -140,7 +140,22 @@ class Changes:
         items, consumed = [], cursor["after_seq"]
         for index, row in enumerate(rows[:limit]):
             if row["resource_id"] is not None:
-                items.append(dict(row))
+                key = dict(row)
+                if scope["kind"] == "actor" and key["resource_kind"] == "mark":
+                    # The private message key alone cannot tell an open page
+                    # about a mark on an older, unloaded message. Reveal its
+                    # topic only while this reader can still open it.
+                    mark = db.execute("SELECT topic_id FROM message_marks WHERE actor_id=? AND message_id=?",
+                                      (actor, key["resource_id"])).fetchone()
+                    key["topic_id"] = None
+                    if mark:
+                        try:
+                            self._topic(db, actor, mark[0])
+                        except Refusal:
+                            pass
+                        else:
+                            key["topic_id"] = mark[0]
+                items.append(key)
                 candidate = response(items, row["seq"] if index + 1 < len(rows) else None)
                 if len(_json(candidate).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
                     items.pop()

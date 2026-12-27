@@ -28,6 +28,14 @@ updates** restores access: a commit arriving meanwhile never repaints it, and
 writing parked for authority review is never replaced. Hidden pages stop
 scheduling checks and catch up when visible again.
 
+### JSON over HTTP
+
+Core applies the existing view limits to the uncompressed UTF-8 JSON. For a
+response of at least 1,024 bytes that sets no cookie, Core sends
+`Vary: Accept-Encoding` and uses gzip when the client accepts it and the
+compressed body is smaller. `Content-Length` counts the bytes sent. The
+browser decodes the body before the reader sees it.
+
 ### The live stream
 
 When the server offers it (`transport.live` in `/api/bootstrap`, version 2), the

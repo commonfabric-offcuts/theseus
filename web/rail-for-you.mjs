@@ -33,9 +33,17 @@ export class RailForYou {
       let answer;
       const dismissed = handles.forYouDismissals();
       const args = { window: true, ...(dismissed.size ? { dismissed: Object.fromEntries(dismissed) } : {}) };
+      const live = handles.live?.forYouVersion;
+      const key = JSON.stringify(args);
+      if (live && live === this.previewVersion && key === this.previewKey) return;
+      this.previewVersion = null;
       try { answer = await handles.view('for_you', args, 'background', current); }
       catch { /* Keep the total and the door to the sheet when the preview is unavailable. */ }
       if (!current() || version !== this.version) return;
+      if (Array.isArray(answer?.items)) {
+        this.previewVersion = live;
+        this.previewKey = key;
+      }
       const wait = answer?.items?.[0]?.wait;
       const sender = wait && handles.displayPerson(wait.author_id);
       const words = wait?.text && withoutInlineEmphasis(wait.text).replace(/\s+/g, ' ').trim();
@@ -78,6 +86,7 @@ export class RailForYou {
 
   clear() {
     this.version++;
+    this.previewVersion = null;
     this.paint();
   }
 

@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { held785, solid785, capture785, read785, pill785, rect785, frames785, allExpressions785, expressions785, staleInit785 } from './reading_785_oracle.mjs';
 import { reading785Checks, names785, withRestored785, moreLanding785, withDiagnostics785 } from './reading_785_native.mjs';
+import { seedMessage } from './posting_seed.mjs';
 import { readingChecks } from './topic_reading_native.mjs';
 import { traceInit785, sourceProbes785, installTrace785, traceBegin785, traceMark785, traceReceipt785, traceRead785, frontier785, landing785, settlement785, TRACE_LIMIT785, SETTLEMENT_FRAMES785, wheelSettlement785 } from './reading_785_trace.mjs';
 const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
@@ -171,12 +172,21 @@ test('item 785 exact generated stale-answer gate holds only the old topic and re
 
 test('item 785 each outside request explicitly selects its actual topic; omission mutants caught and restored',()=>{
  const native=readFileSync(new URL('./reading_785_native.mjs',import.meta.url),'utf8');
- const requests=[...native.matchAll(/await control\((\{method:'agent_message'.*?\})\)/g)].map(m=>m[1]);
- assert.equal(requests.length,3,'arrival, stale and after-leave requests all covered');
+ const requests=[...native.matchAll(/await (seedMessage\(control,\s*\{method:'agent_message'.*?\}\))/g)].map(m=>m[1]);
+ const operations=['arrival','isolated-topic-stale','isolated-topic-after-leave'];
+ assert.equal(requests.length,operations.length,'arrival, stale and after-leave requests all covered');
+ const control=s=>{
+  const calls=[];
+  vm.runInNewContext(s,{seedMessage,control:request=>calls.push(request),key:'arrival',topic:'isolated-topic',facts:{actor:'fixture-viewer'},body785:x=>x});
+  assert.equal(calls.length,1);
+  const [r]=calls;
+  assert.equal(r.source,'topic','outside request must select readable topic rather than unreadable first message');
+  assert.equal(r.topic_id,'isolated-topic');
+  return r;
+ };
  const dir=mkdtempSync(join(tmpdir(),'reading785-requests-')),path=join(dir,'request.js');
- const control=s=>{const r=vm.runInNewContext('('+s+')',{key:'arrival',topic:'isolated-topic',facts:{actor:'fixture-viewer'},body785:x=>x});assert.equal(r.source,'topic','outside request must select readable topic rather than unreadable first message');assert.equal(r.topic_id,'isolated-topic');return r;};
  try {for(const [index,original] of requests.entries()){
-  control(original);assert.equal(original.split("source:'topic',").length,2);
+  assert.equal(control(original).operation_id,operations[index]);assert.equal(original.split("source:'topic',").length,2);
   writeFileSync(path,original.replace("source:'topic',",''));const applied=readFileSync(path,'utf8');assert.notEqual(sha(applied),sha(original));
   assert.throws(()=>control(applied),/outside request must select readable topic/);
   writeFileSync(path,original);assert.equal(sha(readFileSync(path)),sha(original));control(readFileSync(path,'utf8'));

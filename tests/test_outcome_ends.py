@@ -15,6 +15,7 @@ import sqlite3
 import time
 import unittest
 
+from test_posting_fixtures import choices
 import test_outcome_kinds
 
 
@@ -79,7 +80,8 @@ class WorkedExamplesCase(EndCase):
         conversation = self.conversation()
         self.hand_archived_topic()
         # What the outcome holds for its owner: an ask waiting on him in t1, and a message sent to him by name.
-        ask = self.post("Is the plan ready?", addressees=["owner"], intent="ask")
+        ask = self.post("Is the plan ready?", addressees=["owner"], intent="ask",
+                  ask_wait=choices("Is the plan ready?"))
         before = self.attention()
         self.assertEqual((before["waiting_on_me"], before["waiting_outcomes"]["count"]), (1, 1))
         self.assertIn(ask, before["latest"])
@@ -114,7 +116,8 @@ class WorkedExamplesCase(EndCase):
     def test_example_2_bring_back_restores_exactly_what_the_act_archived(self):
         conversation = self.conversation()
         self.hand_archived_topic()
-        ask = self.post("Is the plan ready?", addressees=["owner"], intent="ask")
+        ask = self.post("Is the plan ready?", addressees=["owner"], intent="ask",
+                  ask_wait=choices("Is the plan ready?"))
         before, waits = self.attention(), self.waiting_on()
         self.committed(self.end("archived"))
         revision, seq = self.version(), self.head()
@@ -402,7 +405,8 @@ class KeptToReadCase(EndCase):
     def kept_to_read(self, state, code):
         # His own message first: writing in a topic answers every ask there to him that came before it.
         mine = self.post("My own words", actor="owner")
-        ask = self.post("Is the plan ready?", addressees=["owner"], intent="ask")
+        ask = self.post("Is the plan ready?", addressees=["owner"], intent="ask",
+                  ask_wait=choices("Is the plan ready?"))
         self.assertEqual(self.waiting_on(), [("owner", ask)])
         scope = {"owner_scope": {"kind": "workspace", "id": "w1"}}
         self.assertTrue(self.store.view("agent-a", "memory_items", scope)["reader_may_write"])

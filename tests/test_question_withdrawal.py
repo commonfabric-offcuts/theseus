@@ -198,7 +198,10 @@ class WithdrawalCase(fixtures.ReaderCase):
         revision = self.store.view("owner", "pipeline", {"workspace_id": "w1"})["pipeline"]["version"]
         self.committed(self.command("pipeline.stages_set", {"stages": [{"stage_id": "build", "name": "Build"}]},
             target={"workspace_id": "w1"}, expected={"pipeline_revision": revision}))
-        piece = self.committed(self.command("pipeline.piece_start", {"numbers": [number], "topic_id": "t1", "stage_id": "build"}, target={"workspace_id": "w1"}))["piece_id"]
+        from test_build_topics import BuildTopicsCase
+        BuildTopicsCase.topic(self, "work")
+        piece = self.committed(self.command("pipeline.piece_start", {"numbers": [number], "topic_id": "work", "stage_id": "build"},
+            target={"workspace_id": "w1"}))["piece_id"]
         ask = self.ask(blocks={"kind": "piece", "ref": piece})
         other = self.ask()
         self.assertEqual([x["message_id"] for x in self.store.view("owner", "attention", {})["blocking"]], [ask])

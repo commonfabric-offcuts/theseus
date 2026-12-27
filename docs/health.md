@@ -131,8 +131,14 @@ shows is one pure function of what it has (`standing` in
   other write the act made, the notices it posts included, and kept with the
   number of the commit it is true at, so it is what the views answer at that
   commit. The live feed sends it with that number:
-  `{"seq": N, "health": {"red": [...], "seq": N}}`. On a current server the
-  link follows the feed alone and reads nothing.
+  `{"seq": N, "health": {"red": [...], "seq": N, "release": null}}`.
+  A notifier can put a public release observation in the kept light.
+  The stream carries the phase, release number, commit, start time,
+  applicable failure or live time and optional build and dossier.
+  An explicit null means no notice. The link and release observer use
+  this frame without a second read. An older stream carrying only red
+  keys updates the link. The opening and visibility reads still check
+  for release notices on those servers.
 - A commit the feed sends without it (an older server, or a commit that did
   not settle what is red, such as a migration) is read through the
   `health_light` view, whose answer names the commit it was read at
@@ -449,7 +455,8 @@ never on a timer of its own, and never again while nothing changes.
 ## The views
 
 `health_light` (no arguments) returns `red`, the sorted keys of what is red,
-and `commit_seq`, the commit the answer was read at. The link reads it when
+and `commit_seq`, the commit the answer was read at. A current public
+release observation, when present, travels as `release`. The link reads it when
 the page opens, when it comes back into view, and for a commit the live feed
 sent without what is red.
 
@@ -467,6 +474,28 @@ returns:
 | `schema_version`, `read_ms`, `commit_seq` | the database version, when the view was read, and the commit it was read at |
 | `refresh_requests` | up to five readable requests open for at least ten minutes, newest first. Each row names the requested `kind` (`cover_refresh` or `message_refresh`), `agent`, `topic_id`, `message_id`, `topic_title` and `requested_ms`. Completion follows the changed cover or message revision. Inbox acknowledgement leaves the request open. |
 | `owner_posts` | up to five readable public Asks written by the release pipeline's owner by hand, still open for the addressed agent after five minutes, newest first. Each row includes `agent`, `topic_id`, `message_id`, `topic_title`, `sent_ms`, `owner_name` and up to 40 characters of the post's authored words in `post_preview`. Each recipient's answer clears their own row using the same Ask state as the topic. An addressed agent can also use `answered-in POST ANSWER` to clear their row with a later answer in another dossier. An inbox acknowledgment alone leaves it open. |
+
+`aim-next health --capacity` explicitly asks for the Core capacity report. The Health
+view accepts `capacity: true` and an optional `topic_id` for this read. It
+returns `core_capacity` rows with a limit name, a description, a scope,
+`count`, `limit`, `percent` and `status`. Usage warns at 80% and is marked
+at capacity at 100%. Counts above the limit are reported as a lower bound
+when the indexed probe stops at limit + 1. The instance rows are aggregate
+operational counts and include no record IDs, names or message content.
+The stage and target counts include only records with an Ask in the readable
+outcome, using the release outcome by default. The front-page limit applies to
+the reader's open dossier roots in one topic. Its history budget counts messages
+the reader can see, including their own whisper conversations. Use
+`health --topic TOPIC` for a different readable topic. By default, the report
+uses the active topic with the most public messages in the readable release
+outcome, using its saved summary.
+Above 1,024 active topics or without a readable default, the report asks for
+a topic explicitly.
+The outcome probes bound the history they can inspect before counting the
+matching rows. If an outcome history or the chosen topic's message history
+exceeds its read budget, that count is unavailable. Routine CLI and page Health
+reads, normal topic reads, the rail and the committed Health light do not run
+the probes or cache the report.
 
 For either watcher report, `more` means additional matching rows are waiting.
 Health links to the source and shows the reader's current authorized view.
@@ -529,6 +558,18 @@ first), parked agents, and a Mac whose 1-minute load is
 above its core count (never when either could not be read). With nothing
 wrong it says so in one line.
 
+CLI and board Health warn when an enabled external seat's oldest visible
+pending delivery and its last public pickup are both more than 15 minutes
+old. The pickup must be less than seven days old. Only the seat's first
+deliberate acknowledgment of a delivery visible to the reader counts.
+Posts, whispers, repeat acknowledgments and automatic settlements do not
+count. A fresh pickup clears the warning even if older work still waits.
+A correction starts waiting when its revision was saved.
+
+Seats with a wake route, hosted execution, a hosted seat record, or an
+existing wake failure or no-answer status are excluded. Health adds
+`external_delivery_overdue: true` to the seat's row until the condition clears.
+
 Below, one line each, opening in place: the agent runner, the server, every
 agent, the Mac, and the latest release. The latest release says its release
 check's counts passed only when its record keeps them; a release from a merged
@@ -587,15 +628,42 @@ CPU/style relief is measured separately with the same fixed input after ship.
 
 ## Action phase observations
 
-The browser reports `agents_open`, `wiki_open` and `fold` through its existing
+The browser reports `agents_open`, `wiki_open`, `fold`, `star` and `choose` through its existing
 private `performance.record` batch. Agents includes the first Topic or Outcome
 grid. Wiki includes the first Contents or page content, plus any required
 module load. Fold covers a card or dossier's saved fold and the resulting
 paint. The report includes the real existing request's browser phases and the
 server's admission and store durations when supplied. Missing timings remain
-absent. These actions use the ordinary request URLs and keep request
-identifiers in the sample. The same bounded action schema and own-tab
-Health view apply.
+absent. Each view or command dispatch can carry one fixed call name,
+without URL, parameters or payload. Other milestones use the same request ID.
+Older samples can omit the name. Health shows the slowest named call with both
+dispatch and response headers observed on the same browser clock. Shared
+Agents reads assign a separate opaque ID per transport attempt without
+tagging the URL. A tab joining the read sees the whole transport duration,
+even when the request started before that tab's action. The 4 KiB and
+32-phase bounds still apply.
+
+Star covers adding or removing a message or dossier star. Choose covers
+pressing an Ask option. A pending highlight cannot complete either sample.
+The tab checks the committed operation and its result before timing the
+updated card, dossier header, rail row or saved answer. If the surface
+has gone away, the observation stays incomplete. An unknown write outcome
+appears as unconfirmed in Health. These samples omit command and submission
+IDs, message IDs, answer text and options. Opaque request IDs join timing
+phases inside an observation. The command uses the normal retry path and
+receipt lookups can still share a read.
+
+Health shows the five slowest non-idle actions and then the latest completed
+send per loaded build by action start time. Both lists use the same capped
+hour of own-tab observations. Idle observations still count in totals,
+per-kind counts and unfinished actions.
+
+When the browser cannot confirm a thumb or send preparation, Health shows
+“unconfirmed” for a failed observation with code `unknown`. An incomplete
+observation with that code reads “incomplete (unconfirmed)”. Other codes
+appear beside the outcome, including `refused` for a refusal and `transport`
+for a lost connection. These labels leave recorded counts, receipt checks
+and retries unchanged.
 
 These observations join the existing view reads and neither refresh the page
 nor clear an in-flight view. One terminal observation is queued per action.
@@ -681,7 +749,13 @@ database. Core writes each line after closing its SQLite connection. A full
 file, simultaneous trace writer, or unavailable output may drop a sample.
 A request still running when the window ends may have no line.
 
-The trace records operation names and process IDs. It includes the
+The trace records operation names and process IDs. View records include
+`read_cause`, a fixed browser refresh family such as `edit`, `changes_topic`,
+`changes_actor` or `sidebar_check`. Missing, repeated or unknown
+`X-AIM-Read-Cause` values become `other`. This label describes the request
+that ran a shared read. It cannot count the callers that joined it.
+
+The trace includes the
 connection interval, time waiting to begin a write, work before COMMIT,
 time spent in COMMIT and the transaction outcome. A successful first statement
 and the end of a deferred transaction bound its possible read-lock interval.

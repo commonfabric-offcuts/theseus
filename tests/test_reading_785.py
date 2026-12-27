@@ -96,7 +96,7 @@ class Reading785BuildCase(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "No readable source"):
                 namespace["agent_message"](request)
             self.assertEqual(len(commands), before, "wrong-source refusal precedes any mutation")
-            receipt = namespace["agent_message"](dict(request, source="topic"))
+            receipt = namespace["agent_message"](dict(request, source="topic", divergence_reason="Independent outside arrival"))
             self.assertEqual(receipt["status"], "committed")
             sender_id, envelope, answer = commands[-1]
             self.assertEqual(core.command(sender_id, envelope), answer, "same send operation is exactly once")

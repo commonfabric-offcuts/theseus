@@ -355,8 +355,15 @@
    the parts that give way, so short of room who began it, the marks and who replied give way first; only a name too
    long for the tab is shortened by its ellipsis. New and the star keep theirs. */
 .stack-named{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--stack-meta-ink);font-style:italic}
-.stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta){margin-left:calc(.3em - .5rem)}
-.stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta)::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400;font-style:normal}
+.stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-closed,.stack-meta){margin-left:calc(.3em - .5rem)}
+.stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-closed,.stack-meta)::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400;font-style:normal}
+.stack-closed{flex:none;color:var(--stack-meta-ink)}
+/* Preserve the closed state in a narrow tab. The reply details remain accessible. */
+@media(max-width:480px){
+  .stack-tab-details>.stack-closed+.stack-meta>:is(.stack-count,.stack-repliers){
+    position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .stack-tab-details>.stack-closed::before{display:none}
+}
 .stack-new{flex:none;color:var(--highlight-text);font-size:.72rem;font-weight:700}
 .discussion-unread {
   flex: none;
@@ -1938,6 +1945,7 @@ dialog.cover-schedule-picker{
 .cover-schedule-options{margin-block:.35rem}
 .cover-schedule-check{display:flex;align-items:center;gap:.45rem;min-height:1.85rem;cursor:pointer}
 .cover-schedule-check input{flex:none}
+.cover-schedule-note{color:var(--muted);font-size:.8rem;padding-inline-start:1.7rem}
 .cover-schedule-error{color:var(--alert);margin-bottom:.5rem}
 .cover-schedule-error:empty{display:none}
 .cover-schedule-buttons,.cover-schedule-manage{display:flex;gap:.45rem;flex-wrap:wrap}
@@ -2385,10 +2393,11 @@ a.cover-wait-source:hover{text-decoration:underline}
   #messages .message-card:not([data-card-reply]):hover [data-reply-pill]{
     visibility:visible;opacity:1;animation:reply-pill-enter .18s ease-out
   }
-  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-reply-pill]{
+  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-edit-pill],
+  #messages .message-reply-slot>[data-reply-pill]:hover{
     color:#e5edeb;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent),0 6px 18px -10px rgb(0 0 0/.8)
   }
-  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-reply-pill] .message-reply-label::after{
+  #messages .message-reply-slot>[data-reply-pill]:hover .message-reply-label::after{
     content:"";position:absolute;inset-inline-start:calc(100% + 2px);width:1.5px;height:1em;
     background:currentColor;animation:reply-pill-caret 1s step-end infinite
   }
@@ -3438,7 +3447,13 @@ main:has(#messages[data-notices-page]) .new-above,
   background: var(--pin-fill);
   box-shadow: inset 0 2px 5px rgb(0 0 0 / .55), inset 0 1px 1px rgb(0 0 0 / .5), inset 0 -1px 0 rgb(255 255 255 / .05);
 }
-.topic-pins { margin-block: 1.5rem 2.75rem; padding: .8rem 1rem .7rem; }
+.topic-pins, .topic-pins-space { margin-block: 1.5rem 2.75rem; }
+.topic-pins { padding: .8rem 1rem .7rem; }
+.topic-pins:has(.topic-pin-restoring, .topic-pin-picture[data-loading]) {
+  min-block-size: var(--restored-pin-height, auto);
+}
+#topic-pins:not([hidden]) + .topic-pins-space,
+body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .topic-pins-space { display: none; }
 :root[data-look=paper] :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) {
   --pin-ground: var(--look-floor);
   --pin-fill: color-mix(in srgb, var(--pin-ground) 93%, #6b6250);
@@ -3810,4 +3825,24 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   dialog.ask-snooze-menu::backdrop { background:rgb(0 0 0 / .55); }
   dialog.ask-snooze-menu::before { content:''; flex:none; width:2.5rem; height:4px; background:var(--line); border-radius:3px; align-self:center; }
   dialog.ask-snooze-menu button.snooze-cancel { display:flex; justify-content:center; border:1px solid var(--line); margin-block-start:.4rem; }
+}
+
+/* Reveal the full opening while a link or copy control has focus. */
+.ask-opening, .ask-prompt:not([hidden]) {
+  display:block; min-inline-size:0; overflow-wrap:anywhere; white-space:normal;
+}
+.ask-opening {font-weight:600;line-height:1.45}
+.cover-reader-wait > .ask-opening {font-size:.9rem}
+.agent-card-wait-row > .ask-opening {font-size:.93rem}
+.ask-prompt[hidden] {display:none}
+/* An authored link may contain the only visible question. */
+.wh-question :is(.ask-includes-question, .ask-expanded, .ask-prompt) .for-you-link-label {
+  white-space:normal; overflow-wrap:anywhere;
+}
+.wh-question > .wh-ask:has(> .ask-opening) {display:block}
+.agent-card-wait-source.ask-prompt,
+:is(.ask-opening,.for-you-context):focus-within {overflow:visible;-webkit-line-clamp:unset}
+.ask-opening:not(.ask-expanded, .ask-includes-question, :has(.md-fence), :focus-within),
+.ask-opening:not(.ask-expanded, :focus-within) .ask-excerpt {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden;
 }
