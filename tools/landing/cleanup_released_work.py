@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from aim_next import audit_copies, host_work  # noqa: E402
 import config  # noqa: E402
+from publication_lock import work_lock_fd  # noqa: E402
 import released_evidence_archive as archive  # noqa: E402
 from tools.landing import release_backup_cleanup  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
@@ -910,7 +911,7 @@ def main():
         return
     # Carry recording and removal share this lock even when cleanup_root is unset.
     work = Path(settings['work']).resolve(strict=True)
-    lock = os.open(work / '.released-work.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    lock = work_lock_fd(work)
     with os.fdopen(lock, 'wb') as mutex:
         fcntl.flock(mutex, fcntl.LOCK_EX)
         if len(sys.argv) == 4 and sys.argv[1] in ('--record-carry', '--record-judged-carry'):

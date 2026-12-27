@@ -22,6 +22,8 @@ if [ -z "${THESEUS_PUBLICATION_FD:-}" ]; then
 fi
 /usr/bin/python3 -IB "$K/publication_lock.py" "$F" || exit 2
 unset THESEUS_PUBLICATION_FD
+# Only cleanup and its following read should share this open description.
+export -n THESEUS_CLEANUP_FD
 EVIDENCE=(/usr/bin/python3 -I "$K/dossier_evidence.py" "$ITEM" "$POSTS/dossier-$ITEM.txt" "$A")
 if [ "$MODE" = "--verified-group" ]; then
   /usr/bin/python3 -I "$K/release_group.py" verify-publication "$F" "$A" || exit 2
@@ -111,6 +113,7 @@ step "$P" verify "verified published release" /usr/bin/python3 -I "$K/verify_pub
   finish "PUBLISHED $ITEM. Verification needs attention in $P." 3
 CLEANUP=(/usr/bin/python3 -I "$K/cleanup_released_work.py" "$ITEM" "$REL")
 [ "$MODE" = --judged ] || CLEANUP+=("$A")
+export THESEUS_CLEANUP_FD
 step "$P" cleanup "" "${CLEANUP[@]}" ||
   finish "PUBLISHED $ITEM. Cleanup needs attention in $P." 3
 printf '%s\n' "$REL" > "$P/postpublication-complete" || finish "PUBLISHED $ITEM. Could not record completed verification and cleanup in $P." 3

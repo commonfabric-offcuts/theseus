@@ -19,6 +19,7 @@ sys.path.append(str(KIT.parents[1] / 'aim_next'))
 import host_work  # noqa: E402
 sys.path.pop()
 import config  # noqa: E402
+from publication_lock import work_lock_fd  # noqa: E402
 from released_evidence_archive import regular_file  # noqa: E402
 
 LOCKS = ('landing-pending', 'landing-running')
@@ -64,8 +65,9 @@ def publication_locks(label, work):
         else:
             for name in LOCKS:
                 stack.enter_context(host_work.lock(name, fcntl.LOCK_SH | fcntl.LOCK_NB))
-        # Other releases and direct housekeeping use this same cleanup lock.
-        fd = os.open(work / '.released-work.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        # First publication still owns cleanup's flock. Only recovery after a
+        # lost publisher may need to wait for an independent sweep.
+        fd = work_lock_fd(work)
         stack.callback(os.close, fd)
         deadline = time.monotonic() + HOUSEKEEPING_WAIT
         while True:

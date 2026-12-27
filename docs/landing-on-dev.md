@@ -192,9 +192,12 @@ database twice.
 
 `publish.sh` holds the landing folder’s exclusive `.publication.lock`
 through cleanup and the read. A concurrent retry for that folder stops
-before creating another attempt. The read waits up to 30 seconds for the
-housekeeping lock (`.released-work.lock`) to exclude other sweeps. A timeout
-leaves the read unclaimed and reports a warning.
+before creating another attempt. Cleanup takes the housekeeping lock
+(`.released-work.lock`) on a descriptor shared with the publisher. The
+publisher keeps that lock through the completion marker and first read,
+so a queued sweep cannot enter between them. A recovery that needs only
+the read waits up to 30 seconds for a separate sweep. A timeout leaves
+the read unclaimed and reports a warning.
 After cleanup succeeds, `publish.sh` writes the release number to
 `postpublication-complete`. In that same attempt the kit checks both exit
 receipts, current service verification, the instance ID against the

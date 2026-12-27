@@ -11,6 +11,15 @@ from unittest.mock import patch
 import test_landing_kit as fixture
 
 
+def isolate_cleanup(kit):
+    # Keep the real cleanup entry point, flock and ledger. Stub only the
+    # destructive sweep and its board calls in this disposable kit.
+    script = kit / 'cleanup_released_work.py'
+    script.rename(kit / 'sweep.py')
+    script.write_text("import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).parent))\n"
+                      "import sweep\nsweep.measure_cleanup = lambda *args, **kwargs: {'cleaned': True}\nsweep.main()\n")
+
+
 class PublicationHook(fixture.Seat):
     def publication(self):
         folder = Path(self.settings['work']) / '1300-land'
@@ -42,6 +51,23 @@ class PublicationHook(fixture.Seat):
         self.assertIn('WARNING', result.stdout)
         self.assertEqual((completed.parent / 'warm-database.out').read_text(), 'hook after cleanup\n')
         self.assertEqual((completed.parent / 'warm-database.exit').read_text(), '2\n')
+
+    def test_cleanup_still_excludes_a_queued_sweep_before_the_reader_takes_any_lock(self):
+        folder, attempt = self.publication()
+        isolate_cleanup(self.kit)
+        lock = folder.parent / '.released-work.lock'
+        (self.kit / 'warm_database.py').write_text(
+            "import fcntl, sys\nif sys.argv[1] == '--completed': sys.exit(0)\n"
+            f"with open({str(lock)!r}, 'ab') as contender:\n"
+            "    try: fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            "    except BlockingIOError: print('cleanup still owns the lock')\n"
+            "    else: sys.exit('sweep entered before the read')\n")
+        result = self.run_kit('publish.sh', 1300, attempt)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt, = folder.glob('publish-*/warm-database.out')
+        self.assertEqual(receipt.read_text(), 'cleanup still owns the lock\n')
+        with lock.open('ab') as contender:
+            fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def test_standalone_retry_cannot_reenter_cleanup_during_the_scan(self):
         folder, attempt = self.publication()
@@ -252,6 +278,15 @@ class WarmPass(fixture.Seat):
                 self.assertEqual(self.read()['status'], 'read')
             wait.assert_called_once()
 
+    def test_inherited_housekeeping_descriptor_must_match_this_work_directory(self):
+        (self.folder.parent / '.released-work.lock').touch()
+        with (self.folder / 'other.lock').open('ab') as other, \
+                patch.dict(os.environ, {'THESEUS_CLEANUP_FD': str(other.fileno())}):
+            with self.assertRaisesRegex(ValueError, 'wrong lock'):
+                self.read()
+        self.assertFalse(self.claim.exists())
+        self.pressure.assert_not_called()
+
     def test_inherited_pair_must_match_and_stay_exclusive(self):
         with self.warm.host_work.lock('landing-pending', fcntl.LOCK_EX) as pending, \
                 self.warm.host_work.lock('landing-running', fcntl.LOCK_EX) as running:
@@ -345,7 +380,7 @@ class PublicationRetries(fixture.Seat):
         (self.kit / 'verify_published_release.py').write_text(
             f"import sys\nfrom pathlib import Path\nPath(sys.argv[4]).write_text({json.dumps(proof)!r})\n"
             "print('verified published release')\n")
-        (self.kit / 'cleanup_released_work.py').write_text("print('cleaned')\n")
+        isolate_cleanup(self.kit)
         helper = self.kit / 'warm_database.py'
         helper.rename(self.kit / 'reader.py')
         helper.write_text("import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).parent))\n"
