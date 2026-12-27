@@ -1607,8 +1607,14 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .topic-header[data-topic-header-layout="phone"] .title-row { gap: 4px; align-items: flex-start; }
 .topic-header[data-topic-header-layout="phone"] #topic-title {
   max-inline-size: calc(100% - var(--topic-title-pencil-space));
-  font-size: 24px;
-  font-weight: 800;
+}
+/* Match TopicHeaderBar's phone query before the new header is mounted.
+   Both titles must override Editorial together, keeping its serif face. */
+@media (max-width: 760px), (pointer: coarse) {
+  :is(.topic-header[data-topic-header-layout="phone"] #topic-title, .topic-preview .preview-title) {
+    font-size: 24px;
+    font-weight: 800;
+  }
 }
 @media (hover: hover) {
   .topic-header[data-topic-header-layout="phone"] .topic-title-area:has(> .topic-title-pencil:not([hidden])) {

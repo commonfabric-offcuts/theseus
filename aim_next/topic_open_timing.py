@@ -17,6 +17,8 @@ TRANSPORT_COUNTS = ("tries", "admission_samples", "store_samples", "busy_waits",
 TRANSPORT_TIMES = ("aim_admission_ms", "aim_store_ms", "busy_wait_ms")
 READ_TRIGGERS = ("initial", "link_destination", "linked_reader", "commit", "reading", "visibility", "recorded")
 MILESTONES = {"document_ms", "script_loaded_ms", "script_ran_ms", "first_card_ms", "burst_ms", "ready_ms"}
+DOCUMENT_PHASES = {"document_dns_ms", "document_connect_ms", "document_tls_ms",
+                   "document_request_start_ms", "document_response_start_ms", "document_response_end_ms"}
 WAIT_LABELS = {
     "journal_lock": "journal lock",
     "journal_database": "journal database",
@@ -49,7 +51,7 @@ def validate(row):
     fields = {"v", "kind", "opening", "id", "topic_id", "messages", "build", "browser", "device",
               "started_ms", "elapsed_ms", "reads", "dropped_reads", "tasks"} | MILESTONES
     optional = {"waits_ms", "star_reads", "busy_fallbacks", "outcome"}
-    require(type(row) is dict and fields <= row.keys() <= fields | optional)
+    require(type(row) is dict and fields <= row.keys() <= fields | DOCUMENT_PHASES | optional)
     require(type(row["v"]) is int and row["v"] == 1 and row["kind"] == "topic_open")
     require(row["opening"] in ("cold", "switch") and identity(row["id"]))
     terminal = "outcome" in row
@@ -64,6 +66,9 @@ def validate(row):
     require(type(row["started_ms"]) is int and 0 <= row["started_ms"] < 100000000000000)
     elapsed = row["elapsed_ms"]
     require(number(elapsed) and all(number(row[k], elapsed, optional=True) for k in MILESTONES))
+    phases = DOCUMENT_PHASES.intersection(row)
+    require(not phases or row["opening"] == "cold")
+    require(all(number(row[k], elapsed, optional=True) for k in phases))
     if "waits_ms" in row:
         waits = row["waits_ms"]
         require(type(waits) is dict and waits.keys() <= WAIT_LABELS.keys() and

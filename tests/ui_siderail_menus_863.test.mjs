@@ -7,6 +7,7 @@ import { cardIn } from '../web/fold.mjs';
 import { OnboardingPrompt } from '../web/onboarding.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 import { OutlineMenus, menuDoor } from '../web/outline-menus.mjs';
+import { RailDimming } from '../web/rail-dimming.mjs';
 import { outcomeMenuItems } from '../web/outcome-menu-items.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
@@ -1197,4 +1198,96 @@ test('1510 only the held touch is cancelled when a sheet covers the finger on re
   press('pointercancel');
   assert.equal(press('touchend'), false);
   assert.equal(opens, 2);
+});
+
+for (const finish of ['touchend', 'touchcancel']) {
+  test('1716 holding outcome row padding leaves the first Return alone after ' + finish, () => {
+    const { list, doc, menus } = railFixture();
+    const padding = doc.createElement('div'), name = doc.createElement('a');
+    padding.className = 'ol-row'; name.className = 'ol-name';
+    padding.matches = selector => padding.closest(selector) === padding;
+    padding.append(name); list.append(padding);
+    let tick, opened;
+    menuDoor(list, target => menus.row(target), anchor => { opened = anchor; }, {
+      guardSheetRelease: true, clock: { setTimeout(fn) { tick = fn; return 1; }, clearTimeout() { tick = null; } },
+    });
+    const press = (type, target) => {
+      const event = { type, target, pointerType: 'touch', preventDefault() { this.prevented = true; }, stopPropagation() {} };
+      list.listeners[type](event);
+      return Boolean(event.prevented);
+    };
+    press('pointerdown', padding);
+    tick();
+    assert.equal(opened, name);
+    press(finish === 'touchend' ? 'pointerup' : 'pointercancel', padding);
+    assert.equal(press(finish, list), false, 'unrelated release');
+    assert.equal(press(finish, padding), finish === 'touchend', 'only a completed hold can trigger a compatibility click');
+    assert.equal(press('click', name), false, 'Return on the name must work on the first try');
+  });
+}
+
+test('1716 a changed selection, removed row or switched page cannot reverse an old rail choice', async () => {
+  for (const stale of ['disabled', 'opposite', 'detached', 'departed', 'current']) {
+    const f = railFixture(), workspace = { id: 'w', title: 'Garden' };
+    f.row.dataset.workspaceId = workspace.id;
+    f.row.dataset.href = '?workspace=w';
+    f.handles.view = async () => ({ instance_id: 'instance', workspace });
+    let shown = true, disabled = false, calls = 0;
+    f.outline.outcomeVisibility = () => ({ key: shown ? 'hide-rail' : 'show-rail', label: 'Hide from rail',
+      glyph: 'layout', disabled, act: () => calls++ });
+    await f.menus.open(f.row);
+    const { items } = f.shown[0];
+    assert.deepEqual(items.slice(0, 4).map(x => x.key), ['open-link-tab', 'hide-rail', 'new-topic', 'new-folder']);
+    assert.equal(items[1].separator, false, 'visibility stays grouped with Open in new tab');
+    assert.ok(items[2].separator);
+    if (stale === 'disabled') disabled = true;
+    if (stale === 'opposite') shown = false;
+    if (stale === 'detached') f.row.remove();
+    if (stale === 'departed') f.outline.handles = null;
+    items[1].act();
+    assert.equal(calls, Number(stale === 'current'), stale);
+  }
+});
+
+test('1716 Home respects disabled dimming when opening and when acting', async () => {
+  const f = railFixture(), workspace = { id: 'garden', title: 'Garden' };
+  f.handles.current = () => true;
+  f.handles.bootstrap.actor_kind = 'human';
+  f.handles.view = async name => name === 'workspace' ? { instance_id: 'instance', workspace } :
+    { instance_id: 'instance', outcomes: [], unfollow_revision: 3 };
+  f.row.dataset.workspaceId = workspace.id;
+  f.row.dataset.href = '?workspace=garden';
+  let enabled = false, paints = 0, toggles = 0;
+  f.outline.dimming = { enabled: () => enabled, paint: () => paints++, bind() {},
+    dimmedOutcome: RailDimming.prototype.dimmedOutcome, toggleOutcome: RailDimming.prototype.toggleOutcome,
+    choices: { key: 'reader', dimmed: () => false, toggle: () => ++toggles } };
+  const open = async () => {
+    await f.menus.open(f.row, null, { home: { handles: f.handles } });
+    return f.shown.at(-1).items.find(item => item.key === 'dim');
+  };
+  assert.equal(await open(), undefined);
+  enabled = true;
+  const choice = await open();
+  enabled = false;
+  await choice.act();
+  assert.deepEqual([toggles, paints], [0, 0]);
+  enabled = true;
+  await (await open()).act();
+  assert.deepEqual([toggles, paints], [1, 1]);
+  f.handles.bootstrap.actor_kind = 'agent';
+  assert.equal(await open(), undefined);
+});
+
+test('1716 a tile whose outcome vanished during the read cannot open a menu', async () => {
+  const f = railFixture(), workspace = { id: 'garden', title: 'Garden' };
+  f.row.dataset.workspaceId = workspace.id;
+  f.row.matches = selector => selector === 'button.ol-tile';
+  f.outline.outcomes.set(workspace.id, { name: f.row });
+  f.handles.view = async () => {
+    f.outline.outcomes.delete(workspace.id);
+    return { instance_id: 'instance', workspace };
+  };
+  await f.menus.open(f.row);
+  assert.equal(f.shown.length, 0);
+  assert.equal(f.outline.message.textContent, '');
 });

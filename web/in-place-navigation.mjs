@@ -30,7 +30,7 @@ import { Api, Deadline, repeatBusyRead, sessionRefused, waitForRead, depart, sta
 import { bindingOf, supportsAdmission } from './freshness.mjs';
 import { openingTopic, readTopicOpening, reportFailedOpening } from './topic-opening.mjs';
 import { unavailableTopicLink } from './topic-link-route.mjs';
-import { TopicPreview } from './topic-preview.mjs';
+import { TopicPanelSpace, TopicPreview } from './topic-preview.mjs';
 import { TopicOpeningTiming } from './action-timing.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
 import { prefetchNewBuild } from './new-build-prefetch.mjs';
@@ -218,6 +218,7 @@ export class Shell {
     pause = buildPause } = {}) {
     Object.assign(this, { doc, win, load, reads, build, served, pause });
     this.topicPreview = new TopicPreview(doc);
+    this.topicPanels = new TopicPanelSpace(doc);
     this.prefetchBuild = prefetchNewBuild(doc, win);
     // The run's guards on leaving (guard), and whether the page holds its
     // reads for a load it asked for (leave) until it goes or stays.
@@ -407,7 +408,8 @@ export class Shell {
         : () => turn(() => handles.view(name, args, readClass, wanted ? active : undefined, openingTrigger, signal, undefined, openingRetry));
       return repeatBusyRead(read, active, () => new Superseded());
     };
-    Object.assign(mine, handles, { route, current, inTurn: own, view });
+    Object.assign(mine, handles, { route, current, inTurn: own, view, outcomeChoice: this.arrivingOutcomeChoice });
+    this.arrivingOutcomeChoice = null;
     this.handles = mine; this.read = handles.view;
     for (const listener of this.listeners) listener.ready?.(mine);
     const waiting = this.up; this.up = null; waiting?.resolve();
@@ -652,6 +654,7 @@ export class Shell {
     this.page?.openingRead?.abort(reason);
     this.accountDisplay = null;
     this.topicPreview?.clear();
+    this.topicPanels?.close();
     this.cancelTopicCreationPaint();
     this.outline?.clearSnapshot?.();
     this.peopleMoveEpoch++;
@@ -826,7 +829,11 @@ export class Shell {
     try {
       allowed = !confirm || this.mayLeave(way);
       if (allowed) {
-        sourceReads = way.noteOpening?.holdSourceReads?.();
+        // The displayed run can still be refreshing its rails while we
+        // check the destination. Keep its reads behind the opening too.
+        const hold = way.noteOpening?.holdSourceReads ??
+          (openingTopic(way.target) && !way.writing ? this.handles?.holdSourceReads : null);
+        sourceReads = hold?.();
         // Keep the source usable when a read hangs after the build answers.
         if (sourceReads) sourceReadTimer = setTimeout(releaseSource, 5000);
         let snapshot = this.prepareOpening(way);
@@ -1070,6 +1077,9 @@ export class Shell {
     const newTopic = wayIsTopicCreation(popped, target);
     const enter = () => {
       this.enteringTiming = timing;
+      // Home menu actions belong only to the accepted move, never to the
+      // URL, a history traversal, or a later visit to the same outcome.
+      this.arrivingOutcomeChoice = !popped && target.kind === 'workspace' ? way.noteOpening?.outcomeChoice : null;
       this.arrivalWasPushed = !popped;
       if (!popped) this.places.push(routeHref(target));
       this.landing = newTopic ? null : landing;
@@ -1342,6 +1352,7 @@ export class Shell {
     const route = this.route();
     this.at = route ? routeKey(route) : null;
     const ids = retiredIds(this.doc);
+    this.topicPanels?.close();
     try { page.retire(ids); } catch { /* the page is going */ }
     scope.end(this.win);
     // Between runs nothing is the page: a listener a stray piece of the old

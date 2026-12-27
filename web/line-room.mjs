@@ -1,4 +1,4 @@
-import { swipeLanding } from './after-paint.mjs';
+import { onLayout, swipeLanding } from './after-paint.mjs';
 
 // The New line (unanswered.mjs) can be scrolled to the top of the window, its unread messages wholly above it,
 // however little of the page follows it. Since item 465 the topic's Team is in the header, not after the messages,
@@ -26,24 +26,26 @@ import { swipeLanding } from './after-paint.mjs';
 export function keepLineRoom(main, list) {
   const doc = main?.ownerDocument, win = doc?.defaultView;
   if (!win?.requestAnimationFrame || !win.MutationObserver || !win.ResizeObserver) return;
-  let frame = 0, needed = 0, waiting = null;
+  let cancel = null, needed = 0, waiting = null;
   const kept = () => parseFloat(main.style.getPropertyValue('--line-room')) || 0;
-  const fit = () => {
-    if (frame) win.cancelAnimationFrame(frame);
-    frame = 0;
+  const read = () => {
+    cancel = null;
     const landing = swipeLanding(win);
     if (landing) {
       waiting ??= landing.then(() => { waiting = null; fit(); });
       return;
     }
     const line = list.querySelector(':scope > .new-line');
+    if (!line && !kept()) { needed = 0; return; }
     const shows = line?.getClientRects().length && !line.classList.contains('new-line-read') && win.getComputedStyle(line).visibility !== 'hidden';
     const end = contentEnd(main, win);
     needed = shows ? Math.max(0, Math.ceil(line.getBoundingClientRect().top + win.innerHeight - end)) : 0;
     const room = Math.max(needed, win.scrollY > 0 ? Math.min(kept(), Math.ceil(win.innerHeight - end)) : 0);
-    if (room !== kept()) main.style.setProperty('--line-room', `${room}px`);
+    if (room !== kept()) return () => main.style.setProperty('--line-room', `${room}px`);
   };
-  const measure = () => { if (!frame) frame = win.requestAnimationFrame(fit); };
+  const measure = () => { cancel ??= onLayout(win, read); };
+  // Preserve the immediate correction when the person scrolls or resizes.
+  const fit = () => { cancel?.(); read()?.(); };
   new win.MutationObserver(records => { if (records.some(record => record.type === 'childList' ? record.target === list : record.target.classList?.contains('new-line'))) measure(); })
     .observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
   new win.ResizeObserver(measure).observe(main);

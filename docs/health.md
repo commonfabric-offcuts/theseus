@@ -681,6 +681,19 @@ An unsupported timing source or an interval still unfinished at reporting
 has a null value. Browser resource measurements exclude URLs and request
 arguments.
 
+Fresh page reports add six optional fields from the navigation entry when
+the loaded script matches both the authenticated bootstrap and the latest
+confirmed server build at publication. This preserves the original report
+if the browser learns of a rollback while the opening is still pending.
+`document_dns_ms` and `document_connect_ms` measure lookup and connection
+durations. `document_tls_ms` measures the part of connection time from a
+positive secure connection start. `document_request_start_ms`,
+`document_response_start_ms` and `document_response_end_ms` are offsets from
+navigation start to request, first byte and last byte. Equal marks record
+zero. Missing marks and an unavailable TLS start give null. Older records and
+in-place switches omit these fields. The same release ships the browser
+reporter and Core validation so older servers keep receiving the original keys.
+
 Newer reports include the time to acquire the journal lock, open or upgrade
 IndexedDB, initialize the topic editor and start finding recoverable drafts in
 `waits_ms`. A missing phase never started or did not finish before the page was
@@ -768,7 +781,13 @@ database. Core writes each line after closing its SQLite connection. A full
 file, simultaneous trace writer, or unavailable output may drop a sample.
 A request still running when the window ends may have no line.
 
-The trace records operation names and process IDs. It includes the
+The trace records operation names and process IDs. View records include
+`read_cause`, a fixed browser refresh family such as `edit`, `changes_topic`,
+`changes_actor` or `sidebar_check`. Missing, repeated or unknown
+`X-AIM-Read-Cause` values become `other`. This label describes the request
+that ran a shared read. It cannot count the callers that joined it.
+
+The trace includes the
 connection interval, time waiting to begin a write, work before COMMIT,
 time spent in COMMIT and the transaction outcome. A successful first statement
 and the end of a deferred transaction bound its possible read-lock interval.
