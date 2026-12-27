@@ -550,7 +550,8 @@ export class TopicOpeningTiming {
     };
   }
 
-  finish({ topicId, messageCount, build, serverBuild, send, actions, current, starsStarted, starsCurrent = current }) {
+  finish({ topicId, messageCount, build, serverBuild, confirmedBuild, send, actions, current,
+    starsStarted, starsCurrent = current }) {
     if (this.finished) return;
     this.finished = true;
     const ready = this.clock();
@@ -580,8 +581,10 @@ export class TopicOpeningTiming {
         reads: this.reads.map(row => ({ ...row })), dropped_reads: this.dropped, tasks, waits_ms: { ...this.waits },
         star_reads: starReads,
       };
-      // These keys ship with Core's allowlist. An older bootstrap would reject the entire report.
-      if (this.kind === 'cold' && build && build !== 'unversioned' && build === serverBuild) {
+      // Renewal can report a rollback while paint, reads or stars are pending.
+      // Older Core rejects the whole report if any new keys are present.
+      if (this.kind === 'cold' && build && build !== 'unversioned' &&
+          build === serverBuild && build === confirmedBuild?.()) {
         Object.assign(row, documentPhases(nav, row.elapsed_ms));
       }
       if (actions) await actions.reportOpening(row, send);

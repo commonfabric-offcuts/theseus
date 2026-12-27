@@ -12,7 +12,8 @@ const fields = {
 };
 const phases = row => Object.fromEntries(Object.entries(row).filter(([key]) => key in fields));
 
-async function opening(nav, { kind = 'cold', build = 'test-build', serverBuild = 'test-build' } = {}) {
+async function opening(nav, { kind = 'cold', build = 'test-build', serverBuild = 'test-build',
+  confirmedBuild = () => build, beforePublish } = {}) {
   const reports = [], callbacks = [];
   const perf = {
     timeOrigin: 1000, getEntriesByType: () => nav ? [nav] : [],
@@ -23,11 +24,12 @@ async function opening(nav, { kind = 'cold', build = 'test-build', serverBuild =
   });
   timing.modulesRan(kind === 'cold' ? '/app.mjs' : null, 27);
   timing.burstAnswered();
-  const options = { topicId: 'topic', messageCount: 3, build, serverBuild, current: () => true,
+  const options = { topicId: 'topic', messageCount: 3, build, serverBuild, confirmedBuild, current: () => true,
     send: row => reports.push(row) };
   timing.finish(options);
   timing.finish(options);
   assert.equal(reports.length, 0);
+  beforePublish?.();
   for (const publish of callbacks) await publish();
   assert.equal(reports.length, 1);
   return reports[0];
@@ -72,5 +74,22 @@ test('switches and unconfirmed or mismatched server builds omit every optional d
     const row = await opening(navigation, { serverBuild, build: serverBuild === 'unversioned' ? serverBuild : 'test-build' });
     assert.deepEqual(phases(row), {});
     assert.equal(row.document_ms, 14);
+  }
+});
+
+test('a rollback observed before or during deferred publishing sends one legacy opening', async () => {
+  for (const beforeCallback of [true, false]) {
+    let confirmed = 'test-build';
+    const rollback = () => { confirmed = 'previous'; };
+    const pending = opening(navigation, {
+      confirmedBuild: () => confirmed, beforePublish: beforeCallback ? rollback : undefined,
+    });
+    // Once the callback has started, it must still await task timing before sending.
+    if (!beforeCallback) rollback();
+    const row = await pending;
+    assert.deepEqual(phases(row), {});
+    assert.equal(row.document_ms, 14);
+    assert.equal(row.script_loaded_ms, 15);
+    assert.equal(row.script_ran_ms, 17);
   }
 });

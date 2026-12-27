@@ -681,8 +681,10 @@ An unsupported timing source or an interval still unfinished at reporting
 has a null value. Browser resource measurements exclude URLs and request
 arguments.
 
-When the loaded script and authenticated bootstrap have matching build stamps,
-fresh page reports add six optional fields from the navigation entry.
+Fresh page reports add six optional fields from the navigation entry when
+the loaded script matches both the authenticated bootstrap and the latest
+confirmed server build at publication. This preserves the original report
+if the browser learns of a rollback while the opening is still pending.
 `document_dns_ms` and `document_connect_ms` measure lookup and connection
 durations. `document_tls_ms` measures the part of connection time from a
 positive secure connection start. `document_request_start_ms`,
