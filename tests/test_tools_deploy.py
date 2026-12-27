@@ -3210,6 +3210,8 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         [step] = [s for s in run["steps"] if s["name"] == speed_checks.STEP]
         note = step["hold_note"]
         self.assertEqual(note["entry"], 42)
+        self.assertEqual(host.wrote("check-notify"), [["check-notify", self.config.outcome, "r-speed", check["check_id"],
+                                                       "--operation", step["deploy_notices"][0]["operation"]]])
         self.assertEqual(host.wrote("stage-note"), [["stage-note", PIECE["id"], "--expected", "4", "--operation",
                                                     note["operation"], "Held: %s got worse." % check["name"]]])
         self.assertEqual(host.ran("merge") + host.wrote("enter-stage"), [])

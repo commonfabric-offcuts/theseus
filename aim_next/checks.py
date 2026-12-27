@@ -148,18 +148,15 @@ def _notice_receipt(db, run, notice):
     attempt = 0
     while True:
         operation = notice["operation"] + ("-%d" % attempt if attempt else "")
-        # CLI start saves a draft, then publishes it. A saved draft is not a delivery.
-        # Look for either route before refreshing the destination. A dossier may have closed since then.
         message = db.execute("SELECT m.topic_id FROM messages m JOIN topics t ON t.id=m.topic_id "
-                             "WHERE m.author_id=? AND m.operation_id IN (?,?) AND m.private_to IS NULL AND t.workspace_id=?",
-                             (reporter, operation, operation + "-publish", run["workspace_id"])).fetchone()
+                             "WHERE m.author_id=? AND m.operation_id=? AND m.private_to IS NULL AND t.workspace_id=?",
+                             (reporter, operation, run["workspace_id"])).fetchone()
         if message:
             return message[0], None
-        refused = db.execute("SELECT 1 FROM operations WHERE actor_id=? AND id IN (?,?,?) "
-                             "AND json_extract(outcome,'$.status')='rejected'",
-                             (reporter, operation, operation + "-save", operation + "-publish")).fetchone()
+        refused = db.execute("SELECT 1 FROM operations WHERE actor_id=? AND id=? "
+                             "AND json_extract(outcome,'$.status')='rejected'", (reporter, operation)).fetchone()
         if not refused:
-            return None, dict(notice, operation=operation)
+            return None, {"check_id": notice["check_id"], "operation": operation}
         attempt += 1
 
 
@@ -699,6 +696,54 @@ class Checks:
         result["checks_revision"] = (self._bump_checks(db, workspace["id"], identity) if written
                                      else self._target_revision(db, workspace["id"]))
         return result, []
+
+    def _command_check_notify(self, db, actor, envelope):
+        """One operator-planned notice. Resolve the destination at commit, never in a saved CLI request."""
+        target = envelope["target"]
+        if set(target) != {"workspace_id", "run_id", "check_id"} or envelope["args"]:
+            raise Refusal("INVALID_ARGUMENT", "A check notice names its outcome, run and check")
+        workspace = self._workspace(db, actor, target["workspace_id"])
+        coordinator = workspace["coordinator_id"]
+        if not coordinator or coordinator == actor:
+            raise Refusal("INVALID_RECIPIENT", "A check notice needs a coordinator other than its reporter")
+        check_id = _identifier(target["check_id"], "check_id")
+        run = db.execute("SELECT u.* FROM check_runs u JOIN check_readings r ON r.run_id=u.id "
+                         "WHERE u.id=? AND u.workspace_id=? AND r.check_id=? AND u.recorded_by=? "
+                         "AND u.source='release-check' AND u.trial_of IS NULL AND u.base_for_commit IS NULL",
+                         (_identifier(target["run_id"], "run_id"), workspace["id"], check_id, actor)).fetchone()
+        if not run:
+            raise Refusal("FORBIDDEN", "Only the reporter of a recorded release check can send its notice")
+        notice = next((n for step in _loads(run["steps"], []) if isinstance(step, dict) and step.get("name") == speed_checks.STEP
+                       for n in step.get("deploy_notices", []) if n["check_id"] == check_id), None)
+        if not notice:
+            raise Refusal("NOT_FOUND", "This check has no planned notice")
+        _, pending = _notice_receipt(db, run, notice)
+        if not pending or pending["operation"] != envelope["operation_id"]:
+            raise Refusal("REVISION_CONFLICT", "Read the outstanding check notices before sending")
+        live = db.execute("SELECT commit_sha FROM releases ORDER BY number DESC LIMIT 1").fetchone()
+        if not live or not db.execute("SELECT 1 FROM check_runs WHERE id=?", (
+                run_id(workspace["id"], live[0], run["started_ms"], "release-check", run["commit_sha"]),)).fetchone():
+            raise Refusal("REVISION_CONFLICT", "The comparison is no longer against the live release")
+        if db.execute("SELECT 1 FROM check_allowances WHERE workspace_id=? AND check_id=? AND commit_sha=? AND kind='worse'",
+                      (workspace["id"], check_id, run["commit_sha"])).fetchone():
+            raise Refusal("REVISION_CONFLICT", "The owner has accepted this check")
+        topic = notice["topic_id"]
+        args = {"body": notice["body"], "intent": "tell", "addressees": [coordinator],
+                "subjects": [{"kind": "check", "ref": check_id}]}
+        if topic and db.execute("SELECT 1 FROM topics WHERE id=? AND workspace_id=? AND state<>'done' "
+                                "AND archived=0 AND replaced_by IS NULL", (topic, workspace["id"])).fetchone():
+            root = self._fix_root(db, topic)
+            if root:
+                args.update(reply_to=root, exchange="Release checks", reply_without_quote="This is a new measurement of the same check.")
+            else:
+                args["divergence_reason"] = "This check has no public message to reply to."
+        else:
+            topic = "t-" + uuid.uuid4().hex
+            self._topic_unused(db, topic)
+            self._open_topic(db, actor, topic, workspace["id"], notice["title"], [coordinator],
+                             Refusal("EMPTY_TITLE", "A check notice needs a title"))
+            args["divergence_reason"] = "This check needs a new fix dossier."
+        return self._command_message_post(db, actor, dict(envelope, target={"topic_id": topic}, args=args))
 
     def _command_check_accept_worse(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
@@ -1309,13 +1354,7 @@ class Checks:
                     "AND json_extract(outcome,'$.status')='committed'", (actor, note["operation"])).fetchone()):
                 note = None
             accepted = {a["check_id"] for a in allowances if a["kind"] == "worse"}
-            pending = []
-            for notice in report["notices"]:
-                if notice["check_id"] in accepted:
-                    continue
-                known = fix_topics.get(notice["check_id"]) or {}
-                pending.append(dict(notice, coordinator=workspace["coordinator_id"],
-                                    topic_id=known.get("topic_id"), reply_to=known.get("reply_to")))
+            pending = [notice for notice in report["notices"] if notice["check_id"] not in accepted]
             if note or pending:
                 reports.append({"run_id": run_id, "note": note, "notices": pending})
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "reader": actor, "coordinator": workspace["coordinator_id"],
@@ -1346,9 +1385,13 @@ class Checks:
                 break
         if not row:
             return None
-        root = db.execute("SELECT id FROM messages WHERE topic_id=? AND private_to IS NULL AND reply_to IS NULL "
-                          "ORDER BY seq LIMIT 1", (row[0],)).fetchone()
-        return {"topic_id": row[0], "commit": row[1], "reply_to": root[0] if root else None}
+        return {"topic_id": row[0], "commit": row[1], "reply_to": self._fix_root(db, row[0])}
+
+    def _fix_root(self, db, topic):
+        root = db.execute("SELECT m.id FROM messages m WHERE m.topic_id=? AND m.private_to IS NULL AND m.reply_to IS NULL "
+                          "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent') "
+                          "ORDER BY m.seq LIMIT 1", (topic,)).fetchone()
+        return root[0] if root else None
 
 
 def _is_measure(checks, check_id):

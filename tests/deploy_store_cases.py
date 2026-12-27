@@ -199,7 +199,7 @@ class DeployAgainstStoreCases:
         attempted = []
 
         def reject(config, verb, *args):
-            if verb == "reply":
+            if verb == "check-notify":
                 attempted.append(args[args.index("--operation") + 1])
                 self.speed_snapshot()
                 self.assertEqual(self.sql("SELECT note FROM pipeline_stage_entries WHERE piece_id=? AND left_ms IS NULL",
@@ -209,7 +209,7 @@ class DeployAgainstStoreCases:
             return write(config, verb, *args)
 
         with mock.patch.object(deploy, "as_reporter", side_effect=reject):
-            self.assertIn("reply was not written", self.deploy())
+            self.assertIn("check-notify was not written", self.deploy())
         original = self.speed_snapshot()
         self.assertEqual(self.speed_messages(), [])
         self.assertEqual(self.live_view()["fix_topics"][self.speed_check]["commit"], SHA)
@@ -223,7 +223,7 @@ class DeployAgainstStoreCases:
 
         def lose(config, verb, *args):
             result = write(config, verb, *args)
-            if verb == "reply":
+            if verb == "check-notify":
                 attempted.append(args[args.index("--operation") + 1])
                 raise deploy.Refused("lost answer")
             return result
@@ -238,6 +238,42 @@ class DeployAgainstStoreCases:
         self.assertEqual(json.loads(addressed), ["outsider"])
         self.assertIn("[Measurements](https://theseus.example/?measurements=w1)", body)
         self.assertEqual(self.speed_snapshot(), original)
+        self.assertEqual(self.live_view()["speed_reports"], [])
+
+    def test_speed_outbox_saved_before_dispatch_survives_a_changed_destination(self):
+        self.speed_pair(existing=True)
+        dispatch = cli.Agent.dispatch
+        saved = []
+
+        def stop(agent, directory, request, send=None):
+            command = request["command"]
+            if command["kind"] == "check.notify":
+                path = directory / (command["operation_id"] + ".request.json")
+                saved.append((path, path.read_bytes(), command))
+                raise cli.Failed(1)
+            return dispatch(agent, directory, request, send)
+
+        with mock.patch.object(cli.Agent, "dispatch", new=stop):
+            self.assertIn("check-notify was not written", self.deploy())
+        [(path, original, command)] = saved
+        rows = self.speed_snapshot()
+        operation = command["operation_id"]
+        self.assertEqual(self.sql("SELECT id FROM operations WHERE actor_id='agent-b' AND id=?", (operation,)), [])
+        self.assertEqual(self.speed_messages(), [])
+        self.assertEqual(command["args"], {})
+        self.assertEqual(set(command["target"]), {"workspace_id", "run_id", "check_id"})
+        self.rejected(self.command("check.notify", {}, command["target"], actor="owner"), "FORBIDDEN")
+        self.rejected(self.command("check.notify", {}, command["target"], actor="agent-b"), "REVISION_CONFLICT")
+        version = self.sql("SELECT version FROM topics WHERE id='t1'")[0][0]
+        self.committed(self.command("topic.update", {"archived": True}, {"topic_id": "t1"}, {"topic_revision": version}))
+        self.assertIn("pending owner acceptance", self.deploy())
+        self.assertIn("pending owner acceptance", self.deploy())
+        self.assertEqual(path.read_bytes(), original)
+        [(topic, parent, _)] = self.speed_messages()
+        self.assertNotEqual(topic, "t1")
+        self.assertIsNone(parent)
+        self.assertEqual(self.sql("SELECT topic_id FROM messages WHERE author_id='agent-b' AND operation_id=?", (operation,)), [(topic,)])
+        self.assertEqual(self.speed_snapshot(), rows)
         self.assertEqual(self.live_view()["speed_reports"], [])
 
     def test_speed_archived_destination_and_racing_note_use_a_new_topic_and_keep_the_human_note(self):
@@ -273,7 +309,7 @@ class DeployAgainstStoreCases:
 
         def stop(config, verb, *args):
             attempts.append(verb)
-            if verb == "start" and attempts.count("start") == 1:
+            if verb == "check-notify" and attempts.count("check-notify") == 1:
                 raise deploy.Refused("notice offline")
             result = write(config, verb, *args)
             if verb == "stage-note":
@@ -288,7 +324,7 @@ class DeployAgainstStoreCases:
             self.assertEqual(len(self.speed_messages()), 1)
             self.assertIn("pending owner acceptance", self.deploy())
             self.assertIn("pending owner acceptance", self.deploy())
-        self.assertEqual(attempts, ["stage-note", "start", "start", "start"])
+        self.assertEqual(attempts, ["stage-note", "check-notify", "check-notify", "check-notify"])
         self.assertEqual(self.sql("SELECT note FROM pipeline_stage_entries WHERE piece_id=? AND left_ms IS NULL",
                                   (self.release,)), [("Operator investigation",)])
         self.assertEqual(self.sql("SELECT count(*) FROM operations WHERE actor_id='agent-b' AND kind='pipeline.stage_note' "

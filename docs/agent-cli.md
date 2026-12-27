@@ -1079,6 +1079,11 @@ checks.
 - `check-define OUTCOME FILE` writes a check's next definition from JSON. Its
   optional `proves` names which words of the target the check proves, quoted
   or in short; the outcome page shows it under the check.
+- `check-notify OUTCOME RUN CHECK --operation ID` delivers one planned notice
+  from a recorded speed hold. Only the original reporter can send it. Use the
+  operation from `checks OUTCOME --live COMMIT`. The request identifies the
+  check and run. Core resolves the current coordinator and public destination
+  when it commits, so recovery sends exactly the saved request.
 - `check-report OUTCOME FILE` records a run of the outcome's checks from JSON
   (a `reported` run, by hand or by a member); `accept-worse OUTCOME CHECK RUN
   TEXT` is the owner accepting that one measure got worse at that run.

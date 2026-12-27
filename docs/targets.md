@@ -178,6 +178,12 @@ gets its hold note before any notice. A failed reading with a planned notice
 holds even before a new topic exists. The live checks view returns the
 remaining notices to the same reporter for that candidate and base. It
 resolves a new fix topic from the reporter's committed public message.
+The reporter sends `check.notify` with target `{workspace_id, run_id, check_id}`,
+empty arguments and the planned operation. This request contains no recipient
+or message text. In the same transaction Core verifies the operator's stored
+plan, reporter, live base, owner allowances and operation, addresses the current
+coordinator and publishes the stored words. It replies to the public opening
+of the planned fix topic if still open, otherwise it starts a new topic.
 The hold note names the original release, stage entry, piece revision and
 write. Recovery skips a committed note or a changed entry or revision, so
 a later note survives. A retry checks public receipts before routing pending

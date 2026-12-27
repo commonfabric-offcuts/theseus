@@ -818,7 +818,7 @@ def names(items):
 
 
 def plan_notices(config, sha, view, found, summary, speed_ids, held_base):
-    """Freeze the audience, destination and words before recording the paired run."""
+    """Plan the words and intended dossier. Core checks the destination at commit for a speed hold."""
     release = view["candidate_release"]
     notices = []
     for item in found:
@@ -864,21 +864,24 @@ def send_notice(config, notice):
                   "--exchange", "Release checks"]
     else:
         target = ["post", topic]
-        if operation.startswith("speed-"):
-            target.extend(["--divergence-reason", "This check has no public message to reply to."])
     as_reporter(config, *target, "--tells", notice["coordinator"], "--subject", "check:" + check_id,
                 "--operation", operation, notice["body"])
     return topic
 
 
-def tell_worse(config, notices):
+def tell_worse(config, notices, run_id=None):
     """Attempt independent recorded notices even if a previous destination refused delivery."""
     told, failures = {}, []
     for notice in notices:
         try:
-            told[notice["check_id"]] = send_notice(config, notice)
+            if run_id is None:
+                told[notice["check_id"]] = send_notice(config, notice)
+            else:
+                result = as_reporter(config, "check-notify", config.outcome, run_id, notice["check_id"],
+                                     "--operation", notice["operation"])
+                told[notice["check_id"]] = result["topic"]["id"]
         except (Refused, OSError) as error:
-            if not (notice["operation"] or "").startswith("speed-"):
+            if run_id is None:
                 raise
             failures.append(str(error))
     if failures:
@@ -912,6 +915,7 @@ def record_run(config, evidence, view, measured, found, topics, stage_note=None)
             else:
                 as_reporter(config, "stage-note", piece["id"], words)
             result["held"] = {"piece": piece["id"], "note": words}
+        return wrote.stdout
     finally:
         record(evidence, "02-run", result)
 
@@ -921,14 +925,20 @@ def report_checks(config, evidence, sha, view, measured, found, summary):
     speed_ids = {check["check_id"] for check in view["checks"] if check["source"] in speed_checks.SOURCES}
     held = any(item["check_id"] in speed_ids and item["kind"] == "failed" for item in found)
     notices = plan_notices(config, sha, view, found, summary, speed_ids, measured["base"]["commit"] if held else None)
+    run_id = None
     if held:
         note = (dict(view["speed_stage"], operation=notices[0]["operation"] + "-note", words="Held: %s got worse." % names(found))
                 if view["speed_stage"] else None)
         steps = [dict(step, deploy_notices=notices, hold_note=note)
                  if step["name"] == speed_checks.STEP else step for step in measured["steps"]]
         known = {notice["check_id"]: notice["topic_id"] for notice in notices if notice["topic_id"]}
-        record_run(config, evidence, view, dict(measured, steps=steps), found, known, note)
-    told = tell_worse(config, notices)
+        output = record_run(config, evidence, view, dict(measured, steps=steps), found, known, note)
+        try:
+            run_id = json.loads(output)["run_id"]
+        except (ValueError, TypeError, KeyError):
+            pass
+        require(isinstance(run_id, str) and run_id, "the speed run was not confirmed by id; nothing was stopped")
+    told = tell_worse(config, notices, run_id)
     record(evidence, "02-worse", {"told": told})
     if not held:
         record_run(config, evidence, view, measured, found, told)
@@ -940,7 +950,7 @@ def retry_notices(config, evidence, view):
         if pending["note"]:
             write_hold_note(config, pending["note"])
         if pending["notices"]:
-            told = tell_worse(config, pending["notices"])
+            told = tell_worse(config, pending["notices"], pending["run_id"])
             record(evidence, "02-worse", {"run_id": pending["run_id"], "told": told})
 
 
