@@ -925,6 +925,8 @@ def report_checks(config, evidence, sha, view, measured, found, summary):
     speed_ids = {check["check_id"] for check in view["checks"] if check["source"] in speed_checks.SOURCES}
     held = any(item["check_id"] in speed_ids and item["kind"] == "failed" for item in found)
     notices = plan_notices(config, sha, view, found, summary, speed_ids, measured["base"]["commit"] if held else None)
+    if any(step["name"] == speed_checks.STEP for step in measured["steps"]):
+        measured = dict(measured, expected_speed_hold=view["speed_hold_revision"])
     run_id = None
     if held:
         note = (dict(view["speed_stage"], operation=notices[0]["operation"] + "-note", words="Held: %s got worse." % names(found))
@@ -1386,7 +1388,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                     "the reporter, %s, must be a member of %s and not its coordinator (%s); nothing was stopped"
                     % (view["reader"], config.outcome, view["coordinator"]))
             if not dry and any(c["source"] in speed_checks.SOURCES and not c.get("retired_why") for c in view["checks"]):
-                require(isinstance(view.get("speed_reports"), list) and "speed_stage" in view,
+                require(isinstance(view.get("speed_reports"), list) and "speed_stage" in view and "speed_hold_revision" in view,
                         "the live release cannot recover speed notices yet; use its matching deploy tool; nothing was stopped")
                 if view.get("speed_holds"):
                     retry_notices(config, evidence, view)

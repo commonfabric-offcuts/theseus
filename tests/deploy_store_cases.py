@@ -142,6 +142,7 @@ class DeployAgainstStoreCases:
         self.addCleanup(trees.stop)
         self.measure = measure.start()
         self.addCleanup(measure.stop)
+        return pair
 
     def speed_snapshot(self, expected_holds=1):
         rows = self.sql("SELECT u.id,u.commit_sha,u.base_for_commit,r.check_id,r.value,r.detail FROM check_runs u "
@@ -241,7 +242,8 @@ class DeployAgainstStoreCases:
         self.assertEqual(self.live_view()["speed_reports"], [])
 
     def test_speed_outbox_saved_before_dispatch_survives_a_changed_destination(self):
-        self.speed_pair(existing=True)
+        sample = json.dumps(self.speed_pair(existing=True))
+        stale = self.live_view()
         dispatch = cli.Agent.dispatch
         saved = []
 
@@ -262,6 +264,29 @@ class DeployAgainstStoreCases:
         self.assertEqual(self.speed_messages(), [])
         self.assertEqual(command["args"], {})
         self.assertEqual(set(command["target"]), {"workspace_id", "run_id", "check_id"})
+        recorded = json.loads((self.evidence / "checks-run.json").read_text())
+        self.assertEqual(recorded["expected_speed_hold"], stale["speed_hold_revision"])
+        winner = command["target"]["run_id"]
+        self.assertEqual(self.live_view()["speed_hold_revision"], winner)
+        replay = self.store.record_checks(recorded, "agent-b")
+        self.assertEqual(replay["run_id"], winner)
+        self.assertFalse(replay["recorded"])
+
+        # Two other deploys already read the old view. Neither a second hold nor a
+        # passing pair can take over the retry or displace the original readings.
+        for minute, value in enumerate((241, 190), 1):
+            other = json.loads(sample)
+            at = "2026-11-07T06:%02d:00-08:00" % minute
+            other.update(started_at=at, finished_at=at)
+            other["steps"][0]["series"][speed_checks.PREFIX + "outcome-card"] = [value] * 3
+            with self.subTest(value=value), mock.patch.object(deploy, "live_checks", return_value=stale), \
+                    mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}]), \
+                    mock.patch.object(deploy.release_speed, "measure", return_value=other):
+                self.assertIn("SPEED_HOLD_CHANGED", self.deploy())
+                self.assertEqual(self.speed_snapshot(), rows)
+                self.assertEqual(path.read_bytes(), original)
+                self.assertEqual(self.speed_messages(), [])
+
         self.rejected(self.command("check.notify", {}, command["target"], actor="owner"), "FORBIDDEN")
         self.rejected(self.command("check.notify", {}, command["target"], actor="agent-b"), "REVISION_CONFLICT")
         version = self.sql("SELECT version FROM topics WHERE id='t1'")[0][0]

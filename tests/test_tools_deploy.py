@@ -3043,6 +3043,7 @@ def live_view(units=900, coordinator="agent-a", allowances=(), reader="agent-b",
             "members": ["agent-a", "agent-b"], "checks": [UNITS_CHECK],
             "live": {"run_id": "run-19", "commit": HEAD, "tools": {"release-check": "theseus-release-check"}},
             "readings": {"units": {"result": "passed", "value": units, "detail": {}}} if units is not None else {},
+            "speed_hold_revision": None,
             "speed_stage": {"piece": piece["id"], "entry": 42, "revision": 4} if piece else None,
             "allowances": list(allowances), "speed_reports": [], "fix_topics": {"units": fix_topic}, "candidate_release": 20, "release_piece": piece}
 
@@ -3174,13 +3175,14 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
                 deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, None, view)
 
     def test_a_tool_installed_before_its_matching_core_stops_before_measuring(self):
-        view = dict(live_view(), checks=speed_checks.definitions())
-        del view["speed_reports"]
-        host = ChecksHost(self.config, checks=[(json.dumps(view), 0)])
-        with mock.patch.object(deploy.release_speed, "confirm") as compare:
-            self.assertIn("cannot recover speed notices", self.refused(host))
-        compare.assert_not_called()
-        self.assertFalse(host.recorded_runs or self.kills)
+        for missing in ("speed_reports", "speed_hold_revision", "speed_stage"):
+            view = dict(live_view(), checks=speed_checks.definitions())
+            del view[missing]
+            host = ChecksHost(self.config, checks=[(json.dumps(view), 0)])
+            with self.subTest(missing=missing), mock.patch.object(deploy.release_speed, "confirm") as compare:
+                self.assertIn("cannot recover speed notices", self.refused(host))
+                compare.assert_not_called()
+                self.assertFalse(host.recorded_runs or self.kills)
 
     def test_a_speed_check_holds_a_train_before_anything_stops(self):
         check = speed_checks.definitions()[0]
@@ -3284,6 +3286,7 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         self.assertEqual((latest["worse"][0]["now"], latest["worse"][0]["base"]), (173, 115))
         written = json.loads((self.evidence / "checks-run.json").read_text())
         self.assertEqual((written["started_at"], written["finished_at"]), (retry["started_at"], retry["finished_at"]))
+        self.assertEqual(written["expected_speed_hold"], stopped["run_id"])
         self.assertEqual(written["base"]["started_at"], written["started_at"])
         self.assertEqual(self.summary.read_bytes(), summary_bytes)
         self.assertEqual(self.kills, [])

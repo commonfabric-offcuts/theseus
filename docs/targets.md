@@ -178,6 +178,14 @@ gets its hold note before any notice. A failed reading with a planned notice
 holds even before a new topic exists. The live checks view returns the
 remaining notices to the same reporter for that candidate and base. It
 resolves a new fix topic from the reporter's committed public message.
+The live view also names the most recently recorded hold for this candidate
+in `speed_hold_revision`, even after owner acceptance. The reporter supplies
+that value as `expected_speed_hold` on each paired run. Before inserting the
+pair, Core checks it under the write lock. If another deploy has recorded a
+hold since the read, `SPEED_HOLD_CHANGED` refuses the entire stale pair,
+even a passing one. Replaying the identical run still confirms the original
+receipt. This keeps a saved notice tied to its original run across retries.
+
 The reporter sends `check.notify` with target `{workspace_id, run_id, check_id}`,
 empty arguments and the planned operation. This request contains no recipient
 or message text. In the same transaction Core verifies the operator's stored

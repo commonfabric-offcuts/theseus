@@ -142,6 +142,18 @@ def run_id(workspace_id, commit, started_ms, source, base_for=None, trial_of=Non
     return "r-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
 
 
+def _latest_speed_hold(db, workspace_id, commit):
+    """Use insertion order, not the clocks on two reporters. Acceptance keeps this revision."""
+    if not commit:
+        return None
+    row = db.execute("SELECT u.id FROM check_runs u WHERE u.workspace_id=? AND u.commit_sha=? "
+                     "AND u.source='release-check' AND u.trial_of IS NULL AND u.base_for_commit IS NULL "
+                     "AND EXISTS (SELECT 1 FROM json_each(u.steps) step WHERE CASE WHEN step.type='object' "
+                     "THEN json_type(step.value,'$.deploy_notices')='array' END) "
+                     "ORDER BY u.rowid DESC LIMIT 1", (workspace_id, commit)).fetchone()
+    return row[0] if row else None
+
+
 def _notice_receipt(db, run, notice):
     """A lost answer reuses its operation. Only a final, recorded rejection permits another one."""
     reporter = run["recorded_by"]
@@ -615,7 +627,8 @@ class Checks:
         version = self._bump_checks(db, workspace["id"], definition["check_id"])
         return {"workspace_id": workspace["id"], "check_id": definition["check_id"], "revision": revision, "checks_revision": version}, []
 
-    def _write_run(self, db, actor, workspace_id, run, readings, source, base_for=None, imported=False, *, operator=False):
+    def _write_run(self, db, actor, workspace_id, run, readings, source, base_for=None, imported=False, *,
+                   operator=False, expected_speed_hold=None):
         """One run and its readings, immutable: the same run again is the stored one; a different one with its identity is refused."""
         commit = run.get("commit_sha", run.get("commit"))
         if commit is not None and (not isinstance(commit, str) or len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit)):
@@ -667,6 +680,11 @@ class Checks:
             if not same:
                 raise Refusal("RUN_EXISTS", "A different run with this identity is already recorded")
             return identity, False
+        # An exact replay above can still recover its receipt. A stale new pair must not
+        # change the run_id for a notice already saved in the reporter's outbox.
+        if (operator and any(isinstance(step, dict) and step.get("name") == speed_checks.STEP for step in steps)
+                and _latest_speed_hold(db, workspace_id, commit) != expected_speed_hold):
+            raise Refusal("SPEED_HOLD_CHANGED", "Another deploy recorded a speed hold for this candidate. Read the live checks again.")
         db.execute("INSERT INTO check_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", row)
         db.executemany("INSERT INTO check_readings VALUES (?,?,?,?,?,?,?,?,?)", values)
         return identity, True
@@ -1362,6 +1380,7 @@ class Checks:
                 "checks": context["checks"], "live": {"run_id": run["id"], "commit": run["commit_sha"], "tools": run["tools"]} if run else None,
                 "readings": readings, "allowances": allowances,
                 "speed_holds": holds, "speed_reports": reports, "speed_stage": stage,
+                "speed_hold_revision": _latest_speed_hold(db, workspace["id"], commit),
                 "candidate_release": self._next_release(db),
                 "has_deploy_stage": any(stage["stage_id"] == "deploy" and stage["scope"] == "release"
                                         for stage in self._stages(db, workspace["id"])),
@@ -1415,7 +1434,8 @@ def record_checks(store, db, run, actor):
     if piece is not None and not db.execute("SELECT 1 FROM releases WHERE commit_sha=?", (run.get("commit"),)).fetchone():
         # A candidate's readings are the release's, whatever commit it is (D18, D35).
         readings = [dict(reading, piece_id=piece["id"]) if isinstance(reading, dict) else reading for reading in readings]
-    identity, written = store._write_run(db, actor, workspace_id, body, readings, "release-check", operator=True)
+    identity, written = store._write_run(db, actor, workspace_id, body, readings, "release-check",
+                                         operator=True, expected_speed_hold=run.get("expected_speed_hold"))
     base = run.get("base")
     if base:
         body = {key: base.get(key) for key in ("commit", "started_at", "finished_at", "tools", "steps", "note")}
