@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { openingTopic } from '../web/topic-opening.mjs';
+import { checkedView } from '../web/freshness.mjs';
+import { ownWithdrawnQuestion } from '../web/question-withdrawal.mjs';
 
 // Exercise the app's real handlers. Native tests cover focus and geometry.
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
@@ -13,7 +16,7 @@ function run(code, env) {
   return new Function(...Object.keys(env), code)(...Object.values(env));
 }
 const handlers = between('function landOn(id,', '// The header New act');
-function fixture({ row = true, visible = true, height = 330, projected = 'ask', resident = true } = {}) {
+function fixture({ row = true, visible = true, height = 330, projected = 'ask', resident = true, withdrawn = false } = {}) {
   const calls = [];
   const target = (name, shown) => ({
     dataset: { id: projected }, getClientRects: () => shown ? [{}] : [],
@@ -27,13 +30,14 @@ function fixture({ row = true, visible = true, height = 330, projected = 'ask', 
   card.closest = selector => selector === '.reply-stack' ? section : null;
   const messages = new Map([['root', { id: 'root' }]]);
   const ask = { id: 'ask', stack_position: { root_id: 'root' } };
+  if (withdrawn) Object.assign(ask, { intent: 'ask', author_id: 'reader', withdrawal: { note: 'Question withdrawn' } });
   if (resident) messages.set('ask', ask);
   const env = {
     windowReadSerial: 0, listAccessEpoch: 1, windowTargets: new Set(), document, retired: false,
     topicUnavailable: false, topic: { id: 'topic' }, singleDossier: null, shell: {}, messageWindows: null,
     registry: { generation: 1, cleanup: { foreground: () => ({ release() {}, read: fn => fn() }) } },
     views: { messages, dossierPaging: {}, messagesPage: () => true }, feedMessages: () => messages,
-    bootstrap: { actor: 'reader' }, ownWithdrawnQuestion: () => false, CSS: { escape: id => id },
+    bootstrap: { actor: 'reader' }, ownWithdrawnQuestion, CSS: { escape: id => id },
     checkedView: value => value, api: { view: (name, args) => { calls.push([name, args]); return {}; } },
     loadDossierMembers: async (root, cursor, wanted, current, options) => {
       assert.ok(current());
@@ -170,4 +174,110 @@ for (const land of ['question', 'dossier']) test('1482 ' + land + ' owns the ini
     assert.deepEqual(calls.slice(1), cancel ? ['finished'] :
       [[env.route.message, 9, true, land === 'dossier', land === 'question'], 'finished']);
   }
+});
+
+test('1869 a confirmed position cannot revive a withdrawn Ask on the cover or substitute another card', async () => {
+  for (const resident of [true, false]) for (const cover of [true, false]) {
+    const f = fixture({ resident, withdrawn: true });
+    assert.equal(await f.jump(cover), !cover);
+    assert.deepEqual(f.calls.filter(call => call[0] !== 'page'), cover ? [] : [['reader', 'ask']]);
+  }
+});
+
+// Run the page's opening and arrival branches together. A route-only test would
+// miss a snapshot that was admitted by the shell but discarded by the page.
+const id = 't-' + '8'.repeat(32);
+const bootstrap = { instance_id: 'instance', actor: 'reader' };
+const admission = between("  const anchored = route.kind === 'topic'", '  if (!opening && openingBackground)');
+const arrival = between('    if (anchored && anchoredLand) {', '    } else if (anchored) {') + '}';
+const wait = between('async function landOnTopicWait(', '// The header New act');
+const message = 'm-' + '8'.repeat(32);
+async function openLanding(land, { prepared = false, code, checking = false, newer = false, replaced = false } = {}) {
+  const route = { kind: 'topic', id, message, land }, calls = [], landed = [], tasks = [];
+  const landing = { instance_id: bootstrap.instance_id, topic_id: id, source_ref: { kind: 'message', id: message },
+    dossier: { root_id: 'original' }, seq: 9 };
+  const api = { view: async (name, args) => {
+    calls.push([name, args]);
+    if (name === 'source') return landing;
+    assert.equal(name, 'topic_dossier_counts');
+    return { instance_id: bootstrap.instance_id, waiting_by_author: {
+      agent: { first_message_id: 'replacement', first_is_question: true } } };
+  } };
+  // The view's binding checks and error classification are covered in ui_topic_opening.
+  const readTopicOpening = async (_api, _bootstrap, topic_id, _options, _dismissals, message_id) => {
+    calls.push(['topic_opening', { topic_id, message_id }]);
+    if (['FORBIDDEN', 'NOT_FOUND'].includes(code)) throw Object.assign(Error(code), { code });
+    return code ? null : { commit: 16, landing };
+  };
+  const snapshot = prepared ? await readTopicOpening(api, bootstrap, id, undefined, null, message) : undefined;
+  const env = {
+    route, bootstrap, api, readTopicOpening, checkedView, openingId: openingTopic(route), topicId: id,
+    preparedOpening: prepared ? { snapshot: () => snapshot } : undefined, supersededOpening: () => false,
+    notebookReturning: () => false, shell: { rename() {} }, location: {}, readingGesture: 0, retired: false,
+    firstReading: Promise.resolve(), arrivalNavigation: 1, landingSerial: 1, still: () => true,
+    run: fn => tasks.push(fn()), finishDossierArrival() {},
+    topic: { id, asks: checking ? [{ message_id: message, checking: true }] : [] },
+    listAccessEpoch: 0, topicUnavailable: false, authorityReviewPending: () => false, reader: null,
+    registry: { cleanup: { list: fn => fn({}) } }, views: {}, showLine() {}, $() {},
+    validDossierCounts: answer => answer, firstActiveQuestionOf: () => null,
+    dossierRootForMessage: async key => { calls.push(['lookup', key]); return 'original'; },
+    singleDossier: { enabled: true }, prepareSingleDossier: async () => true, releaseTopArrivals() {},
+    feedMessages: () => new Map(), pendingPayload: () => true,
+    coverOf: () => ({ owner: 'reader', payload: { message_id: 'other' } }),
+    messageWindows: { landCoverWait: (root, key) => replaced ? null : ({ focus() { landed.push({ root, key }); } }),
+      restoreForLanding() {} }, lightWaitingCard() {},
+    landOnMessage: (key, options) => { landed.push({ key, ...options }); return true; },
+    stayedWhy: error => { throw error.cause ?? error; }, newer,
+  };
+  if (replaced) env.views.dossierPaging = {};
+  const opening = await run('return (async () => {\n' + wait + admission +
+    'const freshOpening = () => newer ? null : opening;\n' + arrival + '\nreturn opening; })()', env);
+  await Promise.all(tasks);
+  return { calls, landed, opening, landing };
+}
+
+for (const land of ['waiting', 'preview', 'question', 'cover']) {
+  test('1869 ' + land + ' consumes one authorized position on a cold and a prepared move', async () => {
+    const route = { kind: 'topic', id, message, land };
+    assert.equal(openingTopic(route), id);
+    for (const extra of [{ message: '' }, { id: 'label' }, { page: 'p', revision: '1' }, { act: 'rename' }, { at: 'waiting' }])
+      assert.equal(openingTopic({ ...route, ...extra }), null);
+    for (const prepared of [false, true]) {
+      const { opening, landing, landed, calls } = await openLanding(land, { prepared });
+      assert.deepEqual(calls, [['topic_opening', { topic_id: id, message_id: message }]]);
+      assert.equal(opening.landing, landing);
+      assert.equal(landed.length, 1);
+      const [target] = landed;
+      assert.equal(target.key, message);
+      if (land === 'preview') assert.equal(target.root, 'original');
+      else {
+        assert.equal(target.source, landing);
+        assert.equal(target.exact, true);
+        assert.equal(target.question, land !== 'waiting');
+        assert.equal(Boolean(target.foldCover), land === 'cover');
+      }
+    }
+  });
+
+  test('1869 ' + land + ' keeps refusal and fallback distinct', async () => {
+    for (const code of ['FORBIDDEN', 'NOT_FOUND'])
+      await assert.rejects(openLanding(land, { code }), error => error.code === code);
+    for (const code of ['DATABASE_BUSY', 'VIEW_TOO_LARGE']) for (const prepared of [false, true]) {
+      const { opening, calls, landed } = await openLanding(land, { prepared, code });
+      assert.equal(opening, null);
+      assert.deepEqual(landed.map(target => target.key), [message]);
+      assert.deepEqual(calls.map(([name]) => name), ['question', 'cover'].includes(land)
+        ? ['topic_opening', 'source'] : land === 'preview' ? ['topic_opening', 'lookup'] : ['topic_opening']);
+    }
+  });
+}
+
+test('1869 a new wait uses its own position after Checking and a stale preview resolves its source again', async () => {
+  const { calls, landed } = await openLanding('waiting', { checking: true });
+  assert.deepEqual(calls.map(([name]) => name), ['topic_opening', 'topic_dossier_counts']);
+  assert.equal(landed[0].key, 'replacement');
+  assert.equal(landed[0].source, null);
+  const preview = await openLanding('preview', { newer: true });
+  assert.deepEqual(preview.calls.at(-1), ['lookup', message]);
+  await assert.rejects(openLanding('preview', { replaced: true }), /preview is no longer waiting/);
 });

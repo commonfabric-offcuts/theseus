@@ -6165,7 +6165,7 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
   return true;
 }
 // An explicit wait jump can need the current bounded summary.
-async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader = false, preview = false } = {}) {
+async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader = false, preview = false, position = null } = {}) {
   const id = topic.id, access = listAccessEpoch;
   const current = () => !retired && !topicUnavailable && !registry.disposed && !authorityReviewPending() &&
     serial === landingSerial && topic?.id === id && listAccessEpoch === access;
@@ -6179,7 +6179,7 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
     const checking = message && isChecking(message);
     // A snoozed preview is absent from the active waits. Resolve only its
     // named source and never substitute a different wait from the badge.
-    const coverWait = preview ? { first: await dossierRootForMessage(message), first_message_id: message } :
+    const coverWait = preview ? { first: position?.dossier.root_id ?? await dossierRootForMessage(message), first_message_id: message } :
       message && !checking && waits.find(wait => wait.first_message_id === message && !wait.first_is_question);
     if (!current()) return false;
     let ask = coverWait ? null : (checking ? null : message) ?? firstActiveQuestionOf(topic, bootstrap.actor);
@@ -6200,7 +6200,9 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
     if (ask) {
       // A Conversation Ask can be represented by its answer row on the cover.
       const question = fromHeader || topic.kind === 'conversation';
-      if (await landOnMessage(ask, { serial, current, exact: true, waiting: !question, question })) return true;
+      // The opening locates only the original message. A fresh wait can name a different Ask.
+      if (await landOnMessage(ask, { serial, current, exact: true, waiting: !question, question,
+        source: ask === message ? position : null })) return true;
     } else if (wait?.first) {
       const source = wait.first_message_id;
       const root = wait.first_dossier_source_id ? await dossierRootForMessage(source) : wait.first;
@@ -12320,7 +12322,9 @@ async function initialize() {
   // The saved feed position precedes topic, messages and Notebook startup reads.
   if (supersededOpening()) return;
   try {
-    if (!anchored) opening = await loadOpening();
+    // Named waits skip the ordinary source lookup above. Use the same authorized
+    // opening for their position, then let landOnTopicWait resolve the current wait.
+    if (!anchored || atWaiting) opening = await loadOpening();
   } catch (error) {
     if (supersededOpening()) return;
     throw error;
@@ -13973,7 +13977,8 @@ async function initialize() {
               return;
             }
             const question = anchoredLand === 'question' || anchoredLand === 'cover';
-            const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation, { preview: anchoredLand === 'preview' }) :
+            const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation, {
+              preview: anchoredLand === 'preview', position: freshOpening()?.landing }) :
               await landOnMessage(anchored, { serial: arrivalNavigation, current, dossier: anchoredDossier,
                 readClosed: !menuArrival, question, exact: question, foldCover: anchoredLand === 'cover', source: anchoredSource });
             if (!landed) return;
