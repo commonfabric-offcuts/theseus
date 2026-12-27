@@ -79,14 +79,14 @@ export function forYouSourceLinks(doc, text) {
   return links;
 }
 
-export function forYouRow(doc, wait, open, place = null, dossierLink = null) {
+export function forYouRow(doc, wait, open, place = null, dossierLink = null, completeCaption = false) {
   const row = element(doc, 'div', 'agent-card-wait-row');
   const words = element(doc, place ? 'strong' : 'span', 'agent-card-wait-source');
   if (wait.kind === 'release') words.textContent = wait.text;
   else if (place) {
     // Core folds the 280-character message excerpt and slices preview text at 280.
     // A bare address at the unmarked cut has no trustworthy end.
-    const partial = wait.kind === 'message' || (wait.ask_id && wait.edited_ms != null) ||
+    const partial = wait.kind === 'message' || (wait.ask_id && wait.edited_ms != null && !completeCaption) ||
       (wait.kind === 'preview' && [...wait.text].length >= waitExcerptCharacters);
     words.append(...forYouWords(doc, wait.text, { partial }));
   }

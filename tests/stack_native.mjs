@@ -6,6 +6,7 @@
 // that only repaints the page fails. Run from topic_reading_native.mjs, in
 // Chrome for Testing (reader_persistence_native.mjs --reading) and in Safari's
 // engine (webkit_native.mjs --reading). Screenshots are kept as stack-*.png.
+import { fixtureCommand, seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -40,6 +41,43 @@ export function assertDossier799Geometry(at) {
     'reply follows the real head (enclosureTolerancePx=0.5)');
   assert.ok(at.pageRight <= at.width + enclosureTolerancePx,
     'no sideways overflow (enclosureTolerancePx=0.5)');
+}
+
+// The same history as ui_http's dossier_deep, with explicit posting fields.
+// Both agents are participants before the first post. Read around the 19th
+// reply so only the target waits, with 118 later messages still in the way.
+async function deepDossier(control, facts, topic_id, words) {
+  let serial = 0;
+  const post = async (sender, body, to, reply_to) => {
+    const receipt = await seedMessage(control, { method: 'agent_message', topic_id, sender, body,
+      operation_id: `deep-${topic_id}-${serial++}`, whole_topic: true,
+      post_args: { ...(reply_to ? { reply_to } : {}), ...(to ? { addressees: [to], intent: 'tell' } : {}),
+        ...(reply_to && sender !== 'person' ? { no_exchange: 'Keep the deep reply chain unlabelled.' } : {}) } });
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
+    return receipt.result;
+  };
+  const rota = body => post('aim-ux', body, 'aim-core');
+  const reply = (mine, body, parent) => mine ? post('person', body, null, parent)
+    : post('aim-core', body, facts.actor, parent);
+  await rota('The seed trays went out this morning.');
+  const root = (await post('aim-core', 'A plan for the spring beds', facts.actor)).message_id;
+  let previous = root;
+  for (let depth = 1; depth < 19; depth++) {
+    previous = (await reply(depth % 2 === 1, `Bed ${depth}: more compost and a row of beans`, previous)).message_id;
+    await rota(`Watering rota note ${depth}`);
+  }
+  const { message_id: target, seq } = await reply(false, words, previous);
+  previous = target;
+  let newest;
+  for (let n = 0; n < 118; n++) {
+    if (n % 2) newest = await rota(`Rota line ${n} for the greenhouse`);
+    else previous = (await reply(n % 4 === 2, `Later reply ${n} about the beds`, previous)).message_id;
+  }
+  const read = (part, from_seq, through) => fixtureCommand(facts, `deep-${topic_id}-read-${part}`,
+    'topic.read_through', { topic_id }, { from_seq, seq: through });
+  await read('before', 0, seq - 1);
+  await read('after', seq + 1, newest.seq);
+  return { root, target, seq, newest: newest.message_id };
 }
 
 // helpers: what topic_reading_native.mjs's checks press and read with.
@@ -87,7 +125,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       try {
         await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Dossier heads in context' }] });
         let turn = 0;
-        const post = async (body, extra = {}) => keepReceipt(await control({ method: 'agent_message', topic_id: topic, source: 'topic',
+        const post = async (body, extra = {}) => keepReceipt(await seedMessage(control, { method: 'agent_message', topic_id: topic, source: 'topic',
           operation_id: `${topic}-post-${turn++}`, sender: other, addressees: [facts.actor], body, ...extra }), body).message_id;
         const rootWords = 'The actual distant first message.\nIts second line belongs to the source.';
         const root = await post(rootWords, { join: true });
@@ -399,7 +437,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const conversation = await control({ method: 'coordinator', operation_id: key + '-coordinator', coordinator: facts.agent });
       const topic = conversation.topic_id, ids = {};
       for (const [name, sender, reply] of [['root', 'person', null], ['root-answer', facts.agent, 'root'], ['a', 'person', 'root'], ['b', 'person', 'root'], ['answer', facts.agent, 'a']]) {
-        ids[name] = (await control({ method: 'agent_message', operation_id: key + '-' + name, topic_id: topic,
+        ids[name] = (await seedMessage(control, { method: 'agent_message', operation_id: key + '-' + name, topic_id: topic,
           sender, body: key + ' ' + name, ...(reply ? { reply_to: ids[reply] } : { whole_topic: true }) })).result.message_id;
       }
       for (const name of ['a', 'b']) await dossierFold(key, ids[name]);
@@ -1023,10 +1061,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       }
       await centre(p, filter); await press(p, device, filter);
       await becomes(async () => (await state()).visible, false, 'Show agent coordination hides the row');
-      const later = (await control({ method: 'agent_message', operation_id: topic + '-later', topic_id: topic, source: 'topic', sender: 'aim-ux', addressees: ['aim-core'], reply_to: ids.reply, body: 'Another internal check.' })).result.message_id;
+      const later = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-later', topic_id: topic, source: 'topic', sender: 'aim-ux', addressees: ['aim-core'], reply_to: ids.reply, body: 'Another internal check.' })).result.message_id;
       await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(later))}))`), 'new internal reply arrives');
       assert.equal((await state()).visible, false, 'agent replies do not make it reappear');
-      const human = (await control({ method: 'agent_message', operation_id: topic + '-human', topic_id: topic, source: 'topic', sender: 'aim-core', addressees: device === 'phone' ? [] : [facts.actor], reply_to: later, body: 'Now this needs your attention.' })).result.message_id;
+      const human = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-human', topic_id: topic, source: 'topic', sender: 'aim-core', addressees: device === 'phone' ? [] : [facts.actor], reply_to: later, body: 'Now this needs your attention.' })).result.message_id;
       await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(human))}))`), 'human-addressed reply arrives');
       await becomes(async () => (await state()).visible, true, 'a human-addressed reply brings the dossier back');
       assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(target)}).dataset.coordination`), '', 'mixed stack is not classified as agent-only');
@@ -1267,15 +1305,15 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await p.evaluate(`document.querySelector(${JSON.stringify(toggle)}).focus()`);
     await p.key('z', 4);
     await becomes(state, { compact: 'true', fold: 'head', coordination: 'agents' }, '⌘Z takes it back to its header alone');
-    const human = (await control({ method: 'agent_message', operation_id: topic + '-human', topic_id: topic, source: 'topic', sender: 'aim-core', addressees: [facts.actor], reply_to: ids.reply, body: 'Now this one is yours.' })).result.message_id;
+    const human = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-human', topic_id: topic, source: 'topic', sender: 'aim-core', addressees: [facts.actor], reply_to: ids.reply, body: 'Now this one is yours.' })).result.message_id;
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(human))}))`), 'the reply to the person arrives');
     await becomes(state, { compact: 'false', fold: 'folded', coordination: '' }, 'not agents\' alone now, the dossier left at its header shows latest plus unread');
     assert.ok((await look(p, { ...ids, human }, 'root')).rows.includes('human'), 'and the reply to the person shows in it');
     assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(toggle)}).getAttribute('aria-expanded')`), 'true', 'its chevron says it is open');
     await shot(p, 'stack-head-left-laptop');
     // A dossier between agents that arrives now still begins as its header alone.
-    const fresh = (await control({ method: 'agent_message', operation_id: topic + '-fresh', topic_id: topic, source: 'topic', sender: 'aim-core', addressees: ['aim-ux'], body: 'A new check between agents.' })).result.message_id;
-    await control({ method: 'agent_message', operation_id: topic + '-fresh-reply', topic_id: topic, source: 'topic', sender: 'aim-ux', addressees: ['aim-core'], reply_to: fresh, body: 'On it.' });
+    const fresh = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-fresh', topic_id: topic, source: 'topic', sender: 'aim-core', addressees: ['aim-ux'], body: 'A new check between agents.' })).result.message_id;
+    await seedMessage(control, { method: 'agent_message', operation_id: topic + '-fresh-reply', topic_id: topic, source: 'topic', sender: 'aim-ux', addressees: ['aim-core'], reply_to: fresh, body: 'On it.' });
     const freshStack = `#messages .reply-stack[data-stack="${fresh}"]`;
     await becomes(() => p.evaluate(`(s=>s&&{compact:s.dataset.compact,fold:s.dataset.fold})(document.querySelector(${JSON.stringify(freshStack)}))`), { compact: 'true', fold: 'head' },
       'a new agent-only dossier begins as its header alone');
@@ -1290,7 +1328,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       ['reply', { sender: 'aim-ux', reply_to: 'root', addressees: ['aim-core'], body: 'Internal answer.' }],
       ['single', { sender: 'aim-core', addressees: ['aim-ux'], body: 'Internal standalone.' }],
     ]);
-    const link = (await control({ method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
+    const link = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
       body: `[Reply](${facts.origin}/?topic=${topic}&message=${ids.reply}) and [Standalone](${facts.origin}/?topic=${topic}&message=${ids.single}).` })).result.message_id;
     const p = await open(topic, 'laptop', topic, ids.root);
     await keyTo(p, ids.root);
@@ -1451,7 +1489,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await choose(p, device, 'Move below More'); await until(below, 'put aside before someone answers');
       // More was explicitly opened; close it again without changing the durable act.
       if (await p.evaluate(`document.querySelector('.stack-more')?.getAttribute('aria-expanded')==='true'`)) await press(p, device, '.stack-more');
-      const answer = (await control({method:'agent_message',operation_id:topic+'-answer',topic_id:topic,source:'topic',sender:other,reply_to:own,addressees:[facts.actor],body:'Here is the new answer.'})).result.message_id;
+      const answer = (await seedMessage(control, {method:'agent_message',operation_id:topic+'-answer',topic_id:topic,source:'topic',sender:other,reply_to:own,addressees:[facts.actor],body:'Here is the new answer.'})).result.message_id;
       await until(async () => !await below(), 'another persons new reply brings it back in Core');
       await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(entry(answer))})?.getClientRects().length)`), 'the live page brings the dossier back with the answer');
       assert.deepEqual(p.errors, []); await p.close();
@@ -1476,7 +1514,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await menuOf(p,'laptop',ids.r34); await choose(p,'laptop','Move below More');
     await until(below,'the unloaded canonical root holds the move');
     await becomes(()=>p.evaluate(`Boolean(document.querySelector(${JSON.stringify(entry(ids.r34))})?.getClientRects().length)`),false,'the loaded fragment is hidden too');
-    const linking=(await control({method:'agent_message',operation_id:topic+'-link',topic_id:topic,source:'topic',sender:other,addressees:[facts.actor],
+    const linking=(await seedMessage(control, {method:'agent_message',operation_id:topic+'-link',topic_id:topic,source:'topic',sender:other,addressees:[facts.actor],
       body:`See ${facts.origin}/?topic=${topic}&message=${ids.r0} for the older message. Latest: ${facts.origin}/?topic=${topic}&message=${ids.r34}`,read:true})).result.message_id;
     await until(()=>p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(linking)+' a.words-link')}))`),'the separate linking message arrives');
     await centre(p,card(linking)+' a.words-link'); await p.point(card(linking)+' a.words-link');
@@ -1579,9 +1617,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   };
   // What these cases seed is read through at their end, as reading it on screen would, so the cases after them find the
   // counts of new messages as they were: a wider count on the phone header's Outcomes button can wrap its row at 320.
-  const readAll = topic => control({ method: 'agent_message', operation_id: `${topic}-read`, topic_id: topic, whole_topic: true, sender: other, body: 'That is all for now.', read: true });
+  const readAll = topic => seedMessage(control, { method: 'agent_message', operation_id: `${topic}-read`, topic_id: topic, whole_topic: true, sender: other, body: 'That is all for now.', read: true });
   const starSeed = topic => seed(topic, [['lone', { sender: other, join: true, addressees: [facts.actor], body: 'A note on the gate hinges.' }],
-    ['root', { sender: other, addressees: [facts.actor], body: 'Which paint for the porch?' }],
+    ['root', { sender: other, addressees: [facts.actor], body: 'The porch needs fresh paint.' }],
     ['one', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The grey from last spring.' }],
     ['two', { sender: other, reply_to: 'one', addressees: [facts.actor], body: 'Two coats, then the trim.' }]]);
 
@@ -1590,7 +1628,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const topic = `stack-title-star-${device}-${width}`;
       const ids = await seed(topic, [['other', { sender: other, join: true, addressees: [facts.actor], body: 'The shed list.' }],
         ['otherReply', { sender: other, reply_to: 'other', addressees: [facts.actor], body: 'Nails and a level.' }],
-        ['root', { sender: other, addressees: [facts.actor], body: 'Which paint for the porch?' }],
+        ['root', { sender: other, addressees: [facts.actor], body: 'The porch needs fresh paint.' }],
         ['one', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The grey from last spring.' }],
         ['two', { sender: other, reply_to: 'one', addressees: [facts.actor], body: 'Two coats, then the trim.' }]]);
       const p = await open(topic, device, topic, ids.root);
@@ -2015,7 +2053,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await control({ method: 'navigation_workspaces', workspaces: [{ id: name, title: name, team: ['fable'], coordinator: 'fable' }] });
       const topic = (await view('conversation', { workspace_id: name })).conversation.topic_id;
       const root = (await control({ method: 'agent_message', operation_id: name + '-root', topic_id: topic, sender: facts.actor, body: 'Settled starred conversation item.' })).result.message_id;
-      await control({ method: 'agent_message', operation_id: name + '-answer', topic_id: topic, sender: 'fable', reply_to: root, body: 'The coordinator answered this item.' });
+      await seedMessage(control, { method: 'agent_message', operation_id: name + '-answer', topic_id: topic, sender: 'fable', reply_to: root, body: 'The coordinator answered this item.' });
       await control({ method: 'stack_act', sender: facts.actor, kind: 'message.star', message_id: root, operation_id: name + '-star', args: { starred: true } });
       await control({ method: 'agent_message', operation_id: name + '-new', topic_id: topic, sender: facts.actor, body: 'An unrelated item still needs an answer.' });
       const p = await open(name, device, topic, root, '', '/?conversation=' + name);
@@ -2060,11 +2098,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   }
 
   await check('reading stacks the Reader\'s title names the dossier its reply goes into, its first line until it is named, on one line however long', async () => {
-    const ROOT = 'Where shall we stay for the cabin week?\nThe lake or the hills, either is fine.';
+    const ROOT = 'We have two choices for the cabin week.\nThe lake or the hills, either is fine.';
     const LONG = 'The cabin week plan, with every booking, the lake, the long drive up and who brings the food for all seven days';
     for (const device of Object.keys(DEVICES)) {
       const topic = 'stack-title-' + device;
-      const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Shall we book the lake cabin for the week?' }],
+      const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'The lake cabin is available for the week.' }],
         ['reply', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The lake cabin is free that week.' }],
         ['plain', { sender: other, addressees: [facts.actor], body: ROOT }],
         ['answer', { sender: other, reply_to: 'plain', addressees: [facts.actor], body: 'The hills, for the walks.' }]]);
@@ -2102,7 +2140,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const topic = 'stack-title-topic-' + device;
       const ids = await seed(topic, [['first', { sender: other, join: true, addressees: [facts.actor], body: 'A message of the topic, answered by nobody.' }]]);
       const p = await open(topic, device, topic, ids.first);
-      const fresh = (await control({ method: 'agent_message', operation_id: `${topic}-new`, topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor], body: 'A new message at the topic level.' })).result.message_id;
+      const fresh = (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-new`, topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor], body: 'A new message at the topic level.' })).result.message_id;
       await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(fresh))}))`), `${device}: the new message arrives`);
       await openReader(p, device, fresh, 'A new message at the topic level');
       await becomes(async () => { const t = await titleOf(p); return [t.text, t.button, t.lines]; }, ['Reading ' + topic, true, 1], `${device}: its title is the topic's name`);
@@ -2163,20 +2201,20 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     for (const device of Object.keys(DEVICES)) {
       const topic = 'stack-one-dossier-' + device;
       const say = (sender, body, more = {}) => ({ sender, addressees: [facts.actor], body, read: true, ...more });
-      const said = [['root', say(other, 'Can the lantern shop mend the brass hinge by Thursday?', { join: true })],
-        ['ferry', say(other, 'Who keeps the ferry timetable this month?')]];
+      const said = [['root', say(other, 'The lantern shop can mend the brass hinge by Thursday.', { join: true })],
+        ['ferry', say(other, 'The ferry timetable needs a keeper this month.')]];
       for (let n = 0; n < 30; n++) said.push(['g' + n, say(other, `Harbour note ${n}, a message of its own.`)]);
       said.push(['fork', say(minter, 'The shop opens at nine; I will ask about the hinge.', { join: true, reply_to: 'root' })]);
       for (let n = 0; n < 29; n++) said.push(['f' + n, say(other, `Market note ${n}, a message of its own.`)]);
       said.push(['a1', say(minter, 'The smith can solder it on Wednesday.', { reply_to: 'root' })],
         ['b1', say(other, 'Ask whether the glass is covered too.', { reply_to: 'root' })],
         ['a2', say(other, 'Wednesday suits; book it.', { reply_to: 'a1' })],
-        ['c1', say(other, 'Nine is too late for me; can you go at eight?', { reply_to: 'fork' })],
+        ['c1', say(other, 'Nine is too late for me. Eight would work.', { reply_to: 'fork' })],
         ['s1', say(other, 'I can keep it until the twentieth.', { reply_to: 'ferry' })],
         ['b2', say(minter, 'The glass is covered; only the hinge is extra.', { reply_to: 'b1' })],
         ['c2', say(minter, 'Eight works; I will go first thing.', { reply_to: 'c1' })],
         ['s2', say(minter, 'Thanks; I will take it after that.', { reply_to: 's1' })],
-        ['near', say(other, 'Bring a spare wick to the shop?')],
+        ['near', say(other, 'The shop needs a spare wick.')],
         ['near1', say(minter, 'Two spare wicks are in the drawer.', { reply_to: 'near' })]);
       const ids = await seed(topic, said);
       // The first agent to reply mints the lantern dossier's name; the ferry dossier keeps its first line.
@@ -2231,7 +2269,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     for (const device of Object.keys(DEVICES)) {
       const topic = 'stack-more-fills-' + device;
       const say = (sender, body, more = {}) => ({ sender, addressees: [facts.actor], body, read: true, ...more });
-      const said = [['root', say(other, 'Should the pier lamps be relit before the tide fair?', { join: true })]];
+      const said = [['root', say(other, 'The pier lamps need relighting before the tide fair.', { join: true })]];
       for (const [n, name] of older.entries()) said.push([name, say(n % 2 ? other : 'aim-ux', `Pier lamp ${n}: the wick is trimmed and the glass wiped.`, { reply_to: 'root', ...(n ? {} : { join: true }) })]);
       for (const [n, name] of loaded.entries()) said.push([name, say(n % 2 ? 'aim-ux' : other, `Lamp post ${n + 1} is lit and holding in the wind.`, { reply_to: 'root' })]);
       for (let n = 0; n < 25; n++) said.push(['q' + n, say(other, `Quay note ${n}, a message of its own.`)]);
@@ -2289,7 +2327,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   await check('reading stacks Earlier messages shows every older message it loads where the button was, those of a dossier whose stack sits higher up too: the cards shown hold still and that stack keeps its head (item 550)', async () => {
     const topic = 'stack-more-apart';
     const say = (sender, body, more = {}) => ({ sender, addressees: [facts.actor], body, read: true, ...more });
-    const said = [['root', say(other, 'Which boat takes the regatta marks out on Saturday?', { join: true })]];
+    const said = [['root', say(other, 'The boat takes the regatta marks out on Saturday.', { join: true })]];
     for (let n = 1; n <= 34; n++) said.push(['o' + n, say(n % 2 ? 'aim-ux' : other, `Mark ${n}: its buoy is painted and its line coiled.`, { reply_to: 'root', ...(n === 1 ? { join: true } : {}) })]);
     said.push(['x', say(other, 'The slipway gate sticks; oil it before the weekend.')]);
     for (let n = 1; n <= 5; n++) said.push(['a' + n, say(n === 5 ? facts.actor : n % 2 ? other : 'aim-ux', `Launch ${n} is fuelled and its crew named.`, { reply_to: n === 5 ? 'a4' : 'root' })]);
@@ -2420,8 +2458,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   await check('reading stacks folded, a stack gathered under a first message above the page shows the words of the reply heading it, unread or read, named or not; a first message heading its stack folds to its tab (item 550)', async () => {
     const topic = 'stack-gathered-head', minter = 'aim-ux', words = 'Net loft rota';
     const say = (sender, body, more = {}) => ({ sender, addressees: [facts.actor], body, ...more });
-    const said = [['unreadRoot', say(other, 'Who mends the herring nets this month?', { join: true, read: true })],
-      ['readRoot', say(other, 'Where do the spare oars hang?', { read: true })]];
+    const said = [['unreadRoot', say(other, 'The herring nets need mending this month.', { join: true, read: true })],
+      ['readRoot', say(other, 'The spare oars hang by the door.', { read: true })]];
     for (let n = 0; n < 25; n++) said.push(['f' + n, say(other, `Pier note ${n}, a message of its own.`, { read: true })]);
     said.push(['u1', say(minter, 'I can take the first week of the nets.', { join: true, reply_to: 'unreadRoot' })],
       ['u2', say(other, 'I will take the second.', { reply_to: 'unreadRoot' })],
@@ -2430,7 +2468,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       ['r1', say(other, 'On the hooks by the boat shed door.', { reply_to: 'readRoot', read: true })],
       ['r2', say(minter, 'Two of them are cracked.', { reply_to: 'readRoot', read: true })],
       ['r3', say(other, 'I will glue them on Friday.', { reply_to: 'readRoot', read: true })],
-      ['lone', say(other, 'Is the tide table pinned up?', { read: true })],
+      ['lone', say(other, 'The tide table is pinned up.', { read: true })],
       ['lone1', say(minter, 'Pinned by the bell.', { reply_to: 'lone', read: true })]);
     const ids = await seed(topic, said);
     const minted = await control({ method: 'stack_act', sender: minter, kind: 'stack.name', message_id: ids.unreadRoot, operation_id: `${topic}-mint`, args: { name: words, minted: true } });
@@ -2442,7 +2480,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       return {unread:{...stack('u4'),words:['u1','u2','u3','u4'].map(height).map(h=>h>0)},read:{...stack('r3'),words:['r1','r2','r3'].map(height).map(h=>h>0)},
         loaded:{...stack('lone1'),words:['lone','lone1'].map(height).map(h=>h>0)},roots:['unreadRoot','readRoot'].filter(k=>document.querySelector('#messages [data-id="'+ids[k]+'"]')),sideways:document.documentElement.scrollWidth>innerWidth}})()`);
     const want = fold => ({ unread: { head: 'u1', fold, name: words, words: [true, true, true, true] }, read: { head: 'r1', fold, name: 'On the hooks by the boat shed door.', words: [true, true, true] },
-      loaded: { head: 'lone', fold: 'folded', name: 'Is the tide table pinned up?', words: [false, true] }, roots: [], sideways: false });
+      loaded: { head: 'lone', fold: 'folded', name: 'The tide table is pinned up.', words: [false, true] }, roots: [], sideways: false });
     for (const [name, device] of [['laptop', 'laptop'], ['phone', 'phone'], ['phone-375', 'phone'], ['phone-320', 'phone']]) {
       const p = await open(`${topic}-${name}`, name, topic, ids.lone1);
       const width = await p.evaluate('innerWidth');
@@ -2474,12 +2512,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       return f.call(this,input,init)};window.letActs=()=>{window.holdKinds=null;for(const go of window.heldActs.splice(0))go()}})()`;
     const topic = 'stack-join-dossier';
     const say = (sender, body, more = {}) => ({ sender, addressees: [facts.actor], body, read: true, ...more });
-    const said = [['root', say(other, 'Where should the rowing club keep its oars?', { join: true })]];
+    const said = [['root', say(other, 'The rowing club needs a place to keep its oars.', { join: true })]];
     for (let n = 0; n < 30; n++) said.push(['f' + n, say(other, `Boathouse note ${n}, a message of its own.`)]);
     said.push(['a1', say(other, 'The long rack by the slipway has room.', { reply_to: 'root' })],
       ['b1', say('aim-ux', 'The loft stays dry in winter.', { join: true, reply_to: 'root' })],
       ['a2', say('aim-ux', 'The rack it is, then.', { reply_to: 'a1' })],
-      ['top', say(other, 'Who mends the cox box before Saturday?')],
+      ['top', say(other, 'The cox box needs mending before Saturday.')],
       ['top1', say('aim-ux', 'I can mend it on Friday.', { reply_to: 'top' })]);
     const ids = await seed(topic, said);
     await control({ method: 'stack_act', sender: other, kind: 'stack.name', message_id: ids.top, operation_id: `${topic}-top-name`, args: { name: 'Cox box repair' } });
@@ -2542,8 +2580,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // message, 30 messages of their own, the older reply, 29 more, then nine replies of the dossier and two other stacks.
   const shipyardSeed = topic => {
     const say = (sender, body, more = {}) => ({ sender, addressees: [facts.actor], body, read: true, ...more });
-    const said = [['root', say(other, 'Where should the shipyard keep the spare sailcloth?', { join: true })],
-      ['ferry', say(other, 'Who checks the buoy lights this week?')]];
+    const said = [['root', say(other, 'The shipyard needs space for the spare sailcloth.', { join: true })],
+      ['ferry', say(other, 'The buoy lights need checking this week.')]];
     for (let n = 0; n < 30; n++) said.push(['g' + n, say(other, `Dock note ${n}, a message of its own.`)]);
     said.push(['old', say('aim-ux', 'The loft above the rope store is dry.', { join: true, reply_to: 'root' })]);
     for (let n = 0; n < 29; n++) said.push(['f' + n, say(other, `Quay note ${n}, a message of its own.`)]);
@@ -2557,7 +2595,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       ['b3', say(other, 'The tar goes to the far shed anyway.', { reply_to: 'b2' })],
       ['a4', say(other, 'Monday suits the sailmaker.', { reply_to: 'a3' })],
       ['s1', say(other, 'I can check them on Tuesday.', { reply_to: 'ferry' })],
-      ['near', say(other, 'Is the slipway winch fixed?')],
+      ['near', say(other, 'The slipway winch is fixed.')],
       ['near1', say('aim-ux', 'Fixed this morning.', { reply_to: 'near' })]);
     return seed(topic, said);
   };
@@ -2593,7 +2631,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await dossierOpen(p, device, ids.a1);
       const open1 = { head: 'a1', fold: 'open', button: '2 earlier messages', messages: ['a1:tab', ...SEVEN], placed: null, loaded: [], apart: [], sideways: false };
       await becomes(() => shipyardLook(p, ids), open1, `${at}: opened, the newest seven and one row for a1 and b1`);
-      ids.n1 = (await control({ method: 'agent_message', operation_id: `${topic}-n1`, topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor], reply_to: ids.a4, body: 'The sailmaker confirms Monday.' })).result.message_id;
+      ids.n1 = (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-n1`, topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor], reply_to: ids.a4, body: 'The sailmaker confirms Monday.' })).result.message_id;
       await becomes(() => shipyardLook(p, ids), { ...open1, messages: ['a1:tab', ...SEVEN, 'n1:card'] }, `${at}: a reply arriving joins the seven, hiding none`);
       // Earlier messages loads the older reply: it shows where the button was, a card of its own (item 550's fix
       // round, B1), and the stack stays as it was, open under a1, the seven it showed still shown, its row as it was.
@@ -2794,14 +2832,14 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     for (const device of Object.keys(DEVICES)) {
       const topic = `stack-joined-branch-${device}`;
       const say = (sender, body, more = {}) => ({ sender, addressees: [facts.actor], body, read: true, ...more });
-      const said = [['root', say(other, 'When do we repaint the boathouse doors?', { join: true })]];
+      const said = [['root', say(other, 'The boathouse doors need repainting.', { join: true })]];
       for (let n = 0; n < 30; n++) said.push(['f' + n, say(other, `Paint note ${n}, a message of its own.`)]);
       said.push(['a1', say('aim-ux', 'After the spring regatta.', { join: true, reply_to: 'root' })],
         ['b1', say(other, 'The east door is peeling worst.', { reply_to: 'root' })],
-        ['x', say(other, 'Who has the wide brushes?')],
+        ['x', say(other, 'I have the wide brushes.')],
         ['x1', say('aim-ux', 'They are in the tack room.', { reply_to: 'x' })],
         ['a2', say(other, 'After the regatta suits me.', { reply_to: 'a1' })],
-        ['top', say(other, 'Is the launch fuelled?')],
+        ['top', say(other, 'The launch is fuelled.')],
         ['top1', say('aim-ux', 'Fuelled on Sunday.', { reply_to: 'top' })]);
       const ids = await seed(topic, said);
       const joined = await control({ method: 'stack_act', sender: other, kind: 'stack.join', message_id: ids.x, operation_id: `${topic}-x-join`, args: { into: ids.b1 } });
@@ -2889,7 +2927,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   await check('reading stacks the Reader\'s archive button shows for no Notebook page in the Reader, and shows for a message of the topic', async () => {
     const page = (await control({ method: 'seed', memory_items: 1 })).item_ids[0];
     for (const device of Object.keys(DEVICES)) {
-      const message = (await control({ method: 'agent_message', operation_id: 'stack-archive-page-' + device, topic_id: 't1', addressees: [facts.actor], body: `A message beside the Notebook page, on a ${device}.` })).result.message_id;
+      const message = (await seedMessage(control, { method: 'agent_message', operation_id: 'stack-archive-page-' + device, topic_id: 't1', addressees: [facts.actor], body: `A message beside the Notebook page, on a ${device}.` })).result.message_id;
       const p = await open('stack-archive-page-' + device, device, 't1', message, '', `/?topic=t1&page=${page}&revision=1`);
       await until(() => p.evaluate(`document.querySelector('#reader').open && document.querySelector('#reader-title').textContent !== 'Message' && document.querySelector('#source-body').textContent.length > 0`), `${device}: the Reader shows the Notebook page`);
       await noAsideAtEachWidth(p, device, 'a Notebook page');
@@ -3117,7 +3155,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await p.send('Input.insertText', { text: 'Writing kept as the topic closes.' });
       // The topic closes to the reader while the composer is up: the next read of what changed is refused.
       await control({ method: 'read_fault', name: 'changes', status: 200, body: { instance_id: facts.instance_id, error: { code: 'FORBIDDEN', message: 'Fixture FORBIDDEN', retryable: false } }, count: 1 });
-      await control({ method: 'agent_message', operation_id: topic + '-news', topic_id: topic, source: 'topic', sender: other, body: 'News the reader may no longer read.' });
+      await seedMessage(control, { method: 'agent_message', operation_id: topic + '-news', topic_id: topic, source: 'topic', sender: other, body: 'News the reader may no longer read.' });
       await until(() => p.evaluate("document.getElementById('topic-title').textContent==='Topic unavailable'"), `${device}: the page says the topic is unavailable`);
       assert.equal(await p.evaluate(`document.querySelector('#messages').hidden`), true, `${device}: the messages are not drawn`);
       await becomes(async () => { const s = await sheet(); return [s.open, s.parent, s.drawn, s.words]; }, [false, 'main', true, 'Writing kept as the topic closes.'],
@@ -3331,7 +3369,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   await check('reading stacks use exactly two states, latest plus unread and all messages, by the chevron, the header, the arrows and the menu, with no header alone', async () => {
     for (const device of Object.keys(DEVICES)) {
       const topic = 'stack-chat-' + device;
-      const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Can we lock the cabin for July 12?\nThe owner wants an answer by Friday.' }],
+      const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'We can lock the cabin for July 12.\nThe owner wants an answer by Friday.' }],
         ['one', { sender: other, reply_to: 'root', body: 'Older read reply.', read: true }],
         ['two', { sender: 'aim-ux', join: true, reply_to: 'root', body: 'Older read starred reply.', read: true }],
         ['three', { sender: other, reply_to: 'root', body: 'Another read reply.', read: true }],
@@ -3460,7 +3498,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await elsewhere.close();
       }
       for (let n = 0; n < 3; n++) {
-        const id = (await control({ method: 'agent_message', operation_id: topic + '-live-' + n, topic_id: topic, source: 'topic',
+        const id = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-live-' + n, topic_id: topic, source: 'topic',
           sender: other, addressees: [to], reply_to: ids.root, body: 'Arriving reply ' + n })).result.message_id;
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(id))}))`), 'the arriving reply is drawn');
         const state = await look(p, ids, 'root');
@@ -3542,11 +3580,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
 
   await check('reading stacks rename in place: Return saves it once for everyone with who typed it, Escape keeps the name, ⌘Z puts it back, an empty Return gives back the first line, and another\'s rename shows at once', async () => {
     const topic = 'stack-rename';
-    const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Can we lock the cabin for the week of July 12 before Friday when the owner decides?' }],
+    const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'The owner decides on Friday about our cabin booking for the week of July 12.' }],
       ['reply', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'A reply.', read: true }]]);
     const p = await open('stack-rename', 'laptop', topic, ids.root);
     const name = async () => (await look(p, ids, 'root')).name;
-    await until(async () => (await name()) === 'Can we lock the cabin for the week of July 12 before Friday when the owner decides?', 'the name is the first line');
+    await until(async () => (await name()) === 'The owner decides on Friday about our cabin booking for the week of July 12.', 'the name is the first line');
     const input = `#messages .reply-stack .stack-rename-input`;
     const names = () => p.evaluate(`window.sent.filter(kind=>kind==='stack.name').length`);
     await p.point(`${card(ids.root)} .stack-pen`);
@@ -4005,7 +4043,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await becomes(async () => (await actsOf(topic, ids.a))?.place_revision, 3 + step, `Core holds act ${step + 1}`);
     }
     // A reply arriving draws the page again while the last act is unanswered.
-    const reply = (await control({ method: 'agent_message', operation_id: topic + '-reply', topic_id: topic, source: 'topic', sender: other, reply_to: ids.c, addressees: [facts.actor], body: 'Another reply to C.', read: true })).result.message_id;
+    const reply = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-reply', topic_id: topic, source: 'topic', sender: other, reply_to: ids.c, addressees: [facts.actor], body: 'Another reply to C.', read: true })).result.message_id;
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(reply))}))`), 'the reply arrives');
     assert.deepEqual(await stacks(p, ids), ['c', 'a', 'b'], 'drawn again before the last answer, the page still shows the last act');
     const last = heldOf(places)[0];
@@ -4024,7 +4062,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     p.held.splice(p.held.indexOf(first), 1);
     await p.release(first);
     const second = await until(() => heldOf(starsSent)[0], 'the unstar is sent after it');
-    await control({ method: 'agent_message', operation_id: topic + '-reply-2', topic_id: topic, source: 'topic', sender: other, reply_to: ids.c, addressees: [facts.actor], body: 'A third reply to C.', read: true });
+    await seedMessage(control, { method: 'agent_message', operation_id: topic + '-reply-2', topic_id: topic, source: 'topic', sender: other, reply_to: ids.c, addressees: [facts.actor], body: 'A third reply to C.', read: true });
     await until(async () => (await look(p, ids, 'c')).meta?.startsWith('3 replies'), 'another reply draws the page again');
     assert.equal(await starred(), 'false', 'with the star confirmed and the unstar not, the card still shows no star');
     p.held.splice(p.held.indexOf(second), 1);
@@ -4648,7 +4686,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await putAsideBy(q, 'laptop', topic, ids.c);
       await q.close(); await p.send('Page.bringToFront');
       await becomes(() => pageShown(p, ids), ['a', 'opening', 'More'], device + ': the first device hears C went below More');
-      const n = (await control({ method: 'agent_message', operation_id: topic + '-n', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor], body: 'Stack N, new.', read: true })).result.message_id;
+      const n = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-n', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor], body: 'Stack N, new.', read: true })).result.message_id;
       await until(() => p.evaluate(`Boolean(document.querySelector('#messages [data-id="${n}"]'))`), device + ': N reaches the page');
       await until(async () => (await stepsOffered(p)).above, device + ': the Reader reads its neighbours again (N above C in Core)');
       const buttons = await stepsOffered(p);
@@ -4772,7 +4810,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await menuOf(p, 'laptop', ids.b); await choose(p, 'laptop', 'Move below More');
     await until(async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.b] })).items[0].stack_position.below, 'B below More again');
     await becomes(shown, ['c', 'a', 'More'], 'B below More');
-    const linking = (await control({ method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
+    const linking = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
       body: `See ${facts.origin}/?topic=${topic}&message=${ids.b} please.`, read: true })).result.message_id;
     const link = card(linking) + ' a.words-link';
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(link)}))`), 'the link arrives');
@@ -5100,7 +5138,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     // Fully open, every message shows: a join you make that already opens it (release 58) needs no press.
     if ((await look(p, ids, 'b')).fold !== 'open') await press(p, 'laptop', toggle);
     await becomes(async () => (await look(p, ids, 'b')).rows, [line, 'a', 'b1', 'a2', 'b3'], 'B\'s head, then A under its join line, b1, a2, b3: one run by when each was written');
-    const reply = async (name, to, body) => { ids[name] = (await control({ method: 'agent_message', operation_id: `${topic}-${name}`, topic_id: topic, source: 'topic', sender: other, reply_to: ids[to], addressees: [facts.actor], body })).result.message_id; };
+    const reply = async (name, to, body) => { ids[name] = (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-${name}`, topic_id: topic, source: 'topic', sender: other, reply_to: ids[to], addressees: [facts.actor], body })).result.message_id; };
     await reply('a6', 'a', 'A new reply to A, after the join.');
     await becomes(async () => (await look(p, ids, 'b')).rows, [line, 'a', 'b1', 'a2', 'b3', 'a6'], 'a new reply to the joined stack\'s message lands at the bottom');
     await reply('b7', 'b1', 'A new reply to B\'s reply.');
@@ -5131,7 +5169,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   await check('reading stacks a head shown as one row has no bar; shown whole, its bar sits below the head row, never across where the tab meets the stack', async () => {
     for (const device of Object.keys(DEVICES)) {
       const topic = 'stack-bar-' + device;
-      const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Is the gate code still 4471?\nAsking before Saturday.', read: true }],
+      const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'The gate code is still 4471.\nChecked before Saturday.', read: true }],
         ['one', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'It is.', read: true }]]);
       const p = await open(topic, device, topic, ids.root);
       // light() waits for the head to light with no bar.
@@ -5157,7 +5195,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   await check('reading stacks ↑ onto a stack\'s head from a reply at the top of the window brings the head\'s row into view, shown as one row or whole', async () => {
     const topic = 'stack-head-up';
     const ids = await seed(topic, [['before', { sender: other, join: true, addressees: [facts.actor], body: 'A message on its own, above the stack.', read: true }],
-      ['root', { sender: other, addressees: [facts.actor], body: 'Which ferry do we take on Sunday?', read: true }],
+      ['root', { sender: other, addressees: [facts.actor], body: 'We take the early ferry on Sunday.', read: true }],
       ['one', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The 9:40, it has room for the car.', read: true }]]);
     const p = await open(topic, 'laptop', topic, ids.root);
     await p.evaluate(`document.body.style.paddingBottom = '2000px'`);
@@ -5226,7 +5264,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     for (const device of Object.keys(DEVICES)) {
       const topic = 'stack-bar-away-' + device;
       const ids = await seed(topic, [['alone', { sender: other, join: true, addressees: [facts.actor], body: 'A message on its own, with no replies.', read: true }],
-        ['root', { sender: other, addressees: [facts.actor], body: 'Who has the spare key?', read: true }],
+        ['root', { sender: other, addressees: [facts.actor], body: 'Lee has the spare key.', read: true }],
         ['one', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'It hangs by the door.', read: true }]]);
       const p = await open(topic, device, topic, ids.root);
       // Room to scroll a card well above the window, whatever the window's height.
@@ -5262,7 +5300,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   await check('reading stacks a tap\'s light stays through the first mouse move after it, which only places the pointer; moves after it light another card or let the light go', async () => {
     const topic = 'stack-tap-then-mouse';
     const ids = await seed(topic, [['alone', { sender: other, join: true, addressees: [facts.actor], body: 'A message on its own.', read: true }],
-      ['root', { sender: other, join: true, addressees: [facts.actor], body: 'Who has the spare key?', read: true }],
+      ['root', { sender: other, join: true, addressees: [facts.actor], body: 'Lee has the spare key.', read: true }],
       ['one', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'It hangs by the door.', read: true }]]);
     const p = await open(topic, 'phone', topic, ids.root);
     await light(p, 'phone', ids.one);
@@ -5280,7 +5318,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // over the stack's fold line, where the pointer goes next to open it again.
   await check('reading stacks a lit reply its stack folds away takes its light and its bar with it, and its fold line can be pressed again', async () => {
     const topic = 'stack-bar-folded';
-    const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Which room is the meeting in?', read: true }],
+    const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'The meeting is in the library.', read: true }],
       ['one', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'Room four, upstairs.', read: true }],
       ['two', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'Room four is booked, so room six.', read: true }],
       ['three', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'Room six it is.', read: true }]]);
@@ -5307,7 +5345,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   await check('reading stacks a reply arriving while a press is held is drawn once it ends, so nothing moves under the pointer and the press lands where it began', async () => {
     // A pointer's press: a finger held as long can turn into a long press, which ends the hold by its menu.
     const topic = 'stack-held-press';
-    const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Who is bringing the ladder?', read: true }],
+    const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'I am bringing the ladder.', read: true }],
       ['one', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'I can bring it.', read: true }],
       ['later', { sender: other, addressees: [facts.actor], body: 'The van is parked out front.', read: true }]]);
     const p = await open(topic, 'laptop', topic, ids.later);
@@ -5319,7 +5357,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
     const body = 'A new reply while the press is held.';
     await p.evaluate(`(window.watched = false, window.watchFor = ${JSON.stringify({ read: 'topic_messages', words: body })})`);
-    const arrived = (await control({ method: 'agent_message', operation_id: `${topic}-held`, topic_id: topic, source: 'topic', sender: other, reply_to: ids.root, addressees: [facts.actor], body })).result.message_id;
+    const arrived = (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-held`, topic_id: topic, source: 'topic', sender: other, reply_to: ids.root, addressees: [facts.actor], body })).result.message_id;
     await until(() => p.evaluate('window.watched'), 'laptop: the page read the topic\'s new messages, the new reply among them, while the press is held');
     // Two frames on, a reply drawn at once would be on the page.
     await p.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
@@ -5344,7 +5382,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     // a copy of the answer, which can come in before the page's own.
     await p.evaluate(`(()=>{const json=Response.prototype.json;window.answersTaken=0;window.repliesTaken=0;
       Response.prototype.json=function(){return json.call(this).then(value=>{window.answersTaken++;if(JSON.stringify(value).includes(${JSON.stringify(second)}))window.repliesTaken++;return value})}})()`);
-    const later = (await control({ method: 'agent_message', operation_id: `${topic}-held-2`, topic_id: topic, source: 'topic', sender: other, reply_to: ids.root, addressees: [facts.actor], body: second })).result.message_id;
+    const later = (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-held-2`, topic_id: topic, source: 'topic', sender: other, reply_to: ids.root, addressees: [facts.actor], body: second })).result.message_id;
     await until(() => p.evaluate('window.watched && window.repliesTaken > 0'), 'laptop: the page read the second reply and has it in hand while the press on the topic\'s name is held');
     await twoFrames(p);
     const stackOf = `document.querySelector(${JSON.stringify(card(later))})?.closest('.reply-stack')?.dataset.stack ?? null`;
@@ -5413,7 +5451,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   if (engine === 'chrome') await check('reading stacks a press ends however it ends: a finger that scrolls, a context menu from the press, the window losing the focus; and what arrives is drawn without another press', async () => {
     const arrives = async (p, topic, root, label, device) => {
       const body = `A reply after ${label}.`;
-      const id = (await control({ method: 'agent_message', operation_id: `${topic}-${label.replace(/\W+/g, '-')}`, topic_id: topic, source: 'topic', sender: other, reply_to: root, addressees: [facts.actor], body })).result.message_id;
+      const id = (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-${label.replace(/\W+/g, '-')}`, topic_id: topic, source: 'topic', sender: other, reply_to: root, addressees: [facts.actor], body })).result.message_id;
       await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(id))})?.closest('.reply-stack')?.dataset.stack === ${JSON.stringify(root)}`), `${device}: after ${label}, a reply arriving is drawn into its stack with no other press`);
     };
     // Each press and how it ended, as the page heard them.
@@ -5424,7 +5462,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     // the scroll and cancels the pointer; no pointerup comes.
     {
       const topic = 'stack-press-scroll';
-      const said = [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Who has the spare paddle?', read: true }],
+      const said = [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Kim has the spare paddle.', read: true }],
         ['one', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'It is in the shed.', read: true }]];
       for (let n = 0; n < 12; n++) said.push([`later${n}`, { sender: other, addressees: [facts.actor], body: `Another stack, ${n}, long enough to fill the phone's window as a topic does.`, read: true }]);
       const ids = await seed(topic, said);
@@ -5444,7 +5482,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     // press is held. In each, the button is still down when the reply arrives.
     {
       const topic = 'stack-press-ends';
-      const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'When does the ferry leave?', read: true }],
+      const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'The ferry leaves at noon.', read: true }],
         ['one', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'At nine.', read: true }],
         ['later', { sender: other, addressees: [facts.actor], body: 'The tickets are booked.', read: true }]]);
       const p = await open(topic, 'laptop', topic, ids.later);
@@ -5611,7 +5649,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       reply_to: ids.one, addressees: [other], body: 'My reply must stay while I read the answer.' })).result.message_id;
     await becomes(async () => (await look(p, ids, 'root')).rows, ['one', 'mine'], 'my sent reply joins the question');
     await until(async () => (await actsOf(topic, ids.mine))?.dealt === true, 'my reply is dealt with before the answer arrives');
-    ids.answer = (await control({ method: 'agent_message', operation_id: topic + '-answer', topic_id: topic, source: 'topic', sender: other,
+    ids.answer = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-answer', topic_id: topic, source: 'topic', sender: other,
       reply_to: ids.mine, addressees: [facts.actor], body: 'The answer to your reply.' })).result.message_id;
     await becomes(async () => (await look(p, ids, 'root')).rows, ['one', 'mine', 'answer'], 'the answer does not hide my intervening reply');
     assert.equal((await look(p, ids, 'root')).full, false, 'retaining my reply does not expand the original');
@@ -5648,7 +5686,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const readOnArrival = async (name, body) => {
       await p.evaluate("window.waitView = 'topic_messages'");
       await until(() => p.evaluate('window.fetchesOut === 0'), name + ': no read the page sent before is still out');
-      ids[name] = (await control({ method: 'agent_message', operation_id: topic + '-' + name, topic_id: topic, source: 'topic', sender: other,
+      ids[name] = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-' + name, topic_id: topic, source: 'topic', sender: other,
         reply_to: ids.root, addressees: [facts.actor], body, read: true })).result.message_id;
       await p.evaluate('window.letViews()');
     };
@@ -5693,7 +5731,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     ids.mine = (await control({ method: 'agent_message', operation_id: topic + '-mine', topic_id: topic, source: 'topic', sender: facts.actor,
       reply_to: ids.one, addressees: [other], body: 'Mine, from my phone.' })).result.message_id;
     await control({ method: 'stack_act', sender: facts.actor, kind: 'message.deal', message_id: ids.mine, operation_id: topic + '-deal', args: { dealt: true } });
-    ids.answer = (await control({ method: 'agent_message', operation_id: topic + '-answer', topic_id: topic, source: 'topic', sender: other,
+    ids.answer = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-answer', topic_id: topic, source: 'topic', sender: other,
       reply_to: ids.mine, addressees: [facts.actor], body: 'The answer, read on arrival.', read: true })).result.message_id;
     await until(() => p.evaluate('window.waitingViews.length > 0'), 'the page went to read the new messages, and its read waits');
     // What the stack showed the first time the answer was drawn in it.
@@ -5718,7 +5756,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       ['two', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'Reply two, read.', read: true }]]);
     let p = await open('stack-arrive', 'laptop', topic, ids.root);
     await becomes(async () => (await look(p, ids, 'root')).rows, ['two'], 'the newest reply shows, the earlier one folded');
-    ids.three = (await control({ method: 'agent_message', operation_id: 'stack-arrive-three', topic_id: topic, source: 'topic', sender: other,
+    ids.three = (await seedMessage(control, { method: 'agent_message', operation_id: 'stack-arrive-three', topic_id: topic, source: 'topic', sender: other,
       reply_to: ids.root, addressees: [facts.actor], body: 'Reply three, read.', read: true })).result.message_id;
     await becomes(async () => (await look(p, ids, 'root')).rows, ['three'], 'the new latest replaces the older read latest');
     await p.close();
@@ -5733,7 +5771,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'The root.' }],
       ['one', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'Reply one, folded away.' }],
       ['two', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'Reply two.', read: true }]]);
-    const linking = (await control({ method: 'agent_message', operation_id: 'stack-link-to', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
+    const linking = (await seedMessage(control, { method: 'agent_message', operation_id: 'stack-link-to', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
       body: `See ${facts.origin}/?topic=${topic}&message=${ids.one} for that.`, read: true })).result.message_id;
     const p = await open('stack-link', 'laptop', topic, ids.root);
     await becomes(async () => (await look(p, ids, 'root')).rows, ['two'], 'reply one is folded away');
@@ -5857,7 +5895,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     // A link to a folded message opens it for that view, and writes no unfold.
     await control({ method: 'stack_act', sender: facts.actor, kind: 'message.fold', message_id: ids.one, operation_id: topic + '-fold-one', args: { folded: true } });
     await becomes(async () => (await folded(p, ids.one)).row, true, 'folded on another device, it shows folded here');
-    const linking = (await control({ method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
+    const linking = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
       body: `See ${facts.origin}/?topic=${topic}&message=${ids.one} for that.`, read: true })).result.message_id;
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(linking) + ' a.words-link')}))`), 'the link arrives');
     await centre(p, `${card(linking)} a.words-link`);
@@ -6533,7 +6571,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // Item 447: a message shown by one line, its folded row or its dossier's name, shows its author's own words
   // (message-preview.mjs): Tony's reply began with a quoted line and its row read "Release 69, 1:06 AM".
   await check('reading stacks a folded message\'s row shows its author\'s own words: after a quote they began with, colon and all, a quote alone as a quote, an attachment alone by its name, a dossier and a message on its own named the same, each on one line on a laptop and phones 320 to 390 wide', async () => {
-    const tony = '> - Release 69, 1:06 AM: moving messages/dossiers below More...\n>\n\nbank this - not a request but lets discuss:\n\nWhat if a dossier put aside said why?';
+    const tony = '> - Release 69, 1:06 AM: moving messages/dossiers below More...\n>\n\nbank this - not a request but lets discuss:\n\nA dossier put aside could explain why.';
     const his = 'bank this - not a request but lets discuss:';
     const want = { reply: his, quote: '“Release 69 shipped at 1:06 AM: the dossiers moved below More.”', list: 'Here is the plan: fold the shipped list by release.',
       file: 'Attached: cabin-notes.txt', lone: his };
@@ -7396,7 +7434,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   await check('reading item 620 folded agent replies show their own words in an open dossier', async () => {
     for (const device of ['phone', 'laptop']) {
       const topic = `folded-preview-620-${device}`;
-      const rootBody = 'Which readings changed after the check?\n\n' + 'Archive note. '.repeat(76);
+      const rootBody = 'Some readings changed after the check.\n\n' + 'Archive note. '.repeat(76);
       const ids = await seed(topic, [
         ['root', { sender: other, join: true, addressees: [facts.actor], body: rootBody, read: true,
           divergence_reason: 'Independent folded preview fixture.' }],
@@ -7529,12 +7567,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         sideways:document.documentElement.scrollWidth>innerWidth}})()`);
     for (const device of Object.keys(DEVICES)) {
       const topic = 'stack-minted-' + device;
-      const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Can we lock the cabin for the week of July 12 before Friday?', read: true }],
+      const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'We can book the cabin for the week of July 12 by Friday.', read: true }],
         ['reply', { sender: minter, join: true, reply_to: 'root', addressees: [facts.actor], body: 'Friday works; I will book it.', read: true }],
         ['last', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'Booked for the twelfth.', read: true }]]);
       const p = await open(topic, device, topic, ids.root);
       // Unnamed, the tab shows the first line and no mark.
-      await becomes(async () => { const t = await tab(p, ids.root); return t && [t.name, t.named]; }, ['Can we lock the cabin for the week of July 12 before Friday?', null], `${device}: unnamed, the first line and no mark`);
+      await becomes(async () => { const t = await tab(p, ids.root); return t && [t.name, t.named]; }, ['We can book the cabin for the week of July 12 by Friday.', null], `${device}: unnamed, the first line and no mark`);
       // Core says who names it, and refuses anyone else's mint: here the first agent to reply, as w1 has no coordinator.
       const namer = await control({ method: 'agent_view', actor: minter, name: 'stack_namer', args: { message_id: ids.last } });
       assert.deepEqual([namer.root_id, namer.namer, namer.name_revision], [ids.root, minter, 0], `${device}: the first agent to reply names it`);
@@ -7845,7 +7883,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     assert.deepEqual(p.errors, []); await p.close();
     // A link written in a message to one of the earlier ones: the dossier opens, its row too, and the message shows
     // whole in its place, in view, as the Reader opens on it.
-    const linking = (await control({ method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
+    const linking = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
       body: `See ${facts.origin}/?topic=${topic}&message=${ids.r2} for that.`, read: true })).result.message_id;
     const q = await open(topic + '-link', 'laptop', topic, ids.root);
     await becomes(async () => (await earlierLook(q, ids)).fold, 'folded', 'the dossier begins at latest and unread');
@@ -7878,7 +7916,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   await check('reading stacks a message arriving in an open dossier hides nothing being read: the seven are counted when it opened, the row and the cards stay where they were, and changing its state counts again', async () => {
     const arrivalSeed = (topic, n) => seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Arrival root.\nIts second line.' }],
       ...Array.from({ length: n - 1 }, (_, k) => [`r${k + 1}`, { sender: k % 2 ? 'aim-ux' : other, join: k === 1, reply_to: 'root', addressees: [facts.actor], body: `Arrival reply ${k + 1}.`, read: true }])]);
-    const arrive = async (topic, root, name) => (await control({ method: 'agent_message', operation_id: `${topic}-${name}`, topic_id: topic, source: 'topic', sender: other,
+    const arrive = async (topic, root, name) => (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-${name}`, topic_id: topic, source: 'topic', sender: other,
       addressees: [facts.actor], reply_to: root, body: `Arrives while a card is read (${name}).` })).result.message_id;
     // Where a message shows: as a card, its words' top; as a row, the row's top.
     const place = (p, id) => p.evaluate(`(c=>{const w=c.querySelector(':scope > .message-preview'),e=w&&w.getClientRects().length?w:c;return {face:e===w?'card':'row',top:Math.round(e.getBoundingClientRect().top)}})(document.querySelector(${JSON.stringify(card(id))}))`);
@@ -7957,7 +7995,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // Theseus refuses shows its name and no picture.
   await check('reading thumbnails a message\'s images show in its card on the topic page and in a dossier, the right rail\'s size, named, each read through its message; the Reader keeps Open, and no image, a file and a folded row are unchanged', async () => {
     const topic = 'card-thumbs';
-    const seeds = [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Which view do we keep?' }],
+    const seeds = [['root', { sender: other, join: true, addressees: [facts.actor], body: 'We can keep this view.' }],
       ['two', { sender: 'aim-ux', join: true, reply_to: 'root', addressees: [facts.actor], body: 'These two, in this order.', attachments: [{ name: 'palette.png', image: 'palette.png' }, { name: 'one.jpg', image: 'one.jpg' }] }],
       ['plain', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'No picture here.' }],
       ['file', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The notes.', attachments: [{ name: 'notes.txt', text: 'Plain notes.' }] }],
@@ -9127,7 +9165,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await menuOf(p, 'laptop', ids.b1); await choose(p, 'laptop', 'Move below More');
     await until(async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.b] })).items[0].stack_position.below, 'Core holds B below More');
     await becomes(drawn, false, 'B is below a closed More');
-    const linking = (await control({ method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
+    const linking = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
       body: `See ${facts.origin}/?topic=${topic}&message=${ids.b1} please.`, read: true })).result.message_id;
     const link = card(linking) + ' a.words-link';
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(link)}))`), 'the link arrives');
@@ -9162,7 +9200,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await menuOf(p, 'laptop', ids.b1); await choose(p, 'laptop', 'Move below More');
     await until(async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.b] })).items[0].stack_position.below, 'Core holds B below More');
     await becomes(drawn, false, 'B is below a closed More');
-    const linking = (await control({ method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
+    const linking = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
       body: `See ${facts.origin}/?topic=${topic}&message=${ids.b1} please.`, read: true })).result.message_id;
     const link = card(linking) + ' a.words-link';
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(link)}))`), 'the link arrives');
@@ -9204,7 +9242,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     else await elsewhere('stack.aside', ids.b, { through: await newest() });
     await until(below, 'Core holds B below More');
     await becomes(drawn, false, 'B is below a closed More');
-    const linking = (await control({ method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
+    const linking = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
       body: `See ${facts.origin}/?topic=${topic}&message=${ids.b1} please.`, read: true })).result.message_id;
     const link = card(linking) + ' a.words-link';
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(link)}))`), 'the link arrives');
@@ -9271,7 +9309,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     assert.equal(await drawn(), true, '⋯ Fold on B1 keeps B drawn where the link drew it');
     await elsewhere('message.star', ids.c, { starred: true });
     await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.c))})?.dataset.starred === 'true'`), 'the page reads the star made on another device');
-    const arriving = (await control({ method: 'agent_message', operation_id: topic + '-later', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
+    const arriving = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-later', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
       body: 'Something else, later.', read: true })).result.message_id;
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(arriving))}))`), 'the page reads the new message');
     await twoFrames(p);
@@ -10206,10 +10244,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // waits on them. Each device and theme is pictured (cover-*.png).
   const coverSeed = async topic => {
     const ids = await seed(topic, [
-      ['root', { sender: other, join: true, addressees: [facts.actor], body: 'Which weekend suits the cabin trip?' }],
+      ['root', { sender: other, join: true, addressees: [facts.actor], body: 'Two weekends suit the cabin trip.' }],
       ['note', { sender: 'aim-ux', join: true, reply_to: 'root', addressees: [facts.actor], body: 'I checked the road report: it is clear both weekends.' }],
       ['answer', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The second weekend: the lake is open and the road is clear.' }],
-      ['bare', { sender: other, addressees: [facts.actor], body: 'A dossier nobody wrote a cover for.' }],
+      // A separate agent post already owns a cover from its divergence reason.
+      ['bare', { sender: 'person', body: 'A dossier nobody wrote a cover for.' }],
       ['bareReply', { sender: 'aim-ux', reply_to: 'bare', addressees: [facts.actor], body: 'And its one reply.' }],
       ['lone', { sender: other, addressees: [facts.actor], body: 'A message on its own, with its answer in it: the lake opens in May.' }],
     ]);
@@ -10483,9 +10522,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const geometryTolerance = 2; // CSS-pixel rounding; a sheet overlapping its tab by 16px still fails.
     for (const device of Object.keys(DEVICES)) {
       const topic = 'cover-late-' + device;
-      const ids = await seed(topic, [['other', { sender: other, join: true, addressees: [facts.actor], body: 'Another dossier, its one reply far below.', read: true }],
-        ['root', { sender: other, addressees: [facts.actor], body: 'The first message, above the loaded page.', read: true }],
-        ...Array.from({ length: 35 }, (_, i) => ['r' + i, { sender: other, reply_to: i ? 'r' + (i - 1) : 'root', addressees: [facts.actor], body: `Reply ${i}.`, read: true }]),
+      // Both covers must start at revision zero. An agent root would create
+      // revision one before either explicit cover write below.
+      const ids = await seed(topic, [['other', { sender: 'person', body: 'Another dossier, its one reply far below.', read: true }],
+        ['root', { sender: 'person', body: 'The first message, above the loaded page.', read: true }],
+        ...Array.from({ length: 35 }, (_, i) => ['r' + i, { sender: other, join: i === 0, reply_to: i ? 'r' + (i - 1) : 'root', addressees: [facts.actor], body: `Reply ${i}.`, read: true }]),
         ['otherReply', { sender: other, reply_to: 'other', addressees: [facts.actor], body: 'The other dossier\'s one reply.', read: true }]]);
       const write = async (message, args, op, revision) => {
         const answer = await control({ method: 'stack_act', sender: other, kind: 'stack.cover', message_id: message, operation_id: `${topic}-${op}`, args });
@@ -10710,11 +10751,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const missed = [];
     for (const device of ['laptop', 'phone', 'phone-375', 'phone-320']) {
       const deep = `unread-deep-${device}`, calm = `unread-calm-${device}`, touch = device !== 'laptop';
-      const made = await control({ method: 'navigation_topics', topics: [{ id: calm, title: 'Greenhouse ' + device }, { id: deep, title: 'Spring beds ' + device }] });
+      const made = await control({ method: 'navigation_topics', topics: [{ id: calm, title: 'Greenhouse ' + device }, { id: deep, title: 'Spring beds ' + device, participants: [other, 'aim-ux'] }] });
       // The calm topic: aim-ux's word to everyone, read by the person, then a message to aim-ux by name, waiting for aim-ux alone.
-      await control({ method: 'agent_message', operation_id: calm + '-ux', topic_id: calm, source: 'topic', sender: 'aim-ux', join: true, whole_topic: true, body: 'Hose parts ordered.', read: true });
-      await control({ method: 'agent_message', operation_id: calm + '-theirs', topic_id: calm, source: 'topic', sender: other, join: true, addressees: ['aim-ux'], body: 'For aim-ux: the hose is fixed.' });
-      const ids = await control({ method: 'dossier_deep', topic_id: deep, words: 'The tomatoes go in the south bed, by the fence.' });
+      await seedMessage(control, { method: 'agent_message', operation_id: calm + '-ux', topic_id: calm, source: 'topic', sender: 'aim-ux', join: true, whole_topic: true, body: 'Hose parts ordered.', read: true });
+      await seedMessage(control, { method: 'agent_message', operation_id: calm + '-theirs', topic_id: calm, source: 'topic', sender: other, join: true, addressees: ['aim-ux'], body: 'For aim-ux: the hose is fixed.' });
+      const ids = await deepDossier(control, facts, deep, 'The tomatoes go in the south bed, by the fence.');
       const p = await open(`${deep}-press`, device, calm, made[0].result.message_id);
       if (touch) { await tap(p, '#rail-open'); await until(() => p.evaluate(`document.getElementById('rail').classList.contains('open')`), `${device}: the drawer opens`); }
       await until(() => p.evaluate(`document.querySelector(${JSON.stringify(countOf(deep))})?.textContent==='1'`), `${device}: the deep topic counts its one waiting message`);
@@ -10756,8 +10797,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     }
     assert.deepEqual(missed, [], 'on every device one press lands on the waiting message');
     // Pressed on the open topic's own row, on a laptop: it lands in place.
-    const own = 'unread-deep-own', made = await control({ method: 'navigation_topics', topics: [{ id: own, title: 'Spring beds here' }] });
-    const ids = await control({ method: 'dossier_deep', topic_id: own, words: 'The beans go by the gate.' });
+    const own = 'unread-deep-own', made = await control({ method: 'navigation_topics', topics: [{ id: own, title: 'Spring beds here', participants: [other, 'aim-ux'] }] });
+    const ids = await deepDossier(control, facts, own, 'The beans go by the gate.');
     const p = await open(own, 'laptop', own, ids.newest);
     await until(() => p.evaluate(`document.querySelector(${JSON.stringify(countOf(own))})?.textContent==='1'`), 'the open topic counts its one waiting message');
     assert.equal(await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.target))}))`), false, 'opened at its newest, the waiting message is not on the page');
@@ -10791,18 +10832,18 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   for (const device of ['laptop', 'phone', 'phone-375', 'phone-320']) {
     await check(`${unreadPrefix}: marked older message then pending delivery, ${device}`, async () => {
       const deep = `unread-marked-${device}`, calm = `unread-markcalm-${device}`;
-      const made = await control({ method: 'navigation_topics', topics: [{ id: calm, title: 'Shed ' + device }, { id: deep, title: 'Vines ' + device }] });
-      const reminder = (await control({ method: 'agent_message', operation_id: deep + '-reminder', topic_id: deep, source: 'topic', sender: other, join: true,
+      const made = await control({ method: 'navigation_topics', topics: [{ id: calm, title: 'Shed ' + device }, { id: deep, title: 'Vines ' + device, participants: [other, 'aim-ux'] }] });
+      const reminder = (await seedMessage(control, { method: 'agent_message', operation_id: deep + '-reminder', topic_id: deep, source: 'topic', sender: other,
         addressees: [facts.actor], body: 'Check the frost cloth before Friday.', read: true })).result.message_id;
       await control({ method: 'mark', operation_id: deep + '-mark', message_ids: [reminder], marked: true });
-      const ids = await control({ method: 'dossier_deep', topic_id: deep, words: 'The vines need twine by Friday.' });
+      const ids = await deepDossier(control, facts, deep, 'The vines need twine by Friday.');
       // On a phone the person returns to the header to open the drawer. The
       // default dossier shows latest + unread, so putting it just below that
       // header would read its waiting reply on the way back and legitimately
       // remove the badge before the second press. Keep that trip among notes
       // to someone else; the pending reply must still need its badge press.
       // Do not use the fixture's read:true: that reads the whole topic.
-      for (let n = 0; n < 20; n++) await control({ method: 'agent_message', operation_id: deep + '-cover-' + n,
+      for (let n = 0; n < 20; n++) await seedMessage(control, { method: 'agent_message', operation_id: deep + '-cover-' + n,
         topic_id: deep, source: 'topic', sender: other, addressees: ['aim-ux'],
         body: `Rota note ${n + 1}: the spare pots are in the shed.` });
       const p = await open(deep, device, calm, made[0].result.message_id);
@@ -10853,8 +10894,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     });
     for (const input of ['row Return', 'More new below Return']) await check(`${unreadPrefix}: ${input}, ${device}`, async () => {
       const deep = `unread-keys-${input.startsWith('row') ? 'row' : 'line'}-${device}`;
-      await control({ method: 'navigation_topics', topics: [{ id: deep, title: 'Fences ' + device }] });
-      const ids = await control({ method: 'dossier_deep', topic_id: deep, words: 'The fence wire is tightened.' });
+      await control({ method: 'navigation_topics', topics: [{ id: deep, title: 'Fences ' + device, participants: [other, 'aim-ux'] }] });
+      const ids = await deepDossier(control, facts, deep, 'The fence wire is tightened.');
       const p = await open(deep, device, deep, ids.newest);
       if (input === 'row Return') await unreadDrawer(p, device);
       const selector = input === 'row Return' ? `#outline a.nav-item[data-topic-id="${deep}"]` : '#messages .new-line-older';

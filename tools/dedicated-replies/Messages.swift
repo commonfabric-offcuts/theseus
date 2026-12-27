@@ -121,26 +121,45 @@ final class Messages {
     func event(row id: Int64, state: Checkpoint, policy: Policy, now: Int64,
                beforeRead: () throws -> Void) throws -> Event? {
         guard id > state.cursor, id <= high else { return nil }
-        var eligible: (String, Int64)?
+        var arguments = [String(id), policy.account, policy.chat, policy.handle, policy.handle]
+        var groupFilter = "0"
+        if let group = policy.group {
+            // Count raw joins as well as distinct matches. A dangling third handle,
+            // duplicate member or non-iMessage participant must disqualify the chat.
+            groupFilter = """
+                c.style=43 AND c.guid COLLATE BINARY=? AND c.chat_identifier COLLATE BINARY=?
+                AND (SELECT count(*) FROM chat_handle_join WHERE chat_id=c.ROWID)=2
+                AND (SELECT count(DISTINCT member.id COLLATE BINARY)
+                     FROM chat_handle_join link JOIN handle member ON member.ROWID=link.handle_id
+                     WHERE link.chat_id=c.ROWID AND member.service COLLATE BINARY='iMessage'
+                       AND member.id COLLATE BINARY IN (?,?))=2
+                """
+            arguments += [group.chat, group.identifier]
+            arguments += group.members.values
+        }
+
+        var eligible: (String, Int64, String, String?)?
         try db.rows("""
-            SELECT m.guid,m.date FROM message m
+            SELECT m.guid,m.date,c.style,h.id FROM message m
             JOIN handle h ON h.ROWID=m.handle_id
             JOIN chat_message_join j ON j.message_id=m.ROWID
             JOIN chat c ON c.ROWID=j.chat_id
             JOIN chat_handle_join k ON k.chat_id=c.ROWID AND k.handle_id=h.ROWID
             WHERE m.ROWID=CAST(? AS INTEGER)
               AND m.service COLLATE BINARY='iMessage' AND m.is_from_me=0
-              AND m.account_guid COLLATE BINARY=? AND c.guid COLLATE BINARY=?
-              AND c.chat_identifier COLLATE BINARY=? AND h.id COLLATE BINARY=?
-              AND c.style=45 AND c.service_name COLLATE BINARY='iMessage' AND h.service COLLATE BINARY='iMessage'
+              AND m.account_guid COLLATE BINARY=?
+              AND c.service_name COLLATE BINARY='iMessage' AND h.service COLLATE BINARY='iMessage'
               AND (SELECT count(*) FROM chat_message_join WHERE message_id=m.ROWID)=1
-              AND (SELECT count(*) FROM chat_handle_join WHERE chat_id=c.ROWID)=1
+              AND ((c.style=45 AND c.guid COLLATE BINARY=?
+                    AND c.chat_identifier COLLATE BINARY=? AND h.id COLLATE BINARY=?
+                    AND (SELECT count(*) FROM chat_handle_join WHERE chat_id=c.ROWID)=1)
+                   OR (\(groupFilter)))
               AND m.associated_message_type=0 AND m.date_edited=0 AND m.date_retracted=0
               AND m.cache_has_attachments=0 AND m.item_type=0 AND m.is_system_message=0
               AND NOT EXISTS (SELECT 1 FROM message_attachment_join WHERE message_id=m.ROWID)
               AND typeof(m.guid)='text' AND length(CAST(m.guid AS BLOB))=36 AND typeof(m.date)='integer'
               \(extra)
-            """, [String(id), policy.account, policy.chat, policy.handle, policy.handle]) { row in
+            """, arguments) { row in
                 let ns = sqlite3_column_int64(row, 1)
                 let sent = ns / 1_000_000 + epochMS
                 guard ns > 0, sent > state.activation, sent > now - retentionMS,
@@ -150,9 +169,16 @@ final class Messages {
                     if sent <= now + 5000 { throw Fault.early }
                     return
                 }
-                eligible = (guid, sent)
+                if sqlite3_column_int(row, 2) == 43 {
+                    guard let group = policy.group, let handle = bytes(row, 3, limit: 254),
+                          let sender = group.members.first(where: { handle.elementsEqual($0.value.utf8) })
+                    else { return }
+                    eligible = (guid, sent, group.alias, sender.key)
+                } else {
+                    eligible = (guid, sent, policy.alias, nil)
+                }
             }
-        guard let (guid, sent) = eligible else { return nil }
+        guard let (guid, sent, alias, sender) = eligible else { return nil }
 
         try beforeRead()
         var body: String?
@@ -173,6 +199,7 @@ final class Messages {
                 }
             }
         guard let body, allowedText(body) else { return nil }
-        return Event(v: 1, guid: guid, alias: policy.alias, generation: policy.generation, sent_ms: sent, text: body)
+        return Event(v: sender == nil ? 1 : 2, guid: guid, alias: alias, from: sender,
+                     generation: policy.generation, sent_ms: sent, text: body)
     }
 }

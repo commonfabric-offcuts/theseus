@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 import json
 import re
+import uuid
 from zoneinfo import ZoneInfo
 
 from .cadence_plan import HOUR_MS, MINUTE_MS, lead_ms, plan_schedule
@@ -141,14 +142,36 @@ def _through(db, topic):
     return db.execute("SELECT coalesce(max(seq),0) FROM messages WHERE topic_id=?", (topic,)).fetchone()[0]
 
 
+def _definition_fingerprint(action):
+    # The metadata key already scopes this choice to the dossier and action ID.
+    return operation_fingerprint({key: action.get(key) for key in ("text", "risky", "owner")})
+
+
+def reset_confirmation(state):
+    if "kind" in state and not state["confirm_first"]:
+        state.pop("auto_run_fingerprint", None)
+        state.update(confirm_first=True, confirmation_reset=True)
+
+
+def _recheck(state, action):
+    # Older, unwarned schedules had no fingerprint. A warning always needs
+    # a matching choice, including on a plan written before this change.
+    if "kind" not in state or state["confirm_first"]:
+        return
+    saved = state.get("auto_run_fingerprint")
+    if (saved is not None or action.get("risky")) and saved != _definition_fingerprint(action):
+        reset_confirmation(state)
+
+
 def configure(store, db, actor, root, action, value, now):
     prior = read_state(db, root["id"], action["id"])
     if value is None:
         state = {}
     else:
-        data = _settings(value, prior, now)
-        if action.get("risky") and not data["confirm_first"]:
-            raise Refusal("SCHEDULE_REFUSED_RISKY", "Choose Ask me before it runs for this action")
+        current = dict(prior)
+        _recheck(current, action)
+        current.setdefault("confirm_first", bool(action.get("risky")))
+        data = _settings(value, current, now)
         changed = any(prior.get(k) != data.get(k) for k in TIMING)
         if changed:
             state = dict(data, durations_ms=prior.get("durations_ms", []), history=prior.get("history", []),
@@ -157,8 +180,18 @@ def configure(store, db, actor, root, action, value, now):
             if "skip_next_ms" not in value:
                 state["skip_next_ms"] = None
         else:
-            state = dict(prior, **data)
+            state = dict(current, **data)
         state["set_by"] = actor
+        # Only the direct human schedule command reaches configure, with
+        # the current cover revision checked before accepting a new choice.
+        if state["confirm_first"]:
+            state.pop("auto_run_fingerprint", None)
+        else:
+            state["auto_run_fingerprint"] = _definition_fingerprint(action)
+        if current.get("confirmation_reset") and "confirm_first" not in value:
+            state["confirmation_reset"] = True
+        else:
+            state.pop("confirmation_reset", None)
         if "skip_next_ms" in value and value["skip_next_ms"] is not None:
             _check(value["skip_next_ms"] in (state.get("slot_ms"), state["next_due_ms"]),
                    "The next run has changed. Read the schedule again")
@@ -169,6 +202,10 @@ def configure(store, db, actor, root, action, value, now):
         discard(store, db, state, now)
         if value is None:
             state = {}
+    # Editing a schedule does not revise its cover. A pause and resume or
+    # delete and recreate must also invalidate a pending reminder proposal.
+    if state.get("kind") == "once" and state != prior:
+        state.update(configured_ms=now, configuration_id=uuid.uuid4().hex)
     _save(db, root["id"], action["id"], prior, state)
     return schedule_view(state, now)
 
@@ -176,7 +213,7 @@ def configure(store, db, actor, root, action, value, now):
 def schedule_view(state, now):
     if "kind" not in state:
         return None
-    fields = TIMING | OPTIONS | {"set_by", "slot_ms", "next_due_ms", "ready_by_ms"}
+    fields = TIMING | OPTIONS | {"set_by", "slot_ms", "next_due_ms", "ready_by_ms", "confirmation_reset"}
     result = {k: state[k] for k in fields if k in state}
     due = state["next_due_ms"]
     if state["paused"]:
@@ -202,6 +239,7 @@ def project(db, actor, root, actions, now):
     for action in actions:
         state = states.get(action["id"], {})
         if "kind" in state:
+            _recheck(state, action)
             action["schedule"] = schedule_view(state, now)
         if "confirmation" in state:
             from .action_confirmations import project_wait
@@ -338,6 +376,7 @@ def _fire(store, db, root_id, action_id, state, now):
     root, topic, _, _, action, _ = context
     if root["private_to"] or not store._may_say(db, topic, setter):
         return {}
+    _recheck(state, action)
     if state["kind"] == "after_activity" and not _activity(db, state, root, action):
         _plan(state, now)
         return state
@@ -366,9 +405,6 @@ def _fire(store, db, root_id, action_id, state, now):
             db.execute("RELEASE action_question")
         if not reason:
             return _advance(state, now)
-    elif action.get("risky"):
-        # The author may have added a warning after scheduling.
-        reason = "not confirmed"
     if reason:
         _remember(state, dict(outcome="skipped", reason=reason, at_ms=now, credit="scheduled"))
         notify(store, db, root)

@@ -399,6 +399,48 @@ test('1475 a visible panel keeps bottom-only room and an offscreen panel still p
   assert.deepEqual(headers, [true, false, false, true, false]);
 });
 
+for (const order of ['before landing', 'before pin callback', 'after pin callback', 'visible header']) {
+  test('1862 Wheelhouse growth ' + order + ' while the first read is pending', () => {
+    const f = dossierLanding({ height: 10011, cardTop: 7766.390625 });
+    delete f.card.dataset.pendingSend;
+    f.outside.focus();
+    vm.runInContext(actual('keepListAnchor'), f.c);
+    let pinned = false, height = 0;
+    const edge = () => 120 - f.win.scrollY;
+    const panel = { getBoundingClientRect: () => ({ top: edge() + 64, height }) };
+    f.c.$('main').querySelector = () => null;
+    Object.assign(f.c, {
+      listAccessEpoch: 0, savedDossierHold: null, messageWindows: null, heldReadingCard: null,
+      feedInteraction: () => null, recordListArrivals() {}, keepPendingSendPlace,
+      desktopTopicBar: {
+        bar: { hasAttribute: name => name === 'data-pinned' && pinned,
+          getBoundingClientRect: () => ({ top: Math.max(0, edge()), bottom: Math.max(0, edge()) + 48, height: 48 }) },
+        pinEdge: { getBoundingClientRect: () => ({ top: edge() }) },
+      },
+    });
+    f.call('watchListAnchor');
+    const grow = () => f.call('holdFeedPanel', panel, () => {
+      height = 519.5;
+      f.grow(height);
+      f.move(height);
+    });
+    if (order === 'visible header') {
+      f.win.scrollBy({ top: 80 });
+      grow();
+      assert.equal(f.win.scrollY, 80, 'the visible tabs own the reading position');
+      return;
+    }
+    if (order === 'before landing') grow();
+    f.call('landDossierAnchor', f.list, f.card, 130.390625, false);
+    if (order === 'after pin callback') pinned = true;
+    if (order !== 'before landing') grow();
+    pinned = true;
+    f.call('holdFeedPanel', panel, () => {}); // The next repaint must not adjust twice.
+    assert.ok(Math.abs(f.top() - 130.390625) <= 0.5, 'cover top was ' + f.top());
+    assert.deepEqual(f.scrolls, order === 'before landing' ? [8155.5] : [7636, 520]);
+  });
+}
+
 test('1475 a saved reading line waits for real scroll range and yields to a new gesture or landing', () => {
   for (const change of ['none', 'gesture', 'landing', 'scroll', 'hidden']) {
     const f = dossierLanding();

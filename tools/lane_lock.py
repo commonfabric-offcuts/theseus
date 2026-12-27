@@ -4,6 +4,11 @@ A lane wraps each test run:   python3 tools/lane_lock.py run --label "1174 green
 A landing wraps its suite:    python3 tools/lane_lock.py landing --label "398 1160" -- bash land-ordinary.sh ...
 Anyone reads who holds what:  python3 tools/lane_lock.py status
 
+Use run --background for discretionary builder tests while Live is active.
+The command and its descendants run at nice 15 or inherit a lower CPU priority.
+Normal runs inherit the wrapper priority. The active slot and
+run-priorities.jsonl in the lock directory record the command priority.
+
 A run waits while a landing is pending or running, then takes one of the run slots.
 A landing first marks itself pending, so no new run starts, then waits for the runs
 already started to end. Every lock is a kernel flock on an open file, and the wrapped command
@@ -27,12 +32,15 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
+from functools import partial
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aim_next.host_work import lock_dir, test_environment  # noqa: E402
 
 SLOTS = 3
 WAIT_LOG = 'run-slot-waits.jsonl'
+PRIORITY_LOG = 'run-priorities.jsonl'
+BACKGROUND_NICE = 15
 RUN_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
@@ -49,10 +57,12 @@ class Held:
             os.close(self.fd)
             raise
 
-    def name(self, label):
-        record = json.dumps({'label': label, 'pid': os.getpid(), 'since': time.strftime('%Y-%m-%dT%H:%M:%S%z')})
+    def name(self, label, *, nice=None):
+        record = {'label': label, 'pid': os.getpid(), 'since': time.strftime('%Y-%m-%dT%H:%M:%S%z')}
+        if nice is not None:
+            record['nice'] = nice
         os.ftruncate(self.fd, 0)
-        os.pwrite(self.fd, record.encode(), 0)
+        os.pwrite(self.fd, json.dumps(record).encode(), 0)
         self.named = True
 
     def release(self):
@@ -141,6 +151,21 @@ def record_slot_wait(directory, waits, *, abandoned):
         say('could not record the slot wait: {}'.format(error))
 
 
+def record_run_priority(directory, label, nice, background):
+    try:
+        record = {'label': label, 'seat': run_seat(), 'pid': os.getpid(), 'nice': nice,
+                  'background': background, 'admitted_ms': time.time_ns() // 1000000}
+        data = (json.dumps(record) + '\n').encode('utf-8')
+        fd = os.open(directory / PRIORITY_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NONBLOCK, 0o600)
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+    except OSError:
+        # The active slot still carries the priority when its log is unavailable.
+        pass
+
+
 def take_slot(directory, label, slots, waits, poll=1.0):
     """Wait for a free run slot. flock cannot wait on any one of several files, so a
     run with every slot taken tries them all again each second."""
@@ -164,9 +189,12 @@ def take_slot(directory, label, slots, waits, poll=1.0):
             waits.append((started_ms, time.monotonic_ns() - started_ns))
 
 
-def run_child(command, held, *, env=None, descriptors=()):
-    # The command holds the same open files, so a lock outlives a killed wrapper while its command runs.
-    child = subprocess.Popen(command, env=env, pass_fds=[*(h.fd for h in held), *descriptors])
+def run_child(command, held, *, env=None, descriptors=(), set_nice=None):
+    # The single-threaded CLI sets priority in the child before exec. The command
+    # keeps the open locks so they can outlive a killed wrapper.
+    prepare = partial(os.setpriority, os.PRIO_PROCESS, 0, set_nice) if set_nice is not None else None
+    child = subprocess.Popen(command, env=env, pass_fds=[*(h.fd for h in held), *descriptors],
+                             preexec_fn=prepare)
 
     def forward(signum, _frame):
         child.send_signal(signum)
@@ -201,7 +229,7 @@ class AdmissionInterrupted(BaseException):
         self.signum = signum
 
 
-def run(label, command, slots=SLOTS):
+def run(label, command, slots=SLOTS, *, background=False):
     directory = lock_dir()
     waits = []
 
@@ -227,7 +255,12 @@ def run(label, command, slots=SLOTS):
     try:
         record_slot_wait(directory, waits, abandoned=False)
         with test_environment() as (env, descriptors):
-            return run_child(command, [running, slot], env=env, descriptors=descriptors)
+            inherited_nice = os.getpriority(os.PRIO_PROCESS, 0)
+            nice = max(inherited_nice, BACKGROUND_NICE) if background else inherited_nice
+            slot.name(label, nice=nice)
+            record_run_priority(directory, label, nice, background)
+            return run_child(command, [running, slot], env=env, descriptors=descriptors,
+                             set_nice=nice if nice != inherited_nice else None)
     finally:
         slot.release()
         running.release()
@@ -276,6 +309,9 @@ def main(argv=None):
     for action in ('run', 'landing'):
         p = sub.add_parser(action)
         p.add_argument('--label', required=True)
+        if action == 'run':
+            p.add_argument('--background', action='store_true',
+                           help='lower the command to nice 15 when its inherited priority is higher')
         p.add_argument('command', nargs=argparse.REMAINDER)
     sub.add_parser('status')
     args = parser.parse_args(argv)
@@ -285,7 +321,20 @@ def main(argv=None):
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
     if not command:
         parser.error('a command follows --')
-    return run(args.label, command) if args.action == 'run' else landing(args.label, command)
+    if args.action == 'run':
+        # Locks are passed to the command. Keep an absent stderr from
+        # becoming a lock descriptor that either process could write to.
+        if sys.stderr is None:
+            sink = os.open(os.devnull, os.O_WRONLY)
+            if sink == 2:
+                os.set_inheritable(sink, True)
+            else:
+                try:
+                    os.dup2(sink, 2)
+                finally:
+                    os.close(sink)
+        return run(args.label, command, background=args.background)
+    return landing(args.label, command)
 
 
 if __name__ == '__main__':

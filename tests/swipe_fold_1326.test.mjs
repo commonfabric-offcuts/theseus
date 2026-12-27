@@ -16,7 +16,7 @@ function fixture({ folded = true, starred = false, revision = 1, before = false 
   const feed = Object.assign(Object.create(StackFeed.prototype), {
     messages: () => messages, viewer: 'reader', instanceId: 'fixture', authority: () => ({}),
     clock: Date.now, pending: new Map(), made: new WeakMap(), makes: 0, chain: Promise.resolve(),
-    notices: new Map(), reads: 0, noticeShown: '', line: () => line,
+    notices: new Map(), reads: 0, noticeShown: '', line: () => line, undos: [],
     status(text) { writes.push(text); showLine(line, text); },
     acted() {}, settled() {}, reread() { reads.push('refresh'); },
     commandOf: async envelope => {
@@ -28,7 +28,7 @@ function fixture({ folded = true, starred = false, revision = 1, before = false 
       return { instance_id: 'fixture', topic_id: 'work', items: [{ message_id: 'm', seq: 14,
         acts: { folded, fold_revision: revision, starred, star_revision: +starred } }] };
     },
-    hasOpenCardReply: () => false, paintMessageFold() {}, say() {}, remember() {}, arrange() {},
+    hasOpenCardReply: () => false, paintMessageFold() {}, say() {}, arrange() {},
   });
   const state = { peeked: new Set(), reading: new Set(), landingPeeks: new Set() };
   Object.defineProperty(feed, 'state', { value: state });

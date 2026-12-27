@@ -213,6 +213,7 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
     },
     ResizeObserver: class {
       constructor(cb) { resizeCallback = cb; }
+      unobserve() {}
       observe() {}
       disconnect() {}
     },
@@ -272,6 +273,7 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
     fontsChanged: () => fontsChanged?.(),
     setPhone: value => { phone = value; bar.switchMedia(); },
     firePin: top => pinCallback?.([{ boundingClientRect: { top } }]),
+    fireBoxes: (nodes, inlineSize) => resizeCallback(nodes.map(target => ({ target, borderBoxSize: [{ inlineSize }] }))),
     fireResize: (width = trayWidth) => { bar.tray.clientWidth = width; resizeCallback?.([]); },
     flushFrames: () => {
       while (frames.some(Boolean)) {
@@ -361,6 +363,38 @@ test('overflowing initial open folds from clean ResizeObserver layout and bounds
   assert.equal(h.chips.children[2], h.bar.more);
   assert.equal(h.bar.more.getAttribute('aria-label'), '28 more in this topic');
   assert.equal(h.bar.popupPeople.children.length, 28);
+  h.bar.dispose();
+});
+
+test('1862 overflow probes use native box sizes and fold before another animation frame', () => {
+  const h = makeHeaderHarness({ trayWidth: 210, pillWidth: 60, moreWidth: 64 });
+  const { pills, rows } = h.makeRoster(['one', 'two', 'three', 'four', 'tony']);
+  h.bar.paintTopic({ id: 't1', title: 'Garden', state: 'active', wait_counts: null, asks: [] }, false, null);
+  h.bar.place(pills, h.chips, rows, null);
+  h.fireBoxes([h.bar.tray], 210);
+  const probes = [...h.bar.probe.children];
+  assert.ok(probes.length > 0 && probes.length <= 4);
+  for (const probe of probes) probe.getBoundingClientRect = () => assert.fail('synchronous probe measurement');
+  h.fireBoxes(probes, 64);
+  assert.equal(h.bar.probe.childElementCount, 0);
+  assert.equal(h.chips.children.length, 3);
+  assert.equal(h.chips.children[2].getAttribute('aria-label'), '3 more in this topic');
+  assert.equal(h.frames.length, 0);
+  h.bar.dispose();
+});
+
+test('1862 a clamped name and its overflow label are measured together without a forced layout', () => {
+  const h = makeHeaderHarness({ trayWidth: 80, pillWidth: 128, moreWidth: 64, clampInChips: true });
+  const { pills, rows } = h.makeRoster(['one']);
+  h.bar.paintTopic({ id: 't1', title: 'Garden', state: 'active', wait_counts: null, asks: [] }, false, null);
+  h.bar.place(pills, h.chips, rows, null);
+  h.fireBoxes([h.bar.tray], 80);
+  const [name, more] = h.bar.probe.children;
+  for (const probe of [name, more]) probe.getBoundingClientRect = () => assert.fail('forced layout');
+  h.fireBoxes([name], 128);
+  h.fireBoxes([more], 64);
+  assert.equal(h.bar.probe.childElementCount, 0);
+  assert.deepEqual([...h.chips.children], [h.bar.more]);
   h.bar.dispose();
 });
 

@@ -199,7 +199,20 @@ displayed name.
 A web address for a topic still shows the topic name when known. A message
 address shows “Message in” and the topic name. This name comes from the
 open topic, the topic list or a background topic read kept for the page.
-An unknown address remains a link showing its address.
+In the feed, a topic address without an authored label shows the known
+name immediately, or “topic”, “message” or “notebook page” until the name
+arrives. An automatically generated dossier heading may reuse that read.
+A complete bare topic ID already named on the page can show its name as
+plain text while Core checks access. It only becomes a link on confirmation.
+If Core omits the ID, both the body and the generated heading return to
+the written ID. Inline code and authored Markdown links keep their own
+wording even when a separate address on the line receives a name.
+Other surfaces keep showing the address until the name is known. The feed
+keeps the reading position as names wrap and waits for the reader to clear
+a selection before replacing a selected label or heading. Selecting even
+part of an automatic label in the body copies and quotes the whole written
+address or ID. A rich paste links the complete name (or the address while
+the name is unknown). An unconfirmed ID pastes as plain text.
 
 ## A message's link
 
@@ -222,6 +235,16 @@ A copied link names the instance's tailnet origin when it has one (the
 bootstrap's `links.origin`), so a link copied on the Mac opens on a phone. A
 link naming either that origin or the page's own is one of this Theseus's
 places.
+
+## Waiting on you
+
+On the outcome page, a Waiting on you title and its Open action link to
+`?topic=T&message=M&land=cover`, where M is the Ask, even when it is a reply.
+The feed folds that dossier for this visit and focuses the Ask on its cover,
+or its visible card if there is no cover row for that Ask.
+The reader's saved fold stays unchanged. If the Ask has been answered in
+the meantime, the link still goes to the dossier without opening the Reader.
+The topic name beneath the title opens the topic itself.
 
 ## A topic's oldest unread message
 

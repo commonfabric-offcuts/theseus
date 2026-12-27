@@ -146,9 +146,27 @@ def cover_wait_actions(db, reader, wait):
     return _actions(db, reader, ask, wait) if ask is not None else {}
 
 
-def cover_answers(db, reader, root_id):
+def cover_answer_links(db, roots):
+    """Scan linked waits once per requested topic. Keep the same per-cover
+    cutoff before applying the reader's visibility and reopening rules."""
+    links = {}
+    rows = db.execute(
+        "WITH wanted AS (SELECT m.id,m.topic_id FROM json_each(?) r CROSS JOIN messages m ON m.id=r.value), "
+        "ranked AS (SELECT l.root_id,l.ask_id,l.actor_id,l.value,l.active,"
+        " row_number() OVER (PARTITION BY l.root_id ORDER BY m.sent_ms DESC,m.seq DESC) AS n "
+        " FROM (SELECT DISTINCT topic_id FROM wanted) t "
+        " CROSS JOIN ask_cover_links l INDEXED BY linked_topic_waits ON l.topic_id=t.topic_id "
+        " CROSS JOIN messages m ON m.id=json_extract(l.value,'$.choice.reply_id') "
+        " WHERE (l.root_id,l.topic_id) IN (SELECT id,topic_id FROM wanted) AND " + ANSWERED +
+        ") SELECT * FROM ranked WHERE n<=? ORDER BY root_id,n", (json.dumps(roots), MAX_COVER_ANSWERS))
+    for row in rows:
+        links.setdefault(row["root_id"], []).append(row)
+    return links
+
+
+def cover_answers(db, reader, root_id, *, links=None):
     rows = []
-    for link in db.execute(COVER_ANSWERS, (root_id,)):
+    for link in db.execute(COVER_ANSWERS, (root_id,)) if links is None else links.get(root_id, ()):
         ask = _public_message(db, reader, link["ask_id"])
         if ask is not None and ask["intent"] == "ask":
             question = json.loads(link["value"])

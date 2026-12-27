@@ -718,17 +718,9 @@ class Delivery:
             answer["agent_attention"] = self._topic_agent_attention(db, actor, topic_id)
         return answer
 
-    def _view_attention(self, db, actor, args):
-        """What waits for this actor: unread and addressed totals, the newest addressed
-        deliveries, and the topics that say they wait on this actor, archived topics left out.
-
-        Each delivery says whether its topic can be opened: a person sent a
-        message by name keeps reading it after they lose the topic, archived or
-        not, and then acknowledges it directly rather than by reading through the topic.
-        """
-        here_id = args.get("workspace_id")
-        if here_id is not None:
-            _identifier(here_id, "workspace_id")
+    def _attention_counts(self, db, actor, here_id=None, *, waiting_keys=None):
+        """One definition of the counts for the page and the live reader.
+        No delivery bodies, permissions for opening cards, or blocking detail."""
         from .dossier_feed import VisibleWaitDossiers
         from .unfollow import Routes
 
@@ -746,22 +738,26 @@ class Delivery:
                         uncovered.setdefault(ask["topic_id"], ask)
         counts = self._unread(db, actor, quiet=routes.quiet, exceptions=exceptions, timers=timers)
         waiting, waiting_topics, waiting_outcomes = self._waiting_on_reader(
-            db, actor, here_id, quiet=routes.quiet, uncovered=uncovered, snoozed=snoozed)
-        group = self._addressed_group(db, actor)
-        # Newest first in index order, passing over messages in archived topics the
-        # outcome's list holds for the reader, as the totals do.
-        scope, params = "", ()
-        if routes.quiet:
-            scope = (" AND (t.workspace_id NOT IN (SELECT value FROM json_each(?)) "
-                     "OR m.id IN (SELECT value FROM json_each(?)))")
-            params = (_json(sorted(routes.quiet)), _json(sorted(exceptions)))
-        if snoozed:
-            scope += " AND m.id NOT IN (SELECT value FROM json_each(?))"
-            params += (_json(list(snoozed)),)
-        rows = [] if group is None else db.execute(
-            "SELECT d.* FROM deliveries d INDEXED BY pending_group_deliveries CROSS JOIN messages m ON m.id=d.message_id "
-            "CROSS JOIN topics t ON t.id=m.topic_id WHERE d.group_id=? AND d.state='pending' AND " + NAMED_OUTSIDE_LISTS
-            + scope + " ORDER BY d.seq DESC LIMIT 5", (group["id"],) + params).fetchall()
+            db, actor, here_id, quiet=routes.quiet, uncovered=uncovered, snoozed=snoozed,
+            waiting_keys=waiting_keys)
+        totals = {"unread": sum(entry[0] for entry in counts.values()),
+                  "addressed": sum(entry[1] for entry in counts.values()),
+                  "waiting_on_me": waiting, "waiting_outcomes": waiting_outcomes}
+        return totals, waiting_topics, routes, exceptions, snoozed
+
+    def _view_attention(self, db, actor, args):
+        """What waits for this actor: unread and addressed totals, the newest addressed
+        deliveries, and the topics that say they wait on this actor, archived topics left out.
+
+        Each delivery says whether its topic can be opened: a person sent a
+        message by name keeps reading it after they lose the topic, archived or
+        not, and then acknowledges it directly rather than by reading through the topic.
+        """
+        here_id = args.get("workspace_id")
+        if here_id is not None:
+            _identifier(here_id, "workspace_id")
+        totals, waiting_topics, routes, exceptions, snoozed = self._attention_counts(db, actor, here_id)
+        rows = self._latest_addressed(db, actor, routes, exceptions, snoozed)
         items = []
         for row in rows:
             item = self._delivery_item(db, row)
@@ -773,13 +769,39 @@ class Delivery:
             items.append(item)
         return {"instance_id": self.instance_id,
                 "commit_seq": int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]),
-                "unread": sum(entry[0] for entry in counts.values()),
-                "addressed": sum(entry[1] for entry in counts.values()),
-                "latest_addressed": items,
-                "waiting_on_me": waiting, "latest_waiting": waiting_topics,
+                **totals, "latest_addressed": items, "latest_waiting": waiting_topics,
                 # The asks that hold a piece or a release, listed first (item 259, blocking.py).
                 "blocking": self._blocking_on(db, actor)[:5],
-                "waiting_outcomes": waiting_outcomes}
+                }
+
+    def _latest_addressed(self, db, actor, routes, exceptions, snoozed, *, marker=False):
+        group = self._addressed_group(db, actor)
+        # Newest first in index order, passing over messages in archived topics the
+        # outcome's list holds for the reader, as the totals do.
+        scope, params = "", ()
+        if routes.quiet:
+            scope = (" AND (t.workspace_id NOT IN (SELECT value FROM json_each(?)) "
+                     "OR m.id IN (SELECT value FROM json_each(?)))")
+            params = (_json(sorted(routes.quiet)), _json(sorted(exceptions)))
+        if snoozed:
+            scope += " AND m.id NOT IN (SELECT value FROM json_each(?))"
+            params += (_json(list(snoozed)),)
+        columns, join = "d.*", ""
+        if marker:
+            # Exactly the same five deliveries as Sent. Include the mutable
+            # label, access and text version without reading the message body.
+            from .contract import READABLE
+            from .message_edit import revision
+            columns = ("d.seq,m.id,t.id,hex(substr(CAST(t.title AS BLOB),1,1025)),"
+                       + revision() + "," + READABLE.replace(":actor", "d.recipient_id") + ","
+                       "(SELECT kind FROM message_removals WHERE message_id=m.id),"
+                       "(SELECT at_ms FROM message_withdrawals WHERE message_id=m.id)")
+            join = "CROSS JOIN workspaces w ON w.id=t.workspace_id "
+        return [] if group is None else db.execute(
+            "SELECT " + columns + " FROM deliveries d INDEXED BY pending_group_deliveries "
+            "CROSS JOIN messages m ON m.id=d.message_id CROSS JOIN topics t ON t.id=m.topic_id " + join +
+            "WHERE d.group_id=? AND d.state='pending' AND " + NAMED_OUTSIDE_LISTS
+            + scope + " ORDER BY d.seq DESC LIMIT 5", (group["id"],) + params).fetchall()
 
     def _addressed_group(self, db, actor):
         return db.execute("SELECT g.id FROM delivery_groups g WHERE " + ADDRESSED, (actor,)).fetchone()

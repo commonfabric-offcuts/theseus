@@ -23,6 +23,10 @@ from .media import VerifiedMedia
 
 HEADER_LIMIT = HOSTED_JSON_FRAME_BYTES
 BODY_LIMIT = LIMITS['media_file_bytes']
+# An escaped 1 MiB title can take 6 MiB. A Build list also carries every
+# active row independently of the requested page size. Keep Core's smaller
+# page budget and allow extra room only on these JSON replies (977).
+TOPIC_REPLY_LIMIT = 8 * 1024 * 1024
 # An optional activity write and the command can each wait five seconds.
 # Leave framing/response margin after both bounded waits (1194).
 DEADLINE = 15.0
@@ -50,10 +54,22 @@ def _read(sock, count, deadline):
     return b''.join(chunks)
 
 
+def _frame_limits(reply_to=None):
+    if (reply_to is not None and reply_to.get('method') == 'view'
+            and reply_to.get('name') in ('workspace_topics', 'topic')):
+        return TOPIC_REPLY_LIMIT, 0
+    return HEADER_LIMIT, BODY_LIMIT
+
+
 def _receive(sock):
+    """Inbound requests always use the ordinary frame limits."""
+    return _read_frame(sock, *_frame_limits())
+
+
+def _read_frame(sock, header_limit, body_limit):
     deadline = time.monotonic() + DEADLINE
     size, body = struct.unpack('!IQ', _read(sock, 12, deadline))
-    if size > HEADER_LIMIT or body > BODY_LIMIT:
+    if size > header_limit or body > body_limit:
         raise OSError('broker frame too large')
     header = json.loads(_read(sock, size, deadline).decode('utf-8'))
     if type(header) is not dict:
@@ -72,9 +88,10 @@ def _discard(sock):
         remaining -= len(_read(sock, min(remaining, 65536), deadline))
 
 
-def _send(sock, header, body=b''):
+def _send(sock, header, body=b'', *, reply_to=None):
+    header_limit, body_limit = _frame_limits(reply_to)
     data = json.dumps(header, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8')
-    if len(data) > HEADER_LIMIT or len(body) > BODY_LIMIT:
+    if len(data) > header_limit or len(body) > body_limit:
         raise Refusal('RESPONSE_TOO_LARGE', 'Use a smaller bounded page or media result')
     sock.settimeout(DEADLINE)
     sock.sendall(struct.pack('!IQ', len(data), len(body)) + data)
@@ -90,7 +107,7 @@ def exchange(path, request, data=b''):
         except OSError as error:
             raise BrokerFailure('BROKER_UNAVAILABLE', 'Broker unavailable; nothing sent by this attempt', retryable=True) from error
         _send(sock, request, data)
-        response, body = _receive(sock)
+        response, body = _read_frame(sock, *_frame_limits(request))
     if response.get('refusal'):
         refusal = response['refusal']
         raise Refusal(refusal['code'], refusal['message'])
@@ -146,7 +163,7 @@ class _Handler(socketserver.BaseRequestHandler):
         try:
             request, data = _receive(self.request)
             response, body = self.server.owner._execute(request, data)
-            _send(self.request, {'result': response}, body)
+            _send(self.request, {'result': response}, body, reply_to=request)
         except Refusal as error:
             if error.code == 'RESPONSE_TOO_LARGE' and request.get('method') in ('command', 'publish'):
                 _send(self.request, {'failure': dict(code=error.code, message=error.message, retryable=False, exit_code=1)})

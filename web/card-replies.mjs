@@ -133,9 +133,16 @@ export class CardReplies {
                 return this.callbacks.captureDossierSend?.(current.card, field);
               return null;
             },
-            pending: (p, editor, item) => {
+            pending: (p, editor, item, pencilCurrent) => {
               const current = this.rows.get(id);
-              if (current?.keepOpen || this.callbacks.pending?.(p, editor, item) !== true) return false;
+              // The centered editor stays mounted. Only its open Pencil
+              // may hand focus back to a pending card on keyboard send.
+              if (current?.keepOpen) {
+                const pencil = current.ui.replyPencil;
+                return current.p === p && pencilCurrent?.() && pencil?.hostedReplyField === current.ui.field &&
+                  this.callbacks.pending?.(p, editor, item) === true;
+              }
+              if (this.callbacks.pending?.(p, editor, item) !== true) return false;
               if (current?.p === p && !holdsWriting(editor.draft)) this.holdSend(() => this.hide(id, current, { focus: false }));
               return true;
             }, sent: (p, result) => this.sent(id, p, result) }, { root, prefix, cardReply: true });

@@ -536,7 +536,7 @@ try {
   await control({ method: 'epoch', epoch: 'wiki-1020-restored-epoch', complete: false });
   await site(recovery);
   await recoveryOpen.click();
-  await recoverySheet.getByRole('button', { name: 'Check Create page' }).click();
+  await recoverySheet.getByRole('button', { name: 'Check page' }).click();
   await recoverySheet.getByText(/Theseus cannot confirm the earlier Create/).waitFor();
   assert.equal(await recoveryName.inputValue(), 'Field log');
   assert.equal(await recoverySheet.getByLabel('Other kind').inputValue(), 'Logbook');

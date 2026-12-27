@@ -1,3 +1,4 @@
+import { readCauseLabel } from './read-cause.mjs';
 import { SharedReadTiming, timingCall } from './action-timing.mjs';
 import { POSITION_FORMAT, offeredPositionFormat, expandPositions } from './dossier-positions.mjs';
 
@@ -168,6 +169,9 @@ export const attemptOf = error => {
   }
   return null;
 };
+// Session renewal also counts as unreached for existing read owners, but
+// only an absent response can close the transport gate.
+export const noAnswer = error => attemptOf(error)?.details === null;
 export function unreached(error) {
   const at = attemptOf(error);
   return Boolean(at) && (at.details === null || sessionRefused(at));
@@ -208,7 +212,7 @@ const readSubjects = {
   topic: 'this topic', topic_opening: 'this topic', topic_messages: 'the feed', topic_dossiers: 'the feed',
   topic_unread: 'the feed', message_acts: 'the feed', stack_positions: 'the feed', dossier_moves: 'the feed',
   workspace_topics: 'the sidebar', workspaces: 'the sidebar', workspace_counts: 'the sidebar',
-  unfollowed_outcomes: 'the sidebar', outcome_light: 'the sidebar', workspace: 'this outcome',
+  unfollowed_outcomes: 'the sidebar', outcome_light: 'the sidebar', workspace: 'this outcome', workspace_opening: 'this outcome',
   topic_images: 'the images', topic_files: 'the files', topic_files_by_tag: 'the files',
   topic_links: 'the links', workspace_links: 'the links', topic_links_by_tag: 'the links',
   topic_pages_by_tag: 'the Notebook', dossier_tag_names: 'the tags',
@@ -303,6 +307,16 @@ export class Deadline {
 }
 // Theseus's JSON answer to a response, or null when what answered was not Theseus.
 const answerOf = response => response.json().then(publicAnswer).catch(() => null);
+// A rail read can already be queued when the user switches topics.
+// Return its wait to the caller so it holds neither a lane nor a rail turn.
+class DeferredOpeningRead {
+  constructor(holds) { this.waiting = Promise.all(holds); }
+  async resume({ signal, whileBusy } = {}) {
+    const results = await waitForRead(this.waiting, signal);
+    if (results.includes(false) || signal?.aborted || (whileBusy && !whileBusy())) throw readReason(signal);
+  }
+}
+
 const PEOPLE_CHECKING = Symbol('people identity check in progress');
 // Every attempt an Api makes: when it began, and, when Theseus answered it
 // (what it asked for, or a refusal of Theseus's own), that it did (contact).
@@ -322,7 +336,7 @@ async function attempted(api, attempt, signal, read = null) {
   if (signal) { if (!out.has(signal)) out.set(signal, new Set()); out.get(signal).add(entry); }
   try {
     const result = await attempt();
-    if (result !== PEOPLE_CHECKING) {
+    if (result !== PEOPLE_CHECKING && !(result instanceof DeferredOpeningRead)) {
       if (!signal?.aborted && busyCode(result?.error?.code)) problem('Theseus was busy');
       doubted = false; answered(Boolean(read && !result?.error)); api.connectionAnswered?.(result, connection);
     }
@@ -338,10 +352,15 @@ async function attempted(api, attempt, signal, read = null) {
     if (error instanceof AttemptError) {
       error.began = began;
       if (!unreached(error)) { doubted = false; answered(false); }
-      else if (!signal?.aborted && contact.answered <= began) {
-        unansweredAttempt(began); api.connectionMissed?.();
+      else {
+        // Retire a half-open socket under the refused session, but close
+        // the hold first. Its foreground read can join renewal independently.
+        if (sessionRefused(error)) error.renewal = api.refused(error);
+        if (!signal?.aborted && contact.answered <= began) {
+          unansweredAttempt(began);
+          if (noAnswer(error)) api.connectionMissed?.();
+        }
       }
-      if (sessionRefused(error)) api.refused(error);
     }
     throw error;
   } finally { out.get(signal)?.delete(entry); }
@@ -446,14 +465,20 @@ export function waitForRead(wait, signal) {
 }
 
 // Waiting for the shared session must not keep a retired action alive.
-async function waitForConnection(ready, options, error) {
-  if (!await waitForRead(ready, options?.signal)) throw error ?? notAnswering();
+export async function waitForConnection(ready, options, error) {
+  if (!await waitForRead(ready, options?.signal)) {
+    // A closed gate before dispatch has no operation for Core to confirm.
+    throw error ?? Object.assign(notAnswering(), { beforeDispatch: true });
+  }
   if (options?.whileBusy?.() === false) throw new DOMException('The request was cancelled.', 'AbortError');
 }
 
 const openingBackgroundViews = new Set([
   'health_light', 'attention', 'conversation', 'memory_items', 'changes', 'actors', 'pipeline_row', 'marks',
-  'outcome_light', 'workspace_members', 'pipeline',
+  'outcome_light', 'workspace_members', 'pipeline', 'topic_open_dossiers', 'topic_open_dossiers_by_tag',
+  'workspace_counts', 'workspace_topics', 'outline_star_pages', 'topic_dossier_counts', 'dossier_topic_tags',
+  'people', 'capabilities', 'coming_up', 'for_you', 'colors', 'topic_pulse', 'topic_links',
+  'topic_pins', 'topic_unread', 'wakes', 'stars', 'dossier_moves', 'message_acts',
 ]);
 
 export class Api {
@@ -518,14 +543,19 @@ export class Api {
     return this.acceptPeopleRead(answer, signal);
   }
 
-  request(path, data, options) {
+  request(path, data, options, sharedRead) {
     const read = path === '/api/view' || path === '/api/bootstrap';
     const foreground = read && options?.readClass !== 'background';
     // Existing background reads can confirm HTTP recovery if the socket alone fails.
     const connectionManaged = path === '/api/command' || path === '/api/view' && foreground;
+    // A held receipt has a bounded read per connection. Its owner waits
+    // between connections, outside that read's deadline.
+    const heldReceipt = foreground && data?.name === 'operation' && options?.heldReceipt;
     const signal = options?.signal;
+    let observation;
     const send = async (reading = null, replay = true) => {
       const opening = connectionManaged && this.connectionGate?.();
+      if (opening && heldReceipt) throw Object.assign(notAnswering(), { reconnect: opening });
       if (opening) await waitForConnection(opening, options);
       if (reading && this.peopleChecking) await this.waitForPeople(options?.signal);
       timingCall(options?.timing, 'mark', 'api_queue');
@@ -534,12 +564,20 @@ export class Api {
         const job = () => {
           admitted?.();
           if (reading && this.peopleChecking) return PEOPLE_CHECKING;
+          if (path === '/api/view') {
+            const deferred = this.deferredOpeningRead(data.name, data.args, options);
+            if (deferred) return deferred;
+          }
+          // Recheck the reader on reconnect and each busy retry without
+          // opting the command into whileBusy's continuing retry policy.
+          if (!read && data.kind === 'topic.read_through' && options?.automaticRead && !options.automaticRead())
+            throw new DOMException('The sighting was cancelled.', 'AbortError');
           if (read && !foreground && options?.whileBusy && !options.whileBusy())
             throw new DOMException('The read was cancelled.', 'AbortError');
           this.rememberPeopleRead(reading);
           return read && !foreground
-            ? boundBackgroundTransport(signal => this.attempt(path, data, { ...options, signal }), signal)
-            : this.attempt(path, data, options);
+            ? boundBackgroundTransport(signal => this.attempt(path, data, { ...options, signal }, observation), signal)
+            : this.attempt(path, data, options, observation);
         };
         return foreground ? foregroundRead(job, options?.signal) : job();
       }, options?.signal, reading);
@@ -549,15 +587,33 @@ export class Api {
       let answer;
       try { answer = await (read && options?.readTurn ? options.readTurn(dispatch) : dispatch()); }
       catch (error) {
+        if (heldReceipt) {
+          if (noAnswer(error)) error.reconnect = this.connectionGate?.();
+          throw error;
+        }
+        // A first topic read hands a refused session straight back to the page.
+        if (options?.retryBusy === 'opening' && sessionRefused(error)) throw error;
+        if (replay && foreground && sessionRefused(error) && error.renewal) {
+          await waitForConnection(error.renewal, options, error);
+          if (reading.token === this.token) throw error;
+          return send(reading, false);
+        }
         // The reply journal reconciles its own operations. Reconnecting
         // must not redeliver an interrupted publication behind its back.
-        const back = replay && !options?.journaledSend && connectionManaged && !signal?.aborted && unreached(error) && this.connectionGate?.();
+        const back = replay && !options?.journaledSend && connectionManaged && !signal?.aborted && noAnswer(error) && this.connectionGate?.();
         if (!back) throw error;
-        // A reconnect can replay the saved command inside request(), before
-        // its owner sees the interrupted attempt. Show that wait as well.
-        if (!read && unconfirmed(error)) this.commandChecks?.waiting(data, options);
+        // Receipt checks own interrupted commands. Pass the exact gap back
+        // to run() so recovery cannot race the saved transport replay.
+        if (!read && this.commandChecks?.checksReceipt?.(data, options)) {
+          error.reconnect = back;
+          throw error;
+        }
         await waitForConnection(back, options, error);
         return send(reading, false);
+      }
+      if (answer instanceof DeferredOpeningRead) {
+        await answer.resume(options);
+        return send(reading, replay);
       }
       // A private read queued before the check must yield its foreground slot to confirmation.
       return answer === PEOPLE_CHECKING ? send(reading, replay) : answer;
@@ -565,12 +621,20 @@ export class Api {
     // A background projection with its own retry timer owns busy replies too.
     const retryBusyRead = !foreground && options?.retryBusy === false ? send
       : reading => this.retryBusy(() => send(reading), options?.signal, options?.timing, {
-        read: true, current: options?.whileBusy,
+        read: true, current: options?.whileBusy, bounded: options?.retryBusy === 'opening', observation,
       });
-    const ended = foreground && this.openingTiming?.read(path === '/api/bootstrap' ? 'bootstrap' : data.name, options?.openingTrigger);
+    // A background request may serve a foreground retry that joins after
+    // dispatch. Keep its actual counts available without recording a row yet.
+    const openingTiming = this.openingTiming;
+    if (read && openingTiming && !openingTiming.finished &&
+        (foreground || options?.openingRetry || sharedRead && readSubject(data.name))) {
+      observation = openingTiming.transportRead?.(path === '/api/bootstrap' ? 'bootstrap' : data.name,
+        options?.openingTrigger, foreground, options?.openingRetry);
+      if (sharedRead) sharedRead.opening = observation;
+    }
     const starEnded = path === '/api/view' && this.openingTiming?.starRequest?.(data.name);
     const answer = read ? this.confirmedPeopleRead(retryBusyRead, options?.signal) : send();
-    const timed = ended ? answer.finally(ended) : answer;
+    const timed = observation ? answer.finally(observation.end) : answer;
     return starEnded ? timed.finally(starEnded) : timed;
   }
   acceptPeopleRead(answer, signal) {
@@ -578,10 +642,11 @@ export class Api {
     if (this.peopleChecking) return this.waitForPeople(signal).then(() => this.acceptPeopleRead(answer, signal));
     return answer;
   }
-  async attempt(path, data, { signal, readClass, timing, passiveSession, reader } = {}) {
+  async attempt(path, data, { signal, readClass, readCause, timing, passiveSession, reader, placeSent, journaledSend, draftEcho } = {}, observation) {
     const view = path === '/api/view' && data.name !== 'operation' ? data.name : null;
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
-    const background = readClass === 'background' && (path === '/api/view' || path === '/api/bootstrap');
+    const read = path === '/api/view' || path === '/api/bootstrap';
+    const background = readClass === 'background' && read;
     const receive = operation => {
       if (!background || !signal) return operation();
       signal.throwIfAborted();
@@ -596,25 +661,34 @@ export class Api {
     const request = timingCall(timing, 'requestId'), operation = data?.operation_id ?? null;
     timingCall(timing, 'link', operation);
     timingCall(timing, 'count', 'requests');
+    const call = path === '/api/view' ? data.name : path === '/api/command' ? data.kind : undefined;
     const fields = { request: request ?? null, operation };
     // Only this opaque identity may match a ResourceTiming entry. No URL is recorded.
     const tagged = request && timingCall(timing, 'wantsResourceTag') !== false;
     const url = tagged ? path + '?__aim_timing=' + encodeURIComponent(request) : path;
     if (path === '/api/view') timingCall(timing, 'mark', 'followup_read', fields);
-    timingCall(timing, 'mark', 'fetch_dispatch', fields);
+    timingCall(timing, 'mark', 'fetch_dispatch', { ...fields, call });
     if (path === '/api/view') this.openingTiming?.starAttempt?.(data.name);
     let response;
     try {
-      response = await receive(() => this.fetcher(url, {
-        method: data === undefined ? 'GET' : 'POST',
-        credentials: 'same-origin', cache: 'no-store',
-        headers: { Authorization: `Bearer ${this.token}`, ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
-          ...(path === '/api/bootstrap' && passiveSession ? { 'X-AIM-Session-Check': 'passive' } : {}),
-          ...((path === '/api/view' || path === '/api/bootstrap') && readClass ? { 'X-AIM-Read-Class': readClass } : {}) },
-        ...(data === undefined ? {} : { body: JSON.stringify(data) }),
-        ...(signal ? { signal } : {}),
-      }));
+      response = await receive(() => {
+        observation?.dispatch();
+        return this.fetcher(url, {
+          method: data === undefined ? 'GET' : 'POST',
+          credentials: 'same-origin', cache: 'no-store',
+          headers: { Authorization: `Bearer ${this.token}`, ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
+            ...(path === '/api/command' && placeSent && journaledSend && data.kind === 'message.send' && !('for_actor' in data)
+              ? { 'X-AIM-Send-Placement': '1' } : {}),
+            ...(draftEcho && path === '/api/command' && data.kind === 'draft.save' ? { 'X-AIM-Draft-Echo': '1' } : {}),
+            ...(path === '/api/bootstrap' && passiveSession ? { 'X-AIM-Session-Check': 'passive' } : {}),
+            ...(read ? { 'X-AIM-Read-Cause': readCauseLabel(data, readCause) } : {}),
+            ...(read && readClass ? { 'X-AIM-Read-Class': readClass } : {}) },
+          ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+          ...(signal ? { signal } : {}),
+        });
+      });
     } catch (error) {
+      if (!signal?.aborted && !isReadCancellation(error)) observation?.failure('failed');
       const failure = interrupted(view ? readMessage(view) : 'Connection interrupted. Confirmation is unknown; your writing is kept.', error);
       if (view) failure.view = view;
       throw failure;
@@ -623,12 +697,17 @@ export class Api {
     try {
       const header = response.headers?.get?.('Server-Timing') ?? '';
       for (const [metric, name] of [['aim_admission', 'server_admission'], ['aim_store', 'server_store']]) {
-        const match = header.match(new RegExp('(?:^|, )' + metric + ';dur=([0-9.]+)'));
-        if (match && Number.isFinite(Number(match[1]))) timingCall(timing, 'mark', name, { ...fields, clock: 'server', at_ms: 0, duration_ms: Number(match[1]) });
+        const match = header.match(new RegExp('(?:^|,\\s*)' + metric + ';dur=([0-9]+(?:\\.[0-9]+)?)(?=\\s*(?:[,;]|$))'));
+        if (!match) continue;
+        const duration = Number(match[1]);
+        if (!Number.isFinite(duration)) continue;
+        timingCall(timing, 'mark', name, { ...fields, clock: 'server', at_ms: 0, duration_ms: duration });
+        if (duration <= 3600000) observation?.server(metric, duration);
       }
     } catch { /* Optional observations cannot refuse an action. */ }
     let body;
     try { body = await receive(() => response.json()); } catch (error) {
+      if (!signal?.aborted && !isReadCancellation(error)) observation?.failure('failed');
       const failure = new AttemptError(view ? readMessage(view) : 'Theseus returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
       if (view) failure.view = view;
       throw failure;
@@ -640,6 +719,13 @@ export class Api {
         timingCall(timing, 'mark', 'resource_stall', { ...fields, duration_ms: Math.max(0, exact[0].requestStart - exact[0].fetchStart) });
     } catch { /* Missing/evicted entries are unavailable, never estimated. */ }
     body = publicAnswer(body, view);
+    if (body?.error?.code === 'RESYNC_REQUIRED') this.live?.cancelDraft();
+    const code = body?.error?.code;
+    if (observation && !signal?.aborted) {
+      if (busyCode(code)) observation.busy(code);
+      else if (code === 'REQUEST_UNCONFIRMED' || response.status >= 500) observation.failure('failed');
+      else if (!response.ok || body?.error) observation.failure('refused');
+    }
     // A busy view can also be a JSON answer with HTTP 200. Reader page
     // validation must not mistake it for a malformed page or a lost draft.
     if (!response.ok || reader && view && busyCode(body?.error?.code) ||
@@ -666,10 +752,32 @@ export class Api {
     const saved = JSON.parse(JSON.stringify(envelope));
     const changesContent = saved.kind !== 'performance.record';
     if (changesContent) this.invalidateViews();
-    const send = () => this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing,
+    const repeatDraft = saved.kind === 'draft.save' && saved.args?.source_ref?.kind === 'message' &&
+      saved.expected?.draft_revision > 0 && typeof saved.args.body === 'string' && saved.args.body.trim() &&
+      !saved.args.attachments?.length && !('for_actor' in saved);
+    const send = () => this.retryBusy(() => repeatDraft && this.live
+      ? this.saveDraft(saved, options) : this.request('/api/command', saved, options), options?.signal, options?.timing,
       { current: options?.whileBusy });
     const result = changesContent && !options?.journaledSend && this.commandChecks ? this.commandChecks.run(saved, send, options) : send();
     return result.finally(() => { if (changesContent) this.invalidateViews(); });
+  }
+  async saveDraft(saved, options) {
+    const finish = this.live.beginDraft();
+    let seq;
+    try {
+      const answer = await this.request('/api/command', saved, { ...options, draftEcho: Boolean(finish) });
+      if (!answer || !Object.hasOwn(answer, 'reply_commit_seq')) return answer;
+      // Neither the recovery journal nor command checks may retain this
+      // one-response hint. Replayed operations return only the receipt.
+      const { reply_commit_seq, ...receipt } = answer;
+      if (receipt.kind === saved.kind && receipt.instance_id === saved.instance_id && receipt.operation_id === saved.operation_id &&
+          receipt.status === 'committed' && receipt.recorded === true && !receipt.error &&
+          receipt.result && receipt.result.draft_id === saved.target?.draft_id && receipt.result.generation === saved.args.generation &&
+          receipt.result.draft_revision === saved.expected.draft_revision + 1) seq = reply_commit_seq;
+      return receipt;
+    } finally {
+      if (finish) queueMicrotask(() => finish(seq));
+    }
   }
   // Readers already waiting may finish. A new reader must not join a view
   // sent before a write or before the page heard about a relevant commit.
@@ -683,24 +791,34 @@ export class Api {
     return { waiting, finish: allowed => { holds.delete(waiting); resolve(allowed); } };
   }
 
-  view(name, args = {}, options) {
+  deferredOpeningRead(name, args, options) {
     const holds = this.openingReadHolds;
-    if (holds?.size && openingBackgroundViews.has(name)) return waitForRead(Promise.all(holds), options?.signal).then(results => {
-      const { signal, whileBusy } = options ?? {};
-      if (results.includes(false) || signal?.aborted || whileBusy && !whileBusy())
-        throw readReason(signal);
-      return this.view(name, args, options);
-    });
+    if (!holds?.size) return null;
+    // A direct conversation still needs its initial transcript to paint.
+    // A supplemental dossier page can wait for the admitted previews.
+    // Link labels and reply hints are optional. The same foreground views
+    // can authorize a landing or a Send and must still run immediately.
+    const secondary = options?.readClass === 'background' &&
+      ['workspace', 'source', 'stack_positions', 'topic', 'id_links', 'reply_destination'].includes(name);
+    return secondary || openingBackgroundViews.has(name) || (name === 'topic_messages' && args?.dossier_id)
+      ? new DeferredOpeningRead(holds) : null;
+  }
+
+  view(name, args = {}, options) {
+    const deferred = this.deferredOpeningRead(name, args, options);
+    if (deferred) return deferred.resume(options).then(() => this.view(name, args, options));
     const positions = name === 'topic_messages' || name === 'stack_positions';
     const query = positions && this.positionFormat === POSITION_FORMAT && !Object.prototype.hasOwnProperty.call(args, 'position_format')
       ? { ...args, position_format: POSITION_FORMAT } : args;
-    const { signal, timing, whileBusy, readClass, openingTrigger, batch } = options ?? {};
+    const { signal, timing, whileBusy, readClass, openingTrigger, openingRetry, batch } = options ?? {};
     const data = { name, args: query };
     const observingTeam = name === 'workspace_team';
-    // Keep busy ownership, Deadline's contact tracking and other individual timings.
-    const read = (timing && !observingTeam) || whileBusy || options?.retryBusy === false || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
+    const opening = options?.retryBusy === 'opening';
+    if (opening && whileBusy && !whileBusy()) return Promise.reject(readReason(signal));
+    // Only opening reads can share a bounded retry across distinct owners.
+    const read = (timing && !observingTeam) || (whileBusy && !opening) || options?.retryBusy === false || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
-      : this.shareView(data, readClass, signal, openingTrigger, timing);
+      : this.shareView(data, readClass, signal, openingTrigger, timing, opening ? { current: whileBusy } : null, options?.readCause, openingRetry);
     if (name === 'operation' && this.commandChecks) return read.then(answer => {
       this.commandChecks.observe(args.operation_id, answer, args);
       return answer;
@@ -708,23 +826,28 @@ export class Api {
     return positions ? read.then(expandPositions) : read;
   }
 
-  shareView(data, readClass, signal, openingTrigger, timing) {
-    const key = JSON.stringify([this.peopleCheckVersion, this.token, readClass || 'foreground', data], orderedViewArgs);
+  shareView(data, readClass, signal, openingTrigger, timing, owner, readCause, openingRetry) {
+    // The first reader labels the shared request. A different cause must still join it.
+    const key = JSON.stringify([this.peopleCheckVersion, this.token, readClass || 'foreground', data, Boolean(owner)], orderedViewArgs);
     let flight = this.viewsInFlight.get(key);
     if (!flight) {
       const controller = new AbortController();
       const forget = () => { if (this.viewsInFlight.get(key) === next) this.viewsInFlight.delete(key); };
       const observation = data.name === 'workspace_team' ? new SharedReadTiming() : null;
-      const next = { controller, forget, readers: 0, settled: false, observation };
+      // Register the first reader before request checks ownership synchronously.
+      const owners = owner ? new Set([owner]) : null;
+      const next = { controller, forget, readers: 0, settled: false, observation, owners };
       next.answer = this.request('/api/view', data, {
-        readClass, openingTrigger, signal: controller.signal, timing: observation,
-      }).finally(() => {
+        ...(owners && { retryBusy: 'opening', whileBusy: () => [...owners].some(o => !o.current || o.current()) }),
+        readClass, readCause, openingTrigger, openingRetry, signal: controller.signal, timing: observation,
+      }, next).finally(() => {
         next.settled = true;
         forget();
       });
       this.viewsInFlight.set(key, next);
       flight = next;
-    }
+    } else flight.opening?.observeRetry(openingRetry);
+    flight.owners?.add(owner);
     flight.readers++;
     return new Promise((resolve, reject) => {
       let waiting = true;
@@ -732,6 +855,7 @@ export class Api {
         if (!waiting) return false;
         waiting = false;
         signal?.removeEventListener('abort', abort);
+        flight.owners?.delete(owner);
         if (--flight.readers === 0 && !flight.settled) {
           flight.forget();
           flight.controller.abort(cancelledRead());
@@ -750,6 +874,7 @@ export class Api {
       flight.answer.then(answer => {
         if (!finish()) return;
         if (timing) timingCall(flight.observation, 'apply', timing);
+        if (owner?.current && !owner.current()) return reject(readReason(signal));
         resolve(flight.readers ? structuredClone(answer) : answer);
       }, error => {
         if (!finish()) return;
@@ -772,11 +897,13 @@ export class Api {
     return result.finally(() => this.invalidateViews());
   }
 
-  async retryBusy(send, signal, timing, { current, read = false } = {}) {
+  async retryBusy(send, signal, timing, { current, read = false, bounded = false, observation } = {}) {
     const pause = async ms => {
       timingCall(timing, 'count', 'retries');
       const done = timingCall(timing, 'span', 'api_busy_wait');
-      try { await this.pause(ms, signal); } finally { done?.(); }
+      const observed = observation?.wait();
+      try { await this.pause(ms, signal); }
+      finally { done?.(); observed?.(); }
     };
     // A busy read can go again for its owner. A write requires a definite
     // unrecorded refusal for this delivery of the saved operation.
@@ -786,7 +913,7 @@ export class Api {
         if (read) throw readReason(signal);
         throw signal?.reason ?? new DOMException('The request was cancelled.', 'AbortError');
       }
-      const delay = BUSY_BACKOFF_MS[retry] ?? (current ? 3000 + Math.random() * 1000 : null);
+      const delay = BUSY_BACKOFF_MS[retry] ?? (current && !bounded ? 3000 + Math.random() * 1000 : null);
       let receipt;
       try { receipt = await send(); }
       catch (error) {
@@ -818,12 +945,25 @@ export class Api {
   }
 
   media(instanceId, attachment, sourceRef, options) {
+    // Capture this visit before an identity wait can outlive its cancellation.
+    // A new hold may also begin during that wait, so recheck at dispatch.
+    if (options?.readClass === 'background' && this.openingReadHolds?.size)
+      return new DeferredOpeningRead(this.openingReadHolds).resume(options)
+        .then(() => this.media(instanceId, attachment, sourceRef, options));
     const send = async reading => {
       if (this.peopleChecking) await this.waitForPeople(options?.signal);
       const answer = await attempted(this, () => {
+        // An observed thumbnail may become visible on the first layout.
+        // Check at dispatch, after any session or departure wait.
+        if (options?.readClass === 'background' && this.openingReadHolds?.size)
+          return new DeferredOpeningRead(this.openingReadHolds);
         this.rememberPeopleRead(reading);
         return this.readMedia(instanceId, attachment, sourceRef, options);
       }, options?.signal, reading);
+      if (answer instanceof DeferredOpeningRead) {
+        await answer.resume(options);
+        return send(reading);
+      }
       return answer === PEOPLE_CHECKING ? send(reading) : answer;
     };
     return this.confirmedPeopleRead(send, options?.signal);

@@ -6,8 +6,10 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from aim_next import Store, StoreError, initialize
+from aim_next.store import StoreOpenError
 
 
 class StoreCase(unittest.TestCase):
@@ -51,6 +53,21 @@ class StoreCase(unittest.TestCase):
     def sql(self, statement, params=()):
         with sqlite3.connect(str(self.path)) as db:
             return db.execute(statement, params).fetchall()
+
+    def test_passkey_read_busy_open_is_retryable(self):
+        for message in ("database is locked", "database is busy"):
+            error = sqlite3.OperationalError(message)
+            with self.subTest(message=message), patch("aim_next.store._connect", side_effect=error):
+                with self.assertRaises(StoreOpenError) as caught:
+                    self.store._passkey_read(lambda db: self.fail("read after a failed open"))
+                self.assertEqual(caught.exception.code, "DATABASE_BUSY")
+                self.assertTrue(caught.exception.retryable)
+                self.assertIs(caught.exception.__cause__, error)
+
+    def test_passkey_read_closes_the_connection_after_success(self):
+        db = self.store._passkey_read(lambda connection: connection)
+        with self.assertRaisesRegex(sqlite3.ProgrammingError, "closed"):
+            db.execute("SELECT 1")
 
     def test_runtime_and_capabilities_are_actual_and_authoritative(self):
         facts = self.store.view("owner", "capabilities", {})
