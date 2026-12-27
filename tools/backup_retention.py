@@ -57,7 +57,7 @@ def exclusive_bundle(path, identity):
         for entry in (os.fstat(fd), path.lstat()):
             if (entry.st_dev, entry.st_ino) != identity:
                 raise OSError('the bundle directory changed during the retention pass')
-        yield
+        yield fd
     finally:
         os.close(fd)
 

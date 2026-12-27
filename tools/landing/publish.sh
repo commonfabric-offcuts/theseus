@@ -83,7 +83,14 @@ step "$P" verify "verified published release" /usr/bin/python3 -I "$K/verify_pub
   finish "PUBLISHED $ITEM. Verification needs attention in $P." 3
 CLEANUP=(/usr/bin/python3 -I "$K/cleanup_released_work.py" "$ITEM" "$REL")
 [ "$MODE" = --judged ] || CLEANUP+=("$A")
-step "$P" cleanup "" "${CLEANUP[@]}" ||
+step "$P" cleanup "" "${CLEANUP[@]}"
+cleanup_status=$?
+# step also checks the receipts. A warning or a missing match must never
+# replace its verdict. The detached publisher captures stderr in its log.
+if [ -f "$P/cleanup.out" ]; then
+  /usr/bin/grep '^Backup retention warning:' "$P/cleanup.out" >&2 || :
+fi
+[ "$cleanup_status" = 0 ] ||
   finish "PUBLISHED $ITEM. Cleanup needs attention in $P." 3
 printf '%s\n' "$REL" > "$P/postpublication-complete" || finish "PUBLISHED $ITEM. Could not record completed verification and cleanup in $P." 3
 finish "PUBLISHED $ITEM release $REL: $(cat "$POSTS/release-$REL.id" 2>/dev/null)" 0

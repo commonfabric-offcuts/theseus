@@ -14,7 +14,22 @@ from aim_next import audit_copies, backup
 from tools.ci_known_reds import read_json
 from tools.landing import backup_space, config, release_backup_cleanup, released_evidence_archive
 from tools.landing.cleanup_released_work import compact_receipts
+from tools.landing import ssd_backup_retention as ssd
 import test_recovery_activation
+
+
+def age(*paths):
+    then = time.time() - 2 * ssd.DAY
+    for path in paths:
+        if path.name.endswith('-land'):
+            pre = path / 'PRE-MERGE-BACKUP.json'
+            deploy = path / 'deploy' / '04-backup.json'
+            pre.write_text(json.dumps(dict(read_json(pre), snapshot_at_ms=int(then * 1000))))
+            outer = read_json(deploy)
+            inner = dict(json.loads(outer['stdout']), snapshot_at_ms=int(then * 1000))
+            deploy.write_text(json.dumps(dict(outer, stdout=json.dumps(inner))))
+        for child in [path, *path.rglob('*')]:
+            os.utime(child, (then, then))
 
 
 class ReleasedBackups(unittest.TestCase):
@@ -39,17 +54,24 @@ class ReleasedBackups(unittest.TestCase):
         proof = {'instance_id': self.instance, 'release': release, 'commit': merger, 'items': [item]}
         (folder / 'publish-run' / 'RELEASE-VERIFICATION.json').write_text(json.dumps(proof if verified else {}))
         (folder / 'publish-run' / 'published-release').write_text(str(release))
+        (folder / 'SPEC.json').write_text(json.dumps(dict(release=release, items=[item])))
+        (folder / 'DEPLOY-END.json').write_text(json.dumps(dict(release=release, exit=0, merge=merger)))
+        for name, value in [('verify.exit', 0), ('cleanup.exit', 0), ('postpublication-complete', release)]:
+            (folder / 'publish-run' / name).write_text(str(value))
         self.specs.append((folder, {'release': release, 'items': [item]}))
         self.releases[release] = dict(proof, source='deploy', evidence=str(folder / 'deploy'))
         premerge = self.fixture.backup(name=self.root / f'pre-merge-{item}-202612{day:02}T120000')
         deploy = self.fixture.backup(name=self.root / f'pre-deploy-202612{day:02}T{backup_time}')
-        (folder / 'BACKUP-VERIFIED.json').write_text(json.dumps(dict(premerge, verified=True)))
+        (folder / 'PRE-MERGE-BACKUP.json').write_text(json.dumps(premerge))
+        (folder / 'BACKUP-VERIFIED.json').write_text(json.dumps(dict(
+            verified=True, bundle_path=premerge['bundle_path'], bundle_digest=premerge['bundle_digest'])))
         (folder / 'deploy' / '04-backup.json').write_text(json.dumps({
             'exit': 0, 'path': deploy['bundle_path'], 'stdout': json.dumps(deploy)}))
         return Path(premerge['bundle_path']), deploy
 
     def clean(self):
-        return release_backup_cleanup.retire_backups(self.settings, self.specs, self.releases, self.instance)
+        return release_backup_cleanup.retire_backups(self.settings, self.specs, self.releases, self.instance,
+                                                     worktrees=lambda: {self.fixture.root / 'live'})
 
     def test_verified_cleanup_keeps_one_working_local_rollback(self):
         old_pre, old = self.released(691, 583, 7)
@@ -72,7 +94,11 @@ class ReleasedBackups(unittest.TestCase):
         original_receipt = released_evidence_archive.file_digest(legacy_receipt)
         self.root = self.fixture.root / 'overflow' / 'backups'
         self.root.mkdir(parents=True, mode=0o700)
-        self.settings.update(coordinator=str(self.work), archive_root=str(self.root.parent))
+        self.settings.update(coordinator=str(self.work), archive_root=str(self.root.parent),
+                             work=str(self.work), live=str(self.fixture.root / 'live'))
+        (self.work / 'backup-holds.json').write_text(json.dumps(dict(
+            instance_id=self.instance, expires_ms=int((time.time() + 3600) * 1000), releases=[], paths=[])))
+        (self.work / 'backup-holds.json').chmod(0o600)
         (self.work / 'deploy-trains.json').write_text(json.dumps({
             'instance': self.settings['instance'], 'backup_root': str(self.root)}))
         _, oldest = self.released(691, 583, 7)
@@ -82,7 +108,10 @@ class ReleasedBackups(unittest.TestCase):
         receipt = self.work / '692-land' / 'BACKUP-VERIFIED.json'
         receipt.write_text(json.dumps(dict(read_json(receipt), bundle_path=str(before_switch))))
         _, newest = self.released(693, 585, 8, backup_time='011000')
-        result = self.clean()
+        age(self.root, self.work / '691-land')
+        with patch.object(ssd, '_free_bytes', return_value=59 * ssd.GIB), patch.object(ssd, 'check_open_files'), \
+                patch.object(ssd, 'archive_drive', return_value=[42, 100]):
+            result = self.clean()
         self.assertEqual(result['rollback'], newest['bundle_path'])
         self.assertFalse(Path(oldest['bundle_path']).exists())
         self.assertEqual(len(result['archived']), 1)

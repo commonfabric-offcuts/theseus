@@ -24,8 +24,9 @@ DEPLOY_TOOL = ("tools/deploy.py", "tools/backup_retention.py", "tools/release_ch
                "tools/landing/land.py", "tools/landing/release_group.py", "tools/landing/verify_published_release.py",
                "tools/landing/realdata_proof.py", "tools/landing/rehearsal_checks.py", "tools/landing/scale_rehearsal.py",
                "tools/landing/backup_live.py", "tools/landing/backup_space.py", "tools/landing/cleanup_released_work.py",
+               "tools/landing/drop_premerge_backup.py",
                "tools/landing/config.py", "tools/landing/shipping_instance.py", "tools/landing/publish.sh",
-               "tools/landing/release_backup_cleanup.py", "tools/landing/released_evidence_archive.py",
+               "tools/landing/release_backup_cleanup.py", "tools/landing/ssd_backup_retention.py", "tools/landing/released_evidence_archive.py",
                "aim_next/audit_copies.py", "aim_next/host_work.py",
                "aim_next/speed_checks.py", "tests/fixtures/scale_history.py", "tests/fixtures/scale_1250.py")
 CONTROLLER = ".github/"
