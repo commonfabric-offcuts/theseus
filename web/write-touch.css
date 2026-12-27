@@ -66,7 +66,8 @@
     }
     & .save-status > .save-time {display:none}
     /* A local-only copy or a problem still shows its words on a line of its own. */
-    & .save-status:has(>[id$="-save-state"]:is([data-save=device],[data-save=attention],[data-save=""],:not([data-save])):not(:empty)) {
+    & .save-status:has(> #inline-save-state[data-opening-check]) {inline-size:auto}
+    & .save-status:has(>[id$="-save-state"]:is([data-save=device],[data-save=attention],[data-save=""],:not([data-save])):not(:empty,[data-opening-check])) {
       display:contents;
       &::before {
         content:"";
