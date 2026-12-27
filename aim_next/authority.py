@@ -324,7 +324,11 @@ class RunnerGuard(AuthorityFence):
             raise _changed() from error
 
     def close(self):
-        if self._runner_fd is not None:
-            fd, self._runner_fd = self._runner_fd, None
-            os.close(fd)
-        super().close()
+        try:
+            if self._runner_fd is not None:
+                fd, self._runner_fd = self._runner_fd, None
+                os.close(fd)
+        finally:
+            # A lost close result must not strand the authority fence or
+            # prevent a same-process retry. Never retry a possibly reused FD.
+            super().close()

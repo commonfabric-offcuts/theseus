@@ -9,7 +9,6 @@ from pathlib import Path
 import shlex
 import shutil
 import signal
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -1853,8 +1852,15 @@ class BackupAndRehearsal(Seat):
     def backed_up_board(self, *, with_media=False, unreadable_newer=False, with_people=False, backup_root=None):
         from aim_next import Store, initialize
         from aim_next.profile import write_profile
+        from aim_next.sqlite_runtime import BINARY, DIRECTORY, sqlite3
+        from tools import sqlite_build
 
         live = Path(self.settings['live'])
+        if BINARY is not None:
+            # Live and the kit share a private parent. Managed rehearsals verify Live
+            # and publish the same binding beside the disposable readiness clone.
+            sqlite_build.publish(self.root, DIRECTORY, output=BINARY.parent)
+            shutil.copy2(ROOT / 'tools' / 'sqlite_build.py', self.kit.parent / 'sqlite_build.py')
         for part in ('aim_next', 'bin', 'web'):
             shutil.copytree(ROOT / part, live / part, ignore=shutil.ignore_patterns('__pycache__'), dirs_exist_ok=True)
         (live / 'tools').mkdir()
@@ -1941,6 +1947,7 @@ class BackupAndRehearsal(Seat):
 
     def test_premerge_and_predeploy_write_verified_bundles_to_the_configured_root(self):
         from aim_next import backup
+        from aim_next.sqlite_runtime import sqlite3
         from tools import deploy
         from tools.ci_known_reds import read_json
 

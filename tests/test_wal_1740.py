@@ -4,7 +4,7 @@ from contextlib import closing
 from io import StringIO
 from pathlib import Path
 import json
-import sqlite3
+import os
 import tempfile
 import unittest
 import uuid
@@ -15,6 +15,7 @@ from aim_next import recovery_io as io
 from aim_next.authority import Authority, AuthorityError
 from aim_next.migrations import migrate
 from aim_next.profile import write_profile
+import sqlite3
 
 
 fixed = unittest.skipUnless(journal.preferred() == 'wal', 'needs SQLite with the WAL reset fix')
@@ -106,6 +107,37 @@ class JournalTests(unittest.TestCase):
             self.assertEqual(result['journal_mode'], 'wal')
             self.assertEqual(self.facts(), original)
             Store(self.path, self.instance, expected_binding=self.binding)
+
+    @fixed
+    def test_lost_runner_close_after_selection_is_unconfirmed_and_same_process_retry_succeeds(self):
+        profile = self.home / 'private.json'
+        write_profile(profile, str(self.path), self.instance, 'person', binding=self.binding)
+        original = self.facts()
+        self.change('delete')
+        self.assertEqual(self.facts(), ('delete', original[1]))
+        args = ['migrate', '--db', str(self.path), '--instance', self.instance, '--binding', str(profile),
+                '--journal-mode', 'wal']
+        runner = os.stat(str(self.binding['authority_path']) + '.runner.lock')
+        close = os.close
+        lost = []
+        def lose_result(fd):
+            match = os.path.samestat(os.fstat(fd), runner)
+            close(fd)
+            if match:
+                lost.append(fd)
+                raise OSError('lost runner close result')
+        out = StringIO()
+        with patch.object(os, 'close', side_effect=lose_result):
+            self.assertEqual(admin.main(args, stdout=out, stderr=StringIO()), 1, out.getvalue())
+        self.assertEqual(len(lost), 1)
+        self.assertEqual(json.loads(out.getvalue())['error']['code'], 'UNCONFIRMED')
+        self.assertEqual(self.facts(), original)
+        retry = StringIO()
+        self.assertEqual(admin.main(args, stdout=retry, stderr=StringIO()), 0, retry.getvalue())
+        result = json.loads(retry.getvalue())
+        self.assertFalse(result['migrated'])
+        self.assertEqual(result['journal_mode'], 'wal')
+        self.assertEqual(self.facts(), original)
 
     @fixed
     def test_cli_migration_keeps_typed_retryable_refusals_and_one_guard(self):

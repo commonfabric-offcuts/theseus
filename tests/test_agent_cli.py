@@ -14,7 +14,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import sqlite3
 import subprocess
 import sys
 import unittest
@@ -23,10 +22,18 @@ from unittest import mock
 from aim_next import Store, initialize
 from aim_next.contract import LIMITS
 from aim_next.profile import load_profile, write_profile
+from aim_next.sqlite_runtime import BINARY, DIRECTORY, sqlite3
 import reader_fixture as fixtures
+from tools import sqlite_build
 
 
 class AgentCLIBase(fixtures.ReaderCase):
+    @staticmethod
+    def stage_cli_runtime(parent):
+        """Each copied CLI selects SQLite from its source parent, outside the export."""
+        if BINARY is not None:
+            sqlite_build.publish(parent, DIRECTORY, output=BINARY.parent)
+
     def setUp(self):
         super().setUp()
         self.profiles = {}
@@ -990,6 +997,7 @@ class AgentCLICorrectionCase(AgentCLIBase):
 
     def test_direct_and_documented_invocations_ignore_pythoninspect(self):
         root = Path(fixtures.__file__).resolve().parents[1]
+        self.stage_cli_runtime(Path(self.temp.name))  # All four exports share this parent.
         before = self.records()
         for mode in ("direct", "documented"):
             for valid in (True, False):
