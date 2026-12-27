@@ -488,10 +488,13 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 .open-dossiers-hide[data-answered] .open-dossiers-hide-answer{max-width:9rem;opacity:1}
 .open-dossiers-hide-answer::after{content:"";display:inline-block;width:.55rem}
 /* Leave the rail controls in place while Hide quiet reports its result. */
-.things-sec[data-key=dossiers] .open-dossiers-hide{position:relative}
-.things-sec[data-key=dossiers] .open-dossiers-hide-answer{position:absolute;inset-block-start:100%;inset-inline-end:0;
-  z-index:1;pointer-events:none;background:var(--paper);border-radius:.35rem;line-height:1.4;letter-spacing:normal;text-transform:none}
-.things-sec[data-key=dossiers] .open-dossiers-hide-answer::before{content:"";display:inline-block;width:.55rem}
+:is(.things-sec[data-key=dossiers],.open-dossiers-popup) .open-dossiers-hide{position:relative}
+:is(.things-sec[data-key=dossiers],.open-dossiers-popup) .open-dossiers-hide-answer{
+  position:absolute;inset-block-start:100%;inset-inline-end:0;z-index:2;pointer-events:none;
+  background:var(--dossier-calendar-surface,var(--panel));border-radius:.35rem;line-height:1.4;
+  letter-spacing:normal;text-transform:none}
+:is(.things-sec[data-key=dossiers],.open-dossiers-popup) .open-dossiers-hide-answer::before{
+  content:"";display:inline-block;width:.55rem}
 @media(hover:hover){.open-dossiers-hide:hover{background:var(--row-hover)}}
 @media(pointer:coarse){.open-dossiers-hide{--quiet-size:44px}}
 @media(prefers-reduced-motion:reduce){.open-dossiers-hide-answer{transition:none}}
@@ -973,9 +976,31 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
 .things-sec[data-key=dossiers]>summary,.open-dossiers-head{gap:.25rem}
 .things-sec[data-key=dossiers]>summary{height:auto;min-height:28px}
 .open-dossiers-head h2{margin:0 auto 0 0;font-size:.66rem;letter-spacing:.09em;text-transform:uppercase}
+.dossier-dock-controls{display:inline-flex;align-items:center;gap:.25rem;flex:none;justify-content:flex-end}
+.open-dossiers-calendar{display:inline-grid;place-items:center;flex:none;width:26px;height:26px;padding:0;
+  border:0;border-radius:999px;background:transparent;color:var(--muted)}
+.open-dossiers-calendar:is(:hover,[aria-pressed=true]){background:var(--row-current);color:var(--ink)}
+.open-dossiers-calendar:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.dossier-calendar-heading{position:sticky;top:0;z-index:1;align-self:start;
+  padding:.55rem .4rem .28rem;background:var(--dossier-calendar-surface,var(--panel))}
+.things{--dossier-calendar-surface:var(--paper)}
+.dossier-calendar-heading h3{display:flex;align-items:center;gap:.45rem;margin:0;
+  color:var(--things-quiet,var(--muted));font-size:.66rem;font-weight:650;line-height:1.35;
+  letter-spacing:.08em;text-transform:uppercase}
+.dossier-calendar-heading h3::after{content:"";order:1;flex:1;border-top:1px solid var(--line)}
+.dossier-calendar-count{order:2;font-variant-numeric:tabular-nums}
+.open-dossier-row[data-dated]{grid-auto-flow:column;grid-auto-columns:auto}
+.dossier-calendar-time{color:var(--muted);font-size:.72rem;font-variant-numeric:tabular-nums;white-space:nowrap}
 @media(max-width:760px),(pointer:coarse){
   .new-dossier-action{width:44px;height:44px}
   .open-dossiers-head,.things-sec[data-key=dossiers]>summary{flex-wrap:wrap}
+  .open-dossiers-calendar{width:44px;height:44px}
+}
+@media(max-width:760px){
+  .dossier-dock-controls:has(>.open-dossiers-calendar){order:3;flex-basis:100%}
+  .dossier-dock-controls:has(>.open-dossiers-calendar) .open-dossiers-hide{--quiet-size:44px}
+  .things-sec[data-key=dossiers]>summary:has(.open-dossiers-calendar)>.things-disclosure{width:44px;height:44px}
+  #things .dossier-calendar-heading{top:calc(-1 * var(--things-top-inset))}
 }
 .dock-view-switch{display:inline-flex;align-items:center;gap:.125rem;margin-inline-start:auto}
 .new-dossier-action+.dock-view-switch{margin-inline-start:0}

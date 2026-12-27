@@ -854,6 +854,9 @@ class Handler(BaseHTTPRequestHandler):
             if (value["kind"] == "message.send" and "for_actor" not in value
                     and self.headers.get_all("X-AIM-Send-Placement") == ["1"]):
                 act = lambda store: store.command(self.request_actor, value, place_sent=True)
+            if (value["kind"] == "draft.save" and "for_actor" not in value
+                    and self.headers.get_all("X-AIM-Draft-Echo") == ["1"]):
+                act = lambda store: store.command(self.request_actor, value, draft_echo=True)
             if value["kind"] in ("stack.aside", "message.choose"):
                 feed = getattr(self.server, "live_feed", None)
                 if feed is not None and feed.ended is None and feed.health_due is not None:
