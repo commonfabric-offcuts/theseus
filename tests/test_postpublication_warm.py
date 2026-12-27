@@ -27,7 +27,7 @@ class PublicationHook(fixture.Seat):
     def test_only_successful_cleanup_runs_the_hook_and_a_warning_keeps_publication(self):
         folder, attempt = self.publication()
         (self.kit / 'warm_database.py').write_text(
-            "from pathlib import Path\nimport sys\np = Path(sys.argv[1])\n"
+            "from pathlib import Path\nimport sys\nif sys.argv[1] == '--completed': sys.exit(0)\np = Path(sys.argv[1])\n"
             "assert (p / 'cleanup.exit').read_text().strip() == '0'\n"
             "assert (p / 'postpublication-complete').read_text().strip() == sys.argv[2] == '9'\n"
             "print('hook after cleanup')\nsys.exit(2)\n")
@@ -50,7 +50,7 @@ class PublicationHook(fixture.Seat):
                            "print('cleaned')\n")
         # Hold the first process in its warm hook until the contender has exited.
         (self.kit / 'warm_database.py').write_text(
-            "import os, sys\nos.write(int(os.environ['READY_FD']), b'1')\n"
+            "import os, sys\nif sys.argv[1] == '--completed': sys.exit(0)\nos.write(int(os.environ['READY_FD']), b'1')\n"
             "assert sys.stdin.readline() == 'finish\\n'\nprint('read')\n")
         read, write = os.pipe()
         with os.fdopen(read, 'rb') as ready, os.fdopen(write, 'wb') as signal, \
@@ -90,6 +90,7 @@ class WarmPass(fixture.Seat):
         self.claim = self.folder / 'warm-9.started'
         self.proof = dict(release=9, items=[1300], instance_id='landing-fixture',
                           runtime={'observed': 'live'}, commit='a' * 40)
+        (self.folder / 'DEPLOY-START.json').write_text(json.dumps(dict(release=9, merge=self.proof['commit'])))
         self.complete()
         self.enter(patch.dict(os.environ, {'THESEUS_LOCK_DIR': self.env['THESEUS_LOCK_DIR']}))
         self.pressure = self.enter(patch.object(warm_database, 'pressure', return_value=b'1'))
@@ -201,6 +202,15 @@ class WarmPass(fixture.Seat):
         self.pressure.assert_not_called()
         self.assertFalse(self.claim.exists())
 
+    def test_recovery_requires_matching_verification_and_deployment(self):
+        self.assertEqual(self.warm.completed(self.settings, self.folder, 9), self.publication)
+        self.proof['commit'] = 'b' * 40
+        self.complete()
+        self.assertIsNone(self.warm.completed(self.settings, self.folder, 9))
+        self.claim.write_text('publish-original\n')
+        with self.assertRaisesRegex(ValueError, 'claim without matching verified cleanup'):
+            self.warm.completed(self.settings, self.folder, 9)
+
     def test_either_foreign_lock_stops_publication_even_with_environment_hint(self):
         with patch.dict(os.environ, {'LANDING_LOCK_HELD': '1'}):
             for name in self.warm.LOCKS:
@@ -223,10 +233,14 @@ class WarmPass(fixture.Seat):
     def test_direct_housekeeping_and_read_exclude_each_other(self):
         with (self.folder.parent / '.released-work.lock').open('ab') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            with self.assertRaises(BlockingIOError):
+            with patch.object(self.warm, 'HOUSEKEEPING_WAIT', 0), self.assertRaises(BlockingIOError):
                 self.read()
             self.assertFalse(self.claim.exists())
-            fcntl.flock(lock, fcntl.LOCK_UN)
+
+            def finish_sweep(delay):
+                self.assertFalse(self.claim.exists())
+                self.pressure.assert_not_called()
+                fcntl.flock(lock, fcntl.LOCK_UN)
 
             def check_mutex():
                 with self.assertRaises(BlockingIOError):
@@ -234,7 +248,9 @@ class WarmPass(fixture.Seat):
                 return b'1'
 
             self.pressure.side_effect = check_mutex
-            self.assertEqual(self.read()['status'], 'read')
+            with patch.object(self.warm.time, 'sleep', side_effect=finish_sweep) as wait:
+                self.assertEqual(self.read()['status'], 'read')
+            wait.assert_called_once()
 
     def test_inherited_pair_must_match_and_stay_exclusive(self):
         with self.warm.host_work.lock('landing-pending', fcntl.LOCK_EX) as pending, \
@@ -265,14 +281,26 @@ class WarmPass(fixture.Seat):
         self.assertEqual(self.read()['status'], 'already started')
 
 
-class ResumedGroup(fixture.Seat):
+class PublicationRetries(fixture.Seat):
     def test_group_retry_preserves_the_wrappers_locks_across_python_and_bash(self):
-        self.retry_group(after_marker=False)
+        self.retry('group', after_marker=False)
 
     def test_restart_after_marker_recovers_only_the_unclaimed_scan(self):
-        self.retry_group(after_marker=True)
+        self.retry('group', after_marker=True)
 
-    def retry_group(self, *, after_marker):
+    def test_ordinary_lost_result_cannot_sweep_after_the_scan(self):
+        self.retry('ordinary', after_marker=False)
+
+    def test_judged_lost_result_cannot_sweep_after_the_scan(self):
+        self.retry('judged', after_marker=False)
+
+    def test_ordinary_restart_after_marker_recovers_only_the_unclaimed_scan(self):
+        self.retry('ordinary', after_marker=True)
+
+    def test_judged_restart_after_marker_recovers_only_the_unclaimed_scan(self):
+        self.retry('judged', after_marker=True)
+
+    def retry(self, mode, *, after_marker):
         import release_group
         import warm_database
 
@@ -286,10 +314,18 @@ class ResumedGroup(fixture.Seat):
         database = Path(self.settings['instance']) / 'data.sqlite3'
         database.parent.mkdir()
         database.write_bytes(b'fixture')
-        folder = Path(self.settings['work']) / '1300-1301-land'
+        folder = Path(self.settings['work']) / ('1300-1301-land' if mode == 'group' else '1300-land')
         attempt = folder / 'attempts' / 'initial'
         attempt.mkdir(parents=True)
-        (folder / 'SPEC.json').write_text('{"items":[1300,1301],"source_piece_ids":["a","b"],"release":9}')
+        spec = dict(items=[1300], release=9)
+        if mode == 'group':
+            spec.update(items=[1300, 1301], source_piece_ids=['a', 'b'])
+        elif mode == 'judged':
+            spec.update(kind='judged-first')
+        else:
+            (attempt / 'land.exit').write_text('0\n')
+        (folder / 'SPEC.json').write_text(json.dumps(spec))
+        (folder / 'DEPLOY-START.json').write_text(json.dumps(dict(release=9, merge=head)))
         (folder / 'deploy').mkdir()
         (folder / 'deploy/10-verify.json').write_text('{"deployed_at":"2026-12-26T17:30:00-08:00"}')
         first = folder / 'publish-first'
@@ -297,7 +333,7 @@ class ResumedGroup(fixture.Seat):
         (first / 'published-release').write_text('9\n')
         (first / 'cleanup.exit').write_text('1\n')
         (self.kit / 'release_group.py').write_text('import sys\nassert sys.argv[1] == "verify-publication"\n')
-        proof = dict(release=9, items=[1300, 1301], instance_id='landing-fixture',
+        proof = dict(release=9, items=spec['items'], instance_id='landing-fixture',
                      runtime={'observed': 'live'}, commit=head)
         if after_marker:
             (first / 'verify.exit').write_text('0\n')
@@ -314,14 +350,22 @@ class ResumedGroup(fixture.Seat):
         helper.rename(self.kit / 'reader.py')
         helper.write_text("import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).parent))\n"
                           "import reader\nreader.pressure = lambda: b'1'\nsys.exit(reader.main(sys.argv[1:]))\n")
-        with patch.dict(os.environ, self.env, clear=True), patch.object(release_group, 'KIT', self.kit), \
-                patch.object(release_group, 'verified_release', return_value={'attempt': attempt}), \
-                warm_database.host_work.lock('landing-pending', fcntl.LOCK_EX) as pending, \
-                warm_database.host_work.lock('landing-running', fcntl.LOCK_EX) as running:
-            for fd in (pending, running):
-                os.write(fd, b'{"label":"9 1300"}')
-            self.assertEqual(release_group.publish_recorded(folder), 0)
-            self.assertEqual(release_group.publish_recorded(folder), 0)
+        if mode == 'group':
+            with patch.dict(os.environ, self.env, clear=True), patch.object(release_group, 'KIT', self.kit), \
+                    patch.object(release_group, 'verified_release', return_value={'attempt': attempt}), \
+                    warm_database.host_work.lock('landing-pending', fcntl.LOCK_EX) as pending, \
+                    warm_database.host_work.lock('landing-running', fcntl.LOCK_EX) as running:
+                for fd in (pending, running):
+                    os.write(fd, b'{"label":"9 1300"}')
+                self.assertEqual(release_group.publish_recorded(folder), 0)
+                self.assertEqual(release_group.publish_recorded(folder), 0)
+        else:
+            args = (folder, '--judged') if mode == 'judged' else (attempt,)
+            for _ in range(2):
+                result = self.run_kit('publish.sh', 1300, *args)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('already verified and cleaned', result.stdout)
+        self.assertEqual(len(list(folder.glob('publish-*/postpublication-complete'))), 1)
         if after_marker:
             self.assertEqual(list(folder.glob('publish-*')), [first])
             self.assertEqual(marker.stat().st_mtime_ns, marker_ns)

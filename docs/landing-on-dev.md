@@ -172,8 +172,9 @@ and Cards entries read back. For a judged release, use
 `bash tools/landing/publish.sh ITEM LANDING_FOLDER --judged` after the deploy
 has verified Live and the dossier and card drafts are ready. Retrying either
 publication uses the saved board operations. The publication marker records
-the completed posting and seat hook before verification or cleanup. A retry
-after that marker resumes verification and cleanup without rerunning the hook.
+the completed posting and seat hook before verification or cleanup. When
+cleanup has yet to succeed, a retry resumes verification and cleanup
+without rerunning the hook.
 
 The publication attempt saves `RELEASE-VERIFICATION.json` with the bound release,
 the actual Git tree, and the approved ancestors. It reconstructs an ordinary
@@ -191,8 +192,9 @@ database twice.
 
 `publish.sh` holds the landing folder’s exclusive `.publication.lock`
 through cleanup and the read. A concurrent retry for that folder stops
-before creating another attempt. The read also takes the housekeeping
-lock (`.released-work.lock`) without waiting to exclude other sweeps.
+before creating another attempt. The read waits up to 30 seconds for the
+housekeeping lock (`.released-work.lock`) to exclude other sweeps. A timeout
+leaves the read unclaimed and reports a warning.
 After cleanup succeeds, `publish.sh` writes the release number to
 `postpublication-complete`. In that same attempt the kit checks both exit
 receipts, current service verification, the instance ID against the
@@ -207,14 +209,17 @@ The publication directory keeps `warm-database.cmd`, `warm-database.exit`
 and `warm-database.out`. A warning leaves the successful publication intact.
 The landing folder’s `warm-RELEASE.started` names the attempt that claimed
 the read, including after an interruption. A retry cannot repeat that read.
-If group publication stops after writing the marker but before claiming
-the read, group recovery runs just the missing read. It keeps the original
-marker and saves separate receipts under `warm-recovery-*`.
+After a matching completion marker, ordinary, judged and group retries
+reuse the verified cleanup. If the read was never claimed, recovery runs
+just the missing read and saves separate receipts under `warm-recovery-*`.
+Losing the final shell result cannot cause another sweep after the read.
+Use `cleanup_released_work.py` directly for a later housekeeping sweep.
 Confirm one `read` result across publication and recovery attempts for
 the matching instance ID, release and commit. A start claim alone does
 not prove a completed read. The JSON receipt records deployment, marker
-and completion times and bytes read. Check residency separately on an isolated full-size database for
-normal and delayed publication. Report the time to 95% from both deployment
+and completion times and bytes read. Check residency separately on an
+isolated full-size database for normal and delayed publication.
+Report the time to 95% from both deployment
 and cleanup, then check sustained residency and server disk reads. The
 two-minute target starts at the matching cleanup marker.
 

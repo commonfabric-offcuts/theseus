@@ -23,6 +23,7 @@ from released_evidence_archive import regular_file  # noqa: E402
 
 LOCKS = ('landing-pending', 'landing-running')
 BLOCK = 1024 * 1024
+HOUSEKEEPING_WAIT = 30
 
 
 def inherited_locks():
@@ -66,7 +67,16 @@ def publication_locks(label, work):
         # Other releases and direct housekeeping use this same cleanup lock.
         fd = os.open(work / '.released-work.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
         stack.callback(os.close, fd)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deadline = time.monotonic() + HOUSEKEEPING_WAIT
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                time.sleep(min(0.25, remaining))
         yield
 
 
@@ -88,7 +98,7 @@ def check_receipt(path, expected):
         return os.fstat(source.fileno()).st_mtime_ns // 1_000_000
 
 
-def warm(settings, publication, release):
+def verified_cleanup(settings, publication, release):
     folder = publication.parent
     if (publication != publication.resolve(strict=True) or not publication.name.startswith('publish-')
             or folder.parent != Path(settings['work']).resolve(strict=True)):
@@ -96,23 +106,50 @@ def warm(settings, publication, release):
     spec = read_json(folder / 'SPEC.json')
     if type(release) is not int or release < 1 or spec['release'] != release:
         raise ValueError('different release')
-    with publication_locks(f"{release} {spec['items'][0]}", folder.parent):
-        check_receipt(publication / 'verify.exit', b'0')
-        check_receipt(publication / 'cleanup.exit', b'0')
-        marker_ms = check_receipt(publication / 'postpublication-complete', str(release).encode())
-        verified = read_json(publication / 'RELEASE-VERIFICATION.json')
-        if (verified['release'] != release or verified['runtime']['observed'] != 'live'
-                or verified['items'] != spec['items']):
+    check_receipt(publication / 'verify.exit', b'0')
+    check_receipt(publication / 'cleanup.exit', b'0')
+    marker_ms = check_receipt(publication / 'postpublication-complete', str(release).encode())
+    verified = read_json(publication / 'RELEASE-VERIFICATION.json')
+    start = read_json(folder / 'DEPLOY-START.json')
+    if (verified['release'] != release or verified['items'] != spec['items']
+            or start['release'] != release or start['merge'] != verified['commit']):
+        raise ValueError('different verified release')
+    path, instance_id = config.checked_database(settings)
+    if not instance_id or verified['instance_id'] != instance_id:
+        raise ValueError('different verified instance')
+    return verified, path, marker_ms
+
+
+def completed(settings, folder, release):
+    """A retry must not run another sweep after the database was warmed."""
+    for marker in sorted(folder.glob('publish-*/postpublication-complete')):
+        try:
+            verified_cleanup(settings, marker.parent, release)
+            return marker.parent
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # An incomplete or unrelated receipt cannot replace verification.
+    if (folder / f'warm-{release}.started').exists():
+        raise ValueError('warm claim without matching verified cleanup')
+    return None
+
+
+def warm(settings, publication, release):
+    folder = publication.parent
+    work = Path(settings['work']).resolve(strict=True)
+    if folder.parent != work:
+        raise ValueError('unexpected landing directory')
+    spec = read_json(folder / 'SPEC.json')
+    with publication_locks(f"{release} {spec['items'][0]}", work):
+        verified, path, marker_ms = verified_cleanup(settings, publication, release)
+        if verified['runtime']['observed'] != 'live':
             raise ValueError('not the current verified publication')
-        path, instance_id = config.checked_database(settings)
-        if not instance_id or verified['instance_id'] != instance_id:
-            raise ValueError('different verified instance')
         head = subprocess.check_output(['git', '-C', settings['live'], 'rev-parse', 'HEAD'],
                                        text=True, timeout=5, stderr=subprocess.PIPE).strip()
         if head != verified['commit']:
             raise ValueError('live checkout changed')
         deployed = read_json(folder / 'deploy' / '10-verify.json')['deployed_at']
-        report = dict(instance_id=instance_id, release=release, commit=head, deployed_at=deployed, cleanup_ms=marker_ms)
+        report = dict(instance_id=verified['instance_id'], release=release, commit=head,
+                      deployed_at=deployed, cleanup_ms=marker_ms)
         claim = folder / f'warm-{release}.started'
         if pressure() != b'1':
             raise ValueError('memory pressure is not normal')
@@ -138,8 +175,13 @@ def warm(settings, publication, release):
 
 
 def main(argv):
-    directory, number = argv
+    if len(argv) != 2 and not (len(argv) == 3 and argv[0] == '--completed'):
+        raise SystemExit('usage: warm_database.py [--completed] DIRECTORY RELEASE')
+    directory, number = argv[-2:]
     try:
+        if argv[:-2] == ['--completed']:
+            print(completed(config.load(), Path(directory), int(number)) or '')
+            return 0
         report = warm(config.load(), Path(directory), int(number))
     except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError, SystemExit) as error:
         print(json.dumps(dict(release=number, status='incomplete', reason=str(error))))
