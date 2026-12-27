@@ -1357,6 +1357,22 @@ class NodeSuite(Seat):
         self.assertRegex(changed.stdout, r'live:.*reused from head')
         self.assertEqual(len(self.calls.read_text().splitlines()), 3)
 
+    def test_group_confirmation_reruns_both_trees_with_the_normal_suite_environment(self):
+        carry, live = self.trees('true')
+        self.watch_node()
+        self.assertEqual(self.check(carry, live).returncode, 0)
+        cached = self.check(carry, live)
+        self.assertEqual(cached.stdout.count('reused from head'), 2)
+        normal = (self.root / 'out/binding.txt').read_text().splitlines()[:4]
+        out = self.run_kit('node_suite_check.sh', carry, live, self.root / 'fresh',
+                           self.root / 'SPEC.json', '--fresh')
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(out.stdout.count('ran fresh'), 2)
+        self.assertEqual(self.calls.read_text().splitlines(), ['run'] * 4)
+        self.assertEqual((self.root / 'fresh/binding.txt').read_text().splitlines()[:4], normal)
+        (self.kit / 'cause_compare.py').write_text('raise SystemExit(2)\n')
+        self.assertEqual(self.check(carry, live).returncode, 2)
+
     def test_changed_node_path_version_and_suite_command_each_run_fresh(self):
         trees = self.trees('true')
         self.watch_node()

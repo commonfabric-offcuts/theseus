@@ -1,7 +1,7 @@
 """Lane runs and landings share flocks on one Mac (1195), driven through the real command."""
 from __future__ import annotations
 
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import fcntl
 import json
 import os
@@ -12,6 +12,9 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
+
+from tools import lane_lock
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / 'tools' / 'lane_lock.py'
@@ -104,6 +107,46 @@ class LaneLockTest(unittest.TestCase):
         release.touch()
         self.assertEqual(proc.wait(WAIT), 3)
         self.assertNotIn('1174 green', self.status())
+        log = Path(self.env['THESEUS_LOCK_DIR']) / 'run-slot-holds.jsonl'
+        hold = json.loads(log.read_text())
+        self.assertEqual((hold['label'], hold['slot'], hold['pid']), ('1174 green', 'run-slot-0', proc.pid))
+        self.assertGreater(hold['duration_ms'], 0)
+        self.assertFalse(hold['landing_pending'])
+
+    def test_slot_duration_uses_monotonic_time_after_admission_and_warns_strictly_over_five_minutes(self):
+        directory = Path(self.env['THESEUS_LOCK_DIR'])
+        directory.mkdir()
+        warnings = []
+        real_write = os.write
+
+        def observe(fd, data):
+            if fd == 2:
+                self.assertIsNone(lane_lock.holder(directory / 'run-slot-0'))
+                lane_lock.Held(directory / 'landing-running', fcntl.LOCK_EX, blocking=False).release()
+                warnings.append(data)
+                raise BrokenPipeError()
+            return real_write(fd, data)
+
+        with patch.dict(os.environ, self.env, clear=True), patch.object(lane_lock, 'run_child', return_value=9), \
+                patch.object(lane_lock, 'test_environment', return_value=nullcontext(({}, ()))), \
+                patch.object(lane_lock.select, 'select', return_value=([], [2], [])), \
+                patch.object(lane_lock.os, 'write', side_effect=observe):
+            for elapsed in (299_999_999_999, 300_000_000_000, 300_000_000_001):
+                with patch.object(lane_lock.time, 'monotonic_ns', side_effect=[12345, 12345 + elapsed]):
+                    self.assertEqual(lane_lock.run('boundary', ['fixture']), 9)
+        rows = [json.loads(line) for line in (directory / 'run-slot-holds.jsonl').read_text().splitlines()]
+        self.assertEqual([r['duration_ms'] for r in rows], [299999, 300000, 300000])
+        self.assertEqual([r['long_hold'] for r in rows], [False, False, True])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn(b'boundary', warnings[0])
+
+    def test_unwritable_hold_log_does_not_change_child_status(self):
+        (Path(self.env['THESEUS_LOCK_DIR']) / 'run-slot-holds.jsonl').mkdir(parents=True)
+        proc, marker, release = self.start('run', 'no log', 'no-log', code=7)
+        self.until(marker.exists, 'the child starts')
+        release.touch()
+        self.assertEqual(proc.wait(WAIT), 7)
+        self.assertIn('run-slot-0: free', self.status())
 
     def test_background_priority_is_inherited_and_recorded(self):
         current = os.getpriority(os.PRIO_PROCESS, 0)
@@ -330,6 +373,13 @@ class LaneLockTest(unittest.TestCase):
         self.until(late_marker.exists, 'the late run starts once the landing ends')
         late_release.touch()
         self.assertEqual(late.wait(WAIT), 0)
+        self.assertEqual(run.wait(WAIT), 0)
+        self.assertIn('with a landing pending', run.stderr.read())
+        log = Path(self.env['THESEUS_LOCK_DIR']) / 'run-slot-holds.jsonl'
+        holds = {r['label']: r for r in map(json.loads, log.read_text().splitlines())}
+        self.assertTrue(holds['1190 consumers']['landing_pending'])
+        self.assertFalse(holds['1194 repair']['landing_pending'])
+        self.assertNotIn('398 1160', holds)
         self.assertFalse((Path(self.env['THESEUS_LOCK_DIR']) / 'run-slot-waits.jsonl').exists())
 
     def test_a_run_waiting_for_a_slot_does_not_start_while_a_landing_is_pending(self):

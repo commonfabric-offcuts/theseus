@@ -127,6 +127,14 @@ and stops the group before the combined comparison. A failure that appears
 only in the combined tree keeps the two passing source receipts and the
 combined failure for those two items.
 
+If both halves of a failed group pass, compare the same parent once more
+with fresh Node results on both trees. Keep the original failure and the
+retry in separate receipts. A passing retry marks a flake in `bisect.json`
+and keeps the whole parent with its passing evidence. A repeated failure
+defers the right half, or stops the pair when both source receipts were
+already supplied. Incomplete comparisons stop without assigning blame.
+The final selected group's landing check still requires a pass.
+
 When the individual comparisons were already recorded, `compare` without
 `--with-sources` checks only the group and runs through lane admission.
 In either case the approved sources must still be current to record a group.

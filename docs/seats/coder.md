@@ -65,6 +65,15 @@ Posts are not rules; only that page is.
   runs at nice 15 or keeps its inherited lower CPU priority. The active slot
   and `run-priorities.jsonl` in the lock directory include the applied nice value.
   Reboot jobs and release comparisons use the default inherited priority.
+- Release the slot between suites. For a compound check, invoke
+  `tools/lane_lock.py run --background --label LABEL -- COMMAND` separately
+  for the Git or archive build, Chromium, WebKit, Node and Core. Give each
+  run its own label. This lets a pending landing or a priority comparison
+  enter between suites without killing an active test. Aim to yield every
+  one to three minutes when practical. On release, `run-slot-holds.jsonl`
+  records the duration separately from admission waits. A hold over five
+  minutes or a pending landing triggers a warning. The command keeps its
+  exit status.
 - Before handing off, search for every other caller, consumer and entry path
   of what you changed, and say in the hand-off what each does now. Then do
   the changed action twice in a row.
