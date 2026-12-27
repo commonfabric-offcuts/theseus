@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import call, patch
 
 from aim_next import sqlite_runtime as runtime
-from tools import deploy, sqlite_build
+from tools import deploy, release_speed, sqlite_build
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -139,6 +139,26 @@ class GuardedSQLite(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "CPython 3.9.6"):
                 sqlite_build.compile_binding(self.parent, self.parent)
         self.assertEqual(list(self.parent.iterdir()), [self.directory])
+
+    def test_paired_speed_archives_get_the_same_install_and_a_distinct_seed_key(self):
+        scratch = self.parent / "scratch"
+        scratch.mkdir()
+        self.binary.write_bytes(b"test binding")
+        live, candidate = scratch / "live", scratch / "candidate"
+        with patch.object(runtime, "BINARY", None):
+            system_key = release_speed.seed_recipe()
+            release_speed.stage_sqlite(scratch, live, candidate)
+            self.assertIsNone(runtime.installed(scratch))
+        with patch.object(runtime, "BINARY", self.binary), \
+                patch.object(runtime, "SHA256", hashlib.sha256(self.binary.read_bytes()).hexdigest()), \
+                patch.object(sqlite_build, "verify") as verify:
+            managed = release_speed.seed_recipe()
+            self.assertNotEqual(managed, system_key)
+            release_speed.stage_sqlite(scratch, live, candidate)
+            self.assertEqual(runtime.installed(scratch).read_bytes(), self.binary.read_bytes())
+            self.assertEqual(verify.call_args_list, [call(live, "/usr/bin/python3"), call(candidate, "/usr/bin/python3")])
+            with patch.object(runtime, "SHA256", "another pin"):
+                self.assertNotEqual(managed, release_speed.seed_recipe())
 
     def run_python(self, prefix=""):
         code = """import sys, json

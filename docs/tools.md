@@ -37,6 +37,96 @@ stop-to-ready timing. Run the production-scale round trip separately.
 Keep Live and the installed kit unchanged during qualification. The selector
 alone does not activate a native extension or change the journal mode.
 
+## Guarded SQLite runtime
+
+The Mac serving installation uses one reviewed CPython extension. It contains
+SQLite [3.55.0](https://www.sqlite.org/releaselog/3_55_0.html), which includes
+the [WAL reset fix](https://www.sqlite.org/wal.html#the_wal_reset_bug). This
+installation does not select WAL. Existing databases stay in DELETE mode.
+The system Python and the CLI, including commands already issued to seats,
+keep their original paths. No system or site package is replaced.
+
+Download the [CPython 3.9.6 source](https://www.python.org/ftp/python/3.9.6/Python-3.9.6.tar.xz)
+and [SQLite amalgamation](https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip)
+under their original filenames to a private directory. Run the following in
+the reviewed checkout on the build Mac. The tool checks both archives, the
+published SHA3-256 of sqlite3.c and the final native bytes. A different SDK
+or compiler may produce a different digest. Stop for review if that happens.
+
+```sh
+/usr/bin/python3 -IB tools/sqlite_build.py build "$SOURCES" "$OUTPUT"
+/usr/bin/python3 -IB tools/sqlite_build.py install "$OUTPUT" "$PARENT"
+/usr/bin/python3 -IB tools/sqlite_build.py verify "$ROOT"
+```
+
+`OUTPUT` must be new. Build once, then install the same output into each
+distinct, private parent of a source checkout. These include the parent of
+Live, the instance's `runner-sources` directory, the parent of the verified
+deploy-tool checkout, and the parents of the landing kit and the worktrees
+it rehearses. `ROOT` is an individual checkout or prepared runner snapshot.
+Use the physical source root after resolving symlinks. Only its immediate
+parent selects the binding. Verify each root with both
+`/usr/bin/python3 -IB` and the configured service Python. Save the resulting
+binary path, SHA-256 and `sqlite_source_id()` with the build receipt. Require
+the same digest and source ID for every root. Each isolated CLI and recovery
+child selects it afresh. Tools that import Core must do so before importing
+`sqlite3`. Verification imports the CLI, server, admin and runner modules
+in a fresh process and checks JSON, FTS5, RTree and column metadata.
+A prepared runner snapshot omits the web build tools, so its probe imports
+the runner, CLI and admin only.
+Deploy probes both launch interpreters before stopping the old processes.
+Paired speed comparisons copy the same checked binary beside both extracted
+trees. The seed key distinguishes managed and system SQLite.
+
+The installer publishes a private `.theseus-sqlite` directory atomically
+and refuses to replace one. A missing directory means an unmanaged checkout
+using the standard library. Once the directory exists, the launcher
+refuses missing or altered bytes, symlinks and paths writable by others.
+A different ABI or a preloaded SQLite binding also stops startup. Never place
+a managed installation beside unrelated development checkouts. After an
+SDK or SQLite upgrade, build and review
+the new pin and repeat the isolated rehearsal before replacing anything.
+
+### Stopped installation and rollback
+
+1. On an isolated restore, verify both the bounded online and stopped backup
+   paths, manifest and media hashes, standalone `mode=ro` in a sealed directory,
+   `integrity_check`, foreign keys, an exact operation and a new write.
+   Repeat with the actual candidate and the prior release. A WAL source also
+   needs the separately qualified backup normalization before activation.
+2. Stage the reviewed guard and include `aim_next/__init__.py`,
+   `aim_next/sqlite_runtime.py` and `tools/sqlite_build.py` in its verified
+   file manifest. Never edit an installed guard. First release the loader
+   with the system binding while still in DELETE mode. Stop the processes,
+   install the reviewed extension and verify each root before restarting.
+   Before a managed deploy,
+   verify every root as above. Keep the previous checkout and bundle.
+   A runtime installation or removal requires a full stop and restart.
+   Never switch an extension underneath a running process.
+3. For a journal change, require the installed guard's release-specific
+   `runner_policy` to report `restart` with the protected journal or store
+   code changed. A `keep` plan skips migration. Stop there if it appears.
+   Confirm the supervisor, runner and server stopped and no authority holder
+   remains before the WAL-capable admin migrates. Verify the reported mode
+   and preserved schema before starting services. Never issue a raw PRAGMA
+   against a serving database.
+4. If a later WAL activation must roll back, stop those processes again.
+   **Use the WAL-capable checkout and verified binding first**, with the
+   exact database, instance and bound profile from that installation.
+
+   ```sh
+   "$PYTHON" -IB "$WAL_ROOT/bin/aim-next-admin" migrate \
+     --db "$DB" --instance "$INSTANCE" --binding "$PROFILE" --journal-mode delete
+   ```
+
+   Require success and a readback of `delete`. A busy guard or unconfirmed
+   mode means stay stopped and retain the WAL-capable source and sidecars.
+   Never delete a journal or sidecar by hand. Only after confirming DELETE
+   may the operator restore the former DELETE checkout. To undo the native
+   installation, move each installed directory intact to a new private
+   holding path while stopped. Recheck the former CLI, runner and server,
+   the exact operation, database integrity and media before reopening.
+
 ## Mutant helper: `tools/mutant.py`
 
 A check is load-bearing only if it fails when the behaviour it covers is broken. The helper breaks it, runs the check, and puts it back:
