@@ -21,6 +21,7 @@ import { MessageChanges } from './message-changes.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
 import { OlderFeed } from './older-feed.mjs';
 import { NOTICE_DOCK_ROOT, OpenDossiers } from './open-dossiers.mjs';
+import { dossierCalendarKey } from './dossier-calendar.mjs';
 import { topicCloseUI } from './topic-close-ui.mjs';
 import { QuestionStates, configureQuestionStates, questionOf, questionPill, Resolutions, terminalQuestion } from './question-state.mjs';
 import { DiscardReview, copyId, readableCopy, pendingReplies, discardCopy, canClear, clearEarlierReply, earlierId, settledReply } from './recovery-discard.mjs';
@@ -198,7 +199,7 @@ import { linkURL } from './workspace-links.mjs';
 import { parseDeck } from './deck.mjs';
 import { cardDetails } from './card-details.mjs';
 import { PressHold } from './press-hold.mjs';
-import { readerSteps } from './stack-order.mjs';
+import { archiveReaderSteps, readerSteps } from './stack-order.mjs';
 import { headerClick, refreshFoldCue, dossierHandle, preparedDossierOf, wholeFoldedReplies } from './reply-stacks.mjs';
 import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
@@ -1328,6 +1329,9 @@ function noteRead() {
   if (source) {
     sightNewArrivals();
     if (registry.current.sourceUnavailable || source.source_ref.kind !== 'message' || source.topic_id !== topic.id) return;
+    // An explicit look at an archived dossier leaves its reading state
+    // alone, including while stepping through its replies.
+    if (registry.current.inspectArchive) return;
     views.opened(source.seq);
     const { id } = source.source_ref, revision = revisionOf(source);
     const item = views.messages.get(id);
@@ -1537,6 +1541,12 @@ async function present(presentation, timing = null) {
 // topic's message (opened from an About link) is no part of this page's view.
 function onPage(presentation, core) {
   const here = presentation?.source?.topic_id === topic?.id;
+  if (presentation?.inspectArchive) {
+    const root = presentation.source.dossier?.root_id;
+    if (!here || !root || presentation.sourceUnavailable || !singleDossier?.enabled ||
+        singleDossier.trashed(root)) return { next: null, previous: null };
+    return archiveReaderSteps(presentation.source.source_ref.id, root, views.messages.values(), bootstrap.actor);
+  }
   return readerSteps(presentation?.source?.source_ref, core, here ? stackPage(stackState($('messages')), feedMessages()) : null);
 }
 // Core's word on the Reader's neighbours is kept with what it shows (core),
@@ -1550,6 +1560,40 @@ function takeNeighbors(presentation, core) {
   // While a message is edited the Reader steps nowhere; what it may step to once the edit ends is kept for then.
   if (reader?.editing) { reader.stepsBefore = [!presentation.neighbors.previous, !presentation.neighbors.next]; return; }
   $('previous-message').disabled = !presentation.neighbors.previous; $('next-message').disabled = !presentation.neighbors.next;
+}
+// Only a deliberate step reads the next source and its editor. Keep the
+// current Reader and writing in place while they arrive. A slow step owns
+// its own status so it cannot clear a newer notice or another step.
+let archiveProgress = null;
+async function stepArchive(presentation, ref) {
+  const view = singleDossier, root = presentation.source.dossier.root_id;
+  // A reply carries its own acts, not the root's Trash receipt. Ask for
+  // its current position only on a deliberate step, never on opening.
+  let position = null;
+  const confirmStep = ref.id === root ? null : async options => {
+    const topic_id = presentation.source.topic_id;
+    const answer = checkedView(await api.view('stack_positions', { topic_id, message_ids: [ref.id] }, options), bootstrap.instance_id);
+    const found = answer.items?.find(item => item.message_id === ref.id)?.stack_position;
+    if (answer.topic_id !== topic_id || found?.root_id !== root || view.trashed(root, found))
+      throw Error('This message is no longer available in this dossier.');
+    position = found;
+  };
+  const admitArchive = source => view === singleDossier && view.enabled &&
+    !view.trashed(root, source?.source_ref?.id === root ? source.acts : position) &&
+    (!source || source.dossier?.root_id === root && source.topic_id === presentation.source.topic_id);
+  const opening = openSource(ref, presentation.opener, null, 'reply', null, { admitArchive, confirmStep });
+  const token = registry.pendingOpen;
+  const timer = setTimeout(() => {
+    if (!token || registry.pendingOpen !== token || registry.current !== presentation || !reader.dialog.open) return;
+    const progress = document.createElement('span');
+    progress.className = 'reader-step-progress';
+    progress.setAttribute('role', 'status');
+    progress.textContent = 'Opening…';
+    $('reader-stepping').append(progress);
+    archiveProgress = { token, progress };
+  }, 300);
+  try { await opening; }
+  finally { clearTimeout(timer); }
 }
 // The position includes stars beyond the loaded reply window. Read only
 // missing cards for displayed dossiers. A sparse read repaints the list, so
@@ -2278,7 +2322,7 @@ function rememberEditBodyClick(id, card, event, opened) {
 }
 // act: what the person's act of reading captured (Marks.capture), for a card
 // or Read it; every other open passes none and clears nothing.
-async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null, replyTopicId = topic.id, sourceShown = null, linkedWriting = null, still = () => true } = {}) {
+async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null, replyTopicId = topic.id, sourceShown = null, linkedWriting = null, still = () => true, admitArchive = null, confirmStep = null } = {}) {
   if (!still()) return null;
   if (holdCardReplyRestores && !linkedWriting) { status('Reply recovery is not ready.'); return null; }
   if (reader.pendingSource) reader.finishClose();
@@ -2287,12 +2331,12 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
   const from = registry.interactive, currentTopic = topic, currentViews = views, accessEpoch = listAccessEpoch;
   const samePage = source => still() && request === opening && !retired && !shell.peopleFenced && !api.signedOut &&
     topic?.id === currentTopic.id && views === currentViews && accessEpoch === listAccessEpoch &&
-    !(source && ref.kind === 'message' && views.removals?.get(ref.id)?.kind === 'unsent');
+    !(source && ref.kind === 'message' && views.removals?.get(ref.id)?.kind === 'unsent') &&
+    (!admitArchive || admitArchive(source));
   views.retain(views.currentItem, ref.kind === 'memory' ? ref.id : null);
   status('');
   try {
     const preview = reader.showAdmittedSource ? {
-      currentSource: samePage,
       previewSource: (source, token) => {
         if (topicUnavailable || authorityReviewPending()) return null;
         const release = reader.showAdmittedSource(source, { opener, topics: [currentTopic], token });
@@ -2300,7 +2344,7 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
         return release;
       },
     } : {};
-    const presentation = await marks.open(registry, ref, { topicId: replyTopicId, opener, mode, replyCard, fromCardReply, timing, openingTrigger: sourceShown ? 'linked_reader' : undefined, linkedWriting, ...preview }, act);
+    const presentation = await marks.open(registry, ref, { topicId: replyTopicId, opener, mode, replyCard, fromCardReply, timing, openingTrigger: sourceShown ? 'linked_reader' : undefined, linkedWriting, inspectArchive: Boolean(admitArchive), confirmStep, currentSource: samePage, ...preview }, act);
     // A cancelled open can resolve null. Even a returned presentation must
     // still be the current, available source actually shown by the Reader.
     const source = presentation?.source;
@@ -5954,7 +5998,7 @@ function refusedDossierRead(error) {
   return ['FORBIDDEN', 'NOT_FOUND'].includes(readFailure(error).code);
 }
 
-async function landMessageTarget(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
+async function landMessageTarget(id, { serial = ++landingSerial, current = () => true, dossier = false, readClosed = false, exact = false,
   waiting = false, question = false, foldCover = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
   if (views.directMessages && !windowOnly) {
     if (!current() || serial !== landingSerial) return false;
@@ -5969,14 +6013,14 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
   const stillLanding = () => sameNavigation() && current();
   const mine = () => stillLanding() && generation === registry.generation;
   if (!mine()) return false;
-  const openExact = (withdrawn = false) => {
+  const openExact = ({ withdrawn = false, admitArchive = null } = {}) => {
     if (foldCover || windowOnly || !mine() || (cardOnly && !(starRoot && withdrawn))) return null;
     if (shell.drawer?.isOpen()) shell.drawer.close();
-    return openSource({ kind: 'message', id }, document.activeElement, null, 'reply', null, { still: stillLanding });
+    return openSource({ kind: 'message', id }, document.activeElement, null, 'reply', null, { still: stillLanding, admitArchive });
   };
   const local = exact ? feedMessages().get(id) : null;
   if (local && ownWithdrawnQuestion(local, bootstrap.actor)) {
-    return (!starRoot || local.stack_position?.root_id === starRoot) && Boolean(await openExact(true));
+    return (!starRoot || local.stack_position?.root_id === starRoot) && Boolean(await openExact({ withdrawn: true }));
   }
   const addressed = (dossier || starRoot) && singleDossier?.enabled ? singleDossier : null;
   const refuse = error => {
@@ -6004,11 +6048,11 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
   }
   const inStarDossier = () => !starRoot || feedMessages().get(id)?.stack_position?.root_id === starRoot;
   if (!mine() || !inStarDossier()) return refuse();
-  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact(true));
+  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact({ withdrawn: true }));
   const restoring = messageWindows?.restoreForLanding(id);
   if (restoring) await restoring;
   if (!mine() || !inStarDossier()) return refuse();
-  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact(true));
+  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact({ withdrawn: true }));
   if (addressed?.trashed(starRoot || id)) return refuse();
   if (cardOnly && messageEntries.get(id)?.dataset.id !== id && stackFeed.landingEntry(id)?.dataset.id !== id) return false;
   // A loaded same-topic target can land during the rail's tap handler,
@@ -6044,6 +6088,24 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
       } else {
         const prepared = root && prepareSingleDossier(root, mine);
         if (!(prepared === true || await prepared) || !mine()) return refuse();
+        // The addressed page already confirmed this archived root. A second
+        // member read cannot make it a queue choice. Open its original instead.
+        if (readClosed && dossier && !starRoot && id === root && addressed?.placement(root) === 'closed') {
+          // EditorRegistry checks the source before both provisional and
+          // final display. Only the current address may replace the center.
+          const admitArchive = source => {
+            if (!stillLanding() || addressed !== singleDossier || !addressed.enabled) return false;
+            if (!source || source.instance_id !== bootstrap.instance_id ||
+                source.source_ref?.kind !== 'message' || source.source_ref.id !== root) return true;
+            if (!addressed.trashed(root, source.acts)) return true;
+            if (!addressed.addressRefused) addressed.refuseAddress();
+            return false;
+          };
+          const shown = await openExact({ admitArchive });
+          if (!shown || !stillLanding() || addressed !== singleDossier || !addressed.enabled) return false;
+          addressed.clear();
+          return true;
+        }
         if (!await ensureSingleDossier(root, mine, prepared === true, allowKept)) {
           if (addressed?.trashed(root)) return refuse();
           return !dossier && Boolean(await openExact());
@@ -6992,6 +7054,9 @@ function readerAside() {
 }
 function paintReaderAside() {
   const button = $('reader-aside'), offer = readerAside();
+  const root = readerFeedItem()?.stack_position?.root_id;
+  const placement = root && singleDossier?.enabled && singleDossier.placement(root);
+  $('reader-closed').hidden = placement !== 'closed' && placement !== 'kept';
   button.hidden = !offer;
   if (!offer) return;
   const words = `${offer.below ? 'Bring back' : 'Archive'}: ${offer.count} ${offer.count === 1 ? 'message' : 'messages'}`;
@@ -10224,6 +10289,7 @@ async function readOpenDossiers(args, current, tag, { whileBusy } = {}) {
         !Number.isSafeInteger(answer.notice_unread) || answer.notice_unread < 0)) ||
       answer.next_cursor !== null && !answer.items.length ||
       answer.items.some(row => typeof row.root_id !== 'string' || typeof row.title !== 'string' ||
+        (row.activity_ms !== undefined && (!Number.isSafeInteger(row.activity_ms) || row.activity_ms < 0 || row.activity_ms > 8.64e15)) ||
         (row.notice !== undefined && (!Number.isSafeInteger(row.notice?.seq) || row.notice.seq < 1 ||
           !Number.isSafeInteger(row.notice.aside_revision) || row.notice.aside_revision < 0)) ||
         (row.reply_draft !== undefined && typeof row.reply_draft !== 'boolean') ||
@@ -11077,6 +11143,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     dossierLift?.close();
     desktopTopicBar?.setAvailable(false);
     shell.topicPreview?.clear();
+    shell.topicPanels?.close();
     shell.outline?.dossiers?.clearPreviews();
     topicUnavailable = true; ++listAccessEpoch;
     topicPins?.dispose(); topicPins = null;
@@ -12021,6 +12088,7 @@ async function initialize() {
       recoverToast();
     };
     live = new Live({ token, initialSeq: bootstrap.transport.live.seq, renewing: () => renewal?.running });
+    api.live = live;
     live.listen(event => {
       if (refreshesContent(event) || refreshesReading(event)) api.invalidateViews?.();
       if (event.kind === 'refused') {
@@ -12344,7 +12412,8 @@ async function initialize() {
   }
   railTag = savedRailTag();
   here = { workspaceId: topic.workspace_id, outcomesKey: live?.outcomes ?? bootstrap.outline_version,
-    title: partner ? 'People' : topic.outcome_title ?? (newTopicArrival ? 'This outcome' : topic.workspace_id), view: null, conversation: topic.kind === 'conversation' };
+    title: partner ? 'People' : topic.outcome_title ?? shell.outline?.knownOutcomeTitle?.(bootstrap, topic.workspace_id) ??
+      (newTopicArrival || shell.outline?.phone ? 'This outcome' : topic.workspace_id), view: null, conversation: topic.kind === 'conversation' };
   document.body.toggleAttribute('data-outcome-conversation', here.conversation);
   const dossierPaging = views.dossierPaging = !partner && ['topic', 'conversation'].includes(topic.kind) ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
@@ -12375,6 +12444,7 @@ async function initialize() {
       openLink: root => window.open(routeHref({ ...topicTarget(topicId, root), land: 'dossier' }), '_blank',
         'noopener,noreferrer'),
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
+      calendarKey: bootstrap.actor_kind === 'human' ? dossierCalendarKey(bootstrap.instance_id, bootstrap.actor, topicId) : null,
       currentChanged: syncForYouDossier, chooseView: bootstrap.actor_kind === 'human' ? chooseDossierView : null,
       openNotices: openDockNotices,
       feedInvalidated: () => singleDossier?.wheelhouse?.feedRowsChanged(),
@@ -12867,7 +12937,8 @@ async function initialize() {
       const presentation = registry.current, neighbors = onPage(presentation, presentation.core ?? await registry.neighbors(presentation));
       if (!registry.isCurrent(presentation)) return;
       const ref = direction < 0 ? neighbors?.previous : neighbors?.next;
-      if (ref) await openSource(ref, presentation.opener);
+      if (ref && presentation.inspectArchive) await stepArchive(presentation, ref);
+      else if (ref) await openSource(ref, presentation.opener);
     },
     destination: value => run(() => switchDestination(value)),
     destinations: (host, source, topicId) => offerConversation(host, source, topicId),
@@ -12918,7 +12989,13 @@ async function initialize() {
       forYouWindow?.syncPoppedOut();
       forYouWindow?.refresh(0);
     },
-    activity: () => { inline.paintStatus(); reader.paintStatus(); cardReplies?.paint(); },
+    activity: () => {
+      if (archiveProgress && archiveProgress.token !== registry.pendingOpen) {
+        archiveProgress.progress.remove();
+        archiveProgress = null;
+      }
+      inline.paintStatus(); reader.paintStatus(); cardReplies?.paint();
+    },
     closed: presentation => {
       if (reader.presentation === presentation) { reader.finishClose?.(); revokeMedia(); views.retain(null, null); }
       cardReplies?.readerClosed(presentation); cardReplies?.paint();
@@ -13531,6 +13608,14 @@ async function initialize() {
   if (linkedNotice) linkedNotice.hidden = false;
   if (singleDossier && typeof registerOneDossierWorkflow === 'function')
     registerOneDossierWorkflow(singleDossier);
+  if (singleDossier && !views.directMessages) {
+    const single = singleDossier.enabled;
+    // The automatic One selection lands on a dossier header. Only a
+    // previous unscrolled selection returns to the top of the page.
+    const top = !anchored && !pageAnchor && !route.act && !atUnread && !atLatest && !atWaiting &&
+      !hasSavedPlace && (single ? place?.single && place.atTop : place?.atTop || !messageAnswer.oldest_unread);
+    shell.topicPanels?.open(bootstrap, topic.id, { single, top, session: shell.peopleMoveEpoch });
+  }
   if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
   else views.messagesPage(messageAnswer, { initial: true });
   if (memoryAnswer) views.memoryPage(memoryAnswer, { initial: true });
@@ -13762,13 +13847,19 @@ async function initialize() {
     });
     const pins = topicPins, view = singleDossier;
     stackFeed.pinItems = item => pins.menuItems(item);
-    pins.pinsChanged = () => { if (current() && menu?.lit) menu.paintBar(); };
+    pins.pinsChanged = () => {
+      if (!current()) return;
+      shell.topicPanels?.pinsReady(true);
+      if (menu?.lit) menu.paintBar();
+    };
     readThrough.pinsShown = () => pins.readShown();
     readThrough.pinsChanged = () => pins.schedule();
     void initialWriting.then(() => {
       if (current()) afterPaint(window, () => () => {
         if (!current()) return;
-        void pins.start();
+        void pins.start()?.then(confirmed => {
+          if (!confirmed && !retired && pins === topicPins) shell.topicPanels?.pinsReady(false);
+        });
         if (view === singleDossier && view?.wheelhouse) {
           view.feedHost = $('feed-wheelhouse');
           if (!view.enabled && !stackFeed.noticePage) view.wheelhouse.showFeed(view.feedHost);
@@ -13885,7 +13976,7 @@ async function initialize() {
             const question = anchoredLand === 'question' || anchoredLand === 'cover';
             const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation, { preview: anchoredLand === 'preview' }) :
               await landOnMessage(anchored, { serial: arrivalNavigation, current, dossier: anchoredDossier,
-                question, exact: question, foldCover: anchoredLand === 'cover', source: anchoredSource });
+                readClosed: !menuArrival, question, exact: question, foldCover: anchoredLand === 'cover', source: anchoredSource });
             if (!landed) return;
           } finally { finishDossierArrival(); }
         } else if (!await landOnMessage(anchored, { source: anchoredSource })) return;
@@ -14607,7 +14698,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
       const question = target.land === 'question' || target.land === 'cover';
       if (question && reader?.dialog.open) await reader.close('parent');
       if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
-        question, exact: question, foldCover: target.land === 'cover', drawnStarredDossier: target.drawnStarredDossier })) return false;
+        readClosed: !target.act, question, exact: question, foldCover: target.land === 'cover', drawnStarredDossier: target.drawnStarredDossier })) return false;
       if (landing === landingSerial && target.act) return openDossierMenuRoute(target.message, target);
     });
     if (!reader?.dialog.open && messageWindows?.canLand(target.message)) {

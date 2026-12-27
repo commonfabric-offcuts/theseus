@@ -754,10 +754,22 @@ export class OutlineRail {
         dossiers: this.dossiers.snapshot(known), pages: this.notebookStars.snapshot(known),
         scrollTop: this.phone || this.oneOutcome ? undefined : this.savedScrollTop ?? this.host.closest('.rail')?.scrollTop });
   }
+  railIdentity(bootstrap) {
+    return JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority?.authority_id,
+      bootstrap.authority?.authority_epoch, this.snapshotKey]);
+  }
+  // The admitted topic can paint before its workspace read. Only borrow a
+  // label from this session's outline, never a link or a provisional ID.
+  knownOutcomeTitle(bootstrap, id) {
+    if (this.sessionFenced() || !this.snapshotKey ||
+        this.snapshotKey !== outlineSnapshotKey(bootstrap, this.sessionMarker())) return;
+    const current = this.identity === this.railIdentity(bootstrap);
+    const item = (current ? this.pages : this.savedProjection?.outcomes)?.loaded.get(id);
+    if (item?.title && !item.provisional) return item.title + (item.title_truncated ? '…' : '');
+  }
   initialize(bootstrap, pageMax = PAGE) {
     this.confirmSnapshot(bootstrap);
-    const identity = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority?.authority_id,
-      bootstrap.authority?.authority_epoch, this.snapshotKey]);
+    const identity = this.railIdentity(bootstrap);
     if (this.started && this.identity === identity) return;
     this.retainedSidebar = null;
     if (this.started) this.clearRows();
