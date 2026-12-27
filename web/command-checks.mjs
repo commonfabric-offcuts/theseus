@@ -112,6 +112,8 @@ async function lookupArgs(request) {
 const retryUnknown = new Set(['message.mark', 'message.fold', 'message.star', 'topic.read_through', 'stack.clear_new',
   'topic.update', 'workspace.update', 'outcome.end_set', 'outcome.unfollow_set', 'outline.order_set', 'topic_pin.set']);
 
+const privateSave = kind => kind === 'draft.save' || kind === 'note.save';
+
 export class CommandChecks {
   constructor(api, host, current) {
     Object.assign(this, { api, host, current });
@@ -151,7 +153,11 @@ export class CommandChecks {
   notice(request, action, checkAgain, held) {
     const { instance_id, operation_id, kind, for_actor, for_workspace } = request;
     const existing = this.pending.get(operation_id);
-    if (existing) return existing;
+    if (existing) {
+      if (held) this.hide(existing);
+      else this.paint(existing, true);
+      return existing;
+    }
     const doc = this.host.ownerDocument;
     const line = doc.createElement('div'), button = doc.createElement('button');
     line.className = 'notice command-check';
@@ -168,7 +174,7 @@ export class CommandChecks {
       else if (!row.reading) {
         this.paint(row, true);
         void this.lookup(row).then(answer => {
-          this.paint(row, false);
+          this.offer(row);
           // Closing the notice removes it from observe() while the read
           // can still confirm the request for its original control.
           const receipt = row.receipt ?? answer;
@@ -178,6 +184,45 @@ export class CommandChecks {
     };
     if (!held) this.paint(row, true);
     return row;
+  }
+
+  hide(row) {
+    if (this.pending.get(row.operation_id) !== row) return;
+    row.line.remove();
+    row.checking = undefined;
+  }
+
+  retire(row) {
+    if (this.pending.get(row.operation_id) !== row) return;
+    this.hide(row);
+    this.pending.delete(row.operation_id);
+  }
+
+  // A gap can start while a receipt read is in flight or its retry timer
+  // is running. Yield the line immediately, keeping the original lookup.
+  hold() {
+    for (const row of this.pending.values()) {
+      if (row.checking === false && privateSave(row.kind)) this.offer(row);
+      else if (row.checking && (row.reading || row.resume)) {
+        this.hide(row);
+        row.resume?.();
+      }
+    }
+  }
+
+  // A manual check may be idle or finishing when contact is lost. Keep
+  // its original button without issuing another read on reconnection.
+  offer(row, previous) {
+    if (!privateSave(row.kind)) return this.paint(row, false);
+    if (row.refused || !this.active(row)) return this.retire(row);
+    const back = this.api.connectionGate?.();
+    if (!back || back === previous) return this.paint(row, false);
+    this.hide(row);
+    void back.then(ready => {
+      if (row.checking !== undefined || this.pending.get(row.operation_id) !== row) return;
+      if (ready) this.offer(row, back);
+      else this.retire(row);
+    });
   }
 
   paint(row, checking) {
@@ -218,19 +263,21 @@ export class CommandChecks {
   // verdict and must not trap the caller (in particular a draft or navigation).
   lookup(row, heldReceipt = false) {
     if (row.reading) return row.reading;
+    row.interrupted = null;
     const deadline = new Deadline(4000, 'Theseus couldn’t check yet.');
     row.reading = deadline.bound(row.query.then(args => args && this.current() && !this.api.signedOut
       ? this.api.view('operation', args, { readClass: row.automaticRead ? 'background' : 'foreground',
         heldReceipt, whileBusy: row.automaticRead, retryBusy: !row.automaticRead, signal: deadline.signal }) : null))
       .catch(error => {
         if (sessionRefused(error)) row.refused = true;
-        else if (heldReceipt && noAnswer(error)) row.interrupted = error;
+        else if (noAnswer(error)) row.interrupted = error;
         return null;
       }).finally(() => { row.reading = null; });
     return row.reading;
   }
 
   async afterRecovery(row, options, failure, back) {
+    this.hide(row);
     try {
       for (;;) {
         await waitForConnection(back, options, failure);
@@ -238,7 +285,6 @@ export class CommandChecks {
         if (!this.active(row)) throw failure;
         // A lost operation read may start a new gap. Keep the same hidden
         // row and only restart the lookup, never the original command.
-        row.interrupted = null;
         const answer = await this.lookup(row, true);
         if (row.receipt || !row.interrupted) return row.receipt ?? answer;
         // Another response may already have restored contact. Without
@@ -248,7 +294,7 @@ export class CommandChecks {
         back = next;
       }
     } catch (error) {
-      if (this.pending.get(row.operation_id) === row) this.pending.delete(row.operation_id);
+      this.retire(row);
       throw error;
     }
   }
@@ -264,13 +310,21 @@ export class CommandChecks {
       if (!(error instanceof AttemptError) || error.beforeDispatch || !unconfirmed(error)) throw error;
       failure = error;
     }
-    const back = noAnswer(failure) && (failure.reconnect || this.api.connectionGate?.());
+    let back = noAnswer(failure) && (failure.reconnect || this.api.connectionGate?.());
     const row = this.waiting(request, options, !!back);
     if (!row) throw failure;
     failure.checking = true;
     if (!back && (options.checkAgain || row.automaticRead && !this.active(row))) throw failure;
-    let answer = back ? await this.afterRecovery(row, options, failure, back) : await this.lookup(row);
-    if (!back && !answer && this.active(row) && !options.signal?.aborted) {
+    // After a dropped command, the first receipt read itself can prove
+    // the outage. Let us own its reconnect wait outside the read deadline.
+    const lookup = () => this.lookup(row, noAnswer(failure));
+    const gate = () => row.interrupted?.reconnect || this.api.connectionGate?.();
+    let answer;
+    if (!back) {
+      answer = await lookup();
+      if (!answer) back = gate();
+    }
+    if (!back && !answer && !row.refused && this.active(row) && !options.signal?.aborted) {
       // Give a briefly unavailable service one more chance while the
       // original caller can still consume the receipt. A press checks now.
       await new Promise(resolve => {
@@ -278,7 +332,15 @@ export class CommandChecks {
         row.resume = () => { clearTimeout(timer); resolve(); };
       });
       row.resume = null;
-      if (this.active(row) && !options.signal?.aborted) answer = await this.lookup(row);
+      back = gate();
+      if (!back && this.active(row) && !options.signal?.aborted) {
+        answer = await lookup();
+        if (!answer) back = gate();
+      }
+    }
+    if (back) {
+      failure.reconnect = back;
+      answer = await this.afterRecovery(row, options, failure, back);
     }
     if (row.receipt) return row.receipt;
     // Dismissing the line shouldn't lose an answer already in flight.
@@ -304,23 +366,23 @@ export class CommandChecks {
     // After this point the original caller has unwound. A later button
     // press must also retire its retained request, particularly a read
     // boundary which must be captured afresh next time.
-    if (back && (row.refused || !this.active(row) || options.signal?.aborted)) {
-      if (this.pending.get(operation_id) === row) this.pending.delete(operation_id);
+    if (row.refused || !this.active(row) || options.signal?.aborted) {
+      this.retire(row);
       throw failure;
     }
     // The editor may resume its own private, fenced save after this exact
     // unknown. It must not repeat the receipt read or replay a public act.
-    if (back && unknown && (kind === 'draft.save' || kind === 'note.save')) {
-      failure.checkedUnknown = true;
-      if (options.retryPrivateSave) {
-        // The editor still owns this attempt. A lost retry will register
-        // its own hold, and a refusal must leave only the session action.
-        this.pending.delete(operation_id);
+    if (privateSave(kind)) {
+      if (unknown && back) failure.checkedUnknown = true;
+      // EditorSession supplies the retry flag even on its last attempt.
+      // Its journal still owns the same save after that retry is spent.
+      if (Object.hasOwn(options, 'retryPrivateSave')) {
+        this.retire(row);
         throw failure;
       }
     }
     row.onChecked = options.onChecked;
-    this.paint(row, false);
+    this.offer(row);
     throw failure;
   }
 }

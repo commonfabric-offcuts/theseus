@@ -1,4 +1,6 @@
-import { checkedView, scopedChangesPage, supportsAdmission } from './freshness.mjs';
+import { checkedView, readFailure, scopedChangesPage, supportsAdmission } from './freshness.mjs';
+import { actionReporter } from './action-timing.mjs';
+import { attemptOf, isReadCancellation, sessionRefused } from './api.mjs';
 import { topicLinkNeedsLookup } from './topic-link-route.mjs';
 import { displayView } from './read-notices.mjs';
 
@@ -36,10 +38,34 @@ export async function readTopicOpening(api, bootstrap, topicId, options, dismiss
     // An earlier server or full page can still open
     // through the ordinary reads. An access refusal follows the page's guard.
     const code = error.details?.error?.code ?? error.code;
-    if (['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW', 'DATABASE_BUSY'].includes(code)) return null;
+    if (code === 'DATABASE_BUSY') {
+      api.openingTiming?.busyFallback?.();
+      return null;
+    }
+    if (['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW'].includes(code)) return null;
     throw error;
   }
   return confirmTopicOpening(answer, bootstrap, topicId, messageId);
+}
+
+// Record only authenticated terminal attempts. The refused destination is
+// deliberately absent, so the observation belongs solely to this reader.
+export function reportFailedOpening(timing, api, bootstrap, error, current) {
+  const attempt = attemptOf(error);
+  if (!timing?.reads.some(read => read.transport?.tries) || !api || !bootstrap?.actor || !bootstrap.authority ||
+      api.signedOut || !current() || sessionRefused(attempt) || attempt?.cancelled ||
+      isReadCancellation(error) || isReadCancellation(attempt?.cause)) return;
+  const status = attempt?.status;
+  const failure = readFailure(error);
+  if (['authority', 'reconnect', 'superseded'].includes(failure.kind)) return;
+  const outcome = failure.kind === 'forbidden' || status >= 400 && status < 500 ? 'refused' : 'failed';
+  const report = actionReporter({
+    instanceId: bootstrap.instance_id,
+    send: envelope => api.command(envelope),
+    authority: () => bootstrap.authority,
+  });
+  timing.finish({ outcome, build: bootstrap.build ?? 'unversioned',
+    current: () => !api.signedOut && current(), send: row => report([row], row.id) });
 }
 
 function openingPipeline(row, instance, workspace) {
