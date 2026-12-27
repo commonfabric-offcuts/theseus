@@ -214,6 +214,13 @@ class DeployAgainstStoreCases:
         self.assertEqual(self.speed_messages(), [])
         self.assertEqual(self.live_view()["fix_topics"][self.speed_check]["commit"], SHA)
 
+        # Only the new coordinator can receive the second attempt.
+        for kind, args in (("workspace.member_set", {"actor_id": "outsider", "present": True}),
+                           ("workspace.coordinator_set", {"actor_id": "outsider"})):
+            revision = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]
+            self.committed(self.command(kind, args, {"workspace_id": "w1"}, {"workspace_revision": revision}))
+        self.sql("UPDATE actors SET enabled=0 WHERE id='agent-a'")
+
         def lose(config, verb, *args):
             result = write(config, verb, *args)
             if verb == "reply":
@@ -227,18 +234,46 @@ class DeployAgainstStoreCases:
         self.assertIn("pending owner acceptance", self.deploy())
         [(topic, parent, body)] = self.speed_messages()
         self.assertEqual((topic, parent), ("t1", self.opening["id"]))
+        [(addressed,)] = self.sql("SELECT addressees FROM messages WHERE author_id='agent-b' AND operation_id=?", (attempted[1],))
+        self.assertEqual(json.loads(addressed), ["outsider"])
         self.assertIn("[Measurements](https://theseus.example/?measurements=w1)", body)
         self.assertEqual(self.speed_snapshot(), original)
         self.assertEqual(self.live_view()["speed_reports"], [])
 
-    def test_speed_lost_note_answer_and_second_notice_failure_do_not_repeat_committed_writes(self):
+    def test_speed_archived_destination_and_racing_note_use_a_new_topic_and_keep_the_human_note(self):
+        self.speed_pair(existing=True)
+        write = deploy.as_reporter
+
+        def race(config, verb, *args):
+            if verb == "stage-note":
+                self.committed(self.command("pipeline.stage_note", {"note": "Checking manually"}, {"piece_id": self.release}))
+            return write(config, verb, *args)
+
+        with mock.patch.object(deploy, "as_reporter", side_effect=race):
+            self.assertIn("stage-note was not written", self.deploy())
+        original = self.speed_snapshot()
+        self.assertEqual(self.speed_messages(), [])
+        version = self.sql("SELECT version FROM topics WHERE id='t1'")[0][0]
+        self.committed(self.command("topic.update", {"archived": True}, {"topic_id": "t1"}, {"topic_revision": version}))
+        self.assertIn("pending owner acceptance", self.deploy())
+        self.assertIn("pending owner acceptance", self.deploy())
+        [(topic, parent, _)] = self.speed_messages()
+        self.assertNotEqual(topic, "t1")
+        self.assertIsNone(parent)
+        self.assertEqual(self.live_view()["fix_topics"][self.speed_check]["topic_id"], topic)
+        self.assertEqual(self.sql("SELECT note FROM pipeline_stage_entries WHERE piece_id=? AND left_ms IS NULL",
+                                  (self.release,)), [("Checking manually",)])
+        self.assertEqual(self.speed_snapshot(), original)
+        self.assertEqual(self.live_view()["speed_reports"], [])
+
+    def test_speed_lost_note_answer_and_first_notice_failure_do_not_repeat_committed_writes(self):
         self.speed_pair(two=True)
         write = deploy.as_reporter
         attempts = []
 
         def stop(config, verb, *args):
             attempts.append(verb)
-            if verb == "start" and attempts.count("start") == 2:
+            if verb == "start" and attempts.count("start") == 1:
                 raise deploy.Refused("notice offline")
             result = write(config, verb, *args)
             if verb == "stage-note":
@@ -248,11 +283,16 @@ class DeployAgainstStoreCases:
         with mock.patch.object(deploy, "as_reporter", side_effect=stop):
             self.assertEqual(self.deploy(), "lost note")
             original = self.speed_snapshot(2)
+            self.committed(self.command("pipeline.stage_note", {"note": "Operator investigation"}, {"piece_id": self.release}))
             self.assertEqual(self.deploy(), "notice offline")
             self.assertEqual(len(self.speed_messages()), 1)
             self.assertIn("pending owner acceptance", self.deploy())
             self.assertIn("pending owner acceptance", self.deploy())
         self.assertEqual(attempts, ["stage-note", "start", "start", "start"])
+        self.assertEqual(self.sql("SELECT note FROM pipeline_stage_entries WHERE piece_id=? AND left_ms IS NULL",
+                                  (self.release,)), [("Operator investigation",)])
+        self.assertEqual(self.sql("SELECT count(*) FROM operations WHERE actor_id='agent-b' AND kind='pipeline.stage_note' "
+                                  "AND id LIKE 'speed-%-note'"), [(1,)])
         self.assertEqual(self.speed_snapshot(2), original)
         self.assertEqual(len({row[0] for row in self.speed_messages()}), 2)
         self.assertEqual(self.live_view()["speed_reports"], [])

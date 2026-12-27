@@ -850,32 +850,48 @@ def plan_notices(config, sha, view, found, summary, speed_ids, held_base):
     return notices
 
 
+def send_notice(config, notice):
+    check_id, topic, operation = notice["check_id"], notice["topic_id"], notice["operation"]
+    if not operation:
+        return topic
+    require(notice["coordinator"], "the outcome needs a coordinator before the reporter can send a notice")
+    if not topic:
+        result = as_reporter(config, "start", config.outcome, "--title", notice["title"], "--with",
+                             notice["coordinator"], "--operation", operation, notice["body"])
+        return result["topic"]["id"]
+    if notice["reply_to"]:
+        target = ["reply", notice["reply_to"], "--without-quote", "This is a new measurement of the same check.",
+                  "--exchange", "Release checks"]
+    else:
+        target = ["post", topic]
+        if operation.startswith("speed-"):
+            target.extend(["--divergence-reason", "This check has no public message to reply to."])
+    as_reporter(config, *target, "--tells", notice["coordinator"], "--subject", "check:" + check_id,
+                "--operation", operation, notice["body"])
+    return topic
+
+
 def tell_worse(config, notices):
-    """02-worse sends the planned notices. A retry supplies only outstanding ones."""
-    told = {}
+    """Attempt independent recorded notices even if a previous destination refused delivery."""
+    told, failures = {}, []
     for notice in notices:
-        check_id, topic, operation = notice["check_id"], notice["topic_id"], notice["operation"]
-        if topic:
-            told[check_id] = topic
-            if not operation:
-                continue
-            if notice["reply_to"]:
-                target = ["reply", notice["reply_to"], "--without-quote", "This is a new measurement of the same check.",
-                          "--exchange", "Release checks"]
-            else:
-                target = ["post", topic]
-                if operation.startswith("speed-"):
-                    target.extend(["--divergence-reason", "This check has no public message to reply to."])
-            as_reporter(config, *target, "--tells", notice["coordinator"], "--subject", "check:" + check_id,
-                        "--operation", operation, notice["body"])
-        else:
-            result = as_reporter(config, "start", config.outcome, "--title", notice["title"], "--with",
-                                 notice["coordinator"], "--operation", operation, notice["body"])
-            told[check_id] = result["topic"]["id"]
+        try:
+            told[notice["check_id"]] = send_notice(config, notice)
+        except (Refused, OSError) as error:
+            if not (notice["operation"] or "").startswith("speed-"):
+                raise
+            failures.append(str(error))
+    if failures:
+        raise Refused("\n".join(failures))
     return told
 
 
-def record_run(config, evidence, view, measured, found, topics):
+def write_hold_note(config, note):
+    as_reporter(config, "stage-note", note["piece"], "--expected", str(note["revision"]),
+                "--operation", note["operation"], note["words"])
+
+
+def record_run(config, evidence, view, measured, found, topics, stage_note=None):
     """02-run saves the pair atomically, then notes the hold on the release."""
     measured = dict(measured, readings=[dict(reading, fix_topic_id=topics[reading["check_id"]]) if reading["check_id"] in topics else reading
                                         for reading in measured["readings"]])
@@ -891,7 +907,10 @@ def record_run(config, evidence, view, measured, found, topics):
         piece = view["release_piece"]
         if found and piece:
             words = "Held: %s got worse." % names(found)
-            as_reporter(config, "stage-note", piece["id"], words)
+            if stage_note:
+                write_hold_note(config, stage_note)
+            else:
+                as_reporter(config, "stage-note", piece["id"], words)
             result["held"] = {"piece": piece["id"], "note": words}
     finally:
         record(evidence, "02-run", result)
@@ -903,10 +922,12 @@ def report_checks(config, evidence, sha, view, measured, found, summary):
     held = any(item["check_id"] in speed_ids and item["kind"] == "failed" for item in found)
     notices = plan_notices(config, sha, view, found, summary, speed_ids, measured["base"]["commit"] if held else None)
     if held:
-        steps = [dict(step, deploy_notices=notices, hold_note="Held: %s got worse." % names(found))
+        note = (dict(view["speed_stage"], operation=notices[0]["operation"] + "-note", words="Held: %s got worse." % names(found))
+                if view["speed_stage"] else None)
+        steps = [dict(step, deploy_notices=notices, hold_note=note)
                  if step["name"] == speed_checks.STEP else step for step in measured["steps"]]
         known = {notice["check_id"]: notice["topic_id"] for notice in notices if notice["topic_id"]}
-        record_run(config, evidence, view, dict(measured, steps=steps), found, known)
+        record_run(config, evidence, view, dict(measured, steps=steps), found, known, note)
     told = tell_worse(config, notices)
     record(evidence, "02-worse", {"told": told})
     if not held:
@@ -916,9 +937,8 @@ def report_checks(config, evidence, sha, view, measured, found, summary):
 def retry_notices(config, evidence, view):
     """Repair the stage note and finish delivery before the existing owner gate refuses a retry."""
     for pending in view["speed_reports"]:
-        piece = view["release_piece"]
-        if piece and piece["id"] == pending["piece_id"] and pending["note"]:
-            as_reporter(config, "stage-note", piece["id"], pending["note"])
+        if pending["note"]:
+            write_hold_note(config, pending["note"])
         if pending["notices"]:
             told = tell_worse(config, pending["notices"])
             record(evidence, "02-worse", {"run_id": pending["run_id"], "told": told})
@@ -1356,7 +1376,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                     "the reporter, %s, must be a member of %s and not its coordinator (%s); nothing was stopped"
                     % (view["reader"], config.outcome, view["coordinator"]))
             if not dry and any(c["source"] in speed_checks.SOURCES and not c.get("retired_why") for c in view["checks"]):
-                require(isinstance(view.get("speed_reports"), list),
+                require(isinstance(view.get("speed_reports"), list) and "speed_stage" in view,
                         "the live release cannot recover speed notices yet; use its matching deploy tool; nothing was stopped")
                 if view.get("speed_holds"):
                     retry_notices(config, evidence, view)

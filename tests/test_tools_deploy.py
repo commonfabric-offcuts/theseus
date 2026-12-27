@@ -3043,6 +3043,7 @@ def live_view(units=900, coordinator="agent-a", allowances=(), reader="agent-b",
             "members": ["agent-a", "agent-b"], "checks": [UNITS_CHECK],
             "live": {"run_id": "run-19", "commit": HEAD, "tools": {"release-check": "theseus-release-check"}},
             "readings": {"units": {"result": "passed", "value": units, "detail": {}}} if units is not None else {},
+            "speed_stage": {"piece": piece["id"], "entry": 42, "revision": 4} if piece else None,
             "allowances": list(allowances), "speed_reports": [], "fix_topics": {"units": fix_topic}, "candidate_release": 20, "release_piece": piece}
 
 
@@ -3206,7 +3207,11 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         self.assertEqual(run["base"]["readings"][0]["value"], 110)
         self.assertEqual(run["readings"][0]["detail"]["runs"], [150, 160, 170])
         self.assertEqual(run["readings"][0]["detail"]["replay_runs"], [150, 160, 170])
-        self.assertEqual(host.wrote("stage-note"), [["stage-note", PIECE["id"], "Held: %s got worse." % check["name"]]])
+        [step] = [s for s in run["steps"] if s["name"] == speed_checks.STEP]
+        note = step["hold_note"]
+        self.assertEqual(note["entry"], 42)
+        self.assertEqual(host.wrote("stage-note"), [["stage-note", PIECE["id"], "--expected", "4", "--operation",
+                                                    note["operation"], "Held: %s got worse." % check["name"]]])
         self.assertEqual(host.ran("merge") + host.wrote("enter-stage"), [])
 
         held = dict(view, speed_holds=[{"name": check["name"], "run_id": "recorded-run"}])

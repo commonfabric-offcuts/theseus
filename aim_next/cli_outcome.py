@@ -170,6 +170,8 @@ def register(verb):
     note.add_argument("piece")
     note.add_argument("text")
     note.add_argument("--progress")
+    note.add_argument("--expected", type=int)
+    note.add_argument("--operation")
     combine = verb("combine")
     combine.add_argument("outcome")
     combine.add_argument("--release", type=int)
@@ -721,7 +723,8 @@ class PipelineVerbs:
         args = {"note": self.text()}
         if options.progress:
             args["progress"] = json.loads(Path(options.progress).read_text(encoding="utf-8"))
-        self.command("pipeline.stage_note", {"piece_id": options.piece}, args)
+        expected = {"piece_revision": options.expected} if options.expected is not None else {}
+        self.command("pipeline.stage_note", {"piece_id": options.piece}, args, expected, self.operation_of())
         self.out.plain("noted on %s" % options.piece)
 
     def do_combine(self):

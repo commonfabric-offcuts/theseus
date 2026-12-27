@@ -178,9 +178,13 @@ gets its hold note before any notice. A failed reading with a planned notice
 holds even before a new topic exists. The live checks view returns the
 remaining notices to the same reporter for that candidate and base. It
 resolves a new fix topic from the reporter's committed public message.
-A retry repairs a missing note and sends only missing notices, without
-remeasuring or replacing the readings. A lost answer reuses the same
-operation. Only a recorded refusal advances to another attempt. Owner
+The hold note names the original release, stage entry, piece revision and
+write. Recovery skips a committed note or a changed entry or revision, so
+a later note survives. A retry checks public receipts before routing pending
+notices to the current coordinator and open fix topic. One failed notice
+does not stop the others. Retries never remeasure or replace the readings.
+A lost answer reuses the same operation. Only a recorded refusal advances
+to another attempt. Owner
 acceptance and dry runs never send a pending notice. Install the guarded
 tool after the matching Core read is live.
 

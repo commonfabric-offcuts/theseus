@@ -1026,7 +1026,7 @@ are absolute local times.
   topic and the outcome's Conversation cannot hold a new piece (632).
 - `piece OUTCOME N[,N...] --topic T --stage S [--size S] [--ask MSG]` starts
   work on items in a topic; `enter-stage PIECE STAGE [--round R] [--left approved|sent-back|passed|held] [--note N] [--ask MSG]`,
-  `stage-note PIECE TEXT`, `combine OUTCOME --pieces P,... --topic T [--release N] [--commit SHA] [--ask MSG]`
+  `stage-note PIECE TEXT [--expected N] [--operation ID]` (guard the piece revision and repeat the same write by name), `combine OUTCOME --pieces P,... --topic T [--release N] [--commit SHA] [--ask MSG]`
   and `finish PIECE` move it along.
   For the first item in Next with its prerequisites finished, use
   `piece OUTCOME N --stage build --take-next --clock FILE`.
