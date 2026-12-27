@@ -408,7 +408,9 @@ export class Shell {
         : () => turn(() => handles.view(name, args, readClass, wanted ? active : undefined, openingTrigger, signal, undefined, openingRetry));
       return repeatBusyRead(read, active, () => new Superseded());
     };
-    Object.assign(mine, handles, { route, current, inTurn: own, view, outcomeChoice: this.arrivingOutcomeChoice });
+    Object.assign(mine, handles, { route, current, inTurn: own, view, outcomeChoice: this.arrivingOutcomeChoice,
+      draftOpening: this.arrivingDraft });
+    this.arrivingDraft = null;
     this.arrivingOutcomeChoice = null;
     this.handles = mine; this.read = handles.view;
     for (const listener of this.listeners) listener.ready?.(mine);
@@ -1077,9 +1079,10 @@ export class Shell {
     const newTopic = wayIsTopicCreation(popped, target);
     const enter = () => {
       this.enteringTiming = timing;
-      // Home menu actions belong only to the accepted move, never to the
+      // Home menu actions and draft destinations belong only to the accepted move, never to the
       // URL, a history traversal, or a later visit to the same outcome.
       this.arrivingOutcomeChoice = !popped && target.kind === 'workspace' ? way.noteOpening?.outcomeChoice : null;
+      this.arrivingDraft = !popped && target.kind === 'topic' ? way.noteOpening?.draftOpening : null;
       this.arrivalWasPushed = !popped;
       if (!popped) this.places.push(routeHref(target));
       this.landing = newTopic ? null : landing;
