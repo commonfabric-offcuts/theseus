@@ -1,11 +1,25 @@
 import { forYouWords, mergeQuestionCode } from './for-you-row.mjs';
 import { splitInlineSentence, wireCodeWords } from './message-format.mjs';
 import { replyWords } from './reply-basis.mjs';
+import { askPreview } from './ask-preview.mjs';
 
-// A cover caption may differ from the Ask. Only trim the opening sentence
-// when it is the same question, including the destinations of named links.
-function explanation(doc, source, question) {
+// Subtract the same parts that the current message contributed to the row.
+// Older excerpt-only rows still use their displayed first sentence.
+function explanation(doc, source, question, preview) {
   const body = replyWords(source.body, source.reply_basis, source.author_kind === 'agent' && Boolean(source.reply_to));
+  const detail = doc.createElement('div');
+  detail.className = 'wh-explanation';
+  if (preview) {
+    const full = askPreview(doc, { body }, preview.prompt);
+    if (full) {
+      // The verified read can include more than the original projection.
+      // Keep the opening in its own slot and add only later paragraphs.
+      question.replaceChildren(...preview.render(full).childNodes);
+      if (full.rest) detail.append(...forYouWords(doc, full.rest.body.trim()));
+    }
+    wireCodeWords(detail, { doc });
+    return detail;
+  }
   const words = forYouWords(doc, body.trim());
   const [first, rest] = splitInlineSentence(doc, words);
   const lead = doc.createElement('span');
@@ -13,8 +27,6 @@ function explanation(doc, source, question) {
   const hrefs = el => JSON.stringify([...el.querySelectorAll('a')].map(a => a.href));
   const same = lead.textContent === question.textContent && hrefs(lead) === hrefs(question) &&
     mergeQuestionCode(question, lead, { wire: true });
-  const detail = doc.createElement('div');
-  detail.className = 'wh-explanation';
   if (!same) detail.append(...first);
   else if (rest[0]?.nodeType === 3) rest[0].data = rest[0].data.trimStart();
   detail.append(...rest);
@@ -22,7 +34,7 @@ function explanation(doc, source, question) {
   return detail;
 }
 
-async function loadDetail(panel, item, question, context) {
+async function loadDetail(panel, item, question, context, preview) {
   const { topicId, current, read, paintAttachments } = context;
   const doc = panel.ownerDocument;
   const ref = { kind: 'message', id: item.id };
@@ -38,7 +50,7 @@ async function loadDetail(panel, item, question, context) {
       panel.textContent = 'Question unavailable';
       return;
     }
-    const body = explanation(doc, source, question);
+    const body = explanation(doc, source, question, preview);
     panel.replaceChildren();
     if (body.textContent.trim()) panel.append(body);
     const files = source.attachments?.filter(file => !file.removal);
@@ -58,7 +70,7 @@ async function loadDetail(panel, item, question, context) {
 
 // Keep the expanded panel itself, including any pending read or loaded media.
 // Only the current visit owns it, and closing and reopening starts a new read.
-export function topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context }) {
+export function topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context, renderPreview }) {
   const { visit, current } = context;
   // The source read can give a plain heading its only copyable code.
   // Keep that heading with its panel, including while the read is pending.
@@ -92,6 +104,7 @@ export function topicQuestion({ node, entry, detail, description, actions, item,
     button.textContent = expanded ? 'Less' : 'More';
     const previous = open.get(item.id);
     if (!expanded) {
+      if (previous && renderPreview) description.replaceChildren(...renderPreview().childNodes);
       previous?.section.remove();
       open.delete(item.id);
     } else if (previous?.key === key) {
@@ -103,7 +116,7 @@ export function topicQuestion({ node, entry, detail, description, actions, item,
       if (root) section.append(link(root, 'Open dossier ›', 'wh-dossier'));
       open.set(item.id, { key, section, description });
       entry.append(section);
-      void loadDetail(panel, item, description, context);
+      void loadDetail(panel, item, description, context, renderPreview && { prompt: prompt || null, render: renderPreview });
     }
   };
   button.onclick = () => {
