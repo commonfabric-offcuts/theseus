@@ -1850,6 +1850,15 @@
       "scope": "generated/system/product"
     }
   },
+  "tests/test_landing_sqlite_1768.py": {
+    "eb2210ef5093d0d539e602dcbbf03b7c895f73c89260c09e5f415e1ac22b2a26": {
+      "inputs": [
+        "tools/landing/realdata_proof.py",
+        "tools/landing/scale_rehearsal.py"
+      ],
+      "scope": "repository"
+    }
+  },
   "tests/test_marks.py": {
     "2c15b79bc932513183a92313acb44d6456d29c1b018622f34de8f0bde529ea57": {
       "inputs": [],
@@ -5404,6 +5413,26 @@
       "scope": "generated/system/product"
     },
     "85e4b607a33ae264f78785c7a5a2427b4c63daddbd15e3ad9b825ec8efa49082": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    }
+  },
+  "tests/test_sqlite_runtime_1745.py": {
+    "18d95c355e6cbbdadc2dfcfb70fd58ef7d32ad37dc7ac27f27633fce9d6c11e7": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "68e89aa4855e8c6b4591f5a535f40a42fd1d7818719baa3a3218f96b6196df60": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "76ef3cdbedd0e8e32a108a4197b6ec13ec676e95b45242856cdb70972a9f3928": {
+      "inputs": [
+        "aim_next/sqlite_runtime.py"
+      ],
+      "scope": "repository"
+    },
+    "d019551bc9d17d9e44da2645a70712faa39fc0b714cabfed9342c91124730f59": {
       "inputs": [],
       "scope": "generated/system/product"
     }
