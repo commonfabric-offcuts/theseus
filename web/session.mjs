@@ -268,7 +268,7 @@ export class EditorSession {
     this.noticeTimer = setTimeout(() => { this.noticeTimer = undefined; this.changed(this.editor); }, 0);
   }
 
-  async persist(timing) {
+  async persist(timing, typing = false) {
     if (this.coverReplacement) await this.coverReplacement.catch(() => {});
     const snapshot = this.snapshot(), meaningful = meaningfulSnapshot(snapshot);
     const sameAuthority = () => same(authorityPair(this.authority), authorityPair(this.runtime.current));
@@ -277,7 +277,8 @@ export class EditorSession {
       const stamp = this.editor.uploadState
         ? await this.journal.saveLatest(this.editor.key, () => this.snapshot(), () => this.registered?.() !== false,
           () => sameAuthority() && sameSnapshot(meaningfulSnapshot(this.snapshot()), this.acknowledgedSnapshot), timing)
-        : await this.journal.save(snapshot, () => sameAuthority() && sameSnapshot(meaningful, this.acknowledgedSnapshot), timing);
+        : await this.journal.save(snapshot, () => sameAuthority() && sameSnapshot(meaningful, this.acknowledgedSnapshot),
+          timing, typing && this);
       this.editor.journalError = null;
       if (stamp) this.persisted(this, snapshot);
       return stamp;

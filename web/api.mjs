@@ -612,7 +612,7 @@ export class Api {
     if (this.peopleChecking) return this.waitForPeople(signal).then(() => this.acceptPeopleRead(answer, signal));
     return answer;
   }
-  async attempt(path, data, { signal, readClass, readCause, timing, passiveSession, reader, placeSent, journaledSend } = {}) {
+  async attempt(path, data, { signal, readClass, readCause, timing, passiveSession, reader, placeSent, journaledSend, draftEcho } = {}) {
     const view = path === '/api/view' && data.name !== 'operation' ? data.name : null;
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
     const read = path === '/api/view' || path === '/api/bootstrap';
@@ -647,6 +647,7 @@ export class Api {
         headers: { Authorization: `Bearer ${this.token}`, ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
           ...(path === '/api/command' && placeSent && journaledSend && data.kind === 'message.send' && !('for_actor' in data)
             ? { 'X-AIM-Send-Placement': '1' } : {}),
+          ...(draftEcho && path === '/api/command' && data.kind === 'draft.save' ? { 'X-AIM-Draft-Echo': '1' } : {}),
           ...(path === '/api/bootstrap' && passiveSession ? { 'X-AIM-Session-Check': 'passive' } : {}),
           ...(read ? { 'X-AIM-Read-Cause': readCauseLabel(data, readCause) } : {}),
           ...(read && readClass ? { 'X-AIM-Read-Class': readClass } : {}) },
@@ -679,6 +680,7 @@ export class Api {
         timingCall(timing, 'mark', 'resource_stall', { ...fields, duration_ms: Math.max(0, exact[0].requestStart - exact[0].fetchStart) });
     } catch { /* Missing/evicted entries are unavailable, never estimated. */ }
     body = publicAnswer(body, view);
+    if (body?.error?.code === 'RESYNC_REQUIRED') this.live?.cancelDraft();
     // A busy view can also be a JSON answer with HTTP 200. Reader page
     // validation must not mistake it for a malformed page or a lost draft.
     if (!response.ok || reader && view && busyCode(body?.error?.code) ||
@@ -705,10 +707,32 @@ export class Api {
     const saved = JSON.parse(JSON.stringify(envelope));
     const changesContent = saved.kind !== 'performance.record';
     if (changesContent) this.invalidateViews();
-    const send = () => this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing,
+    const repeatDraft = saved.kind === 'draft.save' && saved.args?.source_ref?.kind === 'message' &&
+      saved.expected?.draft_revision > 0 && typeof saved.args.body === 'string' && saved.args.body.trim() &&
+      !saved.args.attachments?.length && !('for_actor' in saved);
+    const send = () => this.retryBusy(() => repeatDraft && this.live
+      ? this.saveDraft(saved, options) : this.request('/api/command', saved, options), options?.signal, options?.timing,
       { current: options?.whileBusy });
     const result = changesContent && !options?.journaledSend && this.commandChecks ? this.commandChecks.run(saved, send, options) : send();
     return result.finally(() => { if (changesContent) this.invalidateViews(); });
+  }
+  async saveDraft(saved, options) {
+    const finish = this.live.beginDraft();
+    let seq;
+    try {
+      const answer = await this.request('/api/command', saved, { ...options, draftEcho: Boolean(finish) });
+      if (!answer || !Object.hasOwn(answer, 'reply_commit_seq')) return answer;
+      // Neither the recovery journal nor command checks may retain this
+      // one-response hint. Replayed operations return only the receipt.
+      const { reply_commit_seq, ...receipt } = answer;
+      if (receipt.kind === saved.kind && receipt.instance_id === saved.instance_id && receipt.operation_id === saved.operation_id &&
+          receipt.status === 'committed' && receipt.recorded === true && !receipt.error &&
+          receipt.result && receipt.result.draft_id === saved.target?.draft_id && receipt.result.generation === saved.args.generation &&
+          receipt.result.draft_revision === saved.expected.draft_revision + 1) seq = reply_commit_seq;
+      return receipt;
+    } finally {
+      if (finish) queueMicrotask(() => finish(seq));
+    }
   }
   // Readers already waiting may finish. A new reader must not join a view
   // sent before a write or before the page heard about a relevant commit.
