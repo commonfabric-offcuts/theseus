@@ -3,8 +3,11 @@ from __future__ import annotations
 import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 from pathlib import Path
+import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,10 +15,12 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import quote
+import zipfile
 
 from aim_next import web_build
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'landing'))
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / 'tools' / 'landing'))
 import verify_published_release as verification  # noqa: E402
 
 
@@ -30,6 +35,10 @@ class VerifyPublishedRelease(unittest.TestCase):
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'user.email', 'fixture@example.test')
         self.git('config', 'commit.gpgsign', 'false')
+        for package, module in [('aim_next', 'web_build.py'), ('tools', 'steps_for.py')]:
+            (self.live / package).mkdir()
+            (self.live / package / '__init__.py').touch()
+            shutil.copyfile(REPO / package / module, self.live / package / module)
         web = self.live / 'web'
         web.mkdir()
         (web / 'index.html').write_bytes(web_build.BOOT_TAG + web_build.ENTRY)
@@ -116,8 +125,9 @@ class VerifyPublishedRelease(unittest.TestCase):
     def write(self, path, data):
         path.write_text(json.dumps(data), encoding='utf-8')
 
-    def serve(self):
-        build = web_build.load(self.live / 'web')
+    def serve(self, build=None):
+        if build is None:
+            build = web_build.load(self.live / 'web')
         prefix = '/b/' + build.stamp + '/'
         responses = {'/': build.index, '/api/build': json.dumps({'build': build.stamp}).encode()}
         for name in build.files.keys() | build.startup_modules.keys():
@@ -155,7 +165,15 @@ class VerifyPublishedRelease(unittest.TestCase):
     def test_group_checks_both_approved_carries_and_every_served_asset(self):
         folder = self.source(group=True)
         prefix, responses = self.serve()
-        receipt = self.verify(folder)
+        # Force the already-imported kit to reject this graph, as the old 8 MiB loader did.
+        with patch.object(web_build, 'STARTUP_ARCHIVE_LIMIT', 1):
+            self.assertFalse(web_build.load(self.live / 'web').startup_modules)
+            receipt = self.verify(folder)
+            self.assertIs(sys.modules['aim_next.web_build'], web_build)
+        self.assertEqual(receipt['release'], 9)
+        self.assertEqual(receipt['instance_id'], 'publication-fixture')
+        self.assertEqual(receipt['commit'], self.records[0]['commit'])
+        self.assertEqual(receipt['runtime']['observed'], 'live')
         self.assertEqual(receipt['items'], [498, 499])
         self.assertEqual(len(receipt['approved_heads']), 2)
         self.assertEqual(receipt['runtime']['served_assets']['startup-app.mjs'],
@@ -164,6 +182,67 @@ class VerifyPublishedRelease(unittest.TestCase):
         responses[prefix + 'startup-app.mjs'] = b'broken asset'
         with self.assertRaisesRegex(verification.Refused, 'startup-app.mjs differs'):
             self.verify(folder)
+
+    def test_missing_released_loader_or_dependency_never_falls_back_to_the_kit(self):
+        for relative in ('aim_next/web_build.py', 'tools/steps_for.py'):
+            with self.subTest(relative=relative):
+                path = self.live / relative
+                path.unlink()
+                with self.assertRaisesRegex(verification.Refused, 'Cannot load the released web build'):
+                    verification.released_build(self.live)
+                self.git('restore', relative)
+
+    def test_released_loader_cannot_link_back_to_the_kit(self):
+        path = self.live / 'aim_next/web_build.py'
+        path.unlink()
+        path.symlink_to(web_build.__file__)
+        with self.assertRaisesRegex(verification.Refused, 'loader must be in the released checkout'):
+            verification.released_build(self.live)
+
+    def test_preloaded_older_kit_checks_release_1212(self):
+        kit = self.root / 'older-kit'
+        self.git('rm', '-qr', 'aim_next', 'tools', 'web')
+        for destination, commit, paths in (
+                (kit, 'd8b2c20773e68373366a261b4e91b55beb2a0625', ['aim_next', 'tools']),
+                (self.live, '0b08e9b742a553d755fd93345e5f01822a1b1fc1',
+                 ['aim_next', 'tools/__init__.py', 'tools/steps_for.py', 'web'])):
+            archive = subprocess.check_output(['git', 'archive', '--format=zip', commit, *paths], cwd=REPO)
+            with zipfile.ZipFile(io.BytesIO(archive)) as files:
+                files.extractall(destination)
+        # Only the verifier changes in the old kit. The server uses the archived release.
+        shutil.copyfile(verification.__file__, kit / 'tools/landing/verify_published_release.py')
+        loader = self.live / 'aim_next/web_build.py'
+        build = runpy.run_path(str(loader))['load'](self.live / 'web')
+        self.assertEqual(build.stamp, 'd1f7a3e8635d565d8c58')
+        prefix, responses = self.serve(build)
+        head = self.commit('Release 1212 fixture')
+
+        def verify_older_kit():
+            result = subprocess.run([sys.executable, '-I', '-B', str(REPO / 'tests/fixtures/publication_1853.py'),
+                                     str(kit), str(self.config / 'deploy-trains.json'), head],
+                                    capture_output=True, text=True, timeout=90)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        proof = verify_older_kit()
+        self.assertEqual(proof['kit_loader'], str(kit / 'aim_next/web_build.py'))
+        self.assertEqual((proof['kit_stamp'], proof['kit_modules']), ('59c4883d96bf4b4d39d7', 0))
+        self.assertNotIn('refusal', proof)
+        self.assertEqual(proof['released_loader'], str(loader))
+        runtime = proof['runtime']
+        self.assertEqual(runtime['build'], {'stamp': build.stamp, 'entry': prefix + 'app.mjs', 'startup_modules': 443})
+        self.assertEqual(len(runtime['served_assets']), 514)
+        self.assertIn('startup-app.mjs', runtime['served_assets'])
+        self.assertEqual(runtime['served_assets'], {
+            name: hashlib.sha256(responses[quote(prefix + name)]).hexdigest()
+            for name in build.files.keys() | build.startup_modules.keys() if name != 'index.html'})
+
+        original = responses[prefix + 'startup-app.mjs']
+        responses[prefix + 'startup-app.mjs'] = bytes([original[0] ^ 1]) + original[1:]
+        self.assertIn('startup-app.mjs differs', verify_older_kit()['refusal'])
+        responses[prefix + 'startup-app.mjs'] = original
+        responses['/api/build'] = json.dumps({'build': proof['kit_stamp']}).encode()
+        self.assertIn('build stamp differs', verify_older_kit()['refusal'])
 
     def test_group_refuses_an_unapproved_change_in_one_carry(self):
         folder = self.source(group=True, unrelated_carry=True)
@@ -223,6 +302,7 @@ class VerifyPublishedRelease(unittest.TestCase):
 
     def test_historical_retry_uses_the_original_runner_receipt(self):
         folder = self.source()
+        (self.live / 'aim_next/web_build.py').unlink()
         (self.live / 'next').write_text('Later release\n')
         now = self.commit('Later verified release')
         self.records.insert(0, {'release': 10, 'source': 'deploy', 'commit': now, 'items': [510]})
