@@ -16,6 +16,7 @@ import socket
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
@@ -26,7 +27,7 @@ from .store import Store
 from .contract import LIMITS, Refusal, StoreError
 from .database_contention import ReadWaits, WINDOW_SECONDS, publish_read_refusals, refresh_after_ms
 from .effects_watch import WatchError
-from . import invite
+from . import invite, request_trace
 from .live import LiveFeed, person_snapshot
 from .live_attention import LiveAttention
 from .media import INLINE_TYPES, PDF_TYPE
@@ -784,7 +785,13 @@ class Handler(BaseHTTPRequestHandler):
     def _run(self, action):
         self._action_timing = {}
         try:
-            with serving_clock(self.server.serving_started_ms):
+            # Scope the label before dispatch, including any fast path for capabilities.
+            # Each handler keeps its own context. Only the one running a shared read
+            # opens the traced connection, so the label never enters the sharing key.
+            cause = nullcontext()
+            if urlsplit(self.path).path in ("/api/view", "/api/bootstrap"):
+                cause = request_trace.read_cause(self.headers.get_all("X-AIM-Read-Cause", []))
+            with serving_clock(self.server.serving_started_ms), cause:
                 action()
         except RequestError as error:
             if self.binary_headers_started:

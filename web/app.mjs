@@ -5232,7 +5232,8 @@ function registerOneDossierWorkflow(view) {
   const open = id => { if (target() && view.enabled) void Promise.resolve(view.open(id)).catch(status); };
   const wheelOptions = {
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
-    bootstrap, topicId, viewer: bootstrap.actor, read: readRecordCover, nameOf: displayActor,
+    bootstrap, topicId, viewer: bootstrap.actor,
+    read: (view, args) => readRecordCover(view, args, 'wheelhouse'), nameOf: displayActor,
     openDestination, openComingUp,
     open: id => view.enabled ? open(id) : run(() => jumpOpenDossier(id, target)),
     reply: (row, opener) => run(() => replyToChoice(row, opener)),
@@ -5508,7 +5509,7 @@ function registerOneDossierWorkflow(view) {
 }
 
 // The page's reply stacks and what the person does to them, made with the first messages.
-async function readRecordCover(view, args) {
+async function readRecordCover(view, args, readCause) {
   const paging = views?.dossierPaging, access = listAccessEpoch, sourceViews = views;
   if (!registry || !openDossierPage(paging, access)) return null;
   if (stackFeed?.singleDossierWorkflow?.flight) {
@@ -5516,7 +5517,7 @@ async function readRecordCover(view, args) {
     if (views !== sourceViews || !openDossierPage(paging, access)) return null;
   }
   let answer, failure;
-  try { answer = await registry.cleanup.list(options => api.view(view, args, options)); }
+  try { answer = await registry.cleanup.list(options => api.view(view, args, { ...options, readCause })); }
   catch (error) { failure = error; }
   if (stackFeed?.singleDossierWorkflow?.flight) await stackFeed.singleDossierWorkflow.flight;
   await pressHold.over();
@@ -10268,7 +10269,7 @@ async function readOpenDossiers(args, current, tag, { whileBusy } = {}) {
     answer = checkedView(await registry.cleanup.list(options =>
       api.view(tag ? 'topic_open_dossiers_by_tag' : 'topic_open_dossiers',
         { topic_id: topicId, ...args, ...workflow, ...(tag ? { name: tag.name } : { include_notices: true }) },
-        { ...options, whileBusy })), bootstrap.instance_id);
+        { ...options, whileBusy, readCause: 'open_dossiers' })), bootstrap.instance_id);
   } finally {
     // Even a read started before lift repaints the Dock on success or error.
     if (center?.flight) await center.flight;
@@ -11752,6 +11753,7 @@ async function resumeSession(result) {
   if (shell.reloadHiddenBuild()) return;
   if (forYouWindow?.fenced) forYouWindow.refresh();
   if (result === 'renewed' && resumedToken !== api.token) {
+    if (releaseToasts?.sessionAction) releaseToasts.recovered();
     resumedToken = api.token;
     live?.reopen(); attention?.refresh();
     for (const { editor } of registry?.sessions.values() ?? []) {
@@ -11903,7 +11905,12 @@ async function initialize() {
   const token = document.querySelector('meta[name="aim-next-session"]')?.content;
   if (!token || token === '__AIM_SESSION_TOKEN__') throw Error('This page needs a session from the Theseus server.');
   resolveIdsWith(null);
-  api = new Api(token); api.refused = () => run(reconnect);
+  api = new Api(token);
+  api.refused = error => {
+    if (retired || api.signedOut || api.peopleChecking) return;
+    releaseToasts?.sessionRefused(error, () => shell.leave());
+    return run(reconnect);
+  };
   const client = api;
   api.commandChecks = new CommandChecks(api, $('page-notices'), () => !retired && api === client);
   api.readNotices = new ReadNotices($('page-notices'),
@@ -13037,6 +13044,7 @@ async function initialize() {
     if (commitReload) run(commitReload);
   };
   reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: document, authority: () => reactionRegistry.runtime.current,
+    session: () => bootstrap.outline_session,
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed,
     changed: (id, timing, endpoint) => paintThumbMessage(id, true, timing, endpoint),
     learned: (answer, kind, timing) => {
@@ -13698,7 +13706,7 @@ async function initialize() {
     current: () => !retired && shell.page === thisRun && !registry.disposed && !topicUnavailable &&
       !authorityReviewPending() && !freshness?.stopped && !api.signedOut,
     read: async (args, current) => {
-      const answer = await displayView(api, 'topic_links', args, { readClass: 'background', whileBusy: current });
+      const answer = await displayView(api, 'topic_links', args, { readClass: 'background', readCause: 'topic_links', whileBusy: current });
       return checkedView(answer, bootstrap.instance_id);
     },
     changed: options => {
@@ -14086,7 +14094,8 @@ function readyRails(workspaceId, handles = {}, options = {}) {
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
     view: async (name, args, readClass = 'background', whileBusy, openingTrigger, signal, readTurn) =>
-      checkedView(await api.view(name, args, { readClass, whileBusy, openingTrigger, signal, readTurn }), bootstrap.instance_id),
+      checkedView(await api.view(name, args, { readClass, whileBusy, openingTrigger, signal, readTurn,
+        readCause: name === 'changes' ? 'sidebar_check' : 'rail_view' }), bootstrap.instance_id),
     open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, tagRailResource, tagRailDossier,
     dossierMenu: railDossierMenu, dossierMenuChoice: runDossierMenuChoice, topicMenuAction: runTopicMenuAction,
     closeTopic: (current, envelope) => topicClosing.send(current, envelope),
@@ -14582,7 +14591,7 @@ function navigateDestination(target, still, title, started, opening, depart) {
   return true;
 }
 // from: the link pressed, which takes the focus back when the Reader closes.
-async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false, railMove = null } = {}) {
+async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false, railMove = null, outcomeChoice = null } = {}) {
   const landing = ++landingSerial;
   const wikiRoute = isKnowledgeRoute(target);
   if (target.kind === 'topic' && target.id === topic?.id && views) {
@@ -14729,7 +14738,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   const notice=$('topic-navigation-status');showLine(notice,'');
   // Rail recovery belongs to this attempt, never to the cloned route. A
   // monogram may open a Conversation or the legacy outcome home.
-  const opening = railMove ? { railMove } : target.kind === 'topic' ? noteOpening : null;
+  const opening = outcomeChoice ? { outcomeChoice } : railMove ? { railMove } : target.kind === 'topic' ? noteOpening : null;
   const pending = topicNavigation.openTarget(target, title, opening);
   const serial = topicNavigation.serial;
   // A press on a rail row whose move went nowhere (the place being read, or a
@@ -14751,7 +14760,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
 // Why the page stayed, said by the topic line: for a move the guard refused,
 // and for one the shell refused once it had read the build (in-place-navigation.mjs, decide).
 function stayedWhy(error, said = () => error) {
-  if (retired) return;
+  if (retired || error?.pendingSend && releaseToasts?.sendHeld()) return;
   const notice = $('topic-navigation-status');
   showLine(notice, said());
   if (pageToasts) return;
@@ -14781,6 +14790,12 @@ function recoverToast() {
   if (freshness) freshness.failures = 0;
   if (reconnecting) freshness?.restartLag();
   releaseToasts.recovered();
+  if (reconnecting && !retired && !api.signedOut && !api.peopleChecking) {
+    for (const { editor } of registry?.sessions.values() ?? []) {
+      if (editor.dirty && !editor.authorityRecovery && !editor.conflict && !editor.unavailable &&
+          !registry.serverSaves.has(editor.key)) registry.schedule(editor);
+    }
+  }
   healthLight?.paint();
 }
 // painted hears the outcome rows after each read (the outcome page's "Also waiting on you" line).
@@ -14966,7 +14981,9 @@ async function initializeOutcomePage(route) {
     placeBrand($('main'));
     const reload=followCommits(async()=>{const loaded=await outcomeRail.load();await wakeLights.load();return loaded;});
     await reload();
-    readyRails(null);
+    readyRails(null, { homeOutcomes: outcomeRail, copyOutcomeLink,
+      openOutcomeChoice: (workspace, outcomeChoice) => openDestination({ kind: 'workspace', id: workspace.id },
+        workspace.title, null, false, { outcomeChoice }) });
   } else {
     // The title, Team and menu share the topic header. Notes, topics and
     // tools come before outcome setup; secondary context follows (item 842).
@@ -15044,7 +15061,9 @@ async function initializeOutcomePage(route) {
     let refreshSerial=0,permitted=false;
     let targetReady = false;
     outcomeWheelhouse = new TopicWheelhouse({
-      bootstrap, workspaceId: route.id, viewer: bootstrap.actor, read: pipelineView, openComingUp,
+      bootstrap, workspaceId: route.id, viewer: bootstrap.actor,
+      read: async (name, args) => checkedView(
+        await api.view(name, args, { readClass: 'foreground', readCause: 'wheelhouse' }), bootstrap.instance_id), openComingUp,
       authority: () => bootstrap.authority, command: (request, options) => api.command(request, options),
       status, nameOf: displayActor, openDestination, current: () => current() && permitted && !shell.peopleFenced,
       pill: id => participantPill(outcomeMembers?.find(person => person.actor_id === id) ?? { actor_id: id }),
@@ -15187,6 +15206,21 @@ async function initializeOutcomePage(route) {
     await reload();
     if (!current()) return;
     shell.outline?.menus.resumeTopicBatch(shell.handles);
+    const chosen = current() && shell.handles?.outcomeChoice;
+    if (chosen && permitted && chosen.id === route.id && !shell.between &&
+        JSON.stringify(chosen.binding) === JSON.stringify(bindingOf(bootstrap))) {
+      // reload awaits changes.notify, including the outline's first read.
+      // A failed read can leave a retained row or preference on screen.
+      const outline = shell.outline;
+      const follows = ['unfollow', 'follow', 'stand-in'].includes(chosen.key);
+      const needsRow = ['up', 'down', 'new-folder'].includes(chosen.key);
+      const choice = outcomeChoices(onboarding.workspace).find(item => item.key === chosen.key);
+      if (!choice || choice.disabled ||
+          ((follows || needsRow) && (outline?.handles !== shell.handles || outline.failed)) ||
+          (follows && chosen.revision !== outline.following?.revision) ||
+          (needsRow && !outline.outcomes.get(chosen.id)?.li.isConnected)) status('The outcome changed. Open its menu again.');
+      else choice.act();
+    }
     if (route.person && permitted && !retired && !outcomePageLayout.focusPerson(route.person)) {
       status('No Team entry is available for this person.');
     }

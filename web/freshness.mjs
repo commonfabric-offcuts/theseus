@@ -1,5 +1,6 @@
 // Scoped read state only. This module owns no editor, operation or delivery.
 import { attemptOf, busyCode, isReadCancellation, unreached } from './api.mjs';
+import { refreshCause } from './read-cause.mjs';
 import { LiveReads } from './read-notices.mjs';
 const copy = structuredClone;
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -310,11 +311,15 @@ export class Freshness {
       }
     }
   }
-  async readAt(epoch, name, args) {
+  async readAt(epoch, name, args, readCause) {
     if (!this.current(epoch)) throw Object.assign(Error('Freshness read was superseded.'), { code: 'CLEANUP_DEFERRED' });
     let answer;
-    try { answer = await this.read(options => name === 'bootstrap' ? this.api.bootstrap(options) : this.api.view(name, args, options)); }
-    catch (error) {
+    try {
+      answer = await this.read(options => {
+        const request = readCause ? { ...options, readCause } : options;
+        return name === 'bootstrap' ? this.api.bootstrap(request) : this.api.view(name, args, request);
+      });
+    } catch (error) {
       // Cleanup retains its normal deferral semantics. This read-only consumer
       // still needs the server refusal for visible delay and bounded backoff.
       throw error.code === 'CLEANUP_DEFERRED' && error.cause ? error.cause : error;
@@ -340,7 +345,9 @@ export class Freshness {
     // Initial attempt plus two automatic retries precede a visible delay.
     if (failure.kind === 'defer' || failure.kind === 'retry' && this.failures >= 3) this.status(failure);
   }
-  async refreshResource(key, captured, read, current) {
+  async refreshResource(key, captured, readView, current) {
+    const cause = refreshCause(key);
+    const read = (name, args) => readView(name, args, cause);
     if (!this.api?.readNotices) return this.refresh(key, captured.version, read, current, captured.actsVersion);
     let reads = this.reads.get(captured);
     if (!reads) {
@@ -358,7 +365,7 @@ export class Freshness {
   }
   async drain() {
     const epoch = this.epoch;
-    const read = (name, args) => this.readAt(epoch, name, args);
+    const read = (name, args, cause) => this.readAt(epoch, name, args, cause);
     const current = () => this.current(epoch);
     this.delay = 500; this.settled = false;
     // Resources whose read failed in this pass with a failure worth retrying:
