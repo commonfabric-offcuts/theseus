@@ -1,6 +1,7 @@
 """Only disposable landing trees and private recovery fixtures are used here."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 import fcntl
 import json
 import os
@@ -69,12 +70,12 @@ class ConfiguredSSD(unittest.TestCase):
     def test_pressure_rechecks_space_and_retries_once_with_durable_receipts(self):
         self.free.return_value = 60 * ssd.GIB
         self.protected()
-        self.free.side_effect = [59 * ssd.GIB, 59 * ssd.GIB, 101 * ssd.GIB]
+        self.free.side_effect = [n * ssd.GIB for n in (59, 59, 59, 101)]
         with (self.work / '.released-work.lock').open('w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             result = self.clean()
         self.assertEqual(len(result['removed']), 1, result)
-        self.assertEqual(self.open_files.call_count, 2)
+        self.assertEqual(self.open_files.call_count, 3)
         receipt = Path(result['retirements'][0])
         original = receipt.read_bytes()
         record = json.loads(original)
@@ -91,6 +92,41 @@ class ConfiguredSSD(unittest.TestCase):
         self.assertEqual(len(list(receipt.parent.glob('*.json'))), 2)
         self.assertTrue((self.folder / 'PREMERGE-MANIFEST.json').is_file())
         self.assertTrue(self.current.is_dir() and self.previous.is_dir())
+
+    def test_space_recovered_before_intent_stops_the_entire_pass(self):
+        self.assert_recovery_stops_retirement(101)
+
+    def test_space_recovery_uses_the_configured_stop_threshold(self):
+        self.settings['backup_stop_gib'] = 75
+        self.assert_recovery_stops_retirement(76)
+
+    def test_space_recovered_during_the_last_scan_cancels_the_intent(self):
+        self.holds(paths=[str(self.pre)])
+        ledger = self.work / '.backup-retirements'
+        claims = ssd.claims
+
+        def scan(*args):
+            if any(ledger.glob('*.intent')):
+                self.free.return_value = 101 * ssd.GIB
+            return claims(*args)
+
+        with patch.object(ssd, 'claims', side_effect=scan):
+            result = self.protected()
+        self.assertEqual(result['free_after'], 101 * ssd.GIB)
+        self.assertEqual(result['reclaimed_bytes'], 0)
+        self.assertEqual(list(ledger.iterdir()), [])
+        self.free.return_value = 59 * ssd.GIB
+        self.assertEqual(self.clean()['removed'], [str(self.old)])
+
+    def assert_recovery_stops_retirement(self, recovered):
+        self.free.side_effect = lambda _: (59 if self.free.call_count == 1 else recovered) * ssd.GIB
+        with patch.object(ssd, 'persist', wraps=ssd.persist) as persist:
+            result = self.protected()
+            persist.assert_not_called()
+        self.assertEqual(self.free.call_count, 2)
+        self.assertEqual(result['free_after'], recovered * ssd.GIB)
+        self.assertEqual(result['reclaimed_bytes'], 0)
+        self.assertEqual(result['retirements'], [])
 
     def test_missing_or_ambiguous_holds_and_registered_worktrees(self):
         self.hold_file.unlink()
@@ -183,7 +219,36 @@ class ConfiguredSSD(unittest.TestCase):
         with (self.old / 'data.sqlite3').open('rb'):
             self.protected()
         self.assertEqual(self.clean()['removed'], [str(self.old)])
-        self.assertEqual(self.open_files.call_count, 3)
+        self.assertEqual(self.open_files.call_count, 4)
+        self.assertEqual(self.clean()['removed'], [])
+
+    @unittest.skipUnless(Path('/usr/sbin/lsof').is_file(), 'Darwin lsof')
+    def test_unlocked_reader_arriving_during_final_claim_scan_stops_discard(self):
+        self.holds(paths=[str(self.pre)])
+        ledger = self.work / '.backup-retirements'
+        claims = ssd.claims
+        readers = []
+
+        def scan(*args):
+            if any(ledger.glob('*.intent')) and not readers:
+                readers.append(stack.enter_context((self.old / 'data.sqlite3').open('rb')))
+            return claims(*args)
+
+        def observe(path, fd):
+            if readers:
+                self.assert_exclusive(self.work)
+                self.assert_exclusive(path)
+            self.observe(path, fd)
+
+        self.open_files.side_effect = observe
+        with ExitStack() as stack, patch.object(ssd, 'claims', side_effect=scan):
+            result = self.protected()
+            self.assertEqual(len(readers), 1)
+            self.assertIn('open file or inconclusive open-file check', str(result['warnings']))
+            self.assertEqual(result['retirements'], [])
+            self.assertEqual(list(ledger.glob('*.intent')), [])
+        self.open_files.side_effect = self.observe
+        self.assertEqual(self.clean()['removed'], [str(self.old)])
         self.assertEqual(self.clean()['removed'], [])
 
     def test_shared_readers_and_an_unrelated_replacement_survive(self):
@@ -217,6 +282,14 @@ class ConfiguredSSD(unittest.TestCase):
         self.protected()
         self.assertTrue((self.old / 'unrelated').exists())
         self.assertTrue((self.root / 'original' / 'manifest.json').is_file())
+
+    def test_an_error_once_discard_starts_keeps_the_intent_and_blocks_retry(self):
+        with patch.object(backup, 'discard', side_effect=OSError('discard interrupted')) as discard:
+            result = self.protected()
+            self.assertIn('discard interrupted', str(result['warnings']))
+            self.assertIn('unfinished retirement', str(self.protected()['warnings']))
+            discard.assert_called_once()
+        self.assertEqual(len(list((self.work / '.backup-retirements').glob('*.intent'))), 1)
 
     def test_missing_final_receipt_leaves_a_visible_intent_and_cannot_repeat_discard(self):
         original = ssd.persist
@@ -269,7 +342,7 @@ class ConfiguredSSD(unittest.TestCase):
         older_pre, older = self.released(4, 99, 4)
         earlier = Path(older['bundle_path'])
         fixtures.age(self.work / '4-land', older_pre, earlier)
-        self.free.side_effect = [n * ssd.GIB for n in (59, 59, 100, 100, 101)]
+        self.free.side_effect = [n * ssd.GIB for n in (59, 59, 59, 100, 100, 100, 101)]
         result = self.clean()
         self.assertCountEqual(result['removed'], [str(earlier), str(older_pre)])
         self.assertTrue(self.old.exists() and self.pre.exists())
@@ -334,6 +407,14 @@ class ConfiguredSSD(unittest.TestCase):
         self.assertEqual(self.open_files.call_count, 2)
         self.assertEqual(list((self.work / '.backup-retirements').glob('*.intent')), [])
 
+    def assert_exclusive(self, path):
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+
     def test_writers_and_retirement_are_mutually_exclusive_through_discard(self):
         self.holds(paths=[str(self.pre)])
         with ssd.backup_claims.lock(self.work):
@@ -342,12 +423,8 @@ class ConfiguredSSD(unittest.TestCase):
         original = backup.discard
 
         def discard(*args, **kw):
-            fd = os.open(self.work, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                with self.assertRaises(BlockingIOError):
-                    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            finally:
-                os.close(fd)
+            self.assert_exclusive(self.work)
+            self.assert_exclusive(self.old)
             original(*args, **kw)
 
         with patch.object(backup, 'discard', side_effect=discard):

@@ -334,7 +334,7 @@ def archive_drive(root, destination, overflow):
     return io.identity(overflow.stat())
 
 
-def retire(settings, claim, instance_id, releases, keepers, worktrees, overflow, namespace, result):
+def retire(settings, claim, instance_id, releases, keepers, worktrees, overflow, namespace, result, *, stop_bytes):
     path, root = claim.path, claim.path.parent
     work = Path(settings['work']).resolve(strict=True)
     archived = None
@@ -382,9 +382,7 @@ def retire(settings, claim, instance_id, releases, keepers, worktrees, overflow,
         record = dict(instance_id=instance_id, path=str(path), identity=claim.identity,
                       release=claim.number, digest=claim.digest)
         key = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
-        before = _free_bytes(root)
-        record.update(logical_bytes=source[0], free_before=before, started_ms=time.time_ns() // 1000000,
-                      rollback_releases=[k.number for k in keepers])
+        record.update(logical_bytes=source[0], rollback_releases=[k.number for k in keepers])
         if archived:
             record.update(archive=str(archived), archive_identity=copy.identity)
         # Keep the source at its recorded absolute path. The only publication
@@ -394,15 +392,28 @@ def retire(settings, claim, instance_id, releases, keepers, worktrees, overflow,
         require(not present(done) and not present(intent), 'prior retirement requires review')
         require(recheck()[0] == source, 'backup changed before intent')
         with backup_claims.lock(work, retiring=True):
+            # Verification and archiving can outlast the space pressure.
+            before = _free_bytes(root)
+            if before > stop_bytes:
+                return before
+            record.update(free_before=before, started_ms=time.time_ns() // 1000000)
             persist(intent, record)
+            ready = False
             try:
                 check_open_files(path, fd)
                 require(recheck()[0] == source, 'backup changed before removal')
-            except ERRORS:
-                # No discard started. A newly active reader or hold can be retried.
-                intent.unlink()
-                archive.sync_directory(ledger)
-                raise
+                remaining = _free_bytes(root)
+                if remaining > stop_bytes:
+                    return remaining
+                # Readers without flock can arrive during the full landing scan.
+                # Keep both locks and do no further scans before discard.
+                check_open_files(path, fd)
+                ready = True
+            finally:
+                if not ready:
+                    # No discard started. A later pass can safely try again.
+                    intent.unlink()
+                    archive.sync_directory(ledger)
             backup.discard(path, list(claim.identity), locked_fd=fd)
         archive.sync_directory(root)
         after = _free_bytes(root)
@@ -472,6 +483,7 @@ def sweep(settings, root, releases, instance_id, worktrees, overflow, namespace,
                 candidates.append(claim)
         # Avoid hashing multi-GiB databases unless an actual retirement is possible.
         if candidates:
+            stop_bytes = stop * GIB
             with ExitStack() as leases:
                 keepers = {}
                 for number in numbers:
@@ -484,11 +496,11 @@ def sweep(settings, root, releases, instance_id, worktrees, overflow, namespace,
                 require(len({k.identity for k in keepers}) == 2, 'two distinct verified rollback copies required')
                 result['rollback'] = str(rollbacks[numbers[0]].path)
                 for claim in candidates:
-                    if free > stop * GIB:
+                    if free > stop_bytes:
                         break
                     try:
                         free = retire(settings, claim, instance_id, releases, keepers, worktrees,
-                                      overflow, namespace, result)
+                                      overflow, namespace, result, stop_bytes=stop_bytes)
                     except ERRORS as error:
                         reasons[claim.path] = str(error)
                         warnings.append('Retained %s (%s)' % (claim.path.name, error))

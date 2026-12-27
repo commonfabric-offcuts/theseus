@@ -224,9 +224,13 @@ stderr, including the detached landing log. Landing settings accept positive
 integer `backup_start_gib` (default 60), `backup_stop_gib` (100) and
 `backup_warn_count` (8). The stop threshold must exceed the start. A pass
 starts retiring below the start threshold and stops above the stop threshold
-or when no eligible copy remains. The count warning excludes the two
-protected rollbacks. Unknown sizes are counted separately. Logical bytes can
-differ from measured free space because of clones and other writers.
+or when no eligible copy remains. Cleanup measures free space again just
+before writing each intent and after the final landing scan. If space has
+recovered, it keeps the copy, clears any intent it just wrote and ends the
+pass without claiming reclaimed bytes for that copy. The count warning
+excludes the two protected rollbacks. Unknown sizes are counted separately.
+Logical bytes can differ from measured free space because of clones and
+other writers.
 
 Build Master maintains a private, regular `backup-holds.json` (mode 0600) under
 the configured landing `work` directory. Publish a complete replacement
@@ -267,8 +271,11 @@ shared lock on that directory to start a publication or install a new
 backup reference. Cleanup skips a busy writer. For manual references,
 first put the copy on hold under `.released-work.lock` as described above.
 
-Cleanup takes an exclusive lease and checks for open files twice. On
-Darwin, the verbose lsof report must show only the lease and explicitly
+Cleanup checks for open files under the exclusive bundle lease before
+saving the manifest or archive, then on both sides of the final landing
+scan. The last check runs immediately before discard with both the lease
+and the landing work directory lock held. On Darwin, the verbose lsof
+report must show only the lease and explicitly
 account for each unused file and subdirectory. A partial report, a warning
 or an unknown format keeps the source. A pre-merge manifest is saved
 in the landing. A configured archive must be verifiably on another device
