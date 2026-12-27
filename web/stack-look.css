@@ -3450,7 +3450,13 @@ main:has(#messages[data-notices-page]) .new-above,
   background: var(--pin-fill);
   box-shadow: inset 0 2px 5px rgb(0 0 0 / .55), inset 0 1px 1px rgb(0 0 0 / .5), inset 0 -1px 0 rgb(255 255 255 / .05);
 }
-.topic-pins { margin-block: 1.5rem 2.75rem; padding: .8rem 1rem .7rem; }
+.topic-pins, .topic-pins-space { margin-block: 1.5rem 2.75rem; }
+.topic-pins { padding: .8rem 1rem .7rem; }
+.topic-pins:has(.topic-pin-restoring, .topic-pin-picture[data-loading]) {
+  min-block-size: var(--restored-pin-height, auto);
+}
+#topic-pins:not([hidden]) + .topic-pins-space,
+body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .topic-pins-space { display: none; }
 :root[data-look=paper] :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) {
   --pin-ground: var(--look-floor);
   --pin-fill: color-mix(in srgb, var(--pin-ground) 93%, #6b6250);
@@ -3822,4 +3828,24 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   dialog.ask-snooze-menu::backdrop { background:rgb(0 0 0 / .55); }
   dialog.ask-snooze-menu::before { content:''; flex:none; width:2.5rem; height:4px; background:var(--line); border-radius:3px; align-self:center; }
   dialog.ask-snooze-menu button.snooze-cancel { display:flex; justify-content:center; border:1px solid var(--line); margin-block-start:.4rem; }
+}
+
+/* Reveal the full opening while a link or copy control has focus. */
+.ask-opening, .ask-prompt:not([hidden]) {
+  display:block; min-inline-size:0; overflow-wrap:anywhere; white-space:normal;
+}
+.ask-opening {font-weight:600;line-height:1.45}
+.cover-reader-wait > .ask-opening {font-size:.9rem}
+.agent-card-wait-row > .ask-opening {font-size:.93rem}
+.ask-prompt[hidden] {display:none}
+/* An authored link may contain the only visible question. */
+.wh-question :is(.ask-includes-question, .ask-expanded, .ask-prompt) .for-you-link-label {
+  white-space:normal; overflow-wrap:anywhere;
+}
+.wh-question > .wh-ask:has(> .ask-opening) {display:block}
+.agent-card-wait-source.ask-prompt,
+:is(.ask-opening,.for-you-context):focus-within {overflow:visible;-webkit-line-clamp:unset}
+.ask-opening:not(.ask-expanded, .ask-includes-question, :has(.md-fence), :focus-within),
+.ask-opening:not(.ask-expanded, :focus-within) .ask-excerpt {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden;
 }

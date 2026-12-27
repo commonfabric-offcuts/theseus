@@ -632,7 +632,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             error["current_versions"] = exc.current_versions
         return self._receipt(envelope, "rejected", recorded, error=error)
 
-    def command(self, actor, envelope, *, defer_wiki_notice=False, place_sent=False):
+    def command(self, actor, envelope, *, defer_wiki_notice=False, place_sent=False, draft_echo=False):
         if isinstance(envelope, dict) and envelope.get("kind") in ("outside_agent.invite", "outside_agent.reissue"):
             return self._outside_agent_onboard(actor, envelope)
         if isinstance(envelope, dict) and envelope.get("kind") in ("people.register", "people.setup_link"):
@@ -645,7 +645,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             args = envelope.get("args")
             if isinstance(args, dict) and args.get("chart") is True:
                 return self._refresh_day_cover_with_chart(actor, envelope)
-        receipt = self._execute_command(actor, envelope, place_sent=place_sent)
+        receipt = self._execute_command(actor, envelope, place_sent=place_sent, draft_echo=draft_echo)
         if not defer_wiki_notice:
             result = receipt.get("result") or {}
             if result.get("wiki_offer") is not None:
@@ -684,7 +684,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 (since, message)).fetchone() is None
         return False
 
-    def _execute_command(self, actor, envelope, preflight=None, effect=None, *, place_sent=False):
+    def _execute_command(self, actor, envelope, preflight=None, effect=None, *, place_sent=False, draft_echo=False):
         # Media streaming uses a short preflight and this same receipt path
         # for its final metadata write. Neither adapter owns another journal.
         if not isinstance(envelope, dict):
@@ -746,6 +746,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 value = preflight(db, actor, envelope)
                 db.rollback()
                 return value
+            echo = {}
             db.execute("SAVEPOINT effect")
             try:
                 handler = getattr(self, COMMANDS[kind]) if kind in COMMANDS else None
@@ -756,7 +757,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 # Reuse the authenticated writer for Wiki policy checks.
                 recording_actor = wiki_recording_actor.set((db, actor, identity["kind"]))
                 try:
-                    result, affected = (effect if effect is not None else handler)(db, actor, envelope)
+                    if draft_echo and kind == "draft.save" and writer is None and effect is None and identity["kind"] == "human":
+                        result, affected = handler(db, actor, envelope, echo=echo)
+                    else:
+                        result, affected = (effect if effect is not None else handler)(db, actor, envelope)
                 finally:
                     wiki_recording_actor.reset(recording_actor)
                     delegation.current_act.reset(token)
@@ -808,6 +812,16 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                                  and self._for_you_unchanged(db, envelope, identity["kind"], affected, since))
             self._health_commit(db, now, always=not completion_sample, for_you_unchanged=for_you_unchanged,
                                 content_unchanged=opening_sample or completion_sample, read_through=reading)
+            # A settlement or another consequence of the same transaction
+            # must wake every reader, including the writer. Bound this check
+            # to the two expected keys and one possible extra key.
+            if echo and receipt["status"] == "committed":
+                changes = db.execute("SELECT scope_kind,scope_id,resource_kind,resource_id FROM changes "
+                                     "WHERE seq>? ORDER BY seq LIMIT 3", (since,))
+                if [tuple(row) for row in changes] == [
+                        ("actor", actor, "draft", result["draft_id"]),
+                        ("actor", actor, "yours", envelope["args"]["source_ref"]["id"])]:
+                    receipt = dict(receipt, **echo)
             db.commit()
             hold.released()
         except Refusal as exc:
