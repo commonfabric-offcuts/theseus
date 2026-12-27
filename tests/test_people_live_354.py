@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import select
 import socket
+from contextlib import closing
 import sqlite3
 from threading import Event
 import unittest
@@ -174,7 +175,8 @@ class PeopleLiveCase(unittest.TestCase):
                 raise
 
         with patch.object(server, 'person_snapshot', side_effect=observed):
-            with sqlite3.connect(self.path) as writer:
+            with closing(sqlite3.connect(self.path)) as writer:
+                writer.execute('PRAGMA locking_mode=EXCLUSIVE')
                 writer.execute('BEGIN EXCLUSIVE')
                 client.send(9, b'after-writer')
                 self.assertTrue(busy.wait(2), 'The stream did not observe the busy session check')
@@ -206,7 +208,8 @@ class PeopleLiveCase(unittest.TestCase):
             released.set()
 
         with patch.object(server, 'person_snapshot', side_effect=observed), patch.object(feed, 'unsubscribe', finishing):
-            with sqlite3.connect(self.path) as writer:
+            with closing(sqlite3.connect(self.path)) as writer:
+                writer.execute('PRAGMA locking_mode=EXCLUSIVE')
                 writer.execute('BEGIN EXCLUSIVE')
                 client.send(9, b'checks-session')
                 self.assertTrue(busy.wait(2))
@@ -231,7 +234,8 @@ class PeopleLiveCase(unittest.TestCase):
         with patch.object(server, 'SESSION_MAX_IDLE', 1000), patch.object(server, 'person_snapshot', side_effect=initial):
             status, client = self.open(alice)
             self.assertEqual(status, 101)
-            with sqlite3.connect(self.path) as writer:
+            with closing(sqlite3.connect(self.path)) as writer:
+                writer.execute('PRAGMA locking_mode=EXCLUSIVE')
                 writer.execute('BEGIN EXCLUSIVE')
                 start.set()
                 self.assertTrue(busy.wait(2))

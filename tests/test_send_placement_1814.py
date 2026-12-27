@@ -97,6 +97,7 @@ class SendPlacement(ReaderCase):
 
         def locked(*args, **kwargs):
             with closing(sqlite3.connect(self.path, timeout=0)) as blocker:
+                blocker.execute("PRAGMA locking_mode=EXCLUSIVE")
                 blocker.execute("BEGIN EXCLUSIVE")
                 answer = view(*args, **kwargs)
                 results.append(answer["error"]["code"])
