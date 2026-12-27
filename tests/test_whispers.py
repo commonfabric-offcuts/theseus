@@ -535,8 +535,9 @@ class ReadPathCase(WhisperCase):
         # The owner whispers to agent-a in a done topic, which reopens it; agent-b, outside it, reads only that it was reopened.
         version = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
         self.committed(self.command("topic.update", {"state": "done", "note": "Shipped"}, target={"topic_id": "t1"}, expected={"topic_revision": version}))
-        reopened = self.whisper("Secret words here")
-        started = self.whisper("Make a topic of this")
+        reopen_body, source_body = "Secret words here", "Make a topic of this"
+        reopened = self.whisper(reopen_body)
+        started = self.whisper(source_body)
         opening = {"workspace_id": "w1", "topic_id": "t9", "title": "From a whisper", "participants": ["agent-b"], "body": "Picking it up",
                    "attachments": [], "source_message_id": started}
         self.committed(self.command("opening.save", opening, target={"opening_id": "o1"}, expected={"opening_revision": 0}))
@@ -544,6 +545,14 @@ class ReadPathCase(WhisperCase):
 
         def seen(actor):
             listed = {item["id"]: item for item in self.store.view(actor, "workspace_topics", {"workspace_id": "w1"})["items"]}
+            snapshot = self.store.view(actor, "workspace_opening", {"workspace_id": "w1"})
+            roots = {item["id"]: item for item in snapshot["topics"]["items"]}
+            for key, field in (("t1", "state_message_id"), ("t9", "source_message_id")):
+                self.assertEqual(roots[key][field], listed[key][field], (actor, key, field))
+            if actor == "agent-b":
+                serialized = json.dumps(snapshot)
+                for private in (reopened, started, reopen_body, source_body):
+                    self.assertNotIn(private, serialized, "workspace_opening")
             topics = {topic_id: self.store.view(actor, "topic", {"topic_id": topic_id})["topic"] for topic_id in ("t1", "t9")}
             return ((topics["t1"]["state_message_id"], listed["t1"]["state_message_id"]),
                     (topics["t9"]["source_message_id"], listed["t9"]["source_message_id"]),
@@ -1089,6 +1098,8 @@ VIEW_PATHS = {
     "marks": "visible() before a mark; the reader's own marks",
     "changes": "a whisper writes only to its two people's actor scopes; a batch reauthorizes every scope and projects only canonical public topic summaries and the reader's own counts; dispute keys check both ends and VISIBLE again before projection",
     "topic": "summaries, waits and participation are untouched by a whisper; the message that reopened or started it through redact_topic",
+    "workspace_opening": "authorized workspace header, actor and workspace checkpoints without change rows, "
+                         "and the root workspace_topics page with redacted reopening and source IDs and public previews",
     "workspace_topics": "summaries, activity, order and waits are untouched by a whisper; each topic's reopening and source through redact_topic; latest_message reads only the public summary message with private_to IS NULL",
     "workspaces": "per-reader delivery counts",
     "people": "shared people, the reader's own private topics, visible waits and their own pending deliveries",

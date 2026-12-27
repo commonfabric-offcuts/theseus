@@ -1,6 +1,6 @@
 import { openDossierJoin } from './dossier-join.mjs';
 import { watchAnswerFeedback } from './answer-feedback.mjs';
-import { afterPaint } from './after-paint.mjs';
+import { afterPaint, onLayout } from './after-paint.mjs';
 import { makeDossierListRow, paintDossierListRow } from './dossier-list-row.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { writing } from './pane-keys.mjs';
@@ -276,7 +276,11 @@ export class OpenDossiers {
     doc.addEventListener('visibilitychange', this.onVisibility);
     win.addEventListener('resize', this.onResize);
     this.media.addEventListener('change', this.onMedia);
-    this.watchSections();
+    // The reading line needs the viewport height only when the first
+    // sections can be intersected. Include any added during construction.
+    if (win.IntersectionObserver && win.requestAnimationFrame) {
+      this.firstWatch = onLayout(win, () => this.watchSections());
+    }
   }
 
   speech() {
@@ -2365,6 +2369,8 @@ export class OpenDossiers {
   }
 
   watchSections() {
+    this.firstWatch?.();
+    this.firstWatch = null;
     this.observer?.disconnect();
     this.atLine.clear();
     if (!this.win.IntersectionObserver) return;
@@ -2416,6 +2422,7 @@ export class OpenDossiers {
   dispose() {
     this.clear();
     this.pointerListeners.abort();
+    this.firstWatch?.();
     this.observer?.disconnect();
     this.said.remove();
     this.pinnedButton?.remove();

@@ -3,7 +3,7 @@ import { PersonPage, privatePartner } from './person-pages.mjs';
 import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoots, visibleWaitTotal, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
-import { afterPaint, holdAfterPaint } from './after-paint.mjs';
+import { afterPaint, holdAfterPaint, onLayout } from './after-paint.mjs';
 import { TopicPins, picturePagePin } from './topic-pins.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, finishUnpainted, timingCall } from './action-timing.mjs';
 import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, fileOpenActions, openAttachment, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
@@ -55,7 +55,7 @@ import { clearAnswerFeedbackReply, hasLocalWaitCountFeedback, topicWaitFeedback,
 import { canSnooze, openSnooze, sendTimer, wakeAsk } from './ask-snooze.mjs';
 import { AskChoices, snoozeOwner, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, dossierCoverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, messageWindowUpdate } from './cover-refresh.mjs';
-import { focusCoverAction, refreshRunReplies, runServices } from './cover-actions.mjs';
+import { finishCoverRecovery, focusCoverAction, refreshRunReplies, runServices } from './cover-actions.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
@@ -1862,7 +1862,8 @@ function drawCoverImage(attachment, messageId, topicId, className = 'cover-paylo
     !topicUnavailable && !authorityReviewPending() && !host.closest('[hidden], details:not([open]), dialog:not([open])');
   paintThumb(host, JSON.stringify([source, attachment.id, attachment.sha256]), async () => {
     if (!available()) return null;
-    const media = await api.media(bootstrap.instance_id, attachment, source, { messagePicture: true });
+    const media = await api.media(bootstrap.instance_id, attachment, source,
+      { messagePicture: true, readClass: 'background', whileBusy: available });
     return available() && media.inline ? media.blob : null;
   }, undefined, { alt: 'Open ' + (attachment.name || 'cover image'), cardControl: true,
     imageSource: { attachment, source_ref: source, topic_id: topicId, useMessagePictures: className === 'cover-payload-image' } });
@@ -2997,10 +2998,12 @@ function topicHeaderInView() {
   const viewport = window.visualViewport, top = viewport?.offsetTop ?? 0;
   const bottom = top + (viewport?.height ?? innerHeight);
   const bar = desktopTopicBar?.bar;
-  const headerParts = [$('main').querySelector(':scope > .topic-header'), $('topic-target'),
-    bar?.hasAttribute('data-pinned') ? null : bar];
+  const headerParts = [$('main').querySelector(':scope > .topic-header'), $('topic-target'), bar];
   return headerParts.some(node => {
     if (!node || node.hidden) return false;
+    // A landing moves the sticky tabs before the pin observer runs. Use
+    // its live threshold so a panel painted in that gap holds the feed.
+    if (node === bar && desktopTopicBar.pinEdge.getBoundingClientRect().top < 0) return false;
     const box = node.getBoundingClientRect();
     return box.height > 0 && box.bottom > top && box.top < bottom;
   });
@@ -4644,7 +4647,12 @@ function paintViews(kind, reactionId = null) {
     noteRead(); return;
   }
   const holdHeader = kind === 'messages' && holdFeedArrivals($('messages'), arrivalsForFeed);
-  const paint = () => keepListAnchor(() => {
+  // A fresh dossier page has no reading position yet. Keep the normal
+  // anchor path for existing cards, local writing and subsequent arrivals.
+  const openingFeed = kind === 'messages' && !laidOut && dossierPaging && stackFeed?.newestSeen == null &&
+    !holdHeader && !pressHold.down && !messageEntries.size && !hasPendingSendCards($('messages')) &&
+    !typingField(document.activeElement);
+  const draw = () => {
   if (kind === 'messages') {
     topicAgents?.page?.topicRoster?.paintFirst();
   }
@@ -4722,16 +4730,22 @@ function paintViews(kind, reactionId = null) {
   }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);
-    placeLine(); menu?.paint(); paintDossierSourceStatus();
+    placeLine(); menu?.paint(undefined, { openingFeed }); paintDossierSourceStatus();
   }
   if (kind === 'messages') {
     paintMessageContext(); syncCardReplies(); paintSubmittedWriting();
   }
-  }, null, { incoming: kind === 'messages', coverChange: kind === 'messages', holdHeader });
+  };
   const recordArrival = kind === 'messages' && arrivalsForFeed?.size && views.dossierPaging &&
     document.scrollingElement && !$('messages').hidden
     ? beforeRecordArrival(arrivalsForFeed, holdHeader ? null : feedInteraction($('messages')), holdHeader) : null;
-  paint();
+  if (openingFeed) {
+    // Stack arrangement nests a hold inside this paint. It belongs to
+    // the same empty feed, including while the first nodes are detached.
+    anchorDepth++;
+    try { draw(); } finally { anchorDepth--; }
+    rememberListAnchor();
+  } else keepListAnchor(draw, null, { incoming: kind === 'messages', coverChange: kind === 'messages', holdHeader });
   if (holdHeader) offerHeldRepliesAbove($('messages'));
   if (recordArrival) afterRecordArrival(recordArrival);
   if (kind === 'messages') noteRead();
@@ -4746,15 +4760,24 @@ function topicWindowOptions() {
   for (const id of stackFeed?.noticePage?.roots.keys() ?? []) pins.add(id);
   if (messageWindows) for (const id of messageWindows.pins()) pins.add(id);
   const active = document.activeElement;
-  const selection = document.getSelection?.();
-  const ranges = selection && !selection.isCollapsed ? Array.from({ length: selection.rangeCount }, (_, n) => selection.getRangeAt(n)) : [];
+  // Recheck reservations while building the first stacks, but a document
+  // selection cannot intersect the entries until they are attached.
+  let ranges;
+  const selected = node => {
+    if (node.isConnected === false) return false;
+    if (!ranges) {
+      const selection = document.getSelection?.();
+      ranges = selection && !selection.isCollapsed ? Array.from({ length: selection.rangeCount }, (_, n) => selection.getRangeAt(n)) : [];
+    }
+    return ranges.some(range => range.intersectsNode(node));
+  };
   for (const [id, entry] of messageEntries) {
     if (pressHold.down) pins.add(id);
     if (!messageWindows?.isMoved(id) && (halfShown.has(Number(entry.dataset.seq)) || atMiddle.has(Number(entry.dataset.seq)))) {
       pins.add(id); visible.push(id);
     }
     if (entry.contains(active)) pins.add(id);
-    if (ranges.some(range => range.intersectsNode(entry))) pins.add(id);
+    if (selected(entry)) pins.add(id);
   }
   // Covers are siblings of canonical message entries. Protect the current
   // displayed head, letting the existing planner reserve its dossier root.
@@ -4764,7 +4787,7 @@ function topicWindowOptions() {
     if (!cover?.isConnected || !messageEntries.has(id) || !cover.getClientRects().length) continue;
     const box = cover.getBoundingClientRect();
     const shown = box.height > 0 && box.width > 0 && box.bottom > 0 && box.top < innerHeight;
-    if (shown || cover.contains(active) || ranges.some(range => range.intersectsNode(cover))) pins.add(id);
+    if (shown || cover.contains(active) || selected(cover)) pins.add(id);
     if (shown) visible.push(id);
   }
   for (const source of [reader?.source, registry?.current?.source]) {
@@ -4991,7 +5014,7 @@ function paintCardDocuments(card, item, pinCurrent) {
 }
 // A card's image, read through its message, so only a reader of the message gets it (item 474).
 const cardImageBytes = id => async attachment => (await api.media(
-  bootstrap.instance_id, attachment, { kind: 'message', id }, { messagePicture: true })).blob;
+  bootstrap.instance_id, attachment, { kind: 'message', id }, { messagePicture: true, readClass: 'background' })).blob;
 function bindCardImageMenus(card, item, pinCurrent) {
   for (const host of card.querySelectorAll('.card-image')) {
     const attachment = host.cardAttachment;
@@ -7681,8 +7704,12 @@ async function askFromCover(id, topicId, button, quote, recipient) {
   if (composer.appendQuote(quote, presentation) && recipient) composer.addName(recipient);
 }
 
+function coverWritingAllowed(topicId) {
+  return !shell.peopleFenced && !topic?.archived && coverActionAvailable(topicId);
+}
+
 function coverWritingAvailable(topicId) {
-  return !holdCardReplyRestores && !shell.peopleFenced && !topic?.archived && coverActionAvailable(topicId);
+  return !holdCardReplyRestores && coverWritingAllowed(topicId);
 }
 
 function coverAskRecipient(keeper, topicId) {
@@ -11908,6 +11935,7 @@ async function initialize() {
   const token = document.querySelector('meta[name="aim-next-session"]')?.content;
   if (!token || token === '__AIM_SESSION_TOKEN__') throw Error('This page needs a session from the Theseus server.');
   resolveIdsWith(null);
+  topicNames.clear();
   api = new Api(token);
   api.refused = error => {
     if (retired || api.signedOut || api.peopleChecking) return;
@@ -11956,7 +11984,11 @@ async function initialize() {
     if (stale()) throw new DOMException('The session ended.', 'AbortError');
     return checkedView(answer, instance).items;
   }, proseIdOffsets, bootstrap.limits?.id_links);
-  if (preparedOpening?.authored(bootstrap) && !notebookReturning()) openingBackground = holdOpeningReads(api);
+  // A plain rail switch, a star and a message link all carry an admitted
+  // snapshot. Keep the original fallback if that snapshot cannot be used.
+  if (preparedOpening && !notebookReturning() &&
+      (preparedOpening.authored(bootstrap) || (!arrivalRoute.page && !arrivalRoute.act)))
+    openingBackground = holdOpeningReads(api);
   let identity = null;
   renewal ??= new SessionRenewal({ api, bootstrap, live: () => live, makeApi: fresh => new Api(fresh),
     unavailable: reason => run(() => identity && readPeopleSessionMarker(window)?.pending
@@ -12032,7 +12064,8 @@ async function initialize() {
   configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverImage, payloadFiles: drawCoverPayloadFiles,
     runs: runServices({ api, binding: () => ({ instance_id: bootstrap.instance_id, authority: registry?.runtime.current ?? bootstrap.authority }),
       canSchedule: () => bootstrap.actor_kind === 'human',
-      canRun: topicId => coverWritingAvailable(topicId) && topic?.reader_may_say === true && !topic.replaced_by,
+      writingReady: () => !holdCardReplyRestores,
+      canRun: topicId => coverWritingAllowed(topicId) && topic?.reader_may_say === true && !topic.replaced_by,
       changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); },
       knownReply: id => views?.messages.get(id),
       // Keep a post-edit read independent of any pre-edit answer still in flight.
@@ -12533,6 +12566,7 @@ async function initialize() {
       await initializeInlineComposer(recoveryAccess === listAccessEpoch ? state : null, pending ? openTiming : null, retryTopicWriting);
       if (retired || !registry.inline || registry.disposed || shell.peopleFenced || topicUnavailable || authorityReviewPending()) return;
       holdCardReplyRestores = false;
+      finishCoverRecovery(document);
       $('inline-composer').inert = false;
       $('messages').inert = false;
       $('things').inert = false;
@@ -13622,7 +13656,9 @@ async function initialize() {
   if (messageAnswer.items?.length) openTiming?.cardsShown();
   if (openingBackground) {
     const release = openingBackground.release;
-    if (openTiming?.firstCard) void openTiming.firstCard.then(release);
+    // Yield the paint callback before starting the deferred work. Otherwise
+    // all of the queued view setup runs inside the animation frame.
+    if (openTiming?.firstCard) void openTiming.firstCard.then(() => setTimeout(release, 0));
     else release();
   }
   // What is drawn above the messages after they paint, in their column: the
@@ -13673,6 +13709,14 @@ async function initialize() {
     const current = () => !retired && !topicUnavailable && gesture === readingGesture && landing === landingSerial;
     const beforeRead = openingBackground?.waiting;
     if (place?.atTop && !place.single) return;
+    // The incoming rail can remove the previous topic's unread banner.
+    // Measure a resident destination with the new header in place, before
+    // the first paint. A gesture or a later navigation owns the scroll.
+    const destination = hasSavedPlace && !place.single ? place.root : messageAnswer.unread_dossier_id;
+    if (destination && views.messages.has(destination) && document.visibilityState === 'visible') {
+      await new Promise(resolve => onLayout(window, resolve));
+      if (!current() || singleDossier?.enabled) return;
+    }
     if (hasSavedPlace && !place.single && await landAtDossierHeader(place.root, place.offset, null, { current, keepSaved: true, beforeRead })) return;
     if (hasSavedPlace && !current()) return;
     if (messageAnswer.oldest_unread)
@@ -13895,6 +13939,7 @@ async function initialize() {
     const openApi = api;
     const build = actionTimings?.build ?? 'unversioned';
     openTiming.finish({ topicId, messageCount: result.summary.message_count, build, actions: actionTimings,
+      serverBuild: bootstrap.build, confirmedBuild: () => shell.confirmedBuild,
       current: () => !shell.peopleFenced && !openApi.signedOut,
       starsStarted, starsCurrent: () => !retired && !shell.owed && !shell.leaving && !shell.peopleFenced,
       send: row => actionReporter({ instanceId: bootstrap.instance_id, send: envelope => openApi.command(envelope),
@@ -14000,6 +14045,9 @@ async function initialize() {
             }
             if (!current()) return;
           }
+          // The combined read supplies a position, never authority to show
+          // the text. Keep the Reader's separate authorization after paint.
+          if (openingBackground && (!await openingBackground.waiting || !still())) return;
           const shown = await openSource({ kind: 'message', id: anchored }, card || $('main'), null, 'reply', null, { land: true,
             linkedWriting, sourceShown: openingMessageLink ? () => {
               void linkedWriting?.();
@@ -14106,7 +14154,7 @@ function composeFromTopic(target, opener) {
 }
 
 function readyRails(workspaceId, handles = {}, options = {}) {
-  shell.ready({ api, bootstrap, live, personPage, beginTiming, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
+  shell.ready({ api, bootstrap, live, personPage, holdSourceReads: () => holdOpeningReads(api), beginTiming, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     followingChanged: () => { attention?.refresh(); forYouWindow?.refresh(0); },
     forYouOutcomes: items => forYouWindow?.setOutcomes(items),
     forYouDismissals, openRailForYou: bootstrap.actor_kind === 'human' ? opener => run(() => openRailForYou(opener)) : null,
@@ -14577,22 +14625,35 @@ openLinksWith((target, title, link, writtenQuery) => openDestination(target, tit
 const topicNames = new Map();
 function knownTopicName(id) {
   if (topic?.id === id) return topicDisplayTitle(topic) || null;
+  if (topicRail?.denied) return null;
   const listed = topicRail?.title(id);
-  return listed && listed !== id ? listed : null;
+  if (listed && listed !== id) return listed;
+  return shell.outline?.listedTopicName?.(id, bootstrap) ?? null;
 }
 function topicName(id) {
   const known = knownTopicName(id);
   if (known) return known;
   if (!api || !bootstrap) return null;
   if (!topicNames.has(id)) {
-    topicNames.set(id, api.view('topic', { topic_id: id }, { readClass: 'background' }).then(answer => {
+    const client = api;
+    topicNames.set(id, client.view('topic', { topic_id: id }, { readClass: 'background' }).then(answer => {
+      if (retired || api !== client || client.signedOut) return null;
       const found = checkedView(answer, bootstrap.instance_id).topic;
-      return found?.id === id ? topicDisplayTitle(found) || null : null;
-    }).catch(error => { if (readFailure(error).kind !== 'forbidden') topicNames.delete(id); return null; }));
+      const title = found?.id === id ? topicDisplayTitle(found) || null : null;
+      // Subsequent cards can paint the name synchronously.
+      if (title) topicNames.set(id, title);
+      return title;
+    }).catch(error => {
+      if (client === api && readFailure(error).kind !== 'forbidden') topicNames.delete(id);
+      return null;
+    }));
   }
   return topicNames.get(id);
 }
-nameTopicsWith(topicName);
+nameTopicsWith(topicName, id => knownTopicName(id) || topicNames.get(id), draw => {
+  if (retired || !views) return draw();
+  return keepListAnchor(draw, null, { incoming: true, holdHeader: topicHeaderInView() });
+});
 function navigateDestination(target, still, title, started, opening, depart) {
   // The departure guard checked the editors. Check other writing before the drawer
   // closes or the caller records a move. The shell checks again after I/O.
