@@ -83,8 +83,15 @@ def _parsed(value):
 
 def _validated(value):
     profile = _parsed(value)
+    validated_store(profile)
+    return profile
+
+
+def validated_store(profile):
+    """Open the original binding and check the actor before returning the store."""
     try:
-        capabilities = profile.store().view(profile.actor_id, "capabilities", {})
+        store = profile.store()
+        capabilities = store.view(profile.actor_id, "capabilities", {})
     except StoreError as error:
         raise ProfileError(str(error), code=getattr(error, "code", None),
                            retryable=getattr(error, "retryable", False)) from error
@@ -97,7 +104,7 @@ def _validated(value):
     if (capabilities.get("instance_id") != profile.instance_id
             or not isinstance(capabilities.get("limits"), dict)):
         raise ProfileError("The profile has no active actor binding in this instance")
-    return profile
+    return store
 
 
 def load_profile(path):

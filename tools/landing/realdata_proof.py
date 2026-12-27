@@ -17,7 +17,7 @@ from pathlib import Path
 
 KIT_CHECKOUT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(KIT_CHECKOUT)]
-from aim_next.sqlite_runtime import BINARY, DIRECTORY, installed, sqlite3  # noqa: E402
+from aim_next.sqlite_runtime import BINARY, DIRECTORY, sqlite3  # noqa: E402
 import config, rehearsal_checks  # noqa: E402
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -397,8 +397,7 @@ save()
 ok = True
 summary = {'result': str(OUT / 'RESULT.json')}
 try:
-    if (installed(REHEARSE.parent) is None) != (BINARY is None):
-        raise RuntimeError("The rehearsal and candidate must use the same SQLite runtime")
+    RESULT['managed_runtime'] = rehearsal_checks.check_runtime(REHEARSE)
     home, copy, instance, binding, entry = prepare('rehearse', REHEARSE)
     RESULT['versions']['rehearse'] = entry
     entry['before'] = snapshot(copy)

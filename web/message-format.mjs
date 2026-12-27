@@ -883,16 +883,51 @@ export function inlineWords(input) {
   return stripInlineMarks(input instanceof Mapped ? input : Mapped.of(String(input ?? '')), false);
 }
 
-function stripInlineMarks(source, emphasisOnly) {
+function inlineMarks(source, spans, emphasisOnly) {
   const marks = new Uint8Array(source.text.length);
-  for (const span of readInlineSpans(source, { labelsOnly: !emphasisOnly })) {
+  for (const span of spans) {
     if (!span || (emphasisOnly && span.kind !== 'em' && span.kind !== 'strong')) continue;
     if (span.kind === 'escape') marks[span.start] = 1;
     if (!span.inner) continue;
     marks.fill(1, span.start, span.inner[0]);
     marks.fill(1, span.inner[1], span.end);
   }
+  return marks;
+}
+
+function stripInlineMarks(source, emphasisOnly) {
+  const marks = inlineMarks(source, readInlineSpans(source, { labelsOnly: !emphasisOnly }), emphasisOnly);
   return source.text.split('').filter((_, index) => !marks[index]).join('');
+}
+
+// Map a phrase in inlineWords (trimmed, with whitespace folded) back to
+// the Markdown. Keep surrounding marks and take fully selected pairs with
+// their contents, including a marked first or last word of the phrase.
+export function inlineWordRange(text, from, to) {
+  const source = Mapped.of(text);
+  const spans = readInlineSpans(source, { labelsOnly: true });
+  const marks = inlineMarks(source, spans, false);
+  let start, end, length = 0, space = false;
+  for (let i = 0; i < source.text.length; i++) {
+    if (marks[i]) continue;
+    if (/\s/u.test(source.text[i])) {
+      space = length > 0;
+      continue;
+    }
+    if (space) length++;
+    space = false;
+    if (length === from) start = i;
+    if (++length === to) { end = i + 1; break; }
+  }
+  if (start === undefined || end === undefined) return null;
+  for (let i = end - 1; i >= 0; i--) {
+    const span = spans[i];
+    if (span?.kind === 'escape' && start === i + 1) start = i;
+    if (!span?.inner || span.inner[0] < start || span.inner[1] > end) continue;
+    start = Math.min(start, span.start);
+    end = Math.max(end, span.end);
+  }
+  return [source.at(start), source.at(end)];
 }
 
 export function firstSentenceEnd(text) {

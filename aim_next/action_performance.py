@@ -13,15 +13,19 @@ MAX_RECORDS = 256
 MAX_PHASES = 32
 MAX_BYTES = 4096
 PREFIX = "tab_performance:"
-COMPLETION_SAMPLE_KINDS = {"agents_open", "wiki_open", "fold"}
+COMPLETION_SAMPLE_KINDS = {"agents_open", "wiki_open", "fold", "star", "choose"}
 KINDS = {"thumb", "send", "reply_open", "idle"} | COMPLETION_SAMPLE_KINDS
 OUTCOMES = {"running", "complete", "failed", "incomplete"}
 FAILURES = {None, "transport", "storage", "refused", "retired", "timeout", "unsupported", "cancelled", "unknown"}
 PHASES = {"input", "session_queue", "journal_queue", "journal_put", "journal_transaction", "api_queue",
           "fetch_dispatch", "response_headers", "response_decoded", "api_busy_wait", "journal_backend", "server_admission", "server_store",
-          "thumb_pending_dom", "thumb_confirmed_dom", "send_pending_dom", "send_canonical_dom", "composer_settled",
+          "thumb_pending_dom", "thumb_confirmed_dom", "star_confirmed_dom", "choose_confirmed_dom",
+          "send_pending_dom", "send_canonical_dom", "composer_settled",
           "reply_focused", "frame1", "frame2", "followup_read", "action_end", "idle_gap", "resource_stall",
           "module_load", "agents_grid_dom", "wiki_content_dom", "fold_dom"}
+REQUEST_PHASES = {"followup_read", "fetch_dispatch", "response_headers", "server_admission",
+                  "server_store", "response_decoded", "resource_stall"}
+CALL = re.compile(r"[a-z][a-z0-9_.-]{0,63}\Z")
 IDENTITY = re.compile(r"[A-Za-z0-9_-]{1,100}\Z")
 BUILD = re.compile(r"[A-Za-z0-9_.-]{1,128}\Z")
 
@@ -54,6 +58,11 @@ def validate(row):
     require(type(row["failure"]) in (str, type(None)) and row["failure"] in FAILURES)
     require(type(row["operations"]) is list and len(row["operations"]) <= 8 and all(identity(v) for v in row["operations"]))
     require(len(set(row["operations"])) == len(row["operations"]) and identity(row["submission"], optional=True))
+    # These actions correlate requests within the observation, never with a
+    # saved operation, submission, message or choice.
+    private_action = row["kind"] in ("star", "choose")
+    if private_action:
+        require(not row["operations"] and row["submission"] is None)
     burden = row["burden"]
     require(type(burden) is dict and set(burden) == {"loaded_messages", "retained_messages", "rendered_cards", "window_limit"})
     require(all(type(v) is int and 0 <= v <= 10000000 for v in burden.values()))
@@ -66,11 +75,17 @@ def validate(row):
     require(type(tasks) is dict and set(tasks) == {"count", "duration_ms"} and type(tasks["count"]) is int and 0 <= tasks["count"] <= 10000000 and number(tasks["duration_ms"]))
     require(type(idle) is dict and set(idle) == {"samples", "maximum_gap_ms"} and type(idle["samples"]) is int and 0 <= idle["samples"] <= 10000000 and number(idle["maximum_gap_ms"], optional=True))
     require(type(row["phases"]) is list and len(row["phases"]) <= MAX_PHASES)
+    phase_fields = {"name", "at_ms", "duration_ms", "request", "operation", "clock"}
     for phase in row["phases"]:
-        require(type(phase) is dict and set(phase) == {"name", "at_ms", "duration_ms", "request", "operation", "clock"})
+        require(type(phase) is dict and phase_fields <= phase.keys() <= phase_fields | {"call"})
         require(type(phase["name"]) is str and phase["name"] in PHASES and phase["clock"] in ("browser", "server"))
         require(number(phase["at_ms"]) and number(phase["duration_ms"], optional=True))
         require(identity(phase["request"], optional=True) and identity(phase["operation"], optional=True))
+        if private_action:
+            require(phase["operation"] is None)
+        if "call" in phase:
+            require(phase["name"] in REQUEST_PHASES and phase["request"] is not None and
+                    type(phase["call"]) is str and CALL.fullmatch(phase["call"]) is not None)
     require(len(_json(row).encode("utf-8")) <= MAX_BYTES)
     return json.loads(_json(row))
 
@@ -98,11 +113,17 @@ def health(db, actor, now):
         tab = tabs.setdefault(row["tab"], {"lost_records": 0, "report_failures": 0})
         for key in tab:
             tab[key] = max(tab[key], row[key])
+    sends = (r for r in rows if r["kind"] == "send" and r["outcome"] == "complete")
+    latest_sends = {}
+    for row in sorted(sends, key=lambda r: (-r["started_ms"], -r["received_ms"], r["tab"], r["id"])):
+        latest_sends.setdefault(row["build"], row)
     return dict(local_lost=sum(v["lost_records"] for v in tabs.values()), report_failures=sum(v["report_failures"] for v in tabs.values()),
                 by_kind={kind: sum(r["kind"] == kind for r in rows) for kind in sorted(KINDS)}, counts=counts, retained=len(rows), cap_dropped=value["cap_dropped"], expired=value["expired"],
                 window_start_ms=min((r["received_ms"] for r in rows), default=None), window_end_ms=now,
                 retention_ms=HOUR, record_limit=MAX_RECORDS, source="own-tab observations",
-                slowest=sorted(rows, key=lambda r: (-r["elapsed_ms"], r["tab"], r["id"]))[:5],
+                slowest=sorted((r for r in rows if r["kind"] != "idle"),
+                               key=lambda r: (-r["elapsed_ms"], r["tab"], r["id"]))[:5],
+                latest_sends=list(latest_sends.values()),
                 unfinished=sorted((r for r in rows if r["outcome"] in ("running", "incomplete")), key=lambda r: -r["received_ms"])[:5])
 
 

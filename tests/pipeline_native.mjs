@@ -1,3 +1,4 @@
+import { seedMessage, seedAsk, pieceTopic } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { ROWS, misdrawn, misglyphed, misplaced } from './menu_glyphs.mjs';
 
@@ -472,7 +473,7 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     await pipeline('pipeline.stages_set', { workspace_id: 'w1' }, { stages: [{ stage_id: 'build', name: 'Build' },
       { stage_id: 'review', name: 'Review', gate: { owner: true, words: 'say when the review reads well.' } }] });
     const { result: { number } } = await pipeline('pipeline.item_add', { workspace_id: 'w1' }, { title: 'Build me', section: 'now', size: 'medium', sources: [{ note: 'the check' }] });
-    const { result: { piece_id: piece } } = await pipeline('pipeline.piece_start', { workspace_id: 'w1' }, { numbers: [number], topic_id: 't1', stage_id: 'build' });
+    const { result: { piece_id: piece } } = await pipeline('pipeline.piece_start', { workspace_id: 'w1' }, { numbers: [number], topic_id: await pieceTopic(control, facts, 'pipeline-underway-topic', 'Read here'), stage_id: 'build' });
     const p = await open('pipeline-underway', '/?pipeline=w1');
     await ready(p);
     const card = `[data-key="piece:${piece}"]`, item = `${card} [data-key="item:${number}"]`;
@@ -492,7 +493,10 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     // Half a title typed in Next's line while an agent, elsewhere, moves the piece into Review.
     await type(p, '[data-key="add:next"] input', 'Half typed');
     const before = await loaded(p);
-    const entered = await pipeline('pipeline.stage_enter', { piece_id: piece }, { stage_id: 'review', left_outcome: 'approved' }, { sender: 'agent', ask: 'Does the review read well?' });
+    const review = await seedAsk(control, { operation_id: 'pipeline-review-question', topic_id: 'pipeline-underway-topic',
+      body: 'Does the review read well?' }, facts.actor, ['Approve', 'Revise']);
+    const entered = await pipeline('pipeline.stage_enter', { piece_id: piece },
+      { stage_id: 'review', left_outcome: 'approved', ask_message_id: review.result.message_id }, { sender: 'agent' });
     assert.equal(entered.status, 'committed');
     await until(() => p.evaluate(`document.querySelector('${card} .pl-chip[aria-current=step]')?.textContent==='Review'`), 'Review shows on the card, live');
     const gate = await p.evaluate(`(()=>({you:document.querySelector('${card} .pl-gate-you')?.textContent,done:document.querySelector('${card} [data-role=leave]')?.textContent,
@@ -520,7 +524,7 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
   await check('pipeline an item being built is set aside to Later in one line: Escape keeps it, and Return with why closes its piece and moves every item of it, its stages kept; the why being typed keeps its words through a live change', async () => {
     const add = async title => (await pipeline('pipeline.item_add', { workspace_id: 'w1' }, { title, section: 'now', size: 'small', sources: [{ note: 'the check' }] })).result.number;
     const first = await add('Set me aside'), second = await add('And me');
-    const { result: { piece_id: piece } } = await pipeline('pipeline.piece_start', { workspace_id: 'w1' }, { numbers: [first, second], topic_id: 't1', stage_id: 'build' });
+    const { result: { piece_id: piece } } = await pipeline('pipeline.piece_start', { workspace_id: 'w1' }, { numbers: [first, second], topic_id: await pieceTopic(control, facts, 'pipeline-aside-topic', 'Read here'), stage_id: 'build' });
     const later = [...await kept('later'), first, second].join();
     const p = await open('pipeline-aside', '/?pipeline=w1');
     await ready(p);
@@ -561,7 +565,7 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
 
   await check('pipeline a message in the Reader becomes a Candidate in one line, and the outcome page links the pipeline', async () => {
     const body = 'Could the page say which release is live? It would save a question each morning.';
-    const message = (await control({ method: 'agent_message', operation_id: 'pipeline-native-message', body })).result.message_id;
+    const message = (await seedMessage(control, { method: 'agent_message', operation_id: 'pipeline-native-message', body })).result.message_id;
     const r = await open('pipeline-reader', '/?topic=t1');
     const card = `#messages [data-id="${message}"]`;
     await until(() => r.evaluate(`Boolean(document.querySelector('${card}'))`).catch(() => false), 'the message is drawn');
@@ -597,10 +601,10 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     const said = 'The page could say which release is live.', kept = 'Just between us: the release notes are late.', back = 'Noted; I will chase them.';
     // On when the checks before it ran; on its own, the person turns it on as their CLI does.
     if (!(await view('pipeline', { workspace_id: 'w1', limit: 1 })).pipeline?.enabled) await pipeline('pipeline.configure', { workspace_id: 'w1' }, { enabled: true });
-    const message = (await control({ method: 'agent_message', operation_id: 'pipeline-native-record', body: said })).result.message_id;
+    const message = (await seedMessage(control, { method: 'agent_message', operation_id: 'pipeline-native-record', body: said })).result.message_id;
     const whisper = (await control({ method: 'agent_message', operation_id: 'pipeline-native-whisper', sender: 'person', body: kept,
       addressees: [facts.agent], whisper: true })).result.message_id;
-    const answer = (await control({ method: 'agent_message', operation_id: 'pipeline-native-whisper-answer', body: back, reply_to: whisper,
+    const answer = (await seedMessage(control, { method: 'agent_message', operation_id: 'pipeline-native-whisper-answer', body: back, reply_to: whisper,
       addressees: [facts.actor], whisper: true })).result.message_id;
     const r = await open('pipeline-reader-whisper', '/?topic=t1');
     const show = async (id, words) => {
@@ -690,13 +694,13 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
   });
 
   await check('pipeline an ask that holds a piece shows Held on its row, with who it waits on and the ask’s first line linking to it, until it is answered; a plain ask leaves the row as it was', async () => {
-    // Item 259. The piece is built in t1, and an agent on the team asks the person there.
+    // Item 259. The piece has its own Build topic. The agent asks the person in t1.
     await pipeline('pipeline.configure', { workspace_id: 'w1' }, { enabled: true });
     await pipeline('pipeline.stages_set', { workspace_id: 'w1' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
     const { result: { number } } = await pipeline('pipeline.item_add', { workspace_id: 'w1' }, { title: 'Watch the files', section: 'now', size: 'small', sources: [{ note: 'the check' }] });
-    const { result: { piece_id: piece } } = await pipeline('pipeline.piece_start', { workspace_id: 'w1' }, { numbers: [number], topic_id: 't1', stage_id: 'build' });
-    const ask = (name, body, more = {}) => control({ method: 'agent_message', operation_id: `pipeline-held-${name}`, member: true, whole_topic: true, body,
-      post_args: { addressees: [facts.actor], intent: 'ask', ...more } });
+    const { result: { piece_id: piece } } = await pipeline('pipeline.piece_start', { workspace_id: 'w1' }, { numbers: [number], topic_id: await pieceTopic(control, facts, 'pipeline-held-topic', 'Read here'), stage_id: 'build' });
+    const ask = (name, body, more = {}) => seedAsk(control, { operation_id: `pipeline-held-${name}`,
+      topic_id: 't1', body, ...more }, facts.actor, name === 'plain' ? ['Blue', 'Green'] : ['Restart', 'Wait']);
     const plain = await ask('plain', 'Which colour for the header?');
     assert.equal(plain.status, 'committed', JSON.stringify(plain));
     const p = await open('pipeline-held', '/?pipeline=w1');
@@ -716,8 +720,9 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     assert.ok(await p.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'no sideways scroll');
     await p.evaluate(`document.querySelector('${card} .pl-held').scrollIntoView({block:'center'})`);
     await shot(p, 'pipeline-held');
-    // The person answers in the topic: the row is as it was, live.
-    await control({ method: 'agent_message', operation_id: 'pipeline-held-answer', sender: 'person', whole_topic: true, body: 'Restarted.' });
+    // A direct answer clears the blocking Ask while the plain Ask stays open.
+    await control({ method: 'agent_message', operation_id: 'pipeline-held-answer', sender: 'person', whole_topic: true,
+      post_args: { reply_to: message }, body: 'Restarted.' });
     await until(async () => (await held()).length === 0, 'the answer clears it, live');
     assert.equal(await loaded(p), before, 'with no reload');
     // Asked again, its link opens the ask in its topic.
@@ -726,8 +731,9 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     await tap(p, `${card} .pl-held a`);
     await until(() => p.evaluate(`(()=>{const u=new URL(location.href).searchParams;return u.get('topic')==='t1'})()`), 'the link opens the topic');
     assert.deepEqual(p.errors, []); await p.close();
-    // The person answers, and the piece finishes, so t1 holds no piece for the cases after.
-    await control({ method: 'agent_message', operation_id: 'pipeline-held-answer-2', sender: 'person', whole_topic: true, body: 'Done.' });
+    // The person answers, and the piece finishes, leaving no open piece for the cases after.
+    await control({ method: 'agent_message', operation_id: 'pipeline-held-answer-2', sender: 'person', whole_topic: true,
+      post_args: { reply_to: again.result.message_id }, body: 'Done.' });
     assert.equal(again.status, 'committed');
     assert.equal((await pipeline('pipeline.piece_finish', { piece_id: piece }, {})).status, 'committed');
   });
@@ -738,8 +744,8 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     // other moved, so neither when a piece entered its stage nor when it started alone gives the order asked for.
     const outcome = 'pl-order-o';
     const order = (kind, target, args) => pipeline(kind, target, args, { workspace_id: outcome });
-    await control({ method: 'navigation_workspaces', workspaces: [{ id: outcome, title: 'Order of Now', team: [] }] });
-    await control({ method: 'navigation_topics', topics: ['po-1', 'po-2', 'po-3', 'po-4'].map(id => ({ id, title: 'Topic ' + id, workspace_id: outcome })) });
+    await control({ method: 'navigation_workspaces', workspaces: [{ id: outcome, title: 'Order of Now', team: [facts.agent] }] });
+    await control({ method: 'navigation_topics', topics: ['po-1', 'po-2', 'po-3', 'po-4'].map(id => ({ id, title: 'Topic ' + id, workspace_id: outcome, sender: facts.agent, participants: [facts.actor] })) });
     await order('pipeline.configure', { workspace_id: outcome }, { enabled: true });
     await order('pipeline.stages_set', { workspace_id: outcome }, { stages: [{ stage_id: 'build', name: 'Build', rounds: 'split' },
       { stage_id: 'review', name: 'Review' }, { stage_id: 'wait', name: 'Waits to combine' }] });
@@ -815,8 +821,8 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     // Items 602 and 601 (tests/menu_glyphs.mjs), in an outcome of its own.
     const outcome = 'pl-glyphs-o';
     const own = (kind, target, args) => pipeline(kind, target, args, { workspace_id: outcome });
-    await control({ method: 'navigation_workspaces', workspaces: [{ id: outcome, title: 'Menu glyphs', team: [] }] });
-    await control({ method: 'navigation_topics', topics: [{ id: 'pg-1', title: 'Building the gate', workspace_id: outcome }] });
+    await control({ method: 'navigation_workspaces', workspaces: [{ id: outcome, title: 'Menu glyphs', team: [facts.agent] }] });
+    await control({ method: 'navigation_topics', topics: [{ id: 'pg-1', title: 'Building the gate', workspace_id: outcome, sender: facts.agent, participants: [facts.actor] }] });
     await own('pipeline.configure', { workspace_id: outcome }, { enabled: true });
     await own('pipeline.stages_set', { workspace_id: outcome }, { stages: [{ stage_id: 'build', name: 'Build' }] });
     const add = async (title, section) => (await own('pipeline.item_add', { workspace_id: outcome }, { title, section, size: 'small', sources: [{ note: 'the check' }] })).result.number;

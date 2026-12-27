@@ -1,3 +1,4 @@
+import { seedMessage, seedAsk } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
@@ -53,7 +54,7 @@ export async function conversationChecks({ check, page, until, control, view, fa
     pressed:h.querySelector('button')?.getAttribute('aria-pressed')??null}))(document.querySelector('#conversation-show'))`);
   const post = async (operation, body, args = {}) => (await control({ method: 'agent_message', operation_id: operation, topic_id: conversation.topic_id,
     whole_topic: !args.reply_to, sender: 'person', body, ...args })).result.message_id;
-  const answer = async (operation, body, args) => (await control({ method: 'agent_message', operation_id: operation, topic_id: conversation.topic_id,
+  const answer = async (operation, body, args) => (await seedMessage(control, { method: 'agent_message', operation_id: operation, topic_id: conversation.topic_id,
     sender: agent, body, ...args })).result.message_id;
   const sent = async (p, from) => {
     await p.point('#send-reply');
@@ -139,7 +140,8 @@ export async function conversationChecks({ check, page, until, control, view, fa
   await check('conversation an ask back answers the item and brings "Asks you" and "Waiting on you", and replying to it in the Reader clears both', async () => {
     const p = await open('conversation-ask', '/?conversation=w1');
     const item = await post('conversation-ask-item', 'Can we move the launch?');
-    const ask = await answer('conversation-ask-back', `@${person} to which day?`, { reply_to: item, addressees: [person], intent: 'ask' });
+    const ask = (await seedAsk(control, { operation_id: 'conversation-ask-back', topic_id: conversation.topic_id, sender: agent,
+      body: `@${person} to which day?`, reply_to: item }, person, ['Monday', 'Tuesday'])).result.message_id;
     const waiting = await until(async () => { const t = await tags(p, item); return t?.mine.length && t; }, 'the item waits on the reader');
     assert.deepEqual([waiting.tags, waiting.mine], [['Answered', 'Waiting on you'], ['Waiting on you']], 'the ask back answers the item, and its ask waits');
     assert.equal((await tags(p, ask)).asks, 'Asks you');
@@ -161,7 +163,8 @@ export async function conversationChecks({ check, page, until, control, view, fa
     // Item 239: a person's 👍 on an ask that waits on them answers it, in Core, and the page shows what Core says.
     const p = await open('conversation-thumb', '/?conversation=w1');
     const item = await post('conversation-thumb-item', 'Shall we launch on Friday?');
-    const ask = await answer('conversation-thumb-ask', `@${person} morning or afternoon?`, { reply_to: item, addressees: [person], intent: 'ask' });
+    const ask = (await seedAsk(control, { operation_id: 'conversation-thumb-ask', topic_id: conversation.topic_id, sender: agent,
+      body: `@${person} morning or afternoon?`, reply_to: item }, person, ['Morning', 'Afternoon'])).result.message_id;
     const waits = async () => (await view('conversation', { workspace_id: 'w1' })).conversation.waits.filter(wait => wait.ask_message_id === ask).map(wait => wait.on);
     const waiting = async on => {
       const word = on ? 'Waiting on you' : null;
@@ -485,7 +488,7 @@ export async function conversationChecks({ check, page, until, control, view, fa
     // A topic of its own in the outcome, so the checks after these find nothing new in t1.
     const place = 'conversation-kind';
     await control({ method: 'navigation_topics', topics: [{ id: place, title: 'Build watch' }] });
-    const id = (await control({ method: 'agent_message', operation_id: 'conversation-kind-source', topic_id: place, source: 'topic', join: true, body: words })).result.message_id;
+    const id = (await seedMessage(control, { method: 'agent_message', operation_id: 'conversation-kind-source', topic_id: place, source: 'topic', join: true, body: words })).result.message_id;
     const p = await open('conversation-reader-kind', `/?topic=${place}`);
     const source = { kind: 'message', id };
     const draft = async topicId => {
@@ -555,7 +558,8 @@ export async function conversationChecks({ check, page, until, control, view, fa
     const item = await post('conversation-stack-item', 'Is the venue booked?');
     const answered = await answer('conversation-stack-answer', 'Yes, since Monday.', { reply_to: item });
     const followUp = await post('conversation-stack-follow', 'And the caterer?', { reply_to: answered });
-    const ask = await answer('conversation-stack-ask', `@${person} which room?`, { reply_to: item, addressees: [person], intent: 'ask' });
+    const ask = (await seedAsk(control, { operation_id: 'conversation-stack-ask', topic_id: conversation.topic_id, sender: agent,
+      body: `@${person} which room?`, reply_to: item }, person, ['Main room', 'Side room'])).result.message_id;
     const noted = await answer('conversation-stack-noted', 'Noted.', { reply_to: answered, read: true });
     const late = await answer('conversation-stack-late', 'The menu is set too.', { reply_to: noted });
     const DESK = { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false };
@@ -945,7 +949,7 @@ export async function conversationChecks({ check, page, until, control, view, fa
     await control({ method: 'navigation_workspaces', workspaces: [{ id, title: 'Review ' + id, team: [agent, other], coordinator: agent }] });
     return (await view('conversation', { workspace_id: id })).conversation.topic_id;
   };
-  const say = async (topicId, operation, body, args = {}) => (await control({ method: 'agent_message', operation_id: operation, topic_id: topicId,
+  const say = async (topicId, operation, body, args = {}) => (await seedMessage(control, { method: 'agent_message', operation_id: operation, topic_id: topicId,
     whole_topic: !args.reply_to, sender: other, body, ...args })).result.message_id;
   const toggleOnlyNew = async (p, on) => {
     await p.evaluate(`document.querySelector('#conversation-show').scrollIntoView({block:'center'})`);
@@ -1286,7 +1290,7 @@ export async function conversationChecks({ check, page, until, control, view, fa
     const topicId = await ownConversation('rv8bfocus');
     const ids = {};
     ids.a = await say(topicId, 'rv8bfocus-a', 'Focus check: the first question.');
-    const msg = async (operation, sender, body, args = {}) => (await control({ method: 'agent_message', operation_id: operation, topic_id: topicId, whole_topic: !args.reply_to, sender, body, ...args })).result.message_id;
+    const msg = async (operation, sender, body, args = {}) => (await seedMessage(control, { method: 'agent_message', operation_id: operation, topic_id: topicId, whole_topic: !args.reply_to, sender, body, ...args })).result.message_id;
     ids.root = await msg('rv8bfocus-root', 'person', 'Focus check: the head, to be answered.');
     ids.ans = await msg('rv8bfocus-ans', agent, 'Focus check: the answer.', { reply_to: ids.root });
     ids.reply = await msg('rv8bfocus-reply', 'person', 'Focus check: the New reply.', { reply_to: ids.ans });
@@ -1391,7 +1395,7 @@ export async function conversationChecks({ check, page, until, control, view, fa
   {
   // The Reader under Only new, which is this page's own view (reply-stacks.mjs, shownView): from a message it does
   // not draw, ↑ and ↓ step to the nearest message it draws; another topic's message steps as it would without it.
-  const swMsg = async (topicId, operation, sender, body, args = {}) => (await control({ method: 'agent_message', operation_id: operation, topic_id: topicId,
+  const swMsg = async (topicId, operation, sender, body, args = {}) => (await seedMessage(control, { method: 'agent_message', operation_id: operation, topic_id: topicId,
     whole_topic: !args.reply_to, sender, body, ...args })).result.message_id;
   const swDesk = { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false };
   await check('conversation Only new: the Reader opened by a link on a settled message offers ↑ to the New message drawn above it', async () => {

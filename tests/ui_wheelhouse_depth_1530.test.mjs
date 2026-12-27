@@ -215,6 +215,22 @@ test('a superseded expansion cannot repaint the old host or remember an unseen c
   assert.equal(values.size, 0);
 });
 
+test('a withheld outcome Ask keeps its topic link without fetching or linking the question', async t => {
+  environment(t);
+  const asks = [{ actor_id: 'reader', topic_id: 'east', message_id: 'private', root_id: 'q', withheld: true, by: 'r' }];
+  const { host, calls, opened } = await mounted({ outcome: true, asks });
+  const row = host.querySelector('.wh-wait');
+  assert.match(row.text, /Question unavailable/);
+  assert.match(row.text, /East ridge · asked by Lee/);
+  assert.equal(calls.includes('topic_messages'), false);
+  assert.equal(row.querySelector('.wh-ask'), null);
+  assert.equal(row.querySelector('.wh-open'), null);
+  const topic = row.querySelector('.wh-topic-link');
+  assert.equal(topic.href, '?topic=east');
+  topic.onclick({ button: 0, preventDefault() {} });
+  assert.deepEqual(opened, [{ kind: 'topic', id: 'east' }]);
+});
+
 test('One-Dossier and Feed share topic depth and keep questions in both cards', async t => {
   environment(t);
   const asks = [{ actor_id: 'reader', message_id: 'trail-question', root_id: 'q', withheld: true }];

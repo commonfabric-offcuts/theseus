@@ -19,6 +19,7 @@ import unittest
 
 from aim_next import cli, hosted_notice
 from aim_next.profile import load_profile
+from test_posting_fixtures import permission
 import reader_fixture as fixtures
 import test_agent_verbs
 
@@ -94,7 +95,7 @@ class AppendCase(EditCase):
 
     def test_topic_messages_source_and_the_reply_line_read_revision_1_then_the_latest_words(self):
         message = self.opening["id"]
-        reply = self.post("Answering", actor="agent-a", reply_to=message)
+        reply = self.post("Answering", actor="agent-a", reply_to=message, reply_without_quote="Answering the whole opening.")
         before = self.item(message)
         self.assertEqual((before["revision"], before["edited_ms"], before["body"]), (1, None, "Opening message"))
         self.assertEqual(self.item(reply)["reply_to_excerpt"], "Opening message")
@@ -396,7 +397,8 @@ class RefusalCase(EditCase):
         self.assertEqual(self.sql("SELECT count(*) FROM message_revisions"), [(0,)])
 
     def test_an_answered_ask_stays_editable(self):
-        ask = self.post("May I ship?", actor="agent-a", addressees=["owner"], intent="ask", go_ahead=True)
+        ask = self.post("May I ship?", actor="agent-a", addressees=["owner"], intent="ask", go_ahead=True,
+                        ask_wait=permission("May I ship?"))
         self.committed(self.command("message.answer", {"answer": "yes"}, target={"message_id": ask}, expected={"answer_revision": 0}))
         reply = self.sql("SELECT id FROM messages WHERE reply_to=? AND author_id='owner'", (ask,))[0][0]
         self.assertEqual(self.committed(self.edit(reply, "✅ Go ahead, after the review"))["revision"], 2)
