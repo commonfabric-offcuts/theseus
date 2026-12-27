@@ -1038,13 +1038,24 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   padding:0 .25rem;border:0;background:transparent;opacity:.6
 }
 #outline .ol-folder-draft-error:not([hidden]) {
-  position:absolute;inset-block:0;inset-inline-end:.15rem;z-index:4;display:flex;align-items:center;
+  display:flex;align-items:center;margin:.15rem .15rem .2rem .5rem;
   color:var(--alert);font-size:.75rem
 }
 #outline .ol-folder-draft-retry { padding-inline:.35rem;white-space:nowrap }
 #outline .ol-folder-draft-retry:hover { color:var(--ink) }
-#outline [data-folder-draft]:has(>.ol-folder-draft-error:not([hidden]))>.ol-rail-rename {
-  max-width:calc(100% - 6.5rem)
+/* At deep levels the error row can use some of its indent for the name.
+   The retry sits below the input, in the row's layout before its children. */
+#outline [data-folder-draft]:has(>.ol-folder-draft-error:not([hidden])) {
+  margin-inline-start:min(0px, calc(100% - 10.5rem))
+}
+/* A wide root row can keep the retry beside the name without moving another draft. */
+@container (min-width:14rem) {
+  #outline .ol-folder:not(.ol-folder-body .ol-folder) > .ol-folder-draft-error:not([hidden]) {
+    position:absolute;inset-block:0;inset-inline-end:.15rem;z-index:4;margin:0
+  }
+  #outline .ol-folder:not(.ol-folder-body .ol-folder):has(>.ol-folder-draft-error:not([hidden])) > .ol-rail-rename {
+    max-width:calc(100% - 6.5rem)
+  }
 }
 #outline [data-rail-renaming] > :is(.ol-folder-title,.topic-rail-title) { visibility:hidden }
 #outline .ol-folder:has(>.ol-folder-name[data-rail-renaming])>.ol-folder-actions { visibility:hidden }

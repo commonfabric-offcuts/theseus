@@ -649,7 +649,7 @@ export class FolderSelection {
     check.hidden = true;
     row.box.append(status, check);
     form.append(input);
-    row.box.append(notice);
+    row.body.before(notice);
 
     const draft = { outcome, parentId, row, rail, after, input, retry, notice, error, status, check, form,
       editing: true, placed: Boolean(existing) };
@@ -806,7 +806,10 @@ export class FolderSelection {
     if (!outcome) return false;
     const handles = this.outline.handles;
     const targetId = mode === 'rename' ? envelope.target.folder_id : envelope.args?.parent_id;
-    if (targetId && !outcome.folders.rows.has(targetId)) {
+    const known = outcome.folders.rows.get(targetId);
+    const staleRename = mode === 'rename' && answer.error?.code === 'REVISION_CONFLICT' &&
+      known?.folder.revision === envelope.expected.folder_revision;
+    if (targetId && (!known || staleRename)) {
       const rail = this.outline.folderCreationRail(outcome, null);
       await rail.load(false, true);
       if (this.outline.handles !== handles || !this.admits(handles)) return false;
@@ -843,6 +846,7 @@ export class FolderSelection {
       row.body.remove();
       old.remove();
       known.box = row.box;
+      known.body.before(draft.notice);
       draft.overlay?.retarget(known.button);
       draft.row = known;
     } else {
@@ -1139,7 +1143,9 @@ export class FolderSelection {
       const { folder, undo } = result;
       const envelope = this.envelope(handles, 'folder.rename', { workspace_id: outcome.id, folder_id: folder.id },
         { name: action.queuedName }, { folder_revision: folder.revision });
-      this.deferredRenames.push({ action: { mode: 'rename', outcome, envelope, creationId: undo?.operation_id } });
+      this.deferredRenames.push({ action: {
+        mode: 'rename', outcome, envelope, creationId: undo?.operation_id, restored: action.restored,
+      } });
     }
     if (!inside && mode !== 'move') {
       this.clear();
