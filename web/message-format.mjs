@@ -17,7 +17,7 @@ import { replyBasisPresentation, replyBasisMark } from './reply-basis.mjs';
 // (sourcePosition). Reading is linear in the message's length: each pass
 // moves forward, and every search for where a mark or code closes remembers
 // where it stopped.
-import { addressAt, addressStarts, bareIds, lastWords, linkNode, wordNodes, writtenLink } from './links.mjs';
+import { addressAt, addressStarts, bareIds, lastWords, cardLinkNode, linkNode, wordNodes, writtenLink } from './links.mjs';
 import { deferFencePaint, fenceCopyButton, placeLinkedCopy, wireInlineCode } from './fence-copy.mjs';
 import { fenceEnd, fenceOpen } from './fences.mjs';
 import { charAt, charBefore, isEscapable, isPunctuation, isSpace } from './characters.mjs';
@@ -720,6 +720,13 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   return spans;
 }
 
+// Automatically named destinations in prose, excluding code and the words
+// and destinations of links the author explicitly named.
+export function automaticLinks(text, { partial = false } = {}) {
+  return readInlineSpans(Mapped.of(text), { partial })
+    .filter(span => span?.link && !span.inner).map(span => span.link);
+}
+
 // A literal excerpt (for example the original message above a reply)
 // keeps its marks. Only link IDs that the formatted card would read.
 export function proseIdOffsets(text, { partial = false } = {}) {
@@ -789,10 +796,13 @@ function readLine(m, { doc = globalThis.document, partial = false, meter, spans 
     if (kind === 'code') { const node = element('code', 'md-code', start, end); node.append(textNode(codeWords(inner))); return node; }
     if (kind in TAGS) { const node = element(TAGS[kind], '', start, end); for (const child of words(inner)) node.append(child); return node; }
     if (!inner) return renderLink(doc, text.slice(start, end), link, (node, previous) => {
-      if (node.nodeType === 3) return placed(node, { words: m.slice(start, end), bareId: link.bare });
       // A card can acquire a heading offset between drawing and resolution.
-      const current = SOURCE.get(previous)?.words;
-      return placed(node, { start: current?.left ?? m.at(start), end: current?.end() ?? m.at(end), link: true,
+      const old = SOURCE.get(previous);
+      if (node.nodeType === 3) {
+        const words = old?.link ? new Mapped(node.data, [[0, old.start]], old.start) : m.slice(start, end);
+        return placed(node, { words, bareId: link.bare });
+      }
+      return placed(node, { start: old?.words?.left ?? old?.start ?? m.at(start), end: old?.words?.end() ?? old?.end ?? m.at(end), link: true,
         ...(link.href && link.route?.kind !== 'topic' && { splitLink: link }) });
     });
     // A [named](link) shows other words than the message's, so it is quoted
@@ -1113,7 +1123,8 @@ function sentencePart(node, block) {
 // as a block, but for a table, which needs its own elements. cut: the block
 // ends an excerpt, so its last words may be cut.
 function blockNode(block, doc, cut, meter, copyFences = false, html = false, linkLabelRanges = false) {
-  const inline = (words, last = cut) => inlineNodes(words, { doc, partial: last, meter, linkLabelRanges });
+  const renderLink = copyFences === 'feed' ? cardLinkNode : linkNode;
+  const inline = (words, last = cut) => inlineNodes(words, { doc, partial: last, meter, linkLabelRanges, renderLink });
   const span = { start: block.start, end: block.end };
   if (block.kind === 'heading') return el(doc, 'span', `md-block md-heading md-h${Math.min(block.level, 4)}`, inline(block.words), span);
   if (block.kind === 'rule') return el(doc, 'span', 'md-block md-rule', [], span);
@@ -1159,7 +1170,7 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
       return row;
     }), span);
   }
-  if (block.kind === 'table') return tableNode(block, doc, meter, true, linkLabelRanges);
+  if (block.kind === 'table') return tableNode(block, doc, meter, true, linkLabelRanges, renderLink);
   return sentencePart(el(doc, 'span', 'md-block md-p', inline(block.words), span), block);
 }
 
@@ -1179,13 +1190,13 @@ export function replaceListMarker(doc, marker, glyph) {
 // A row draws the cells it was written with, and a row with fewer than the
 // widest one cell more, empty, across the rest: what a table draws grows with
 // what was written, never with its rows times its columns.
-function tableNode(block, doc, meter, scrolling = true, linkLabelRanges = false) {
+function tableNode(block, doc, meter, scrolling = true, linkLabelRanges = false, renderLink = linkNode) {
   const width = block.rows.reduce((most, row) => Math.max(most, row.cells.length), block.head.cells.length);
   const cell = (tag, line, n) => {
     const words = line.cells[n];
     // Each cell's words keep their width up to a measure, so a wide table scrolls rather than crushing to a word a line.
     const cellSpan = words ? { start: words.left, end: words.end() } : { start: line.end, end: line.end };
-    const node = el(doc, tag, '', [el(doc, 'span', 'md-cell', words ? inlineNodes(words, { doc, meter, linkLabelRanges }) : [], cellSpan)], cellSpan);
+    const node = el(doc, tag, '', [el(doc, 'span', 'md-cell', words ? inlineNodes(words, { doc, meter, linkLabelRanges, renderLink }) : [], cellSpan)], cellSpan);
     if (block.aligns[n]) node.style.textAlign = block.aligns[n];
     return node;
   };
@@ -1582,15 +1593,15 @@ const MESSAGE_DRAWINGS = new WeakMap();
 // a held fence press still defers their redraw.
 const DISPLAY_RULES = new WeakMap();
 export const hasTextDisplayRules = host => Boolean(DISPLAY_RULES.get(host)?.length);
-// Copy a selected ID from its source span, including a partial selection
-// of the displayed name. Leave unrelated native selections alone.
-export function needsSourceCopy(host, range) {
-  if (hasTextDisplayRules(host)) return true;
-  for (const link of host.querySelectorAll?.('a[data-bare-id]') ?? []) {
+// Any part of an automatically substituted name stands for its whole
+// source. Leave authored links and unrelated native selections alone.
+export function selectsSourceLabel(host, range) {
+  for (const link of host.querySelectorAll?.('[data-source-label]') ?? []) {
     if (range.intersectsNode(link)) return true;
   }
   return false;
 }
+export const needsSourceCopy = (host, range) => hasTextDisplayRules(host) || selectsSourceLabel(host, range);
 export const drawnDisplayRules = host => DISPLAY_RULES.get(host) ?? [];
 // Redraw an opted-in message only, retaining its exact revision, strike and
 // excerpt options. No fetch, read mark or writing lifecycle is involved.

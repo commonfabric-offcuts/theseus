@@ -18,13 +18,21 @@ TOOL = ROOT / 'tools' / 'lane_lock.py'
 WAIT = 10.0
 
 
-def held_command(marker, release, code=0):
+def held_command(marker, release, code=0, *, signal_marker=None, log_stderr=False):
     """A child that marks that it started, then holds until the release file exists."""
     return [sys.executable, '-c',
             'import os,sys,time\n'
+            'if sys.argv[4]:\n'
+            '    import signal\n'
+            '    def mark_signal(*_):\n'
+            '        open(sys.argv[4], "w").close()\n'
+            '    signal.signal(signal.SIGTERM, mark_signal)\n'
+            'if sys.argv[5] == "1":\n'
+            '    os.write(2, b"child diagnostic\\n")\n'
             'open(sys.argv[1],"w").write(str(os.getpid()))\n'
             'while not os.path.exists(sys.argv[2]): time.sleep(0.02)\n'
-            'sys.exit(int(sys.argv[3]))', str(marker), str(release), str(code)]
+            'sys.exit(int(sys.argv[3]))', str(marker), str(release), str(code),
+            str(signal_marker or ''), str(int(log_stderr))]
 
 
 class LaneLockTest(unittest.TestCase):
@@ -49,10 +57,15 @@ class LaneLockTest(unittest.TestCase):
                 pass
         self.tmp.cleanup()
 
-    def start(self, action, label, name, code=0, cwd=None):
+    def start(self, action, label, name, code=0, cwd=None, *, background=False, stderr=subprocess.PIPE,
+              signal_marker=None):
         marker, release = self.dir / (name + '.started'), self.dir / (name + '.release')
-        proc = subprocess.Popen([sys.executable, str(TOOL), action, '--label', label, '--'] + held_command(marker, release, code),
-                                env=self.env, cwd=cwd, stderr=subprocess.PIPE, text=True)
+        mode = ['--background'] if background else []
+        command = held_command(marker, release, code, signal_marker=signal_marker)
+        proc = subprocess.Popen(
+            [sys.executable, str(TOOL), action, *mode, '--label', label, '--', *command],
+            env=self.env, cwd=cwd, stderr=stderr, text=True,
+        )
         self.procs.append(proc)
         return proc, marker, release
 
@@ -91,6 +104,149 @@ class LaneLockTest(unittest.TestCase):
         release.touch()
         self.assertEqual(proc.wait(WAIT), 3)
         self.assertNotIn('1174 green', self.status())
+
+    def test_background_priority_is_inherited_and_recorded(self):
+        current = os.getpriority(os.PRIO_PROCESS, 0)
+        priority_log = Path(self.env['THESEUS_LOCK_DIR']) / 'run-priorities.jsonl'
+        probe = [
+            sys.executable, '-I', '-c',
+            'import json, os, pathlib, subprocess, sys; '
+            'slot = pathlib.Path(os.environ["THESEUS_LOCK_DIR"]) / "run-slot-0"; '
+            'priority = os.getpriority(os.PRIO_PROCESS, 0); '
+            'child = subprocess.check_output([sys.executable, "-I", "-c", '
+            '"import os; print(os.getpriority(os.PRIO_PROCESS, 0))"], text=True); '
+            'print(json.dumps([priority, int(child), json.loads(slot.read_text())["nice"]]))',
+        ]
+        cases = [
+            (current, False),
+            (current, True),
+            (current, True),
+            (max(current, 15), True),
+            (max(current, 17), True),
+            (max(current, 15), False),
+        ]
+        expected_receipts = []
+        for inherited, background in cases:
+            with self.subTest(inherited=inherited, background=background):
+                prefix = ['/usr/bin/nice', '-n', str(inherited - current)] if inherited != current else []
+                mode = ['--background'] if background else []
+                result = subprocess.run(
+                    [*prefix, sys.executable, str(TOOL), 'run', *mode, '--label', 'priority fixture', '--', *probe],
+                    env=self.env, capture_output=True, text=True, check=True, timeout=WAIT,
+                )
+                expected = max(inherited, 15) if background else inherited
+                self.assertEqual(json.loads(result.stdout), [expected] * 3)
+                expected_receipts.append(('priority fixture', expected, background))
+        receipts = [json.loads(line) for line in priority_log.read_text().splitlines()]
+        self.assertEqual([(row['label'], row['nice'], row['background']) for row in receipts], expected_receipts)
+        self.assertEqual(os.getpriority(os.PRIO_PROCESS, 0), current)
+
+    def test_background_is_only_a_run_option(self):
+        result = subprocess.run(
+            [sys.executable, str(TOOL), 'landing', '--background', '--label', 'refused', '--', 'true'],
+            env=self.env, capture_output=True, text=True, timeout=WAIT,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('unrecognized arguments: --background', result.stderr)
+
+    def test_closed_priority_log_keeps_supervising_the_child(self):
+        for background in (False, True):
+            with self.subTest(background=background):
+                label = 'closed priority log {}'.format(background)
+                signal_marker = self.dir / '{}.forwarded'.format(background)
+                reader, writer = os.pipe()
+                os.close(reader)
+                try:
+                    proc, marker, release = self.start('run', label, str(background), code=3,
+                                                       background=background, stderr=writer,
+                                                       signal_marker=signal_marker)
+                finally:
+                    os.close(writer)
+                self.until(marker.exists, 'the silent command starts')
+                self.assertIsNone(proc.poll(), 'the wrapper stays with the command after logging fails')
+                self.assertIn(label, self.status())
+                proc.send_signal(signal.SIGTERM)
+                self.until(signal_marker.exists, 'the wrapper forwards SIGTERM to its child')
+                release.touch()
+                self.assertEqual(proc.wait(WAIT), 3)
+                self.assertNotIn(label, self.status())
+
+    def test_missing_stderr_does_not_reuse_a_lane_lock(self):
+        inherited = os.getpriority(os.PRIO_PROCESS, 0)
+        slot = Path(self.env['THESEUS_LOCK_DIR']) / 'run-slot-0'
+        for background in (False, True):
+            for log_stderr in (False, True):
+                with self.subTest(background=background, log_stderr=log_stderr):
+                    label = f'missing stderr {int(background)}-{int(log_stderr)}'
+                    marker = self.dir / (label + '.started')
+                    release = self.dir / (label + '.release')
+                    mode = ['--background'] if background else []
+                    command = held_command(marker, release, code=3, log_stderr=log_stderr)
+                    wrapper = [sys.executable, str(TOOL), 'run', *mode, '--label', label, '--', *command]
+                    proc = subprocess.Popen(['/bin/sh', '-c', 'exec "$@" 2>&-', 'sh', *wrapper], env=self.env)
+                    self.procs.append(proc)
+                    self.until(marker.exists, 'the command starts with stderr closed at wrapper startup')
+                    self.assertIn(label, self.status())
+                    record = json.loads(slot.read_text())
+                    self.assertEqual(record['label'], label)
+                    self.assertEqual(record['nice'], max(inherited, 15) if background else inherited)
+                    release.touch()
+                    self.assertEqual(proc.wait(WAIT), 3)
+                    self.assertNotIn(label, self.status())
+
+    def test_full_stderr_does_not_hold_the_slot_after_the_child_exits(self):
+        for background in (False, True):
+            with self.subTest(background=background):
+                reader, writer = os.pipe()
+                try:
+                    os.set_blocking(writer, False)
+                    for chunk in (b'x' * 4096, b'x'):
+                        try:
+                            while True:
+                                os.write(writer, chunk)
+                        except BlockingIOError:
+                            pass
+                    os.set_blocking(writer, True)
+                    label = f'full stderr {background}'
+                    proc, marker, release = self.start('run', label, str(background), code=3,
+                                                       background=background, stderr=writer)
+                    self.until(marker.exists, 'the silent child starts with a full stderr pipe')
+                    release.touch()
+                    self.assertEqual(proc.wait(2), 3)
+                    self.assertIn('run-slot-0: free', self.status())
+                    subprocess.run([sys.executable, str(TOOL), 'landing', '--label', 'after full stderr',
+                                    '--', 'true'], env=self.env, capture_output=True, check=True, timeout=2)
+                finally:
+                    os.close(writer)
+                    os.close(reader)
+
+    def test_queued_run_records_the_priority_it_inherits_after_admission(self):
+        inherited = os.getpriority(os.PRIO_PROCESS, 0)
+        if inherited >= 19:
+            self.skipTest('the wrapper priority must be able to decrease')
+        queued_nice = max(inherited + 1, 17)
+        directory = Path(self.env['THESEUS_LOCK_DIR'])
+        directory.mkdir()
+        for background in (False, True):
+            with self.subTest(background=background), ExitStack() as held:
+                slots = [held.enter_context((directory / f'run-slot-{index}').open('a+')) for index in range(3)]
+                for slot in slots:
+                    fcntl.flock(slot, fcntl.LOCK_EX)
+                label = f'reniced while queued {background}'
+                proc, marker, release = self.start('run', label, f'queued-{background}', background=background)
+                self.until(lambda: 'all 3 run slots are in use' in self.stderr_so_far(proc), 'the run waits')
+                os.setpriority(os.PRIO_PROCESS, proc.pid, queued_nice)
+                slots[0].close()
+                self.until(marker.exists, 'the re-prioritized run starts')
+                self.assertIn(label, self.status())
+                observed = os.getpriority(os.PRIO_PROCESS, int(marker.read_text()))
+                receipt = json.loads((directory / 'run-slot-0').read_text())
+                release.touch()
+                self.assertEqual(proc.wait(WAIT), 0)
+                self.assertEqual(observed, queued_nice)
+                self.assertEqual(receipt['nice'], observed)
+                receipts = (directory / 'run-priorities.jsonl').read_text().splitlines()
+                self.assertEqual(json.loads(receipts[-1])['nice'], observed)
 
     def test_commands_can_detect_an_inherited_run_or_landing_admission(self):
         command = [sys.executable, '-I', '-c',
@@ -216,7 +372,7 @@ class LaneLockTest(unittest.TestCase):
         self.assertEqual(fourth.wait(WAIT), 0)
 
     def test_a_killed_wrapper_keeps_its_slot_until_its_command_dies(self):
-        runs = [self.start('run', 'lane {}'.format(i), 'k{}'.format(i)) for i in range(3)]
+        runs = [self.start('run', 'lane {}'.format(i), 'k{}'.format(i), background=i == 0) for i in range(3)]
         for _, marker, _ in runs:
             self.until(marker.exists, 'three runs start')
         os.kill(runs[0][0].pid, signal.SIGKILL)

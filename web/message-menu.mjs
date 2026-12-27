@@ -37,7 +37,8 @@ import { revealSelection } from './reveal.mjs';
 import { showGlyph } from './glyphs.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
 import { FeedPassages } from './feed-passages.mjs';
-import { drawnRevision, needsSourceCopy } from './message-format.mjs';
+import { drawnRevision, hasTextDisplayRules, selectsSourceLabel } from './message-format.mjs';
+import { selectionHTML } from './clipboard-selection.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { noteAt } from './press-note.mjs';
 import { reach } from './arrow-reach.mjs';
@@ -1190,12 +1191,19 @@ export class MessageMenu {
         writing(this.doc.activeElement) || this.doc.activeElement?.isContentEditable) return;
     const selection = this.doc.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed) return;
-    const start = selection.getRangeAt(0).startContainer;
+    const range = selection.getRangeAt(0), start = range.startContainer;
     const entry = this.entryOf(start.nodeType === 1 ? start : start.parentElement);
     const words = entry && cardIn(entry)?.querySelector(':scope > .message-preview');
-    if (!words || !needsSourceCopy(words, selection.getRangeAt(0))) return;
+    if (!words) return;
+    const named = selectsSourceLabel(words, range);
+    if (!named && !hasTextDisplayRules(words)) return;
     const selected = this.passages.selected(entry, { copy: true });
-    if (selected && !copySelectedText(event, selected.text)) noteAt(words, SELECTION_COPY_REFUSED, this.doc);
+    if (!selected) return;
+    if (!copySelectedText(event, selected.text)) noteAt(words, SELECTION_COPY_REFUSED, this.doc);
+    else if (named && selected.text) {
+      try { event.clipboardData.setData('text/html', selectionHTML(range, words, this.doc, selected.text)); }
+      catch { /* Keep the plain source when rich copy is unavailable. */ }
+    }
   }
   // ⌘C (Ctrl-C off a Mac) with no words selected copies the lit message's
   // words as written, as the Reader's ⇧⌘C copies the message it shows: the

@@ -31,7 +31,7 @@ function app({loaded=false, readerOpen=false}={}) {
   if(loaded) views.messages.set('root',item);
   const presentation=readerOpen?{source:'existing',writing:'exact unsaved words'}:null;
   const registry={disposed:false,generation:0,current:presentation,cleanup:{foreground:()=>({read:job=>job({readClass:'foreground'}),release:()=>calls.push(['release'])})}};
-  const scope={singleDossier:null,desktopTopicBar:null,console,structuredClone,checkedView,document:doc,routeHref,isKnowledgeRoute,topicLinkNeedsLookup,resolveTopicLink,
+  const scope={openingBackground:null,singleDossier:null,desktopTopicBar:null,console,structuredClone,checkedView,document:doc,routeHref,isKnowledgeRoute,topicLinkNeedsLookup,resolveTopicLink,
     registry,topic:{id:'t',workspace_id:'w1'},views,topicUnavailable:false,listAccessEpoch:0,retired:null,landingSerial:0,windowReadSerial:0,windowTargets:new Set(),
     linkOwnerScope:null,pageHereOutcome:null, messageWindows:null, topicKnowledgeHost:null,
     messageEntries:{get:id=>views.messages.has(id)&&id===card.dataset.id?card:undefined},
@@ -254,6 +254,24 @@ for(const initial of [false,true]) test(`780 ordinary ${initial?'initial':'same-
   const f=app();const route={kind:'topic',id:'t',message:'root'};
   await (initial?f.initial(route):f.open(route));
   assert.equal(f.scope.reader.dialog.open,true);assert.equal(f.calls.filter(c=>c[0]==='openSource').length,1);
+});
+
+test('1859 a linked Reader waits for paint and rechecks the intended visit before reading the message', async () => {
+  for (const outcome of ['painted', 'cancelled', 'superseded']) {
+    const f = app(), paint = deferred();
+    f.scope.openingBackground = { waiting: paint.promise };
+    let supersede;
+    const arrived = f.initial({ kind: 'topic', id: 't', message: 'root' }, {
+      beforeRecovery: choose => { supersede = choose; },
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    const opened = () => f.calls.filter(call => call[0] === 'openSource').length;
+    assert.equal(opened(), 0);
+    if (outcome === 'superseded') supersede();
+    paint.resolve(outcome !== 'cancelled');
+    await arrived;
+    assert.equal(opened(), outcome === 'painted' ? 1 : 0, outcome);
+  }
 });
 
 test('1406 a new destination clears the old dossier arrival during writing recovery', async () => {

@@ -1550,7 +1550,31 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   const current = target => row.isConnected && row.contains(target) &&
     row.closest('.reply-stack')?.dataset.stack === stack.id && drawnIndexes.get(state)?.get(stack.id)?.stack.id === stack.id;
   card.dataset.dossierHead = String(original);
-  const head = headOf(stack, { preview: original ? dossierPreview : () => 'Dossier', unread });
+  const name = piece('name', () => element(doc, 'span', 'stack-name'));
+  // The whole heading is one text node. Even selecting a word outside
+  // the link would lose its Range if a late name replaced that node.
+  const currentName = () => current(name) && kept.get('nameSource') === onNamed;
+  let latest, waiting = false;
+  const paintName = text => {
+    latest = text;
+    if (waiting || name.textContent === text) return;
+    const selection = name.textContent && name.isConnected && doc.getSelection?.();
+    if (selection && !selection.isCollapsed && selection.containsNode(name, true)) {
+      waiting = true;
+      doc.addEventListener('selectionchange', () => {
+        waiting = false;
+        if (currentName()) paintName(latest);
+      }, { once: true });
+      return;
+    }
+    detailText(name, text);
+  };
+  const onNamed = () => {
+    if (currentName()) paintName(dossierPreview(stack.head, { card: true }));
+  };
+  kept.set('nameSource', onNamed);
+  const preview = item => original ? dossierPreview(item, { card: true, onNamed }) : 'Dossier';
+  const head = headOf(stack, { preview, unread });
   if (!original) {
     head.count += 1;
     head.repliers = [...new Set([stack.head.author_id, ...head.repliers])];
@@ -1561,8 +1585,7 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
     const span = element(doc, 'span', `stack-act ${className}`, text); span.dataset.stackAct = name;
     return span;
   };
-  const name = piece('name', () => element(doc, 'span', 'stack-name'));
-  detailText(name, head.name);
+  paintName(head.name);
   name.classList.toggle('retracted-words', original && !head.typed && stack.head.removal?.kind === 'retracted');
   name.setAttribute('aria-description', head.typed ? `Named by ${nameOf(head.typed.by)}${head.mintedBy ? ' when the first reply landed' : ''} for everyone here. Double-click to rename.` : 'Double-click to give it a short name everyone here sees');
   if (separate) name.tabIndex = -1;

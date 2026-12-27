@@ -712,3 +712,25 @@ test('449 a definitive opening refusal restores the source while the build is un
     });
   }
 });
+
+test('1859 plain, star and message switches pause old rail reads until the source stays or retires', async () => {
+  const id = 't-' + 'b'.repeat(32), message = 'm-' + 'e'.repeat(32);
+  for (const address of [{}, { message, land: 'dossier' }, { message }]) {
+    for (const stay of [false, true]) {
+      const build = held(), f = fixture({ served: () => build.promise });
+      const calls = [];
+      f.shell.handles.holdSourceReads = () => {
+        calls.push('hold');
+        return { release: () => calls.push('release'), cancel: () => calls.push('cancel') };
+      };
+      f.shell.go({ kind: 'topic', id, ...address }, () => true);
+      try {
+        await turn();
+        assert.deepEqual(calls, ['hold']);
+        f.hold(stay);
+      } finally { build.resolve('A'); }
+      await turn();
+      assert.deepEqual(calls, ['hold', stay ? 'release' : 'cancel']);
+    }
+  }
+});
