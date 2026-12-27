@@ -192,7 +192,9 @@ database twice.
 
 `publish.sh` holds the landing folder’s exclusive `.publication.lock`
 through cleanup and the read. A concurrent retry for that folder stops
-before creating another attempt. Cleanup takes the housekeeping lock
+before creating another attempt. The optional `on_live` hook receives only
+standard input, output and error so background work cannot retain locks.
+Cleanup takes the housekeeping lock
 (`.released-work.lock`) on a descriptor shared with the publisher. The
 publisher keeps that lock through the completion marker and first read,
 so a queued sweep cannot enter between them. A recovery that needs only

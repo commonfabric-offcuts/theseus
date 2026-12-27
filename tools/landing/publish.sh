@@ -106,7 +106,17 @@ if [ "$PUBLISHED" = no ]; then
     done
   fi
   ON_LIVE=$(cfg on_live)
-  if [ -n "$ON_LIVE" ]; then step "$P" on-live "" bash -c "$ON_LIVE \"\$1\" \"live \$2\"" on-live "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: on_live; see $P" 3; fi
+  if [ -n "$ON_LIVE" ]; then
+    # A hook may leave a background child. Give it stdio only, so neither
+    # it nor its descendants can keep publication, cleanup or landing locks.
+    step "$P" on-live "" /usr/bin/python3 -IB -c '
+import os, subprocess, sys
+os.environ.pop("LANDING_LOCK_HELD", None)
+status = subprocess.call(sys.argv[1:], close_fds=True)
+sys.exit(status if status >= 0 else 128 - status)
+' bash -c "$ON_LIVE \"\$1\" \"live \$2\"" on-live "$ITEM" "$REL" ||
+      finish "NOT PUBLISHED $ITEM: on_live; see $P" 3
+  fi
   printf '%s\n' "$REL" > "$P/published-release" || finish "PUBLISHED $ITEM. Could not record publication in $P." 3
 fi
 step "$P" verify "verified published release" /usr/bin/python3 -I "$K/verify_published_release.py" "$F" "$ITEM" "$REL" "$P/RELEASE-VERIFICATION.json" ||

@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import selectors
+import shlex
+import signal
 import subprocess
 from unittest.mock import patch
 
@@ -68,6 +70,42 @@ class PublicationHook(fixture.Seat):
         self.assertEqual(receipt.read_text(), 'cleanup still owns the lock\n')
         with lock.open('ab') as contender:
             fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_background_bookkeeping_child_cannot_pin_locks_after_publication(self):
+        import warm_database
+
+        folder, attempt = self.publication()
+        (folder / 'publish-original/published-release').unlink()
+        (Path(self.settings['posts']) / 'release-9.post.txt').write_text('Evidence: fixture\n')
+        (self.kit / 'post_dossier.sh').write_text("echo 'posted fixture'\n")
+        (self.kit / 'cards_add.py').write_text("print('on the page: fixture')\n")
+        isolate_cleanup(self.kit)
+        (self.kit / 'warm_database.py').write_text("print('read')\n")
+        hook = self.root / 'hook with spaces.sh'
+        hook.write_text(
+            '[[ "$1" = 1300 && "$2" = "live 9" ]] || exit 4\n'
+            '/bin/sleep 30 </dev/null >/dev/null 2>&1 &\n'
+            'echo "$!"\n')
+        self.settings['on_live'] = '/bin/bash ' + shlex.quote(str(hook))
+        self.write_config()
+        self.env['LANDING_LOCK_HELD'] = '1'
+        with patch.dict(os.environ, self.env, clear=True), \
+                warm_database.host_work.lock('landing-pending', fcntl.LOCK_EX) as pending, \
+                warm_database.host_work.lock('landing-running', fcntl.LOCK_EX) as running:
+            result = subprocess.run(['/bin/bash', str(self.kit / 'publish.sh'), '1300', str(attempt)],
+                                    env=self.env, pass_fds=(pending, running), capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt, = folder.glob('publish-*/on-live.out')
+        child = int(receipt.read_text())
+        try:
+            locks = [folder.parent / '.released-work.lock', folder / '.publication.lock']
+            locks.extend(Path(self.env['THESEUS_LOCK_DIR']) / name for name in warm_database.LOCKS)
+            for path in locks:
+                with self.subTest(lock=path.name), path.open('r+b') as contender:
+                    fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.kill(child, 0)  # The hook's background child still outlives the publisher.
+        finally:
+            os.kill(child, signal.SIGTERM)
 
     def test_standalone_retry_cannot_reenter_cleanup_during_the_scan(self):
         folder, attempt = self.publication()
