@@ -28,8 +28,14 @@ in `tests/test_walkthrough.py` use only generated data and need no browser.
 Only the assigned operator runs `--rehearsal` under admission. There is no
 database path argument. The tool checks the fixed, closed recovery seed and
 makes a new copy on the overflow SSD before reading its contents. Each
-run has a separate authority, origin and browser context. Setup selects
-“Every dossier in the feed” in the copy so that message cards are visible
+run has a separate authority, origin and browser context. The database and
+media directory must clone on the same external Mac volume. A failed
+`clonefile` or `F_NOCACHE` stops the run. Only the full SHA-256 scan of the
+new database uses uncached reads. The rehearsal JSON records `clone_ms`,
+`uncached_hash_ms` and `media_clone_ms` under `fixture`. These setup times
+stay outside the signature and action comparisons.
+
+Setup selects “Every dossier in the feed” in the copy so that message cards are visible
 even when a saved dossier only displays a cover. The eight switches use
 authored topic links. Other gestures use new, controlled cards in the same
 instance. The local signature
