@@ -32,6 +32,7 @@ writes no record of its own. docs/tools.md describes the config.
 
 import collections
 import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -42,6 +43,7 @@ import sys
 from tempfile import NamedTemporaryFile, mkdtemp
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 if __package__ in (None, ""):
@@ -815,47 +817,67 @@ def names(items):
     return named[0] if len(named) == 1 else "%s and %s" % (", ".join(named[:-1]), named[-1])
 
 
-def tell_worse(config, sha, view, found, summary):
-    """02-worse (D15): each worse check told to the coordinator in its open fix topic, or in one the reporter starts,
-    each write named from (check, SHA) so a deploy run again for SHA finds the same topic and post. Returns
-    {check_id: topic_id}."""
-    told, release = {}, view["candidate_release"]
-    speed_ids = {check["check_id"] for check in view["checks"] if check["source"] in speed_checks.SOURCES}
+def plan_notices(config, sha, view, found, summary, speed_ids, held_base):
+    """Freeze the audience, destination and words before recording the paired run."""
+    release = view["candidate_release"]
+    notices = []
     for item in found:
         check_id = item["check_id"]
-        operation = "fix-%s-%s" % (check_id, sha[:12])
         known = view["fix_topics"].get(check_id)
-        if known and known["commit"] == sha:
-            # Its reading at SHA already names the topic: this deploy was run again after its run was written.
-            told[check_id] = known["topic_id"]
-            continue
         if check_id in speed_ids:
-            # If the Tell committed and record-checks failed, a fresh browser run
-            # can differ. Keep the operation's words stable across the retry.
+            origin = config.tailnet_origin or "http://127.0.0.1:%d" % config.port
+            link = origin.rstrip("/") + "/?" + urllib.parse.urlencode({"measurements": config.outcome})
             title = "%s held at the release %d candidate" % (item["name"], release)
-            body = ("The paired speed check held the release %d candidate at `%s`. "
-                    "See [Measurements](?measurements=%s) for the readings and the live comparison."
-                    % (release, sha, config.outcome))
+            body = ("**%s held the release %d candidate.**\n\n"
+                    "See [Measurements](%s) for the live comparison with `%s`." % (item["name"], release, link, sha))
             if not known:
                 body += "\n\n" + outcome_checks.RENAME
         else:
             title = outcome_checks.fix_title(item, release)
             body = outcome_checks.fix_body(item, release, summary, not known)
-        if known:
-            as_reporter(config, "post", known["topic_id"], "--tells", view["coordinator"], "--subject", "check:" + check_id,
-                        "--operation", "fix-post-%s-%s" % (check_id, sha[:12]), body)
-            told[check_id] = known["topic_id"]
+        if held_base:
+            # Do not treat a matching immutable reading as proof of delivery.
+            key = [config.outcome, check_id, sha, held_base]
+            operation = "speed-" + hashlib.sha256(json.dumps(key).encode()).hexdigest()[:32]
+        elif known and known["commit"] == sha:
+            # Other readings are recorded only after their notice succeeded.
+            operation = None
         else:
-            result = as_reporter(config, "start", config.outcome, "--title", title, "--with",
-                                 view["coordinator"], "--operation", operation, body)
+            operation = ("fix-post-" if known else "fix-") + check_id + "-" + sha[:12]
+        notices.append({"check_id": check_id, "title": title, "body": body, "operation": operation,
+                        "coordinator": view["coordinator"], "topic_id": known["topic_id"] if known else None,
+                        "reply_to": known.get("reply_to") if known else None})
+    return notices
+
+
+def tell_worse(config, notices):
+    """02-worse sends the planned notices. A retry supplies only outstanding ones."""
+    told = {}
+    for notice in notices:
+        check_id, topic, operation = notice["check_id"], notice["topic_id"], notice["operation"]
+        if topic:
+            told[check_id] = topic
+            if not operation:
+                continue
+            if notice["reply_to"]:
+                target = ["reply", notice["reply_to"], "--without-quote", "This is a new measurement of the same check.",
+                          "--exchange", "Release checks"]
+            else:
+                target = ["post", topic]
+                if operation.startswith("speed-"):
+                    target.extend(["--divergence-reason", "This check has no public message to reply to."])
+            as_reporter(config, *target, "--tells", notice["coordinator"], "--subject", "check:" + check_id,
+                        "--operation", operation, notice["body"])
+        else:
+            result = as_reporter(config, "start", config.outcome, "--title", notice["title"], "--with",
+                                 notice["coordinator"], "--operation", operation, notice["body"])
             told[check_id] = result["topic"]["id"]
     return told
 
 
-def record_run(config, evidence, view, measured, found, told):
-    """02-run: the candidate's run, written by the server as the reporter, each worse reading naming its fix topic, and
-    so read by Core as the open release piece's; that piece, held, says why."""
-    measured = dict(measured, readings=[dict(reading, fix_topic_id=told[reading["check_id"]]) if reading["check_id"] in told else reading
+def record_run(config, evidence, view, measured, found, topics):
+    """02-run saves the pair atomically, then notes the hold on the release."""
+    measured = dict(measured, readings=[dict(reading, fix_topic_id=topics[reading["check_id"]]) if reading["check_id"] in topics else reading
                                         for reading in measured["readings"]])
     path = (evidence / "checks-run.json").resolve()
     path.write_text(json.dumps(measured, indent=1) + "\n")
@@ -863,14 +885,43 @@ def record_run(config, evidence, view, measured, found, told):
             str(config.server_profile), "--run", str(path), "--as", view["reader"]]
     wrote = run(argv)
     result = {"run": str(path), "exit": wrote.returncode, "stdout": wrote.stdout, "stderr": wrote.stderr, "held": None}
-    piece = view["release_piece"]
-    if wrote.returncode == 0 and found and piece:
-        words = "Held: %s got worse." % names(found)
-        as_reporter(config, "stage-note", piece["id"], words)
-        result["held"] = {"piece": piece["id"], "note": words}
-    record(evidence, "02-run", result)
-    require(wrote.returncode == 0, "the candidate's run of the outcome's checks was not written (%s); nothing was stopped"
-            % (wrote.stdout or wrote.stderr).strip()[:300])
+    try:
+        require(wrote.returncode == 0, "the candidate's run of the outcome's checks was not written or confirmed (%s); nothing was stopped"
+                % (wrote.stdout or wrote.stderr).strip()[:300])
+        piece = view["release_piece"]
+        if found and piece:
+            words = "Held: %s got worse." % names(found)
+            as_reporter(config, "stage-note", piece["id"], words)
+            result["held"] = {"piece": piece["id"], "note": words}
+    finally:
+        record(evidence, "02-run", result)
+
+
+def report_checks(config, evidence, sha, view, measured, found, summary):
+    """A speed hold must survive a failed notice. Other runs retain the original D15 order."""
+    speed_ids = {check["check_id"] for check in view["checks"] if check["source"] in speed_checks.SOURCES}
+    held = any(item["check_id"] in speed_ids and item["kind"] == "failed" for item in found)
+    notices = plan_notices(config, sha, view, found, summary, speed_ids, measured["base"]["commit"] if held else None)
+    if held:
+        steps = [dict(step, deploy_notices=notices, hold_note="Held: %s got worse." % names(found))
+                 if step["name"] == speed_checks.STEP else step for step in measured["steps"]]
+        known = {notice["check_id"]: notice["topic_id"] for notice in notices if notice["topic_id"]}
+        record_run(config, evidence, view, dict(measured, steps=steps), found, known)
+    told = tell_worse(config, notices)
+    record(evidence, "02-worse", {"told": told})
+    if not held:
+        record_run(config, evidence, view, measured, found, told)
+
+
+def retry_notices(config, evidence, view):
+    """Repair the stage note and finish delivery before the existing owner gate refuses a retry."""
+    for pending in view["speed_reports"]:
+        piece = view["release_piece"]
+        if piece and piece["id"] == pending["piece_id"] and pending["note"]:
+            as_reporter(config, "stage-note", piece["id"], pending["note"])
+        if pending["notices"]:
+            told = tell_worse(config, pending["notices"])
+            record(evidence, "02-worse", {"run_id": pending["run_id"], "told": told})
 
 
 def enter_deploy(config, evidence, view, planned):
@@ -1304,6 +1355,11 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             require(view["reader"] in view["members"] and view["reader"] != view["coordinator"],
                     "the reporter, %s, must be a member of %s and not its coordinator (%s); nothing was stopped"
                     % (view["reader"], config.outcome, view["coordinator"]))
+            if not dry and any(c["source"] in speed_checks.SOURCES and not c.get("retired_why") for c in view["checks"]):
+                require(isinstance(view.get("speed_reports"), list),
+                        "the live release cannot recover speed notices yet; use its matching deploy tool; nothing was stopped")
+                if view.get("speed_holds"):
+                    retry_notices(config, evidence, view)
         try:
             written, reading_evidence, record_times = outcome_summary(config, sha, head, evidence, summary, view,
                                                                      seeds=seeds if sha != head else None)
@@ -1330,10 +1386,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                                        "release_piece": view["release_piece"], "run": measured, "worse": found,
                                        "titles": [outcome_checks.fix_title(item, view["candidate_release"]) for item in found]})
         if not dry:
-            # 02-worse, then 02-run: told before the run is written, since a reading never changes and a worse one names its fix topic.
-            told = tell_worse(config, sha, view, found, reading_evidence)
-            record(evidence, "02-worse", {"told": told})
-            record_run(config, evidence, view, measured, found, told)
+            report_checks(config, evidence, sha, view, measured, found, reading_evidence)
     # The verdict: anything worse first, then a summary that did not pass. Nothing has stopped.
     if found:
         raise Refused("%s got worse: %s" % (names(found), "; ".join(item["why"] for item in found)))

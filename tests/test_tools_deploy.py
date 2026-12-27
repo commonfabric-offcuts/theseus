@@ -3043,7 +3043,7 @@ def live_view(units=900, coordinator="agent-a", allowances=(), reader="agent-b",
             "members": ["agent-a", "agent-b"], "checks": [UNITS_CHECK],
             "live": {"run_id": "run-19", "commit": HEAD, "tools": {"release-check": "theseus-release-check"}},
             "readings": {"units": {"result": "passed", "value": units, "detail": {}}} if units is not None else {},
-            "allowances": list(allowances), "fix_topics": {"units": fix_topic}, "candidate_release": 20, "release_piece": piece}
+            "allowances": list(allowances), "speed_reports": [], "fix_topics": {"units": fix_topic}, "candidate_release": 20, "release_piece": piece}
 
 
 class OutcomeChecksConfig(DeployCase):
@@ -3172,6 +3172,15 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
             with self.assertRaisesRegex(deploy.Refused, "different tools"):
                 deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, None, view)
 
+    def test_a_tool_installed_before_its_matching_core_stops_before_measuring(self):
+        view = dict(live_view(), checks=speed_checks.definitions())
+        del view["speed_reports"]
+        host = ChecksHost(self.config, checks=[(json.dumps(view), 0)])
+        with mock.patch.object(deploy.release_speed, "confirm") as compare:
+            self.assertIn("cannot recover speed notices", self.refused(host))
+        compare.assert_not_called()
+        self.assertFalse(host.recorded_runs or self.kills)
+
     def test_a_speed_check_holds_a_train_before_anything_stops(self):
         check = speed_checks.definitions()[0]
         at = "2026-11-07T05:00:00-08:00"
@@ -3246,8 +3255,7 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
 
         with mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}] * 2), \
                 mock.patch.object(deploy.release_speed, "measure", side_effect=[first, first, retry, retry]) as measure, \
-                mock.patch.object(deploy, "tell_worse", side_effect=lambda config, sha, view, found, evidence:
-                                  {row["check_id"]: "t1" for row in found}), \
+                mock.patch.object(deploy, "as_reporter", return_value={"topic": {"id": "t1"}}), \
                 mock.patch.object(deploy, "release_plan", side_effect=ReachedReleasePlan):
             self.assertIn("got worse in every run", self.refused(run))
             stopped = core.checks_view()["loop"]["candidate"]

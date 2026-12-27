@@ -169,13 +169,28 @@ coordinator is told rather than telling itself. A release check summary of the
 commit is measured even when its steps failed. `02-checks` reads the live
 release's checks, the owner's allowances and each check's open fix topic and
 works out what got worse; a failed read refuses, and never reads as "no
-checks". For each worse check, `02-worse` tells the coordinator: in the check's
+checks".
+
+When a paired speed check holds the candidate, `02-run` first saves the entire
+run and its matched base. The speed step keeps the intended notices, including
+the public message to reply to in an existing dossier. An open release also
+gets its hold note before any notice. A failed reading with a planned notice
+holds even before a new topic exists. The live checks view returns the
+remaining notices to the same reporter for that candidate and base. It
+resolves a new fix topic from the reporter's committed public message.
+A retry repairs a missing note and sends only missing notices, without
+remeasuring or replacing the readings. A lost answer reuses the same
+operation. Only a recorded refusal advances to another attempt. Owner
+acceptance and dry runs never send a pending notice. Install the guarded
+tool after the matching Core read is live.
+
+For each worse check, `02-worse` tells the coordinator in the check's
 open fix topic, or in a new one named for what failed ("“A new arrival keeps
 your place while you write” fails at the release 23 candidate", "Wake time got
 worse at the release 23 candidate", "Unit checks did not run at …"), whose
 first message asks for a clearer title if there is one. Each write is named
 from the check and the commit, so a deploy run again for the same commit finds
-the same topic and tells nobody twice. `02-run` writes the run, each worse
+the same topic and tells nobody twice. Without a speed hold, `02-run` then writes the run, each worse
 reading naming its fix topic, and notes on the release piece "Held: Wake time
 got worse." Then the deploy refuses, naming what got worse first, then a
 summary that did not pass. The outcome page shows the candidate stopped, its

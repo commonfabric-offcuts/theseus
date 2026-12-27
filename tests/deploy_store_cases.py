@@ -12,7 +12,7 @@ import sqlite3
 import subprocess
 from unittest import mock
 
-from aim_next import admin, cli, pipeline_state
+from aim_next import admin, cli, pipeline_state, speed_checks
 from aim_next.contract import Refusal
 from tools import deploy, release_check
 from deploy_test_fixtures import CASE, HEAD, NATIVE_CHECK, SHA, UNITS_CHECK, WAKE_CHECK, ChecksHost, counted, log, page
@@ -85,7 +85,7 @@ class DeployAgainstStoreCases:
             written["base"] = {"commit": HEAD, "tools": {"release-check": release_check.TOOL}, "steps": [replay(wake[1])]}
         self.summary.write_text(json.dumps(dict(written, passed=not failed)))
 
-    def deploy(self):
+    def deploy(self, *, dry=False):
         """The deploy's answer, through the real CLI (as the reporter) and admin verb; ps, git and the release records from FakeHost."""
         fallback = ChecksHost(self.config, releases=(page(22), 0), log=log(("Items one and two", ["1", "2"])))
         live_cli, admin_cli = str(self.config.live / "bin/aim-next"), str(self.config.live / "bin/aim-next-admin")
@@ -105,12 +105,157 @@ class DeployAgainstStoreCases:
                 mock.patch.object(deploy, "start", side_effect=Started), \
                 redirect_stdout(io.StringIO()):
             try:
-                deploy.deploy(self.config, SHA, self.evidence, self.summary, False)
+                deploy.deploy(self.config, SHA, self.evidence, self.summary, dry)
             except deploy.Refused as refusal:
                 return str(refusal)
             except Started:
                 return "restarting"
         self.fail("the deploy neither refused nor reached its restart")
+
+    def speed_pair(self, *, existing=False, two=False):
+        """The 1211 failure, with all fifteen checks and an optional earlier fix dossier."""
+        for check in speed_checks.definitions():
+            self.define(check)
+        self.write_summary()
+        self.speed_check = "speed-outcome-card"
+        if existing:
+            when = "2026-11-06T06:00:00-08:00"
+            self.store.record_checks({"outcome": "w1", "commit": "e" * 40, "started_at": when, "finished_at": when,
+                                      "tools": {}, "steps": [], "readings": [
+                                          {"check_id": self.speed_check, "result": "measured", "value": 241,
+                                           "words": "241 ms", "fix_topic_id": "t1"}]}, "agent-b")
+        def step(value):
+            series = {source: [0, 0, 0] for source in speed_checks.SOURCES}
+            series[speed_checks.PREFIX + "outcome-card"] = [value] * 3
+            if two:
+                series[speed_checks.PREFIX + "window-card"] = [value] * 3
+            return {"name": speed_checks.STEP, "passed": True, "series": series}
+
+        at = "2026-11-07T06:00:00-08:00"
+        tools = {"release-speed": "paired test"}
+        pair = {"commit": SHA, "tools": tools, "started_at": at, "finished_at": at,
+                "archives": {"live": "a" * 64, "candidate": "b" * 64}, "steps": [step(240)],
+                "base": {"commit": HEAD, "tools": tools, "steps": [step(190)]}}
+        trees = mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}])
+        measure = mock.patch.object(deploy.release_speed, "measure", side_effect=[pair, pair])
+        trees.start()
+        self.addCleanup(trees.stop)
+        self.measure = measure.start()
+        self.addCleanup(measure.stop)
+
+    def speed_snapshot(self, expected_holds=1):
+        rows = self.sql("SELECT u.id,u.commit_sha,u.base_for_commit,r.check_id,r.value,r.detail FROM check_runs u "
+                        "JOIN check_readings r ON r.run_id=u.id WHERE (u.commit_sha=? OR u.base_for_commit=?) "
+                        "AND r.check_id LIKE 'speed-%' ORDER BY u.id,r.check_id", (SHA, SHA))
+        self.assertEqual(len(rows), 30)
+        current = [row for row in rows if row[1] == SHA]
+        base = [row for row in rows if row[1:3] == (HEAD, SHA)]
+        self.assertEqual([len(current), len(base), len({row[0] for row in rows})], [15, 15, 2])
+        for readings, value in ((current, 240), (base, 190)):
+            [row] = [r for r in readings if r[3] == self.speed_check]
+            self.assertEqual(row[4], value)
+            self.assertEqual(json.loads(row[5])["replay_runs"], [value] * 3)
+        holds = self.live_view()["speed_holds"]
+        self.assertEqual(len(holds), expected_holds)
+        self.assertEqual({hold["run_id"] for hold in holds}, {current[0][0]})
+        self.assertEqual(self.candidate()["state"], "stopped")
+        self.assertEqual(self.kills, [])
+        return rows
+
+    def speed_messages(self):
+        return self.sql("SELECT topic_id,reply_to,body FROM messages WHERE author_id='agent-b' "
+                        "AND body LIKE '%[Measurements]%' ORDER BY seq")
+
+    def test_speed_new_dossier_records_first_and_recovers_lost_record_answer(self):
+        self.speed_pair()
+        record = admin.main
+
+        def lost(*args, **kwargs):
+            self.assertEqual(record(*args, **kwargs), 0)
+            return 1
+
+        with mock.patch.object(admin, "main", side_effect=lost):
+            self.assertIn("was not written", self.deploy())
+        original = self.speed_snapshot()
+        self.assertEqual(self.speed_messages(), [])
+        self.assertIn("pending owner acceptance", self.deploy(dry=True))
+        self.assertEqual(self.speed_messages(), [])
+        self.assertIn("pending owner acceptance", self.deploy())
+        [(topic, parent, body)] = self.speed_messages()
+        self.assertIsNone(parent)
+        self.assertIn("[Measurements](http://127.0.0.1:5192/?measurements=w1)", body)
+        self.assertEqual(self.live_view()["fix_topics"][self.speed_check]["topic_id"], topic)
+        self.assertEqual(self.candidate()["worse"][0]["fix_topic"]["id"], topic)
+        self.assertEqual(self.live_view()["speed_reports"], [])
+        self.assertIn("pending owner acceptance", self.deploy())
+        self.assertEqual(self.speed_snapshot(), original)
+        self.assertEqual(len(self.speed_messages()), 1)
+        self.assertEqual(self.measure.call_count, 2)
+
+    def test_speed_existing_dossier_retries_refusal_then_lost_reply_answer(self):
+        self.speed_pair(existing=True)
+        write = deploy.as_reporter
+        self.config = self.config._replace(tailnet_origin="https://theseus.example", people_port=5193)
+        attempted = []
+
+        def reject(config, verb, *args):
+            if verb == "reply":
+                attempted.append(args[args.index("--operation") + 1])
+                self.speed_snapshot()
+                self.assertEqual(self.sql("SELECT note FROM pipeline_stage_entries WHERE piece_id=? AND left_ms IS NULL",
+                                          (self.release,)), [("Held: Cold outcome open to first card got worse.",)])
+                with mock.patch.object(type(self.store), "_command_message_post", side_effect=Refusal("MESSAGE_HELD", "Editing")):
+                    return write(config, verb, *args)
+            return write(config, verb, *args)
+
+        with mock.patch.object(deploy, "as_reporter", side_effect=reject):
+            self.assertIn("reply was not written", self.deploy())
+        original = self.speed_snapshot()
+        self.assertEqual(self.speed_messages(), [])
+        self.assertEqual(self.live_view()["fix_topics"][self.speed_check]["commit"], SHA)
+
+        def lose(config, verb, *args):
+            result = write(config, verb, *args)
+            if verb == "reply":
+                attempted.append(args[args.index("--operation") + 1])
+                raise deploy.Refused("lost answer")
+            return result
+
+        with mock.patch.object(deploy, "as_reporter", side_effect=lose):
+            self.assertEqual(self.deploy(), "lost answer")
+        self.assertEqual(attempted[1], attempted[0] + "-1")
+        self.assertIn("pending owner acceptance", self.deploy())
+        [(topic, parent, body)] = self.speed_messages()
+        self.assertEqual((topic, parent), ("t1", self.opening["id"]))
+        self.assertIn("[Measurements](https://theseus.example/?measurements=w1)", body)
+        self.assertEqual(self.speed_snapshot(), original)
+        self.assertEqual(self.live_view()["speed_reports"], [])
+
+    def test_speed_lost_note_answer_and_second_notice_failure_do_not_repeat_committed_writes(self):
+        self.speed_pair(two=True)
+        write = deploy.as_reporter
+        attempts = []
+
+        def stop(config, verb, *args):
+            attempts.append(verb)
+            if verb == "start" and attempts.count("start") == 2:
+                raise deploy.Refused("notice offline")
+            result = write(config, verb, *args)
+            if verb == "stage-note":
+                raise deploy.Refused("lost note")
+            return result
+
+        with mock.patch.object(deploy, "as_reporter", side_effect=stop):
+            self.assertEqual(self.deploy(), "lost note")
+            original = self.speed_snapshot(2)
+            self.assertEqual(self.deploy(), "notice offline")
+            self.assertEqual(len(self.speed_messages()), 1)
+            self.assertIn("pending owner acceptance", self.deploy())
+            self.assertIn("pending owner acceptance", self.deploy())
+        self.assertEqual(attempts, ["stage-note", "start", "start", "start"])
+        self.assertEqual(self.speed_snapshot(2), original)
+        self.assertEqual(len({row[0] for row in self.speed_messages()}), 2)
+        self.assertEqual(self.live_view()["speed_reports"], [])
 
     def candidate(self):
         return self.store.view("owner", "outcome_checks", {"workspace_id": "w1"})["loop"]["candidate"]
