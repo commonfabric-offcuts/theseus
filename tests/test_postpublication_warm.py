@@ -54,7 +54,8 @@ class WarmPass(fixture.Seat):
         self.database.parent.mkdir()
         self.database.write_bytes(b'x' * (2 * warm_database.BLOCK + 17))
         self.claim = self.folder / 'warm-9.started'
-        self.proof = dict(release=9, items=[1300], runtime={'observed': 'live'}, commit='a' * 40)
+        self.proof = dict(release=9, items=[1300], instance_id='landing-fixture',
+                          runtime={'observed': 'live'}, commit='a' * 40)
         self.complete()
         self.enter(patch.dict(os.environ, {'THESEUS_LOCK_DIR': self.env['THESEUS_LOCK_DIR']}))
         self.pressure = self.enter(patch.object(warm_database, 'pressure', return_value=b'1'))
@@ -157,6 +158,14 @@ class WarmPass(fixture.Seat):
             self.read()
         self.assertFalse(self.claim.exists())
 
+    def test_receipt_for_another_instance_cannot_authorize_a_read(self):
+        self.proof['instance_id'] = 'a-different-instance'
+        self.complete()
+        with self.assertRaisesRegex(ValueError, 'different verified instance'):
+            self.read()
+        self.pressure.assert_not_called()
+        self.assertFalse(self.claim.exists())
+
     def test_either_foreign_lock_stops_publication_even_with_environment_hint(self):
         with patch.dict(os.environ, {'LANDING_LOCK_HELD': '1'}):
             for name in self.warm.LOCKS:
@@ -203,3 +212,53 @@ class WarmPass(fixture.Seat):
             with self.assertRaisesRegex(OSError, 'shrank'):
                 self.read()
         self.assertEqual(self.read()['status'], 'already started')
+
+
+class ResumedGroup(fixture.Seat):
+    def test_group_retry_preserves_the_wrappers_locks_across_python_and_bash(self):
+        import release_group
+        import warm_database
+
+        # Use an isolated checkout, verification and cleanup. Exercise the real
+        # parent, publisher, profile checks, locks and read in separate processes.
+        live = self.settings['live']
+        subprocess.run(['git', '-C', live, 'init', '-q'], check=True)
+        subprocess.run(['git', '-C', live, '-c', 'user.name=Fixture', '-c', 'user.email=a@example.test',
+                        'commit', '-qm', 'synthetic', '--allow-empty'], check=True)
+        head = subprocess.check_output(['git', '-C', live, 'rev-parse', 'HEAD'], text=True).strip()
+        database = Path(self.settings['instance']) / 'data.sqlite3'
+        database.parent.mkdir()
+        database.write_bytes(b'fixture')
+        folder = Path(self.settings['work']) / '1300-1301-land'
+        attempt = folder / 'attempts' / 'initial'
+        attempt.mkdir(parents=True)
+        (folder / 'SPEC.json').write_text('{"items":[1300,1301],"source_piece_ids":["a","b"],"release":9}')
+        (folder / 'deploy').mkdir()
+        (folder / 'deploy/10-verify.json').write_text('{"deployed_at":"2026-12-26T17:30:00-08:00"}')
+        first = folder / 'publish-first'
+        first.mkdir()
+        (first / 'published-release').write_text('9\n')
+        (first / 'cleanup.exit').write_text('1\n')
+        (self.kit / 'release_group.py').write_text('import sys\nassert sys.argv[1] == "verify-publication"\n')
+        proof = dict(release=9, items=[1300, 1301], instance_id='landing-fixture',
+                     runtime={'observed': 'live'}, commit=head)
+        (self.kit / 'verify_published_release.py').write_text(
+            f"import sys\nfrom pathlib import Path\nPath(sys.argv[4]).write_text({json.dumps(proof)!r})\n"
+            "print('verified published release')\n")
+        (self.kit / 'cleanup_released_work.py').write_text("print('cleaned')\n")
+        helper = self.kit / 'warm_database.py'
+        helper.rename(self.kit / 'reader.py')
+        helper.write_text("import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).parent))\n"
+                          "import reader\nreader.pressure = lambda: b'1'\nsys.exit(reader.main(sys.argv[1:]))\n")
+        with patch.dict(os.environ, self.env, clear=True), patch.object(release_group, 'KIT', self.kit), \
+                patch.object(release_group, 'verified_release', return_value={'attempt': attempt}), \
+                warm_database.host_work.lock('landing-pending', fcntl.LOCK_EX) as pending, \
+                warm_database.host_work.lock('landing-running', fcntl.LOCK_EX) as running:
+            for fd in (pending, running):
+                os.write(fd, b'{"label":"9 1300"}')
+            self.assertEqual(release_group.publish_recorded(folder), 0)
+            self.assertEqual(release_group.publish_recorded(folder), 0)
+        receipt, = folder.glob('publish-*/warm-database.out')
+        self.assertEqual(json.loads(receipt.read_text())['bytes'], len(b'fixture'))
+        self.assertEqual((receipt.parent / 'warm-database.exit').read_text(), '0\n')
+        self.assertEqual((folder / 'warm-9.started').read_text().strip(), receipt.parent.name)

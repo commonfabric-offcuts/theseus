@@ -186,7 +186,8 @@ historical evidence.
 
 After cleanup succeeds, `publish.sh` writes the release number to
 `postpublication-complete`. In that same attempt the kit checks both exit
-receipts, current service verification and the Live commit. With normal
+receipts, current service verification, the instance ID against the
+landing profile and the Live commit. With normal
 macOS memory pressure it reads the selected instance’s `data.sqlite3`
 sequentially once, up to its size at open. The landing’s own exclusive
 pending and running locks cover both backups and publication. Standalone

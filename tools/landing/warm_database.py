@@ -77,6 +77,13 @@ def read_json(path):
         return json.load(source)
 
 
+def check_receipt(path, expected):
+    with regular_file(path) as source:
+        if source.read(64).strip() != expected or source.read(1):
+            raise ValueError('invalid ' + path.name)
+        return os.fstat(source.fileno()).st_mtime_ns // 1_000_000
+
+
 def warm(settings, publication, release):
     folder = publication.parent
     if (publication != publication.resolve(strict=True) or not publication.name.startswith('publish-')
@@ -86,16 +93,16 @@ def warm(settings, publication, release):
     if type(release) is not int or release < 1 or spec['release'] != release:
         raise ValueError('different release')
     with publication_locks(f"{release} {spec['items'][0]}"):
-        for name, value in [('verify.exit', '0'), ('cleanup.exit', '0'), ('postpublication-complete', str(release))]:
-            with regular_file(publication / name) as source:
-                if source.read(64).strip() != value.encode() or source.read(1):
-                    raise ValueError('invalid ' + name)
-                marker_ms = os.fstat(source.fileno()).st_mtime_ns // 1_000_000
+        check_receipt(publication / 'verify.exit', b'0')
+        check_receipt(publication / 'cleanup.exit', b'0')
+        marker_ms = check_receipt(publication / 'postpublication-complete', str(release).encode())
         verified = read_json(publication / 'RELEASE-VERIFICATION.json')
         if (verified['release'] != release or verified['runtime']['observed'] != 'live'
                 or verified['items'] != spec['items']):
             raise ValueError('not the current verified publication')
-        config.cli(settings)  # Validate the private profile and database path without running the CLI.
+        path, instance_id = config.checked_database(settings)
+        if not instance_id or verified['instance_id'] != instance_id:
+            raise ValueError('different verified instance')
         head = subprocess.check_output(['git', '-C', settings['live'], 'rev-parse', 'HEAD'],
                                        text=True, timeout=5, stderr=subprocess.PIPE).strip()
         if head != verified['commit']:
@@ -105,7 +112,7 @@ def warm(settings, publication, release):
         claim = folder / f'warm-{release}.started'
         if pressure() != b'1':
             raise ValueError('memory pressure is not normal')
-        with regular_file(Path(settings['instance']).resolve(strict=True) / 'data.sqlite3') as database:
+        with regular_file(path) as database:
             size = os.fstat(database.fileno()).st_size
             if not size:
                 raise ValueError('empty database')
