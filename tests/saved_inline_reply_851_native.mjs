@@ -39,8 +39,14 @@ export async function savedInlineReply851Checks(
         assert.deepEqual(saved.source_ref, { kind: 'message', id: ids[key] });
         assert.equal(saved.destination.topic_id, topic);
       };
-      const restored = () => until(() => p.evaluate(`(()=>{const expected=${JSON.stringify(['first', 'second'].map(key => [ids[key], bodies[key]]))};
-        return expected.every(([id,body])=>{const f=document.getElementById('reply-'+id+'-writing-body');return f?.getClientRects().length&&f.value===body})})()`), name + ': both exact saved fields show');
+      const restored = (keys = ['first', 'second']) => until(() => p.evaluate(`(() => {
+        const expected = ${JSON.stringify(keys.map(key => [ids[key], bodies[key]]))};
+        return expected.every(([id, body]) => {
+          const field = document.getElementById('reply-' + id + '-writing-body');
+          return field?.getClientRects().length && field.value === body &&
+            field.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        });
+      })()`), name + ': exact saved fields are visible for ' + keys.join(' and '));
       const replace = async (selector, text) => {
         await into(p, device, selector); await p.key('a', 4);
         if (text) await p.send('Input.insertText', { text }); else await p.key('Backspace');
@@ -149,7 +155,7 @@ export async function savedInlineReply851Checks(
         await replace(field('first'), '');
         await until(async () => (await read('first')).draft.body === '', 'cleared reply reaches real Core');
         await reload();
-        await until(() => p.evaluate(`document.body.dataset.ready==='true'&&document.querySelector(${JSON.stringify(field('second'))})?.value===${JSON.stringify(bodies.second)}`), 'remaining saved reply restores');
+        await restored(['second']);
         assert.equal(await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(field('first'))}))`), false, 'cleared draft opens nothing after reload');
         phases.push('cleared draft stays empty after reload');
 
