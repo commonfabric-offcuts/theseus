@@ -2,7 +2,7 @@
 // authority to answer, move or mark anything beyond the normal page actions.
 import { answerFeedback, instantAnswer, watchAnswerFeedback } from './answer-feedback.mjs';
 import { snoozeChip, wakeWords } from './ask-snooze.mjs';
-import { snoozeOwner, choiceControls, noResponseChip } from './ask-choice-controls.mjs';
+import { snoozeOwner, choiceControls, isDismissOnlyChat, noResponseChip } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { askPreview, fillAskOpening } from './ask-preview.mjs';
 import { replyWords } from './reply-basis.mjs';
@@ -417,9 +417,15 @@ function cardFor(doc, data, context) {
     const projected = item?.preview && item.reply_words_preview;
     const body = item?.body && replyWords(item.body, item.reply_basis, item.author_kind === 'agent' && !!item.reply_to);
     const content = (body ?? '') + (projected?.tail ?? '');
-    const preview = content && askPreview(doc, { body: content, truncated: projected?.partial ?? item.preview }, prompt || null);
+    // More and Less rerender public previews. Keep the owner's loaded
+    // chat title in place when the disclosure opens, closes or refreshes.
+    const preview = !choice?.group_chat && content &&
+      askPreview(doc, { body: content, truncated: projected?.partial ?? item.preview }, prompt || null);
     const description = waitingQuestion(doc, ask, prompt, item?.revision, !rich && !workspaceId, preview);
     const plainWords = description.querySelector('.ask-prompt')?.textContent ?? description.textContent;
+    // In the deeper view the title shares the question with a byline.
+    const chatHeading = choice?.group_chat && (rich || workspaceId) ? node('span', 'wh-chat-heading', plainWords) : null;
+    if (chatHeading) description.replaceChildren(chatHeading);
     const detail = node('div', 'wh-detail');
     detail.append(nameOf(ask.by));
     if (Number.isSafeInteger(ask.since_ms)) detail.append(' · ', timeNode(ask.since_ms, doc));
@@ -444,9 +450,16 @@ function cardFor(doc, data, context) {
     if (question?.snooze?.woke_ms) detail.append(node('span', 'wh-wake', wakeWords(question.snooze)));
     const actions = node('div', 'wh-actions');
     const controls = { viewer, topicId: workspaceId ? ask.topic_id : topicId, nameOf, current: () => current() && card.isConnected, showReason: false };
+    if (choice?.group_chat) {
+      // Let the link take its accessible name from the loaded title.
+      if (chatHeading) description.querySelector('.wh-ask')?.removeAttribute('aria-label');
+      // An open disclosure can reuse the previous heading on refresh.
+      controls.chatCard = { get heading() { return chatHeading ?? entry.querySelector('.wh-question') ?? description; } };
+    }
     let answers;
-    const canReply = !readOnly && item && !question.archived && !ask.checking;
-    if (canReply) {
+    const canAnswer = !readOnly && item && !question.archived && !ask.checking;
+    const canReply = canAnswer && !isDismissOnlyChat(choice);
+    if (canAnswer) {
       if (choice?.can_choose) {
         // The answered row leaves this list. Complete any Wiki navigation
         // from the confirmed receipt even if the Record is off page.
@@ -648,6 +661,10 @@ export class TopicWheelhouse {
     this.updateMap = null;
   }
 
+  savedDepth() {
+    try { return localStorage.getItem(this.key + '-depth'); } catch { return null; }
+  }
+
   showFeed(host) {
     if (this.visit?.host !== host) this.show(host, host, { feed: true });
   }
@@ -720,10 +737,8 @@ export class TopicWheelhouse {
     let rich = Boolean(this.options.workspaceId);
     const canChangeDepth = feed || !this.options.workspaceId;
     if (canChangeDepth) {
-      try {
-        const depth = localStorage.getItem(this.key + '-depth');
-        if (depth === 'rich' || depth === 'light') rich = depth === 'rich';
-      } catch {}
+      const depth = this.savedDepth();
+      if (depth === 'rich' || depth === 'light') rich = depth === 'rich';
     }
     this.visit = { host, looked, feed, rich, canChangeDepth, opening, showAll: false, disclosures: new Map(), fallback: [...host.childNodes] };
     this.refresh();
@@ -932,8 +947,7 @@ export class TopicWheelhouse {
         if (!data.messages?.has(id) || !visit.askIds.has(id)) visit.disclosures.delete(id);
       }
       this.menu?.close();
-      const { card, updateMap } = cardFor(doc, data, context);
-      this.menu = context.menu;
+      let card, updateMap;
       this.observer?.disconnect();
       visit.failedOpening = false;
       const paint = () => {
@@ -945,6 +959,10 @@ export class TopicWheelhouse {
         // Revealing the caught-up questions above the rich card changes
         // its offset. Hold the depth control if the reader is still on it.
         const anchor = view && !feed && keepDepth && switching.getBoundingClientRect();
+        // Building the new summary moves the existing More button out of
+        // the old one. Measure the feed before even that first layout change.
+        ({ card, updateMap } = cardFor(doc, data, context));
+        this.menu = context.menu;
         place(card);
         if (view && view.scrollY !== top) view.scrollTo({ top, behavior: 'instant' });
         if (anchor) {

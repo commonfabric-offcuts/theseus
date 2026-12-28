@@ -1,3 +1,4 @@
+import { cardTypeCases, startCardTypeProbe, assertCardTypeHeld, assertListOpening } from './card_type_probe.mjs';
 import { knowledge, tileFor, workspaceRow, showWorkspace, showKnowledge, revealTile, chooseSheetAction, pageAction, showSheetCards, sheetPage } from './notebook_view_native.mjs';
 import { notebookDraft827Checks } from './notebook_menu_draft_827_native.mjs';
 import assert from 'node:assert/strict';
@@ -995,10 +996,32 @@ export async function notebookChecks({ check, page, until, control, view, facts,
 
   // Item 644: a click is not a request to reveal the whole card. In particular a long
   // card may already extend above and below the viewport when its composer opens.
+  const cardCases = [];
   for (const width of [320, 375, 390, 1280]) for (const theme of ['light', 'dark']) for (const state of ['normal', 'saving', 'refused', 'read-only', 'empty', 'error']) for (const surface of ['page', 'sheet']) {
-    await check(`notebook item 644 ${width} ${theme} ${state} ${surface}: opening, using and closing a card composer holds the page`, async () => {
-      const id = `item-644-card-${width}-${theme}-${state}-${surface}`;
-      const body = state === 'empty' ? '## Empty\n' : '## Long card\n\n' + Array.from({length: 36}, (_, i) => `Line ${i + 1} stays where it was.`).join('\n\n') + '\n\n## Next\n\nUntouched.\n';
+    cardCases.push({width, theme, state, surface});
+  }
+  cardCases.push(...cardTypeCases(process.env.AIM_NOTEBOOK_TYPE_MATRIX === '1'));
+  for (const width of [320, 390]) for (const look of ['black', 'paper']) {
+    cardCases.push({width, look, type: 'system', theme: look === 'black' ? 'dark' : 'light', pointer: 'touch',
+      state: look === 'black' ? 'error' : 'normal', surface: 'sheet', variant: 'wrap'});
+  }
+  for (const variant of ['list', 'list-wrap']) for (const width of [320, 390]) {
+    cardCases.push({width, variant, look: width === 320 ? 'black' : 'paper', type: 'system', pointer: 'touch',
+      theme: width === 320 ? 'dark' : 'light', state: width === 320 ? 'error' : 'normal', surface: 'sheet'});
+  }
+  cardCases.push({width: 1280, look: 'black', type: 'system', theme: 'dark', pointer: 'mouse',
+    state: 'error', surface: 'sheet', variant: 'dock'});
+  for (const {width, theme, state, surface, look, type, pointer, variant} of cardCases) {
+    const touch = pointer ? pointer === 'touch' : width < 760;
+    const label = look ? ['item 1978', variant, look, type, pointer].filter(Boolean).join(' ') : 'item 644';
+    await check(`notebook ${label} ${width} ${theme} ${state} ${surface}: opening, using and closing a card composer holds the page`, async () => {
+      const id = `${label.replaceAll(' ', '-')}-card-${width}-${theme}-${state}-${surface}`;
+      const image = look ? id : `item-644-${width}-${theme}-${state}-${surface}`;
+      const list = variant === 'list' || variant === 'list-wrap';
+      const title = variant === 'list-wrap' ? 'Long card — Notes for our next design review' : 'Long card';
+      const lines = Array.from({length: 36}, (_, i) => `Line ${i + 1} stays where it was.`);
+      const words = list ? lines.map(line => '- ' + line).join('\n') : lines.join('\n\n');
+      const body = state === 'empty' ? '## Empty\n' : `## ${title}\n\n${words}\n\n## Next\n\nUntouched.\n`;
       let topic = 't1';
       if (state === 'read-only') {
         const room = await control({method:'agent_topic',operation_id:id+'-topic',title:'Read only card',body:'Read here.',team:true,watching:true});
@@ -1007,6 +1030,13 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         assert.equal((await view('memory_current',{item_id:id})).reader_may_write,false);
       } else assert.equal((await control({method:'outcome_reference',operation_id:id,item_id:id,title:'Card composer',body})).status,'committed');
       const p = await page(id, null, true, {url: surface === 'page' ? `${facts.origin}/?cards=${id}&view=cards` : `${facts.origin}/?topic=${topic}&page=${id}`, beforeNavigate: async q => {
+        if (look) await q.send('Page.addScriptToEvaluateOnNewDocument', {source: `
+          const settings = {'theseus-look': '${look}', 'theseus-type': '${type === 'system' ? '' : type}'};
+          const previous = Object.keys(settings).map(k => [k, localStorage.getItem(k)]);
+          for (const [k,v] of Object.entries(settings)) localStorage.setItem(k, v);
+          window.restoreCardSettings = () => {
+            for (const [k,v] of previous) v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v);
+          };`});
         await q.send('Page.addScriptToEvaluateOnNewDocument', {source: `
           const state=${JSON.stringify(state)}, originalFetch=fetch.bind(globalThis);
           globalThis.fetch=async(...args)=>{let e;try{e=JSON.parse(args[1]?.body)}catch{}
@@ -1014,6 +1044,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
               window.item644Attempt=e;
               if(state==='saving')await new Promise(done=>window.item644Release=done);
               if(state==='error'){
+                if(${Boolean(look)} && !window.item644Missed)await new Promise(done=>window.releaseCardRefusal=done);
                 if(!window.item644Missed){window.item644Missed=true;throw Error('Item 644 isolated network refusal');}
                 return new Response(JSON.stringify({error:{code:'REQUEST_UNCONFIRMED',message:'Item 644 isolated network refusal'}}),{status:503,headers:{'Content-Type':'application/json'}});
               }
@@ -1021,10 +1052,19 @@ export async function notebookChecks({ check, page, until, control, view, facts,
             }
             return originalFetch(...args);
           };`});
-        await q.send('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 760});
+        await q.send('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: touch});
         await q.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: theme}]});
-        if (width < 760) await q.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
+        if (touch) await q.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
       }});
+      if (look) {
+        const actual = await p.evaluate(`(() => {
+          restoreCardSettings();
+          const data = document.documentElement.dataset;
+          return [innerWidth, data.look, data.type || 'system', matchMedia('(pointer: coarse)').matches,
+            matchMedia('(prefers-color-scheme: dark)').matches];
+        })()`);
+        assert.deepEqual(actual, [width, look, type, touch, theme === 'dark'], 'the requested look, width and pointer are active');
+      }
       if (surface === 'sheet') await showSheetCards(p, until);
       const host = surface === 'page' ? '#deck-page' : sheetPage;
       const evaluate = expression => p.evaluate(expression.replaceAll('#deck-page', host));
@@ -1046,6 +1086,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
             requestAnimationFrame(()=>{trail.running=false;spacer.remove();owner.scrollTop=top;resolve({applied,trail});});
           });
         })`);
+        if (look) observations.push({id, control});
         assert.equal(control.applied, 350, 'B1: the 350px mutation applied to the sheet scroll owner');
         assert.equal(cardScrollHeld(control.trail), false, 'B1: the every-frame predicate must reject the transient sheet-page jump');
       }
@@ -1060,11 +1101,13 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       // Finish the opening layout and disclosure before the native gesture.
       // Start the sampler only after the requested position holds. There are
       // no corrective scrolls between the press and the last sampled frame.
+      // A second pass can leave the title visible beneath the sheet header.
+      const inset = variant || (look && process.env.AIM_NOTEBOOK_TITLE_IN_VIEW === '1') ? 10 : 40;
       const position = `(()=>{
         const c=document.querySelector('#deck-page .deck-card'), port=${surface==='page'?'document.scrollingElement':"document.querySelector('#deck-page')"};
         const top=port===document.scrollingElement?0:port.getBoundingClientRect().top;
         const offset=c.getBoundingClientRect().top-top;
-        const target=Math.max(0,Math.min(port.scrollHeight-port.clientHeight,port.scrollTop+offset+${state==='empty'?-60:40}));
+        const target=Math.max(0,Math.min(port.scrollHeight-port.clientHeight,port.scrollTop+offset+${state==='empty'?-60:inset}));
         if(Math.abs(port.scrollTop-target)>1) {
           port.scrollTo({top:target,behavior:'instant'});
           return null;
@@ -1078,19 +1121,28 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         previousPosition = current;
         return stableFrames >= 3;
       }, 'the expanded card settles at the requested starting position');
-      await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-before`);
+      const resting = look && await evaluate(`(() => {
+        const {fontFamily, fontSize, lineHeight} = getComputedStyle(document.querySelector('#deck-page .deck-card > .deck-words'));
+        const probe = (${startCardTypeProbe.toString()})('#deck-page', 'Kept words', ${JSON.stringify(list ? title : null)});
+        const {title} = probe.first;
+        if (${variant === 'dock'}) probe(); // Moving to a window deliberately changes the top.
+        else window.stopOpeningProbe = probe;
+        return {fontFamily, fontSize, lineHeight, title, root: getComputedStyle(document.documentElement).fontSize};
+      })()`);
+      await shot(p, `${image}-card-before`);
       await evaluate(`(window.item644=(${startCardScrollProbe.toString()})(),true)`);
       await evaluate("(document.addEventListener('click',event=>window.item644Pressed=event.target.closest('.deck-card')===document.querySelector('#deck-page .deck-card'),{once:true,capture:true}),true)");
       const at = await evaluate(`(()=>{
         const c=document.querySelector('#deck-page .deck-card'),r=c.getBoundingClientRect();
         const top=${surface==='page'?'0':"document.querySelector('#deck-page').getBoundingClientRect().top"};
-        const x=r.left+30,y=Math.max(top+60,r.top+Math.min(80,r.height/2));
+        const bullet=${list} && c.querySelector('.deck-words > .md-list:first-child > .md-item:nth-child(3) > .md-item-words').getBoundingClientRect();
+        const x=bullet ? bullet.left+28 : r.left+30,y=bullet ? bullet.top+12 : Math.max(top+60,r.top+Math.min(80,r.height/2));
         return {x,y,offset:r.top-top,onCard:document.elementFromPoint(x,y)?.closest('.deck-card')===c};
       })()`);
       assert.equal(at.onCard,true,'the native pointer is over the measured card');
       if (state!=='empty') assert.ok(at.offset<0,'the long card starts above the scroll port: '+JSON.stringify(at));
       const point = {x:at.x,y:at.y};
-      if (width < 760) {
+      if (touch) {
         await p.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[point]});
         await p.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
       } else for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', {type,...point,button:'left',clickCount:1});
@@ -1098,20 +1150,60 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       if (state === 'read-only') {
         assert.equal(await evaluate("Boolean(document.querySelector('#deck-page .deck-writing'))"), false, 'a read-only card opens no composer');
         assert.equal((await view('memory_current', {item_id:id})).body, body, 'read-only makes no revision');
-        await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-after`);
+        await shot(p, `${image}-card-after`);
         const trail = await evaluate('(item644.running=false,item644)');
         assert.ok(cardScrollHeld(trail), JSON.stringify(trail));
         assert.deepEqual(p.errors, []); await p.close(); return;
       }
       await until(() => evaluate("document.activeElement.matches('#deck-page .deck-writing .deck-editor')"), 'the card opens under the native press');
-      await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-writing`);
-      await p.send('Input.insertText', {text: 'Kept words'});
+      if (variant === 'dock') {
+        // Moving windows is deliberate. Check identity, focus and caret at
+        // each handoff, then sample the docked save through Done.
+        assert.ok(cardScrollHeld(await evaluate('(item644.running=false,item644)')), 'the initial press holds before moving windows');
+        const caret = await evaluate(`(() => {
+          window.movingEditor = document.activeElement;
+          return movingEditor.selectionStart;
+        })()`);
+        for (const [button, root] of [['#notebook-sheet-dialog .notebook-sheet-pop', '.notebook-window-page'], ['.notebook-window-dock', host]]) {
+          await p.point(button);
+          await until(() => p.evaluate(`movingEditor.closest('${root}') && document.activeElement === movingEditor && movingEditor.selectionStart === ${caret}`), 'the moving editor keeps its caret');
+        }
+        await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
+        await evaluate(`(window.item644=(${startCardScrollProbe.toString()})(),true)`);
+      }
+      await shot(p, `${image}-card-writing`);
+      const insertion = variant === 'wrap' ? ' — Kept words for our next design review' : 'Kept words';
+      if (variant === 'wrap') await evaluate(`(() => {
+        const f = document.activeElement, end = f.value.indexOf('\\n');
+        f.setSelectionRange(end, end);
+      })()`);
+      await p.send('Input.insertText', {text: insertion});
+      const caretPosition = () => evaluate(`(() => {
+        const f = document.querySelector('#deck-page .deck-writing .deck-editor'), s = getSelection();
+        if (document.activeElement !== f || !s.isCollapsed || !f.contains(s.focusNode)) return null;
+        const r = s.getRangeAt(0).getBoundingClientRect(), port = document.querySelector('#deck-page').getBoundingClientRect();
+        return r.height && r.top >= port.top && r.bottom <= port.bottom ? [f.selectionStart, r.left, r.top, r.bottom] : null;
+      })()`);
+      let typedCaret;
+      if (look) {
+        await evaluate(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => {
+          window.opening = window.stopOpeningProbe?.();
+          window.stopTypeProbe = (${startCardTypeProbe.toString()})('#deck-page', ${JSON.stringify(insertion)}, ${JSON.stringify(list ? title : null)});
+          done(true);
+        })))`);
+        await shot(p, `${image}-card-typed`);
+        if (variant === 'dock') typedCaret = await caretPosition();
+        if (state === 'error') {
+          await until(() => evaluate("typeof window.releaseCardRefusal==='function'"), 'the attempted save is pending');
+          await evaluate('(releaseCardRefusal(),true)');
+        }
+      }
       if (state === 'saving') {
         const busy = surface === 'sheet'
           ? `document.querySelector('#notebook-sheet-dialog .notebook-save-dot[data-save=saving][aria-label=Saving]')?.getClientRects().length`
           : `document.querySelector('#deck-page .deck-status').textContent.includes('Saving')`;
         await until(() => evaluate(`typeof window.item644Release==='function' && ${busy}`), 'saving is visibly busy');
-        await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-busy`);
+        await shot(p, `${image}-card-busy`);
         await evaluate('(item644Release(),true)');
       }
       let retained;
@@ -1125,7 +1217,13 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         retained = await evaluate("document.querySelector('#deck-page .deck-writing .deck-editor').value");
         assert.ok(retained.includes('Kept words'), 'refusal keeps the words');
       } else await until(async () => (await view('memory_current', {item_id:id})).body.includes('Kept words'), 'the words save without leaving the card');
-      await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-saved`);
+      await shot(p, `${image}-card-saved`);
+      if (variant === 'dock') {
+        const recoveryCaret = await caretPosition();
+        observations.push({id, typedCaret, recoveryCaret});
+        assert.ok(typedCaret, 'the docked caret is visible');
+        assert.deepEqual(recoveryCaret, typedCaret, 'recovery keeps the focused caret in place');
+      }
       // Done commits the rendered editor. Escape is cancellation (524fcaa56).
       await p.key('Enter', 4);
       if (state === 'refused') {
@@ -1133,9 +1231,31 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
         assert.deepEqual(await evaluate("((f)=>[f.readOnly,f.value])(document.querySelector('#deck-page .deck-writing .deck-editor'))"),[true,retained]);
       } else await until(() => evaluate("!document.querySelector('#deck-page .deck-writing')"), 'the card composer closes');
-      await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-after`);
+      await shot(p, `${image}-card-after`);
+      if (look) await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
       const trail = await evaluate('(item644.running=false,item644)');
+      const samples = look && await evaluate('stopTypeProbe()');
+      const opening = look && variant !== 'dock' ? await evaluate('window.opening') : [];
+      if (look) observations.push({id, resting, samples, trail, opening});
       assert.ok(cardScrollHeld(trail), `the page holds on every frame: ${JSON.stringify(trail)}`);
+      if (look) {
+        const phone = touch || width <= 760;
+        assert.ok(resting.title?.length, 'the title is measurable before editing');
+        if (variant === 'wrap') {
+          assert.equal(resting.title.length, 1);
+          assert.equal(new Set(samples[0].inserted.map(r => r[1])).size, 2, 'typing extends the title to two lines');
+        }
+        if (list) {
+          assertListOpening([...opening, ...samples], variant === 'list-wrap' ? 2 : 1);
+          assert.ok(await evaluate("document.querySelector('#deck-page .deck-words > .md-list:first-child > .md-item:nth-child(3)')?.textContent.includes('Kept words')"),
+            'the native tap edited the third bullet');
+        }
+        assertCardTypeHeld(samples, {phone, restingTitle: resting.title, opening});
+        for (const key of ['fontFamily', 'fontSize', 'lineHeight']) assert.equal(samples[0][key], resting[key], 'opening keeps ' + key);
+        const normal = type === 'editorial' ? 16 : (look === 'paper' ? 1.04 : .92) * parseFloat(resting.root);
+        const expected = phone ? Math.max(16, normal) : normal;
+        assert.ok(Math.abs(parseFloat(resting.fontSize) - expected) < .01, 'preserve the reading size for this look');
+      }
       let after = await view('memory_current', {item_id:id});
       if (state === 'refused' || state === 'error') {
         assert.equal(after.body,body,'Done never records refused writing');

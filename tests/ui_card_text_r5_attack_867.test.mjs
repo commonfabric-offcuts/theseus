@@ -1,7 +1,7 @@
 // Retained review source SHA256 0c5c9cc4891ae4516c12c2f8ff101d75a49081e9b7bcc044dd70722101383117; adaptations: docs/card-text-review-867.json.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { text867 as port867, card, details, hidden, A, B, C, metaOf, parseDeck, cardDetails, stripDetails, CardTextProjection, cardText } from './fixtures/card_text_867.mjs';
+import { checkMissingSave867, text867 as port867, card, details, hidden, A, B, C, metaOf, parseDeck, cardDetails, stripDetails, CardTextProjection, cardText } from './fixtures/card_text_867.mjs';
 // Real writer notifications update the body projection, including metadata-only acts.
 async function text867(t,raw){const h=await port867(t,raw);h.w.changed=()=>{if(!h.w.closed)h.p.sync();};return h;}
 const D='c-44444444444444444444444444444444';
@@ -153,6 +153,7 @@ test('D3 id confirmed by Copy link, then offline Set color, then a keystroke IN 
  await swatch.onclick();
  console.log('D3 after color value',sh(metaOf(h.w.value.body)),'| base',sh(metaOf(h.w.base.content.body)));
  const rows=editWords(h,0,'one','one!');console.log('D3 typed in One',sh(rows));
+ await checkMissingSave867(h);
  h.api.command=send;await h.w.flush();await h.w.flush();
  console.log('D3 saved',sh(metaOf(h.w.base.content.body)));noDupSaved(h);
  assert.deepEqual(rows.map(r=>[r.id,r.color]),[[id,'green'],[B,'rose']],'the unconfirmed color survives a keystroke in its card after the id confirmed');
@@ -244,6 +245,7 @@ test('G1 offline Set color on the second id-less twin, type in it, paste a twin 
  h.p.switchView('text');
  let rows=editWords(h,1,'same','same!');console.log('G1 typed',sh(rows));assert.deepEqual(rows.map(r=>r.id),[null,id]);
  rows=pasteAt(h,1,twin);console.log('G1 pasted',sh(rows));assert.deepEqual(rows.map(r=>[r.id,r.color]),[[null,null],[null,null],[id,'green']]);
+ await checkMissingSave867(h);
  h.api.command=send;await h.w.flush();await h.w.flush();console.log('G1 saved',sh(metaOf(h.w.base.content.body)));noDupSaved(h);
  assert.deepEqual(metaOf(h.w.base.content.body).map(r=>[r.id,r.color]),[[null,null],[null,null],[id,'green']]);
 });
@@ -256,6 +258,7 @@ test('G2 offline Set color on an id-less card, then delete its heading in Text (
  const v=h.p.text.value,s=v.indexOf('## Second'),e=s+'## Second\n'.length;
  let rows=h.input(s,e,'','deleteContentBackward');console.log('G2 merged',sh(rows));assert.deepEqual(dupIds(h.w.value.body),[]);
  rows=h.input(s,s,'## Second\n','historyUndo');console.log('G2 undone',sh(rows));assert.deepEqual(dupIds(h.w.value.body),[]);
+ await checkMissingSave867(h);
  h.api.command=send;await h.w.flush();await h.w.flush();console.log('G2 saved',sh(metaOf(h.w.base.content.body)));noDupSaved(h);
  assert.deepEqual(metaOf(h.w.base.content.body).map(r=>[r.id,r.color]),[[A,'blue'],[id,'green']],'the unconfirmed color returns with its card on Undo');
 });
