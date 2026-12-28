@@ -79,8 +79,8 @@ ends card writing and its image picker cleanly.
 The writer checks a lost reply beside the writing, without adding a notice
 above the Outcomes list. **Check again** reads the original operation. If
 Core has no record of that operation, **Try again** sends the exact retained
-request. On reload, the journal checks first and resumes delivery only after
-that same answer. Closing the sheet keeps the journal and removes the
+request. Reloading checks the receipt and leaves an absent save for the
+writer to retry. Closing the sheet keeps the journal and removes the
 visible recovery controls with the page. Refreshing or closing may check
 the receipt without retrying a failed save. An unresolved local conflict
 waits for that receipt before offering the latest saved version. A receipt

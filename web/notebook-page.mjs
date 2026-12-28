@@ -1138,6 +1138,10 @@ export class NotebookPage extends DeckPage {
       w.checkRequired ? {label:'Check again',act:()=>w.flush()} : ()=>w.flush());
     else if(this.imageError)this.say(this.imageError,'attention');
     else if(w.readOnly)this.say(w.error??'Writing is paused. Your words are kept on this device.','attention',()=>w.retry());
+    else if(w.error && w.pending && w.conflict)this.say(w.checkRequired
+      ? 'Your writing conflicts with a save that hasn’t been confirmed.'
+      : 'Your writing conflicts with an unsaved change. Retry that change first.',
+      'attention',{label:w.checkRequired ? 'Check again' : 'Try again',act:()=>w.flush()});
     else if(w.error && w.checkRequired)this.say('Save unconfirmed. Your writing is kept on this device.',
       'attention',{label:'Check again',act:()=>w.flush()});
     else if(w.error && !changed)this.say(w.error,'attention',()=>w.flush());

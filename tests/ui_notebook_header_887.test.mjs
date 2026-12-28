@@ -131,6 +131,21 @@ test('887 actual Notebook writer drives grey, failure and retry to green without
   assert.equal(p.status.querySelector('button').textContent,'Try again');await p.status.querySelector('button').onclick();assert.ok(s.saved.querySelector('[data-save="saved"]'));
   assert.equal(w.dirty,false);assert.equal(w.base.content.body,w.value.body);assert.equal(calls[1].operation_id,calls[0].operation_id);
 });
+test('1989 a conflicted save shows one working check before offering the saved version',async t=>{
+  const {p}=await fixture(t);
+  p.holdPage=()=>()=>{};p.paintDraft=()=>{};p.paintImages=()=>{};p.paintPageState=()=>{};
+  p.list=p.node('ol');p.conflictPanel=p.node('section');
+  const w=p.writing;
+  let checks=0;
+  Object.assign(w,{conflict:{revision:1,content:{title:'Title',body:'Earlier'}},pending:{},hasLocal:true,
+    error:'Lost',checkRequired:true,flush(){checks++;}});
+  NotebookPage.prototype.writingChanged.call(p);
+  assert.equal(p.conflictPanel.hidden,true);assert.match(p.status.text,/conflicts/);
+  assert.deepEqual(p.status.querySelectorAll('button').map(b=>b.textContent),['Check again']);
+  p.status.querySelector('button').onclick();assert.equal(checks,1);
+  w.pending=null;w.checkRequired=false;w.error=null;NotebookPage.prototype.writingChanged.call(p);
+  assert.equal(p.status.querySelector('button'),null);assert.equal(p.conflictPanel.hidden,false);
+});
 test('887 actual view and writer notification hooks repaint header affordances',async t=>{
   const {sheet:s,p}=await fixture(t);
   p.textPanel=p.node('div');p.list=p.node('ol');p.keys=p.node('p');p.opening=p.node('div');p.deck={opening:''};p.viewButtons=[p.node('button'),p.node('button')];

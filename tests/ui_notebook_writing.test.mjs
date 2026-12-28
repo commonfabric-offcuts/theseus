@@ -60,7 +60,8 @@ for (const landed of [true,false]) test(landed
   f.api.view=(name,args)=>{if(name==='operation')checks.push(args);return view(name,args);};
   const next=await f.make();
   assert.deepEqual(checks,[{operation_id:request.operation_id}]);
-  assert.deepEqual(f.calls,landed ? [request] : [request,request]);
+  assert.deepEqual(f.calls,[request],'reopening only checks the receipt');
+  if (!landed) {await next.flush();assert.deepEqual(f.calls,[request,request]);}
   assert.equal(f.source().source_ref.revision,2,'retry creates no extra revision');
   assert.equal(next.value.body,'Typed after the loss'); await next.flush();
   assert.equal(f.source().body,'Typed after the loss'); assert.deepEqual(f.source().references,[{kind:'message',id:'evidence1'}]);
@@ -123,7 +124,9 @@ test('1989 reopening a recorded refusal holds the words for Try again without sc
   const next=await f.make();
   assert.equal(next.timer,null);assert.equal(next.error,'Refused');assert.equal(next.pending,null);
   await next.flush({automatic:true});assert.equal(f.calls.length,1);
-  await next.flush();assert.equal(f.source().body,'Still here');assert.notEqual(f.calls[0].operation_id,f.calls[1].operation_id);
+  next.close();const again=await f.make();
+  assert.equal(again.timer,null);assert.equal(again.error,'Refused');
+  await again.flush();assert.equal(f.source().body,'Still here');assert.notEqual(f.calls[0].operation_id,f.calls[1].operation_id);
 });
 
 test('1989 a conflict waits for the pending receipt before choosing the newest saved version', async t => {
@@ -162,14 +165,16 @@ test('1989 a refresh queued behind Check again leaves a scoped absence for an ex
   assert.deepEqual(w.pending,f.calls[0]);await w.flush();assert.deepEqual(f.calls[1],f.calls[0]);
 });
 
-test('1989 reopening an interrupted save checks first and only replays the frozen unknown operation', async t => {
+test('1989 reopening an interrupted save checks once and waits for Try again before replay', async t => {
   const f=fixture(t), c=await f.make(), command=f.api.command, view=f.api.view, calls=[];
   f.api.command=async()=>{throw Error('Not delivered');};
   c.edit({body:'Waiting'},c.capture());await c.flush();const sent=copy(c.pending);c.close();
   f.api.view=(name,args)=>{calls.push(name);return view(name,args);};
   f.api.command=e=>{calls.push('send');return command(e);};
   const next=await f.make();
-  assert.deepEqual(calls.slice(0,2),['operation','send']);assert.deepEqual(f.calls,[sent]);
+  assert.deepEqual(calls,['operation']);assert.deepEqual(f.calls,[]);assert.equal(next.checkRequired,false);
+  await next.flush({automatic:true});assert.deepEqual(f.calls,[]);
+  await next.flush();assert.deepEqual(calls,['operation','send']);assert.deepEqual(f.calls,[sent]);
   assert.equal(next.base.content.body,'Waiting');assert.equal(next.pending,null);
 });
 
