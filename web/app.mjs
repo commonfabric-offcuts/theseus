@@ -9430,17 +9430,17 @@ function submitEdit(session, act) {
     finishPaint(clock, session.presentation ? 'edit_reader_dom' : 'edit_card_dom');
   };
   // Observe the existing promise without making the save await diagnostics.
-  const failed = failure => timingCall(clock, 'finish', 'failed', failure);
+  const recordEditFailure = failure => timingCall(clock, 'finish', 'failed', failure);
   let result;
   try { result = act(clock); }
-  catch (error) { failed('unknown'); throw error; }
+  catch (error) { recordEditFailure('unknown'); throw error; }
   Promise.resolve(result).then(receipt => {
     if (writing.result) return;
     if (writing.state === 'unchanged') timingCall(clock, 'finish', 'incomplete', 'cancelled');
-    else if (writing.state === 'uncertain') failed('unknown');
-    else if (receipt || writing.state === 'busy' || writing.state === 'conflict') failed('refused');
-    else failed(writing.state === 'editing' || writing.state === 'refused' ? 'storage' : 'transport');
-  }, () => failed('unknown'));
+    else if (writing.state === 'uncertain') recordEditFailure('unknown');
+    else if (receipt || writing.state === 'busy' || writing.state === 'conflict') recordEditFailure('refused');
+    else recordEditFailure(writing.state === 'editing' || writing.state === 'refused' ? 'storage' : 'transport');
+  }, () => recordEditFailure('unknown'));
   return result;
 }
 async function editMessageInCard(id, point = null, surface = null, opening = null, operationId = null) {
