@@ -3,7 +3,8 @@ import { listen as documentListen } from '../web/in-place-navigation.mjs';
 import * as uploadState931 from '../web/upload-state.mjs';
 // Exercises actual app/inline-adapter functions below the native browser. Only
 // imports and auto-start are replaced; no product function body is copied.
-import test from 'node:test';
+import registerTest from 'node:test';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -74,9 +75,93 @@ function readReceipt({ instance_id, operation_id, kind, args, target }, acknowle
   return { instance_id, operation_id, kind, recorded: true, status: 'committed',
     result: { ...args, topic_id: target.topic_id, acknowledged } };
 }
+const fixtureResources = new AsyncLocalStorage();
+
+function test(name, run) {
+  return registerTest(name, withFixtureResources(run));
+}
+
+function withFixtureResources(run) {
+  return async t => {
+    const cleanups = [];
+    try {
+      return await fixtureResources.run(cleanups, () => run(t));
+    } finally {
+      // Tests that hold a reply or read release it in their own after hook.
+      // Register the fixture shutdown after those hooks have been registered.
+      t.after(() => {
+        while (cleanups.length) cleanups.pop()();
+      });
+    }
+  };
+}
+
+// The test runner can retain a finished after hook. Drop the callback and
+// its fixture as soon as the hook runs, including when it fails.
+function afterFixture(t, release) {
+  t.after(() => {
+    const run = release;
+    release = null;
+    return run();
+  });
+}
+
+function fixtureTasks() {
+  const scheduled = new Set(), listeners = [];
+  let closed = false;
+  const cancel = id => { scheduled.delete(id); clearImmediate(id); };
+  return {
+    schedule(callback, ...args) {
+      if (closed) return;
+      const id = setImmediate(() => {
+        scheduled.delete(id);
+        callback(...args);
+      });
+      scheduled.add(id);
+      return id;
+    },
+    cancel,
+    listen(target, name, callback, options) {
+      if (closed) return;
+      documentListen(target, name, callback, options);
+      listeners.push([target, name, callback, typeof options === 'boolean' ? options : Boolean(options?.capture)]);
+    },
+    close() {
+      closed = true;
+      for (const id of scheduled) cancel(id);
+      for (const [target, name, callback, capture] of listeners) {
+        EventTarget.prototype.removeEventListener.call(target, name, callback, { capture });
+      }
+      listeners.length = 0;
+    },
+  };
+}
+
+let appScript;
+function loadFixtureApp(context) {
+  if (!appScript) {
+    let source = webSource('app.mjs').replace(/^import [^;]*;\n/gm, '');
+    assert.equal(source.match(/^begin\(\);$/gm)?.length, 1);
+    source = source.replace(/^begin\(\);$/m, '');
+    appScript = new vm.Script(source + `\nglobalThis.wiring = { initialize, begin, toggleMark, readPage, sourceAttachments, initializeInlineComposer, openSource, present, retrySource, checkAvailability, checkInlineAvailability, changed, paintViews, showVersions, discover, openSent, offerAuthor, run, updateStatus, readerDossierName, enableFreshness, loadOlderMessages, pickColor, runTopicMenuAction,
+    inject(value) { ({api,bootstrap,registry,reader,inline,topic,views,freshness}=value); marks = value.marks ?? marks; if ('outcomeMembers' in value) outcomeMembers = value.outcomeMembers; if ('topicUnavailable' in value) topicUnavailable = value.topicUnavailable; if ('stackFeed' in value) stackFeed = value.stackFeed; if ('here' in value) here = value.here; },
+    useLive(value) { live = value; },
+    inline(callbacks, options) { return new InlineComposer(callbacks, options); },
+    get() { return {registry,inline,freshness,candidates,attention,outcomeRail,topicRail,outcomeScope,marks,commitReload,topicNavigation}; } };`, { filename: "app.mjs" });
+  }
+  appScript.runInContext(context);
+}
+
 // overrides: names the app imports, replaced in its scope for one test.
 function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   const elements = new Map(), events = [], calls = [], paints = [], observers = [], days = [];
+  const tasks = fixtureTasks();
+  fixtureResources.getStore().push(() => {
+    tasks.close();
+    for (const observer of observers) observer.disconnect();
+    elements.clear();
+    for (const log of [events, calls, paints, observers, days]) log.length = 0;
+  });
   class Element {
     constructor(id = '') { this.id = id; this.children = []; this.dataset = {}; this.hidden = false; this.disabled = false; this.value = ''; this.textContent = ''; this.handlers = {}; this.isConnected = true;
       this.style = {
@@ -301,8 +386,9 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     constructor(callback, options) { this.callback = callback; this.options = options; this.targets = []; observers.push(this); }
     observe(target) { this.targets.push(target); }
     unobserve(target) { this.targets = this.targets.filter(each => each !== target); }
+    disconnect() { this.targets.length = 0; }
   }
-  const scope = { partner: null, ...apiExports, ...writing, ...times, ...answerFeedbackModule, paintSharedCoverLinks, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, defaultColor, messageColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => setImmediate(callback), cancelAnimationFrame: clearImmediate, crypto, setImmediate, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
+  const scope = { partner: null, ...apiExports, ...writing, ...times, ...answerFeedbackModule, paintSharedCoverLinks, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, defaultColor, messageColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => tasks.schedule(callback), cancelAnimationFrame: tasks.cancel, crypto, setImmediate: tasks.schedule, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
     headerNote: get('phone-note'),
     performance,
     // The window's own location and history are the page's, as in a browser (the shell reads them there).
@@ -333,15 +419,26 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     trackInteractionLayout: () => ({ rebase() {}, settle() {}, stop() {} }),
     observeFlowChildren: () => () => {},
   };
-  const context = vm.createContext(Object.assign(scope, interactionLayout, { AbortController, listen: documentListen, setTimeout: () => 0, clearTimeout: () => {} }, overrides));
+  // Every fixture shares the one api.mjs loaded by this file. Its module-level listener sets (heard,
+  // observeProblems) would otherwise keep each fixture's context alive to the end of the file.
+  let apiStops = [];
+  for (const name of ['heard', 'observeProblems']) {
+    scope[name] = listener => {
+      // Deferred work can try to subscribe after this page has closed.
+      if (!apiStops) return () => {};
+      const stop = apiExports[name](listener);
+      apiStops.push(stop);
+      return stop;
+    };
+  }
+  fixtureResources.getStore().push(() => {
+    const stops = apiStops;
+    apiStops = null;
+    for (const stop of stops) stop();
+  });
+  const context = vm.createContext(Object.assign(scope, interactionLayout, { AbortController, listen: tasks.listen, setTimeout: () => 0, clearTimeout: () => {} }, overrides));
   loadPageScope(context, 'app.mjs', webSource);
-  let source = webSource('app.mjs').replace(/^import [^;]*;\n/gm, '');
-  assert.equal(source.match(/^begin\(\);$/gm)?.length, 1); source = source.replace(/^begin\(\);$/m, '');
-  vm.runInContext(source + `\nglobalThis.wiring = { initialize, begin, toggleMark, readPage, sourceAttachments, initializeInlineComposer, openSource, present, retrySource, checkAvailability, checkInlineAvailability, changed, paintViews, showVersions, discover, openSent, offerAuthor, run, updateStatus, readerDossierName, enableFreshness, loadOlderMessages, pickColor, runTopicMenuAction,
-    inject(value) { ({api,bootstrap,registry,reader,inline,topic,views,freshness}=value); marks = value.marks ?? marks; if ('outcomeMembers' in value) outcomeMembers = value.outcomeMembers; if ('topicUnavailable' in value) topicUnavailable = value.topicUnavailable; if ('stackFeed' in value) stackFeed = value.stackFeed; if ('here' in value) here = value.here; },
-    useLive(value) { live = value; },
-    inline(callbacks, options) { return new InlineComposer(callbacks, options); },
-    get() { return {registry,inline,freshness,candidates,attention,outcomeRail,topicRail,outcomeScope,marks,commitReload,topicNavigation}; } };`, context);
+  loadFixtureApp(context);
   const inline = context.wiring.inline({ admits: p => registry.isCurrent(p), status: () => 'Saved', uploads: () => uploads,
     edit: editor => events.push(['inline-edit',editor.key]),
     needsReview: () => false, renderPending: (host, e) => { if (e.submissions.length) host.replaceChildren(new Element('inline-review')); } });
@@ -2222,7 +2319,7 @@ test('no card is read on screen until every fill drawn above the messages has ha
     { fill: 'the conversation page\'s topics rail', page: 'conversation', holds: name => name === 'workspace_topics', above: false },
   ];
   for (const { fill, page: kind, holds, above } of fills) {
-    for (const answer of ['read', 'refused']) await t.test(`${fill}, ${answer}`, async () => {
+    for (const answer of ['read', 'refused']) await t.test(`${fill}, ${answer}`, withFixtureResources(async () => {
       const label = `${fill} on a ${kind} page, ${answer}`;
       const f = fixture('https://fixture/?topic=t1', { history: { state: null, replaceState() {} } }); Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
       if (kind === 'conversation') f.topic.kind = 'conversation';
@@ -2248,7 +2345,7 @@ test('no card is read on screen until every fill drawn above the messages has ha
         : label + ': it is not above the messages, so the cards on screen are read while it is unanswered');
       held[0].resolve(); await settle(); await settle(); await settle();
       assert.deepEqual(ranges(), [[21, 22]], label + ': once it has its answer, the cards on screen are read, once');
-    });
+    }));
   }
 });
 
@@ -2778,13 +2875,13 @@ test('the page watches the viewer\'s day once, and at a new day repaints every s
   f.paintViews('messages');
   const time = entryIn(f, 'm1').querySelector(':scope > .message-author > .message-header-tail > .message-time > time');
   assert.equal(time.textContent, '5:44 AM');
-  const query = f.document.querySelectorAll;
+  const query = f.document.querySelectorAll, now = times.clock.now;
   f.document.querySelectorAll = selector => selector === 'time[data-ms]' ? [time] : query(selector);
   try {
     times.clock.now = () => new Date(2026, 10, 6, 0, 0).getTime();
     repaint();
     assert.equal(time.textContent, 'Yesterday 5:44 AM', 'a card painted yesterday says so');
-  } finally { times.clock.now = () => TODAY; f.document.querySelectorAll = query; }
+  } finally { times.clock.now = now; f.document.querySelectorAll = query; }
 });
 
 test('a reply card says quietly which message it answers, and a message answering none says nothing', async () => {
@@ -5765,7 +5862,7 @@ function startup880(t, { answers = {}, journalError = null, prerequisites = fals
   const started = f.initialize().then(() => { settled = true; return { ok: true }; }, error => { settled = true; return { ok: false, error }; });
   const release = name => gates.get(name).resolve();
   const releaseAll = () => names.forEach(release);
-  t.after(async () => { releaseAll(); await started; await drain(); });
+  afterFixture(t, async () => { releaseAll(); await started; await drain(); });
   const unpublished = () => {
     assert.equal(f.events.filter(e => e[0] === 'registry').length, 0, 'no editor registry before the startup join');
     assert.equal(f.get('messages').querySelector('[data-id]'), null, 'no clickable message source');
@@ -6001,7 +6098,7 @@ test('886 Landing-shaped opening counts actual full-feed arrangements and identi
   };
   let imageReads = 0, imageURL;
   s.f.api.media = async () => { imageReads++; await imageGate.promise; return { blob: new Blob(['in-memory image bytes'], { type: 'image/png' }) }; };
-  t.after(() => { headGate.resolve(); markGate.resolve(); imageGate.resolve(); if (imageURL) URL.revokeObjectURL(imageURL); });
+  afterFixture(t, () => { headGate.resolve(); markGate.resolve(); imageGate.resolve(); if (imageURL) URL.revokeObjectURL(imageURL); });
   s.releaseAll(); assert.equal((await s.started).ok, true); await drain();
   const arrangements = () => Array.from(trace.events).filter(event => event.owner === 'StackFeed.arrange');
   const count = phase => arrangements().filter(event => event.phase === phase).length;
