@@ -1159,7 +1159,21 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await pressX(ids.last, false);
       await becomes(saved, targets.map(id => [id === ids.middle,id === ids.last,Number(id === ids.last)]), 'the same X saves exactly one fold on the unstarred sibling');
       await becomes(drawn, [false,false,true,false], 'only that sibling folds on screen');
-      await dossierToggle(p, device, ids.root);
+      if (device === 'laptop') {
+        // X holds the acted reply in place. Move the keyboard to the
+        // chevron before clicking so the page can release that anchor.
+        const tool = `.reply-stack[data-stack="${ids.root}"] > .stack-tools [data-tool="reply"]`;
+        await p.evaluate(`document.querySelector(${JSON.stringify(tool)}).focus({preventScroll:true})`);
+        await p.key('Tab', 8);
+        const toggle = dossierControl(ids.root);
+        await until(() => p.evaluate(`new Promise(done=>{
+          const clear=()=>{const t=document.querySelector(${JSON.stringify(toggle)}), b=t.getBoundingClientRect();
+            return t===document.activeElement && b.top>=document.querySelector('.topic-header-bar').getBoundingClientRect().bottom &&
+              t.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))};
+          requestAnimationFrame(()=>{const first=clear();requestAnimationFrame(()=>done(first&&clear()))})})`),
+          'Shift-Tab puts the focused chevron below the pinned header');
+        await p.point(toggle);
+      } else await dossierToggle(p, device, ids.root);
       await becomes(() => dossierLevel(p, ids.root), 'folded', 'the chevron folds the dossier');
       await dossierOpen(p, device, ids.root);
       assert.equal(await dossierLevel(p, ids.root), 'open', 'the same dossier opens again');
@@ -8444,30 +8458,66 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       }
       const before = await earlierLook(p, ids);
       const tab = card(ids.root) + ' > .stack-head:not(.stack-tab-details)';
-      const who = tab + ' > .stack-tab-details .stack-who';
+      const details = tab + ' > .stack-tab-details';
       const focus = () => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(tab)})`);
       assert.equal(await focus(), false, `${at}: the tab starts unselected`);
       assert.deepEqual(await lit(p), [], `${at}: no message is lit before the tap on the tab`);
-      await centre(p, who);
-      await p.evaluate(`(()=>{window.tabTaps=[];
-        addEventListener('click', e=>{const t=e.target.closest('.stack-head:not(.stack-tab-details)');
-          window.tabTaps.push({trusted:e.isTrusted,root:t?.closest('.reply-stack')?.dataset.stack})},true)})()`);
-      const hit = { trusted:true, root:ids.root };
-      await tap(p, who, 'center');
-      await becomes(() => p.evaluate('window.tabTaps'), [hit], `${at}: a real tap lands on this dossier tab`);
+      // The author or count can shrink to zero as the tab reflows. Pick
+      // a visible part of its details line, never the title or a control.
+      await p.evaluate(`(()=>{
+        const tab=${JSON.stringify(tab)}, details=${JSON.stringify(details)};
+        const metadata=e=>e?.closest('.stack-tab-details')===document.querySelector(details) &&
+          !e.closest('a, button, [role=button], .stack-act, input, textarea, select, [contenteditable]');
+        window.tabTaps=[];
+        for(const type of ['pointerdown','click']) addEventListener(type, e=>{
+          const t=e.target.closest('.stack-head:not(.stack-tab-details)');
+          window.tabTaps.push({type,trusted:e.isTrusted,root:t?.closest('.reply-stack')?.dataset.stack,
+            tab:t===document.querySelector(tab),...(type==='pointerdown'?{pointer:e.pointerType,metadata:metadata(e.target)}:{})});
+        },true);
+        window.tabPoint=preferred=>{
+          const line=document.querySelector(details), b=line.getBoundingClientRect(), y=Math.round(b.top+b.height/2);
+          if(!b.width||!b.height||y<1||y>=innerHeight-1)return null;
+          const clear=x=>x>=1&&x<innerWidth-1&&metadata(document.elementFromPoint(x,y));
+          const label=line.querySelector(preferred), r=label?.getBoundingClientRect();
+          if(r?.width&&r.height){
+            const x=Math.round(r.left+r.width/2);
+            if(clear(x)&&label.contains(document.elementFromPoint(x,y)))return {x,y};
+          }
+          let start, longest=0, x;
+          for(let i=Math.ceil(b.left);i<b.right;i++){
+            if(!clear(i)){start=undefined;continue;}
+            start??=i;
+            if(i-start+1>longest){longest=i-start+1;x=Math.round((start+i)/2);}
+          }
+          return longest?{x,y}:null;
+        };
+      })()`);
+      const down = { type:'pointerdown', trusted:true, root:ids.root, tab:true, pointer:'touch', metadata:true };
+      const click = { type:'click', trusted:true, root:ids.root, tab:true };
+      const tapDetails = async (preferred, expected) => {
+        await centre(p, details);
+        await atRest(p, details);
+        const point = await until(() => p.evaluate(`new Promise(done=>{
+          const read=()=>window.tabPoint(${JSON.stringify(preferred)}), a=read();
+          requestAnimationFrame(()=>{const b=read();requestAnimationFrame(()=>{const c=read();
+            done(a&&b&&c&&a.x===b.x&&a.y===b.y&&b.x===c.x&&b.y===c.y?c:null)})})})`),
+          `${at}: the tab has stable, hittable metadata before tap ${expected.length/2}`);
+        assert.equal(await focus(), expected.length===4, `${at}: tab focus immediately before tap ${expected.length/2}`);
+        await p.send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[point] });
+        await p.send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] });
+        await becomes(() => p.evaluate('window.tabTaps'), expected, `${at}: trusted touches on this dossier tab`);
+      };
+      await tapDetails('.stack-who', [down, click]);
       await becomes(focus, true, `${at}: the first tap selects the outer tab`);
       assert.deepEqual(await lit(p), [], `${at}: no individual message takes the selection`);
       assert.deepEqual(await earlierLook(p, ids), before, `${at}: the first tap changes no face and folds nothing`);
-      // Selection can collapse the author to zero width. The count remains
-      // a visible, non-button part of the very same tab.
-      const count = tab + ' > .stack-tab-details .stack-count';
-      await centre(p, count);
-      await tap(p, count, 'center');
-      await becomes(() => p.evaluate('window.tabTaps'), [hit, hit], `${at}: both taps landed on that tab`);
+      await tapDetails('.stack-count', [down, click, down, click]);
       await becomes(() => dossierLevel(p, ids.root), 'folded', `${at}: the second tap folds it to latest and unread`);
       await atRest(p, dossierControl(ids.root));
       assert.equal(await dossierLevel(p, ids.root), 'folded', `${at}: the dossier stays folded`);
       assert.deepEqual(await lit(p), [], `${at}: folding the dossier lights no individual message`);
+      assert.deepEqual(await p.evaluate('window.tabTaps'), [down, click, down, click], `${at}: exactly two trusted tab taps`);
+      console.log('TAB-PAIR', at, 'selected then folded, no message lit');
       assert.deepEqual(p.errors, []); await p.close();
     }
   });
