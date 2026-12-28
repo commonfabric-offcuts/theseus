@@ -26,7 +26,7 @@ try {
     assert.equal(response.status, 'committed', JSON.stringify(response));
     return response.result.message_id;
   };
-  const root = await post('root','Where should we meet?');
+  const root = await post('root','We can meet at the market.');
   const mine = await post('mine','Meet by the south entrance.',root,true);
   const latest = await post('last','The flower stall opens at nine.\nBring a canvas bag.',root);
   for (const [key, kind, message_id, args] of [
@@ -104,7 +104,7 @@ try {
         assert.ok(await sheet.locator('.jump-back').isVisible());
         assert.match(await rows.nth(0).innerText(),/flower stall/);
         assert.match(await rows.nth(1).innerText(),/south entrance/);
-        assert.match(await rows.nth(2).innerText(),/Where should we meet/);
+        assert.match(await rows.nth(2).innerText(),/We can meet at the market/);
         await press('ArrowDown');
         assert.match(await selected.innerText(),/south entrance/);
         await press('ArrowUp');
