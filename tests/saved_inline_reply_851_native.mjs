@@ -52,7 +52,7 @@ export async function savedInlineReply851Checks(
       };
       const go = async target => {
         if (device === 'phone') { await centre(p, '#rail-open'); await press(p, device, '#rail-open'); await until(() => p.evaluate("document.querySelector('#rail-open').getAttribute('aria-expanded')==='true'"), 'topic drawer opens'); }
-        const link = `#topics a[data-topic-id="${target}"]`;
+        const link = `#rail a.nav-item[data-topic-id="${target}"]`;
         await until(() => p.evaluate(`(()=>{const a=document.querySelector(${JSON.stringify(link)});if(!a)return false;const b=a.getBoundingClientRect();return b.width>0&&b.height>0})()`), 'actual topic link is rendered');
         await centre(p, link);
         await until(() => p.evaluate(`(()=>{const a=document.querySelector(${JSON.stringify(link)});if(!a)return false;const b=a.getBoundingClientRect(),x=b.x+Math.min(12,b.width/2),y=b.y+Math.min(12,b.height/2);return b.width>0&&b.height>0&&a.contains(document.elementFromPoint(x,y))})()`), 'the rendered topic link is ready for native input after the rail redraw');
@@ -93,12 +93,50 @@ export async function savedInlineReply851Checks(
         await closeReader(p, device); await restored(); await exact('first');
         phases.push('Reader shares exact writing and destination');
 
-        await centre(p, `#reply-${ids.first}-composer .card-reply-close`); await press(p, device, `#reply-${ids.first}-composer .card-reply-close`);
-        await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(field('first'))}).getClientRects().length`), 'close finishes clearing the writing before hiding its field');
-        await until(async () => (await read('first')).draft.body === '', 'close cleared the shared Core reply');
-        await press(p, device, '.kept-dossier-toast button');
+        const composer = `#reply-${ids.first}-composer`;
+        const pill = card(ids.first) + ' > .message-reactions .message-reply-slot > [data-reply-pill]';
+        const pressHere = async selector => {
+          await centre(p, selector);
+          await press(p, device, selector);
+        };
+        const hidden = () => p.evaluate(`!document.querySelector(${JSON.stringify(field('first'))}).getClientRects().length`);
+        const hasPill = await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(pill)}))`);
+        assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(composer)}).hasAttribute('data-reply-pill-composer')`),
+          hasPill, 'the first composer matches its card’s reply control');
+        const close = composer + ' .card-reply-close';
+        assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(close)}).getAttribute('aria-label')`),
+          hasPill ? 'Close reply, keeping the writing' : 'Close and clear the reply');
+        await pressHere(close);
+        await until(hidden, 'closing hides the first reply field');
+        if (hasPill) {
+          await until(() => p.evaluate(`(() => {
+            const button = document.querySelector(${JSON.stringify(pill)});
+            return button?.getClientRects().length && button.getAttribute('aria-expanded') === 'false' &&
+              button.querySelector('.message-reply-label')?.textContent === 'Draft' && !document.querySelector('.reply-pill-transition');
+          })()`), 'the closed first reply shows Draft');
+          await exact('first');
+          await exact('second');
+          await pressHere(pill);
+          await restored();
+          await pressHere(`${composer} #reply-${ids.first}-plus-button`);
+          const tiles = composer + ' .plus-panel:not([hidden]) .tiles';
+          const index = await p.evaluate(`[...document.querySelector(${JSON.stringify(tiles)}).children].findIndex(
+            el => el.matches('button:not([disabled])') && el.getClientRects().length && el.textContent === 'Clear reply')`);
+          assert.ok(index >= 0, 'the first reply’s add panel offers Clear reply');
+          await pressHere(`${tiles} > button:nth-child(${index + 1})`);
+          await until(hidden, 'Clear reply hides the first field');
+          phases.push('close keeps both drafts and reopening offers explicit Clear reply');
+        }
+        await until(async () => (await read('first')).draft.body === '', 'clearing empties the shared Core reply');
+        await exact('second');
+        const toast = '.kept-dossier-toast';
+        await until(() => p.evaluate(`document.querySelector('${toast} [role=status]')?.textContent === 'Reply cleared' &&
+          document.querySelector('${toast} button')?.textContent === 'Undo'`), 'the cleared reply offers Undo');
+        await press(p, device, toast + ' button');
         await restored();
         await until(async () => (await read('first')).draft.body === bodies.first, 'Undo saves the exact reply again');
+        await exact('first');
+        await exact('second');
         assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(field('first'))}).selectionStart`), bodies.first.length);
         await go(other); await go(topic); await restored();
         phases.push('Undo restores the exact cleared reply and it survives return');
