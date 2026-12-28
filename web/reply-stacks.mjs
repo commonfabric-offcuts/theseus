@@ -2404,8 +2404,19 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   if (ids) {
     const fold = { archive: ids, ids: new Set(ids), shown: new Set() };
     for (const item of stack.replies) if (waiting(item)) fold.ids.delete(item.id);
-    if (state.deferredArrivalFolds.has(stack.id)) state.deferredArrivalFolds.set(stack.id, fold);
+    // Keeping just the focused message out of the archive is not enough:
+    // switching to Record also replaces the opening and expanded run above
+    // it. Save the arrival snapshot before that switch can discard the run.
+    const pending = state.deferredArrivalFolds.get(stack.id);
+    if (level === 'open' && state.replyPlaces.has(stack.id) && doc.activeElement && (!pending || pending.focusId)) {
+      const focused = stack.replies.find(item => byId.get(item.id)?.contains(doc.activeElement));
+      if (focused && inViewport(byId.get(focused.id), doc)) fold.focusId = focused.id;
+    }
+    if (fold.focusId || pending && !pending.focusId) state.deferredArrivalFolds.set(stack.id, fold);
     else {
+      // Focus can leave just before a second arrival, ahead of the idle
+      // release. Apply the new snapshot instead of stranding the first one.
+      if (pending) state.deferredArrivalFolds.delete(stack.id);
       for (const id of fold.ids) if (!state.landingPeeks.has(id)) state.peeked.delete(id);
       state.arrivalFolds.set(stack.id, fold);
     }

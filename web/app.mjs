@@ -3639,6 +3639,25 @@ function applyDeferredRecordFolds(list, roots) {
   }
 }
 
+function releaseFocusedRecordFolds(list) {
+  const state = stackState(list);
+  for (const [root, fold] of state.deferredArrivalFolds) {
+    if (!fold.focusId) continue;
+    const entry = messageEntries.get(fold.focusId);
+    const moved = readingGesture !== fold.gesture;
+    if (!moved && entry?.contains(document.activeElement)) continue;
+    // The reader may have moved onto another card in the waiting fold.
+    // Keep that card, or the just-released row on a plain blur.
+    const active = entryOf(list, document.activeElement);
+    if (active) fold.archive.delete(active.dataset.id);
+    const reading = active ?? (!moved && entry?.isConnected ? entry : null);
+    keepListAnchor(() => {
+      applyDeferredRecordFolds(list, [root]);
+      feedOf().arrange();
+    }, null, { recordReading: root, replyOpening: reading && inView(reading) ? { node: reading } : null });
+  }
+}
+
 function afterRecordArrival(saved) {
   // A returning dossier can move the last arrival. Its queued glide must
   // not chase that older card and scroll the current reading place away.
@@ -3664,6 +3683,13 @@ function afterRecordArrival(saved) {
     } else if (drawn(list, id)) feedArrivals.push(entry);
   }
   const newest = feedArrivals.sort((a, b) => Number(b.dataset.seq) - Number(a.dataset.seq))[0];
+  for (const root of saved.roots) {
+    const fold = state.deferredArrivalFolds?.get(root);
+    if (fold?.focusId) {
+      fold.gesture = saved.gesture;
+      saved.nearBottom = false;
+    }
+  }
   const follow = Boolean(!openingHeld && saved.nearBottom && untouched() && newest && canFollowRecord());
   const offerBelow = (covered = null) => {
     if (!current()) return;
@@ -3727,6 +3753,7 @@ function watchListAnchor() {
     feedHoldRest = null;
     if (!canJumpNew(list)) return;
     if (pressHold.down || anchorDepth || anchorActing) { scheduleFeedHolds(); return; }
+    releaseFocusedRecordFolds(list);
     // The header or cover owns the reading position while it is visible.
     // Offer the arrivals in their held dossiers without compensating the page.
     if (topicHeaderInView()) { offerHeldRepliesAbove(list); return; }
@@ -3865,6 +3892,7 @@ function watchListAnchor() {
   };
   const acts = ['pointerdown', 'click', 'keydown', 'input', 'wheel', 'touchstart', 'touchmove', 'touchend'];
   for (const kind of acts) document.addEventListener(kind, acted, true);
+  list.addEventListener('focusout', scheduleFeedHolds);
   window.addEventListener('scroll', scrolled, { passive: true });
   main.addEventListener('scroll', scrolled, { capture: true, passive: true });
   const resized = () => { acted(); scheduleFeedHolds(); };
@@ -3902,6 +3930,7 @@ function watchListAnchor() {
     clearWritingPlace();
     trimWritingRooms(true);
     for (const kind of acts) document.removeEventListener(kind, acted, true);
+    list.removeEventListener('focusout', scheduleFeedHolds);
     window.removeEventListener('scroll', scrolled); window.removeEventListener('resize', resized);
     window.visualViewport?.removeEventListener('resize', writingViewportResized);
     window.visualViewport?.removeEventListener('resize', scheduleFeedHolds);

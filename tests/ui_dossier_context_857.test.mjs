@@ -30,13 +30,14 @@ const visible=rows=>rows.filter(r=>r.kind==='reply').map(r=>[r.item.id,r.folded]
 function fixture(items=sample(), unreadIds=['m3'], on={}, options={}) {
  const doc=miniDocument();withReaderArchive(doc);
  const list=doc.createElement('div');list.root=true;
- const messages=new Map(items.map(x=>[x.id,x])),cards=new Map();let unread=new Set(unreadIds),acts=0;
- for(const item of items){const card=doc.createElement('button');card.className='message-card';card.dataset.id=item.id;card.dataset.seq=String(item.seq);
+ const messages=new Map(),cards=new Map();let unread=new Set(unreadIds),acts=0;
+ const add=item=>{const card=doc.createElement('button');card.className='message-card';card.dataset.id=item.id;card.dataset.seq=String(item.seq);
  const author=doc.createElement('span');author.className='message-author';author.textContent=item.author_id;
- const body=doc.createElement('span');body.className='message-preview';body.textContent=item.body;card.append(author,body);list.append(card);cards.set(item.id,card);}
+ const body=doc.createElement('span');body.className='message-preview';body.textContent=item.body;card.append(author,body);list.append(card);cards.set(item.id,card);messages.set(item.id,item);return card;};
+ items.forEach(add);
  const draw=()=>arrangeStacks(list,messages,{doc,viewer:'reader',unread:x=>unread.has(x.id),...options,on:{unfold:()=>{acts++;},...on}});
  const state=stackState(list);state.again=draw;
- return {doc,list,messages,cards,state,draw,read:()=>unread.clear(),acts:()=>acts};
+ return {doc,list,messages,cards,state,draw,add,read:()=>unread.clear(),acts:()=>acts};
 }
 test('857 a fresh ordinary dossier opens; quiet agents and explicit choices keep their levels',()=>{
  const state={levels:new Map(),coordination:new Set(['agent'])};
@@ -549,6 +550,59 @@ test('1541 an unread answer appears once and a fully visible Record keeps its di
     assert.equal(f.cards.get('m2').hidden, false);
   }
 });
+
+for (const focus of ['visible', 'offscreen', 'opening']) {
+  test(`2027 only a visible reply holds the open run through consecutive arrivals (${focus})`, () => {
+    const items = [message(1), ...Array.from({ length: 9 }, (_, i) =>
+      message(i + 2, 'm1', { author_id: i % 2 ? 'agent' : 'human', acts: { folded: i === 0 } }))];
+    const arrivals = new Set(), fresh = new Set();
+    const f = fixture(items, [], {}, { headerUnread: item => fresh.has(item.id), arrivals });
+    f.state.levels.set('m1', 'open');
+    f.draw();
+    const section = f.state.sections.get('m1');
+    const run = section.querySelector('.stack-run');
+    run.onclick();
+    const reader = f.cards.get(focus === 'opening' ? 'm1' : 'm2');
+    f.doc.defaultView = { innerHeight: 900 };
+    const top = focus === 'offscreen' ? -100 : 450;
+    reader.getBoundingClientRect = () => ({ top, height: 48, bottom: top + 48 });
+    reader.focus();
+    f.state.replyPlaces.set('m1', { arrivals: fresh, orderKey: 10, orderTie: 10, placeRevision: 0, asideRevision: 0 });
+    for (const seq of [11, 12]) {
+      const next = message(seq, 'm1');
+      const card = f.add(next);
+      arrivals.clear();
+      arrivals.add(next.id);
+      fresh.add(next.id);
+      f.draw();
+      if (focus !== 'visible') {
+        assert.equal(f.state.deferredArrivalFolds.size, 0);
+        assert.ok(f.state.arrivalFolds.has('m1'));
+        continue;
+      }
+      const pending = f.state.deferredArrivalFolds.get('m1');
+      assert.equal(pending?.focusId, 'm2');
+      assert.deepEqual([...pending.ids].sort(), ['m1', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']);
+      assert.equal(f.state.arrivalFolds.size, 0);
+      assert.equal(section.querySelector('.stack-run'), run);
+      assert.equal(run.getAttribute('aria-expanded'), 'true');
+      assert.equal(section.querySelector('.stack-record-toggle'), null);
+      assert.equal(f.doc.activeElement, reader);
+      assert.equal(reader.dataset.folded, 'true');
+      assert.equal(card.hidden, false);
+    }
+    if (focus === 'visible') {
+      f.doc.activeElement = null;
+      f.add(message(13, 'm1'));
+      arrivals.clear();
+      arrivals.add('m13');
+      fresh.add('m13');
+      f.draw();
+      assert.equal(f.state.deferredArrivalFolds.size, 0, 'a reply arriving just after blur supersedes the idle release');
+      assert.ok(f.state.arrivalFolds.get('m1').ids.has('m2'));
+    }
+  });
+}
 
 test('1541 an arrival cannot archive a read ask waiting on this reader', () => {
   const items = sample();
