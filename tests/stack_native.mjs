@@ -1032,6 +1032,20 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     assert.ok(at >= 0, `${label} is in the menu`);
     await press(p, device, `.message-menu-list button:nth-of-type(${at + 1})`);
   };
+  // Restoring focus after Archive or Undo can move a target offscreen or under
+  // the sticky header. Check the corner used by point and press after the redraw.
+  const aimAtCorner = async (p, selector) => {
+    await centre(p, selector);
+    await atRest(p, selector);
+    await until(() => p.evaluate(`(target => {
+      if (!target) return false;
+      const r = target.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + Math.min(12, r.width / 2), r.top + Math.min(12, r.height / 2));
+      if (r.width && r.height && target.contains(hit)) return window.fetchesOut === 0;
+      target.scrollIntoView({ block: 'center' });
+      return false;
+    })(document.querySelector(${JSON.stringify(selector)}))`), `${selector} is on screen and receives the press`);
+  };
   // Archive and Bring back belong to the dossier, even when the visible reply is a child.
   // Both are on the first menu on phones. Close and Mark done have different effects.
   const chooseDossierPosition = async (p, device, root, label = 'Archive') => {
@@ -1046,12 +1060,15 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const offset = size => ${device === 'phone'} ? size / 2 : Math.min(12, size / 2);
       return r.width > 0 && r.height > 0 && b.contains(document.elementFromPoint(r.left + offset(r.width), r.top + offset(r.height)));
     })(document.querySelector(${JSON.stringify(more)}))`);
-    await centre(p, who);
-    // A second menu can otherwise open under the first move's refresh.
-    await atRest(p, who);
-    if (device !== 'phone') await p.point(who, 'move');
-    // The card keeps the toolbar visible through WebKit's focus change on touchend.
-    else await p.evaluate(`document.querySelector(${JSON.stringify(card(root))}).focus({ preventScroll: true })`);
+    if (device !== 'phone') {
+      await aimAtCorner(p, who);
+      await p.point(who, 'move');
+    } else {
+      // The card keeps the toolbar visible through WebKit's focus change on touchend.
+      await centre(p, who);
+      await atRest(p, who);
+      await p.evaluate(`document.querySelector(${JSON.stringify(card(root))}).focus({ preventScroll: true })`);
+    }
     await until(shown, 'the dossier More button is visible and receives the press');
     if (device === 'phone') await tap(p, more, 'centre');
     else await p.point(more);
@@ -1078,18 +1095,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const visible = () => p.evaluate(`Boolean(document.querySelector('#messages > .reply-stack[data-stack="${ids.root}"]')?.getClientRects().length)`);
       const expand = '#messages .stack-more';
       const toggle = async () => {
-        // Restoring focus can scroll a short feed after Archive. Aim again if the
-        // button leaves the viewport, and wait for Undo to clear the press point.
-        await atRest(p, expand);
-        await centre(p, expand);
-        await until(() => p.evaluate(`(button => {
-          const r = button.getBoundingClientRect();
-          if (r.top < 0 || r.bottom > innerHeight) {
-            button.scrollIntoView({ block: 'center' });
-            return false;
-          }
-          return button.contains(document.elementFromPoint(r.left + Math.min(12, r.width / 2), r.top + Math.min(12, r.height / 2)));
-        })(document.querySelector('${expand}'))`), 'Archived is on screen and receives the press');
+        await aimAtCorner(p, expand);
         await press(p, device, expand);
       };
       for (const revision of [1, 3]) {
