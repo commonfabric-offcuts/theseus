@@ -301,6 +301,7 @@ export class MessageMenu {
           && !event.target.closest?.('.message-preview-cue, [data-designed-words], .inline-code-click, .inline-code-editable')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
           && !event.target.closest?.('button.wiki-done')
+          && !event.target.closest?.('button.message-edit-retry')
           && !event.target.closest?.('[data-open-agent]')
           && cardIn(entry).dataset.folded !== 'true') {
         this.light(entry);
@@ -968,6 +969,9 @@ export class MessageMenu {
     const [show, open] = tools.children;
     if (show.hidden === full) show.hidden = !full;
     if (open.hidden === pop) open.hidden = !pop;
+    // With neither action we removed the tools above. Keep the pop-only
+    // state in sync with the buttons before focus handlers can run.
+    tools.toggleAttribute('data-pop-only', !full);
     if ((active === show && !full) || (active === open && !pop)) card.focus({ preventScroll: true });
   }
   // A local reaction changes this message's card and the corresponding bar.

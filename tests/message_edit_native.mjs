@@ -33,7 +33,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // leaves. window.faultOf[kind] says what happens to the next one of that kind: 'hold' keeps it unsent until
 // window.letOf[kind](lose) sends it (lose: Core takes it and its answer is lost); 'drop' sends it and loses its answer;
 // 'busy' answers DATABASE_BUSY without reaching Core. For a Save, as in slice 1: window.holdEdit (held until
-// window.letEdit()), window.dropEdit (no answer, though Core took it), window.busyEdit, and window.refuseEdit's
+// window.letEdit()), window.dropEdit (no answer, though Core took it), window.busyEdit (true or a count), and window.refuseEdit's
 // {code, message} answered without reaching Core. window.edits counts the Saves that reached Core.
 // window.clock, when a number, is the page's clock (Date.now): a check holds the time the hold's renewal reads, and moves it.
 export const EDIT_FAULTS = `(()=>{window.edits=0;window.session=[];window.faultOf={};window.letOf={};window.clock=null;
@@ -48,7 +48,8 @@ export const EDIT_FAULTS = `(()=>{window.edits=0;window.session=[];window.faultO
   let fault=window.faultOf[b.kind]||null;delete window.faultOf[b.kind];
   if(b.kind==='message.edit'){
     if(window.refuseEdit){const e=window.refuseEdit;window.refuseEdit=null;return answer('rejected',true,{code:e.code,message:e.message})}
-    if(window.busyEdit){window.busyEdit=false;fault='busy'}
+    const busy=window.busyEdit;
+    if(busy){window.busyEdit=busy>1?busy-1:false;fault='busy'}
     else if(window.holdEdit){window.holdEdit=false;fault='hold'}
     else if(window.dropEdit){window.dropEdit=false;fault='drop'}}
   if(fault==='busy')return answer('retryable',false,{code:'DATABASE_BUSY',message:'Theseus is busy.'});
@@ -1031,6 +1032,88 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     await p.close();
   });
 
+  for (const device of ['phone', 'laptop']) await check('reading edit hold first paint of a recovered Save on ' + device, async () => {
+    const topic = 'paint-' + device, ids = await seed(topic, [
+      ['theirs', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'An agent wrote this.', divergence_reason: 'Agent control.' }],
+      ['other', { sender: 'person', body: 'Another message of mine.', divergence_reason: 'Same author control.' }],
+      ['mine', { sender: 'person', body: 'My own words, as I sent them.', divergence_reason: 'Interrupted Save.' }],
+    ]);
+    const other = await open(topic + '-other', device, topic, ids.theirs);
+    let p = await open(topic, device, topic, ids.mine, EDIT_FAULTS);
+    await editInReader(p, device, ids.mine);
+    await editing(p, device, 'My own words, as I sent them.');
+    await replaceWords(p, 'Saved across a reload.');
+    await p.evaluate('window.holdEdit = true');
+    await p.key('Enter', 4);
+    await until(async () => (await kindsOf(p)).includes('edit'), 'the journal has kept the Save');
+    const save = (await sessionOf(p)).find(([kind]) => kind === 'edit');
+    await p.close();
+
+    // Keep discovery behind an actual device transaction through the first
+    // paint. The rest of the page must open without waiting for that read.
+    await holdKept(other);
+    const visible = selector => p.evaluate(`document.querySelector(${JSON.stringify(selector)})?.checkVisibility({ visibilityProperty: true })`);
+    let exposed;
+    try {
+      p = await open(topic + '-reload', device, topic, ids.mine, EDIT_FAULTS + ';window.holdEdit = true');
+      await until(() => visible(words(ids.theirs)), 'the unaffected card is readable');
+      assert.equal(await visible(words(ids.other)), true, 'an unaffected message of mine is also readable');
+      await shot(p, topic + '-checking');
+      exposed = await visible(words(ids.mine));
+    } finally {
+      await other.evaluate('window.keptHeld = false');
+      await other.close();
+    }
+    await until(() => visible(card(ids.mine) + ' .message-edit-saving-words'), 'pending words replace the original');
+    assert.equal(await p.evaluate(`document.querySelector('${card(ids.mine)} .message-edit-saving-words').textContent`), 'Saved across a reload.');
+    assert.equal(await visible(words(ids.mine)), false);
+    await shot(p, topic + '-saving');
+    await until(() => p.evaluate('Boolean(window.letEdit)'), 'the original Save is being retried');
+    await p.evaluate('window.letEdit()');
+    await until(async () => await visible(words(ids.mine)) &&
+      await p.evaluate(`document.querySelector('${words(ids.mine)}').textContent.includes('Saved across a reload.')`),
+    'the confirmed words replace Saving');
+    await shot(p, topic + '-confirmed');
+    assert.deepEqual(await sessionOf(p), [save]);
+    assert.deepEqual(p.errors, []);
+    await p.close();
+    assert.equal(exposed, false, 'the first paint must not expose the original words while checking the held Save');
+  });
+
+  await check('reading edit hold recovered Save: one tap on Try again retries the original operation on an unlit phone card', async () => {
+    const topic = 'retry-unlit-phone', ids = await edited(topic);
+    let p = await open(topic, 'phone', topic, ids.mine, EDIT_FAULTS);
+    await editInReader(p, 'phone', ids.mine);
+    await editing(p, 'phone', 'My own words, as I sent them.');
+    await replaceWords(p, 'Saved across a reload.');
+    await p.evaluate('window.holdEdit = true');
+    await p.key('Enter', 4);
+    await until(async () => (await kindsOf(p)).includes('edit'), 'the interrupted Save is on the device');
+    const save = (await sessionOf(p)).find(([kind]) => kind === 'edit');
+    await p.close();
+
+    // Refuse the initial recovery and all three automatic retries before the person taps.
+    p = await open(topic + '-reload', 'phone', topic, ids.mine, EDIT_FAULTS + ';window.busyEdit = 4');
+    const retry = card(ids.mine) + ' .message-edit-recovery [data-act="retry"]';
+    const size = await until(() => p.evaluate(`(() => {
+      const b = document.querySelector(${JSON.stringify(retry)})?.getBoundingClientRect();
+      return b?.height && [b.width, b.height];
+    })()`), 'Try again after four busy replies');
+    assert.deepEqual(await sessionOf(p), Array(4).fill(save));
+    assert.equal((await coreItem(topic, ids.mine)).revision, 1);
+    assert.equal((await deviceRow(p, ids.mine)).pending.operation_id, save[1]);
+    assert.ok(!(await lit(p)).includes(ids.mine), 'the card has not been selected');
+    await shot(p, topic + '-before');
+    await tap(p, retry);
+    await until(async () => (await coreItem(topic, ids.mine)).revision === 2 &&
+      (await deviceRow(p, ids.mine)) === null, 'one tap saves the held edit and clears its journal');
+    assert.deepEqual((await sessionOf(p)).filter(([kind]) => kind === 'edit'), Array(5).fill(save));
+    assert.deepEqual(await agentItem(topic, ids.mine), { withheld: false, body: 'Saved across a reload.' });
+    assert.ok(size.every(px => px >= 44), 'Try again touch target is at least 44 × 44 px: ' + size);
+    assert.deepEqual(p.errors, []);
+    await p.close();
+  });
+
   await check('reading edit hold resumed Save: a reload while saving replays the Save as it was made, then closes once; Core holds revision 2 and an agent reads it', async () => {
     const topic = 'edit-replay-laptop', ids = await edited(topic);
     let p = await open(topic, 'laptop', topic, ids.mine, EDIT_FAULTS);
@@ -1045,14 +1128,24 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     await p.close();
     assert.deepEqual(await coreItem(topic, ids.mine), { revision: 1, body: 'My own words, as I sent them.', edited: false }, 'the Save never reached Core');
     p = await open(topic + '-reload', 'laptop', topic, ids.mine, EDIT_FAULTS);
-    await editInReader(p, 'laptop', ids.mine);
-    await until(async () => (await kindsOf(p)).includes('edit_close'), 'the kept Save goes, a close follows, and the edit ends');
-    await leaveReaderEdit(p, 'laptop');
-    const again = await sessionOf(p);
-    assert.deepEqual(again.map(([kind]) => kind), ['edit_open', 'edit', 'edit_close'], 'edit_open, the Save, and one close');
-    assert.deepEqual(again[1], save, 'the Save is the one made before the reload, under its operation');
+    // The visible card now replays the held Save before another Edit is needed.
+    await until(async () => (await coreItem(topic, ids.mine)).revision === 2 &&
+      (await deviceRow(p, ids.mine)) === null, 'automatic recovery commits the held Save and clears its journal');
+    assert.deepEqual(await sessionOf(p), [save], 'the original operation and holder replay exactly once without opening a new session');
     assert.deepEqual(await coreItem(topic, ids.mine), { revision: 2, body: 'Saved across a reload.', edited: true });
     assert.deepEqual(await agentItem(topic, ids.mine), { withheld: false, body: 'Saved across a reload.' }, 'the session is not open: an agent reads revision 2');
+    assert.equal(await deviceRow(p, ids.mine), null);
+    await editInReader(p, 'laptop', ids.mine);
+    await editing(p, 'laptop', 'Saved across a reload.');
+    assert.deepEqual(await agentItem(topic, ids.mine), { withheld: true, body: '' }, 'only the new edit holds the words again');
+    await p.point(button('cancel'));
+    await leaveReaderEdit(p, 'laptop');
+    const again = await sessionOf(p);
+    assert.deepEqual(again.map(([kind]) => kind), ['edit', 'edit_open', 'edit_close'], 'a fresh Edit opens after recovery and Cancel closes it once');
+    assert.notEqual(again[1][2], save[2], 'the new Edit cannot reuse the recovered holder');
+    assert.equal(again[1][2], again[2][2], 'the new Edit closes its own hold');
+    assert.deepEqual(await coreItem(topic, ids.mine), { revision: 2, body: 'Saved across a reload.', edited: true });
+    assert.deepEqual(await agentItem(topic, ids.mine), { withheld: false, body: 'Saved across a reload.' });
     assert.equal(await deviceRow(p, ids.mine), null);
     assert.deepEqual(p.errors, []);
     await p.close();

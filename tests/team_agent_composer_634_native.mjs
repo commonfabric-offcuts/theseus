@@ -386,13 +386,151 @@ async function checkLiveReplies(browser, engine, theme, width) {
   }
 }
 
+async function checkEditRecovery(browser, engine, theme, width, manualRetry = false) {
+  const name = `${engine}-${width}-${theme}-${manualRetry ? 'edit-retry' : 'edit-recovery'}`;
+  const phone = width === 390;
+  const result = { name, errors: [], reloadNetworkErrors: [] };
+  results.push(result);
+  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, isMobile: phone, hasTouch: phone });
+  const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
+  const fixture = fixtureControl(child);
+  let page;
+  try {
+    const { origin } = await fixture.control({ method: 'ready' });
+    await fixture.control({ method: 'agent-day' });
+    const { topics, roots } = await fixture.control({ method: 'cross-window-openings' });
+    const original = 'The original words in another topic.';
+    const revised = 'The revised words survived a reload.';
+    const reply = await fixture.control({ method: 'cross-window-post', topic: topics[0], root: roots[0], body: original });
+    const source = () => fixture.control({ method: 'agent-day-edit-source', message: reply });
+    page = await context.newPage();
+    page.setDefaultTimeout(9000);
+    const press = locator => phone ? locator.tap() : locator.click();
+    let reloading = false, interrupted = null;
+    const commands = new Set();
+    const commandURL = origin + '/api/command';
+    page.on('request', request => {
+      if (request.url() !== commandURL) return;
+      commands.add(request);
+      if (interrupted) interrupted = null;
+    });
+    for (const event of ['requestfinished', 'requestfailed'])
+      page.on(event, request => commands.delete(request));
+    page.on('framenavigated', frame => {
+      if (frame === page.mainFrame()) interrupted = null;
+    });
+    result.interruptions = [];
+    page.on('pageerror', error => {
+      if (reloading && error.message === `/${new URL(origin).host}/api/view due to access control checks.`) {
+        result.reloadNetworkErrors.push(error.message);
+      } else if (engine === 'webkit' && interrupted &&
+          error.message === `/${new URL(origin).host}/api/command due to access control checks.`) {
+        // WebKit can report the single edit we just aborted in the old
+        // document. A new request, main frame commit or second error fails.
+        result.interruptions.push({ attempt: interrupted, message: error.message });
+        interrupted = null;
+      } else result.errors.push(error.message);
+    });
+
+    const saves = [];
+    const held = Array.from({ length: manualRetry ? 4 : 2 }, () => Promise.withResolvers());
+    const saveAt = async index => {
+      let timeout;
+      try {
+        return await Promise.race([held[index].promise, new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(Error(`Edit attempt ${index + 1} did not arrive.`)), 9000);
+        })]);
+      } finally { clearTimeout(timeout); }
+    };
+    await page.route('**/api/command', route => {
+      const command = route.request().postDataJSON();
+      if (command?.kind !== 'message.edit' || command.target?.message_id !== reply) return route.continue();
+      const gate = held[saves.length];
+      saves.push(command);
+      if (!gate) return route.abort('failed');
+      gate.resolve(route);
+    });
+    const reloadDuring = async route => {
+      const request = route.request();
+      assert.ok(saves.length === 1 || saves.length === 3);
+      reloading = true;
+      try {
+        const navigation = page.reload();
+        if (commands.size === 1 && commands.has(request)) interrupted = saves.length;
+        await route.abort('failed');
+        await navigation;
+      } finally {
+        interrupted = null;
+        reloading = false;
+      }
+    };
+    await page.goto(origin + '/?conversation=w1&member=agent-a');
+    const day = page.locator('[data-agent-view=agent-a]');
+    const card = day.locator(`[data-agent-day-section=with_you] [data-agent-day-reply][data-id="${reply}"]`);
+    const words = card.locator(':scope > .message-preview');
+    await words.getByText(original).waitFor();
+    assert.equal(await page.locator(`#messages [data-id="${reply}"]`).count(), 0);
+    if (phone) await words.tap();
+    else await card.press('Enter');
+    const editor = card.getByRole('group', { name: 'Edit your message' });
+    await editor.getByRole('textbox').fill(revised);
+    await press(editor.getByRole('button', { name: 'Done', exact: true }));
+
+    const first = await saveAt(0);
+    const before = { body: original, topic_id: topics[0], reply_to: roots[0], revision: 1 };
+    assert.deepEqual(await source(), before, 'the journaled Done has not reached Core');
+    await reloadDuring(first);
+
+    const recovering = card.locator('.message-edit-recovery');
+    const second = await saveAt(1);
+    await recovering.getByText(revised).waitFor();
+    assert.equal(await words.isVisible(), false, 'recovery replaces the old words while the Save is pending');
+    await card.screenshot({ path: join(output, name + '-saving.png') });
+    let final = second;
+    if (manualRetry) {
+      await second.abort('failed');
+      const retry = recovering.getByRole('button', { name: 'Try again', exact: true });
+      await retry.waitFor();
+      await card.screenshot({ path: join(output, name + '-try-again.png') });
+      await press(retry);
+      const third = await saveAt(2);
+      assert.deepEqual(await source(), before, 'Try again is still waiting outside Core');
+      await reloadDuring(third);
+      final = await saveAt(3);
+      await recovering.getByText(revised).waitFor();
+      assert.equal(await words.isVisible(), false, 'the replacement card keeps the recovery row');
+    }
+    assert.deepEqual(saves, held.map(() => saves[0]), 'all attempts use the original journaled envelope');
+    await final.continue();
+    await words.getByText(revised).waitFor();
+    await recovering.waitFor({ state: 'detached' });
+    assert.deepEqual(await source(), { ...before, body: revised, revision: 2 });
+    await card.screenshot({ path: join(output, name + '-saved.png') });
+    assert.deepEqual(result.errors, []);
+    result.attempts = saves.length;
+    result.passed = true;
+  } catch (error) {
+    result.failure = error.stack;
+    await page?.screenshot({ path: join(output, name + '-failure.png') }).catch(() => {});
+  } finally {
+    await context.close();
+    child.stdin.end();
+    result.fixtureExit = await fixture.exit;
+  }
+}
+
 try {
   for (const [engine, width] of [['webkit', 390], ['chromium', 1280]]) {
     const themes = ['light', 'dark'].filter(theme => !selected || new RegExp(selected).test(`${engine}-${width}-${theme}`));
     if (!themes.length) continue;
     const browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
-    const test = ({ dossiers: checkOpenings, replies: checkLiveReplies })[scenario] ?? check;
-    try { for (const theme of themes) await test(browser, engine, theme, width); }
+    const test = ({ dossiers: checkOpenings, replies: checkLiveReplies, 'edit-recovery': checkEditRecovery })[scenario] ?? check;
+    try {
+      for (const theme of themes) {
+        if (scenario === 'edit-retry') await checkEditRecovery(browser, engine, theme, width, true);
+        else await test(browser, engine, theme, width);
+      }
+    }
     finally { await browser.close(); }
   }
 } finally {

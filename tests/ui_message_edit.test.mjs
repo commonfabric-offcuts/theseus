@@ -16,8 +16,9 @@ import { CardScroll } from '../web/card-scroll.mjs';
 import { Reader } from '../web/reader.mjs';
 import { AttemptError } from '../web/api.mjs';
 import { MessageEditWriting, mayEdit, revisionOf, wasEdited } from '../web/message-edit-writing.mjs';
-import { MessageEdit, SAY } from '../web/message-edit.mjs';
-import { miniDocument } from './fixtures/mini_dom.mjs';
+import { MessageEdit, paintEditRecovery, SAY } from '../web/message-edit.mjs';
+import { MessageEditRecovery } from '../web/message-edit-recovery.mjs';
+import { miniDocument as baseDocument } from './fixtures/mini_dom.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
 const copy = structuredClone;
@@ -25,6 +26,14 @@ const INSTANCE = 'i1';
 const page = items => ({ instance_id: INSTANCE, items, next_cursor: null, relevant_versions: { topic: 3 } });
 // A topic_messages item as Core gives it; old: one from before revisions were kept, with no revision fields.
 const item = (id, seq, body, more = {}) => ({ id, seq, topic_id: 't1', author_id: 'tony', body, ...more });
+
+// The Save preview copies field styles and formats pending words even when
+// the draft race runs without a global document.
+function miniDocument() {
+  const doc = baseDocument(), create = doc.createElement;
+  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc, style: {} });
+  return doc;
+}
 
 function withDocument(t) {
   const previous = { document: globalThis.document, window: globalThis.window };
@@ -1032,6 +1041,200 @@ test('a reload while saving replays the journaled Save byte for byte, then sends
   assert.equal(old.w.state, 'saved'); assert.equal(old.core.session.state, 'closed');
 });
 
+test('recovery checks the original save, sends the journaled bytes once if missing, and takes a recorded receipt without sending', async () => {
+  for (const fault of ['lost', 'drop']) {
+    const { w, core, store } = await opened();
+    w.edit('Kept through the reload');
+    core.nextOf['message.edit'] = fault;
+    await w.save();
+    const sent = copy(store.held.pending);
+    await w.close();
+    const reloaded = writer(core, store).w;
+    const result = await reloaded.recover(sent.operation_id, { current: () => true, canSend: () => fault === 'lost' });
+    assert.deepEqual(result, { state: 'saved', revision: 2 });
+    assert.deepEqual(core.views, ['operation']);
+    assert.equal(core.revisions.length, 2);
+    assert.deepEqual(core.saves, fault === 'lost' ? [sent, sent] : [sent]);
+    assert.equal(core.of('message.edit_open').length, 1, 'recovery did not open an editor');
+    assert.equal(store.held, null);
+  }
+});
+
+test('recovery keeps an unresolved save on the device when the visible revision moved or its retry failed', async () => {
+  const { w, core, store } = await opened();
+  w.edit('Still kept on this device');
+  core.nextOf['message.edit'] = 'lost';
+  await w.save();
+  const sent = copy(store.held.pending);
+  await w.close();
+  const blocked = await writer(core, store).w.recover(sent.operation_id, { current: () => true, canSend: () => false });
+  assert.deepEqual(blocked, { state: 'failed' });
+  assert.deepEqual(core.saves, [sent]);
+  core.nextOf['message.edit'] = 'lost';
+  const failed = await writer(core, store).w.recover(sent.operation_id, { current: () => true, canSend: () => true });
+  assert.deepEqual(failed, { state: 'failed' });
+  assert.deepEqual(core.saves, [sent, sent]);
+  assert.deepEqual(store.held.pending, sent);
+});
+
+test('the card and Reader share auto recovery, show Saving once and show Try again only after failure', async t => {
+  const document = withDocument(t);
+  const card = document.byId('recovery-card'), reader = document.byId('recovery-reader');
+  const authority = BOOT.authority, visits = [], repaints = [];
+  const attempt = Promise.withResolvers();
+  const recovery = new MessageEditRecovery({ authority: () => authority, current: () => true,
+    restore: id => { visits.push(id); return attempt.promise; },
+    repaint: id => repaints.push(id), highestKnownRevision: () => 1,
+    laggingCopies: () => assert.fail('the edit did not save'), refresh: () => assert.fail('the edit did not save') });
+  const paint = host => paintEditRecovery(host, recovery.show('m1', 1, {}, () => true), () => {});
+  paint(card);
+  paint(reader);
+  assert.deepEqual(visits, []);
+  assert.equal(card.childElementCount + reader.childElementCount, 0);
+  recovery.load(new Map([['m1', { operationId: 'op', baseRevision: 1, authority, body: 'Resuming this edit', state: 'waiting' }]]));
+  for (const host of [card, reader]) {
+    paint(host);
+    assert.equal(host.querySelector('.message-edit-saving-words').text, 'Resuming this edit');
+    assert.equal(host.querySelector('.message-edit-status').textContent, SAY.saving);
+    assert.equal(host.querySelector('button'), null);
+  }
+  assert.deepEqual(visits, ['m1']);
+  attempt.resolve({ state: 'failed' });
+  await settle();
+  assert.deepEqual(repaints, ['m1', 'm1']);
+  for (const host of [card, reader]) {
+    paint(host);
+    assert.equal(host.querySelector('.message-edit-status').textContent, SAY.uncertain);
+    assert.equal(host.querySelector('button').textContent, 'Try again');
+    assert.equal(host.querySelector('.message-edit-saving-words'), null);
+  }
+  assert.deepEqual(visits, ['m1']);
+});
+
+test('a retained recovery bar retries through the current Reader source and keeps its button', async t => {
+  const doc = withDocument(t), host = doc.byId('recovery-reader');
+  const edit = { operationId: 'op', state: 'failed' };
+  const retries = [];
+  paintEditRecovery(host, edit, () => retries.push('old'));
+  const button = host.querySelector('button');
+  button.focus();
+  paintEditRecovery(host, edit, () => retries.push('current'));
+  assert.equal(host.querySelector('button'), button);
+  assert.equal(doc.activeElement, button);
+  await button.listeners.click({ stopPropagation() {} });
+  assert.deepEqual(retries, ['current']);
+  paintEditRecovery(host, null);
+  assert.equal(host.childElementCount, 0);
+});
+
+test('an image-only Reader revision clears its recovery cue without replacing the words', t => {
+  const doc = withDocument(t), sourceBody = doc.byId('source-body');
+  const words = doc.createElement('p');
+  words.textContent = 'The same words';
+  sourceBody.append(words);
+  const attachment = { name: 'New image.png' };
+  const source = { body: 'The same words', revision: 1, attachments: [] };
+  const edit = { operationId: 'image-op', state: 'saved', revision: 2, body: source.body };
+  const paintRecovery = () => paintEditRecovery(sourceBody, source.revision < edit.revision ? edit : null);
+  paintRecovery();
+  assert.ok(sourceBody.querySelector('.message-edit-recovery'));
+  assert.equal(sourceBody.getAttribute('data-edit-recovery-saving'), '');
+  const painted = [];
+  const shown = Object.assign(Object.create(Reader.prototype), {
+    source, sourceBody, drawSource: () => assert.fail('unchanged words should stay in place'),
+    paintOrigin: current => painted.push([current.revision, ...current.attachments]),
+    paintReplyTarget: () => painted.push('reply'),
+    callbacks: { paintEditRecovery: paintRecovery, sourceRedrawn: () => assert.fail('there was no body redraw') },
+  });
+  Object.assign(source, { revision: 2, attachments: [attachment] });
+  shown.redrawSource({ replaceWords: false });
+  assert.deepEqual(painted, [[2, attachment], 'reply']);
+  assert.equal(sourceBody.firstElementChild ?? sourceBody.children[0], words);
+  assert.equal(sourceBody.getAttribute('data-edit-recovery-saving'), null);
+  assert.equal(sourceBody.querySelector('.message-edit-recovery'), null);
+});
+
+test('a recorded edit refreshes only lagging copies regardless of which copy started recovery', async t => {
+  const doc = withDocument(t);
+  const cases = [
+    ['feed', { feed: 2, pins: 1, reader: 2 }, ['pins']],
+    ['pins', { feed: 2, pins: 1, reader: 2 }, ['pins']],
+    ['pins', { feed: 1, pins: 2, reader: 1 }, ['feed', 'reader']],
+    ['reader', { feed: 2, pins: 2, reader: 2 }, []],
+  ];
+  for (const [first, revisions, expected] of cases) {
+    const { w, core, store } = await opened();
+    const body = 'Already saved on this device';
+    w.edit(body);
+    core.nextOf['message.edit'] = 'drop';
+    await w.save();
+    const sent = copy(store.held.pending);
+    await w.close();
+
+    const hosts = { feed: doc.createElement('article'), pins: doc.createElement('article'), reader: doc.createElement('div') };
+    doc.byId('recovery-surfaces').replaceChildren(...Object.values(hosts));
+    const refreshes = [];
+    const paint = surface => paintEditRecovery(hosts[surface], recovery.show('m1', revisions[surface], {}, () => true), () => {});
+    const recovery = new MessageEditRecovery({ authority: () => BOOT.authority, current: () => true,
+      restore: (_id, _source, entry, current, canSend) =>
+        writer(core, store).w.recover(entry.operationId, { current, canSend, expected: entry }),
+      repaint: () => {
+        paint(first);
+        for (const surface of Object.keys(revisions)) if (surface !== first) paint(surface);
+      },
+      highestKnownRevision: () => Math.max(...Object.values(revisions)),
+      laggingCopies: (_id, revision) => new Set(Object.keys(revisions).filter(surface => revisions[surface] < revision)),
+      refresh: (id, revision, lagging) => refreshes.push([id, revision, [...lagging]]) });
+    recovery.load(new Map([['m1', { operationId: sent.operation_id, baseRevision: 1,
+      authority: BOOT.authority, body, state: 'waiting' }]]));
+    await settle();
+    assert.deepEqual(core.views, ['operation']);
+    assert.deepEqual(core.saves, [sent], 'a recorded receipt never sends again');
+    assert.deepEqual(refreshes, expected.length ? [['m1', 2, expected]] : []);
+    for (const surface of Object.keys(revisions)) {
+      revisions[surface] = 2;
+      paint(surface);
+      assert.equal(hosts[surface].querySelector('.message-edit-status'), null);
+    }
+    assert.equal(refreshes.length, Number(expected.length > 0), 'a repaint does not request a second refresh');
+  }
+});
+
+test('an unknown receipt cannot resend through a stale pin when another copy knows a newer revision', async () => {
+  for (const withdrawn of [false, true]) {
+    const { w, core, store } = await opened();
+    const body = 'Kept when the feed advances';
+    w.edit(body);
+    core.nextOf['message.edit'] = 'lost';
+    await w.save();
+    const sent = copy(store.held.pending);
+    await w.close();
+    const view = core.view.bind(core), answer = Promise.withResolvers();
+    core.view = async (name, args) => { await answer.promise; return view(name, args); };
+    let feedRevision = 2;
+    const recovery = new MessageEditRecovery({ authority: () => BOOT.authority, current: () => true,
+      restore: (_id, _source, entry, current, canSend) =>
+        writer(core, store).w.recover(entry.operationId, { current, canSend, expected: entry }),
+      repaint: () => {}, highestKnownRevision: () => feedRevision,
+      laggingCopies: () => assert.fail('an unknown receipt did not settle'),
+      refresh: () => assert.fail('an unknown receipt must not refresh') });
+    recovery.load(new Map([['m1', { operationId: sent.operation_id, baseRevision: 1,
+      authority: BOOT.authority, body, state: 'waiting' }]]));
+    const showPin = () => recovery.show('m1', 1, {}, () => true);
+    assert.equal(showPin().state, 'saving');
+    if (withdrawn) {
+      assert.equal(recovery.show('m1', 2, {}, () => true), null);
+      feedRevision = 0;
+    }
+    answer.resolve();
+    await settle();
+    assert.deepEqual(core.views, ['operation']);
+    assert.deepEqual(core.saves, [sent], 'the stale pin cannot resend');
+    assert.deepEqual(store.held.pending, sent);
+    assert.equal(showPin().state, 'failed');
+  }
+});
+
 test('busy: Theseus took nothing, and Try again sends the same operation', async () => {
   const { w, core } = await opened();
   w.edit('Ship 228 tomorrow');
@@ -1388,4 +1591,74 @@ test('the right rail reads again each place that holds an edited message, and on
   assert.deepEqual([...rail.kept.keys()], []);
   assert.equal(changed.length, 1);
   assert.equal(rail.serial, 1, 'an off-topic edit does not supersede the active read');
+});
+
+test('edit timing observes the actual overlapping draft, receipt and device cleanup, without issuing a close', async () => {
+  const { w, core, store, timers } = writer();
+  const events = [];
+  const timing = { mark: name => events.push(name), span: name => {
+    events.push(name + ' start'); return () => events.push(name + ' end');
+  } };
+  const command = core.command.bind(core), clear = store.delete;
+  store.delete = async () => { events.push('clear'); await clear(); };
+  core.command = (envelope, options) => {
+    if (envelope.kind === 'message.edit_draft') {
+      assert.notEqual(options.timing, timing);
+      assert.equal(options.timing.wantsResourceTag(), false);
+      events.push('draft');
+    } else events.push([envelope.kind, options.timing === timing]);
+    return command(envelope);
+  };
+  w.observeDraft = true;
+  await w.load(); await w.start(timing); await w.resume();
+  const held = heldBack(core);
+  core.nextOf['message.edit_draft'] = held.gate;
+  w.edit('Updated'); await timers.advance(450); w.edit('Updated again');
+  const saving = w.save(timing);
+  await settle();
+  assert.deepEqual(events, [['message.edit_open', true], 'draft', 'edit_draft_wait start']);
+  held.release.lose(); await saving;
+  assert.deepEqual(events.slice(3), ['edit_draft_wait end', ['message.edit', true], 'edit_confirmed', 'clear']);
+  assert.deepEqual(core.kinds, ['edit_open', 'edit_draft', 'edit']);
+  assert.equal(store.at[2].pending.operation_id, core.sent[2].operation_id);
+  assert.equal(w.state, 'saved');
+});
+
+test('an ambiguous receipt is never a confirmation and recording cannot block recovery', async () => {
+  const { w, core } = await opened();
+  const marks = [], timing = { mark(name) { marks.push(name); throw Error('recorder failed'); } };
+  const command = core.command.bind(core);
+  core.command = async envelope => {
+    const answer = await command(envelope);
+    return envelope.kind === 'message.edit' ? { ...answer, operation_id: 'wrong' } : answer;
+  };
+  w.edit('My correction');
+  await w.save(timing);
+  assert.equal(w.state, 'uncertain');
+  assert.deepEqual(marks, []);
+  await w.retry(timing);
+  assert.equal(w.state, 'saved');
+  assert.deepEqual(marks, ['edit_confirmed']);
+  assert.deepEqual(core.kinds, ['edit_open', 'edit']);
+});
+
+test('an image-only save keeps the appended ids locally even when descriptors must come from the Reader refresh', async () => {
+  for (const delayed of [false, true]) {
+    const { w, core, store } = await opened();
+    const old = { id: 'existing' }, image = { id: 'appended' };
+    w.base.attachments = [old];
+    store.images = { end: () => store.delete() };
+    w.images = { refs: [image], confirmedAttachments: refs => delayed ? null : refs, stop() {} };
+    core.nextOf['message.edit'] = sent => core.receipt(sent, 'committed', true, {
+      result: { message_id: 'm1', revision: 2, session_closed: true, session_revision: 2 },
+    });
+    const marks = [];
+    await w.save({ mark: (...args) => marks.push(args) });
+    assert.equal(w.state, 'saved');
+    assert.deepEqual(core.saves[0].args.attachments, [old, image]);
+    assert.equal(w.result.body, w.base.body);
+    assert.deepEqual(w.result.addedImageIds, [image.id]);
+    assert.deepEqual(w.result.attachments, delayed ? null : [old, image]);
+    assert.deepEqual(marks, [['edit_confirmed']]);
+  }
 });

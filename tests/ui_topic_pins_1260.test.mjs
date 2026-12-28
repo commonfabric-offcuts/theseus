@@ -361,6 +361,54 @@ test('a message pin reads and shows just its target before and after a split', a
   }
 });
 
+test('targeted pin repaints find every current copy and release a folded or replaced card', async t => {
+  let revision = 1;
+  const message = (id, seq) => ({ id, seq, topic_id: topic, author_id: 'writer',
+    body: id, revision, stack_position: { root_id: 'a' } });
+  const f = renderedPins(t, [source('a', { kind: 'dossier' }), source('b', { kind: 'message', root_id: 'a' })],
+    () => ({ items: [message('a', 1), message('b', 2)] }));
+  await f.pins.start();
+  const [dossier, single] = [...f.pins.rows.values()].sort((a, b) => a.pin.id.localeCompare(b.pin.id));
+  await dossier.button.onclick();
+  await single.button.onclick();
+  const copies = () => {
+    const found = [];
+    f.pins.forEachCard((card, item, current) => found.push({ card, item, current }), 'b');
+    assert.ok(found.every(copy => copy.item.id === 'b' && copy.current()));
+    return found;
+  };
+  const original = copies();
+  assert.equal(original.length, 2);
+  assert.notEqual(original[0].card, original[1].card);
+  const singleOpening = single.open;
+  revision = 2;
+  await f.pins.load(single, null, () => single.open === singleOpening);
+  let scheduled = 0;
+  f.pins.schedule = () => { scheduled++; };
+  f.pins.refreshMessageCards('b', 2);
+  assert.equal(scheduled, 1);
+  assert.equal(dossier.refreshPanel, true, 'the older copy refreshes');
+  assert.ok(!single.refreshPanel, 'the current copy keeps its existing render');
+  f.pins.refreshMessageCards('b', 1);
+  assert.equal(scheduled, 1, 'nothing is requested when both copies are current');
+  await single.button.onclick();
+  assert.equal(original.filter(copy => copy.current()).length, 1);
+  assert.equal(copies().length, 1);
+  const [prior] = copies();
+  const opening = dossier.open;
+  const current = () => dossier.open === opening;
+  revision = 1;
+  await f.pins.load(dossier, null, current);
+  assert.ok(prior.current());
+  assert.equal(copies()[0].card, prior.card);
+  revision = 2;
+  await f.pins.load(dossier, null, current);
+  assert.equal(prior.current(), false);
+  const [next] = copies();
+  assert.notEqual(next.card, prior.card);
+  assert.equal(next.item.revision, 2);
+});
+
 test('one message footer follows summary changes, leaves modified clicks alone and expires on close', async t => {
   const record = source('b', { kind: 'message', root_id: 'a', replies: 0 });
   let reads = 0;

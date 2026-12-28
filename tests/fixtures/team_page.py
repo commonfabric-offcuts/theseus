@@ -1127,6 +1127,11 @@ def main():
                     for (message_id,) in case.sql("SELECT id FROM messages WHERE author_id='owner' AND body=?", (request["body"],)):
                         source = case.store.view("owner", "source", {"kind": "message", "id": message_id})
                         answer.append({key: source[key] for key in ("body", "topic_id", "reply_to", "addressees", "intent", "attachments", "quotes")})
+                elif request["method"] == "agent-day-edit-source":
+                    source = case.store.view("owner", "source", {
+                        "source_ref": {"kind": "message", "id": request["message"]},
+                    })
+                    answer = {key: source[key] for key in ("body", "topic_id", "reply_to", "revision")}
                 elif request["method"] == "agent-day-openings":
                     now = int(time.time() * 1000)
                     answer = [case.post(f"Earlier opening {number}", ms=now + number, addressees=["agent-a"], intent="tell")
