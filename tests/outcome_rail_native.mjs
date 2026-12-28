@@ -3035,10 +3035,15 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     // A topic of fourteen long messages, and twenty-four more topics, so the outline is taller than the window.
     const place = 'rail-margin';
     await control({ method: 'navigation_topics', topics: [{ id: place, title: 'Margin' }, ...Array.from({ length: 24 }, (_, k) => ({ id: `${place}-${k}`, title: `Margin topic ${k + 1}` }))] });
-    for (let k = 0; k < 14; k++) await control({ method: 'agent_message', operation_id: `${place}-m${k}`, topic_id: place, sender: 'person', whole_topic: true, body: `Message ${k} of a long topic. ` + 'Words to read, enough for a card of a few lines. '.repeat(3) });
+    const seeded = [];
+    for (let k = 0; k < 14; k++) {
+      const sent = await control({ method: 'agent_message', operation_id: `${place}-m${k}`, topic_id: place,
+        sender: 'person', whole_topic: true, body: `Message ${k} of a long topic. ` + 'Words to read, enough for a card of a few lines. '.repeat(3) });
+      seeded.push(sent.result.message_id);
+    }
+    assert.equal(new Set(seeded).size, 14, 'fourteen distinct messages were posted');
     const p = await open(place, '/?topic=' + place);
     await settled(p, 'the topic is up');
-    await until(() => p.evaluate("document.querySelectorAll('#messages [data-id]').length >= 14"), 'the messages are drawn');
     // What has the keys, as it shows selected (a message's entry, else the element itself): its box against the
     // area it scrolls in, the rail it is in or else the window, and how far that area is and can be scrolled.
     const AREA = `const a=document.activeElement,e=a.closest('#messages [data-id]')??a,rail=a.closest('.rail'),s=rail?rail.getBoundingClientRect():{top:0,bottom:innerHeight},
@@ -3087,14 +3092,57 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       }
       assert.ok(new Set(ys).size >= 3, `${words}: the outline scrolled as the keys went: ${JSON.stringify(ys)}`);
     };
+    // Only the first page of dossiers is drawn on entry. Wheel down the
+    // feed in overlapping steps, counting each seeded card as it comes
+    // into view. No single DOM snapshot has to contain the whole topic.
+    const unseen = new Set(seeded);
+    const wheel = async dy => {
+      const { x, y } = await p.evaluate(`(()=>{const b=document.getElementById('messages').getBoundingClientRect();
+        return {x:b.left+b.width/2,y:innerHeight*0.65}})()`);
+      await p.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: dy });
+      await calm();
+    };
+    const stride = await p.evaluate('Math.floor(innerHeight * 0.45)');
+    await until(async () => {
+      if (await p.evaluate('scrollY <= 0.5')) return true;
+      await wheel(-stride);
+    }, 'the feed starts at the top');
+    await until(async () => {
+      const visible = await p.evaluate(`[...document.querySelectorAll('#messages .message-card[data-id]')].filter(card=>{
+        const b=card.getBoundingClientRect();
+        return card.checkVisibility({visibilityProperty:true}) && b.height>0 && b.bottom>0 && b.top<innerHeight;
+      }).map(card=>card.dataset.id)`);
+      for (const id of visible) unseen.delete(id);
+      if (!unseen.size) return true;
+      await wheel(stride);
+    }, 'native scrolling reaches all fourteen seeded messages');
+    const outcome = '#outline .ol-outcome[data-workspace-id="w1"]';
+    if (!await p.evaluate(`document.querySelector('${outcome}').hasAttribute('data-open')`))
+      await press(p, outcome + ' .ol-disclosure');
+    await until(() => p.evaluate(`Boolean(document.querySelector('${outcome} a[data-topic-id="${place}"]')?.getClientRects().length)`),
+      'the active topic row is drawn in the expanded outline');
     await tabToOutline(p);
     assert.equal(await keyedAt(p), 'topic:' + place, 'Tab reaches the outline on the topic being read');
+    // The seven-row fold and More topics are separate. Expose the long
+    // list only after checking where Tab lands on a fresh visit.
+    const expand = outcome + ' .ol-topic-more[aria-expanded=false]';
+    const more = outcome + ' .ol-core-more:not([disabled])';
+    const drawn = selector => p.evaluate(`Boolean(document.querySelector('${selector}')?.getClientRects().length)`);
+    const rows = () => p.evaluate(`[...document.querySelectorAll('${outcome} a[data-topic-id^="${place}"]')].filter(e=>e.checkVisibility()).length`);
+    await until(async () => await rows() >= 20 || await drawn(expand), 'the quiet topic fold has settled');
+    if (await drawn(expand)) await press(p, expand);
+    await until(async () => await rows() >= 25 || await drawn(more), 'the outline offers the remaining topics');
+    if (await rows() < 25) await press(p, more);
+    await until(async () => await rows() >= 25, 'the full set of seeded topic rows is available to the keys');
+    // More topics can disappear after loading the last page.
+    await p.evaluate(`document.querySelector('${outcome} a[data-topic-id="${place}"]').focus({preventScroll:true})`);
     await p.key('Home');
     await walk('ArrowDown', '↓ down the outline');
     await walk('ArrowUp', '↑ up the outline');
     // → into the messages and ← back: the outline takes the keys to the topic's row, scrolled to the rule.
     await p.key('End'); await p.key('Home');
     for (let n = 0; n < 80 && await keyedAt(p) !== 'topic:' + place; ++n) await p.key('ArrowDown');
+    assert.equal(await keyedAt(p), 'topic:' + place, 'the keys returned to the seeded topic');
     await p.key('ArrowRight');
     assert.match(await keyedAt(p), /^message:/, '→ goes into the messages');
     const message = await keyedAt(p);
@@ -3122,14 +3170,17 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.equal(await p.evaluate(`document.activeElement === ${lowestHeaderControl}`), true,
       '↑ reaches the first control in the lowest header row');
     await roomy('↑ onto the lowest header row, from the window’s top edge');
-    await p.evaluate("document.getElementById('new-message').focus({preventScroll:true})");
+    // New dossier lives in the Dock. Rename and This topic are neighbors
+    // in the title row, above the sticky view tabs.
+    await p.evaluate("document.getElementById('topic-title-rename').focus({preventScroll:true})");
+    assert.equal(await keyedAt(p), 'topic-title-rename', 'the Rename pencil has the keys');
     await edge("document.getElementById('topic-menu')", '→ along the header');
     await p.key('ArrowRight');
     assert.equal(await keyedAt(p), 'topic-menu', '→ goes to the next button');
     await roomy('→ along the header\'s buttons, from the window\'s top edge');
-    await edge("document.getElementById('new-message')", '← along the header');
+    await edge("document.getElementById('topic-title-rename')", '← along the header');
     await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), 'new-message', '← goes to the button before');
+    assert.equal(await keyedAt(p), 'topic-title-rename', '← goes to the button before');
     await roomy('← along the header\'s buttons, from the window\'s top edge');
     // ↓ from the lowest row returns to the first message at the window's top edge.
     await p.evaluate(`${lowestHeaderControl}.focus({preventScroll:true})`);
@@ -4656,7 +4707,18 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   });
 
   await check('rail arrows in Topic settings and the Reader move between their controls and never leave the pop-up for the page behind', async () => {
-    const p = await arrowsAt('rail-arrows-popups', '/?topic=t1', 'laptop');
+    // Keep the keyboard target independent of earlier cases that post in
+    // t1. Both devices read the same person's own, distinct long messages.
+    const topic = 'rail-reader-keys';
+    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Reader keys' }] });
+    const messages = new Map();
+    for (const name of ['First', 'Second']) {
+      const body = name + ' rail message. ' + 'A line to read in the Reader. '.repeat(80);
+      const sent = await control({ method: 'agent_message', operation_id: topic + name, topic_id: topic,
+        sender: 'person', whole_topic: true, body });
+      messages.set(sent.result.message_id, body.trim());
+    }
+    const p = await arrowsAt('rail-arrows-popups', '/?topic=' + topic, 'laptop');
     await settled(p, 'the topic is up');
     await pointTopicSettings(p, until);
     await until(() => p.evaluate("document.getElementById('topic-settings')?.open"), 'Topic settings is open');
@@ -4679,14 +4741,54 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.match(await focusAt(p), /^dialog:/, 'the focus is still in Topic settings');
     await p.key('Escape');
     await until(() => p.evaluate("!document.getElementById('topic-settings').open"), 'Escape closes it');
-    // The Reader: along its header, ↑ ↓ and ⋯ and ✕, and never out of it.
-    await p.evaluate("document.activeElement?.blur()");
-    await p.key('ArrowDown');
-    assert.match(await focusAt(p), /^message:/, '↓ lights a message');
-    // On a dossier shown as its row, Return edits its title (item 385): the keys go on to a message of their own.
-    for (let n = 0; n < 4 && await p.evaluate("Boolean(document.activeElement?.matches?.('.stack-head-card') && document.activeElement.closest('.reply-stack')?.dataset.headOpen === 'false')"); ++n) await p.key('ArrowDown');
-    await p.key('Enter');
-    await until(() => p.evaluate("document.getElementById('reader')?.open"), 'Return opens the Reader');
+    const enterReader = async (q, size) => {
+      await q.evaluate("document.activeElement?.blur()");
+      await q.key('ArrowDown');
+      assert.match(await focusAt(q), /^message:/, size + ': ↓ lights a message');
+      // The automatically created topic opening can precede the two posts.
+      if (!messages.has((await keyedAt(q)).slice(8))) await q.key('ArrowDown');
+      const at = await keyedAt(q);
+      assert.match(at, /^message:/, size + ': the selected row is a message');
+      const id = at.slice(8), card = `#messages .message-card[data-id="${id}"]`;
+      assert.ok(messages.has(id), size + ': a seeded message has the keys');
+      assert.ok(await q.evaluate(`document.activeElement.matches('${card}')`), size + ': the card itself has focus');
+
+      // Plain Return on your own editable message opens its in-card editor.
+      await q.key('Enter');
+      await until(() => q.evaluate(`document.activeElement.matches('${card} #card-edit-field')`),
+        size + ': Return edits that message in place');
+      assert.equal(await q.evaluate("document.getElementById('reader').open"), false, size + ': Return left Reader closed');
+      await q.key('Escape');
+      await until(() => q.evaluate(`!document.getElementById('card-edit-field') && document.activeElement.matches('${card}')`),
+        size + ': Escape returns from editing to the same card');
+
+      // A native context press on the padding avoids selecting a word or
+      // invoking the double-click edit gesture in the message body.
+      await q.evaluate(`document.querySelector('${card}').scrollIntoView({block:'center'})`);
+      await still(q);
+      const { x, y } = await until(() => q.evaluate(`(()=>{const c=document.querySelector('${card}'),r=c.getBoundingClientRect();
+        const x=r.left+10,y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2;
+        return c.contains(document.elementFromPoint(x,y)) && {x,y}})()`), size + ': the selected card owns the press');
+      for (const type of ['mousePressed', 'mouseReleased'])
+        await q.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
+      const item = '.message-menu-list [data-menu-key=open-reader]';
+      await until(() => q.evaluate(`Boolean(document.querySelector('${item}')?.getClientRects().length)`),
+        size + ': the message offers Open in Reader');
+      await q.evaluate(`document.querySelector('${item}').scrollIntoView({block:'center'})`);
+      if (size === '390') await tap(q, item); else await q.point(item);
+      await until(async () => await q.evaluate("document.querySelector('#reader[open]:not([data-editor-pending]) #source-body')?.textContent.trim()") === messages.get(id),
+        size + ': Reader shows the exact message chosen');
+      assert.ok(await q.evaluate("document.getElementById('reader').contains(document.activeElement)"), size + ': focus entered Reader');
+      return card;
+    };
+    const closeReader = async (q, size, card) => {
+      assert.ok(await q.evaluate("document.querySelector('#reader[open]')?.contains(document.activeElement)"),
+        size + ': the last arrow still leaves focus in Reader');
+      await q.key('Escape');
+      await until(() => q.evaluate(`!document.getElementById('reader').open && document.activeElement.matches('${card}')`),
+        size + ': Escape closes Reader and gives the keys back to its own opener');
+    };
+    const opener = await enterReader(p, 'laptop');
     await p.evaluate("document.getElementById('reader-parent').focus()");
     const along = await walk(p, 'ArrowRight', 8);
     assert.ok(along.length > 2 && along.every(at => at.startsWith('dialog:')), '→ moves along the Reader\'s header: ' + along.join(' → '));
@@ -4698,7 +4800,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const readerClosure = async (q, size) => {
       // A link in the message's words, as a message with one has: → from the words reaches it, ← comes back.
       await q.evaluate("(b=>{const a=document.createElement('a');a.href='#arrow-link';a.id='arrow-link';a.textContent='a link in the words';b.prepend(a,' ')})(document.getElementById('source-body'))");
-      await q.evaluate("document.getElementById('source-body').focus()");
+      await q.evaluate("(b=>{b.scrollTop=0;b.focus()})(document.getElementById('source-body'))");
       await q.key('ArrowRight');
       assert.equal(await focusAt(q), 'dialog:arrow-link', size + ': → from the message\'s words reaches the link in them');
       await q.key('ArrowLeft');
@@ -4729,16 +4831,14 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.deepEqual(dead, [], size + ': and none stays put where a control lies that way');
     };
     await readerClosure(p, 'laptop');
+    await closeReader(p, 'laptop', opener);
     assert.deepEqual(p.errors, []); await p.close();
-    const phone = await arrowsAt('rail-arrows-reader-390', '/?topic=t1', '390');
+    const phone = await arrowsAt('rail-arrows-reader-390', '/?topic=' + topic, '390');
     await topicUp(phone, '390: the topic is up');
-    await phone.evaluate("document.activeElement?.blur()");
-    await phone.key('ArrowDown');
-    for (let n = 0; n < 4 && await phone.evaluate("Boolean(document.activeElement?.matches?.('.stack-head-card') && document.activeElement.closest('.reply-stack')?.dataset.headOpen === 'false')"); ++n) await phone.key('ArrowDown');
-    await phone.key('Enter');
-    await until(() => phone.evaluate("document.getElementById('reader')?.open"), '390: Return opens the Reader');
+    const phoneOpener = await enterReader(phone, '390');
     await readerClosure(phone, '390');
     await shot(phone, 'rail-arrows-reader-390');
+    await closeReader(phone, '390', phoneOpener);
     assert.deepEqual(phone.errors, []); await phone.close();
   });
 
