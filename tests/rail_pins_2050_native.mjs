@@ -53,8 +53,12 @@ try {
       await post('trail', 'The west gate opens at nine.');
       await post('trail', 'The high path is clear.');
       const root = created[1].result.message_id, orchard = created[2].result.message_id;
+      const longName = 'Harbor route along the eastern shoreline with tide times, footbridge closures, ' +
+        'wheelchair access, ferry crossings and alternate paths through the old town, ' +
+        'including meeting points, emergency contacts';
+      assert.equal(longName.length, 200);
       const named = await control({ method: 'stack_act', sender: actor, operation_id: 'name-harbor',
-        kind: 'stack.name', message_id: root, args: { name: 'Harbor route' } });
+        kind: 'stack.name', message_id: root, args: { name: longName } });
       assert.equal(named.status, 'committed', JSON.stringify(named));
       const message = await post('garden', 'Meet by the plum trees.', orchard);
       const first = await post('harbor', 'Take the east path.', root);
@@ -63,8 +67,17 @@ try {
       assert.equal(recent.items.length, 30);
       assert.ok(!recent.items.some(row => row.id === first));
       report.firstUnreadOutsideRecentPage = true;
-      for (const body of ['Footbridge', 'Hill path', 'Wildflowers', 'Bird count', 'Picnic stops', 'Tide times', 'Trail map'])
+      const question = 'Should we meet by the orchard gate?';
+      const ask = await control({ method: 'agent_message', operation_id: 'garden-ask', topic_id: 'garden',
+        sender: agent, whole_topic: true, body: question, post_args: { intent: 'ask', addressees: [actor],
+          go_ahead: false, divergence_reason: 'Choose a meeting point.',
+          ask_wait: { root_id: null, cover_revision: 0, questions: [
+            { actor_id: actor, text: question, options: ['Yes', 'No'], default: 'Yes', reason: null },
+          ] } } });
+      assert.equal(ask.status, 'committed', JSON.stringify(ask));
+      for (const body of ['Footbridge', 'Hill path', 'Wildflowers', 'Bird count', 'Picnic stops', 'Tide times'])
         await pin('garden', await post('garden', body, orchard, 'person'), 'message');
+      await pin('garden', ask.result.message_id, 'dossier');
       await pin('harbor', root, 'dossier');
       await pin('garden', message, 'message');
       const press = button => phone ? button.tap() : button.click();
@@ -89,7 +102,11 @@ try {
         assert.match(await buttons.nth(1).getAttribute('aria-label'), /Harbor route.*Harbor walks/);
         const ids = () => buttons.evaluateAll(rows => rows.map(row => JSON.parse(row.dataset.railPin)[2]));
         const before = await ids();
-        assert.deepEqual(before.slice(0, 2), [message, root]);
+        assert.deepEqual(before.slice(0, 3), [message, root, ask.result.message_id]);
+        assert.equal(await buttons.nth(1).locator('.open-dossier-title').textContent(), longName);
+        const badge = buttons.nth(2).locator('.open-dossier-unread[data-signal=waiting]');
+        await badge.waitFor();
+        assert.equal(await badge.textContent(), '1');
         const more = section.locator('.rail-pins-more');
         await press(more);
         await buttons.nth(8).waitFor();
@@ -103,6 +120,8 @@ try {
         assert.deepEqual(await ids(), before);
         if (!visit) {
           await buttons.first().scrollIntoViewIfNeeded();
+          report.dossierNameLength = longName.length;
+          report.askCount = await badge.textContent();
           await page.screenshot({ path: out + '/' + label + '.png' });
           assert.equal(expected.oldest_unread.id, first);
         }
@@ -123,6 +142,19 @@ try {
         await page.getByText('Meet by the plum trees.', { exact: true }).filter({ visible: true }).first().waitFor();
         report.visits.push({ target, message });
       }
+      // Core caps names at 200. Keep the separate 300-character layout stress
+      // capture out of the real-data screenshots and navigation assertions.
+      await open();
+      const stressName = longName +
+        ', trail conditions and public transport for walkers arriving at our stop before their first crossing';
+      assert.equal(stressName.length, 300);
+      const title = buttons.nth(1).locator('.open-dossier-title');
+      await title.scrollIntoViewIfNeeded();
+      await title.evaluate((el, text) => { el.textContent = text; }, stressName);
+      assert.ok(await title.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
+      await page.screenshot({ path: out + '/' + label + '-synthetic-300.png' });
+      assert.equal(await title.textContent(), stressName);
+      report.syntheticNameLength = stressName.length;
       assert.deepEqual(report.errors, []);
       report.passed = true;
     } catch (error) {

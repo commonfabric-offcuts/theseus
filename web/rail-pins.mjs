@@ -139,7 +139,7 @@ export class RailPins {
     this.error = error;
     this.section.hidden = !total && !error;
     this.more.hidden = total <= folded && !error;
-    this.more.textContent = error ? 'Retry pinned rows' : this.expanded ? 'Show fewer' : 'Show all ' + total;
+    this.more.textContent = error ? 'Pinned rows did not load. Try again.' : this.expanded ? 'Show fewer' : 'Show all ' + total;
     this.more.setAttribute('aria-expanded', String(Boolean(this.expanded)));
     if (previous === this.more && this.expanded && items.length > folded)
       this.list.children[folded].querySelector('button').focus();

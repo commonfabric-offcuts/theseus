@@ -121,6 +121,24 @@ test('an unreadable rail fails closed and a fresh read can restore it', async ()
   }
 });
 
+test('an interrupted read offers the pinned rows retry and restores the list on each attempt', async () => {
+  const { pins, rows, requests } = setup(() => {
+    if (requests.length % 2) throw new TypeError('Offline');
+    return { total: 1, items: rows.slice(0, 1), next_cursor: null };
+  });
+  for (let n = 0; n < 2; n++) {
+    await pins.load();
+    assert.equal(pins.list.children.length, 0);
+    assert.equal(pins.section.hidden, false);
+    assert.equal(pins.more.hidden, false);
+    assert.equal(pins.more.textContent, 'Pinned rows did not load. Try again.');
+    await pins.more.onclick();
+    assert.equal(pins.list.children.length, 1);
+    assert.equal(pins.more.hidden, true);
+    assert.ok(!pins.expanded);
+  }
+});
+
 test('cross-topic landing uses the current unread message and sends only canonical roots as dossier addresses', async () => {
   const { readFile } = await import('node:fs/promises');
   const { topicTarget, routeHref, parseRoute } = await import('../web/topic-navigation.mjs');
