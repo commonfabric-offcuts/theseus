@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { assertLook783 } from './cover_783_oracle.mjs';
 import { assertBuild783, assertFailure783 } from './cover_783_comparator.mjs';
 export const good783 = { first:true, visible:true, background:'rgb(9, 11, 11)', folderBackground:'rgb(233, 229, 218)',
-  shadow:'none',borders:Array(4).fill('1px solid rgb(37, 45, 44)'),
+  backgroundImage:'none',shadow:'none',borders:Array(4).fill('1px solid rgb(37, 45, 44)'),
   cover:{top:60,bottom:150,left:8,right:300,width:292,height:90},tab:{bottom:60},folder:{left:0,right:310},faces:[{top:151}],overflow:0 };
 test('783 comparator accepts specific real oracle failures and restored pass',()=>{
   for(const phase of ['original','flat','wrong-order','wrong-background','wrong-border','outer-shadow']) {

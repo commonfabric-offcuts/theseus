@@ -16,7 +16,7 @@ export function expression783(root, scope = null) {
       messages=[...s.querySelectorAll('.message-card')].filter(e=>shown(e)&&e.dataset.headOpen!=='false'),
       faces=messages.map(e=>e.querySelector('.message-preview')).filter(shown);
     return {first:s.firstElementChild===c,cover:box(c),tab:box(tab),folder:box(s),faces:faces.map(box),
-      background:cs.backgroundColor,folderBackground:getComputedStyle(s).backgroundColor,shadow:cs.boxShadow,
+      background:cs.backgroundColor,backgroundImage:cs.backgroundImage,folderBackground:getComputedStyle(s).backgroundColor,shadow:cs.boxShadow,
       borders:['Top','Right','Bottom','Left'].map(side=>['Width','Style','Color'].map(key=>cs['border'+side+key]).join(' ')),
       visible:shown(c),stands:c.querySelector('.cover-stands')?.textContent,payload:c.querySelector('.cover-payload-text')?.textContent,
       waits:[...c.querySelectorAll('.cover-wait')].map(e=>e.textContent),links:[...c.querySelectorAll('a')].map(e=>({text:e.textContent,href:e.getAttribute('href')})),
@@ -29,6 +29,7 @@ export function assertLook783(at, { folder = true } = {}) {
     equal783('783.first-child', at.first, true, '783 cover is first child');
     // The cover keeps its own dark rail colors in both themes (stack-look.css).
     equal783('783.panel', at.background, 'rgb(9, 11, 11)', '783 dark rail panel');
+    equal783('783.background-image', at.backgroundImage, 'none', '783 no image obscures the dark panel');
     assert.ok(at.tab && at.cover.top >= at.tab.bottom - TOLERANCE783.order, '783 cover below name');
     assert.ok(at.cover.left >= at.folder.left - TOLERANCE783.order && at.cover.right <= at.folder.right + TOLERANCE783.order, '783 cover within folder');
     for (const [index, side] of ['top','right','bottom','left'].entries()) {

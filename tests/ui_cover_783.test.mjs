@@ -6,7 +6,7 @@ import { expression783, assertLook783, assertWords783, WORDS783, page783 } from 
 import { coverSheet } from '../web/dossier-cover.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { names783, coverChecks783 } from './cover_783_native.mjs';
-const good = {first:true,visible:true,background:'rgb(9, 11, 11)',folderBackground:'rgb(235, 232, 223)',shadow:'none',
+const good = {first:true,visible:true,background:'rgb(9, 11, 11)',backgroundImage:'none',folderBackground:'rgb(235, 232, 223)',shadow:'none',
   borders:Array(4).fill('1px solid rgb(37, 45, 44)'),
   cover:{top:60,bottom:150,left:8,right:300,width:292,height:90},tab:{bottom:60},folder:{left:0,right:310},faces:[{top:151}],overflow:0,
   stands:WORDS783.stands,payload:WORDS783.payload,waits:['Waits on you '+WORDS783.wait+'Default: '+WORDS783.default+'.'],links:[{text:'Source message',href:'/?topic=t&message=a'}]};
@@ -43,7 +43,7 @@ function pageModel() {
   const folder={...rect(good.folder),dataset:{fold:'folded'},firstElementChild:cover,querySelector:s=>s.includes('dossier-cover')?cover:s==='.stack-head'?rect({bottom:60}):null,querySelectorAll:s=>s==='.message-card'?[card]:[]};
   const reader={...folder,...rect({bottom:50}),open:true};
   const cite={}; const document={activeElement:cite,documentElement:{scrollWidth:320},querySelector:s=>s==='cite'?cite:s==='toggle'?{dataset:{state:'folded'}}:s.includes('stack-name')?{textContent:'Literal dossier 783'}:s.includes('data-id="private"')?null:s.includes('data-id="lone"')?card:s==='#reader-cover'?reader:s==='#source-body'?rect({top:51}):s.startsWith('script')?{src:'/b/stamp/app.mjs'}:folder,querySelectorAll:()=>[card]};
-  const style={backgroundColor:good.background,boxShadow:good.shadow};
+  const style={backgroundColor:good.background,backgroundImage:good.backgroundImage,boxShadow:good.shadow};
   for(const side of ['Top','Right','Bottom','Left']) {
     style['border'+side+'Width']='1px';
     style['border'+side+'Style']='solid';
@@ -51,6 +51,13 @@ function pageModel() {
   }
   return {document,innerWidth:320,getComputedStyle:e=>e===cover?style:{backgroundColor:good.folderBackground}};
 }
+test('783 a white gradient cannot hide the dark panel behind the expected color',()=>{
+  const model=pageModel(),cover=model.document.querySelector('s').firstElementChild;
+  model.getComputedStyle(cover).backgroundImage='linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255))';
+  const changed=new vm.Script(expression783('r')).runInNewContext(model);
+  assert.equal(changed.background,good.background);
+  assert.throws(()=>assertLook783(changed),{oracle783:'783.background-image'});
+});
 test('783 generated expression measures each edge independently',()=>{
   const script=new vm.Script(expression783('r'));
   for(const side of ['Top','Right','Bottom','Left']) {
