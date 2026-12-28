@@ -215,6 +215,37 @@ function sentWindow() {
   return {...f, placed, events, views, page, message, place:answer=>context.place({}, f.item, answer)};
 }
 
+for (const path of ['projected', 'page', 'resident']) {
+  test('1876 '+path+' placement measures the actual path and keeps the canonical marker after folding', async () => {
+    const f = sentWindow(), { context, events } = f;
+    context.registry.sessionFor = () => ({ timingFor: () => ({
+      span(name) { events.push('start '+name); return () => events.push('end '+name); },
+      endpoint(name) { events.push(name); },
+    }) });
+    if (path === 'resident') {
+      f.views.messages.set('m', f.message('m', 42));
+      context.messageEntries.set('m', { isConnected: true });
+    }
+    context.dossierSends.set(f.item, () => events.push('fold'));
+    assert.equal(await f.place(path === 'projected' ? f.placed : null), true);
+    assert.deepEqual(events, ['start send_'+path, ...(path === 'resident' ? [] : ['paint']),
+      'end send_'+path, 'start send_fold', 'fold', 'end send_fold', 'send_canonical_dom']);
+    assert.deepEqual(f.calls.map(call => call.name), path === 'page' ? ['topic_messages'] : []);
+  });
+}
+
+test('1876 a failed center opening and a faulty timer leave normal promotion available', async () => {
+  const f = sentWindow(), { context, events } = f;
+  context.dossierSends.set(f.item, { openCenter: async () => { throw Error('offline'); } });
+  context.registry.sessionFor = () => ({ timingFor: () => ({
+    span(name) { events.push(name); return () => { throw Error('timer'); }; },
+    endpoint(name) { events.push(name); },
+  }) });
+  assert.equal(await f.place(f.placed), true);
+  assert.deepEqual(f.notices, ['offline']);
+  assert.deepEqual(events, ['send_center', 'send_projected', 'paint', 'send_canonical_dom']);
+});
+
 test('1814 the visible predecessor joins the canonical card across unrelated global sequences without a read', async () => {
   const f = sentWindow();
   assert.equal(await f.place(f.placed),true);
