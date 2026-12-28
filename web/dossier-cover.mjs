@@ -19,7 +19,7 @@ import { drawSettledEntries, refreshSettledCredit } from './cover-settled.mjs';
 // Its look is web/stack-look.css's, from the page's semantic tokens.
 import { refreshControl, coverRequestLine } from './cover-refresh.mjs';
 import { answerInConversation, coverAnswers } from './cover-answers.mjs';
-import { askReview, choiceControls, noResponseChip, noResponseLine, snoozeLines, snoozeOwner } from './ask-choice-controls.mjs';
+import { askReview, choiceControls, isDismissOnlyChat, noResponseChip, noResponseLine, snoozeLines, snoozeOwner } from './ask-choice-controls.mjs';
 import { snoozeChip } from './ask-snooze.mjs';
 import { askCheckTier, checkDayLimit } from './ask-check-age.mjs';
 import { drawChoiceMessage } from './choice-message.mjs';
@@ -1143,7 +1143,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     const inBlock = !met && isReaderWait(wait);
     const order = sourceOrder(wait, waitSource(wait, index));
     if (inBlock && waitState.settled.has(order.sourceId)) continue;
-    const timerOwner = inBlock && !ctx.readOnly && wait.ask_id && wait.actor_id === ctx.viewer && snoozeOwner(ctx.choices);
+    const dismissOnly = isDismissOnlyChat(wait);
+    const timerOwner = inBlock && !dismissOnly && !ctx.readOnly && wait.ask_id && wait.actor_id === ctx.viewer && snoozeOwner(ctx.choices);
     const menu = !met && !ctx.readOnly && wait.ask_id && coverActions?.waitingAskMenu?.(ctx.topicId, wait.ask_id, wait);
     const key = [written, cover.owner, quote ? index : null, destination, Boolean(menu), Boolean(timerOwner),
       waitReviewTier(wait)];
@@ -1161,7 +1162,8 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.dataset.askRevision = String(wait.revision);
     }
     const context = wait.ask_context;
-    const preview = inBlock && context && askPreview(doc, context, wait.text);
+    const chat = inBlock && wait.group_chat && wait.can_choose && !ctx.readOnly;
+    const preview = inBlock && !chat && context && askPreview(doc, context, wait.text);
     const ask = preview?.rest;
     const words = element(doc, 'span', 'cover-words');
     words.append(...askNodes(preview?.caption ?? wait.text, { doc }));
@@ -1205,14 +1207,16 @@ export function coverSheet(doc, cover, context, previous = null) {
     } else if (preview) {
       words.classList.add('ask-prompt');
     }
-    // A richer caption borrowed from the message has different source
-    // offsets. Only the actual cover text can supply a cover passage.
-    row.append(' ', preview && preview.caption !== wait.text ? words : quotable(words, `wait.${index}`, wait.text));
+    // Private chat titles and richer message captions have no passage
+    // in the shared cover. Only the original wait has its source offsets.
+    const canQuote = !chat && (!preview || preview.caption === wait.text);
+    row.append(' ', canQuote ? quotable(words, `wait.${index}`, wait.text) : words);
     if (ask) drawChoiceMessage(doc, row, ask, ctx.topicId, wait.ask_id, { cover: true });
     else if (!choiceCard || !isReaderWait(wait)) addWaitFold(doc, row, words);
     wireCodeWords(words, { doc });
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
+    if (chat) waitContext.chatCard = { heading: words };
     const afterAnswer = waitContext.answering;
     waitContext.withCoverNote = (opener, send, option) => askField?.answer ? askField.answer(opener, send, option) : send();
     waitContext.withCoverReply = (opener, choice, fallback) =>
@@ -1311,7 +1315,8 @@ export function coverSheet(doc, cover, context, previous = null) {
       const message = wait.ask_id ?? wait.message_id ?? ctx.rootId;
       const choiceButtons = choices?.querySelector('button.ask-choice-chip');
       const hasAction = choiceButtons || answers && !waitContext.readOnly || destination;
-      const reply = message && !hasAction && !wait.go_ahead_changed && replyToWait(doc, message, ctx, wait.can_close_no_response ? 'Reply…' : 'Reply');
+      const reply = message && !dismissOnly && !hasAction && !wait.go_ahead_changed &&
+        replyToWait(doc, message, ctx, wait.can_close_no_response ? 'Reply…' : 'Reply');
       if (timerOwner && !choices?.querySelector('.ask-snooze')) {
         const chip = snoozeChip(doc, wait.ask_id, timerOwner, waitContext.current ?? (() => row.isConnected));
         if (answers?.classList.contains('cover-answers')) answers.append(chip);

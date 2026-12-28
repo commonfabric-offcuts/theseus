@@ -111,10 +111,13 @@ export class OutcomeChanges {
     }
     const cursors = [], items = [], outcomesKey = this.outcomesKey;
     try {
+      const pages = this.api.live?.changePages ? await this.api.live.changePages(
+        this.scopes.map((scope, i) => ({ scope, cursor: this.cursors[i] }))) : null;
+      if (!this.current()) return { dirty: new Set(), accept() {} };
       for (const [index, scope] of this.scopes.entries()) {
         let input = this.cursors[index], keys = [], page;
         do {
-          page = await this.read(scope, input);
+          page = pages?.(input) ?? await this.read(scope, input);
           if (!this.current()) return { dirty: new Set(), accept() {} };
           keys.push(...page.items); input = page.continuation;
         } while (page.has_more);

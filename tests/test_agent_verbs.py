@@ -20,7 +20,7 @@ import unittest
 from unittest import mock
 
 from aim_next import Store
-from aim_next import cli
+from aim_next import cli, journal
 from aim_next.contract import StoreError
 from aim_next.effects_watch import NativeWatch, WatchError, WatchStopped
 from aim_next.profile import load_profile
@@ -497,6 +497,37 @@ class PostAndOutboxCase(AgentVerbCase):
 
 
 class ReadingVerbCase(AgentVerbCase):
+    def test_durability_refusal_reaches_plain_json_and_legacy_cli_before_dispatch(self):
+        before = self.records()
+        mode = journal.preferred()
+        other = "delete" if mode == "wal" else "wal"
+        # Exercise real Store validation without switching the fixture's journal.
+        with mock.patch.object(journal, "preferred", return_value=other):
+            code, result, diagnostic = self.invoke("command", self.memory_command())
+            plain = self.run_cli("inbox")
+            json_code, out, err = self.run_cli("--json", "inbox")
+        self.assertEqual((code, diagnostic, json_code, err), (2, "", 2, ""))
+        self.assertEqual(json.loads(out), result)
+        self.assertIs(result["recorded"], False)
+        error = result["error"]
+        self.assertIs(error["retryable"], False)
+        self.assertEqual(error["code"], "SQLITE_DURABILITY_MISMATCH")
+        self.assertIn("The selected durability settings are not active", error["message"])
+        self.assertIn("SQLite", error["message"])
+        self.assertEqual(plain, (2, "", error["code"] + ": " + error["message"] + "\n"))
+        self.assertEqual(self.sql("PRAGMA journal_mode"), [(mode,)])
+        self.assertEqual(self.records(), before)
+
+    def test_unrecognized_store_text_stays_private_on_both_cli_paths(self):
+        message = "The selected durability settings are not active at /private/fixture"
+        with mock.patch.object(Store, "_open", side_effect=StoreError(message)):
+            code, result, diagnostic = self.invoke("binding")
+            plain = self.run_cli("inbox")
+        self.assertEqual((code, diagnostic), (2, ""))
+        self.assertEqual(result["error"]["code"], "PROFILE_UNAVAILABLE")
+        self.assertNotIn("/private/fixture", str(result))
+        self.assertEqual(plain, (2, "", "PROFILE_UNAVAILABLE: " + result["error"]["message"] + "\n"))
+
     def post(self, actor, body, topic="t1", **args):
         if args.get("addressees"):
             args.setdefault("intent", "tell")

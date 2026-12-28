@@ -1,3 +1,4 @@
+import { hasDismissOnlyChat, isDismissOnlyChat } from './question-state.mjs';
 import { finishPaint, timingCall, timingFailure } from './action-timing.mjs';
 import { attemptOf, notTaken, NOT_TAKEN, unconfirmed } from './api.mjs';
 import { swipeLanding } from './after-paint.mjs';
@@ -45,6 +46,7 @@ export function snoozeOwner(owner = runtime?.()) {
 }
 export const configureAskChoices = provide => { runtime = provide; };
 export const removeChoiceReply = id => runtime?.()?.removeReply(id);
+export { hasDismissOnlyChat, isDismissOnlyChat };
 export const hasChoiceOptions = row => Boolean(row?.ask_id && Array.isArray(row.options) &&
   (row.can_close_stale || row.answer?.kind === 'stale' || row.options.length &&
     (typeof row.can_choose === 'boolean' || row.answer?.kind === 'choice')));
@@ -83,6 +85,7 @@ export class AskChoices {
       if (receipt.recorded || receipt.status === 'committed') this.reviewActs.delete(key);
       if (receipt.status !== 'committed') {
         const error = Error(receipt.error?.message ?? 'Could not update the Ask.');
+        error.code = receipt.error?.code;
         error.recorded = receipt.recorded === true;
         throw error;
       }
@@ -784,7 +787,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
   const doc = host.ownerDocument;
   const panels = [];
   const owner = !context.readOnly && snoozeOwner(context.choices);
-  const eligible = Boolean(owner && canSnooze(ask?.question, context.viewer));
+  const eligible = Boolean(owner && canSnooze(ask?.question, context.viewer) && !hasDismissOnlyChat(rows, context.viewer));
   panels.push(...snoozeLines(doc, ask?.question?.snoozed, context));
   let offered = false;
   const reviews = new Map(checks.map(check => [check.reader_id, askReview(doc, { ask, check, now }, context)]));
@@ -844,7 +847,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
 }
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
-  current = () => true, replyAfterEdit = false, answering, committing, otherReply, withCoverNote, withCoverReply, review, snooze = false,
+  current = () => true, replyAfterEdit = false, answering, committing, otherReply, withCoverNote, withCoverReply, review, chatCard, snooze = false,
   inlineClose = false, leadingControls = [], otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true, optionsOnly = false } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
@@ -870,7 +873,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     const done = ordinal === row.closes;
     const selected = answer?.ordinal === ordinal;
     const choiceWords = done ? option.replace(/\s*·[\s\u00a0]*Mark done$/iu, '') || option : option;
-    const words = selected ? '✓ ' + option : option;
+    const words = selected ? '✓ ' + (answer.option ?? option) : option;
     const label = text(doc, done ? choiceWords : words, 'ask-choice-label');
     chip.dataset.option = option;
     if (done) {
@@ -901,7 +904,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     lines.append(chip);
     return { chip, suffix };
   });
-  if (otherActionable && !optionsOnly) {
+  const dismissOnly = isDismissOnlyChat(row);
+  if (otherActionable && !optionsOnly && !dismissOnly) {
     other = doc.createElement('button');
     other.type = 'button'; other.className = 'ask-choice-chip ask-choice-other';
     other.textContent = otherLabel;
@@ -917,7 +921,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     };
     controls.push(other); lines.append(other);
   }
-  if (snooze && (otherActionable || (inlineClose && canClose))) {
+  if (snooze && !dismissOnly && (otherActionable || (inlineClose && canClose))) {
     timer = snoozeChip(doc, row.ask_id, owner, current);
     controls.push(timer);
     lines.append(timer);
@@ -935,7 +939,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       lines.append(close);
     }
   }
-  if (review?.button) {
+  if (!dismissOnly && review?.button) {
     lines.append(review.button);
     controls.push(review.button);
     group.append(review.status);
@@ -975,6 +979,18 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     if (detail.length) group.append(text(doc, detail.join(' · '), 'ask-choice-detail'));
   }
   const layout = watchChoiceShape(group, buttons.map(({ chip }) => chip));
+  if (actionable && row.group_chat) {
+    const chips = buttons.map(({ chip }) => chip);
+    for (const chip of chips) {
+      chip.disabled = true;
+      chip.onclick = null;
+    }
+    import('./imessage-chats.mjs').then(({ bindChatAsk }) =>
+      bindChatAsk(group, row, owner, current, chips, chatCard)).catch(() => {
+      group.append(text(doc, 'Open Group chats in Settings to review this chat.', 'ask-choice-status'));
+    });
+    return group;
+  }
   if (otherActionable || canClose || canReopen) {
     const status = text(doc, '', 'ask-choice-status'); status.setAttribute('role', 'status'); group.append(status);
     const feedback = () => answerFeedback(doc, row.ask_id, viewer, row.revision);

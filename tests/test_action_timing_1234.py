@@ -59,6 +59,19 @@ class ActionTimingCase(fixtures.StoreCase):
         self.assertEqual(self.performance("agent-a")["counts"], dict(complete=0, failed=0, incomplete=0, running=0))
         self.assertEqual(self.performance("agent-a")["slowest"], [])
 
+    def test_send_placement_and_pending_busy_spans_round_trip_with_older_rows(self):
+        rows = [reading()]
+        for path in ("send_projected", "send_page", "send_resident"):
+            row = reading(path, build=path)
+            row["support"]["long_tasks"] = True
+            names = ("send_pending_busy", "send_persist", "send_center", path, "send_fold")
+            row["phases"] = [dict(row["phases"][0], name=name, at_ms=i, duration_ms=1)
+                             for i, name in enumerate(names)] + row["phases"]
+            rows.append(row)
+        self.record(rows)
+        sends = {sample["id"]: sample["phases"] for sample in self.performance()["latest_sends"]}
+        self.assertEqual(sends, {row["id"]: row["phases"] for row in rows})
+
     def test_completion_samples_keep_server_and_paint_phases_without_waking_live_views(self):
         self.create_topic()
         before = self.sql("SELECT value FROM metadata WHERE key='commit_seq'")
@@ -281,6 +294,29 @@ class ActionTimingCase(fixtures.StoreCase):
         maximum = [dict(first, transport=opening_transport(display_retry_ms=750)) for _ in range(96)]
         self.record([opening(4, reads=maximum, busy_fallbacks=0)])
         self.assertEqual(len(self.store.view("owner", "topic_open_timings", {})["items"][0]["reads"]), 96)
+
+    def test_cache_passes_round_trip_only_on_completed_single_store_openings(self):
+        self.create_topic()
+        first = dict(front="miss", exchange="mixed")
+        passes = [first, dict(front="hit", exchange="bypass")]
+        single = opening_transport(tries=1, store_samples=1, busy={}, busy_waits=0, busy_wait_ms=0, failed=0)
+        read = dict(view="topic_opening", start_ms=1, end_ms=9, transport=single)
+        flagged = dict(read, transport=dict(single, cache_passes=passes))
+        self.record([opening(1, reads=[read]), opening(2, reads=[flagged])])
+        raw = self.store.view("owner", "topic_open_timings", {})
+        self.assertEqual([row["reads"] for row in raw["items"]], [[flagged], [read]])
+        newer, older = topic_open_timing.display_rows(raw)["items"]
+        self.assertEqual(newer["transport"], older["transport"])
+        invalid = [dict(flagged, view="topic"), dict(flagged, end_ms=None)]
+        for value in ([], passes * 2, [dict(first, root="private")], [dict(first, front="mixed")],
+                      [dict(first, exchange="private")], "hit", [None]):
+            invalid.append(dict(read, transport=dict(single, cache_passes=value)))
+        for change in (dict(tries=2), dict(failed=1), dict(refused=1), dict(aim_store_ms=None, store_samples=0)):
+            invalid.append(dict(read, transport=dict(flagged["transport"], **change)))
+        for bad in invalid:
+            with self.subTest(read=bad):
+                receipt = self.command("performance.record", {"records": [opening(3, reads=[bad])]})
+                self.assertEqual(receipt["error"]["code"], "INVALID_ARGUMENT", receipt)
 
     def test_failed_openings_are_owner_only_and_do_not_displace_speed_samples(self):
         self.create_topic()
