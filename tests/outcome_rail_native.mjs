@@ -2054,12 +2054,10 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.match(await keyedAt(p), /^message:/, '→ from the outline reaches the messages');
   };
   const backToReading = async p => {
-    // Left can first return from a reply to the dossier and fold it.
-    for (let n = 0; n < 3; n++) {
-      await p.key('ArrowLeft');
-      if (!await atChevron(p) && !(await keyedAt(p)).startsWith('message:')) break;
-    }
-    assert.equal(await keyedAt(p), 'topic:t1', '← from the messages comes back to the topic being read');
+    // With both rails visible, Left leaves the feed before any stack folds.
+    assert.match(await keyedAt(p), /^message:/);
+    await p.key('ArrowLeft');
+    assert.equal(await keyedAt(p), 'topic:t1', 'one ← from the messages returns to the topic being read');
   };
   const enterOutcome = async (p, workspace) => {
     const { conversation } = await view('conversation', { workspace_id: workspace });
