@@ -318,12 +318,13 @@ try {
       }
       if (checkReload) {
         const folderRow = id => workspace.locator(`.ol-folder[data-folder-id="${id}"]`);
+        const requestsQuiet = () => !pendingRequests.size && Date.now() - requestChanged >= 500;
+        const loadingRows = workspace.locator('.ol-folder-loading:visible, .rail-topic-pending:visible');
         const forceReload = async () => {
           // Leave the result unconfirmed while the old page's transport settles.
-          const quiet = () => !pendingRequests.size && Date.now() - requestChanged >= 500;
           const deadline = Date.now() + 5000;
-          while (!quiet() && Date.now() < deadline) await delay(25);
-          assert.ok(quiet(), 'the old page has no requests left in flight');
+          while (!requestsQuiet() && Date.now() < deadline) await delay(25);
+          assert.ok(requestsQuiet(), 'the old page has no requests left in flight');
           reloadPhase = 'reloading';
           await page.reload({ waitUntil: 'domcontentloaded' });
           await page.locator('body[data-ready=true]').waitFor();
@@ -342,7 +343,21 @@ try {
           assert.equal(await reason.count(), 1);
           assert.equal(await reason.textContent(), message);
           assert.equal(await page.locator('.kept-dossier-toast').filter({ hasText: message }).count(), 0);
+          if (frame === 'folder.rename') {
+            const afterScroll = await loadingRows.count();
+            const deadline = Date.now() + 8000;
+            // Scrolling into view can trigger lazy reads after the header probe.
+            while (Date.now() < deadline && (!requestsQuiet() || await loadingRows.count())) await delay(25);
+            const beforeCapture = await loadingRows.count();
+            row.recoveryLoading = { afterScroll, beforeCapture, pendingRequests: pendingRequests.size };
+            assert.ok(requestsQuiet() && beforeCapture === 0,
+              'the recovered Rename frame must finish loading: ' + JSON.stringify(row.recoveryLoading));
+          }
           await page.screenshot({ path: join(output, frame + '-' + width + '.png') });
+          if (frame === 'folder.rename') {
+            row.recoveryLoading.afterCapture = await loadingRows.count();
+            assert.equal(row.recoveryLoading.afterCapture, 0, 'loading reappeared while capturing Rename');
+          }
           return retry;
         };
         const freshRetry = async (kind, rejected, retry, name, folderId) => {
@@ -445,11 +460,6 @@ try {
             : `.ol-folder[data-folder-draft][data-folder-id="${original.target.folder_id}"]`);
           if (kind === 'folder.rename') {
             await retryRow.waitFor();
-            const loading = workspace.locator('.ol-folder-loading:visible');
-            const before = await loading.count();
-            await loading.first().waitFor({ state: 'hidden' });
-            row.recoveryLoading = { before, settled: await loading.count() };
-            assert.equal(row.recoveryLoading.settled, 0);
             if (phone) {
               const field = retryRow.getByRole('textbox', { name: 'Folder name', exact: true });
               row.renameHeader = await probeStickyRename(field);
