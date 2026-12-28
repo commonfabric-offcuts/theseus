@@ -4557,11 +4557,11 @@ function wikiDiscussionControls(current) {
 function paintMessageEntry(entry, item, messages, pinCurrent) {
   const card = cardIn(entry);
   if (messageEditRecovery?.has(item.id)) {
-    if (card.isConnected) paintCardEditRecovery(card, item, pinCurrent);
+    if (card.isConnected) paintCardEditRecovery(card, item, { pinCurrent });
     else queueMicrotask(() => {
       if (!messageEditRecovery?.has(item.id) || !card.isConnected) return;
       if (pinCurrent) {
-        if (pinCurrent()) topicPins.hold(() => paintCardEditRecovery(card, item, pinCurrent));
+        if (pinCurrent()) topicPins.hold(() => paintCardEditRecovery(card, item, { pinCurrent }));
       } else if (cardIn(messageEntries.get(item.id)) === card) {
         keepListAnchor(() => paintCardEditRecovery(card, feedMessages().get(item.id)), null, { incoming: true });
       }
@@ -9188,6 +9188,7 @@ async function discoverMessageEditRecovery() {
     laggingCopies: laggingMessageEditCopies,
     refresh: (id, revision, lagging) => {
       if (lagging.has('pins')) topicPins?.refreshMessageCards(id, revision);
+      if (lagging.has('agent-day')) void topicAgents?.day?.refreshOpeningReplies(id);
       if (lagging.has('feed') || lagging.has('reader')) {
         shell.messageEdited(id);
         freshness?.invalidate('edit:' + id, revision, true);
@@ -9198,18 +9199,18 @@ async function discoverMessageEditRecovery() {
   recovery.load(rows);
 }
 
-function paintCardEditRecovery(card, item, pinCurrent) {
+function paintCardEditRecovery(card, item, { pinCurrent, surface } = {}) {
   const id = item.id;
-  const latest = () => pinCurrent ? item : feedMessages().get(id);
+  const latest = () => surface ? surface.item : pinCurrent ? item : feedMessages().get(id);
+  const current = surface?.current ?? pinCurrent ?? (() => cardIn(messageEntries.get(id)) === card);
   const recovery = messageEditRecovery;
   const owns = () => recovery === messageEditRecovery && recovery?.has(id) && card.isConnected && !card.hidden &&
-    messageEdit?.id !== id && (pinCurrent ? pinCurrent() : cardIn(messageEntries.get(id)) === card) &&
-    mayEdit(latest(), editRights()) && card.getClientRects().length;
+    messageEdit?.id !== id && current() && mayEdit(latest(), editRights()) && card.getClientRects().length;
   const edit = owns() ? recovery.show(id, revisionOf(item), item, owns) : null;
   paintEditRecovery(card, edit, button => {
     if (!owns() || !recovery.allows(edit)) return;
     return run(() => pinCurrent ? editMessage(id, button, null, null, edit.operationId)
-      : editMessageInCard(id, null, null, null, edit.operationId));
+      : editMessageInCard(id, null, surface ?? null, null, edit.operationId));
   }, bar => {
     const words = card.querySelector(':scope > .message-preview');
     if (words) words.before(bar);
@@ -9244,8 +9245,10 @@ function repaintMessageEditRecovery(id) {
     if (current()) copies.push({ card, item, current });
   }, id);
   if (copies.length) pins.hold(() => {
-    for (const copy of copies) paintCardEditRecovery(copy.card, copy.item, copy.current);
+    for (const copy of copies) paintCardEditRecovery(copy.card, copy.item, { pinCurrent: copy.current });
   });
+  topicAgents?.day?.forEachOpeningReply(id, surface => surface.hold(() =>
+    paintCardEditRecovery(surface.card, surface.item, { surface })));
   if (reader?.source?.source_ref?.id === id) paintReaderEditRecovery();
   retireConfirmedMessageEdit(id);
 }
@@ -9256,6 +9259,8 @@ function messageEditCopies(id, visit) {
   topicPins?.forEachCard((card, item, current) => {
     if (current()) visit('pins', revisionOf(item), card);
   }, id);
+  topicAgents?.day?.forEachOpeningReply(id, surface =>
+    visit('agent-day', revisionOf(surface.item), surface.card));
   const source = reader?.source;
   if (reader?.dialog.open && source?.source_ref?.kind === 'message' && source.source_ref.id === id &&
       registry.isSourceCurrent(reader.presentation) && !reader.presentation.sourceUnavailable &&
@@ -17186,6 +17191,11 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
           run(() => editMessageInCard(surface.item.id, null, surface));
         },
         editDrawn: (id, card) => timingCall(pendingEditDraws.get(id), 'drawn', card),
+        editMounted: card => {
+          if (!messageEditRecovery?.has(card.dataset.id)) return;
+          const surface = day.openingReplySurface(card);
+          if (surface) paintCardEditRecovery(card, surface.item, { surface });
+        },
         retire: (id, card) => {
           if (messageEdit?.surface?.card === card) leaveEdit(messageEdit, { closing: true });
           if (cardReplies.rows.get(id)?.card === card) cardReplies.retire(id);

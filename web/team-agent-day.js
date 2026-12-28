@@ -315,8 +315,17 @@ export class TeamAgentDay {
     });
   }
 
-  refreshOpeningReplies() {
-    return Promise.all([...this.with_you.cards.values()].map(({ replies }) => replies.load()));
+  refreshOpeningReplies(id) {
+    return Promise.all([...this.with_you.cards.values()]
+      .filter(({ replies }) => id === undefined || replies.rows.has(id))
+      .map(({ replies }) => replies.load()));
+  }
+
+  forEachOpeningReply(id, visit) {
+    for (const { replies } of this.with_you.cards.values()) {
+      const row = replies.rows.get(id);
+      if (row?.current()) visit(this.openingReplySurface(row.card));
+    }
   }
 
   containsOpeningReply(id) {

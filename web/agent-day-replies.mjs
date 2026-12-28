@@ -177,6 +177,7 @@ export class AgentDayReplies {
       this.rows.set(item.id, row);
       row.paint();
       if (row.card !== next) this.stream.insertBefore(row.card, next);
+      this.day.inside.editMounted?.(row.card);
       next = row.card.nextElementSibling;
     }
     for (const [id, row] of previous) if (!this.rows.has(id)) {
