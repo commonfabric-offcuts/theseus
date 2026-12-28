@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import signal
 import sqlite3
 import concurrent.futures
 from pathlib import Path
@@ -610,6 +611,98 @@ class CachedRefreshHost(unittest.TestCase):
         self.host.ensure_thread.assert_not_called()
         self.assertIsNone(self.host.current)
         self.assertFalse(self.host._control_busy(self.thread))
+
+    def delayed_refresh(self, *, attached=True):
+        self.now = 0
+        self.host.monotonic = lambda: self.now
+        self.host.current = self.host.stop_started = self.host.replacing = None
+        self.host.stopping = False
+        self.host.protected_homes = (self.thread.home,)
+        self.thread.config.profile = SimpleNamespace(actor_id='one')
+        self.thread.attached = attached
+        self.peer = HostedThread('two', SimpleNamespace(destination={
+            'thread_id': 'peer', 'codex_home': self.thread.home}))
+        self.peer.active_turn = 'peer-turn'
+        self.host.threads[self.peer.id] = self.peer
+        self.child = SimpleNamespace(state='ready', pid=22, signals=set(), kill_at=None,
+                                     ready_waiters=[], quota_due=None, signal=mock.Mock(),
+                                     request=mock.Mock(), close_input=mock.Mock(), outbox=[],
+                                     waiting={}, quota_request=None, suspect=None)
+        self.host.children = {self.thread.home: self.child}
+        self.host._attach = mock.Mock()
+        del self.host._settle
+        self.host.settle = mock.Mock()
+        self.host._read_recovery = mock.Mock(return_value={
+            'id': 'refresh', 'phase': 'ready', 'trigger': {'grant_id': 'grant'}})
+        self.host.core.return_value = {'create': True}
+        with mock.patch('aim_next.codex_host.replace', return_value=self.thread.config), \
+             mock.patch('aim_next.codex_host.thread_settings', return_value={'developerInstructions': ''}), \
+             mock.patch('aim_next.codex_host.recovery_fingerprint', return_value='f' * 64):
+            self.host.refresh_idle(self.thread.config, 'refresh')
+        self.assertEqual(self.host.current.refresh_id, 'refresh')
+        self.now = 1
+        self.host.apply_controls({'one': {'desired': 'stopped'}})
+
+    def test_delegate_stop_during_thread_start_spares_shared_child_and_peer_turn(self):
+        self.delayed_refresh()
+        self.assertEqual(self.child.request.call_args[0][0], 'thread/start')
+        started = self.child.request.call_args[0][2]
+        self.assertTrue(self.host._control_busy(self.thread))  # End must still drain.
+        deadline = self.host.next_deadline()
+        self.now = 6
+        self.host.advance_deadlines()
+        self.child.signal.assert_not_called()
+        self.assertEqual(self.child.state, 'ready')
+        self.assertEqual(self.peer.active_turn, 'peer-turn')
+        self.assertEqual(deadline, 20)
+        # The delayed native answer can update its cancelled journal only.
+        self.host.core.return_value = {'intent': dict(self.intent, phase='cancelled')}
+        with mock.patch('aim_next.route_pins._destination'), \
+             mock.patch('aim_next.codex_host.recovery_fingerprint', return_value='f' * 64):
+            started({'thread': {'id': 'candidate'}}, None)
+        self.assertEqual(self.host.core.call_args[0][3], 'created')
+        self.assertEqual(self.child.request.call_count, 1)
+        self.assertIsNone(self.host.current)
+        self.assertIsNone(self.host.next_deadline())
+        self.assertIs(self.host.threads['old'], self.thread)
+        self.host.settle.assert_not_called()
+
+    def test_delegate_stop_during_attach_and_after_expiry_never_terminates_peer(self):
+        self.delayed_refresh(attached=False)
+        self.host._attach.assert_called_once_with(self.thread)
+        self.child.outbox = [b'pending']
+        self.now = 21
+        self.host.advance_deadlines()
+        self.assertIsNone(self.host.current)
+        self.assertIsNone(self.host.next_deadline())
+        self.assertTrue(self.host._control_busy(self.thread))
+        self.host.advance_deadlines()
+        self.child.signal.assert_not_called()
+        self.assertEqual(self.peer.active_turn, 'peer-turn')
+        self.host._attach_failed(self.thread, 'unavailable')
+        self.assertFalse(self.host._control_busy(self.thread))
+        self.child.request.assert_not_called()
+
+    def test_delegate_stop_keeps_ordinary_waiters_and_delivery_deadlines(self):
+        self.delayed_refresh(attached=False)
+        self.assertEqual(self.host.next_deadline(), 20)
+        self.host.ensure_thread(self.thread, mock.Mock(), mock.Mock())
+        self.assertEqual(self.host.next_deadline(), 6)
+        self.host._attach_failed(self.thread, 'unavailable')
+        self.assertIsNone(self.host.next_deadline())
+        self.host.current = self.work  # Real delivery awaiting its turn/start reply.
+        self.assertEqual(self.host.next_deadline(), 6)
+
+    def test_delegate_stop_still_interrupts_and_escalates_a_real_turn(self):
+        self.delayed_refresh()
+        self.thread.active_turn = 'real-turn'
+        self.host.apply_controls({'one': {'desired': 'stopped'}})
+        self.assertEqual(self.child.request.call_args[0][:2],
+                         ('turn/interrupt', {'threadId': 'old', 'turnId': 'real-turn'}))
+        self.assertEqual(self.host.next_deadline(), 6)
+        self.now = 6
+        self.host.advance_deadlines()
+        self.child.signal.assert_called_once_with(signal.SIGTERM)
 
     def test_delegate_unloaded_reconcile_keeps_the_request_for_retry(self):
         self.intent['trigger'] = {'kind': 'seat_refresh', 'grant_id': 'grant'}
