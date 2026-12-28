@@ -198,7 +198,20 @@ try {
             else assert.equal(await row.evaluate(box => box.parentElement.closest('.ol-folder')?.dataset.folderId ?? null), null);
             assert.equal(log.writes.length, refusal ? 1 : scenario === 'exhausted' ? 4 : 0);
             assert.ok(log.writes.every(write => JSON.stringify(write) === JSON.stringify(log.writes[0])));
-            await retry.evaluate(button => button.scrollIntoView({ block: 'nearest', behavior: 'instant' }));
+            if (phone && scenario === 'sign-out') {
+              // Measure the real drawer opening without scrolling the button into view for the app.
+              log.restored = await row.evaluate(async box => {
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                const header = document.querySelector('.ol-for-you').getBoundingClientRect();
+                const field = box.querySelector('input') ?? box.querySelector(':scope > .ol-folder-name');
+                const top = field.getBoundingClientRect().top;
+                const bottom = box.querySelector('.ol-folder-draft-error:not([hidden]), .ol-folder-change-feedback:not([hidden])')
+                  .getBoundingClientRect().bottom;
+                return { top, bottom, header: header.bottom, footer: document.querySelector('.rail-foot').getBoundingClientRect().top };
+              });
+              const { top, bottom, header, footer } = log.restored;
+              assert.ok(top >= header && bottom <= footer, JSON.stringify(log.restored));
+            } else await retry.evaluate(button => button.scrollIntoView({ block: 'nearest', behavior: 'instant' }));
             await screenshot('refused');
             retrying = true;
             await press(retry);

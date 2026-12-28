@@ -2,6 +2,7 @@ import { dossierUndoNotice, shortNoticeTitle, showDossierUndo } from './dossier-
 import { mountToast } from './toast-tray.mjs';
 import { folderChangeFeedback, folderChangeReason } from './folder-change-feedback.mjs';
 import { glyph } from './glyphs.mjs';
+import { book, levelScope } from './outline-order.mjs';
 
 export const isMove = action => action?.mode === 'move' || action?.mode === 'move-folder';
 
@@ -160,7 +161,12 @@ export class FolderMoveRecovery {
     const entry = this.add({ ...action, envelope: JSON.parse(JSON.stringify(action.envelope)) });
     if (!entry) return;
     const selection = this.selection;
-    selection.sessionRetries?.delete(action.retryOf);
+    // A different move of the same sources also replaces a sign-out
+    // refusal, including one whose rail has not been painted yet.
+    for (const [id, { action: prior }] of selection.sessionRetries ?? []) {
+      if (isMove(prior) && prior.outcome.id === action.outcome.id &&
+          sources(prior).some(key => entry.keys.includes(key))) selection.sessionRetries.delete(id);
+    }
     if (!selection.keep() && selection.surface) {
       this.remove(entry);
       showDossierUndo(selection.doc, 'This tab could not keep the folder change. Try again.');
@@ -204,7 +210,7 @@ export class FolderMoveRecovery {
     const workspace = action.outcome.id;
     const outcome = outline.outcomes.get(workspace);
     const retry = () => answer ? this.retry(entry) : this.run(entry, true);
-    const reason = answer && folderChangeReason(answer);
+    const reason = entry.reposition || answer && folderChangeReason(answer);
     const words = name => answer ? `Couldn’t move “${name}”. ${reason}` : `Move of “${name}” is unconfirmed.`;
     const feedback = entry.feedback ??= new Map();
     for (const [row, view] of feedback) {
@@ -217,8 +223,10 @@ export class FolderMoveRecovery {
         if (!view) {
           const name = row.querySelector('.topic-rail-title,.ol-folder-title')?.textContent?.trim() || action.name || 'selection';
           view = folderChangeFeedback(doc, retry);
+          if (answer?.confirmedSignOut && action.restored) view.button.setAttribute('data-folder-session-retry', '');
           feedback.set(row, view);
-          view.show(words(name), !answer);
+          if (entry.reposition) view.wait(words(name));
+          else view.show(words(name), !answer);
         }
         // A topic's dossier, notebook and picture containers are part of
         // its row. Their owner keeps them adjacent to the link on repaint.
@@ -230,6 +238,7 @@ export class FolderMoveRecovery {
       }
     }
     if (feedback.size) { entry.toast?.dismiss(); return; }
+    if (entry.reposition) return;
     if (entry.toast) return;
     const name = outcome?.folders.rows.get(action.envelope.target.folder_id)?.folder.name;
     const notice = dossierUndoNotice(doc, words(shortNoticeTitle(name || action.name || 'selection')), retry,
@@ -245,14 +254,43 @@ export class FolderMoveRecovery {
   retry(entry) {
     const { selection } = this, { action } = entry;
     const handles = selection.outline.handles;
-    if (!this.refused.has(entry) || !selection.admits(handles)) return;
+    if (!this.refused.has(entry) || entry.reposition || !selection.admits(handles)) return;
     const { kind, target, args, expected } = action.envelope;
     const outcome = selection.outline.outcomes.get(action.outcome.id);
     if (!outcome) return;
     const row = target.folder_id ? outcome.folders.rows.get(target.folder_id) : action.row;
     if (target.folder_id && !row) return;
-    const envelope = selection.envelope(handles, kind, target, args,
-      { ...expected, ...(target.folder_id ? { folder_revision: row.folder.revision } : {}) });
+    // Only a deliberate new operation can adopt a newer revision. A
+    // receipt check and an automatic busy retry keep the original bytes.
+    const next = { ...expected };
+    const source = target.folder_id ?? args.folder_ids?.[0];
+    if (next.folder_revision !== undefined && source) {
+      const folder = outcome.folders.rows.get(source)?.folder;
+      if (!folder) return;
+      next.folder_revision = folder.revision;
+    }
+    if (next.order_revision !== undefined) {
+      const scope = levelScope(outcome.id, args.dest ?? null);
+      const order = book.entry(scope);
+      if (book.isSaving(scope)) {
+        selection.outline.tree.say('Wait for the current order to save, then try again.');
+        return;
+      }
+      if (order.revision !== next.order_revision && (order.revision < next.order_revision ||
+          !order.ids.includes(args.before ?? args.after))) {
+        const hadToast = Boolean(entry.toast);
+        this.clearFeedback(entry);
+        entry.reposition = 'The destination changed. Drop the row again to choose its position.';
+        this.refused.add(entry);
+        selection.sessionRetries?.delete(action.envelope.operation_id);
+        selection.keep();
+        this.feedback(entry);
+        if (hadToast) showDossierUndo(selection.doc, entry.reposition);
+        return;
+      }
+      next.order_revision = order.revision;
+    }
+    const envelope = selection.envelope(handles, kind, target, args, next);
     return this.start({ ...action, outcome, envelope, row, restored: false,
       retryOf: action.envelope.operation_id });
   }

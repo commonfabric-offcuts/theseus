@@ -709,8 +709,8 @@ export class FolderSelection {
     check.setAttribute('aria-label', 'Check folder change');
     status.classList.add('ol-folder-draft-status');
     status.hidden = check.hidden = true;
-    row.box.append(status);
-    row.body.before(check);
+    // The keyboard tree reads disclosure from the last child (the body).
+    row.body.before(status, check);
     form.append(input);
     row.body.before(notice);
 
@@ -847,7 +847,9 @@ export class FolderSelection {
     if (!port?.contains(draft.notice)) return null;
     const bounds = field.getBoundingClientRect(), viewport = port.getBoundingClientRect();
     if (!bounds.height || bounds.bottom <= viewport.top || bounds.top >= viewport.bottom) return null;
-    const restore = holdInteraction(port, { node: field, writing: true });
+    // Grow the list before the sticky account footer. Padding the entire
+    // rail instead lifts the footer over the editor we are holding still.
+    const restore = holdInteraction(port, { node: field, writing: true }, port === rail ? this.outline.host : port);
     return () => {
       const previous = this.folderEditorAnchor;
       if (previous && previous.port !== port) holdInteraction(previous.port, null);
@@ -921,6 +923,7 @@ export class FolderSelection {
     const draft = this.makeFolderDraft(outcome, parent, row);
     draft.creationId = creationId;
     draft.sessionRetry = sessionRetry;
+    if (sessionRetry) draft.retry.setAttribute('data-folder-session-retry', '');
     draft.input.value = name;
     this.failFolderDraft(draft, answer);
     const undo = this.undoNotice?.change;
@@ -947,7 +950,7 @@ export class FolderSelection {
       row.body.remove();
       old.remove();
       known.box = row.box;
-      known.body.before(draft.check, draft.notice);
+      known.body.before(draft.status, draft.check, draft.notice);
       draft.overlay?.retarget(known.button);
       draft.row = known;
     } else {
@@ -1063,7 +1066,10 @@ export class FolderSelection {
       return true;
     };
     form.onsubmit = event => { event.preventDefault(); if (failed || this.pending === action) send(); };
-    if (savedAnswer) action.settleCreate(savedAnswer);
+    if (savedAnswer) {
+      feedback.button.setAttribute('data-folder-session-retry', '');
+      action.settleCreate(savedAnswer);
+    }
     else {
       input.focus({ preventScroll: true });
       input.select();
@@ -1117,7 +1123,7 @@ export class FolderSelection {
           now.authority?.authority_epoch !== authority_epoch || this.outline.outcomes.get(workspace_id) !== outcome ||
           checked && (!outcome || api.peopleCheckVersion !== checked.version) ||
           confirmed !== undefined && (confirmed?.authority_id !== authority_id || confirmed?.authority_epoch !== authority_epoch) ||
-          orderScope !== null && book.entry(orderScope).revision !== revision ||
+          orderScope !== null && (book.isSaving(orderScope) || book.entry(orderScope).revision !== revision) ||
           parents.some(([id, parent]) => checked && parent === undefined ||
             outcome?.folders.rows.get(id)?.folder.parent_id !== parent)) changed();
     };

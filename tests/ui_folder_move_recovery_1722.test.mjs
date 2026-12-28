@@ -4,6 +4,7 @@ import { setImmediate as settled } from 'node:timers/promises';
 import { Api, observeProblems } from '../web/api.mjs';
 import { FolderSelection } from '../web/folder-selection.mjs';
 import { FolderMoveRecovery } from '../web/folder-move-recovery.mjs';
+import { book, levelScope } from '../web/outline-order.mjs';
 
 const authority = { authority_id: 'host', authority_epoch: 4 };
 const unknown = operation_id => ({ instance_id: 'i', operation_id, recorded: false, status: 'unknown' });
@@ -50,7 +51,7 @@ function scenario(t, saved = null) {
   } };
   const selection = Object.assign(Object.create(FolderSelection.prototype), {
     outline, identity: JSON.stringify(['i', 'a', authority.authority_id, authority.authority_epoch]),
-    deferredRenames: [], ids: new Set(), folderIds: new Set(),
+    deferredRenames: [], ids: new Set(), folderIds: new Set(), sessionRetries: new Map(),
     bar: {}, paint() {}, say() {}, mountCurrent() {}, presentUndo() {},
     finish(action, answer, sameRun) { finished.push([action.mode, answer.status, sameRun && !action.recovered]); },
   });
@@ -502,4 +503,72 @@ test('recorded busy refusal stays terminal', async t => {
   assert.deepEqual(await fixture.run(), refusal);
   assert.deepEqual(fixture.writes, [fixture.envelope]);
   assert.deepEqual(fixture.pauses, []);
+});
+
+function retryScenario(t, saved) {
+  const scene = scenario(t, saved);
+  const { selection, handles, moves, writes } = scene;
+  const rows = new Map(['folder', 'dest', 'other'].map(id => [id, { folder: { id, parent_id: null, revision: 8 } }]));
+  const outcome = { id: 'w', folders: { rows } };
+  selection.outline.outcomes.set('w', outcome);
+  handles.api = new Api('local', async (_, options) => {
+    const command = JSON.parse(options.body);
+    writes.push(command);
+    return Response.json(committed(command));
+  });
+  selection.outline.sessionFenced = () => handles.api.signedOut;
+  moves.rows = () => [];
+  moves.feedback = () => {};
+  selection.restoreSessionRetries(outcome);
+  return { ...scene, outcome, api: handles.api };
+}
+
+for (const intact of [true, false]) {
+  test('a positioned retry after a reorder ' + (intact ? 'keeps the neighbour' : 'requests a new drop if the neighbour is gone'), async t => {
+    const { api, moves, selection, outcome, writes } = retryScenario(t);
+    const scope = levelScope('w', 'dest');
+    t.after(() => book.forgetScope(scope));
+    book.learn(scope, { ids: ['topic:a'], revision: 7 });
+    api.peopleChecking = true;
+    const pending = selection.submit({ ...move(), outcome, orderScope: scope });
+    await settled();
+    book.learn(scope, { ids: intact ? ['topic:b', 'topic:a'] : ['topic:b'], revision: 8 });
+    api.peopleChecking = false;
+    await pending;
+    const [entry] = moves.refused;
+    assert.equal(entry.answer.error.code, 'FOLDER_DESTINATION_CHANGED');
+    assert.equal(writes.length, 0);
+    await moves.retry(entry);
+    await moves.retry(entry);
+    assert.equal(writes.length, intact ? 1 : 0);
+    if (!intact) return assert.match(entry.reposition, /Drop the row again/);
+    assert.equal(writes[0].args.before, 'topic:a');
+    assert.equal(writes[0].expected.order_revision, 8);
+    assert.notEqual(writes[0].operation_id, entry.action.envelope.operation_id);
+    assert.equal(entry.action.envelope.expected.order_revision, 7);
+    assert.equal(moves.refused.size, 0);
+  });
+}
+
+test('moving a signed-out source elsewhere retires its old retry across reload', async t => {
+  const first = retryScenario(t);
+  const action = moveFolder();
+  delete action.envelope.args.before_id;
+  first.api.peopleChecking = true;
+  const pending = first.selection.submit({ ...action, outcome: first.outcome });
+  await settled();
+  first.api.peopleSignOutReason = 'signed-out';
+  first.api.signedOut = true;
+  first.api.peopleChecking = false;
+  await pending;
+  assert.equal(first.writes.length, 0);
+  const next = retryScenario(t, first.saved());
+  assert.equal(next.moves.refused.size, 1);
+  const replacement = moveFolder();
+  replacement.envelope.operation_id = 'replacement';
+  replacement.envelope.args = { parent_id: 'other' };
+  await next.selection.submit({ ...replacement, outcome: next.outcome });
+  assert.deepEqual(next.writes, [replacement.envelope]);
+  assert.equal(next.moves.refused.size, 0);
+  assert.equal(retryScenario(t, next.saved()).moves.refused.size, 0);
 });

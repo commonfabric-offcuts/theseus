@@ -273,7 +273,10 @@ name. The row names the action and folder, explains why it failed and offers
 **Try again** for a new attempt. A lost answer instead offers **Check folder
 change** for the original operation. Escape can close the editor without
 removing that check. Signing out stops dispatch. The same reader can retry
-after signing in again.
+after signing in again. The drawer reveals the recovered name and its
+retry together. Moving the same rows elsewhere retires the earlier offer.
+When the order changes, an explicit retry uses the original neighbour in
+the new order. If that neighbour is gone, the row asks for a fresh drop.
 
 The outline uses the highlight color for the current open topic or outcome
 and the matching ink for its text, icons and counts. When the topic's home
