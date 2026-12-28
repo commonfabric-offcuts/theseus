@@ -18,7 +18,7 @@ import { questionOf } from './question-state.mjs';
 import { mayAnswer, reactionsOf } from './reactions.mjs';
 import { groupCounts, WORD } from './targets-words.mjs';
 import { timeNode } from './times.mjs';
-import { routeHref, topicTarget } from './topic-navigation.mjs';
+import { followPlainLink, routeHref, topicTarget } from './topic-navigation.mjs';
 import { dossierMap, dossierTiles, movingList, recentWork, topicTiles } from './wheelhouse-map.mjs';
 import { pair, samePin } from './upload-state.mjs';
 import { activityChart, activityPlot } from './wheelhouse-activity.mjs';
@@ -388,13 +388,11 @@ function cardFor(doc, data, context) {
     const a = node('a', style, label);
     const route = destination ?? (workspaceId ? topicTarget(id) : topicTarget(topicId, id));
     a.href = routeHref(route);
-    a.onclick = event => {
-      if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      event.preventDefault();
+    a.onclick = event => followPlainLink(event, () => {
       if (!current()) return;
-      if (workspaceId) context.openDestination(route, title ?? a.textContent);
+      if (workspaceId || route.land === 'ask') context.openDestination(route, title ?? a.textContent);
       else open(id);
-    };
+    });
     return a;
   };
   const waits = node('div', 'wh-waits'), visibleAsks = [];
@@ -404,9 +402,8 @@ function cardFor(doc, data, context) {
     if (item && (!question?.waiting_on?.includes(viewer) || question.state !== 'waiting' ||
       question.snoozed?.some(timer => timer.actor_id === viewer))) continue;
     const root = item?.stack_position?.root_id ?? ask.root_id;
-    const destination = workspaceId ? topicTarget(ask.topic_id, ask.message_id) : null;
+    const destination = item ? { ...topicTarget(item.topic_id, item.id), land: 'ask' } : null;
     const outcomeWait = workspaceId && rich;
-    const cover = outcomeWait && item ? { ...destination, land: 'cover' } : null;
     const own = row => row.ask_id === item.id && row.actor_id === viewer;
     const choice = question?.choice_rows?.find(row => own(row) && row.revision === item.revision);
     const wait = item?.stack_position?.cover?.waiting?.find(own);
@@ -423,6 +420,13 @@ function cardFor(doc, data, context) {
       askPreview(doc, { body: content, truncated: projected?.partial ?? item.preview }, prompt || null);
     const description = waitingQuestion(doc, ask, prompt, item?.revision, !rich && !workspaceId, preview);
     const plainWords = description.querySelector('.ask-prompt')?.textContent ?? description.textContent;
+    // The space beside the question follows its link. Leave authored links,
+    // text selection, the disclosure and all answer controls to their owners.
+    if (destination) entry.onclick = event => {
+      if (!current() || !entry.isConnected || !entry.contains(event.target) || doc.getSelection()?.isCollapsed === false ||
+          event.target.closest('a, button, code, .md-fence, .linked-code-controls, .wh-actions, .wh-expanded')) return;
+      return followPlainLink(event, () => context.openDestination(destination, plainWords));
+    };
     // In the deeper view the title shares the question with a byline.
     const chatHeading = choice?.group_chat && (rich || workspaceId) ? node('span', 'wh-chat-heading', plainWords) : null;
     if (chatHeading) description.replaceChildren(chatHeading);
@@ -431,12 +435,12 @@ function cardFor(doc, data, context) {
     if (Number.isSafeInteger(ask.since_ms)) detail.append(' · ', timeNode(ask.since_ms, doc));
     if (workspaceId || rich) {
       detail.prepend('asked by ');
+      if (destination) linkQuestion(description, plainWords, index => {
+        const title = link(root, '', 'wh-ask', destination, plainWords);
+        title.dataset.whFocus = JSON.stringify([ask.message_id, item.revision, 'ask', index]);
+        return title;
+      });
       if (outcomeWait) {
-        if (cover) linkQuestion(description, plainWords, index => {
-          const title = link(root, '', 'wh-ask', cover, plainWords);
-          title.dataset.whFocus = JSON.stringify([ask.message_id, item.revision, 'ask', index]);
-          return title;
-        });
         const from = data.topicMap.titles.get(ask.topic_id);
         const named = from && from !== plainWords;
         const topic = link(ask.topic_id, named ? from : 'Topic', 'wh-topic-link');
@@ -477,13 +481,13 @@ function cardFor(doc, data, context) {
     }
     if (answers) answers.setAttribute('aria-label', plainWords);
     if (workspaceId || rich) {
-      if (root && (!outcomeWait || cover)) actions.append(answers ?? link(root, 'Open', 'wh-open', cover ?? destination));
+      if (root && destination) actions.append(answers ?? link(root, 'Open', 'wh-open', destination));
       if (rich) entry.append(face(ask.by));
       entry.append(description, actions);
     } else {
       if (answers) actions.append(answers);
       const renderPreview = preview && (full => waitingQuestion(doc, ask, prompt, item.revision, true, full || preview, !!full));
-      topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context, renderPreview });
+      topicQuestion({ node, entry, detail, description, actions, item, root, link, destination, prompt, canReply, context, renderPreview });
     }
     if (owner && canReply && !actions.querySelector('.ask-snooze')) {
       const chip = snoozeChip(doc, ask.message_id, owner, controls.current);

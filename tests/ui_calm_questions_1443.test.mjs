@@ -30,6 +30,11 @@ async function setup(t, source = () => full, { readOnly = false } = {}) {
     } },
   });
   Node.prototype.prepend = function (...items) { this.replaceChildren(...items, ...this.childNodes); };
+  Node.prototype.closest = function (selector) {
+    for (let node = this; node; node = node.parentElement) if (node.matches(selector)) return node;
+    return null;
+  };
+  doc.getSelection = () => null;
   const matches = Node.prototype.matches;
   Node.prototype.matches = function (selector) {
     return selector === '[data-wh-focus]' ? !!this.dataset.whFocus :
@@ -40,7 +45,8 @@ async function setup(t, source = () => full, { readOnly = false } = {}) {
     question: { state: 'waiting', waiting_on: ['me'] }, stack_position: { root_id: 'root' } };
   const view = new TopicWheelhouse({ topicId: 'trail', viewer: 'me', bootstrap: { authority: {} },
     authority: () => ({}), context: () => ({ readOnly }), current: () => true, nameOf: name => name, pill: () => '',
-    open: id => opened.push(id), reply: row => replies.push(row.ask_id), hold: paint => paint(),
+    open: id => opened.push(id), openDestination: route => opened.push(route),
+    reply: row => replies.push(row.ask_id), hold: paint => paint(),
     paintAttachments: (strip, list, ref) => { for (const file of list) files.push([file.id, ref.id]); },
     feedRows: async () => [], read: async (name, args) => {
       calls.push([name, args]);
@@ -68,6 +74,23 @@ test('topic asks show formatted opening words and direct Reply without a title, 
   assert.deepEqual(replies, ['a']);
 });
 
+test('2041 only plain presses on a current Ask row follow its message', async t => {
+  const { find, opened, view, doc } = await setup(t);
+  const row = find('.wh-wait');
+  const press = (target, extra = {}) => row.dispatch('click', { target, button: 0, ...extra });
+  press(find('.wh-question').querySelector('strong'));
+  press(row);
+  for (const target of [find('.wh-question').querySelector('a'), find('.wh-disclosure'), find('.wh-reply')]) press(target);
+  for (const flags of [{ button: 1 }, { metaKey: true }, { ctrlKey: true }, { defaultPrevented: true }]) press(row, flags);
+  doc.getSelection = () => ({ isCollapsed: false });
+  press(row);
+  doc.getSelection = () => null;
+  view.clear();
+  press(row);
+  const route = { kind: 'topic', id: 'trail', message: 'a', land: 'ask' };
+  assert.deepEqual(opened, [route, route]);
+});
+
 test('one open disclosure survives repeated refresh with focus and closes without navigating', async t => {
   const { find, view, doc, opened, files, calls } = await setup(t);
   const more = () => find('.wh-disclosure');
@@ -86,7 +109,7 @@ test('one open disclosure survives repeated refresh with focus and closes withou
   assert.deepEqual(files, [['file', 'a']]);
   assert.equal(calls.filter(([name]) => name === 'source').length, 1);
   find('.wh-dossier').click();
-  assert.deepEqual(opened, ['root']);
+  assert.deepEqual(opened, [{ kind: 'topic', id: 'trail', message: 'a', land: 'ask' }]);
   more().click();
   view.refresh();
   await turn();
