@@ -58,7 +58,8 @@ export class NotebookWriting {
     // pending photograph every time a single character changes.
     const images = this.images.map(({bytes, ...image}) => ({...copy(image), bytes}));
     return { ...copy({ v: 1, binding: this.binding, base: this.base, value: this.value, pending: this.pending,
-      conflict: this.conflict, ...(this.saveRefusal ? { saveRefusal: this.saveRefusal } : {}), actionPending: this.actionPending, deleteUndo: this.deleteUndo, actionError:this.actionError, pageState:this.pageState, localVersion: this.localVersion }), images };
+      conflict: this.conflict, ...(this.saveRefusal ? { saveRefusal: this.saveRefusal, refusalOperation: this.refusalOperation } : {}),
+      actionPending: this.actionPending, deleteUndo: this.deleteUndo, actionError:this.actionError, pageState:this.pageState, localVersion: this.localVersion }), images };
   }
   persist() {
     const snapshot = this.snapshot();
@@ -105,10 +106,14 @@ export class NotebookWriting {
       Object.assign(this, copy({ base: held.base, value: held.value, pending: held.pending,
         conflict: held.conflict, actionPending: held.actionPending ?? null, deleteUndo: held.deleteUndo ?? null, actionError:held.actionError??null, localVersion: held.localVersion, images: held.images ?? [] }));
       if(held.pageState??held.base?.source)this.observe(held.pageState??held.base.source);
-      if (held.saveRefusal) this.error = this.saveRefusal = held.saveRefusal;
-      // For permission and authority checks, access can change between visits.
-      // Refusals are scoped to this opening. A fresh bootstrap and a new
-      // revision-fenced request decide access again, including old v1 journals.
+      // A Note can outlive its window. Only the job that owned this refusal
+      // may retry it. Older journals without an ID still need the page's Try again.
+      if (held.saveRefusal) {
+        this.error = this.saveRefusal = held.saveRefusal;
+        this.refusalOperation = held.refusalOperation ?? null;
+      }
+      // Permission and authority refusals stay scoped to one opening.
+      // A fresh bootstrap and a revision-fenced request decide access again.
     }
     // A kept operation can change the page. Its replay must be followed by a fresh read.
     const mayReuse = !this.actionPending && !this.deleteUndo?.undoRequested && !this.pending;

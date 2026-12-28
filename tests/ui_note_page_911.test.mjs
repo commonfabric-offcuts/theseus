@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { NotebookWindows } from '../web/notebook-windows.mjs';
 import { NotebookPage } from '../web/notebook-page.mjs';
 import { notebookWriting } from '../web/quick-create.mjs';
 import { parseDeck, cardText, deckBody } from '../web/deck.mjs';
@@ -285,4 +286,73 @@ test('1989 Retry adding card can recover a failed read after its own refusal',as
   await page.appendNote(add);
   assert.equal(f.sent.length,2);assert.notEqual(f.sent[0].operation_id,f.sent[1].operation_id);
   assert.equal(parseDeck(f.source.body).cards.filter(c=>c.title==='New card').length,1);
+});
+
+async function closeDestination(f,page) {
+  const windows={current:()=>true,geometry:new Map(),windows:new Map(),leaving:new Map(),changed(){}};
+  const entry={id:'p',page,frame:{state:{},panel:{remove(){}}}};
+  await NotebookWindows.prototype.close.call(windows,entry);
+  await windows.leaving.get(entry.id).settle;
+  await page.storeClosed;
+  assert.equal(page.writing.closed,true);
+  assert.equal(f.disk.held.size,0,'the retired window has released its writer');
+}
+test('1989 Retry adding card after closing a refused destination window saves once with a fresh operation',async t=>{
+  const f=await fixture(t,(request,n)=>n===1?refusal(request):null),add=job();
+  await f.sheet.open('p');
+  const page=f.sheet.current;
+  assert.equal(f.sheet.detach(page),true);
+  await assert.rejects(page.appendNote(add),/Refused this edit/);
+  await closeDestination(f,page);
+  assert.equal(f.sent.length,1);
+  await f.sheet.appendNote('p',add);
+  assert.equal(f.pages.length,2);
+  assert.equal(f.sent.length,2);
+  assert.deepEqual(f.sent[1].args,f.sent[0].args);
+  assert.notEqual(f.sent[1].operation_id,f.sent[0].operation_id);
+  assert.equal(add.saveOperation,f.sent[1].operation_id);
+  assert.deepEqual(f.checks,[]);
+  assert.equal(f.source.source_ref.revision,2);
+  assert.deepEqual(parseDeck(f.source.body).cards.map(c=>c.title),['First','Second','New card']);
+});
+test('1989 reopening a refused title cannot transfer its retry to the earlier Note',async t=>{
+  const f=await fixture(t,(request,n)=>n===2?refusal(request):null),add=job();
+  await f.sheet.open('p');
+  const page=f.sheet.current,w=page.writing;
+  assert.equal(f.sheet.detach(page),true);
+  await page.appendNote(add);
+  w.edit({title:'Separate title'},w.capture());await w.flush();
+  await closeDestination(f,page);
+  await assert.rejects(f.sheet.appendNote('p',add),/Refused this edit/);
+  assert.equal(f.sent.length,2);
+  assert.equal(f.pages.length,2);
+  const reopened=f.pages[1].writing;
+  assert.equal(reopened.refusalOperation,f.sent[1].operation_id);
+  assert.notEqual(reopened.refusalOperation,add.saveOperation);
+  assert.equal(reopened.timer,null);
+  assert.equal(f.source.title,'Existing title');
+  await reopened.retry();
+  assert.equal(f.sent.length,3);
+  assert.equal(f.source.title,'Separate title');
+  assert.equal(parseDeck(f.source.body).cards.filter(c=>c.title==='New card').length,1);
+});
+test('1989 an older refusal without an operation ID needs the page’s own Try again',async t=>{
+  const f=await fixture(t,(request,n)=>n===1?refusal(request):null),add=job();
+  await f.sheet.open('p');
+  const page=f.sheet.current;
+  await assert.rejects(page.appendNote(add),/Refused this edit/);
+  await page.writing.serial;
+  const held=await page.store.get();
+  assert.equal(held.saveRefusal,'Refused this edit');
+  delete held.refusalOperation;
+  await page.store.put(held);
+  await f.sheet.release('p');await page.storeClosed;
+  await assert.rejects(f.sheet.appendNote('p',add),/Refused this edit/);
+  assert.equal(f.sent.length,1);
+  const reopened=f.pages[1].writing;
+  assert.equal(reopened.timer,null);
+  await reopened.retry();
+  assert.equal(f.sent.length,2);
+  assert.notEqual(f.sent[1].operation_id,f.sent[0].operation_id);
+  assert.deepEqual(f.sent[1].args,f.sent[0].args);
 });
