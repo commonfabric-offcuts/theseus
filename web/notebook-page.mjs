@@ -347,7 +347,7 @@ export class NotebookPage extends DeckPage {
         if(this.detached || !w.pending || !w.base || !w.value || w.deleted || w.actionPending || w.deleteUndo?.undoRequested)return;
         // The most recent writing can be newer than the frozen request.
         // Draw both views before the receipt read, without enabling edits.
-        this.recoveryPreview=true;
+        this.recoveryPreview={};
         this.sync(true);
       }, prepared && (() => {
         reused = prepared.currentAt(prepared.confirmedThrough);
@@ -382,7 +382,7 @@ export class NotebookPage extends DeckPage {
         if (this.detached) return false;
         if (!current) {
           preparing = false;
-          this.say(this.writing.error ?? 'The current page could not be confirmed.', 'attention', () => this.load());
+          this.showReadRetry();
           return false;
         }
         this.notebook = observedNotebook();
@@ -426,7 +426,7 @@ export class NotebookPage extends DeckPage {
             if(this.hasPendingStarRefresh?.()) await this.refreshStar();
             ownStarBatch?.accept();
           } else if(this.recoveryPreview){
-            if(!this.detached)this.say(this.writing.error ?? 'The current page could not be confirmed.', 'attention', () => this.load());
+            if(!this.detached)this.showReadRetry();
             return false;
           }
         } else if(starMoved){
@@ -449,7 +449,7 @@ export class NotebookPage extends DeckPage {
     }
     if(!this.writing.base)return false;
     // Try again can finish the first load with the existing writer.
-    this.recoveryPreview=false;
+    this.recoveryPreview=null;
     this.syncRoomScope();
     if(this.writing.deleted){this.writingChanged();return true;}
     if(!this.images){
@@ -1139,6 +1139,10 @@ export class NotebookPage extends DeckPage {
     this.viewButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String((i===0)===text)));
     this.surfaceChanged?.();
   }
+  showReadRetry(words=this.writing.error ?? 'The current page could not be confirmed.') {
+    if(this.recoveryPreview)this.recoveryPreview.readError=words;
+    this.say(words,'attention',()=>this.load());
+  }
   writingChanged() {
     const w=this.writing;
     if(!w)return;
@@ -1180,6 +1184,9 @@ export class NotebookPage extends DeckPage {
     else if(w.journalError)this.say('Device copy unavailable: '+w.journalError+'. Keep this page open.','attention',
       w.checkRequired ? {label:'Check again',act:()=>w.flush()} : ()=>w.flush());
     else if(this.imageError)this.say(this.imageError,'attention');
+    // A star update can redraw this status between failed reads. The save
+    // already has a receipt, so Try again must still read the current page.
+    else if(this.recoveryPreview?.readError)this.showReadRetry(this.recoveryPreview.readError);
     else if(w.readOnly)this.say(w.error??'Writing is paused. Your words are kept on this device.','attention',()=>w.retry());
     else if(w.error && w.pending && w.conflict)this.say(w.checkRequired
       ? 'Your writing conflicts with a save that hasn’t been confirmed.'

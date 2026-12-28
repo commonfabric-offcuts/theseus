@@ -253,13 +253,27 @@ test('2032 a successful retry after a failed prepared refresh releases the previ
   assert.equal(reads, 2);
   assert.equal(page.writing.pending, null);
   assert.equal(page.readOnly, true);
-  assert.equal(await page.load(), false);
+  if (revision === 2) {
+    Object.assign(f.source, {star_revision:1, starred:true});
+    assert.equal(await page.observeStarVersion(1), true);
+    assert.equal(reads, 2);
+  }
+  assert.equal(await page.status.querySelector('button').onclick(), false);
   assert.equal(page.text.readOnly, true);
+  // A status-only update from another window redraws the retry control.
+  if (revision === 3) {
+    Object.assign(f.source, {star_revision:1, starred:true});
+    assert.equal(await page.observeStarVersion(1), true);
+    assert.equal(page.writing.pageState.starred, true);
+    assert.equal(reads, 3);
+  }
+  const retry = page.status.querySelector('button');
+  assert.equal(retry?.textContent, 'Try again');
   f.source.source_ref.revision = revision;
   f.source.relevant_versions.notebook = revision;
   f.source.commit_seq = 11;
-  assert.equal(await page.load(), true);
-  assert.equal(reads, 4);
+  assert.equal(await retry.onclick(), true);
+  assert.equal(reads, 4, 'Try again must read the current page even after a status repaint');
   assert.equal(page.writing.base.revision, revision);
   assert.equal(page.writing.error, null);
   assert.deepEqual(f.commands, [sent]);
