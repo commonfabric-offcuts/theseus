@@ -4,6 +4,8 @@ import { withReaderArchive } from './fixtures/reader_archive.mjs';
 // subprocess, Core, HTTP, application server or native-input claim.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as rails from '../web/rails.mjs';
+import { instrument } from '../tools/release_speed_probe.mjs';
 import { OutlineRail, Opened } from '../web/outline-rail.mjs';
 import { sidebarInvalidation } from '../web/sidebar-refresh.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
@@ -76,12 +78,12 @@ function emit(target, type, options = {}) {
 
 const memory = () => {
   const values = new Map(), writes = [];
-  return { values, writes, getItem: key => values.get(key) ?? null, setItem(key, value) { values.set(key, value); writes.push([key, value]); } };
+  return { values, writes, get length() { return values.size; }, key: i => [...values.keys()][i], removeItem: key => values.delete(key), getItem: key => values.get(key) ?? null, setItem(key, value) { values.set(key, value); writes.push([key, value]); } };
 };
 const item = (id, extra = {}) => ({ id, title: 'Outcome ' + id, title_truncated: false, owner_id: 'reader', version: 1, unread: 2, addressed: 0, light: null, conversation_id: null, ...extra });
 const contexts = new WeakSet();
 
-async function fixture(t, { storage = memory(), tabStorage = storage, navigation = 'reload', monograms = null, actor = 'reader', instance = 'fixture-902', phone = false, here = 'w1', outcomes = null, topicRows = null, beforeTopics = null, navigationCurrent = null, openingTiming = null } = {}) {
+async function fixture(t, { storage = memory(), tabStorage = storage, navigation = 'reload', home = false, monograms = null, actor = 'reader', instance = 'fixture-902', phone = false, here = 'w1', outcomes = null, topicRows = null, beforeTopics = null, navigationCurrent = null, openingTiming = null } = {}) {
   if (!contexts.has(t)) {
     contexts.add(t);
     const previous = globalThis.document, listeners = new Set(book.listeners), scopes = new Map(book.scopes);
@@ -140,6 +142,8 @@ async function fixture(t, { storage = memory(), tabStorage = storage, navigation
     }
     assert.fail('Unexpected read: ' + name);
   };
+  if (storage !== tabStorage)
+    await rails.importRailFolds?.({ localStorage: storage, sessionStorage: tabStorage }, { instance_id: instance, actor });
   const outline = new OutlineRail({ host, doc, storage, tabStorage: monograms?.tabStorage ?? tabStorage, read, open: (target, title) => { moves.push([target, title]); return true; } });
   if (monograms) outline.list.before = node => host.insertBefore(node, outline.list);
   const handles = id => ({ bootstrap: { instance_id: instance, actor }, workspaceId: id, workspaceTitle: 'Outcome ' + id,
@@ -158,7 +162,11 @@ async function fixture(t, { storage = memory(), tabStorage = storage, navigation
     if (openingTiming) outline.startStars(next);
     await flush();
   };
-  if (monograms?.home) {
+  if (home) {
+    const nav = doc.createElement('nav'); nav.id = 'outcome-navigation'; doc.body.append(nav);
+    outline.begin(false);
+    outline.ready({ ...handles(null), route: { kind: 'root' }, homeOutcomes: { host: nav } });
+  } else if (monograms?.home) {
     outline.begin(false);
     outline.ready({ ...handles(null), route: { kind: 'root' } });
   } else if (!openingTiming) await arrive(here);
@@ -1283,13 +1291,14 @@ test('2055 two tabs retain independent outcomes, folders, topic folds and scroll
   const scope = JSON.stringify(['fixture-902', 'reader']);
   storage.setItem('aim-next.outline-open.' + scope, JSON.stringify({ every: true, marks: {} }));
   storage.setItem('aim-next.folder-open.' + scope, '{"old":true}');
-  const device = [...storage.values];
   const first = await fixture(t, { storage, tabStorage: a, navigation: 'navigate' });
+  const device = [...storage.values];
   const second = await fixture(t, { storage, tabStorage: b, navigation: 'navigate', here: 'w2' });
   const visible = f => ['w1', 'w2', 'w3'].filter(id => !f.outcome(id).topics.hidden);
-  assert.deepEqual(visible(first), ['w1']);
+  assert.deepEqual(visible(first), ['w1', 'w2', 'w3']);
   assert.deepEqual(visible(second), ['w2']);
-  assert.equal(first.outline.folderOpened.isOpen('old'), false);
+  assert.equal(first.outline.folderOpened.isOpen('old'), true);
+  assert.equal(second.outline.folderOpened.isOpen('old'), false);
   const scrollport = second.outline.host.closest('.rail');
   scrollport.scrollTop = 147;
   second.outline.folderOpened.set('folder', true);
@@ -1316,6 +1325,9 @@ test('2055 two tabs retain independent outcomes, folders, topic folds and scroll
     assert.equal(second.outcome('w2').fold.readStored(), true);
     assert.deepEqual([...b.values], saved);
   }
+  const firstReload = await fixture(t, { storage, tabStorage: a });
+  assert.deepEqual(visible(firstReload), []);
+  assert.equal(firstReload.outline.folderOpened.isOpen('old'), true);
   const reload = await fixture(t, { storage, tabStorage: b, here: 'w2' });
   assert.deepEqual(visible(reload), ['w2']);
   assert.equal(reload.outline.folderOpened.isOpen('folder'), true);
@@ -1358,4 +1370,52 @@ test('2055 initial reads follow open rows, independent of folded outcomes and ol
     return totals;
   }
   for (const open of [1, 4]) assert.deepEqual(await sample(open, 400), await sample(open, 20));
+});
+
+test('2055 Home first inherits the old flat outcome map, keeps edits and never seeds a second tab', async t => {
+  const storage = memory(), tabStorage = memory();
+  const key = 'aim-next.outline-open.' + JSON.stringify(['fixture-902', 'reader']);
+  storage.setItem(key, '{"w1":false,"w3":true}');
+  const home = await fixture(t, { storage, tabStorage, home: true, navigation: 'navigate' });
+  const { opened } = home.outline.menus.home;
+  assert.equal(opened.isOpen('w3'), true);
+  assert.equal(opened.isOpen('w1', 'w1'), false);
+  opened.set('w2', true);
+  await home.arrive('w1');
+  assert.deepEqual(home.rows.filter(r => !home.outcome(r.id).topics.hidden).map(r => r.id), ['w2', 'w3']);
+  const other = await fixture(t, { storage, tabStorage: memory(), here: 'w2', navigation: 'navigate' });
+  assert.deepEqual(other.rows.filter(r => !other.outcome(r.id).topics.hidden).map(r => r.id), ['w2']);
+});
+
+test('2055 the actual release probe seed preserves all visible rows and reads through repeated visits', async t => {
+  // The probe installs this exact function at document creation, including on
+  // delayed visits in the same tab. Only the synchronous storage seed runs here.
+  const seed = new Function('localStorage', 'sessionStorage', 'window', 'document',
+    '(' + instrument.toString() + ')({ instance: "fixture-902", actor: "reader" });');
+  const storage = memory(), tabStorage = memory();
+  const options = { storage, tabStorage, navigation: 'navigate' };
+  const visit = async (label, options) => {
+    seed(options.storage, options.tabStorage, {}, { addEventListener() {} });
+    const f = await fixture(t, options);
+    const opened = f.rows.filter(r => !f.outcome(r.id).topics.hidden).map(r => r.id);
+    const reads = f.reads.filter(([name]) => name === 'workspace_topics').map(([, args]) => args.workspace_id);
+    const totals = {};
+    for (const [name] of f.reads) totals[name] = (totals[name] ?? 0) + 1;
+    t.diagnostic(JSON.stringify({ label, opened, reads, totals }));
+    assert.deepEqual(opened, ['w1', 'w2', 'w3']);
+    assert.deepEqual([...new Set(reads)].sort(), opened);
+    return { f, reads };
+  };
+  const first = await visit('cold', options);
+  assert.equal(first.f.outline.opened.every, true);
+  assert.equal(first.f.outline.opened.marks.size, 0);
+  assert.deepEqual((await visit('reload', { ...options, navigation: 'reload' })).reads, first.reads);
+  const second = await visit('reseed', options);
+  assert.deepEqual(second.reads, first.reads);
+  second.f.outline.setOpen(second.f.outcome('w2'), false);
+  seed(storage, tabStorage, {}, { addEventListener() {} });
+  const next = await fixture(t, options);
+  assert.equal(next.outcome('w2').topics.hidden, true, 'the old seed cannot overwrite this tab again');
+  const fresh = await fixture(t, { ...options, tabStorage: memory(), here: 'w3' });
+  assert.deepEqual(fresh.rows.filter(r => !fresh.outcome(r.id).topics.hidden).map(r => r.id), ['w3']);
 });

@@ -35,6 +35,46 @@ export function railTabStorage(win) {
   } catch { return null; }
 }
 
+// Preserve the reader's pre-upgrade folds in just the first tab. The marker
+// retires the old values without destroying them on a rollback. A lock keeps
+// two tabs restored together from both claiming them.
+export async function importRailFolds(win, { instance_id: instance, actor }) {
+  const scope = JSON.stringify([instance, actor]);
+  const marker = 'aim-next.rail-folds-imported.' + scope;
+  try {
+    const device = win.localStorage, tab = win.sessionStorage;
+    if (!device || !tab || device === tab || device.getItem(marker)) return;
+    const transfer = () => {
+      if (device.getItem(marker)) return;
+      const lists = 'aim-next.topic-lists.' + instance + '.' + actor;
+      const keys = new Set(['aim-next.outline-open.' + scope, 'aim-next.folder-open.' + scope,
+        'aim-next.things.' + instance + '.' + actor, lists,
+        'theseus-shelf-topics-done', 'theseus-shelf-archive', 'theseus-shelf-trash']);
+      for (let i = 0; i < device.length; i++) {
+        const key = device.key(i);
+        if (key?.startsWith('aim-next.topic-fold.' + scope + ':') || key?.startsWith(lists + '.')) keys.add(key);
+      }
+      const added = [];
+      try {
+        for (const key of keys) {
+          if (tab.getItem(key) !== null) continue;
+          const value = device.getItem(key);
+          if (value === null) continue;
+          tab.setItem(key, value);
+          added.push(key);
+        }
+        device.setItem(marker, '1');
+      } catch {
+        // A full or unavailable store must not leave a half-imported outline.
+        for (const key of added) tab.removeItem(key);
+      }
+    };
+    const locks = win.navigator?.locks;
+    if (locks?.request) await locks.request(marker, transfer);
+    else transfer();
+  } catch { /* Storage or locks denied. Continue with this tab's own state. */ }
+}
+
 export const shell = host;
 
 shell.extend((doc, win) => {

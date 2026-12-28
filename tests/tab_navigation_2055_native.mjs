@@ -5,6 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
+import { instrument } from '../tools/release_speed_probe.mjs';
 
 const [engine, out] = process.argv.slice(2);
 assert(out && ['chromium', 'webkit', 'fixture'].includes(engine));
@@ -18,7 +19,8 @@ try {
   const { origin, agent, actor, instance_id } = await control({ method: 'ready' });
   assert.equal(new URL(origin).hostname, '127.0.0.1');
   const extra = Array.from({ length: 15 }, (_, i) => ({ id: 'park-' + i, title: 'Regional park ' + i, team: [agent] }));
-  await control({ method: 'navigation_workspaces', workspaces: extra });
+  for (const result of await control({ method: 'navigation_workspaces', workspaces: extra }))
+    assert.equal(result.status, 'committed', JSON.stringify(result));
   const topics = [{ id: 'garden', title: 'Garden tasks' }, { id: 'seeds', title: 'Seeds' },
     { id: 'trails', title: 'Forest trails', workspace_id: 'park-0' }];
   for (const result of await control({ method: 'navigation_topics', topics: topics.map(t => ({ ...t, participants: [agent] })) }))
@@ -32,10 +34,40 @@ try {
     const launcher = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE || 'playwright-core')[engine];
     browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
     report.version = browser.version();
+    // Exercise the guarded probe's real initializer on a new context. It
+    // writes localStorage again on every document in the same tab.
+    const probe = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
+    await probe.addInitScript(instrument, { instance: instance_id, actor });
+    const page = current = await probe.newPage();
+    page.setDefaultTimeout(20000);
+    report.probe = [];
+    for (const visit of ['cold', 'reload', 'repeat']) {
+      if (visit === 'reload') await page.reload();
+      else await page.goto(origin + '/?topic=garden');
+      await page.locator('body[data-ready=true]').waitFor();
+      await page.locator('#outline .ol-outcome[data-workspace-id="park-14"]').waitFor();
+      await page.locator('html:not([data-rails-reading])').waitFor();
+      const data = await page.evaluate(() => {
+        const rows = Array.from(document.querySelectorAll('#outline .ol-outcome'));
+        const reads = window.speedTrace.reads.map(r => ({ name: r.name, workspace: r.args?.workspace_id }));
+        return { rows: rows.map(r => r.dataset.workspaceId),
+          open: rows.filter(r => r.hasAttribute('data-open')).map(r => r.dataset.workspaceId), reads };
+      });
+      report.probe.push({ visit, ...data });
+      if (data.rows.length < 16 || data.open.length !== data.rows.length)
+        report.differences.push({ visit, step: 'open-all probe', rows: data.rows, open: data.open });
+    }
+    await probe.close();
+    current = null;
   }
   for (const width of browser ? [1280, 390] : []) {
     const phone = width === 390;
-    const context = await browser.newContext({ viewport: { width, height: 560 }, isMobile: phone, hasTouch: phone,
+    const scope = JSON.stringify([instance_id, actor]);
+    const legacy = [{ name: 'aim-next.outline-open.' + scope, value: JSON.stringify({ w1: true, 'park-0': true }) },
+      { name: 'aim-next.folder-open.' + scope, value: JSON.stringify({ [folder]: true }) }];
+    const context = await browser.newContext({
+      storageState: phone ? undefined : { cookies: [], origins: [{ origin, localStorage: legacy }] },
+      viewport: { width, height: 560 }, isMobile: phone, hasTouch: phone,
       reducedMotion: 'reduce', colorScheme: phone ? 'dark' : 'light' });
     const sample = { width, reads: [], steps: [], messages: [] };
     report.cases.push(sample);
@@ -68,8 +100,9 @@ try {
       }, String(open));
     };
     const outcome = (p, id, open) => set(row(p, id).locator('.ol-disclosure'), open);
-    const start = async (name, topic) => {
-      const p = current = await context.newPage();
+    const start = async (name, topic, fromLink = null) => {
+      const p = current = fromLink ? (await Promise.all([context.waitForEvent('page', { timeout: 12000 }),
+        fromLink.click({ modifiers: ['Meta'] })]))[0] : await context.newPage();
       p.setDefaultTimeout(12000);
       p.on('pageerror', e => report.faults.push([name, e.message]));
       p.on('request', r => {
@@ -77,17 +110,23 @@ try {
         const { name: view, args } = r.postDataJSON();
         sample.reads.push({ name, view, workspace: args?.workspace_id, topic: args?.topic_id, limit: args?.limit, cursor: !!args?.cursor });
       });
-      await p.goto(origin + '/?topic=' + topic);
+      if (fromLink) await p.waitForURL(url => url.searchParams.get('topic') === topic);
+      else await p.goto(origin + '/?topic=' + topic);
       await shown(p);
       return p;
     };
     const a = await start('a', 'garden');
-    verify('first tab', await opened(a), ['w1']);
+    verify('first tab', await opened(a), phone ? ['w1'] : ['park-0', 'w1']);
     await outcome(a, 'w1', true);
+    if (!phone) verify('imported folder', await folderButton(a).getAttribute('aria-expanded'), 'true');
     await set(folderButton(a), true);
     await a.locator('#outline a[data-topic-id="seeds"]').first().waitFor();
-    const b = await start('b', 'trails');
+    await a.screenshot({ path: join(out, width + '-arrival.png') });
+    if (!phone) await outcome(a, 'park-0', true);
+    const link = phone ? null : a.locator('#outline a[data-topic-id="trails"]').first();
+    const b = await start('b', 'trails', link);
     verify('fresh destination', await opened(b), ['park-0']);
+    await b.screenshot({ path: join(out, width + '-fresh.png') });
     await outcome(b, 'park-0', true);
     await outcome(b, 'w1', true);
     verify('fresh folder', await folderButton(b).getAttribute('aria-expanded'), 'false');
@@ -121,6 +160,16 @@ try {
       verify('reload outcomes ' + round, after.opened, before.opened);
       verify('reload folder ' + round, after.folder, before.folder);
       if (!phone) verify('reload scroll ' + round, after.top, before.top);
+      await b.screenshot({ path: join(out, width + '-' + round + '-b-reloaded.png') });
+      if (!phone) {
+        await shown(a);
+        await a.reload();
+        await shown(a);
+        verify('first tab reloaded ' + round, await opened(a), ['w1']);
+        await outcome(a, 'w1', true);
+        verify('first folder reloaded ' + round, await folderButton(a).getAttribute('aria-expanded'), String(round !== 2));
+        await a.screenshot({ path: join(out, width + '-' + round + '-a-reloaded.png') });
+      }
     }
     if (!phone) {
       // The Settings button lands on You. The keyboard shortcut instead

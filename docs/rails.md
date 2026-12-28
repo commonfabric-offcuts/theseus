@@ -345,6 +345,9 @@ rail.
   pages and tab title keep their existing behavior.
 - **Open and folded.** A new tab on an outcome or topic opens that outcome
   alone. Tab and Window in a floating dossier start the same way.
+  On upgrade, the first tab for each reader and instance inherits their old
+  shared folds once, even if it opens on Home. Later tabs ignore those old
+  values. A tab's existing choices take priority over the import.
   Desktop moves and reloads preserve manual choices, even a folded
   current outcome. A phone opens the current outcome on arrival. Outcome
   and folder choices are scoped to this tab, reader and instance. The tab
