@@ -9,12 +9,15 @@ import { seedAsk } from './posting_seed.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE || 'playwright-core');
 const baseline = process.argv.includes('--control');
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person']);
 const { control, exit, errors } = fixtureControl(fixture);
-const requests = [], faults = [], samples = {};
+const requests = [], faults = [], samples = {}, display = {}, arrivals = new Map();
 let browser, page;
 try {
   const { origin, actor, agent, instance_id: instance } = await control({ method: 'ready' });
+  const member = await control({ method: 'outcome_change', sender: actor, member: 'fixture-other-person',
+    workspace_id: 'w1', present: true, operation_id: 'tab-human' });
+  assert.equal(member.status, 'committed', JSON.stringify(member));
   const topics = ['Garden', 'Test'].map((title, i) => ({ id: 't-' + String(i + 1).repeat(32), title, participants: [agent] }));
   for (const result of await control({ method: 'navigation_topics', topics })) assert.equal(result.status, 'committed');
   browser = await chromium.launch({
@@ -24,6 +27,10 @@ try {
   page = await browser.newPage({ viewport: { width: 1380, height: 900 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(15000);
   page.on('pageerror', error => faults.push(error.message));
+  page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
+    const unread = JSON.parse(payload).attention?.unread;
+    if (Number.isSafeInteger(unread) && !arrivals.has(unread)) arrivals.set(unread, performance.now());
+  }));
   page.on('request', request => {
     if (new URL(request.url()).pathname === '/api/view') requests.push(request.postDataJSON().name);
   });
@@ -38,11 +45,16 @@ try {
   await page.locator('body[data-ready=true]').waitFor();
   const row = '.ol-topics a[data-topic-id="' + topics[1].id + '"]';
   await page.locator(row).first().waitFor({ state: 'visible' });
-  const show = hidden => page.evaluate(value => {
-    window.bg = value;
+  const people = '.people-wide .person-row, .person-tile', cards = '#messages .message-card[data-id]';
+  await page.locator(people).filter({ visible: true }).first().waitFor();
+  await page.locator(cards).filter({ visible: true }).first().waitFor();
+  const show = (hidden, focusFirst = false) => page.evaluate(({ hidden, focusFirst }) => {
+    window.bg = hidden;
+    if (!hidden && focusFirst) window.dispatchEvent(new Event('focus'));
     document.dispatchEvent(new Event('visibilitychange'));
-    if (!value) window.dispatchEvent(new Event('focus'));
-  }, hidden);
+    if (!hidden && !focusFirst) window.dispatchEvent(new Event('focus'));
+    return new Promise(done => requestAnimationFrame(() => done(document.title)));
+  }, { hidden, focusFirst });
   let sequence = 0;
   async function post(index) {
     const body = 'Garden arrival ' + ++sequence;
@@ -67,22 +79,54 @@ try {
   }), { row, count });
   const arrived = body => page.getByText(body, { exact: false }).first().waitFor({ state: 'visible' });
   await page.waitForTimeout(1450);
-  for (const count of [1, 2]) await sample('visible' + count, async () => {
+  for (const count of [1, 2]) {
+    await page.evaluate(selectors => {
+      const watches = Object.entries(selectors).map(([name, selector]) => {
+        const elements = [...document.querySelectorAll(selector)].filter(el => el.getClientRects().length);
+        let edits = 0;
+        const observer = new MutationObserver(records => { edits += records.length; });
+        for (const el of elements) observer.observe(el, { subtree: true, childList: true, characterData: true });
+        return () => {
+          observer.disconnect();
+          return [name, { rows: elements.length, edits, retained: elements.every(el => el.isConnected) }];
+        };
+      });
+      window.reportEdits = () => Object.fromEntries(watches.map(report => report()));
+    }, { people, cards });
+    let latency;
+    await sample('visible' + count, async () => {
+      await post(1);
+      await pip(count);
+      assert.ok(arrivals.has(count), 'expected live unread frame ' + count);
+      latency = Math.round(performance.now() - arrivals.get(count));
+      await page.waitForFunction(n => document.title.startsWith('(' + n + ')'), count);
+    });
+    display[count] = { latency, ...await page.evaluate(() => window.reportEdits()) };
+    console.log('visible paint', count, JSON.stringify(display[count]));
+  }
+  for (const [count, focusFirst] of [[3, true], [4, false]]) {
+    await show(true);
+    const name = focusFirst ? 'focusFirst' : 'visibilityFirst';
+    requests.length = 0;
     await post(1);
-    await pip(count);
-    await page.waitForFunction(n => document.title.startsWith('(' + n + ')'), count);
-  });
+    await page.waitForTimeout(3000);
+    samples['hidden' + count] = requests.slice();
+    console.log('hidden', count, requests.length, JSON.stringify(requests));
+    await sample(name, async () => {
+      display[name] = await show(false, focusFirst);
+      await pip(count);
+    });
+  }
   await show(true);
-  await sample('hidden', () => post(1));
   const deferred = await post(0);
-  await sample('return', async () => { await show(false); await pip(3); await arrived(deferred); });
+  await sample('return', async () => { await show(false); await arrived(deferred); });
   await sample('here', async () => arrived(await post(0)));
   await sample('waiting', async () => {
     const answer = await seedAsk(control, { operation_id: 'tab-wait', sender: agent,
       topic_id: topics[1].id, body: 'Which tree should we plant?' }, actor, ['Pear', 'Apple']);
     assert.equal(answer.status, 'committed', JSON.stringify(answer));
     await page.locator(row + ' .rail-need').first().waitFor({ state: 'visible' });
-    await pip(4);
+    await pip(5);
   });
   assert.deepEqual(faults, []);
   if (!baseline) {
@@ -92,10 +136,19 @@ try {
         'topic_unread', 'wakes', 'pipeline_row', 'coming_up', 'for_you'].includes(name)), []);
       assert.ok(names.length <= 6, names.join(', '));
     }
-    assert.deepEqual(samples.hidden, []);
+    for (const count of [1, 2]) for (const part of ['people', 'cards']) {
+      const { rows, edits, retained } = display[count][part];
+      assert.ok(rows > 0 && retained, part + ' must stay mounted');
+      assert.equal(edits, 0, part + ' changed during a sibling arrival');
+    }
+    for (const [count, name] of [[3, 'focusFirst'], [4, 'visibilityFirst']]) {
+      assert.deepEqual(samples['hidden' + count], []);
+      assert.ok(display[name].startsWith('(' + count + ')'), name + ' first frame ' + display[name]);
+      assert.equal(samples[name].filter(value => value === 'attention').length, 1);
+    }
   }
 } finally {
-  console.log(JSON.stringify({ baseline, samples, faults, lastRequests: requests }));
+  console.log(JSON.stringify({ baseline, samples, display, faults, lastRequests: requests }));
   await browser?.close();
   fixture.stdin.end();
   await exit;

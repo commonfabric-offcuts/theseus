@@ -175,7 +175,8 @@ class Changes:
             row = db.execute(
                 "SELECT d.topic_id, m.id, a.kind='agent' AND m.reply_to IS NULL AND m.private_to IS NULL "
                 "AND NOT EXISTS (SELECT 1 FROM message_data_subjects s WHERE s.message_id=m.id) "
-                "FROM deliveries d JOIN messages m ON m.id=d.message_id AND m.topic_id=d.topic_id "
+                "FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id AND g.active=1 "
+                "JOIN messages m ON m.id=d.message_id AND m.topic_id=d.topic_id "
                 "JOIN actors a ON a.id=m.author_id WHERE d.recipient_id=:actor AND d.id=:delivery "
                 f"AND d.state='pending' AND {VISIBLE}",
                 dict(actor=actor, delivery=item['resource_id'])).fetchone()
@@ -220,10 +221,10 @@ class Changes:
             raise Refusal('INVALID_ARGUMENT', 'Name one bounded set of change windows')
         seen = set()
         for window in windows:
-            if type(window) is not dict or set(window) - {'scope', 'cursor', 'topic_knowledge', 'delivery_topics'}:
+            if type(window) is not dict or set(window) - {'scope', 'cursor', 'topic_knowledge', 'delivery_topics', 'include_wakes'}:
                 raise Refusal('INVALID_ARGUMENT', 'Use an exact scope and its original cursor')
             scope = _scope(window.get('scope'))
-            for option, kind in (('topic_knowledge', 'topic'), ('delivery_topics', 'actor')):
+            for option, kind in (('topic_knowledge', 'topic'), ('delivery_topics', 'actor'), ('include_wakes', 'actor')):
                 if option in window and (scope['kind'] != kind or type(window[option]) is not bool):
                     raise Refusal('INVALID_ARGUMENT', 'Use a boolean change option on its own scope')
             key = (scope['kind'], scope['id'])
@@ -232,14 +233,24 @@ class Changes:
             seen.add(key)
         limit = min(_page_size(args), max(1, LIMITS['page_max'] // len(windows)))
         pages = []
+        wake_page = None
         for window in windows:
             query = dict(window, limit=limit)
             hints = query.pop('delivery_topics', False)
+            include_wakes = query.pop('include_wakes', False)
             page = self._view_changes(db, actor, query)
+            if include_wakes:
+                wake_page = page
             if hints:
                 self._delivery_topics(db, actor, page['items'])
             pages.append(page)
         answer = dict(instance_id=self.instance_id, windows=pages, topics=[], counts=[], affected_topics=[], attention_changed=False)
+        # A sibling post can be the *first* work waiting for a paused
+        # agent. Only the canonical, reader-filtered view can prove this.
+        if wake_page is not None and not any(page['has_more'] for page in pages) and any(
+                item['resource_kind'] in ('topic', 'delivery', 'waiting', 'whisper', 'agent_execution', 'hosted_seat')
+                for page in pages for item in page['items']):
+            wake_page['wakes'] = self._view_wakes(db, actor, {})
         if args.get('project'):
             personal = [item for page in pages if page['scope']['kind']=='actor' for item in page['items']]
             answer['attention_changed'] = any(item['resource_kind'] in ('waiting','participation','question','withdrawal') for item in personal)

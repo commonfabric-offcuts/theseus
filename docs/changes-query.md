@@ -103,3 +103,8 @@ An accompanying first fold, name or cover on this exact new message can carry
 `new_post_act: true`. Other acts still trigger discovery of newly starred rows.
 Unknown, moved or unavailable deliveries keep the conservative refresh path.
 No single-scope read needs either hint to remain correct.
+
+An actor window may request `include_wakes: true`. When a change could
+affect an agent warning and every window fits on the first page, that
+actor page can include the same reader-filtered `wakes` view. A reader who
+needed any separate page reads the current warning separately.

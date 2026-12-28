@@ -15,9 +15,9 @@ const PAUSED = { operator_pause: 'was paused by an operator', cleanup_failed: 'p
 export class WakeLights {
   constructor({ read, painted = () => {} }) { this.read = read; this.painted = painted; this.quiet = new Map(); this.down = null; }
 
-  async load() {
+  async load(projection) {
     try {
-      const answer = await this.read();
+      const answer = projection ?? await this.read();
       if (Array.isArray(answer?.quiet)) {
         this.quiet = new Map(answer.quiet.map(item => [item.actor_id, item]));
         const waiting = answer.notice?.waiting_agents;

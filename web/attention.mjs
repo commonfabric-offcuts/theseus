@@ -6,8 +6,8 @@ import { checkedView } from './freshness.mjs';
 import { wordNodes } from './links.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 
-// Counters are invalidation hints only. Never notify or advance the
-// delivery high-water mark until the authorized attention view arrives.
+// The reader's socket count can fill the tab title on return. Never notify,
+// paint a list or advance the delivery high-water mark from a hint.
 function attentionKey(value) {
   const markers = [value?.waiting_marker, value?.addressed_marker];
   if (!markers.every(key => typeof key === 'string' && key.length > 0 && key.length <= 64)) return null;
@@ -36,6 +36,7 @@ export class Attention {
   heard(event) {
     if (event.kind !== 'commit' && event.state !== 'live') return;
     const key = attentionKey(event.attention);
+    if (key === null || event.state === 'live') this.pendingTitle = null;
     if (event.state === 'live') {
       if (event.initial) return;
       // A reconnect may repeat the last sequence, with no commit event.
@@ -52,6 +53,7 @@ export class Attention {
       // While hidden, coalesce title updates but never delay actual system
       // notifications. A foreground refresh consumes the pending timer.
       if (this.doc.hidden && this.notifications?.permission !== 'granted') {
+        if (Number.isSafeInteger(event.seq)) this.pendingTitle = { seq: event.seq, unread: event.attention.unread };
         this.hiddenTimer ??= this.reads.timers.setTimeout(() => {
           this.hiddenTimer = null;
           if (this.current()) this.refresh('commit');
@@ -65,7 +67,12 @@ export class Attention {
     if (refreshesReading(event)) return this.refresh('reading');
   }
   get running() { return this.reads.running; }
+  title(unread) {
+    this.doc.title = unread > 0 ? `(${unread}) ${this.baseTitle}` : this.baseTitle;
+  }
   refresh(trigger = 'initial') {
+    // Fill the first visible frame synchronously, then confirm with Core.
+    if (trigger === 'visibility' && this.current() && this.pendingTitle) this.title(this.pendingTitle.unread);
     if (this.hiddenTimer !== null) this.reads.timers.clearTimeout(this.hiddenTimer);
     this.hiddenTimer = null;
     return this.reads.request(trigger);
@@ -88,7 +95,10 @@ export class Attention {
     }
     this.retryHint = false;
     this.unread = answer.unread; this.addressed = answer.addressed;
-    this.doc.title = answer.unread > 0 ? `(${answer.unread}) ${this.baseTitle}` : this.baseTitle;
+    if (!this.pendingTitle || !Number.isSafeInteger(answer.commit_seq) || answer.commit_seq >= this.pendingTitle.seq) {
+      this.pendingTitle = null;
+      this.title(answer.unread);
+    }
     // Delivery numbers only grow, so a message that was already waiting, even
     // one first listed after newer ones are read, is never news. Without a
     // starting number, the first answer only records where the page started.

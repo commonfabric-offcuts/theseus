@@ -129,7 +129,7 @@ export function changeWindows(live, bootstrap, read, defer = f => setTimeout(f, 
       const batch = collecting = { seq: live.seq, opened: live.opened, windows: new Map() };
       batch.answer = new Promise(resolve => defer(() => resolve(dispatch(batch))));
     }
-    for (const { scope, cursor, topic_knowledge } of requests) {
+    for (const { scope, cursor, topic_knowledge, include_wakes } of requests) {
       if (!cursor || cursor.kind !== 'checkpoint' || !equal(cursor.scope, scope)) continue;
       const key = JSON.stringify(scope);
       let window = collecting.windows.get(key);
@@ -139,7 +139,9 @@ export function changeWindows(live, bootstrap, read, defer = f => setTimeout(f, 
         window = { scope, cursor, ...(scope.kind === 'actor' && { delivery_topics: true }) };
         collecting.windows.set(key, window);
       }
-      if (topic_knowledge && equal(window.cursor, cursor)) window.topic_knowledge = true;
+      if (!equal(window.cursor, cursor)) continue;
+      if (topic_knowledge) window.topic_knowledge = true;
+      if (include_wakes) window.include_wakes = true;
     }
     return collecting.answer;
   };

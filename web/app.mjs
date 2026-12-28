@@ -105,7 +105,7 @@ import { openOpeningStore } from './opening-store.mjs';
 import { OutcomeCreation } from './creation.mjs';
 import { CreateOutcomeView, showUnfinished } from './creation-view.mjs';
 import { ReadThrough, sightingArgs } from './read-through.mjs';
-import { Live, liveOffered, refreshesContent, refreshesReading, reloader } from './live.mjs';
+import { Live, liveOffered, refreshesContent, refreshesReading, reloader, watchVisibility } from './live.mjs';
 import { railReadOrder } from './rail-read-order.mjs';
 import { ChangeRefresh, changeDriven } from './change-reads.mjs';
 import { Attention } from './attention.mjs';
@@ -11790,7 +11790,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     }
     else if (event.state === 'down' || event.state === 'unavailable') freshness.schedule(freshness.delay ?? 500);
   });
-  document.addEventListener('visibilitychange', () => freshness.setVisible(document.visibilityState === 'visible'));
+  watchVisibility(document, window, visible => freshness.setVisible(visible));
   window.addEventListener('online', () => { if (document.visibilityState === 'visible') freshness.request(); topicState?.reconnected(); });
   views.resetStars();
   const composer = registry.inline?.editors.reply;
@@ -12277,14 +12277,9 @@ async function initialize() {
     });
     live?.listen(event => attention.heard(event));
     attention.listen(answer => { if (waitingHost) paintWaiting(waitingHost, answer, (id, title) => openDestination({ kind: 'topic', id }, title), displayActor); });
-    const resumeAttention = () => {
-      if (document.visibilityState === 'visible') attention.refresh('visibility');
-    };
-    document.addEventListener('visibilitychange', resumeAttention);
-    window.addEventListener('focus', () => {
-      if (document.visibilityState !== 'visible') return;
-      if (attention.hiddenTimer !== null) resumeAttention();
-      if (freshness?.visible === false) freshness.setVisible(true);
+    watchVisibility(document, window, visible => {
+      if (!visible) return;
+      attention.refresh('visibility');
       shell.outline?.resumeOutline?.();
     });
     // The outcome opens its scoped attention once it knows where the reader is.
@@ -13704,7 +13699,7 @@ async function initialize() {
       return outcomeScope.load(dirty, openingTrigger);
     }, conversation: loadConversation, marks: loadMarks,
       markedHere: id => marks.isMarkedIn(topic.id, id),
-      unread: loadUnread, read: loadReadState, shown: loadShownPage, wakes: () => wakeLights.load(),
+      unread: loadUnread, read: loadReadState, shown: loadShownPage, wakes: projection => wakeLights.load(projection),
       tagRows: () => stackFeed?.shelf?.tags?.refreshRows?.(views.unreadAt),
       participants: seatChanged => {
         if (seatChanged) return refreshSeatPeople();

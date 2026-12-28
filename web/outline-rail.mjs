@@ -1102,7 +1102,8 @@ export class OutlineRail {
     for (const outcome of this.outcomes.values()) {
       const changed = (wants('topics') || wants('counts')) &&
         (!dirty?.topicWorkspaces?.size || dirty.topicWorkspaces.has(outcome.id));
-      if (changed || newlyOpen(outcome.id) || !outcome.folders.projected && this.pages.loaded.has(outcome.id)) this.refreshFolders(outcome);
+      if (changed || newlyOpen(outcome.id) || !outcome.folders.projected && this.pages.loaded.has(outcome.id))
+        this.refreshFolders(outcome, false, !dirty?.agentPostsOnly);
     }
     // Share a sync read begun during this pass, but follow any older read
     // (including More/visible-row sync) which may predate the changed window.
@@ -2194,13 +2195,15 @@ export class OutlineRail {
     await Promise.all([outcome.rail?.load(false, true), cards?.load(false, true), ...restored]);
     this.refreshFolders(outcome, true);
   }
-  refreshFolders(outcome, asked = false) {
+  refreshFolders(outcome, asked = false, refreshPeople = true) {
     if (!this.handles || !this.isOpen(outcome.id) || !outcome.folders.rows.size) return;
     if (this.folderRefresh) {
+      this.folderRefresh.refreshPeople ||= refreshPeople;
       this.folderRefresh.set(outcome, asked || this.folderRefresh.get(outcome));
       return;
     }
     const pending = this.folderRefresh = new Map([[outcome, asked]]);
+    pending.refreshPeople = refreshPeople;
     const handles = this.handles, run = this.run;
     const current = () => run === this.run && handles.current?.() !== false;
     this.doc.defaultView.requestAnimationFrame(() => setTimeout(async () => {
@@ -2221,7 +2224,7 @@ export class OutlineRail {
           (_, openingRetry) => handles.view('workspace_counts', args, 'background', undefined, undefined, undefined, openingRetry),
           { whileBusy: current, foreground: () => false });
       };
-      if (countable.length) this.peopleRail?.refresh(handles);
+      if (countable.length && pending.refreshPeople) this.peopleRail?.refresh(handles);
       try {
         // Closed-folder totals and open topic lists have independent answers.
         // Let the active outcome enter the shared background queue first.

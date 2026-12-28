@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { changeWindows } from '../web/freshness.mjs';
-import { recordedInvalidation } from '../web/recorded-refresh.mjs';
+import { WakeLights } from '../web/wake-lights.mjs';
+import { watchVisibility } from '../web/live.mjs';
+import { recordedActionRefresh, recordedInvalidation } from '../web/recorded-refresh.mjs';
 import { sidebarInvalidation, mergeSidebarDirty } from '../web/sidebar-refresh.mjs';
 import { Attention } from '../web/attention.mjs';
 
@@ -81,7 +83,7 @@ function post() {
 }
 test('a sibling post refreshes the rail but not the open record, and mixed signals stay broad', () => {
   const windows = post();
-  assert.deepEqual([...recordedInvalidation(windows)], ['topics']);
+  assert.deepEqual([...recordedInvalidation(windows)], ['topics', 'wakes']);
   const dirty = sidebarInvalidation(windows, context);
   assert.deepEqual([...dirty].sort(), ['counts', 'topics']);
   assert.equal(dirty.agentPostsOnly, true);
@@ -118,4 +120,74 @@ test('hidden title work has a single deadline, visibility consumes it and system
   doc.hidden = true; notifications.permission = 'granted';
   await attention.heard(event(3));
   assert.equal(reads, 2);
+});
+
+for (const first of ['focus', 'visibilitychange']) test(first + ' first resumes each owner once even with its read blocked', async () => {
+  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible', hidden: false, title: 'Inbox' });
+  const win = new EventTarget(), visibility = [], gate = Promise.withResolvers();
+  let reads = 0;
+  const attention = new Attention({ doc, instanceId: 'i', notifications: null, after: 1,
+    api: { view() { reads++; return gate.promise; } } });
+  watchVisibility(doc, win, value => visibility.push(value));
+  watchVisibility(doc, win, value => { if (value) attention.refresh('visibility'); });
+  doc.hidden = true; doc.visibilityState = 'hidden';
+  doc.dispatchEvent(new Event('visibilitychange'));
+  attention.heard({ kind: 'commit', seq: 9, attention: { unread: 5, addressed: 0, after: 10,
+    waiting_on_me: 0, waiting_outcomes: 0, waiting_marker: 'a', addressed_marker: 'b' } });
+  doc.hidden = false; doc.visibilityState = 'visible';
+  if (first === 'focus') win.dispatchEvent(new Event('focus'));
+  doc.dispatchEvent(new Event('visibilitychange'));
+  if (first !== 'focus') win.dispatchEvent(new Event('focus'));
+  assert.deepEqual(visibility, [false, true]);
+  assert.equal(doc.title, '(5) Inbox');
+  assert.equal(attention.after, 1);
+  assert.equal(attention.last, null);
+  gate.resolve({ instance_id: 'i', commit_seq: 10, unread: 6, addressed: 0, latest_addressed: [] });
+  await attention.running;
+  assert.equal(reads, 1);
+  assert.equal(doc.title, '(6) Inbox');
+  await attention.heard({ kind: 'commit', seq: 11, contentChanged: true });
+  assert.equal(reads, 2);
+});
+
+test('a first sibling delivery can raise a paused-runner notice, and mismatched snapshots require a fresh read', async () => {
+  const wakes = { instance_id: 'i', runner: { live: false, state: 'paused' }, notice: { waiting_agents: 1 },
+    quiet: [{ actor_id: 'a', waiting: 1, why: 'wakes_paused' }] };
+  const bootstrap = { ...boot, transport: { read_admission: { version: 1, header: 'X-AIM-Read-Class',
+    foreground: { slots: 1, max_waiters: 8, queue_timeout_ms: 5000 }, background: { slots: 1, max_waiters: 2, queue_timeout_ms: 500 } } } };
+  for (const mismatch of [false, true]) {
+    let separate = 0;
+    const lights = new WakeLights({ read: () => { separate++; return wakes; } });
+    const live = { connected: true, seq: 7, opened: 1 };
+    live.changePages = changeWindows(live, bootstrap, args => {
+      const answer = response(args);
+      assert.equal(args.windows.find(w => w.scope.kind === 'actor').include_wakes, true);
+      answer.windows.find(w => w.scope.kind === 'actor').wakes = wakes;
+      answer.windows.find(w => w.scope.kind === 'workspace').items.push({
+        resource_kind: 'topic', resource_id: 'other', version: 1, seq: 6,
+      });
+      return answer;
+    });
+    let refresh;
+    recordedActionRefresh({
+      live, bootstrap, workspaceId: workspace.id, topicId: topic.id, current: () => true,
+      read: (_, args) => response({ windows: [args] }).windows[0],
+      owners: { sections: () => true, wakes: projection => lights.load(projection) },
+      checkpoints: { workspace: at(workspace), topic: at(topic), actor: at(actor) },
+      follow(load, changes, before) {
+        refresh = async () => {
+          await before;
+          if (mismatch) void live.changePages([{ scope: topic, cursor: at(topic, 2) }]);
+          const batch = await changes.next();
+          await load(batch.dirty, false, 'commit', batch.windows);
+          batch.accept();
+        };
+      },
+    });
+    assert.equal(lights.notice(), null);
+    await refresh();
+    assert.match(lights.notice(), /1 agent has work waiting/);
+    assert.equal(lights.words('a'), 'wakes paused · 1 waiting');
+    assert.equal(separate, Number(mismatch));
+  }
 });
