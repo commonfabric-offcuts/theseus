@@ -3840,9 +3840,20 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.b3))}))`), 'the returning reply is drawn');
         await becomes(order, [ids.b, ids.c, ids.a], 'reawakened B returns to the top');
         await showBeforeReply(p, ids.a);
+        const opening = () => p.evaluate(`document.querySelector('#messages > .reply-stack[data-stack="${ids.a}"]').getBoundingClientRect().top`);
+        const before = device === 'phone-320' && route === 'topic' ? await opening() : null;
         await post('a2', 'a');
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.a2))}))`), 'the reply to A is drawn');
         assert.deepEqual(await order(), [ids.b, ids.c, ids.a], 'A stays where it was visible');
+        if (before !== null) {
+          // Order alone can pass while the fold scrolls the opening away.
+          const draw = await opening();
+          await until(() => p.evaluate("!document.querySelector('#messages .record-fold-space')"), 'the reply fold settles');
+          const settled = await opening();
+          assert.ok(Math.abs(draw - before) <= 2 && Math.abs(settled - before) <= 2,
+            'the phone keeps the dossier opening at the same height ' + JSON.stringify({ before, draw, settled }));
+          assert.deepEqual(await order(), [ids.b, ids.c, ids.a], 'the visible order survives the fold');
+        }
         await post('b4', 'b');
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.b4))}))`), 'a second reply is drawn');
         await p.close(); p = await open(key + '-returned-order', device, topic, ids.b, '', query);

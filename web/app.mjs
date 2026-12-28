@@ -2501,7 +2501,7 @@ function captureListAnchor({ closingWriting = false, reading = null, coverChange
   let point = null;
   // For a passive cover update the sheet itself is the reference. A
   // surviving row can move inside it. An explicit selection still wins.
-  if (cardHold && !(coverChange && coverStack) && tops.get(anchor) < 0) {
+  if (cardHold && !anchor.classList?.contains('reply-stack') && !(coverChange && coverStack) && tops.get(anchor) < 0) {
     const x = Math.max(1, Math.min(innerWidth - 1, box.left + box.width / 2));
     const caret = document.caretPositionFromPoint?.(x, 1), old = caret ? null : document.caretRangeFromPoint?.(x, 1);
     const text = caret?.offsetNode ?? old?.startContainer, offset = caret?.offset ?? old?.startOffset;
@@ -2752,7 +2752,8 @@ function clearScrolledRoom() {
   anchorHold = listEndHold = null;
   anchorWatch?.interaction.rebase();
 }
-function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false, openingActs = null, centerFold = null } = {}) {
+function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false, openingActs = null, centerFold = null,
+  replyOpening = null } = {}) {
   // The transcript keeps its own top row or follows the bottom.
   if (views?.directMessages) return paint();
   // A refresh can paint after the port moved but before its scroll event.
@@ -2812,7 +2813,8 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     const olderAnchor = previous?.anchor;
     const reading = olderAnchor?.isConnected && previous.cardSet.has(olderAnchor) &&
       drawn(list, olderAnchor.dataset.id) && inView(olderAnchor) ? olderAnchor : null;
-    const saved = captureListAnchor({ closingWriting, reading, coverChange, recordReading, interaction });
+    const saved = captureListAnchor({ closingWriting, reading: replyOpening?.node ?? reading,
+      coverChange, recordReading, interaction });
     const opening = openingActs && captureActOpening(list, interaction, openingActs);
     if ((preserveReading || closingWriting) && saved.y > 0) saved.baseline = true;
     const end = listEndHold;
@@ -3500,6 +3502,18 @@ function restoreOpeningFrame(frame) {
   return Math.abs(frame.part.getBoundingClientRect().top - frame.top) <= 1;
 }
 
+// On a phone the cover and its first reply can fill the screen together.
+// A redraw can move either of them inside the frame. Keep the frame itself.
+function phoneReplyOpening(section, top) {
+  if (section.dataset.unframed !== 'false') return null;
+  const edge = window.visualViewport?.offsetTop ?? 0;
+  if (top < edge) {
+    const cover = section.querySelector(':scope > .dossier-cover');
+    if (!cover || cover.getBoundingClientRect().top < edge) return null;
+  }
+  return { node: section, top };
+}
+
 function beforeRecordArrival(ids, interaction = null, holdHeader = false) {
   recordFoldEnd?.();
   recordFoldEnd = null;
@@ -3508,7 +3522,8 @@ function beforeRecordArrival(ids, interaction = null, holdHeader = false) {
     const item = views.messages.get(id);
     if (item?.stack_position?.root_id) roots.add(item.stack_position.root_id);
   }
-  let before = null;
+  const phone = !interaction && !holdHeader && window.matchMedia?.('(max-width: 760px)').matches;
+  let before = null, replyOpening = null;
   const visible = new Map();
   for (const root of roots) {
     const section = state.sections?.get(root);
@@ -3516,6 +3531,8 @@ function beforeRecordArrival(ids, interaction = null, holdHeader = false) {
     const { top } = section.getBoundingClientRect();
     const stack = state.stacks.find(stack => stack.id === root);
     if (!stack) continue;
+    if (phone && !state.replyLineHeld && state.replyPlaces.has(root) && (!replyOpening || top < replyOpening.top))
+      replyOpening = phoneReplyOpening(section, top) ?? replyOpening;
     visible.set(root, {
       top,
       arrival: state.arrivalFolds.get(root),
@@ -3530,7 +3547,8 @@ function beforeRecordArrival(ids, interaction = null, holdHeader = false) {
       .filter(node => !node.closest('[hidden], .record-fold-space') &&
         (node.dataset.id === undefined || messageEntries.get(node.dataset.id) === node));
     before = captureRecordFolds(list, entries(list), candidates, roots, {
-      motion: !interaction && !holdHeader, preferred: state.replyLineHeld,
+      motion: !interaction && !holdHeader, preferred: state.replyLineHeld, replyOpening,
+      readingAfterScroll: phone ? firstInView : null,
     });
   }
   return { ids, before, visible, interaction, holdHeader, top: interaction?.node.getBoundingClientRect().top,
@@ -4799,7 +4817,8 @@ function paintViews(kind, reactionId = null) {
     anchorDepth++;
     try { draw(); } finally { anchorDepth--; }
     rememberListAnchor();
-  } else keepListAnchor(draw, null, { incoming: kind === 'messages', coverChange: kind === 'messages', holdHeader });
+  } else keepListAnchor(draw, null, { incoming: kind === 'messages', coverChange: kind === 'messages', holdHeader,
+    replyOpening: recordArrival?.before?.replyOpening });
   if (holdHeader) offerHeldRepliesAbove($('messages'));
   if (recordArrival) afterRecordArrival(recordArrival);
   if (kind === 'messages') noteRead();

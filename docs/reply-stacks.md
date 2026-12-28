@@ -446,10 +446,14 @@ reading anchor in the window's scroller. A popped-out message window keeps
 its own Earlier replies control.
 
 The visible reading position holds as those earlier cards fade for 140 ms
-and their space closes over 260 ms. The newest visible card in the dossier
-is the anchor when its top is in view. Otherwise the first visible item
-that stays on the page is the anchor. A reading gesture finishes the fold
-at the reader's current position. Reduced motion folds immediately.
+and their space closes over 260 ms. On a phone, when a reply arrives at
+a framed dossier whose opening is in view, the feed holds that opening
+through the redraw and fold. A held New line still takes priority. Elsewhere
+the newest visible card in the dossier is the anchor when its top is in
+view, followed by the first visible item that stays on the page. A reading
+gesture finishes the fold at the reader's current position. Scrolling to
+another row on a phone also releases the previous position, even without
+a touch event. Reduced motion folds immediately.
 Within 120 pixels of the bottom, an arriving card glides into view when
 the reader is free to follow. Once a newer arrival appears, the page stops
 following the earlier card. A card taller than the viewport lands at
