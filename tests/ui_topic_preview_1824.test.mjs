@@ -62,6 +62,54 @@ test('1824 first visit and return show the same opening cue without copying mess
   assert.equal(preview.panel, null);
 });
 
+test('1882 phone opening keeps only decorative glyphs during transfer and removes them with the preview', () => {
+  const { preview, handles, row } = fixture();
+  const doc = preview.doc;
+  const inputs = new EventTarget();
+  doc.addEventListener = inputs.addEventListener.bind(inputs);
+  doc.defaultView.matchMedia = () => ({ matches: true });
+  preview.show(handles, row);
+  const controls = preview.panel.querySelector('.preview-phone-controls');
+  assert.equal(controls.getAttribute('aria-hidden'), 'true');
+  assert.ok(controls.querySelector('.preview-draft').querySelector('svg'));
+  assert.ok(controls.querySelector('.preview-right-rail').querySelector('svg'));
+  assert.equal(controls.querySelector('button, a, [tabindex], [id]'), null);
+  for (const selector of ['.preview-draft', '.preview-right-rail']) {
+    const touch = new Event('pointerdown', { cancelable: true });
+    controls.querySelector(selector).onpointerdown(touch);
+    assert.equal(touch.defaultPrevented, false, 'WebKit must still deliver the tap');
+    const press = new Event('mousedown', { cancelable: true });
+    controls.querySelector(selector).onmousedown(press);
+    assert.equal(press.defaultPrevented, true, 'the temporary panel must not take keyboard traversal');
+  }
+  const tap = { preventDefault() {}, stopPropagation() {} };
+  controls.querySelector('.preview-draft').onclick(tap);
+  assert.equal(preview.noteFor(handles.bootstrap, 't', 'here'), null, 'admission is still pending');
+  inputs.dispatchEvent(new Event('pointerdown'));
+  doc.body.replaceChildren();
+  preview.transfer();
+  assert.equal(preview.noteFor(handles.bootstrap, 't', 'here').requested, false);
+  controls.querySelector('.preview-draft').onclick(tap);
+  inputs.dispatchEvent(new Event('keydown'));
+  assert.equal(preview.noteFor(handles.bootstrap, 't', 'here').requested, false);
+  controls.querySelector('.preview-draft').onclick(tap);
+  assert.equal(controls.isConnected, true);
+  assert.equal(preview.noteFor(handles.bootstrap, 't', 'here').requested, true);
+  assert.equal(preview.noteFor(handles.bootstrap, 'other', 'here'), null);
+  assert.equal(preview.noteFor(handles.bootstrap, 't', 'new'), null);
+  assert.equal(preview.noteFor({ ...handles.bootstrap, actor: 'other' }, 't', 'here'), null);
+  const transferred = preview.noteFor(handles.bootstrap, 't', 'here');
+  preview.close();
+  inputs.dispatchEvent(new Event('keydown'));
+  assert.equal(transferred.requested, true, 'the destination now owns the tap');
+  assert.equal(preview.noteFor(handles.bootstrap, 't', 'here'), null);
+  assert.equal(controls.isConnected, false);
+  doc.defaultView.matchMedia = () => ({ matches: false });
+  preview.show(handles, row);
+  assert.equal(preview.panel.querySelector('.preview-phone-controls'), null);
+  preview.close();
+});
+
 test('1824 changing token, reader or authority while opening withdraws the provisional title', () => {
   for (const change of [h => h.api.token = 'elsewhere', h => h.bootstrap.actor = 'other',
     h => h.bootstrap.authority.authority_epoch++]) {

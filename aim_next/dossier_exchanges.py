@@ -209,7 +209,7 @@ def _possible_waits(db, groups, topic):
     )}
 
 
-def _dossier(store, db, actor, topic, root, *, for_feed=False):
+def _dossier(store, db, actor, topic, root, *, for_feed=False, cache_pass=None):
     from .stacks import MEMBERS
 
     global _large_snapshot
@@ -228,12 +228,20 @@ def _dossier(store, db, actor, topic, root, *, for_feed=False):
         cached = _snapshots.get(key)
         if cached is not None:
             _snapshots.move_to_end(key)
+            if cache_pass is not None:
+                cache_pass.lookup_exchange("hit")
             return cached
         if _large_snapshot is not None and _large_snapshot[0] == key:
+            if cache_pass is not None:
+                cache_pass.lookup_exchange("hit")
             return _large_snapshot[1]
         if for_feed and key in _oversized_feeds:
             _oversized_feeds.move_to_end(key)
+            if cache_pass is not None:
+                cache_pass.lookup_exchange("hit")
             return None
+    if cache_pass is not None:
+        cache_pass.lookup_exchange("miss")
     if for_feed:
         # MEMBERS includes the root. Stop at the first size the feed cannot
         # group, before loading and sorting the full exchange projection.
@@ -341,7 +349,7 @@ def _eligible(db, actor, root):
         """, {"actor": actor, "root": root}).fetchone() is not None
 
 
-def feed_layouts(store, db, actor, topic, roots, preview_ids, attention_ids, row_limit):
+def feed_layouts(store, db, actor, topic, roots, preview_ids, attention_ids, row_limit, *, cache_pass=None):
     """Use spare rows in this feed page for complete, eligible dossiers."""
     if not roots or not _has_labels(db):
         return {}
@@ -353,7 +361,7 @@ def feed_layouts(store, db, actor, topic, roots, preview_ids, attention_ids, row
             break
         if not _eligible(db, actor, root):
             continue
-        snapshot = _dossier(store, db, actor, topic, root, for_feed=True)
+        snapshot = _dossier(store, db, actor, topic, root, for_feed=True, cache_pass=cache_pass)
         if snapshot is None or len(snapshot[0]) >= LIMITS["page_max"]:
             continue
         members, *projection = snapshot

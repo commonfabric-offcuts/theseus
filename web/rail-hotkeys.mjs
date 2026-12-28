@@ -99,7 +99,7 @@ export class RailHotkeys {
       if (row.dataset.topicId) target = {kind:'topic',id:row.dataset.topicId};
       else if (row.dataset.workspaceId) target = {kind:'workspace',id:row.dataset.workspaceId};
       const id = targetKey(target), copy = row.cloneNode(true);
-      for (const part of copy.querySelectorAll('.rail-hotkeycap, .sr-only, .unread-count, .rail-need, .topic-state, .topic-work, .standing')) part.remove();
+      for (const part of copy.querySelectorAll('.rail-hotkeycap, .sr-only, .unread-count, .rail-need, .rail-reply, .topic-state, .topic-work, .standing')) part.remove();
       const label = labelText(copy.textContent.replace(/\s+/g,' ').trim());
       return label ? { id,target,label } : null;
     } catch { return null; }

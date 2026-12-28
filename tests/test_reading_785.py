@@ -150,7 +150,7 @@ if __name__ == "__main__":
                 try:
                     control(module_at(path), Path(folder) / "builds")
                 except AssertionError as error:
-                    expected = "copied public mutant changes Build stamp" if phase == "mutant-write" else "exact candidate Build and CSP restored"
+                    expected = "copied public mutant has the intended bytes" if phase == "mutant-write" else "exact candidate Build and CSP restored"
                     assert str(error) == expected, (phase, str(error))
                     print({"caught": phase, "error": str(error)}, flush=True)
                 else:

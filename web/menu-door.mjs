@@ -13,6 +13,65 @@ function intersectsRow(selection, row) {
   return false;
 }
 
+// A range spanning paragraphs includes whole element boxes, even the
+// empty space after short lines. Measure only selected text at the target.
+function* selectedTextRects(range, target) {
+  if (range.startContainer === range.endContainer && range.startContainer.nodeType === 3) {
+    yield* range.getClientRects();
+    return;
+  }
+  const doc = target.ownerDocument;
+  const walker = doc.createTreeWalker(target, 4 /* SHOW_TEXT */);
+  const part = doc.createRange();
+  for (let text; (text = walker.nextNode());) {
+    if (!range.intersectsNode(text)) continue;
+    part.setStart(text, text === range.startContainer ? range.startOffset : 0);
+    part.setEnd(text, text === range.endContainer ? range.endOffset : text.length);
+    if (!part.collapsed) yield* part.getClientRects();
+  }
+}
+
+// A wrapped selection can leave the point between two highlighted lines.
+function selectedAt(selection, { target, clientX: x, clientY: y }) {
+  if (!selection || selection.isCollapsed) return false;
+  for (let i = 0; i < selection.rangeCount; ++i) {
+    const range = selection.getRangeAt(i);
+    if (!range.intersectsNode(target)) continue;
+    for (const rect of selectedTextRects(range, target)) {
+      if (x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom) return true;
+    }
+  }
+  return false;
+}
+
+// WebKit can select a word between pointerdown and contextmenu. Chrome
+// may keep text highlighted elsewhere. Only the original press decides.
+export function messageMenuAtPress(root, open) {
+  const doc = root.ownerDocument;
+  let press;
+  const reset = () => { press = null; };
+  root.addEventListener('pointerdown', event => {
+    reset();
+    if (event.pointerType !== 'mouse' || !(event.button === 2 || event.button === 0 && event.ctrlKey)) return;
+    press = { target: event.target, id: event.pointerId, x: event.clientX, y: event.clientY,
+      selected: selectedAt(doc.getSelection(), event) };
+  }, true);
+  // Some platforms dispatch contextmenu after pointerup.
+  for (const kind of ['keydown', 'pointercancel', 'scroll', 'click', 'auxclick']) root.addEventListener(kind, reset, true);
+  return event => {
+    const prior = press;
+    reset();
+    if (!prior || prior.target !== event.target || (event.pointerType && event.pointerType !== 'mouse') ||
+        (event.pointerId != null && event.pointerId !== prior.id) ||
+        Math.hypot(event.clientX - prior.x, event.clientY - prior.y) > 8) return open(event);
+    if (prior.selected || event.defaultPrevented) return;
+    open(event, false);
+    // Remove a word selected by this press only when the app took the menu.
+    const selection = doc.getSelection();
+    if (event.defaultPrevented && selectedAt(selection, event)) selection.removeAllRanges();
+  };
+}
+
 // Shared doors for rail menus. A hold owns only its subsequent synthetic click;
 // moving, scrolling or lifting before the threshold leaves navigation alone.
 export function menuDoor(root, locate, open, {
