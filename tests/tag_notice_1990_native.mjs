@@ -18,7 +18,7 @@ try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.version = browser.version();
-  for (const width of [320, 390]) for (const look of ['paper', 'black']) {
+  for (const width of [390, 320]) for (const look of ['paper', 'black']) {
     const key = width + '-' + look, topic = 'tags-' + key;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Field work', participants: [agent] }] });
     const post = await control({ method: 'agent_message', operation_id: key, sender: 'person', source: 'topic',
@@ -44,9 +44,12 @@ try {
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
     report.served ??= await verifyPencilBuild(page, build);
     const frame = page.locator('#messages > .reply-stack[data-dossier="' + root + '"]:visible').first();
-    await frame.locator('.dossier-cover:visible, .message-card:visible').first().focus();
-    await frame.locator(':scope > .stack-tools [data-tool=menu]').tap();
-    await page.getByRole('menuitem', { name: 'Tags…', exact: true }).tap();
+    const open = async () => {
+      await frame.locator('.dossier-cover:visible, .message-card:visible').first().focus();
+      await frame.locator(':scope > .stack-tools [data-tool=menu]').tap();
+      await page.getByRole('menuitem', { name: 'Tags…', exact: true }).tap();
+    };
+    await open();
     const picker = page.getByRole('dialog', { name: 'Tags', exact: true });
     const field = picker.getByRole('textbox');
     const submit = async () => {
@@ -98,6 +101,34 @@ try {
         assert.equal(result.value, 'ſtar');
         assert.ok(result.focused);
         assert.deepEqual(await stored(), []);
+      }
+      if (key === '320-black') {
+        // Exercise a scrollable notice and the return to normal placement
+        // with the same page notice alive after the sheet closes.
+        await page.setViewportSize({ width, height: 430 });
+        const tray = page.locator('.toast-tray');
+        await page.waitForFunction(() => {
+          const tray = document.querySelector('.toast-tray');
+          return tray.scrollHeight > tray.clientHeight && tray.getBoundingClientRect().top >= 0;
+        });
+        await tray.locator('.page-toast > span').dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true });
+        await tray.evaluate(node => { node.scrollTop = node.scrollHeight; });
+        report.scrolled = await tray.evaluate(node => node.scrollTop);
+        assert.ok(report.scrolled > 0);
+        assert.equal(await field.inputValue(), 'ſtar');
+        assert.ok(await field.evaluate(node => document.activeElement === node));
+        await page.setViewportSize({ width, height: 844 });
+        await page.waitForFunction(() => {
+          const tray = document.querySelector('.toast-tray');
+          return tray.scrollHeight <= tray.clientHeight &&
+            tray.getBoundingClientRect().bottom <= document.querySelector('.dossier-tag-picker').getBoundingClientRect().top;
+        });
+        const raised = await tray.evaluate(node => node.getBoundingClientRect().bottom);
+        await field.press('Escape');
+        await picker.waitFor({ state: 'hidden' });
+        await page.waitForFunction(y => document.querySelector('.toast-tray').getBoundingClientRect().bottom > y, raised);
+        report.closed = { raised, restored: await tray.evaluate(node => node.getBoundingClientRect().bottom) };
+        await open();
       }
     } finally { resume(); }
     const corrected = 'Trail ' + key;

@@ -124,7 +124,13 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
   }
 
   function outside(event) {
-    if (!root.contains(event.target)) close();
+    if (root.contains(event.target)) return;
+    // Starting a swipe to read a long refusal must not discard the edit.
+    if (event.pointerType === 'touch' && root.classList.contains('menu-sheet')) {
+      const tray = event.target.closest?.('.toast-tray[data-scroll]');
+      if (tray && tray.parentElement === root.parentElement && tray.querySelector('.page-toast')) return;
+    }
+    close();
   }
 
   function unfocused(event) {
