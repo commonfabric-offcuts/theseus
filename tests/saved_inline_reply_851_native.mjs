@@ -43,7 +43,8 @@ export async function savedInlineReply851Checks(
         const expected = ${JSON.stringify(keys.map(key => [ids[key], bodies[key]]))};
         return expected.every(([id, body]) => {
           const field = document.getElementById('reply-' + id + '-writing-body');
-          return field?.getClientRects().length && field.value === body &&
+          const box = field?.getBoundingClientRect();
+          return box?.width > 0 && box.height > 0 && field.value === body &&
             field.checkVisibility({ opacityProperty: true, visibilityProperty: true });
         });
       })()`), name + ': exact saved fields are visible for ' + keys.join(' and '));
