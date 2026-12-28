@@ -8264,8 +8264,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       // the row itself, as for the seven-card renderer, and the actual words
       // on a full card. In both cases the named face must remain visible.
       const r=(e.matches('.message-folded')?c:e).getBoundingClientRect();
+      const v=window.visualViewport,x=v?.offsetLeft??0,y=v?.offsetTop??0;
       return {id:c.dataset.id,root:c.closest('.reply-stack').dataset.stack,top:r.top,
-        visible:r.bottom>0&&r.top<innerHeight,focused:c.contains(document.activeElement)}})()`);
+        visible:Math.min(r.bottom,y+(v?.height??innerHeight))>Math.max(r.top,y)&&
+          Math.min(r.right,x+(v?.width??innerWidth))>Math.max(r.left,x),focused:c.contains(document.activeElement)}})()`);
     const readDuring = async (p, topic, ids, key, face, name) => {
       const id = ids[key];
       await centre(p, card(id) + ' > ' + face);
@@ -8278,7 +8280,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
           .filter(e=>e.getClientRects().length&&(e.matches('.stack-run')||e.compareDocumentPosition(c)&Node.DOCUMENT_POSITION_FOLLOWING))
           .map(e=>[e.dataset.id??e.textContent,e.getBoundingClientRect().top])})()`);
       const prior = key === 'root' ? null : await above();
-      if (key === 'r1') assert.deepEqual(prior.map(row=>row[0]), [ids.root, (await earlierLook(p, ids)).button]);
+      const opening = key === 'r1' && await place(p, ids.root, '.message-preview');
+      if (key === 'r1') {
+        assert.deepEqual(prior.map(row=>row[0]), [ids.root, (await earlierLook(p, ids)).button]);
+        assert.ok(opening?.visible, `${topic}: the opening text is in view before the arrival`);
+      }
       ids[name] = await arrive(topic, ids.root, name);
       await until(async () => (await earlierLook(p, ids)).messages.at(-1) === name + ':card', `${topic}: ${name} joins the same dossier last`);
       await atRest(p, card(id) + ' > ' + face);
@@ -8287,6 +8293,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const held = await place(p, id, face);
       assert.deepEqual(held, { ...before, top:held?.top }, `${topic}: the same ${key} face stays visible and focused`);
       assert.ok(Math.abs(held.top-before.top)<=1, `${topic}: ${key} moved from ${before.top} to ${held.top}`);
+      if (key === 'r1') {
+        const current = await place(p, ids.root, '.message-preview');
+        assert.ok(current?.visible && Math.abs(current.top-opening.top)<=1, `${topic}: the opening text stays in view and in place`);
+      }
       if (prior) {
         const after = await above();
         assert.deepEqual(after.map(row=>row[0]), prior.map(row=>row[0]));
@@ -8384,6 +8394,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await tap(p, count, 'center');
       await becomes(() => p.evaluate('window.tabTaps'), [hit, hit], `${at}: both taps landed on that tab`);
       await becomes(() => dossierLevel(p, ids.root), 'folded', `${at}: the second tap folds it to latest and unread`);
+      await atRest(p, dossierControl(ids.root));
+      assert.equal(await dossierLevel(p, ids.root), 'folded', `${at}: the dossier stays folded`);
+      assert.deepEqual(await lit(p), [], `${at}: folding the dossier lights no individual message`);
       assert.deepEqual(p.errors, []); await p.close();
     }
   });
