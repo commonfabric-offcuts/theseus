@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock
 
 from dossier_speed_1908.run import arguments, check_toggles
-from dossier_speed_1908.fixture import HISTORY, SHAPE, TOPICS, build_seed, preferences, resolve, toggle_roots
+from dossier_speed_1908.fixture import HISTORY, SHAPE, TOPICS, build_seed, preferences, resolve, toggle_board
 from dossier_speed_1908.stats import (
     ENDPOINTS, accepted, anchor_stats, assess, check_reads, common_frames, fill_peak, fill_stats, milestones, newest,
     opening_order, spread,
@@ -47,11 +47,15 @@ class DossierTiming(unittest.TestCase):
                 self.assertEqual(len(roots), count)
                 self.assertEqual(tuple(sum(p["reply_to"] == r for p in posts) for r in roots[-8:]), SHAPE)
                 targets.extend(roots[-8:])
-            short = toggle_roots(board.ledger)
-            self.assertEqual(len(short), 50)
-            self.assertEqual(board.opened, targets + short)
+            short = toggle_board(board.ledger)
+            self.assertEqual(len(short["roots"]), 50)
+            self.assertEqual(board.opened, targets + short["roots"])
+            self.assertEqual(short["replies"], {root: root + 1 for root in short["roots"]})
             with self.assertRaises(ValueError):
-                toggle_roots(board.ledger[:-1])
+                toggle_board(board.ledger[:-1])
+            board.ledger[-1]["id"] = board.ledger[-3]["id"]
+            with self.assertRaises(ValueError):
+                toggle_board(board.ledger)
 
     def test_sample_and_mounted_counts_are_independent(self):
         flags = ["--out", "/unused", "--commit", "a" * 40]
@@ -60,18 +64,38 @@ class DossierTiming(unittest.TestCase):
                          (723, "proxy", "2026-12-27T20:01-08:00", 0))
         custom = arguments(flags + ["--open-dossiers", "50"])
         self.assertEqual((custom.scale_source, custom.sample_time, custom.inaccessible), ("provisional", None, None))
-        state = dict(seeded=50, loaded=50, painted=50, gaps=0, pressure=None)
-        check_toggles([state], False)
-        switches = [state, dict(state, view="chat", rendered="chat"), dict(state, view="cards", rendered="cards")]
-        check_toggles(switches, True)
+
+    def test_switches_verify_every_loaded_and_mounted_pair_even_across_pages(self):
+        roots = [f"root-{i}" for i in range(50)]
+        replies = {root: f"reply-{i}" for i, root in enumerate(roots)}
+        seed = dict(roots=roots, replies=replies)
+        ids = roots + list(replies.values())
+        drawn = [dict(root=root, heads=[root], replies=[replies[root]]) for root in reversed(roots)]
+        state = dict(seeded=50, loaded=50, painted=50, loaded_ids=ids, drawn=drawn, runs=7, gaps=6, pressure=None)
+        check_toggles([state], False, seed)
+        check_toggles([dict(state, runs=1, gaps=0)], False, seed)
+        switches = [state] + [dict(state, view=view, rendered=view, drift_px=1) for view in ("chat", "cards")]
+        check_toggles(switches, True, seed)
         for index, wrong in ((1, "cards"), (2, "chat")):
-            stale = deepcopy(switches)
-            stale[index]["rendered"] = wrong
-            with self.assertRaises(ValueError):
-                check_toggles(stale, True)
-        for patch in (dict(seeded=723, loaded=723, painted=723), dict(loaded=49), dict(painted=49), dict(gaps=1)):
-            with self.assertRaises(ValueError):
-                check_toggles([dict(state, **patch)], False)
+            for patch in (dict(rendered=wrong), dict(drift_px=1.01)):
+                stale = deepcopy(switches)
+                stale[index].update(patch)
+                with self.assertRaises(ValueError):
+                    check_toggles(stale, True, seed)
+        for patch in (dict(seeded=723, loaded=723, painted=723), dict(loaded=49), dict(painted=49),
+                      dict(gaps=0), dict(pressure=[]), dict(loaded_ids=ids[:-1]),
+                      dict(loaded_ids=ids[:-1] + [ids[0]]), dict(loaded_ids=["other"] + ids[1:]),
+                      dict(drawn=drawn[1:] + [drawn[-1]]), dict(drawn=drawn + [drawn[0]]),
+                      dict(drawn=drawn[1:] + [dict(drawn[0], heads=[])]),
+                      dict(drawn=drawn[1:] + [dict(drawn[0], replies=[])]),
+                      dict(drawn=drawn[1:] + [dict(drawn[0], replies=drawn[0]["replies"] * 2)]),
+                      dict(drawn=[dict(drawn[0], replies=drawn[1]["replies"]),
+                                  dict(drawn[1], replies=drawn[0]["replies"])] + drawn[2:])):
+            for index in range(3):
+                invalid = switches.copy()
+                invalid[index] = dict(switches[index], **patch)
+                with self.assertRaises(ValueError):
+                    check_toggles(invalid, True, seed)
 
     def test_history_uses_distinct_post_boundaries(self):
         posts = [{"seq": i * 3 + 1} for i in range(HISTORY)]

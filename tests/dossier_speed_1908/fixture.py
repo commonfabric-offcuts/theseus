@@ -17,13 +17,14 @@ OPEN_DOSSIERS = 723
 TOGGLE_DOSSIERS = 50
 
 
-def toggle_roots(posts):
+def toggle_board(posts):
     short = [p for p in posts if p["topic_id"] == STRESS]
     roots = [p["id"] for p in short if not p["reply_to"]]
-    if (len(roots) != TOGGLE_DOSSIERS or len(set(roots)) != TOGGLE_DOSSIERS
-            or [p["reply_to"] for p in short if p["reply_to"]] != roots):
-        raise ValueError("Expected one reply per short dossier")
-    return roots
+    replies = [p for p in short if p["reply_to"]]
+    if (len(roots) != TOGGLE_DOSSIERS or [p["reply_to"] for p in replies] != roots
+            or len({p["id"] for p in short}) != 2 * TOGGLE_DOSSIERS):
+        raise ValueError("Expected one distinct reply per short dossier")
+    return dict(topic=STRESS, roots=roots, replies={p["reply_to"]: p["id"] for p in replies})
 
 
 def preferences(posts, length, mode, limit):
@@ -153,7 +154,7 @@ def main():
             defaults = install_defaults(db, topic, posts, length, mode, limit,
                                         boundary=exercise == "boundary" and topic == TOPICS[0])
             boards[topic] = dict(roots=roots, replies=replies, messages=len(posts), defaults=defaults)
-    stress = dict(topic=STRESS, roots=toggle_roots(ledger["messages"]))
+    stress = toggle_board(ledger["messages"])
     instance = ledger["instance_id"]
 
     class ModelStore(Store):

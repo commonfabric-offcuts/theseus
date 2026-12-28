@@ -54,13 +54,27 @@ def write(path, data):
         output.write("\n")
 
 
-def check_toggles(states, paired):
-    require(len(states) == (3 if paired else 1) and all(
-        row["seeded"] == row["loaded"] == row["painted"] == TOGGLE_DOSSIERS and
-        row["gaps"] == 0 and row["pressure"] is None and row.get("drift_px", 0) <= 1 for row in states)
-        and [r["view"] for r in states[1:]] == (["chat", "cards"] if paired else [])
-        and all(r.get("rendered") == r["view"] for r in states[1:]),
-        "partial or unstable mode-switch fixture")
+def check_toggles(states, paired, seed):
+    roots, replies = seed["roots"], seed["replies"]
+    expected = set(roots) | set(replies.values())
+    require(len(roots) == TOGGLE_DOSSIERS and set(roots) == set(replies)
+            and len(expected) == 2 * TOGGLE_DOSSIERS, "invalid mode-switch seed")
+    require(len(states) == (3 if paired else 1)
+            and [r["view"] for r in states[1:]] == (["chat", "cards"] if paired else [])
+            and all(r["rendered"] == r["view"] and 0 <= r["drift_px"] <= 1 for r in states[1:]),
+            "missing, mispainted or unstable switch")
+    for row in states:
+        # Sparse dossier pages retain separate runs even without eviction.
+        # Only exact membership proves that the full short topic is present.
+        require(row["pressure"] is None and 1 <= row["runs"] <= len(expected)
+                and row["gaps"] == row["runs"] - 1, "invalid mode-switch window")
+        require(row["seeded"] == row["loaded"] == row["painted"] == TOGGLE_DOSSIERS
+                and len(row["loaded_ids"]) == len(expected) and set(row["loaded_ids"]) == expected,
+                "partial mode-switch working set")
+        drawn = row["drawn"]
+        require(len(drawn) == len(roots) and {d["root"] for d in drawn} == set(roots)
+                and all(d["heads"] == [d["root"]] and d["replies"] == [replies[d["root"]]] for d in drawn),
+                "partial or misplaced mode-switch cards")
 
 
 def run_arm(args, scratch, options, command, engine, history, mode, delays, stress, name, report, seen,
@@ -125,7 +139,7 @@ def run_arm(args, scratch, options, command, engine, history, mode, delays, stre
             report["validated_openings"] += 1
     if stress:
         states = result["stress"]
-        check_toggles(states, args.paired)
+        check_toggles(states, args.paired, board["stress"])
         report["stress"][name] = states
     write(folder / "measured.json", measured)
     return measured

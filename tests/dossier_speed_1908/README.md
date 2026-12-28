@@ -80,11 +80,16 @@ require both counts to match the approved control.
 
 A separate third topic always has 50 roots with one reply each, for 100
 records in the 300-record window. Use Show earlier dossiers
-until all roots are mounted. Record seeded, loaded and painted counts,
-window gaps and pressure. In paired mode switch one visible dossier from
-Dossier to Chat and back. Require the same reply to land within 1 CSS px on
-both changes. This keeps the 300-record window from silently reducing the
-stress trial. Count each stress trial once, independently of pagination taps.
+until all roots are mounted. Record seeded, loaded and painted counts.
+Sparse dossier pages can leave separate runs in the working set. Report
+the runs and their boundaries (`gaps`) separately. Seven runs with six
+boundaries can contain all 100 records. Require no window pressure, all
+100 distinct seeded IDs in memory and exactly one visible head and its
+own unfolded reply in each of the 50 sections. Compare with the host's
+ledger before switching and after each change. In paired mode switch one
+visible dossier from Dossier to Chat and back. Require the same reply to
+land within 1 CSS px on both changes. Count each stress trial once,
+independently of pagination taps.
 
 | Desktop trial at five rounds | Timed sessions | Timed openings | Extra functional sessions | Short topics in timed sessions | Mode changes |
 | --- | ---: | ---: | ---: | ---: | ---: |

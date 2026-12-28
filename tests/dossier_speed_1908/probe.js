@@ -163,12 +163,22 @@
     const {topic, roots} = stress, root = roots.at(-1);
     current = {reads: [], queued: [], marks: [], serial: 0};
     await press(document.querySelector('#outline a[data-topic-id="' + topic + '"]'));
-    const sections = () => Array.from(document.querySelectorAll('#messages .reply-stack[data-stack]'))
-      .filter(section => roots.includes(section.dataset.stack) && visible(section));
+    const mounted = () => Array.from(document.querySelectorAll('#messages:not([inert]) .reply-stack[data-stack]'))
+      .filter(visible);
+    const sections = () => mounted().filter(section => roots.includes(section.dataset.stack));
     const state = () => {
       const work = window[Symbol.for('theseus.topicWorkingSet')]();
+      // Preserve duplicates and parentage for comparison with the host's seed.
+      const drawn = mounted().map(section => ({
+        root: section.dataset.stack,
+        heads: Array.from(section.querySelectorAll(':scope > .message-card[data-id]')).filter(visible)
+          .map(card => card.dataset.id),
+        replies: Array.from(section.querySelectorAll(':scope > .stack-replies .message-card[data-id]'))
+          .filter(whole).map(card => card.dataset.id),
+      }));
       return {seeded: roots.length, loaded: roots.filter(id => work.loaded.includes(id)).length,
-        painted: new Set(sections().map(node => node.dataset.stack)).size, gaps: work.gaps, pressure: work.pressure};
+        painted: drawn.length, loaded_ids: work.loaded, drawn,
+        runs: work.runs, gaps: work.gaps, pressure: work.pressure};
     };
     await until(() => sections().length && document.body.dataset.ready === 'true');
     const older = () => document.querySelector('button[data-window-gap="dossiers"]');
