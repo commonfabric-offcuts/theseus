@@ -260,9 +260,38 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
     assert.equal(read.items.filter(row=>row.seq>lower).at(-1)?.id,loaded,'first new older card belongs to this gap');
     assert.ok(Math.abs(land-controlTop)<=T785.anchorDriftPx,'More puts first new older card at requested control edge within 1px');
    }
-   assert.equal(await p.evaluate(pill785),null,'More creates no new-arrival offer');
-   assert.equal(await p.evaluate(E.retainedWriting),writingBeforeMore,'More keeps exact own writing');
-   assert.equal(await p.evaluate('window.sendReceipts.length'),1,'one send receipt across opening and paging');
+   const checkWriting=async()=>{
+    assert.equal(await p.evaluate(pill785),null,'More creates no new-arrival offer');
+    assert.equal(await p.evaluate(E.retainedWriting),writingBeforeMore,'More keeps exact own writing');
+    assert.equal(await p.evaluate('window.sendReceipts.length'),1,'one send receipt across opening and paging');
+   };
+   await checkWriting();
+   if(dossiers){
+    // A correct response alone cannot show that the browser saved the
+    // cursor. With 65 roots, page two must lead to another native press.
+    assert.ok(read.next,'the fixture still has earlier dossiers after the first press');
+    await until(async()=>await p.evaluate(E.olderControl)===selector,'Show earlier dossiers is ready again');
+    await p.evaluate(E.reveal(selector));await settle(p);
+    assert.equal(await p.evaluate(E.olderControl),selector);
+    const beforeSecond=await pages();
+    assert.equal(beforeSecond.slice(readsBefore.length).filter(row=>row.name==='topic_dossiers').length,1,
+      'no second page request before the next press');
+    await press(selector);
+    const following=await until(async()=>{
+     const row=(await pages()).slice(beforeSecond.length).find(row=>row.name==='topic_dossiers');
+     return row?.items&&row;
+    },'the second press fetched another dossier page');
+    const root=nextDossierRoot785(read,following,loadedAfter);
+    await until(async()=>(await p.evaluate(E.drawnIds)).includes(root),'the second press draws a new root from that page');
+    await settle(p);
+    const drawn=await p.evaluate(E.drawnIds),retained=await p.evaluate(E.loaded);
+    history('second native dossier page',{previous:read.next,following,root,drawn,retained});
+    assert.ok(drawn.includes(root)&&retained.includes(root),'the new dossier stays drawn and loaded');
+    assert.ok(after.every(key=>drawn.includes(key))&&loadedAfter.every(key=>retained.includes(key)),
+      'the second press keeps the earlier working set');
+    dossierOrder785(read.roots,after,drawn,root);
+    await checkWriting();
+   }
    assert.deepEqual(p.errors,[]);
   } catch(error){throw await withDiagnostics785(error,async()=>{if(p){history('acts failure frontier',{topic,state:await p.evaluate(frontier785),trace:await p.evaluate(traceRead785)});await failureImage(p,topic+'-failure');}history('acts failure',{topic,error:error.stack});});}
   finally {if(p){await p.close();history('page closed',{topic});}}
@@ -397,6 +426,13 @@ export function dossierCursor785(opening,read) {
  assert.ok(cursor(read.next),'next page has a dossier cursor');
  const part=read.next.findIndex((v,i)=>v!==read.cursor[i]);
  assert.ok(part>=0&&read.next[part]<read.cursor[part],'dossier cursor advances or exhausts');
+}
+
+export function nextDossierRoot785(previous,following,loaded) {
+ dossierCursor785(previous,following);
+ const root=following.roots?.find(key=>!loaded.includes(key));
+ assert.ok(root&&following.items.some(item=>item.id===root),'the next page contains a new dossier root');
+ return root;
 }
 
 export function moreLanding785(state) {

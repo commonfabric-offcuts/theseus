@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { held785, solid785, capture785, read785, pill785, rect785, frames785, allExpressions785, expressions785, staleInit785 } from './reading_785_oracle.mjs';
-import { reading785Checks, names785, withRestored785, dossierCursor785, runtimeSolid785, moreLanding785, dossierOrder785, withDiagnostics785 } from './reading_785_native.mjs';
+import { reading785Checks, names785, withRestored785, dossierCursor785, nextDossierRoot785, runtimeSolid785, moreLanding785, dossierOrder785, withDiagnostics785 } from './reading_785_native.mjs';
 import { seedMessage } from './posting_seed.mjs';
 import { readingChecks } from './topic_reading_native.mjs';
 import { traceInit785, sourceProbes785, installTrace785, traceBegin785, traceMark785, traceReceipt785, traceRead785, frontier785, landing785, settlement785, TRACE_LIMIT785, SETTLEMENT_FRAMES785, wheelSettlement785 } from './reading_785_trace.mjs';
@@ -304,6 +304,18 @@ test('item 785 dossier paging uses the exact opening cursor and moves forward or
  for(const cursor of [null,[62,61,60]])assert.throws(()=>dossierCursor785(opening,{...read,cursor}),/preserve the actual/);
  for(const next of [[62,61,61],[62,61,62],[63,40,40]])assert.throws(()=>dossierCursor785(opening,{...read,next}),/advances or exhausts/);
  for(const next of [42,[54,53],[54,53,NaN]])assert.throws(()=>dossierCursor785(opening,{...read,next}),/next page has a dossier cursor/);
+});
+
+test('item 785 the second press uses the stored dossier cursor and admits a fresh root',()=>{
+ const previous={name:'topic_dossiers',roots:['b'],items:[{id:'b'}],cursor:[62,61,61],next:[54,53,53]};
+ const following={name:'topic_dossiers',roots:['c'],items:[{id:'c'}],cursor:[54,53,53],next:[46,45,45]};
+ const check=(page,prior=previous)=>nextDossierRoot785(prior,page,['a','b']);
+ assert.equal(check(following),'c');
+ assert.throws(()=>check(previous),/preserve the actual/);
+ assert.throws(()=>check({...following,cursor:previous.cursor}),/preserve the actual/);
+ assert.throws(()=>check(following,{...previous,next:null}),/opening has a dossier cursor/);
+ assert.throws(()=>check({...following,roots:['b'],items:[{id:'b'}]}),/new dossier root/);
+ assert.throws(()=>check({...following,items:[{id:'b'}]}),/new dossier root/);
 });
 
 test('item 785 measures the same 12px New above gap with and without a pinned topic bar',()=>{
