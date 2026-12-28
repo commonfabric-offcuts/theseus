@@ -5,10 +5,17 @@ from __future__ import annotations
 import json
 import re
 
+from .topic_preview import TABLE_WHITESPACE as _WEB_SPACE
+
 
 _HEADING = re.compile(r' {0,3}#{2,6}(?:[ \t]+.*?)?[ \t]*$')
 _FENCE = re.compile(r' {0,3}(`{3,}|~{3,})(.*)$')
 _DETAIL = re.compile(r'\s*<!-- theseus-card: (\{.*\}) -->\s*$')
+# Match card-details.mjs exactly for pin previews. Python's \s drops U+FEFF
+# and adds control characters such as U+0085. Search has its own grammar.
+_PIN_SPACE = '[' + re.escape(_WEB_SPACE.replace('\n', '')) + ']*'
+_PIN_START = re.compile(_PIN_SPACE + r'<!-- theseus-card: ')
+_PIN_DETAIL = re.compile(_PIN_SPACE + r'<!-- theseus-card: (\{[^\r\n\u2028\u2029]*\}) -->' + _PIN_SPACE)
 _CARD_ID = re.compile(r'c-[0-9a-f]{32}')
 _COLORS = {'green', 'blue', 'indigo', 'violet', 'rose', 'peach', 'cyan', 'olive'}
 
@@ -51,8 +58,8 @@ def _fence_after(line, following, fence):
     return fence
 
 
-def _saved_id(line):
-    marker = _DETAIL.fullmatch(line)
+def _saved_id(line, pattern=_DETAIL):
+    marker = pattern.fullmatch(line)
     if marker is None:
         return None
     try:
@@ -81,15 +88,19 @@ def pin_excerpt(body, limit):
     while at < len(body) and len(visible) + at - kept < limit + 4:
         end = body.find('\n', at)
         stop = len(body) if end < 0 else end + 1
+        # Once this line fills the excerpt, only a potential hidden marker
+        # can change it. Avoid copying an arbitrarily long line of writing.
+        if len(visible) + stop - kept >= limit + 4 and (fence or not _PIN_START.match(body, at)):
+            break
         raw = body[at:stop]
         line = raw.removesuffix('\n').removesuffix('\r')
         # Only a backtick opener can need the following line to decide its fence.
         following = ''
-        if not fence and '```' in line:
+        if not fence and line.lstrip(' ').startswith('```') and '`' in line.lstrip(' ').lstrip('`'):
             next_end = body.find('\n', stop)
             following = body[stop:None if next_end < 0 else next_end].removesuffix('\r')
         before, fence = fence, _fence_after(line, following, fence)
-        if not before and not fence and _saved_id(line):
+        if not before and not fence and _saved_id(line, _PIN_DETAIL):
             # Use source positions, as in web/card-details.mjs detailRanges.
             start, end = at, stop
             if body[max(0, at - 4):at] == '\r\n\r\n':
