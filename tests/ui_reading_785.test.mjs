@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { held785, solid785, capture785, read785, pill785, rect785, frames785, allExpressions785, expressions785, staleInit785 } from './reading_785_oracle.mjs';
-import { reading785Checks, names785, withRestored785, moreLanding785, withDiagnostics785 } from './reading_785_native.mjs';
+import { reading785Checks, names785, withRestored785, dossierCursor785, nextDossierRoot785, runtimeSolid785, moreLanding785, dossierOrder785, withDiagnostics785 } from './reading_785_native.mjs';
+import { seedMessage } from './posting_seed.mjs';
 import { readingChecks } from './topic_reading_native.mjs';
 import { traceInit785, sourceProbes785, installTrace785, traceBegin785, traceMark785, traceReceipt785, traceRead785, frontier785, landing785, settlement785, TRACE_LIMIT785, SETTLEMENT_FRAMES785, wheelSettlement785 } from './reading_785_trace.mjs';
 const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
@@ -79,6 +80,36 @@ test('item 785 real source observers reject unrelated layout, accept deliberate 
  // All event callbacks are capture-owned; invoking here is a model control, never native proof.
  for(const callback of m.listeners)callback({});assert.ok(m.frames.size);m.api.stop();assert.ok(m.observers.every(o=>o.disconnected));assert.equal(m.frames.size,0);assert.equal(m.listeners.size,standing);
 });
+test('1864 a focused device warning adds room outside resize notification and never after retirement', () => {
+  const m = model(), field = m.node('writing', 400);
+  const status = { id: 'inline-save-state', dataset: { save: 'device' } }, lookup = m.context.$;
+  m.context.$ = id => id === 'inline-save-state' ? status : lookup(id);
+  m.context.inline = { field, root: { contains: node => node === field } };
+  m.document.activeElement = field;
+  let settlements = 0;
+  m.context.trackInteractionLayout = () => ({ rebase() {}, settle() { ++settlements; }, stop() {} });
+  m.api.watchListAnchor();
+  const resize = () => m.observers[0].cb();
+  m.api.settle([{ attributeName: 'data-save', target: status }]);
+  assert.equal(settlements, 1, 'compensate before the taller status first paints');
+  settlements = 0;
+  resize(); resize();
+  assert.equal(settlements, 0);
+  m.flush();
+  assert.equal(settlements, 1);
+  resize();
+  status.dataset.save = 'saved';
+  resize();
+  assert.equal(settlements, 2, 'ordinary resizing stays synchronous');
+  m.flush();
+  assert.equal(settlements, 2, 'an immediate adjustment consumes the queued one');
+  status.dataset.save = 'device';
+  resize();
+  m.api.stop();
+  m.flush();
+  assert.equal(settlements, 2);
+});
+
 test('907 Agents coalesces placement work triggered by hidden-feed observers', () => {
   const model907 = model();
   model907.context.topicAgents = {};
@@ -171,12 +202,21 @@ test('item 785 exact generated stale-answer gate holds only the old topic and re
 
 test('item 785 each outside request explicitly selects its actual topic; omission mutants caught and restored',()=>{
  const native=readFileSync(new URL('./reading_785_native.mjs',import.meta.url),'utf8');
- const requests=[...native.matchAll(/await control\((\{method:'agent_message'.*?\})\)/g)].map(m=>m[1]);
- assert.equal(requests.length,3,'arrival, stale and after-leave requests all covered');
+ const requests=[...native.matchAll(/await (seedMessage\(control,\s*\{method:'agent_message'.*?\}\))/g)].map(m=>m[1]);
+ const operations=['arrival','isolated-topic-stale','isolated-topic-after-leave'];
+ assert.equal(requests.length,operations.length,'arrival, stale and after-leave requests all covered');
+ const control=s=>{
+  const calls=[];
+  vm.runInNewContext(s,{seedMessage,control:request=>calls.push(request),key:'arrival',topic:'isolated-topic',facts:{actor:'fixture-viewer'},body785:x=>x});
+  assert.equal(calls.length,1);
+  const [r]=calls;
+  assert.equal(r.source,'topic','outside request must select readable topic rather than unreadable first message');
+  assert.equal(r.topic_id,'isolated-topic');
+  return r;
+ };
  const dir=mkdtempSync(join(tmpdir(),'reading785-requests-')),path=join(dir,'request.js');
- const control=s=>{const r=vm.runInNewContext('('+s+')',{key:'arrival',topic:'isolated-topic',facts:{actor:'fixture-viewer'},body785:x=>x});assert.equal(r.source,'topic','outside request must select readable topic rather than unreadable first message');assert.equal(r.topic_id,'isolated-topic');return r;};
  try {for(const [index,original] of requests.entries()){
-  control(original);assert.equal(original.split("source:'topic',").length,2);
+  assert.equal(control(original).operation_id,operations[index]);assert.equal(original.split("source:'topic',").length,2);
   writeFileSync(path,original.replace("source:'topic',",''));const applied=readFileSync(path,'utf8');assert.notEqual(sha(applied),sha(original));
   assert.throws(()=>control(applied),/outside request must select readable topic/);
   writeFileSync(path,original);assert.equal(sha(readFileSync(path)),sha(original));control(readFileSync(path,'utf8'));
@@ -191,8 +231,7 @@ test('item 785 restoration preserves both exact exceptions and executes after mu
  await assert.rejects(withRestored785(async()=>{throw mutant},async()=>{}),error=>error===mutant);
  await assert.rejects(withRestored785(async()=>{},async()=>{throw restored}),error=>error===restored);
  await withRestored785(async()=>{},async()=>{});
- const native=readFileSync(new URL('./reading_785_native.mjs',import.meta.url),'utf8');
- const original=native.slice(native.indexOf('export async function withRestored785'),native.indexOf('export function moreLanding785')).replace('export ','');
+ const original=withRestored785.toString();
  const control=async s=>{const run=vm.runInNewContext('('+s+')');await assert.rejects(run(async()=>{throw mutant},async()=>{throw restored}),e=>e.errors?.[0]===mutant&&e.errors?.[1]===restored,'both original exceptions retained');};
  const dir=mkdtempSync(join(tmpdir(),'reading785-errors-')),path=join(dir,'restore.js');
  try {const target="catch(error){errors.push(error);}";assert.equal(original.split(target).length,3);
@@ -230,6 +269,89 @@ test('item 785 actual older line selector and unchanged frontier observational e
  const dir=mkdtempSync(join(tmpdir(),'reading785-locator-')),path=join(dir,'locator.js'),original=expressions785.olderControl;
  try{const mutant=original.replace(actual,'#new-line-older');writeFileSync(path,mutant);assert.notEqual(sha(readFileSync(path)),sha(original));assert.throws(()=>control(readFileSync(path,'utf8')),/actual next-page button selector/);writeFileSync(path,original);assert.equal(sha(readFileSync(path)),sha(original));control(readFileSync(path,'utf8'));console.log(JSON.stringify({locatorInstrument785:{applied:sha(mutant),caught:true,restored:sha(original),control:true}}));}finally{rmSync(dir,{recursive:true,force:true});}
 });
+test('item 785 identifies active paging actions and rejects retry, busy and inert controls',()=>{
+ const dossiers='button[data-window-gap="dossiers"]',gap='button[data-window-gap^="gap:"]',line='button.new-line-older[data-line=older]';
+ const button=textContent=>({textContent,getClientRects:()=>[1]});
+ const controls=new Map([[dossiers,button('Show earlier dossiers')],[gap,button('More messages')],[line,button('More new below')]]);
+ const pick=()=>vm.runInNewContext(expressions785.olderControl,{document:{querySelector:s=>controls.get(s)}});
+ assert.equal(pick(),dossiers);
+ controls.get(dossiers).textContent='Retry finding missing dossiers';assert.equal(pick(),gap);
+ controls.get(gap).disabled=true;assert.equal(pick(),line);
+ controls.get(line).inert=true;assert.equal(pick(),null);
+});
+
+test('item 785 context press requires the confirmed card to be still, idle and hit-tested',async()=>{
+ const point=async change=>{
+  const box={top:40,left:80,height:100};
+  const card={getBoundingClientRect:()=>({...box}),contains:node=>node===card};
+  const ctx={document:{querySelector:()=>card,elementFromPoint:()=>card},scrollY:100,window:{fetchesOut:0}};
+  let frame=0;
+  ctx.requestAnimationFrame=done=>{if(++frame===4)change(ctx,box);done()};
+  return vm.runInNewContext(expressions785.menuPoint('own'),ctx);
+ };
+ const aimed=await point(()=>{});
+ assert.deepEqual([aimed.x,aimed.y],[90,90]);
+ for(const change of [ctx=>ctx.scrollY++,(_,box)=>box.top++,ctx=>ctx.window.fetchesOut++,
+    ctx=>{ctx.document.elementFromPoint=()=>null}])assert.equal(await point(change),null);
+});
+
+test('item 785 dossier paging uses the exact opening cursor and moves forward or exhausts',()=>{
+ const opening={roots:['a'],next:[62,61,61]};
+ const read={name:'topic_dossiers',cursor:[62,61,61],next:[54,53,53]};
+ dossierCursor785(opening,read);
+ for(const next of [null,[62,61,60],[62,60,65]])dossierCursor785(opening,{...read,next});
+ for(const next of [null,62,[1,2],[1,2,null]])assert.throws(()=>dossierCursor785({...opening,next},read),/opening has a dossier cursor/);
+ for(const cursor of [null,[62,61,60]])assert.throws(()=>dossierCursor785(opening,{...read,cursor}),/preserve the actual/);
+ for(const next of [[62,61,61],[62,61,62],[63,40,40]])assert.throws(()=>dossierCursor785(opening,{...read,next}),/advances or exhausts/);
+ for(const next of [42,[54,53],[54,53,NaN]])assert.throws(()=>dossierCursor785(opening,{...read,next}),/next page has a dossier cursor/);
+});
+
+test('item 785 the second press uses the stored dossier cursor and admits a fresh root',()=>{
+ const previous={name:'topic_dossiers',roots:['b'],items:[{id:'b'}],cursor:[62,61,61],next:[54,53,53]};
+ const following={name:'topic_dossiers',roots:['c'],items:[{id:'c'}],cursor:[54,53,53],next:[46,45,45]};
+ const check=(page,prior=previous)=>nextDossierRoot785(prior,page,['a','b']);
+ assert.equal(check(following),'c');
+ assert.throws(()=>check(previous),/preserve the actual/);
+ assert.throws(()=>check({...following,cursor:previous.cursor}),/preserve the actual/);
+ assert.throws(()=>check(following,{...previous,next:null}),/opening has a dossier cursor/);
+ assert.throws(()=>check({...following,roots:['b'],items:[{id:'b'}]}),/new dossier root/);
+ assert.throws(()=>check({...following,items:[{id:'b'}]}),/new dossier root/);
+});
+
+test('item 785 measures the same 12px New above gap with and without a pinned topic bar',()=>{
+ const pill=vm.runInContext(pill785,pillContext785('rgb(4, 5, 6)'));
+ for(const headerBottom of [0,48]){
+  runtimeSolid785({...pill,headerBottom,top:headerBottom+12});
+  for(const gap of [0,10,14])assert.throws(()=>runtimeSolid785({...pill,headerBottom,top:headerBottom+gap}),/pill top/);
+ }
+});
+
+test('item 785 earlier dossiers insert before independently addressed oldest unread',()=>{
+ const roots=Array.from({length:8},(_,i)=>'m'+(64-i)),page=['own',...roots],sparse=[...page,'m0'];
+ assert.equal(dossierOrder785(roots,page,[...page,'m56'],'m56'),'m57');
+ assert.equal(dossierOrder785(roots,sparse,[...page,'m56','m0'],'m56'),'m57');
+ assert.throws(()=>dossierOrder785(roots,sparse,[...sparse,'m56'],'m56'),/sparse tail/);
+ assert.throws(()=>dossierOrder785(roots,sparse,['m56',...sparse],'m56'),/opening boundary/);
+ // A visible sparse card can hold its position even when scrollY changes.
+ const before={id:'m0',top:40,y:500},after={...before,connected:true,y:1700};
+ held785(before,after);
+ assert.throws(()=>held785(before,{...after,top:42}),/reading anchor drift/);
+});
+
+test('item 785 unread landing without lexical probes still needs Core evidence and retained identities',()=>{
+ const state={wanted:{id:'x'},target:{accepts:true,arrival:{id:'x',connected:true},active:{message:'x'}},
+  prior:['a'],after:['a','x'],loadedBefore:['a','b'],loadedAfter:['a','b','x'],moreBefore:{frontier:null},moreAfter:{frontier:null},
+  opening:{roots:['a'],next:[1,2,3]},read:{items:[{id:'x'}],dossier:'x'}};
+ moreLanding785(state);
+ assert.throws(()=>moreLanding785({...state,loadedAfter:['a','x']}),/retained working set/);
+ assert.throws(()=>moreLanding785({...state,read:null}),/actual page/);
+ assert.throws(()=>moreLanding785({...state,read:{...state.read,items:[{id:'other'}]}}),/actually contains/);
+ assert.throws(()=>moreLanding785({...state,read:{...state.read,dossier:'other'}}),/addressed explicitly/);
+ const contiguous={...state,opening:{next:17},read:{items:state.read.items,next:9}};
+ moreLanding785(contiguous);
+ assert.throws(()=>moreLanding785({...contiguous,read:{...contiguous.read,next:17}}),/advances original cursor/);
+});
+
 function traceContext785() {
  let clock=0;const listeners={},observer=[];
  const node={dataset:{id:'real-anchor'},id:'',tagName:'BUTTON',isConnected:true,getBoundingClientRect:()=>({top:160,bottom:300,left:10,right:410}),getClientRects:()=>[1]};

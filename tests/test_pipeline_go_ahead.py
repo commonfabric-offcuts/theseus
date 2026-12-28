@@ -14,6 +14,7 @@ import unittest
 from unittest import mock
 
 from aim_next.pipeline import _clock
+from test_posting_fixtures import choices
 from test_pipeline_steering import PipelineCase
 
 
@@ -64,7 +65,8 @@ class GoAheadCase(PipelineCase):
         return message
 
     def test_a_yes_to_a_proposal_to_move_the_item_there_moves_it_and_the_event_keeps_the_word(self):
-        ask = self.say("Shall I move 2 to Later? It waits on 3.", actor="agent-a", addressees=["owner"], intent="ask")
+        ask = self.say("Shall I move 2 to Later? It waits on 3.", actor="agent-a", addressees=["owner"], intent="ask",
+                       ask_wait=choices("Move 2 to Later?"))
         yes = self.say("Yes", reply_to=ask)
         moved = self.committed(self.move(2, section="later", actor="agent-a", because_message_id=yes))
         self.assertEqual(self.section("later"), [2])
@@ -102,7 +104,8 @@ class GoAheadCase(PipelineCase):
         self.committed(self.command("message.edit_open", {"holder": holder}, target={"message_id": message}, actor="owner"))
 
     def test_an_agent_never_moves_on_a_word_held_in_edit_nor_on_one_answering_a_held_word(self):
-        ask = self.say("Shall I move 2 to Later? It waits on 3.", actor="agent-a", addressees=["owner"], intent="ask")
+        ask = self.say("Shall I move 2 to Later? It waits on 3.", actor="agent-a", addressees=["owner"], intent="ask",
+                       ask_wait=choices("Move 2 to Later?"))
         yes = self.say("Yes", reply_to=ask)
         before = self.sql("SELECT count(*) FROM pipeline_events WHERE kind='moved'")
         # The owner has their Yes open in Edit: an agent may not move on it.
@@ -174,7 +177,8 @@ class GoAheadCase(PipelineCase):
     def test_an_agents_whisper_never_counts_and_outside_a_whisper_it_is_a_message_you_cannot_read(self):
         before = self.sql("SELECT count(*) FROM pipeline_events WHERE kind='moved'")
         asked = self.say("Should 2 go to Later?", addressees=["agent-a"], whisper=True)
-        answer = self.say("Move 2 to Later", actor="agent-a", addressees=["owner"], whisper=True, reply_to=asked)
+        answer = self.say("Move 2 to Later", actor="agent-a", addressees=["owner"], whisper=True, reply_to=asked,
+                          reply_without_quote="The whole proposal needs approval.")
         self.refused(self.move(2, section="later", actor="agent-a", because_message_id=answer), "WHISPER_STAYS_PRIVATE",
                      "%s is an agent's whisper, and it stays private: it is never the word a move is made on. Nothing moved." % answer)
         # To someone outside it, a whisper is a message they cannot read, as an unknown id is.
@@ -219,7 +223,8 @@ class GoAheadCase(PipelineCase):
         payload = json.loads(self.sql("SELECT payload FROM pipeline_events WHERE seq=?", (moved["event"],))[0][0])
         self.assertEqual((payload["because_message_id"], payload.get("go_ahead")), (word, None))
         asked = self.say("Can 1 go to Later?", addressees=["agent-a"], whisper=True)
-        whisper = self.say("Move 1 to Later", actor="agent-a", addressees=["owner"], whisper=True, reply_to=asked)
+        whisper = self.say("Move 1 to Later", actor="agent-a", addressees=["owner"], whisper=True, reply_to=asked,
+                          reply_without_quote="The whole proposal needs approval.")
         self.rejected(self.move(1, section="later", actor="agent-a", because_message_id=whisper), "WHISPER_STAYS_PRIVATE")
         self.committed(self.move(1, section="later", actor="agent-a", because_message_id=asked))
 
@@ -249,7 +254,8 @@ class GoAheadCase(PipelineCase):
         piece = start([mine, theirs], "piece-topic")
         self.build_topic("t2", "Another")
         gated = start([held], "t2")
-        ask = self.say("Would you read it?", actor="agent-a", topic="t2", addressees=["owner"], intent="ask")
+        ask = self.say("Would you read it?", actor="agent-a", topic="t2", addressees=["owner"], intent="ask",
+                       ask_wait=choices("Would you read it?"))
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "reads", "left_outcome": "approved", "ask_message_id": ask},
                                     {"piece_id": gated}, actor="agent-a"))
         placed = _clock(self.sql("SELECT ms FROM pipeline_events WHERE number=? AND kind='added'", (theirs,))[0][0])

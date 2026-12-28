@@ -38,7 +38,12 @@ export const GLYPH_OF = Object.freeze({
   'People settings': 'settings', 'Agent settings': 'settings',
 });
 // Items whose words carry a number or a section's name.
-const NAMED = [[/^Awaiting .+’s new cover$/, 'refresh'], [/^Copy Link to Revision \d+$/, 'link'], [/^Move to \S.*$/, 'moveto'], [/^Set aside to \S.*…$/, 'moveto']];
+const NAMED = [
+  [/^Archive dossier$/, 'archive'],
+  [/^Bring back(?: dossier|: (?:1 message|(?:[2-9]|[1-9]\d+) messages))$/, 'back'],
+  [/^Awaiting .+’s new cover$/, 'refresh'], [/^Copy Link to Revision \d+$/, 'link'],
+  [/^Move to \S.*$/, 'moveto'], [/^Set aside to \S.*…$/, 'moveto'],
+];
 
 // The glyph the item with these words carries, or null for words no menu offers.
 export const glyphOf = label => (Object.hasOwn(GLYPH_OF, label) ? GLYPH_OF[label] : NAMED.find(([words]) => words.test(label))?.[1] ?? null);
@@ -50,6 +55,8 @@ export const glyphOf = label => (Object.hasOwn(GLYPH_OF, label) ? GLYPH_OF[label
 const folderPlus = { d: 'M3 7V4h7l3 3h8v13H3Z M3 7h18 M12 10v7 M8.5 13.5h7' };
 export const APPROVED = Object.freeze({
   clock: { sw: '1.7', d: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 6.5V12l4 2.5' },
+  // Item 1724's Dossiers Calendar control, approved in #48956.
+  calendar: { d: 'M4 6h16v15H4Z M4 10h16 M8 3v5 M16 3v5' },
   // Item 807's saved-answer tick, approved in #16679.
   'answer-saved': { vb: '0 0 16 16', sw: '2', d: 'M3.5 8.5l3 3 6-7' },
   // Item 605, four rounded 5×5 squares on the topic Agents control.
@@ -250,7 +257,7 @@ export const misplaced = rows => rows.flatMap(row => {
     const name=row.key==='Copy Link'?'Copy link':row.label+(row.keys?' '+row.keys:'');
     if(row.ariaLabel!==name||row.title!==name)wrong.push('missing mark name or key');
     if(row.key!=='Copy Link'){
-      const on=String(['Unstar','Mark read','Bring back'].includes(row.label));
+      const on=String(['Unstar','Mark read','Bring back'].includes(row.label)||row.key==='aside'&&expectedGlyph(row)==='back');
       if(row.pressed!==on||row.checked!==on)wrong.push('incorrect offered mark state');
     }
     if(row.coarse&&r.height<44)wrong.push('undersized coarse mark');

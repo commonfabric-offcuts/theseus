@@ -158,7 +158,7 @@ try {
       }
       await dialog.getByRole('button', { name: 'Add fact' }).click();
       if (!phone) {
-        await dialog.getByRole('button', { name: 'Retry save' }).click();
+        await dialog.getByRole('button', { name: 'Check fact' }).click();
         assert.equal(writes.length, 2);
         assert.deepEqual(writes[0], writes[1], 'the response was lost, so retry must use the same operation');
       }

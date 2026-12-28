@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import io
 import json
 from pathlib import Path
-import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -12,9 +12,11 @@ import tempfile
 import unittest
 import uuid
 
-from aim_next import Store
+from aim_next import Store, journal
+import sqlite3  # Let aim_next select the guarded binding first.
 from aim_next.migrations import migrate, MigrationError
-from aim_next.store import StoreOpenError, SCHEMA_VERSION
+from aim_next.store import SCHEMA_VERSION
+from tests.historical_fixture import assert_archived_open_refused, journal_mode, occupied_records
 
 
 BASE = 'f41d682691c5a99c177538a87a30f04916ed6e1e'
@@ -51,7 +53,7 @@ class MigrationCase(unittest.TestCase):
                 path = fixture / 'instance.sqlite3'
                 seed = json.loads((fixture / 'seed.json').read_text()); binding = seed['binding']
                 def digest(): return hashlib.sha256(path.read_bytes()).hexdigest()
-                with sqlite3.connect(str(path)) as db:
+                with closing(sqlite3.connect(path)) as db:
                     columns = {name: [row[1] for row in db.execute('PRAGMA table_info("' + name + '")')]
                         for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name<>'metadata'").fetchall()}
                     indexes = {name: (sql, list(db.execute('PRAGMA index_info("' + name + '")')))
@@ -63,21 +65,22 @@ class MigrationCase(unittest.TestCase):
                     self.assertTrue(db.execute('SELECT 1 FROM deliveries WHERE request_id IS NOT NULL').fetchone())
                     self.assertTrue(db.execute('SELECT 1 FROM message_withdrawals').fetchone())
                 def old_records():
-                    with sqlite3.connect(str(path)) as db:
+                    with closing(sqlite3.connect(path)) as db:
                         return {name: db.execute('SELECT ' + ','.join('"' + col + '"' for col in cols) + ' FROM "' + name + '" ORDER BY ' + ('name' if name == 'sqlite_sequence' else 'rowid')).fetchall()
                             for name, cols in columns.items()}
                 if self.source_version == '58':
-                    with sqlite3.connect(str(path)) as db:
+                    with closing(sqlite3.connect(path)) as db:
                         self.assertTrue(db.execute('SELECT 1 FROM question_closures').fetchone())
                         self.assertTrue(db.execute('SELECT 1 FROM answer_receipts').fetchone())
                         self.assertTrue(db.execute('SELECT 1 FROM deliveries WHERE answer_id IS NOT NULL').fetchone())
-                before, unchanged = old_records(), digest()
-                with self.assertRaises(StoreOpenError) as refused: Store(path, 'test-instance', expected_binding=binding)
-                self.assertEqual(refused.exception.code, 'SCHEMA_MISMATCH'); self.assertEqual(digest(), unchanged)
-                upgrade = migrate(path, 'test-instance', binding)
+                before = old_records()
+                assert_archived_open_refused(self, path, 'test-instance', binding, digest)
+                # Upgrade only the schema until the archived binary has verified rollback.
+                upgrade = migrate(path, 'test-instance', binding, target=SCHEMA_VERSION)
                 self.assertEqual((upgrade['from_version'], upgrade['schema_version']), (self.source_version, SCHEMA_VERSION))
+                self.assertEqual(journal_mode(path), 'delete')
                 self.assertEqual(old_records(), before)
-                with sqlite3.connect(str(path)) as db:
+                with closing(sqlite3.connect(path)) as db, db:
                     self.assertEqual(db.execute("SELECT sql FROM sqlite_master WHERE name='topic_reopen_message'").fetchone(),
                                      ("CREATE INDEX topic_reopen_message ON topics(state_message_id) WHERE state_message_id IS NOT NULL",))
                     for name, expected in indexes.items():
@@ -99,19 +102,23 @@ class MigrationCase(unittest.TestCase):
                     with self.assertRaises(sqlite3.IntegrityError):
                         db.execute('INSERT INTO deliveries(id,request_id,recipient_id,group_id,topic_id) VALUES (?,?,?,?,?)', ('duplicate-request', *request))
                 upgraded_hash = digest()
-                self.assertFalse(migrate(path, 'test-instance', binding)['migrated']); self.assertEqual(digest(), upgraded_hash)
+                self.assertFalse(migrate(path, 'test-instance', binding, target=SCHEMA_VERSION)['migrated'])
+                self.assertEqual(digest(), upgraded_hash)
+                self.assertEqual(journal_mode(path), 'delete')
                 self.assertEqual(original('newer')['error'], 'SCHEMA_MISMATCH'); self.assertEqual(digest(), upgraded_hash)
                 self.assertEqual(migrate(path, 'test-instance', binding, self.source_version)['schema_version'], self.source_version)
-                with sqlite3.connect(str(path)) as db:
+                self.assertEqual(journal_mode(path), 'delete')
+                with closing(sqlite3.connect(path)) as db:
                     self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='topic_reopen_message'").fetchone())
                 self.assertEqual(old_records(), before); self.assertEqual(original('read')['schema'], self.source_version)
                 migrate(path, 'test-instance', binding)
+                self.assertEqual(journal_mode(path), journal.preferred())
                 store = Store(path, 'test-instance', expected_binding=binding)
                 # This existing schema56 pending message has no independent
                 # edit, quote, reply or exposure disqualifier. Only the new
                 # historical boundary can prove its Retract-only choice.
                 unknown = seed['unknown']
-                with sqlite3.connect(str(path)) as db:
+                with closing(sqlite3.connect(path)) as db:
                     seq = db.execute('SELECT seq FROM messages WHERE id=?', (unknown,)).fetchone()[0]
                     self.assertGreater(seq, db.execute('SELECT seq FROM message_edit_horizon').fetchone()[0])
                     self.assertLessEqual(seq, db.execute('SELECT seq FROM message_removal_horizon').fetchone()[0])
@@ -134,15 +141,17 @@ class MigrationCase(unittest.TestCase):
                     target={'message_id': seed['root']}, args={}, expected={'authority': {k: binding[k] for k in ('authority_id', 'authority_epoch')}})
                 receipt = store.command('owner', request)
                 self.assertEqual(receipt['status'], 'committed', receipt); self.assertEqual(store.command('owner', request), receipt)
-                with sqlite3.connect(str(path)) as db:
+                with closing(sqlite3.connect(path)) as db, db:
                     notice_seq = db.execute('SELECT seq FROM deliveries WHERE retraction_id IS NOT NULL').fetchall()
                     self.assertTrue(notice_seq); self.assertEqual(notice_seq[0], (501,))
                     self.assertEqual(db.execute('PRAGMA integrity_check').fetchone(), ('ok',)); self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
                     for statement in ('UPDATE message_removals SET at_ms=0', 'DELETE FROM message_removals', 'UPDATE message_removal_horizon SET seq=0'):
                         with self.assertRaises(sqlite3.IntegrityError): db.execute(statement)
+                saved = occupied_records(path, 'message_removals')
                 occupied = digest()
                 with self.assertRaises(MigrationError) as refusal: migrate(path, 'test-instance', binding, self.source_version)
                 self.assertEqual(refusal.exception.code, 'RECORDS_WOULD_BE_LOST'); self.assertEqual(digest(), occupied)
+                self.assertEqual(occupied_records(path, 'message_removals'), saved)
                 print('MIGRATION151_PROOF ' + json.dumps(dict(source_head=self.source_head, from_schema=self.source_version, upgrade=upgrade,
                     old_counts={key: len(value) for key, value in before.items()}, indexes=indexes,
                     old_records_sha256=hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest(),

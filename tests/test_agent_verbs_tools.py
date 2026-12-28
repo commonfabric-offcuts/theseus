@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from aim_next import Store
 from test_agent_verbs import AgentVerbCase
@@ -29,17 +30,14 @@ class ToolVerbCase(AgentVerbCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.place = tempfile.TemporaryDirectory(prefix="aim-next-tool-verbs-")
+        cls.addClassCleanup(cls.place.cleanup)
         code = Path(cls.place.name) / "code"
+        cls.stage_cli_runtime(code.parent)
         shutil.copytree(str(ROOT / "aim_next"), str(code / "aim_next"), ignore=shutil.ignore_patterns("__pycache__"))
         (code / "bin").mkdir()
         shutil.copy2(str(ROOT / "bin" / "aim-next"), str(code / "bin" / "aim-next"))
         cls.code = write_tools(code)
         cls.cli = cls.code / "bin" / "aim-next"
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.place.cleanup()
-        super().tearDownClass()
 
     def setUp(self):
         super().setUp()
@@ -182,7 +180,17 @@ class LiveCliCase(ToolVerbCase):
     def test_it_reads_the_actor_and_views_and_records_a_run_through_the_cli(self):
         cli = self.live()
         self.assertEqual(cli.actor(), "agent-a")
-        self.assertEqual(cli.view("capabilities", {}).get("actor_kind"), "agent")
+        # The bridge reports only stderr on a failed binding. Check the real child's JSON too.
+        run_cli = cli._run
+
+        def checked_run(argv, request=None):
+            result = run_cli(argv, request)
+            if argv == ["binding"]:
+                self.assertEqual(result, (0, {"v": 1, "binding": self.captured}, ""), result)
+            return result
+
+        with patch.object(cli, "_run", checked_run):
+            self.assertEqual(cli.view("capabilities", {}).get("actor_kind"), "agent")
         tool = cli.view("tool", {"tool_id": "kite-flyer"})
         self.assertEqual(((tool.get("tool") or {}).get("tool_id"), ((tool.get("tool") or {}).get("word") or {}).get("state")), ("kite-flyer", "not_run"), tool)
         self.assertEqual((cli.view("tool", {"tool_id": "no-such-tool"}).get("error") or {}).get("code"), "TOOL_NOT_FOUND")

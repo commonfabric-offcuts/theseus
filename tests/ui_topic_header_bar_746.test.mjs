@@ -213,6 +213,7 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
     },
     ResizeObserver: class {
       constructor(cb) { resizeCallback = cb; }
+      unobserve() {}
       observe() {}
       disconnect() {}
     },
@@ -272,6 +273,7 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
     fontsChanged: () => fontsChanged?.(),
     setPhone: value => { phone = value; bar.switchMedia(); },
     firePin: top => pinCallback?.([{ boundingClientRect: { top } }]),
+    fireBoxes: (nodes, inlineSize) => resizeCallback(nodes.map(target => ({ target, borderBoxSize: [{ inlineSize }] }))),
     fireResize: (width = trayWidth) => { bar.tray.clientWidth = width; resizeCallback?.([]); },
     flushFrames: () => {
       while (frames.some(Boolean)) {
@@ -291,6 +293,45 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
     mutations: () => domMutations,
   };
 }
+
+test('retiring a connected topic header cancels its work without unmounting the outgoing bar', () => {
+  const h = makeHeaderHarness(), { bar, doc, win } = h;
+  const stopped = [];
+  bar.frame = win.requestAnimationFrame(() => assert.fail('late header layout'));
+  bar.rosterMotion.add({ cancel: () => stopped.push('animation') });
+  bar.stopOutside = () => stopped.push('outside');
+  bar.cancelPillHold = () => stopped.push('pill');
+  bar.fitProbes = { pending: new Map([[bar.probe, 'pending']]) };
+  for (const observer of ['pinObserver', 'resize', 'typeObserver']) {
+    const original = bar[observer].disconnect.bind(bar[observer]);
+    bar[observer].disconnect = () => { stopped.push(observer); original(); };
+  }
+  for (const query of [bar.phoneQuery, bar.desktopQuery]) {
+    query.removeEventListener = (kind, fn) => {
+      assert.equal(kind, 'change');
+      assert.equal(fn, bar.switchMedia);
+      stopped.push('media');
+    };
+  }
+  assert.ok(doc.documentElement.hasAttribute('data-topic-header-bar'));
+  const before = h.mutations();
+  bar.dispose({ retiring: true });
+  h.firePin(-5);
+  h.flushFrames();
+  assert.equal(h.mutations(), before + 1, 'only clears the root attribute');
+  assert.equal(doc.documentElement.hasAttribute('data-topic-header-bar'), false);
+  assert.equal(bar.active, false);
+  assert.equal(bar.fitProbes, null);
+  assert.equal(bar.rosterMotion.size, 0);
+  assert.ok([bar.peopleHome, bar.pinEdge, bar.bar].every(node => node.isConnected));
+  assert.deepEqual(stopped.sort(), ['animation', 'media', 'media', 'outside', 'pill', 'pinObserver', 'resize', 'typeObserver']);
+
+  const standalone = makeHeaderHarness().bar;
+  standalone.dispose();
+  assert.equal(standalone.active, false);
+  assert.ok([standalone.peopleHome, standalone.pinEdge, standalone.bar].every(node => !node.isConnected));
+  assert.equal(standalone.team.parentNode, standalone.people);
+});
 
 test('initial topic open mounts fitting pills without scheduling rAF or cloning into the probe', () => {
   const h = makeHeaderHarness({ trayWidth: 400, pillWidth: 60 });
@@ -361,6 +402,38 @@ test('overflowing initial open folds from clean ResizeObserver layout and bounds
   assert.equal(h.chips.children[2], h.bar.more);
   assert.equal(h.bar.more.getAttribute('aria-label'), '28 more in this topic');
   assert.equal(h.bar.popupPeople.children.length, 28);
+  h.bar.dispose();
+});
+
+test('1862 overflow probes use native box sizes and fold before another animation frame', () => {
+  const h = makeHeaderHarness({ trayWidth: 210, pillWidth: 60, moreWidth: 64 });
+  const { pills, rows } = h.makeRoster(['one', 'two', 'three', 'four', 'tony']);
+  h.bar.paintTopic({ id: 't1', title: 'Garden', state: 'active', wait_counts: null, asks: [] }, false, null);
+  h.bar.place(pills, h.chips, rows, null);
+  h.fireBoxes([h.bar.tray], 210);
+  const probes = [...h.bar.probe.children];
+  assert.ok(probes.length > 0 && probes.length <= 4);
+  for (const probe of probes) probe.getBoundingClientRect = () => assert.fail('synchronous probe measurement');
+  h.fireBoxes(probes, 64);
+  assert.equal(h.bar.probe.childElementCount, 0);
+  assert.equal(h.chips.children.length, 3);
+  assert.equal(h.chips.children[2].getAttribute('aria-label'), '3 more in this topic');
+  assert.equal(h.frames.length, 0);
+  h.bar.dispose();
+});
+
+test('1862 a clamped name and its overflow label are measured together without a forced layout', () => {
+  const h = makeHeaderHarness({ trayWidth: 80, pillWidth: 128, moreWidth: 64, clampInChips: true });
+  const { pills, rows } = h.makeRoster(['one']);
+  h.bar.paintTopic({ id: 't1', title: 'Garden', state: 'active', wait_counts: null, asks: [] }, false, null);
+  h.bar.place(pills, h.chips, rows, null);
+  h.fireBoxes([h.bar.tray], 80);
+  const [name, more] = h.bar.probe.children;
+  for (const probe of [name, more]) probe.getBoundingClientRect = () => assert.fail('forced layout');
+  h.fireBoxes([name], 128);
+  h.fireBoxes([more], 64);
+  assert.equal(h.bar.probe.childElementCount, 0);
+  assert.deepEqual([...h.chips.children], [h.bar.more]);
   h.bar.dispose();
 });
 

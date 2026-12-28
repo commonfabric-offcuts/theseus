@@ -19,7 +19,7 @@ import { drawSettledEntries, refreshSettledCredit } from './cover-settled.mjs';
 // Its look is web/stack-look.css's, from the page's semantic tokens.
 import { refreshControl, coverRequestLine } from './cover-refresh.mjs';
 import { answerInConversation, coverAnswers } from './cover-answers.mjs';
-import { askReview, choiceControls, noResponseChip, noResponseLine, snoozeLines, snoozeOwner } from './ask-choice-controls.mjs';
+import { askReview, choiceControls, isDismissOnlyChat, noResponseChip, noResponseLine, snoozeLines, snoozeOwner } from './ask-choice-controls.mjs';
 import { snoozeChip } from './ask-snooze.mjs';
 import { askCheckTier, checkDayLimit } from './ask-check-age.mjs';
 import { drawChoiceMessage } from './choice-message.mjs';
@@ -28,7 +28,7 @@ import { linkNode, writtenLink } from './links.mjs';
 import { clock, timeNode } from './times.mjs';
 import { askNodes, wireCodeWords, composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence, withoutInlineEmphasis } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
-import { fenceOpen } from './fences.mjs';
+import { askPreview, fillAskOpening } from './ask-preview.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDeepDive, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, revealCoverDetails, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
 import { refreshCoverRowChoices } from './cover-row-choices.mjs';
@@ -340,23 +340,6 @@ export function waitWords(wait, context = {}) {
   details.push(wait.default == null ? 'No default promised' : `${defaultLabel(wait, context)}: ${wait.default}.`);
   if (reason) details.push(reason);
   return details.join(' · ');
-}
-
-const leadingBlankLines = /^(?:[^\S\r\n]*\r?\n)+/;
-const leadingQuotesAndBlanks = /^(?:(?: {0,3}>[^\r\n]*|[^\S\r\n]*)\r?\n)+/;
-
-function askCardContext(context, question) {
-  const prefix = leadingQuotesAndBlanks.exec(context.body)?.[0] ?? '';
-  const source = context.body.slice(prefix.length);
-  const firstBreak = source.indexOf('\n');
-  const opening = firstBreak < 0 ? source : source.slice(0, firstBreak);
-  // A question derived from the first line can itself be the fence opener.
-  if (opening.trim() !== question.trim() || fenceOpen(opening.trimEnd())) return context;
-  // Keep any leading quote, including its original Markdown and the break
-  // before later context, while the question is shown in the heading.
-  const rest = firstBreak < 0 ? '' : source.slice(firstBreak);
-  const body = prefix.trim() ? prefix + rest : rest.replace(leadingBlankLines, '');
-  return body.trim() || context.truncated ? { ...context, body } : null;
 }
 
 function revisionLine(doc, cover, context) {
@@ -1160,7 +1143,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     const inBlock = !met && isReaderWait(wait);
     const order = sourceOrder(wait, waitSource(wait, index));
     if (inBlock && waitState.settled.has(order.sourceId)) continue;
-    const timerOwner = inBlock && !ctx.readOnly && wait.ask_id && wait.actor_id === ctx.viewer && snoozeOwner(ctx.choices);
+    const dismissOnly = isDismissOnlyChat(wait);
+    const timerOwner = inBlock && !dismissOnly && !ctx.readOnly && wait.ask_id && wait.actor_id === ctx.viewer && snoozeOwner(ctx.choices);
     const menu = !met && !ctx.readOnly && wait.ask_id && coverActions?.waitingAskMenu?.(ctx.topicId, wait.ask_id, wait);
     const key = [written, cover.owner, quote ? index : null, destination, Boolean(menu), Boolean(timerOwner),
       waitReviewTier(wait)];
@@ -1178,9 +1162,11 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.dataset.askRevision = String(wait.revision);
     }
     const context = wait.ask_context;
-    const ask = inBlock && context ? askCardContext(context, wait.text) : null;
+    const chat = inBlock && wait.group_chat && wait.can_choose && !ctx.readOnly;
+    const preview = inBlock && !chat && context && askPreview(doc, context, wait.text);
+    const ask = preview?.rest;
     const words = element(doc, 'span', 'cover-words');
-    words.append(...askNodes(wait.text, { doc }));
+    words.append(...askNodes(preview?.caption ?? wait.text, { doc }));
     const links = words.querySelectorAll('a');
     const link = links.length === 1 ? links[0] : null;
     if (link) {
@@ -1211,17 +1197,26 @@ export function coverSheet(doc, cover, context, previous = null) {
       };
       (inBlock ? row.children[0] : row).append(markSourceDecoration(button));
     }
-    if (ask) {
-      row.append(' ', quotable(words, `wait.${index}`, wait.text));
-      drawChoiceMessage(doc, row, ask, ctx.topicId, wait.ask_id, { cover: true });
+    if (preview?.opening) {
+      const opening = element(doc, 'strong', 'ask-opening cover-words');
+      fillAskOpening(doc, opening, preview, askNodes(preview.opening, { doc }));
+      wireCodeWords(opening, { doc });
+      row.append(opening);
+      words.classList.add('ask-prompt');
+      words.hidden = preview.repeated;
+    } else if (preview) {
+      words.classList.add('ask-prompt');
     }
-    else {
-      row.append(' ', quotable(words, `wait.${index}`, wait.text));
-      if (!choiceCard || !isReaderWait(wait)) addWaitFold(doc, row, words);
-    }
+    // Private chat titles and richer message captions have no passage
+    // in the shared cover. Only the original wait has its source offsets.
+    const canQuote = !chat && (!preview || preview.caption === wait.text);
+    row.append(' ', canQuote ? quotable(words, `wait.${index}`, wait.text) : words);
+    if (ask) drawChoiceMessage(doc, row, ask, ctx.topicId, wait.ask_id, { cover: true });
+    else if (!choiceCard || !isReaderWait(wait)) addWaitFold(doc, row, words);
     wireCodeWords(words, { doc });
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
+    if (chat) waitContext.chatCard = { heading: words };
     const afterAnswer = waitContext.answering;
     waitContext.withCoverNote = (opener, send, option) => askField?.answer ? askField.answer(opener, send, option) : send();
     waitContext.withCoverReply = (opener, choice, fallback) =>
@@ -1262,6 +1257,9 @@ export function coverSheet(doc, cover, context, previous = null) {
       { ...waitContext, answering: afterAnswer, review, snooze: Boolean(timerOwner), inlineClose: inBlock,
       leadingControls: inBlock && groupAnswers ? answers.querySelectorAll('button.cover-answer') : [],
       showLiteralDefault: !wait.ask_id, showReason: Boolean(reason) && !openAnswer });
+    // Give the action group the question alone, without Markdown markers
+    // or the opening that already contains it.
+    if (preview?.repeated) (choices ?? answers)?.setAttribute('aria-label', words.textContent || words.text);
     if (link) {
       const group = choices ?? element(doc, 'div', 'ask-choice-group');
       group.prepend(link);
@@ -1317,7 +1315,8 @@ export function coverSheet(doc, cover, context, previous = null) {
       const message = wait.ask_id ?? wait.message_id ?? ctx.rootId;
       const choiceButtons = choices?.querySelector('button.ask-choice-chip');
       const hasAction = choiceButtons || answers && !waitContext.readOnly || destination;
-      const reply = message && !hasAction && !wait.go_ahead_changed && replyToWait(doc, message, ctx, wait.can_close_no_response ? 'Reply…' : 'Reply');
+      const reply = message && !dismissOnly && !hasAction && !wait.go_ahead_changed &&
+        replyToWait(doc, message, ctx, wait.can_close_no_response ? 'Reply…' : 'Reply');
       if (timerOwner && !choices?.querySelector('.ask-snooze')) {
         const chip = snoozeChip(doc, wait.ask_id, timerOwner, waitContext.current ?? (() => row.isConnected));
         if (answers?.classList.contains('cover-answers')) answers.append(chip);
@@ -1643,7 +1642,7 @@ const waitReviewTier = wait => wait.check && askCheckTier({ wait: { ...wait.chec
 // A key for what a cover shows a reader, so a sheet is drawn again only when it changes.
 export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover, context.topicId)) ? JSON.stringify([
   cover.stands, cover.hero, cover.chart_asks, cover.waiting, cover.answered_choices, cover.no_responses, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
-  cover.actions?.length && [cover.actions, coverActions?.runs?.canRun(context.topicId),
+  cover.actions?.length && [cover.actions, coverActions?.runs?.canRun(context.topicId), coverActions?.runs?.preparingRun?.(context.topicId),
     cover.actions.map(action => runReplyKey(action, coverActions?.runs))],
   cover.waiting?.map(waitReviewTier),
   cover.closed_asks?.map(entry => [entry, clock.now() - entry.check.closed_ms >= checkDayLimit]),

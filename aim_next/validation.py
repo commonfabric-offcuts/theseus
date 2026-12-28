@@ -79,6 +79,7 @@ COMMANDS = {
     "schedule.save": "_command_schedule_save",
     "release_card.create": "_command_release_card_create", "release_card.update": "_command_release_card_update",
     "performance.record": "_command_performance_record",
+    "imessage_chat.change": "_command_imessage_chat_change",
     "for_you.release_ack": "_command_for_you_release_ack",
     "for_you.wiki_deadline_ack": "_command_for_you_wiki_deadline_ack",
     "for_you.check": "_command_for_you_check", "for_you.uncheck": "_command_for_you_uncheck",
@@ -334,6 +335,8 @@ EXPECTED["pipeline.day_cover_refresh"] = {"day_cover_revision"}
 EXPECTED["pipeline.audit_window_set"] = {"audit_window_revision"}
 EXPECTED["pipeline.checks_watch"] = set()
 EXPECTED["performance.record"] = set()
+EXPECTED["imessage_chat.change"] = {"chat_seq"}
+REQUIRED_EXPECTED["imessage_chat.change"] = "chat_seq"
 EXPECTED["for_you.release_ack"] = set()
 EXPECTED["for_you.wiki_deadline_ack"] = set()
 EXPECTED["topic.pulse"] = {"pulse_revision"}
@@ -412,6 +415,7 @@ REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
 REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
     **PEOPLE_VIEWS,
+    "imessage_chats": {"ask_id", "after"},
     "outside_agent": {"agent_id"},
     "knowledge": {"topic_id", "cursor", "limit"},
     "outcome_knowledge_facts": {"workspace_id", "cursor", "limit"},
@@ -500,13 +504,14 @@ VIEWS = {
     "folder_topic_count": {"workspace_id", "folder_id"},
     "outcome_light": {"workspace_id", "oldest_wait"},
     "coming_up": {"scope", "limit"},
+    "workspace_opening": {"workspace_id"},
     "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build", "scope", "folder_id",
                          "order_scope", "selected_topic_id"},
     "topic": {"topic_id"},
     "topic_pins": {"topic_id"},
     "topic_pulse": {"topic_id"},
     "outcome_pulse": {"workspace_id"},
-    "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "dismissed_answers"},
+    "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "message_id", "dismissed_answers"},
     "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "include_dossier_title", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
     "topic_dossiers": {"topic_id", "cursor", "through", "limit", "dismissed_answers"}, "topic_dossier_counts": {"topic_id", "window", "dismissed_answers"},
     "topic_open_dossiers": {"topic_id", "cursor", "limit", "one_dossier", "include_notices", "include_moving"},
@@ -553,13 +558,14 @@ VIEWS = {
     "colors": {"cursor", "limit"},
     "source_topics": {"message_id", "cursor", "limit"},
     "wakes": set(),
-    "health": set(),
+    "health": {"capacity", "topic_id"},
     "topic_open_timings": {"workspace_id", "reader"},
     "health_light": set(),
     "releases": {"cursor", "limit", "order", "before_deployed_ms"},
     "conversation": {"workspace_id"},
     "pipeline": {"workspace_id", "section", "cursor", "limit", "shipment_ranges", "waiting_now_limit", "chart_forecast_at_ms"},
     "pipeline_events": {"workspace_id", "window", "cursor", "limit", "include_writing", "include_commands", "include_tool_usage", "include_lanes", "lane_after", "include_move_approvals"},
+    "pipeline_similar": {"workspace_id", "text"},
     "pipeline_item": {"workspace_id", "number"},
     "pipeline_row": {"workspace_id"},
     "pipeline_freeze": {"piece_id", "include_design"},
