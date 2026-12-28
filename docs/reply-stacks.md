@@ -550,6 +550,20 @@ uses the item ID, a wiki pin uses the wiki page ID (`kp-…`) and a Link pin
 uses the original sequence as a decimal string. All other pins use the message ID. Picture and file pins also keep `attachment_id` so two files
 on one message pin independently.
 
+`rail_pins {limit?, cursor?}` gives the signed-in person their pinned
+dossiers and messages across readable topics and Conversations. It returns
+`items`, the visible `total` and `next_cursor`. The rail starts with eight.
+Show all reads larger pages. Restart from the beginning if the visible pin
+set changes between pages. Newest pin comes first. Ties use topic ID and
+then reverse saved order. Replies do not change this order.
+
+Each row has `topic_id`, `topic_title`, `kind`, `id`, `pinned_ms`, `root_id`
+and `title`. Message rows include `author_name` and open the exact message.
+Dossiers include `unread`, `oldest_unread` and the open list’s `waits` and
+optional `wait_counts`. Open the first unread message or the root when read.
+The rail omits moved targets, inaccessible messages and trashed dossiers
+from both rows and totals. The topic strip still owns unpinning and restore.
+
 Unnamed dossiers and covers use the first readable line of the opening card
 as their title. A table line uses the words from its cells.
 

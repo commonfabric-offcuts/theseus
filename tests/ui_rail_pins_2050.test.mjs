@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+import { RailPins } from '../web/rail-pins.mjs';
+
+function setup(override) {
+  const doc = miniDocument(), host = doc.byId('rail'), opened = [], requests = [];
+  const create = doc.createElement;
+  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc });
+  const rows = Array.from({ length: 11 }, (_, n) => ({
+    id: 'm' + n, root_id: 'root' + n, topic_id: 't' + n, topic_title: 'Topic ' + n, title: 'Plan ' + n,
+    ...(n % 2 ? { kind: 'message', author_name: 'Lee' } :
+      { kind: 'dossier', unread: 3, waits: true, wait_counts: { questions: 2, to_accept: 0 } }),
+  }));
+  const read = async args => {
+    requests.push(args);
+    if (override) return override(args);
+    const offset = args.cursor?.[1] ?? 0, last = Math.min(offset + Math.min(8, args.limit), rows.length);
+    return { total: rows.length, items: rows.slice(offset, last), next_cursor: last < rows.length ? ['page', last] : null };
+  };
+  const pins = new RailPins({ doc, read, current: () => true, visible: () => true, open: row => opened.push(row),
+    failed: assert.fail, changed() {} });
+  host.append(pins.section, doc.createElement('ul'));
+  return { doc, host, pins, rows, opened, requests };
+}
+
+test('pinned rows keep their own order, destinations and focus through badge changes and expansion', async () => {
+  const { pins, rows, opened, doc, host } = setup();
+  await pins.load();
+  assert.equal(host.children[0], pins.section);
+  assert.equal(pins.section.hidden, false);
+  assert.equal(pins.list.children.length, 8);
+  assert.equal(pins.more.textContent, 'Show all 11');
+  const [dossier, message] = pins.list.querySelectorAll('button');
+  assert.ok(!dossier.dataset.openDossier);
+  assert.match(dossier.getAttribute('aria-label'), /Plan 0.*3 new.*Topic 0/);
+  assert.equal(dossier.querySelector('.open-dossier-unread').textContent, '2');
+  assert.match(message.getAttribute('aria-label'), /Lee.*Plan 1/);
+  for (let n = 0; n < 2; n++) {
+    await dossier.onclick();
+    await message.onclick();
+    assert.deepEqual(opened.slice(-2), rows.slice(0, 2));
+    pins.more.focus();
+    await pins.more.onclick();
+    assert.equal(pins.list.children.length, 11);
+    assert.equal(doc.activeElement, pins.list.querySelectorAll('button')[8]);
+    await pins.more.onclick();
+    assert.equal(pins.list.children.length, 8);
+    message.focus();
+    rows[0] = { ...rows[0], unread: 8, waits: false, wait_counts: undefined };
+    await pins.load();
+    assert.equal(pins.list.querySelector('button'), dossier);
+    assert.equal(doc.activeElement, message);
+    assert.match(dossier.getAttribute('aria-label'), /8 new/);
+  }
+  rows.splice(0);
+  await pins.load();
+  assert.ok(pins.section.hidden);
+  assert.equal(pins.list.children.length, 0);
+  await message.onclick();
+  assert.equal(opened.length, 4);
+});
+
+test('permission loss and retirement discard already painted rows and late replies', async () => {
+  let resolve;
+  const { pins, rows, opened } = setup(() => new Promise(done => { resolve = done; }));
+  const answer = { items: rows.slice(0, 2), total: 2, next_cursor: null };
+  const initial = pins.load();
+  resolve(answer);
+  await initial;
+  const button = pins.list.querySelector('button');
+  const pending = pins.load();
+  pins.clear();
+  assert.ok(pins.section.hidden);
+  resolve(answer);
+  await pending;
+  assert.equal(pins.list.children.length, 0);
+  await button.onclick();
+  assert.deepEqual(opened, []);
+});
+
+test('a changed visible set during Show all drops the old list and reloads from page one', async () => {
+  const { pins, rows, requests } = setup(({ cursor }) => {
+    if (cursor) throw Object.assign(Error('Changed'), { details: { error: { code: 'INVALID_ARGUMENT' } } });
+    if (requests.length === 3) return { total: 0, items: [], next_cursor: null };
+    return { total: 10, items: rows.slice(0, 8), next_cursor: ['first', 8] };
+  });
+  pins.expanded = true;
+  await pins.load();
+  assert.ok(pins.section.hidden);
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].cursor, undefined);
+});
+
+test('a cross-topic membership loss drops pins immediately while ordinary activity preserves Show all', async () => {
+  const { TopicPins } = await import('../web/topic-pins.mjs');
+  const { pins } = setup();
+  const strip = Object.assign(Object.create(TopicPins.prototype), {
+    topicId: 'current', rows: new Map(), schedule() {},
+    railChanged: lost => pins.invalidate(lost),
+  });
+  pins.expanded = true;
+  await pins.load();
+  pins.visible = () => false;
+  strip.changed({ resource_kind: 'topic', resource_id: 'another' });
+  assert.equal(pins.list.children.length, 11);
+  strip.changed({ resource_kind: 'participation', resource_id: 'another' });
+  assert.equal(pins.list.children.length, 0);
+  assert.equal(pins.section.hidden, true);
+});
+
+test('an unreadable rail fails closed and a fresh read can restore it', async () => {
+  const { pins, rows, requests } = setup(() => {
+    if (requests.length === 2) throw Object.assign(Error(), { details: { error: { code: 'FORBIDDEN' } } });
+    return { total: 1, items: rows.slice(0, 1), next_cursor: null };
+  });
+  for (const count of [1, 0, 1]) {
+    await pins.load();
+    assert.equal(pins.list.children.length, count);
+    assert.equal(pins.section.hidden, !count);
+  }
+});
+
+test('cross-topic landing uses the current unread message and sends only canonical roots as dossier addresses', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { topicTarget, routeHref, parseRoute } = await import('../web/topic-navigation.mjs');
+  const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const action = app.slice(app.indexOf('async function openRailPin('), app.indexOf('async function jumpOpenDossierUnread('));
+  const row = { topic_id: 'harbor', topic_title: 'Harbor walks', id: 'old', root_id: 'canonical',
+    kind: 'dossier', oldest_unread: { id: 'stale' } };
+  const opener = { isConnected: true };
+  let wanted;
+  const env = { topic: { id: 'trail' }, topicTarget, shell: {}, canReadOpenDossiers: () => true,
+    landingSerial: 0, listAccessEpoch: 0, readDossierUnread: async (tid, root, current) => {
+      assert.equal(tid, row.topic_id);
+      assert.equal(root, row.root_id);
+      assert.ok(current());
+      return wanted;
+    }, openDestination: destination => destination };
+  const open = new Function(...Object.keys(env), action + '\nreturn openRailPin;')(...Object.values(env));
+  for (const id of ['reply', 'canonical', null, 'another-reply']) {
+    wanted = id && { id };
+    const target = await open(row, opener);
+    const expected = id || row.root_id;
+    assert.equal(target.message, expected);
+    assert.equal(target.land, expected === row.root_id ? 'dossier' : true);
+    assert.deepEqual(parseRoute(new URL(routeHref(target), 'https://fixture.invalid/')), target);
+  }
+  const message = await open({ ...row, kind: 'message', id: 'precise' }, opener);
+  assert.equal(message.message, 'precise');
+  assert.notEqual(message.land, 'dossier');
+});

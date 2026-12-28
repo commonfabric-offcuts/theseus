@@ -1055,6 +1055,7 @@ class WhisperCLICase(verbs.AgentVerbCase):
 # Every view, and how a whisper is kept from anyone outside it (spec §6). A new
 # view is classified here before it ships; until then this audit fails.
 VIEW_PATHS = {
+    "rail_pins": "only the signed-in person's keys, then _topic, VISIBLE and local target and root checks before counts, titles or unread destinations",
     "id_links": "the prefix query selects IDs only. A unique message goes through _message_access before returning any link or title",
     "cover_review": "topic access and reader Feed visibility, then active public roots only. No message or cover words.",
     "agent_roles": "recorded agent owner reads paged role revisions, with no message or whisper references",

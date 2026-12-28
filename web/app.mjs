@@ -10336,11 +10336,39 @@ async function jumpOpenDossier(root, still = () => true, { focus = true, action 
   return true;
 }
 
+async function openRailPin(row, opener) {
+  if (!canReadOpenDossiers() || shell.peopleFenced) return;
+  if (row.topic_id === topic.id) {
+    if (row.kind === 'dossier') return followDossierJump(() => jumpOpenDossierUnread(row.root_id));
+    panes.things?.leave();
+    return landOnMessage(row.id, { exact: true, highlight: true });
+  }
+  if (row.kind === 'message') return openDestination(topicTarget(row.topic_id, row.id), row.topic_title, opener);
+
+  // Another device may have cleared unread since the rail was drawn.
+  const serial = ++landingSerial, access = listAccessEpoch;
+  const current = () => canReadOpenDossiers() && !shell.peopleFenced && landingSerial === serial &&
+    access === listAccessEpoch && opener.isConnected;
+  const wanted = await readDossierUnread(row.topic_id, row.root_id, current);
+  if (!current()) return;
+  // A dossier address must name its canonical root. The message route
+  // resolves a reply's own root and fetches the reply even beyond page one.
+  const id = wanted?.id ?? row.root_id;
+  return openDestination({ ...topicTarget(row.topic_id, id), land: id === row.root_id ? 'dossier' : true },
+    row.topic_title, opener);
+}
+
 async function jumpOpenDossierUnread(root, still = () => true) {
   const serial = ++landingSerial, topicId = topic.id, gesture = readingGesture, access = listAccessEpoch;
   const current = () => canReadOpenDossiers() && landingSerial === serial && topic.id === topicId &&
     readingGesture === gesture && listAccessEpoch === access && still();
   panes.things?.leave();
+  const wanted = await readDossierUnread(topicId, root, current);
+  if (current() && wanted && await landUnreadMessage(wanted, { root, still: current })) return true;
+  if (current()) return jumpOpenDossier(root, still);
+}
+
+async function readDossierUnread(topicId, root, current) {
   let answer;
   try {
     answer = await registry.cleanup.list(options => api.view('dossier_oldest_unread', { topic_id: topicId, root_id: root }, options));
@@ -10354,8 +10382,7 @@ async function jumpOpenDossierUnread(root, still = () => true) {
   if (answer.topic_id !== topicId || answer.root_id !== root ||
       wanted !== null && (typeof wanted?.id !== 'string' || !Number.isSafeInteger(wanted.seq) || wanted.seq < 1))
     throw Error('The dossier’s oldest unread message could not be confirmed.');
-  if (wanted && await landUnreadMessage(wanted, { root, still: current })) return true;
-  if (current()) return jumpOpenDossier(root, still);
+  return wanted;
 }
 
 function canReadOpenDossiers() {
@@ -14096,6 +14123,14 @@ async function initialize() {
       center: (root, still) => singleDossier?.enabled ? openSingleDossier(root, { restore: false, focus: false, still, fromPins: true }) : false,
     });
     const pins = topicPins, view = singleDossier;
+    openDossiers.setRailPins({ current, open: openRailPin,
+      read: async (args, still) => checkedView(await registry.cleanup.list(options =>
+        api.view('rail_pins', args, { ...options, readClass: 'background', whileBusy: still })), bootstrap.instance_id),
+    });
+    pins.railChanged = (lost, kind) => {
+      const rail = openDossiers?.pins;
+      if (rail && (rail.rows.size || !kind || lost || kind === 'acts')) rail.invalidate(lost);
+    };
     stackFeed.pinItems = item => pins.menuItems(item);
     pins.pinsChanged = () => {
       if (!current()) return;
@@ -14103,7 +14138,7 @@ async function initialize() {
       if (menu?.lit) menu.paintBar();
     };
     readThrough.pinsShown = () => pins.readShown();
-    readThrough.pinsChanged = () => pins.schedule();
+    readThrough.pinsChanged = () => { pins.schedule(); pins.railChanged(false, 'mark'); };
     void initialWriting.then(() => {
       if (current()) afterPaint(window, () => () => {
         if (!current()) return;
