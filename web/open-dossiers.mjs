@@ -2400,7 +2400,7 @@ export class OpenDossiers {
     for (const [node] of this.sections) this.observer.observe(node);
   }
 
-  clear() {
+  clear(hold) {
     this.finishAddress();
     this.close(false);
     this.activeMenu?.close(false);
@@ -2423,11 +2423,12 @@ export class OpenDossiers {
     this.count = undefined;
     this.countAt = -1;
     this.button.hidden = true;
-    this.paint();
+    this.paint(hold);
   }
 
   dispose() {
-    this.clear();
+    // The rail survives the switch, but there is no old row position to restore.
+    this.clear({ restore() {} });
     this.pointerListeners.abort();
     this.firstWatch?.();
     this.observer?.disconnect();

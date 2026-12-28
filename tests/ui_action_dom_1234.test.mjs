@@ -1,5 +1,6 @@
 // Actual owner functions with modeled ports. No native gesture/pixel claim.
 import test from 'node:test';
+import { isDismissOnlyMessage } from '../web/question-state.mjs';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
@@ -7,7 +8,7 @@ import { ActionTimings, timingCall } from '../web/action-timing.mjs';
 import { InlineComposer } from '../web/inline-composer.mjs';
 import { Reader } from '../web/reader.mjs';
 import { noWriting } from '../web/editor.mjs';
-import { keepPendingSendPlace, pendingSendReplyTo } from '../web/pending-sends.mjs';
+import { keepPendingSendPlace, needsPendingPaint, pendingSendReplyTo } from '../web/pending-sends.mjs';
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const cut = (start, end) => { const a = app.indexOf(start), b = app.indexOf(end, a); assert.ok(a >= 0 && b > a); return app.slice(a, b); };
 function fixture() {
@@ -16,7 +17,7 @@ function fixture() {
     uuid: () => 'id-' + ++serial, frame: fn => { frames.push(fn); return frames.length; }, timers: { setTimeout: () => 1, clearTimeout() {} }, Observer: null });
   const beginTiming = kind => { const trace = recorder.begin(kind); traces.push(trace); return trace; };
   const field = { matches: () => true }, doc = { activeElement: field };
-  const ctx = { beginTiming, timingCall, document: doc, opening: 0, cardReplyRequest: 0, retired: false, messageWindows: null, messageEntries: new Map(),
+  const ctx = { isDismissOnlyMessage, feedMessages: () => new Map(), bootstrap: { actor: 'owner' }, beginTiming, timingCall, document: doc, opening: 0, cardReplyRequest: 0, retired: false, messageWindows: null, messageEntries: new Map(),
     reader: { dialog: { open: true, contains: node => node === field }, reply() {}, quoteFrom() {} }, marks: { capture: () => ({}) },
     registry: { current: { source: { source_ref: { id: 'message' } } }, disposed: false, isCurrent: () => true },
     openSource: async (_ref, _card, _act, _mode, _reply, options) => { ctx.openTiming = options.timing; },
@@ -78,7 +79,7 @@ test('1234 actual pending-card and canonical-placement painters acknowledge only
   const placed = [];
   const doc = { activeElement: null, defaultView: { innerHeight: 900, scrollBy() {} }, getSelection: () => ({ isCollapsed: true }) };
   const host = { ownerDocument: doc, querySelectorAll: () => [] };
-  const ctx = { timingCall, keepPendingSendPlace, pendingSendReplyTo, registry: { sessions: new Map([['editor', session]]), sessionFor: () => session, cleanup: {}, placingSubmissions: new WeakSet(), generation: 1, disposed: false },
+  const ctx = { timingCall, keepPendingSendPlace, needsPendingPaint, pendingSendReplyTo, registry: { sessions: new Map([['editor', session]]), sessionFor: () => session, cleanup: {}, placingSubmissions: new WeakSet(), generation: 1, disposed: false },
     views: { messages: new Map([['canonical', {}]]) }, topic: { id: 'topic' }, retired: false, topicUnavailable: false, authorityReviewPending: () => false,
     pendingSendCard: () => item.status === 'preparing' ? pending : null, messageEntries: new Map([['canonical', canonical]]),
     paintPendingSends: () => { painted++; }, $: () => host, bootstrap: { actor_kind: 'human' }, displayActor() {}, displayRules: () => ({}), pendingSendTarget() {},

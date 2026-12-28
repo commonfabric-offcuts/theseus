@@ -93,6 +93,7 @@ export class SessionRenewal {
       if (this.bootstrap.person) this.unavailable('other-person');
       return null;
     }
+    if (this.api.peopleCheck) this.api.peopleCheck.confirmedAuthority = answer.authority ?? null;
     if (token === this.api.token) return 'current';
     this.api.adoptReadFormats?.(answer);
     this.api.token = token;

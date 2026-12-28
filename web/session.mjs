@@ -507,7 +507,10 @@ export class EditorSession {
       const waiting = this.editor.submissions.find(item => item.waitingForBox && !item.detached);
       if (waiting) this.returnToBox(waiting);
     }
+    const persisted = entry.envelope.kind === 'message.send' && receipt.status === 'committed'
+      ? timingCall(timing, 'span', 'send_persist') : null;
     await this.persist(timing);
+    timingCall(persisted, 'call');
     // Reconciliation can confirm publication after the original Send ended
     // without its answer. Tell its surface only after keeping that exact fact.
     if (entry.envelope.kind === 'message.send' && receipt.status === 'committed' && !this.recovery &&
