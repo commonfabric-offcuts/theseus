@@ -670,12 +670,12 @@ export class DeckPage {
     const pictures = row ? [...row.querySelectorAll(':scope > .deck-images > .deck-image')] : [];
     const height = Math.max(0, (row?.getBoundingClientRect().height ?? 0) - (row?.querySelector(':scope > .deck-images')?.getBoundingClientRect().height ?? 0));
     const shownAt = new Map(pictures.map(figure => [figure.dataset.cardImage, figure.getBoundingClientRect().height]));
-    // Measure the start of the body when the title has a chevron or the
-    // body keeps the textarea's blank rows. A wrapped title already takes
-    // extra lines in the textarea; do not also add them to its padding.
+    // A paragraph or list starts below the title and its action row.
+    // Keep that gap in the editor, counting wrapped title lines only once.
     const title = row?.querySelector(':scope > .deck-title'), body = row?.querySelector(':scope > .deck-words');
+    const fold = title?.querySelector('.deck-fold'), first = body?.firstElementChild?.classList;
     let bodyStart = null, titleFont = null;
-    if (words && title && body && (title.querySelector('.deck-fold') || body.classList.contains('deck-paragraphs'))) {
+    if (words && title && body && (fold || first?.contains('md-p') || first?.contains('md-list'))) {
       let extra = 0;
       if (this.doc.createRange && title.lastChild) {
         const range = this.doc.createRange(); range.selectNodeContents(title.lastChild);
@@ -685,7 +685,7 @@ export class DeckPage {
       bodyStart = body.getBoundingClientRect().top - title.getBoundingClientRect().top - extra;
       // A plain title sits at the top of its row. The actions can make that
       // row taller than the text. Keep the spare room below the title.
-      if (!title.querySelector('.deck-fold')) {
+      if (!fold) {
         const style = this.doc.defaultView?.getComputedStyle?.(title);
         if (style) titleFont = `${style.fontWeight} ${style.fontSize}/${style.lineHeight} ${style.fontFamily}`;
       }

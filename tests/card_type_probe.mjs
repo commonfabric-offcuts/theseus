@@ -24,7 +24,7 @@ export function* cardTypeCases(full = false) {
 
 // Serialized into the native browser. Use the text's own Range, not the
 // containing card. The same words may span text nodes and wrap into two lines.
-export function startCardTypeProbe(selector, inserted = 'Kept words') {
+export function startCardTypeProbe(selector, inserted = 'Kept words', listTitle = null) {
   const sheet = document.querySelector(selector);
   const samples = [];
   function read() {
@@ -61,23 +61,58 @@ export function startCardTypeProbe(selector, inserted = 'Kept words') {
       r.setStart(a.node, first - a.start);
       r.setEnd(b.node, last - b.start);
       const boxes = [...r.getClientRects()].filter(box => box.width && box.height);
-      if (words === inserted) {
+      if (words === inserted || words === listTitle || (listTitle && words.startsWith('Line 1 '))) {
         const region = field || a.node.parentElement.closest('.deck-title, .deck-words');
-        visible = boxes.every(box => region?.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)));
+        visible &&= boxes.every(box => region?.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)));
       }
       return boxes.map(box => [box.left, box.top, box.right, box.bottom]);
     };
     return {editing: Boolean(field), fontFamily, fontSize, lineHeight,
-      title: rects('Long card'), inserted: rects(inserted), visible, lines: Array.from({length: 36}, (_, i) => rects('Line ' + (i+1) + ' stays where it was.'))};
+      cardTop: card.getBoundingClientRect().top, portTop: sheet.getBoundingClientRect().top,
+      title: rects(listTitle ?? 'Long card'), inserted: rects(inserted), visible, lines: Array.from({length: 36}, (_, i) => rects('Line ' + (i+1) + ' stays where it was.'))};
   }
   let frame;
   const tick = () => { samples.push(read()); frame = requestAnimationFrame(tick); };
   tick();
-  return () => { cancelAnimationFrame(frame); samples.push(read()); return samples; };
+  const stop = () => { cancelAnimationFrame(frame); samples.push(read()); return samples; };
+  stop.first = samples[0];
+  return stop;
 }
 
-export function assertCardTypeHeld(samples, {phone = true, restingTitle} = {}) {
+function compare(key, startRects, currentRects, i) {
+  assert.ok(startRects.length, 'missing reference text for ' + key);
+  assert.equal(currentRects.length, startRects.length, key + ' rewrapped on frame ' + i);
+  for (const [j, rect] of currentRects.entries()) {
+    const start = startRects[j];
+    assert.ok(rect.length === 4 && rect.every((v, n) => Math.abs(v - start[n]) <= 1),
+      `${key} fragment ${j} at frame ${i} moved from ${start} to ${rect}`);
+  }
+}
+
+// Type in a later bullet. The first bullet and the entire title must stay
+// visible and fixed even during the switch from reading to writing.
+export function assertListOpening(samples, titleLines) {
+  const resting = samples[0];
+  assert.equal(resting.editing, false);
+  assert.ok(samples.some(s => s.editing));
+  assert.equal(samples.at(-1).editing, false);
+  assert.equal(new Set(resting.title.map(r => r[1])).size, titleLines, 'initial title line count');
+  for (const [i, sample] of samples.entries()) {
+    assert.ok(sample.visible, 'list title and first bullet remain visible on frame ' + i);
+    compare('List title', resting.title, sample.title, i);
+    compare('Line 1', resting.lines[0], sample.lines[0], i);
+  }
+}
+
+export function assertCardTypeHeld(samples, {phone = true, restingTitle, opening = []} = {}) {
   const first = samples[0];
+  // Moving the port or the card can shift text without changing scrollTop.
+  const start = opening[0] ?? first;
+  for (const [i, sample] of [...opening, ...samples].entries()) {
+    for (const key of ['portTop', 'cardTop']) {
+      assert.ok(Math.abs(sample[key] - start[key]) <= 1, key + ' changed on frame ' + i);
+    }
+  }
   assert.equal(first.editing, true, 'starts with the typed card');
   assert.equal(samples.at(-1).editing, false, 'ends with the rendered card');
   assert.ok(samples.filter(s => s.editing === false).length >= 3, 'at least two rendered frames before the final read');
@@ -90,17 +125,8 @@ export function assertCardTypeHeld(samples, {phone = true, restingTitle} = {}) {
       assert.equal(sample[key], first[key], key + ' changed on frame ' + i);
     }
     assert.equal(sample.lines.length, 36);
-    const compare = (key, startRects, currentRects) => {
-      assert.ok(startRects.length, 'missing reference text for ' + key);
-      assert.equal(currentRects.length, startRects.length, key + ' rewrapped on frame ' + i);
-      for (const [j, rect] of currentRects.entries()) {
-        const start = startRects[j];
-        assert.ok(rect.length === 4 && rect.every((v, n) => Math.abs(v - start[n]) <= 1),
-          `${key} fragment ${j} at frame ${i} moved from ${start} to ${rect}`);
-      }
-    };
-    compare('Long card', restingTitle ?? first.title, sample.title);
-    compare('Kept words', first.inserted, sample.inserted);
-    sample.lines.forEach((rects, n) => compare('Line ' + (n+1), first.lines[n], rects));
+    compare('Long card', restingTitle ?? first.title, sample.title, i);
+    compare('Kept words', first.inserted, sample.inserted, i);
+    sample.lines.forEach((rects, n) => compare('Line ' + (n+1), first.lines[n], rects, i));
   }
 }

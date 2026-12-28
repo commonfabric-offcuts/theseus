@@ -1602,7 +1602,6 @@ export function formatWords(host, text, options = {}) {
       if (blankRows > 0 && !between.trim()) next.style.setProperty('margin-block-start', `${blankRows}lh`);
     }
   }
-  host.classList.toggle('deck-paragraphs', keepParagraphBreaks && nodes[0]?.classList?.contains('md-p') === true);
   host.replaceChildren(...(plainFlow ? [literalTextAt(doc, text, 0)] : nodes));
   if (options.copyFences) wireCodeWords(host, { doc, editable: options.editableCode ?? options.editablePlain, external: options.copyFences === 'feed' });
   if (options.broadcastWords) paintBroadcastWords(host, text, doc);

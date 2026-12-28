@@ -364,7 +364,10 @@ when the caret is already visible. The Notebook checks for item 1978 compare
 the computed type before, during and after editing. Plain titles keep their
 reading font. Both states reserve 2.75rem for the phone menu and leave any
 extra row height below the title. Four phone checks extend a one-line title
-to two lines. Another moves a focused editor to a window and docks it again
+to two lines. Four more start with one- or two-line titles above a list at
+320px in Black and 390px in Paper. They type in the third bullet and check
+the entire title and first bullet from before the tap through Done.
+A desktop check moves a focused editor to a window and docks it again
 before a save error, comparing the caret and its position through recovery.
 The checks follow the title, “Kept words” and all 36 numbered lines on every
 frame, including line 12. Set `AIM_NOTEBOOK_TITLE_IN_VIEW=1` for a second
