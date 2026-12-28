@@ -157,6 +157,36 @@ else:
                 sleep.assert_not_called()
                 self.assertEqual(cursors.read_text().splitlines(), reads)
 
+    def test_2019_revision_change_checks_the_release_source_snapshot(self):
+        source = self.piece(42, True)
+        release = dict(self.piece(42, True), id='release-42', kind='release', release_number=7)
+        release['freeze'].update(source_piece_id=source['id'], source_piece_version=4)
+        owner = {'release': 7, 'piece_id': release['id'], 'items': [42], 'stage': release['stage']}
+        moved = self.page(relevant_versions={'pipeline': 2})
+        moved['facts']['next_release'] = owner
+        fresh = self.page(relevant_versions={'pipeline': 3})
+        for sources, reason in [
+                ([{}], 'malformed source identities'),
+                ([dict(source, freeze=None)], 'every approved judged freeze'),
+                ([dict(source, approval=[1])], 'canonical approval timing'),
+                ([self.piece(77, True)], 'missing or unapproved items'),
+                ([source], None)]:
+            with self.subTest(sources=sources), mock.patch('time.sleep') as sleep:
+                cursors = self.root/'cursors'
+                cursors.unlink(missing_ok=True)
+                moved['release_piece'] = dict(release, train_sources=sources)
+                self.pages([self.page(cursor=100), moved, fresh])
+                if reason:
+                    with self.assertRaisesRegex(deploy.Refused, reason):
+                        deploy.admit(self.config, self.head)
+                    sleep.assert_not_called()
+                    self.assertEqual(cursors.read_text().splitlines(), ['0', '100'])
+                else:
+                    # A single judged item may have no train commit or approval.
+                    self.assertTrue(deploy.admit(self.config, self.head)['judged'])
+                    sleep.assert_called_once_with(0.05)
+                    self.assertEqual(cursors.read_text().splitlines(), ['0', '100', '0'])
+
     def test_2019_preflight_retries_fresh_pages_and_reports_the_new_blocker(self):
         candidate = self.proposed_merge(self.base, self.head, 987)
         moved = self.page()

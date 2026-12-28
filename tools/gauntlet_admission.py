@@ -133,6 +133,15 @@ def _approved_pages(run, argv, binding, instance, outcome):
                      'version': release['version'], 'stage': release['stage']['stage_id'], 'release': open_release['release'],
                      'train_sources': release.get('train_sources'), 'train_candidate': release.get('train_candidate')}
             _freeze(value)
+            sources, candidate = value['train_sources'], value['train_candidate']
+            if sources is not None or candidate is not None:
+                # Combine stores the whole judged snapshot on its release,
+                # even when the ordinary pipeline pieces span several pages.
+                single = len(value['items']) == 1
+                require(isinstance(sources, list) and (single and candidate is None or
+                        isinstance(candidate, str) and SHA.fullmatch(candidate)),
+                        'The open judged bundle has no exact candidate/source snapshot')
+                _source_records(sources, set(value['items']), allow_missing_approval=single)
             require(value['id'] not in pieces or pieces[value['id']] == value,
                     'The admission pipeline changed a release while paging')
             pieces[value['id']] = value
@@ -418,6 +427,20 @@ def _sources(config, pieces, waiting, items, candidate, run, git, judged_head):
         else:
             require(set(piece['items']) <= waiting, 'The judged bundle includes an unapproved source')
             selected.append(piece)
+    result = _source_records(selected, items)
+    for source in result:
+        freeze = source['freeze']
+        git('merge-base', '--is-ancestor', freeze['head_commit'], candidate)
+        try:
+            paths = source_diff(config.live, freeze['base_commit'], freeze['head_commit'], run=run)
+        except ValueError as error:
+            raise Refused('The judged bundle frozen source could not be read: ' + str(error))
+        require(sorted(paths) == sorted(freeze['files']), 'The judged bundle frozen files differ from actual source')
+    return sorted(result, key=lambda source: (source['approval']['at_ms'], source['approval']['seq']))
+
+
+def _source_records(selected, items, *, allow_missing_approval=False):
+    """Validate a complete source list without any Git or producer reads."""
     seen, identities, result = set(), set(), []
     for piece in selected:
         require(isinstance(piece, dict) and isinstance(piece.get('id'), str) and piece['id'] not in identities and
@@ -428,16 +451,10 @@ def _sources(config, pieces, waiting, items, candidate, run, git, judged_head):
         identities.add(piece['id']); seen.update(piece['items'])
         freeze = _freeze(piece)
         require(freeze is not None and freeze['judged'], 'The judged bundle needs every approved judged freeze')
-        approval = _approval(piece)
-        git('merge-base', '--is-ancestor', freeze['head_commit'], candidate)
-        try:
-            paths = source_diff(config.live, freeze['base_commit'], freeze['head_commit'], run=run)
-        except ValueError as error:
-            raise Refused('The judged bundle frozen source could not be read: ' + str(error))
-        require(sorted(paths) == sorted(freeze['files']), 'The judged bundle frozen files differ from actual source')
+        approval = None if allow_missing_approval and piece.get('approval') is None else _approval(piece)
         result.append({'piece_id': piece['id'], 'items': piece['items'], 'freeze': freeze, 'approval': approval})
     require(seen == items, 'The judged bundle has missing or unapproved items')
-    return sorted(result, key=lambda source: (source['approval']['at_ms'], source['approval']['seq']))
+    return result
 
 
 def lookahead_facts(repo, branch, candidate, sources, *, predecessor=None):
