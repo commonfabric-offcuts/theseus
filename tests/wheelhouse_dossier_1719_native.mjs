@@ -173,8 +173,17 @@ try {
       await landed(page, 'return');
       const old = new URL(href);
       old.searchParams.set('land', 'cover');
-      await page.goto(old.href);
-      await landed(page, 'legacy-cover', ask, root, true);
+      // Check the old bookmark independently. Keep the Enter destination
+      // alive so its pending reads can finish and any page error is observed.
+      const bookmark = await context.newPage();
+      await bookmark.goto(old.href);
+      await landed(bookmark, 'legacy-cover', ask, root, true);
+      await bookmark.close();
+      await page.bringToFront();
+      const card = page.locator('#messages .reply-stack[data-dossier="' + root + '"] .message-card[data-id="' + ask + '"]:visible');
+      assert.equal(await card.locator('a[href="' + map + '"]:visible').count(), 1);
+      assert.deepEqual(await card.locator('button[data-option]:visible:enabled').evaluateAll(
+        buttons => buttons.map(button => button.dataset.option)), ['Use it', 'Not yet']);
       await visit();
       await press(row(second).locator('a.wh-ask'));
       await landed(page, 'opening', second, second);
