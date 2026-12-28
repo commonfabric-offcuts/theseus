@@ -9,8 +9,9 @@ import { fixtureControl } from './fixture_control.mjs';
 const [output, engine = 'chromium', phase = 'candidate', viewport] = process.argv.slice(2);
 const browsers = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
 const headerProbe = phase === 'rename-header';
+const expandedRecovery = phase === 'expanded-rename-refusal';
 const checkDepthPaths = ['local-refusals', 'recovered-refusals'].includes(phase);
-const checkReload = checkDepthPaths || phase === 'recovered-create-rename';
+const checkReload = checkDepthPaths || expandedRecovery || phase === 'recovered-create-rename';
 const widths = viewport ? [Number(viewport)] : headerProbe ? [390] : checkReload ? [1280, 390] : [390, 1280];
 assert.ok(widths.every(width => width === 390 || width === 1280), 'choose a supported viewport width');
 const report = [];
@@ -367,7 +368,9 @@ try {
           const answer = await response.json();
           assert.equal(answer.status, kind === 'folder.create' ? 'rejected' : 'committed');
           if (kind === 'folder.rename') {
-            assert.equal(response.request().postDataJSON().target.folder_id, folderId);
+            const request = response.request().postDataJSON();
+            assert.equal(request.target.folder_id, folderId);
+            assert.equal(request.expected.folder_revision, rejected.error.current_versions.folder_revision);
             assert.equal(answer.result.folder.id, folderId);
             assert.equal(answer.result.folder.name, name);
           }
@@ -452,6 +455,17 @@ try {
           const original = row.commands.find(request => request.operation === rejected.operation_id);
           row[kind] = { rejected, name };
           await page.locator('button.ol-folder-draft-status:visible').waitFor();
+          if (expandedRecovery) {
+            const folderId = original.target.folder_id;
+            for (let i = 1; i <= 3; i++) {
+              const child = await control({ method: 'folder', kind: 'folder.create', target: { workspace_id: 'w1' },
+                args: { name: 'Child ' + i, parent_id: folderId }, operation_id: 'expanded-rename-child-' + i });
+              assert.equal(child.status, 'committed');
+            }
+            const heading = folderRow(folderId).locator(':scope > .ol-folder-name');
+            await heading.press('Space');
+            assert.equal(await heading.getAttribute('aria-expanded'), 'true');
+          }
           const checkedBeforeReload = reconciled.filter(id => id === rejected.operation_id).length;
           unknownOperation = null;
           await forceReload();
@@ -460,7 +474,7 @@ try {
             : `.ol-folder[data-folder-draft][data-folder-id="${original.target.folder_id}"]`);
           if (kind === 'folder.rename') {
             await retryRow.waitFor();
-            if (phone) {
+            if (phone && !expandedRecovery) {
               const field = retryRow.getByRole('textbox', { name: 'Folder name', exact: true });
               row.renameHeader = await probeStickyRename(field);
               await page.screenshot({ path: join(output, 'recovered-rename-header-' + width + '.png') });
@@ -472,6 +486,18 @@ try {
                 await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
               });
             }
+          }
+          if (expandedRecovery) {
+            const child = retryRow.locator(':scope > .ol-folder-body .ol-folder-name').first();
+            await child.waitFor();
+            row.expandedRetry = await child.evaluate(heading => {
+              const parent = heading.closest('.ol-folder-body').parentElement;
+              const retry = parent.querySelector(':scope > .ol-folder-draft-error > button');
+              return { retryBottom: retry.getBoundingClientRect().bottom, childTop: heading.getBoundingClientRect().top };
+            });
+            assert.ok(row.expandedRetry.retryBottom <= row.expandedRetry.childTop + 1,
+              'Retry stays above the first child: ' + JSON.stringify(row.expandedRetry));
+            await child.click({ trial: true });
           }
           const retry = await checkRetry(retryRow, name, rejected.error.message, kind);
           if (kind === 'folder.create') await checkDepth('restored-create');
@@ -531,8 +557,10 @@ try {
           assert.deepEqual(row.faults, []);
           continue;
         }
-        await recoverRejection({ kind: 'folder.create', code: 'FOLDER_DEPTH', name,
-          start: startDeep, parentId: parents.at(-1) });
+        if (!expandedRecovery) {
+          await recoverRejection({ kind: 'folder.create', code: 'FOLDER_DEPTH', name,
+            start: startDeep, parentId: parents.at(-1) });
+        }
         await recoverRejection({
           kind: 'folder.rename', code: 'REVISION_CONFLICT', name: 'Alder',
           start: async () => { assert.equal(await add(rootAdd), true); },

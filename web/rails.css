@@ -1076,7 +1076,8 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 /* A wide root row can keep the retry beside the name without moving another draft. */
 @container (min-width:14rem) {
   #outline .ol-folder:not(.ol-folder-body .ol-folder) > .ol-folder-draft-error:not([hidden]) {
-    position:absolute;inset-block:0;inset-inline-end:.15rem;z-index:var(--rail-rename-feedback-z-index,4);margin:0
+    position:absolute;inset-block-start:0;block-size:var(--folder-header-height);inset-inline-end:.15rem;
+    z-index:var(--rail-rename-feedback-z-index,4);margin:0
   }
   #outline .ol-folder:not(.ol-folder-body .ol-folder)[data-folder-draft][data-folder-draft-error] > .ol-rail-rename {
     max-width:calc(100% - 6.5rem)

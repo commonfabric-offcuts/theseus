@@ -144,13 +144,14 @@ export class FolderSelection {
       }
       // A cached page still owns its attached inputs and queued envelopes.
       const local = this.folderDrafts.size > 0;
-      this.restore({ movesOnly: this.busy || local });
+      this.restore({ movesOnly: this.busy || local || Boolean(this.completed) });
       if (local && this.pending?.folderDraft) this.recovering = true;
       this.moves.bind(this.outline.handles);
       if (this.busy) return;
       this.mountCurrent();
       this.paint();
       this.presentUndo();
+      this.resumeCompleted();
       this.recover();
       this.runDeferredRename();
     });
@@ -198,7 +199,7 @@ export class FolderSelection {
   resumeCompleted() {
     const handles = this.outline.handles;
     this.moves.resume();
-    if (!this.completed || !this.admits(handles)) return;
+    if (!this.completed || this.completed.restoring || !this.admits(handles)) return;
     const { action, answer, handles: sentFrom } = this.completed;
     this.completed = null;
     this.paint();
@@ -244,7 +245,7 @@ export class FolderSelection {
     const storage = this.outline.tabStorage;
     if (!storage || !this.identity || this.outline.sessionFenced()) return false;
     const key = keptKey + this.identity;
-    const action = this.pending, notice = this.undoNotice;
+    const action = this.pending ?? this.completed?.action, notice = this.undoNotice;
     const pending = action && typeof keptKind(action.mode) === 'string' && keptAction(action);
     const moves = this.moves.actions().map(keptAction);
     const renames = this.deferredRenames.map(({ action }) => keptAction(action));
@@ -435,7 +436,7 @@ export class FolderSelection {
     this.bar.setAttribute('aria-label', this.folderIds.size ? 'Folder and topic selection' : 'Topic selection');
     this.count.textContent = `${this.size} selected`;
     this.summary.hidden = this.actions.hidden = !this.size;
-    const blocked = this.busy || Boolean(this.pending);
+    const blocked = this.busy || Boolean(this.pending || this.completed);
     this.clearButton.disabled = blocked;
     this.create.disabled = this.move.disabled = blocked || Boolean(this.picking);
     this.alias.disabled = this.move.disabled || this.folderIds.size > 0 || !this.surface && !this.outcome?.folders.rows.size;
@@ -445,6 +446,9 @@ export class FolderSelection {
   }
 
   foldersChanged(outcome) {
+    const recovery = this.completed;
+    if (recovery?.action.restored && !recovery.restoring && recovery.action.outcome.id === outcome.id)
+      queueMicrotask(() => { if (this.completed === recovery) this.resumeCompleted(); });
     if (this.outcome !== outcome) return;
     const previous = this.folderIds.size;
     for (const id of this.folderIds) if (!outcome.folders.rows.has(id)) this.folderIds.delete(id);
@@ -599,7 +603,7 @@ export class FolderSelection {
   }
 
   ready(handles) {
-    return !this.busy && !this.pending && this.admits(handles);
+    return !this.busy && !this.pending && !this.completed && this.admits(handles);
   }
 
   createFolder(outcome, parent = null) {
@@ -852,8 +856,8 @@ export class FolderSelection {
       known?.folder.revision === envelope.expected.folder_revision;
     if (targetId && (!known || staleRename)) {
       const rail = this.outline.folderCreationRail(outcome, null);
-      await rail.load(false, true);
-      if (this.outline.handles !== handles || !this.admits(handles)) return false;
+      const loaded = await rail.load(false, true);
+      if (!loaded || this.outline.handles !== handles || !this.admits(handles)) return null;
     }
     const target = outcome.folders.rows.get(targetId);
     if (targetId && !target) return false;
@@ -1019,7 +1023,7 @@ export class FolderSelection {
 
   async send(action, { automatic = false } = {}) {
     const handles = this.outline.handles;
-    if (!action || this.busy || !this.admits(handles) || this.pending && this.pending !== action) {
+    if (!action || this.busy || this.completed || !this.admits(handles) || this.pending && this.pending !== action) {
       if (this.pending !== action) action?.complete?.(null);
       return;
     }
@@ -1088,9 +1092,24 @@ export class FolderSelection {
     if (mode === 'rename' && answer.status === 'committed') this.outline.renameFolderShown?.(outcome, answer.result.folder);
     const handledByForm = settleRename?.(answer);
     if (answer.status !== 'committed') {
-      const recoveredDraft = action.restored && await this.restoreFolderRejection(action, answer);
+      if (action.restored) {
+        // Keep the original operation until its refusal can be attached.
+        // A route switch can replace the rail while the root read is in flight.
+        const recovery = this.completed = { action, answer, handles, restoring: true };
+        this.keep();
+        const recoveredDraft = await this.restoreFolderRejection(action, answer);
+        if (this.completed !== recovery) return;
+        if (recoveredDraft === null) {
+          recovery.restoring = false;
+          if (this.outline.handles !== handles) this.resumeCompleted();
+          return;
+        }
+        this.completed = null;
+        this.paint();
+        if (recoveredDraft) { this.keep(); return; }
+      }
       this.keep();
-      if (handledByForm || recoveredDraft) return;
+      if (handledByForm) return;
       const words = answer.error?.message || 'The folder change was refused.';
       if (isMove(action) || this.bar.hidden) showDossierUndo(this.doc, words, null, undefined, 'Undo', { duration: UNDO_MS });
       else this.say(words);
