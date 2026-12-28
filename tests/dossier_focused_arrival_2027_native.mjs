@@ -78,7 +78,10 @@ async function check(page, { origin, actor }, engine, width, select = '') {
     assert.equal(await record.count(), 0, 'selecting text holds the expanded run');
     for (const item of ['r2', 'r3']) assert.ok(await card(item).isVisible());
     assert.equal(await page.evaluate(() => document.getSelection().toString()), selected);
-    await page.evaluate(() => document.getSelection().removeAllRanges());
+    return page.evaluate(() => {
+      document.getSelection().removeAllRanges();
+      return document.activeElement?.closest('.message-card')?.dataset.id ?? null;
+    });
   };
   if (select === 'before') {
     await card('r2').evaluate(node => node.scrollIntoView({ block: 'center' }));
@@ -125,12 +128,19 @@ async function check(page, { origin, actor }, engine, width, select = '') {
     assert.equal(await record.count(), count === 7 ? 0 : 1);
     if (count === 7) assert.ok(await card('root').locator(':scope > .message-preview').isVisible());
     else assert.equal(await record.getAttribute('aria-label'), '7 earlier messages');
+    let releaseCount = count, retained;
     if (select === 'after') {
       // The two read replies were both eligible for the saved fold. A
       // gesture after arrival must not hide either end of the live range.
       const selected = await dragReplies();
       await page.waitForTimeout(600);
-      await checkSelection(selected);
+      const focusedId = await checkSelection(selected);
+      // The native drag can leave keyboard focus on one of the two
+      // selected replies. That reply must stay out of the saved Record.
+      const focused = ['r2', 'r3'].find(reply => ids[reply] === focusedId);
+      retained = ['r1', ...(focused ? [focused] : []), 'r8', 'r9', name].map(reply => ids[reply]);
+      if (focused) releaseCount--;
+      console.log(topic, 'focus at release', focusedId, 'expected Record', releaseCount);
     } else if (engine === 'webkit' && width === 390 && key === 'r1') {
       const point = await page.evaluate(() => {
         if (!navigator.maxTouchPoints) return null;
@@ -145,7 +155,9 @@ async function check(page, { origin, actor }, engine, width, select = '') {
       await page.touchscreen.tap(point.x, point.y);
       console.log(topic, 'touch release outside r1', point);
     } else await card(key).evaluate(node => node.blur());
-    await stack.locator(`:scope > .stack-record-toggle[aria-label="${count} earlier messages"][aria-expanded=false]`).waitFor();
+    await stack.locator(`:scope > .stack-record-toggle[aria-label="${releaseCount} earlier messages"][aria-expanded=false]`).waitFor();
+    if (retained) assert.deepEqual(await stack.locator('.stack-replies > [data-id]:visible')
+      .evaluateAll(nodes => nodes.map(node => node.dataset.id)), retained);
     assert.equal(await card('root').locator(':scope > .message-preview').isVisible(), false);
     assert.ok(await face.isVisible());
     const released = await snapshot(key);
