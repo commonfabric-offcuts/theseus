@@ -2616,6 +2616,26 @@ html[data-things-open] body>.message-menu-list{z-index:26}
   .toast-tray:not([data-local]) {
     left:1rem; right:1rem; bottom:max(calc(4rem + env(safe-area-inset-bottom)), var(--toast-bottom, 0px)); width:auto; max-width:none;
   }
+  /* A refused tag keeps the sheet open. Leave the upper third free for
+     notices even when the tray predates its anchor. On short screens let
+     each surface scroll within the visual viewport. */
+  :is(body, dialog):has(> .dossier-tag-picker.menu-sheet):has(> .toast-tray > .page-toast) {
+    --tag-notice-room:calc(var(--vv-height, 100dvh) / 3);
+    & > .dossier-tag-picker.menu-sheet {
+      anchor-name:--tag-sheet;
+      max-height:calc(var(--vv-height, 100dvh) - var(--tag-notice-room));
+      overflow-y:auto;
+    }
+    & > .toast-tray {
+      --tag-edge:calc(100% - var(--vv-top, 0px) - var(--tag-notice-room));
+      bottom:calc(var(--tag-edge) + .5rem);
+      @supports (bottom:anchor(--tag-sheet top)) {
+        bottom:calc(anchor(--tag-sheet top, var(--tag-edge)) + .5rem);
+      }
+      max-height:calc(var(--tag-notice-room) - .5rem - max(.5rem, env(safe-area-inset-top)));
+      overflow-y:auto;
+    }
+  }
   .toast-tray > .release-toast { font-size:.9375rem; }
   .toast-tray button { min-height:2.75rem; min-width:2.75rem; margin-left:auto; }
   .toast-tray a { display:inline-flex; align-items:center; min-height:2.75rem; }
