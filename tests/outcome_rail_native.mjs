@@ -2283,6 +2283,10 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     // Back lands as a load does: the focus leaves the rail for the heading of the page reached, which wears no ring.
     await p.evaluate('history.back()');
     await arrived(p, destination, null, 'back to the Conversation');
+    // The browser changes the address before the page restores its header
+    // and current balloon. Read focus only on the resolved Conversation.
+    await settled(p, 'Back restored the Conversation');
+    assert.equal((await placeOf(p)).origin, start.origin, 'Back stayed in place');
     assert.equal(await keyedAt(p), 'topic-title', 'back puts the focus on the heading, not the row the keys were on');
     assert.deepEqual(await rings(), { rails: [], heading: 'none' }, 'and nothing wears a ring');
     // A key that moves nothing (Escape) then rings nothing.
@@ -2295,8 +2299,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     // Forward lands the same way; ↓ from the heading then lights a message, as on a fresh page, and rings nothing in the rails.
     await p.evaluate('history.forward()');
     await arrived(p, '?topic=rail-ring-t', 'Ring topic', 'forward to the topic');
-    assert.equal(await keyedAt(p), 'topic-title', 'forward puts the focus on the heading');
     await settled(p, 'the topic is up once more');
+    assert.equal((await placeOf(p)).origin, start.origin, 'Forward stayed in place');
+    assert.equal(await keyedAt(p), 'topic-title', 'forward puts the focus on the heading');
     await p.key('ArrowDown');
     assert.match(await keyedAt(p), /^message:/, '↓ from the heading lights a message, as on a fresh page');
     assert.deepEqual((await rings()).rails, [], 'and rings nothing in the rails');
