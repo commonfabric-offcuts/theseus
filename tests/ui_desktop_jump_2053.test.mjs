@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { jumpShortcut, jumpRows, jumpPages } from '../web/desktop-jump.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+import { installDesktopJump, jumpShortcut, jumpRows, jumpPages } from '../web/desktop-jump.mjs';
 
 const ann = { id:'a', name:'Annie' }, bet = { id:'b', name:'Bet' };
 const note = (id, agents, direction, words, seq) => ({
@@ -62,4 +63,108 @@ test('2053 remote word matches, multiple hits and unavailable stars', () => {
   const found = new Set(['first']);
   assert.deepEqual(jumpRows(messages, stars, 'long text', ann, found).map(r => r.key), ['message:first']);
   assert.deepEqual(jumpRows(messages, [...stars].reverse(), 'milk').map(r => r.key), ['star:s3','star:s1']);
+});
+
+function openSheet(read) {
+  const document = miniDocument(), create = document.createElement;
+  document.body = document.byId('body');
+  document.createDocumentFragment = () => create('fragment');
+  document.createElement = tag => Object.assign(create(tag), {
+    showModal() {}, close() {}, scrollIntoView() {},
+    select() { this.selectionStart = 0; this.selectionEnd = this.value.length; },
+  });
+  const desktop = Object.assign(create('media'), {matches:true});
+  const win = Object.assign(create('window'), {
+    document, navigator:{platform:'Mac'}, matchMedia:() => desktop,
+    requestAnimationFrame:setImmediate, cancelAnimationFrame:clearImmediate,
+    setTimeout:fn => setImmediate(fn), clearTimeout:clearImmediate,
+  });
+  const landed = [];
+  const owner = installDesktopJump({win, current:() => true, read, open:m => landed.push(m.message_id)});
+  function key(key, mods = {}) {
+    let handled = false;
+    win.listeners.keydown({target:document.activeElement, key, ...mods,
+      preventDefault() { handled = true; }, stopImmediatePropagation() {}});
+    return handled;
+  }
+  key('k',{metaKey:true});
+  const input = document.activeElement, find = selector => document.body.querySelector(selector);
+  function type(text) {
+    input.value = text;
+    input.selectionStart = input.selectionEnd = text.length;
+    input.oninput();
+  }
+  return {owner, key, type, input, find, landed, win, desktop};
+}
+const painted = async () => {
+  // Network continuation, deferred search and animation frame.
+  for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
+};
+
+test('2053 preserves the chosen filtered reply when the last page arrives', async () => {
+  let finish;
+  const h = openSheet(async (name, args) => {
+    if (name === 'stars') return {items:[]};
+    if (args.cursor) return new Promise(resolve => { finish = resolve; });
+    return {items:messages.slice(0,2), next_cursor:[8,1]};
+  });
+  await painted();
+  h.type('Annie');
+  h.key('Enter');
+  h.key('ArrowDown');
+  const list = h.find('.jump-results');
+  list.scrollTop = 90;
+  finish({items:[messages[2]]});
+  await painted();
+  assert.equal(list.scrollTop,90);
+  h.key('Enter');
+  assert.deepEqual(h.landed,['first']);
+});
+
+test('2053 horizontal arrows edit in the middle and navigate at boundaries or after select-all', async () => {
+  const h = openSheet(async name => ({items:name === 'stars' ? [] : messages}));
+  await painted();
+  h.type('Annie');
+  h.input.selectionStart = h.input.selectionEnd = 3;
+  assert.equal(h.key('ArrowRight'),false);
+  h.input.selectionStart = h.input.selectionEnd = 5;
+  assert.ok(h.key('ArrowRight'));
+  assert.ok(h.key('ArrowLeft'));
+  h.key('Enter');
+  h.type('Shft');
+  assert.equal(h.key('ArrowLeft'),false);
+  h.input.selectionStart = h.input.selectionEnd = 0;
+  assert.ok(h.key('ArrowLeft'));
+  h.key('Escape');
+  assert.equal(h.find('dialog'),null);
+});
+
+test('2053 clearing a failed deep search restores normal results', async () => {
+  const h = openSheet(async (name, args) => {
+    if (args.search) throw Error('unavailable');
+    return {items:name === 'stars' ? [] : [{...messages[0],truncated:true}]};
+  });
+  await painted();
+  h.type('oats');
+  await painted();
+  assert.match(h.find('.jump-status').textContent,/couldn’t load/);
+  h.type('');
+  assert.equal(h.find('.jump-status').textContent,'');
+  h.key('Escape');
+});
+
+test('2053 both retirement and pagehide cancel reads, close the sheet and release listeners', async () => {
+  for (const direct of [true,false]) {
+    const signals = [];
+    const h = openSheet(async (name, args, signal) => { signals.push(signal); return {items:[]}; });
+    assert.equal(signals.length,2);
+    if (direct) h.owner.dispose();
+    else h.win.listeners.pagehide({persisted:false});
+    h.owner.dispose();
+    await painted();
+    assert.ok(signals.every(signal => signal.aborted));
+    assert.equal(h.find('dialog'),null);
+    assert.deepEqual(Object.keys(h.win.listeners),[]);
+    assert.deepEqual(Object.keys(h.desktop.listeners),[]);
+  }
 });

@@ -66,14 +66,20 @@ export function installDesktopJump({win, current, read, open}) {
       sheet.focus();
     } else if (sheet) sheet.keydown(event);
   }
-  win.addEventListener('keydown', keydown, true);
-  desktop.addEventListener('change', dismiss);
-  win.addEventListener('pagehide', () => {
+  function dispose() {
     dismiss();
     desktop.removeEventListener('change', dismiss);
     win.removeEventListener('keydown', keydown, true);
-  }, {once:true});
-  return dismiss;
+    win.removeEventListener('pagehide', hide);
+  }
+  function hide(event) {
+    if (event.persisted) dismiss();
+    else dispose();
+  }
+  win.addEventListener('keydown', keydown, true);
+  desktop.addEventListener('change', dismiss);
+  win.addEventListener('pagehide', hide);
+  return {dismiss, dispose};
 }
 
 function jumpSheet(win, read, open, current, release) {
@@ -111,7 +117,7 @@ function jumpSheet(win, read, open, current, release) {
   const day = {time_zone:Intl.DateTimeFormat().resolvedOptions().timeZone};
   const time = new Intl.DateTimeFormat(undefined, {hour:'numeric', minute:'2-digit'});
   const request = new AbortController(), messages = [], stars = [], extra = new Set();
-  let search, timer, agent, active, frame, todayDone = false, starsDone = false, failed = false;
+  let search, timer, agent, active, frame, todayDone = false, starsDone = false, failed = false, searchFailed = false;
   let rows = [], shown = 80, moved = false;
   function close() {
     if (request.signal.aborted) return;
@@ -198,8 +204,10 @@ function jumpSheet(win, read, open, current, release) {
       if (heading !== section) fragment.append(element('div', 'jump-section', section = heading));
       fragment.append(option(row, i));
     }
+    const top = list.scrollTop;
     list.replaceChildren(fragment);
-    status.textContent = failed ? 'Some results couldn’t load. Reopen to retry.'
+    if (!scroll) list.scrollTop = top;
+    status.textContent = failed || searchFailed ? 'Some results couldn’t load. Reopen to retry.'
       : !todayDone || !starsDone || search ? 'Looking for messages…'
       : rows.length ? '' : input.value.trim() ? 'No matches' : 'No exchanges today or starred items';
     hints.textContent = '↑ ↓  Select     ' + (agent ? '←  Back     ' : '') + '↵  Open     Esc  ' + (agent ? 'Back' : 'Close');
@@ -210,9 +218,10 @@ function jumpSheet(win, read, open, current, release) {
     frame = win.requestAnimationFrame(() => { frame = null; draw(false); });
   }
   function failedRead() { failed = true; update(); }
-  function filter() {
+  function searchLongMessages() {
     search?.abort();
     search = null;
+    searchFailed = false;
     win.clearTimeout(timer);
     extra.clear();
     const query = input.value.trim();
@@ -224,10 +233,13 @@ function jumpSheet(win, read, open, current, release) {
             for (const m of items) if (m.matches) extra.add(m.message_id);
             update();
           });
-        } catch { if (!controller.signal.aborted) failedRead(); }
+        } catch { if (!controller.signal.aborted) searchFailed = true; }
         finally { if (search === controller) { search = null; update(); } }
       }, 180);
     }
+  }
+  function filter() {
+    searchLongMessages();
     moved = false;
     active = null;
     shown = 80;
@@ -238,8 +250,16 @@ function jumpSheet(win, read, open, current, release) {
     if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     const index = rows.findIndex(row => row.key === active);
     const key = event.key;
-    if (key !== 'Escape' && (event.target !== input || !(key === 'ArrowDown' || key === 'ArrowUp' ||
-        key === 'Enter' || (key === 'ArrowRight' && rows[index]?.agent) || (key === 'ArrowLeft' && agent)))) return;
+    if (key !== 'Escape') {
+      if (event.target !== input) return;
+      const {selectionStart:start, selectionEnd:end, value} = input;
+      const all = start === 0 && end === value.length;
+      if (key === 'ArrowRight') {
+        if (!rows[index]?.agent || !(all || start === value.length)) return;
+      } else if (key === 'ArrowLeft') {
+        if (!agent || !(all || end === 0)) return;
+      } else if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Enter') return;
+    }
     event.preventDefault();
     event.stopImmediatePropagation();
     if (key === 'Escape' || key === 'ArrowLeft') unwind();
@@ -263,7 +283,13 @@ function jumpSheet(win, read, open, current, release) {
   dialog.showModal();
   draw();
   jumpPages(read, 'jump_today', day, request.signal, items => { messages.push(...items); update(); })
-    .then(() => { todayDone = true; if (input.value && !request.signal.aborted) filter(); else update(); }, failedRead);
+    .then(() => {
+      if (request.signal.aborted) return;
+      todayDone = true;
+      // Completing a page is not a new keystroke. Keep the chosen ID and scroll position.
+      if (input.value) searchLongMessages();
+      update();
+    }, failedRead);
   jumpPages(read, 'stars', {jump:true}, request.signal, items => { stars.push(...items); update(); })
     .then(() => { starsDone = true; update(); }, failedRead);
   return {close, keydown, focus:() => input.focus()};

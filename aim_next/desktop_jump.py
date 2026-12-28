@@ -31,12 +31,12 @@ def dossier_labels(store, db, actor, ids):
 _TODAY = f"""
     SELECT o.recorded_ms, o.rowid AS op, m.id, m.seq, m.sent_ms, m.author_id, m.topic_id,
            t.workspace_id, substr(t.title,1,256) AS title, {revision()} AS revision,
-           (SELECT json_group_array(json_object('id',a.id,'name',substr(a.name,1,200)))
+           (SELECT json_group_array(DISTINCT json_object('id',a.id,'name',substr(a.name,1,200)))
             FROM json_each(CASE
               WHEN m.author_id<>:actor THEN json_array(m.author_id)
               WHEN m.private_to IS NOT NULL THEN json_array(m.private_to)
+              WHEN p.author_id IS NOT NULL THEN json_insert(m.addressees,'$[#]',p.author_id)
               WHEN m.addressees<>'[]' THEN m.addressees
-              WHEN p.author_id IS NOT NULL THEN json_array(p.author_id)
               WHEN t.kind='conversation' THEN json_array(w.coordinator_id)
               ELSE '[]' END) recipient
             CROSS JOIN actors a ON a.id=recipient.value

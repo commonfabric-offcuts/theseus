@@ -100,7 +100,16 @@ try {
         await input.fill('Saturday market');
         assert.equal(await starred.count(),2);
         await input.fill(name);
+        await input.evaluate(el => el.setSelectionRange(1,1));
         await press('ArrowRight');
+        assert.equal(await input.evaluate(el => el.selectionStart),2);
+        assert.ok(!await sheet.locator('.jump-back').isVisible());
+        await input.evaluate(el => el.setSelectionRange(el.value.length,el.value.length));
+        await press('ArrowRight');
+        assert.ok(await sheet.locator('.jump-back').isVisible());
+        await input.evaluate(el => el.setSelectionRange(2,2));
+        await press('ArrowLeft');
+        assert.equal(await input.evaluate(el => el.selectionStart),1);
         assert.ok(await sheet.locator('.jump-back').isVisible());
         assert.match(await rows.nth(0).innerText(),/flower stall/);
         assert.match(await rows.nth(1).innerText(),/south entrance/);
@@ -109,6 +118,7 @@ try {
         assert.match(await selected.innerText(),/south entrance/);
         await press('ArrowUp');
         if (round === 1) await shot('messages');
+        await input.evaluate(el => el.setSelectionRange(0,0));
         await press('ArrowLeft');
         await press('Enter');
         await press('Escape');

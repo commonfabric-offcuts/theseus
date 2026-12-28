@@ -130,3 +130,19 @@ class DesktopJump(ReaderCase):
         print("jump_today before and after 12000 older posts (100 VM steps, seconds)", before, after)
         self.assertGreater(before[0], 0)
         self.assertLessEqual(after[0], before[0] + 20)
+
+    def test_public_parent_and_named_contacts_are_each_counted_once(self):
+        self.participation("other-reader", True)
+        root = self.post("Opening", actor="agent-a")
+        cases = [(["agent-b"], ["agent-a", "agent-b"]),
+                 (["other-reader"], ["agent-a"]),
+                 (["agent-a", "agent-b"], ["agent-a", "agent-b"])]
+        expected = {}
+        for i, (names, peers) in enumerate(cases):
+            mid = self.post("Following up %d" % i, actor="owner", reply_to=root,
+                            addressees=names, intent="tell")
+            expected[mid] = peers
+        for _ in range(2):
+            actual = {row["message_id"]: sorted(a["id"] for a in row["agents"])
+                      for row in self.today()["items"] if row["direction"] == "sent"}
+            self.assertEqual(actual, expected)
