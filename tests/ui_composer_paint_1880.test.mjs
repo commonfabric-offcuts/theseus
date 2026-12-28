@@ -128,7 +128,7 @@ test('1880 show paints choice and kind once, steady activity leaves the composer
   c.presentation = null;
   c.paintStatus();
   assert.equal(calls.paintChoice, calls.paintKind);
-  c.paintStatus({ choiceLast: true });
+  c.paintStatus({ clearChoiceWithoutEditor: true });
   assert.equal($('design').hidden, true);
   assert.equal(calls.paintChoice, calls.paintKind + 1);
   c.paintAgentDayTo([]);
@@ -140,40 +140,72 @@ test('1880 show paints choice and kind once, steady activity leaves the composer
 
 test('1880 show, input and activity keep their own settled send words without intermediate writes', t => {
   const { c, $, word, editor, presentation, quiet, writes } = fixture(t);
-  const target = { outcome: 'Harbor', topic: 'Pier' };
-  const step = (paint, label) => {
-    const changed = word.textContent !== label;
+  const target = { outcome: 'Harbor', topic: 'Pier' }, send = $('send');
+  const step = (paint, label, name = null) => {
+    const changesWord = word.textContent !== label, changesName = send.getAttribute('aria-label') !== name;
     writes.length = 0;
     paint();
     assert.equal(word.textContent, label);
-    assert.equal(writes.filter(key => key === 'send-label.textContent').length, Number(changed));
+    assert.equal(send.getAttribute('aria-label'), name);
+    assert.equal(send.getAttribute('aria-label') ?? word.textContent, name ?? label);
+    assert.equal(writes.filter(key => key === 'send-label.textContent').length, Number(changesWord));
+    assert.equal(writes.filter(key => key === 'inline-send.setAttribute').length, Number(changesName));
   };
-  const typed = () => c.paintStatus({ choiceLast: true });
+  const typed = () => c.paintStatus({ clearChoiceWithoutEditor: true });
   const activity = () => c.paintStatus();
+  const choose = () => c.paintChoice();
   editor.edit({ addressees: ['jo'], intent: 'ask' });
-  for (const [route, pending, signedOut, final] of [
-    [null, null, false, 'Send'],
-    [target, null, false, 'Send'],
-    [target, { target }, false, 'Retry send'],
-    [null, null, true, 'Sign in to send'],
+  for (const [route, pending, busy, label] of [
+    [null, null, null, 'Ask'],
+    [target, null, null, 'Ask'],
+    [target, { target }, null, 'Retry send'],
+    [target, { target }, 'sending', 'Ask'],
+    [target, { target }, 'checking', 'Ask'],
+    [target, { target }, 'posting', 'Ask'],
   ]) {
-    c.conversation = signedOut ? null : { pending };
+    c.conversation = { pending, sending: busy === 'sending', checking: busy === 'checking' };
+    c.postingSelected = busy === 'posting' ? editor : null;
     c.defaultDestination = route;
-    editor.peopleSignedOut = signedOut;
-    if (signedOut) {
-      presentation.topic.workspace_id = 'w-people';
-      c.dockDirect($('dm-host'), 'Jo');
-    }
-    step(() => c.show(presentation), 'Ask');
+    step(() => c.show(presentation), label);
     quiet(typed);
-    if (!pending && !signedOut) editor.edit({ body: editor.draft.body + '!' });
-    step(typed, 'Ask');
-    step(activity, final);
+    step(() => c.show(presentation), label);
+    if (pending && !busy) {
+      editor.peopleSignedOut = true;
+      step(activity, 'Sign in to send');
+      assert.equal(send.disabled, true);
+      editor.peopleSignedOut = false;
+      step(activity, 'Retry send');
+    }
+    if (!pending) editor.edit({ body: editor.draft.body + '!' });
+    step(typed, label);
+    step(activity, label);
     quiet(activity);
-    step(() => c.paintChoice(), 'Ask');
-    quiet(() => c.paintChoice());
-    assert.equal($('send').getAttribute('aria-label'), signedOut ? 'Send message' : null);
+    step(choose, label);
+    quiet(choose);
   }
+  c.conversation = null;
+  c.defaultDestination = null;
+  c.postingSelected = null;
+  editor.edit({ addressees: ['jo'], intent: 'tell' });
+  step(choose, 'Tell');
+  editor.edit({ addressees: [], intent: null });
+  step(activity, 'Send');
+  presentation.topic.workspace_id = 'w-people';
+  editor.peopleSignedOut = true;
+  step(activity, 'Sign in to send');
+  assert.equal(send.disabled, true);
+  editor.peopleSignedOut = false;
+  step(activity, 'Send');
+  step(() => c.dockDirect($('dm-host'), 'Jo'), 'Send', 'Send message');
+  editor.peopleSignedOut = true;
+  step(activity, 'Sign in to send', 'Sign in to send');
+  assert.equal(send.disabled, true);
+  quiet(typed);
+  step(typed, 'Sign in to send', 'Sign in to send');
+  step(choose, 'Sign in to send', 'Sign in to send');
+  quiet(activity);
+  editor.peopleSignedOut = false;
+  step(activity, 'Send', 'Send message');
 });
 
 test('1880 mode changes preserve the selected page, tab semantics and a missing destination', async t => {
@@ -279,7 +311,7 @@ test('1880 private recipient waiting, signed-out and routed send each own the fi
   repeat();
   c.conversation.sending = true;
   c.paintStatus();
-  assert.deepEqual([word.textContent, send.disabled, field.readOnly], ['Send', true, true]);
+  assert.deepEqual([word.textContent, send.disabled, field.readOnly], ['Whisper', true, true]);
   repeat();
 });
 

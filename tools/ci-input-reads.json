@@ -4417,7 +4417,7 @@
       "scope": "generated/system/product"
     }
   },
-  "tests/ui_inline_wiring.test.mjs": {
+  "tests/ui_inline_wiring.mjs": {
     "efe949599c388362215021285147d03542ac3e05d69fa8fb9690f57c9a828b25": {
       "inputs": [],
       "scope": "generated/system/product"
