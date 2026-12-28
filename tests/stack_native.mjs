@@ -95,14 +95,25 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     ['last', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The latest reply remains fully readable.' }],
     ['single', { sender: other, addressees: [facts.actor], body: 'A single message stays a normal card.', read: readAll }],
   ]);
+  const dossierControl = root => `#messages .reply-stack[data-stack="${root}"] > .stack-toggle`;
+  const dossierLevel = (p, root) => p.evaluate(`document.querySelector(${JSON.stringify(dossierControl(root))})?.dataset.state`);
   const dossierToggle = async (p, device, root) => {
-    const toggle = `#messages .reply-stack[data-stack="${root}"] > .stack-toggle`;
+    const toggle = dossierControl(root);
     await centre(p, toggle); await press(p, device, toggle);
     return toggle;
   };
   const dossierOpen = async (p, device, root) => {
+    // A fresh dossier can already be open without an explicit choice. A quiet
+    // title can open directly or show the folded view on its first press.
+    let level = await dossierLevel(p, root);
+    if (level === 'head') {
+      await dossierToggle(p, device, root);
+      await until(async () => (level = await dossierLevel(p, root)) !== 'head', 'the dossier leaves its title row');
+    }
+    if (level === 'open') return dossierControl(root);
+    assert.equal(level, 'folded', `expected a folded dossier before opening ${root}`);
     const toggle = await dossierToggle(p, device, root);
-    await until(() => p.evaluate(`document.querySelector(${JSON.stringify(toggle)}).dataset.state === 'open'`), 'the dossier opens through its native control');
+    await until(async () => (await dossierLevel(p, root)) === 'open', 'the dossier opens through its native control');
     return toggle;
   };
   const dossierTheme = (p, theme) => p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
@@ -7968,7 +7979,6 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const tabSeed = (topic, n) => seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Tab root.' }],
       ...Array.from({ length: n - 1 }, (_, k) => [`r${k + 1}`, { sender: other, reply_to: 'root', addressees: [facts.actor], body: `Tab reply ${k + 1}.`, read: true }])]);
     const topics = { 'stack-tab-7': await tabSeed('stack-tab-7', 7), 'stack-tab-15': await tabSeed('stack-tab-15', 15) };
-    const levelOf = (p, id) => p.evaluate(`import('/reply-stacks.mjs').then(m=>m.stackState(document.getElementById('messages')).levels.get(${JSON.stringify(id)})??null)`);
     for (const width of [390, 375, 320]) for (const [state, topic, face] of [['seven', 'stack-tab-7', 'root:card'], ['closed', 'stack-tab-15', 'root:tab'], ['opened', 'stack-tab-15', 'root:row']]) {
       const ids = topics[topic], at = `${width}px, ${state}`;
       const p = await open(`stack-tab-${state}-${width}`, 'phone', topic, ids.root);
@@ -7980,7 +7990,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const who = `${card(ids.root)} > .stack-head .stack-who`;
       await centre(p, who); await tap(p, who);
       await until(async () => (await lit(p)).includes(ids.root), `${at}: the first tap on the tab lights the dossier`);
-      assert.equal(await levelOf(p, ids.root), 'open', `${at}: the first tap folds nothing`);
+      assert.equal(await dossierLevel(p, ids.root), 'open', `${at}: the first tap folds nothing`);
       assert.deepEqual((await earlierLook(p, ids)).messages[0], face, `${at}: and changes nothing it shows`);
       await tap(p, who);
       await becomes(async () => (await earlierLook(p, ids)).fold, 'folded', `${at}: the next tap folds it to latest and unread`);
