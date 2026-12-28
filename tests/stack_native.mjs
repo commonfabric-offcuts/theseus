@@ -1078,12 +1078,18 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const visible = () => p.evaluate(`Boolean(document.querySelector('#messages > .reply-stack[data-stack="${ids.root}"]')?.getClientRects().length)`);
       const expand = '#messages .stack-more';
       const toggle = async () => {
+        // Restoring focus can scroll a short feed after Archive. Aim again if the
+        // button leaves the viewport, and wait for Undo to clear the press point.
+        await atRest(p, expand);
         await centre(p, expand);
-        // On short feeds the Undo notice can temporarily cover Archived.
         await until(() => p.evaluate(`(button => {
           const r = button.getBoundingClientRect();
+          if (r.top < 0 || r.bottom > innerHeight) {
+            button.scrollIntoView({ block: 'center' });
+            return false;
+          }
           return button.contains(document.elementFromPoint(r.left + Math.min(12, r.width / 2), r.top + Math.min(12, r.height / 2)));
-        })(document.querySelector('${expand}'))`), 'Archived is clear of the Undo notice');
+        })(document.querySelector('${expand}'))`), 'Archived is on screen and receives the press');
         await press(p, device, expand);
       };
       for (const revision of [1, 3]) {
