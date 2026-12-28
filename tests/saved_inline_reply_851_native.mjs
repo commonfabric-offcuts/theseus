@@ -41,11 +41,17 @@ export async function savedInlineReply851Checks(
       };
       const restored = (keys = ['first', 'second']) => until(() => p.evaluate(`(() => {
         const expected = ${JSON.stringify(keys.map(key => [ids[key], bodies[key]]))};
+        if (document.querySelector('.reply-pill-transition')) return false;
         return expected.every(([id, body]) => {
           const field = document.getElementById('reply-' + id + '-writing-body');
           const box = field?.getBoundingClientRect();
           if (!(box?.width > 0 && box.height > 0) || field.value !== body) return false;
-          // A transparent composer can leave the field itself at opacity 1.
+          // A frame during the fade can be visible even if the editor ends up transparent.
+          const composer = field.closest('.card-reply-composer');
+          if (!composer || getComputedStyle(composer).opacity !== '1' || composer.getAnimations().some(animation =>
+            (animation.pending || animation.playState === 'running') &&
+            animation.effect.getKeyframes().some(frame => 'opacity' in frame))) return false;
+          // A transparent parent can leave the field itself at opacity 1.
           for (let node = field; node; node = node.parentElement) {
             if (getComputedStyle(node).opacity === '0') return false;
           }
@@ -147,11 +153,6 @@ export async function savedInlineReply851Checks(
           await exact('second');
           await pressHere(pill);
           await restored();
-          // The field has a box even during the pill animation, when the composer is still transparent.
-          await until(() => p.evaluate(`(() => {
-            const root = document.querySelector(${JSON.stringify(composer)});
-            return root?.getClientRects().length && getComputedStyle(root).opacity === '1' && !document.querySelector('.reply-pill-transition');
-          })()`), 'the reopened first reply is visible before pressing Add');
           await pressHere(`${composer} #reply-${ids.first}-plus-button`);
           const tiles = composer + ' .plus-panel:not([hidden]) .tiles';
           const index = await p.evaluate(`[...document.querySelector(${JSON.stringify(tiles)}).children].findIndex(
@@ -167,10 +168,10 @@ export async function savedInlineReply851Checks(
         await until(() => p.evaluate(`document.querySelector('${toast} [role=status]')?.textContent === 'Reply cleared' &&
           document.querySelector('${toast} button')?.textContent === 'Undo'`), 'the cleared reply offers Undo');
         await press(p, device, toast + ' button');
-        await restored();
         await until(async () => (await read('first')).draft.body === bodies.first, 'Undo saves the exact reply again');
         await exact('first');
         await exact('second');
+        await restored();
         assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(field('first'))}).selectionStart`), bodies.first.length);
         await go(other); await go(topic); await restored();
         phases.push('Undo restores the exact cleared reply and it survives return');
