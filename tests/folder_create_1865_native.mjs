@@ -321,6 +321,14 @@ try {
         const folderRow = id => workspace.locator(`.ol-folder[data-folder-id="${id}"]`);
         const requestsQuiet = () => !pendingRequests.size && Date.now() - requestChanged >= 500;
         const loadingRows = workspace.locator('.ol-folder-loading:visible, .rail-topic-pending:visible');
+        const waitForFolderLoads = async () => {
+          const deadline = Date.now() + 8000;
+          while (Date.now() < deadline && (!requestsQuiet() || await loadingRows.count())) await delay(25);
+          const remaining = await loadingRows.count();
+          assert.ok(requestsQuiet() && remaining === 0,
+            'the recovered folder must finish loading: ' + JSON.stringify({ remaining, pendingRequests: pendingRequests.size }));
+          return remaining;
+        };
         const forceReload = async () => {
           // Leave the result unconfirmed while the old page's transport settles.
           const deadline = Date.now() + 5000;
@@ -346,13 +354,9 @@ try {
           assert.equal(await page.locator('.kept-dossier-toast').filter({ hasText: message }).count(), 0);
           if (frame === 'folder.rename') {
             const afterScroll = await loadingRows.count();
-            const deadline = Date.now() + 8000;
             // Scrolling into view can trigger lazy reads after the header probe.
-            while (Date.now() < deadline && (!requestsQuiet() || await loadingRows.count())) await delay(25);
-            const beforeCapture = await loadingRows.count();
+            const beforeCapture = await waitForFolderLoads();
             row.recoveryLoading = { afterScroll, beforeCapture, pendingRequests: pendingRequests.size };
-            assert.ok(requestsQuiet() && beforeCapture === 0,
-              'the recovered Rename frame must finish loading: ' + JSON.stringify(row.recoveryLoading));
           }
           await page.screenshot({ path: join(output, frame + '-' + width + '.png') });
           if (frame === 'folder.rename') {
@@ -500,13 +504,18 @@ try {
           if (expandedRecovery) {
             const child = retryRow.locator(':scope > .ol-folder-body .ol-folder-name').first();
             await child.waitFor();
+            row.expandedRetryBeforeQuiet = { ...await expandedPosition(child), loading: await loadingRows.count() };
+            await child.click({ trial: true });
+          }
+          const retry = await checkRetry(retryRow, name, rejected.error.message, kind);
+          if (expandedRecovery) {
+            const child = retryRow.locator(':scope > .ol-folder-body .ol-folder-name').first();
+            assert.equal(await loadingRows.count(), 0);
             row.expandedRetry = await expandedPosition(child);
             assert.ok(row.expandedRetry.retryBottom <= row.expandedRetry.childTop + 1,
               'Retry stays above the first child: ' + JSON.stringify(row.expandedRetry));
             if (phone) assert.ok(row.expandedRetry.retryHeight >= 44, 'the touch Retry target is 44 px tall');
-            await child.click({ trial: true });
           }
-          const retry = await checkRetry(retryRow, name, rejected.error.message, kind);
           if (kind === 'folder.create') await checkDepth('restored-create');
           if (parentId) {
             assert.equal(await retryRow.evaluate(row => row.parentElement.closest('[data-folder-id]')?.dataset.folderId),
@@ -518,6 +527,7 @@ try {
           row[kind].retryStatus = await freshRetry(kind, rejected, retry, name, original.target.folder_id);
           if (expandedRecovery) {
             await retry.waitFor({ state: 'hidden' });
+            await waitForFolderLoads();
             const expanded = folderRow(original.target.folder_id);
             const child = expanded.locator(':scope > .ol-folder-body .ol-folder-name').first();
             const cleared = row.expandedRetryCleared = await expandedPosition(child);
