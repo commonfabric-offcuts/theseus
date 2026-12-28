@@ -67,15 +67,16 @@ test('858 a page of replies targets the unloaded canonical root with its exact l
     target: { message_id: 'root' }, expected: { level_revision: 7, authority: { authority_id: 'a', authority_epoch: 2 } }, args: { level: 'open' } });
 });
 
-function renderer(level = null, revision = 0) {
+function renderer(level = null, revision = 0, replies = 3) {
   const doc = withReaderArchive(miniDocument()), list = doc.createElement('div'); list.root = true; list.id = 'messages';
   const root = { id: 'root', topic_id: 'topic', seq: 1, author_id: 'writer', body: 'Dossier first message',
     acts: {}, stack_position: position(level, revision) };
   const messages = new Map([['root', root]]), cards = new Map();
-  for (let n = 1; n <= 3; n++) messages.set('r' + n, { ...root, id: 'r' + n, seq: n + 1,
+  for (let n = 1; n <= replies; n++) messages.set('r' + n, { ...root, id: 'r' + n, seq: n + 1,
     body: 'Reply ' + n, reply_to: 'root', acts: n === 1 ? { folded: true, fold_revision: 1 } : {} });
   for (const item of messages.values()) {
-    const card = doc.createElement('button'); card.className = 'message-card'; card.dataset.id = item.id; card.dataset.seq = String(item.seq);
+    const card = doc.createElement('button'); card.ownerDocument = doc;
+    card.className = 'message-card'; card.dataset.id = item.id; card.dataset.seq = String(item.seq);
     const author = doc.createElement('span'); author.className = 'message-author'; author.textContent = item.author_id;
     const body = doc.createElement('span'); body.className = 'message-preview'; body.textContent = item.body;
     card.append(author, body); list.append(card); cards.set(item.id, card);
@@ -299,4 +300,205 @@ test('858 writing outside the newest seven and in quiet coordination stays whole
     assert.ok(!rows.some(row => row.kind === 'earlier' && row.items.some(item => item.id === 'r0')));
   }
   assert.equal(replies[0].acts.folded, true, 'writing presentation does not change Core message fold');
+});
+
+test('1907 switching the actual renderer preserves the opening and a personal reply fold', () => {
+  const page = renderer('open', 1);
+  const { cards, state, messages } = page;
+  const root = cards.get('root'), first = cards.get('r2'), last = cards.get('r3');
+  for (const item of messages.values()) item.stack_position.view = 'chat';
+  page.draw();
+  assert.equal(state.sections.get('root').dataset.view, 'chat');
+  assert.ok(state.folded.has('r1'));
+  assert.equal(cards.get('r1').dataset.chatBubble, undefined);
+  assert.equal(root.dataset.chatBubble, undefined);
+  assert.equal(first.dataset.chatRun, 'first');
+  assert.equal(last.dataset.chatRun, 'last');
+  assert.equal(last.dataset.chatFace, 'WR');
+  assert.equal(first.querySelectorAll('.chat-surface').length, 1);
+  messages.get('r3').body = 'p'.repeat(601);
+  page.draw();
+  assert.equal(last.dataset.chatBubble, undefined);
+  assert.equal(first.dataset.chatRun, 'only');
+  for (const item of messages.values()) item.stack_position.view = 'cards';
+  page.draw();
+  assert.equal(state.sections.get('root').dataset.view, 'cards');
+  assert.ok(state.folded.has('r1'));
+  assert.equal(first.dataset.chatBubble, undefined);
+  assert.equal(first.querySelectorAll('.chat-surface').length, 0);
+});
+
+test('1907 Reply holds the bubble and omits only the opening context until Cards returns', () => {
+  const { cards, messages, draw, state } = renderer('open', 1);
+  const card = cards.get('r3'), item = messages.get('r3');
+  Object.assign(item, { author_kind: 'agent', reply_to_author: 'writer',
+    reply_basis: { reason: 'All of it.', reason_format: 2 }, body: '> All of it.\n\nHere is my reply.' });
+  const view = mode => {
+    for (const message of messages.values()) message.stack_position.view = mode;
+    draw();
+  };
+  view('chat');
+  const surface = card.querySelector('.chat-surface');
+  assert.ok(surface);
+  assert.equal(card.dataset.chatOpening, 'prefix');
+  assert.equal(card.dataset.replyEcho, undefined);
+  card.setAttribute('data-card-reply', '');
+  draw();
+  assert.ok(state.writing.has('r3'));
+  assert.equal(card.querySelector('.chat-surface'), surface);
+  assert.equal(card.dataset.chatRun, 'last');
+  assert.equal(card.dataset.chatOpening, 'prefix');
+  card.removeAttribute('data-card-reply');
+  card.setAttribute('data-card-edit', '');
+  draw();
+  assert.equal(card.dataset.chatBubble, undefined);
+  assert.equal(card.dataset.chatOpening, undefined);
+  card.removeAttribute('data-card-edit');
+  item.reply_to = 'r2';
+  draw();
+  assert.equal(card.dataset.chatOpening, undefined);
+  assert.equal(card.dataset.replyParentVisible, '');
+  assert.equal(card.dataset.replyEcho, undefined);
+  item.reply_to = 'root';
+  delete item.reply_basis;
+  draw();
+  assert.equal(card.dataset.chatOpening, 'plain', 'an authored blockquote stays visible');
+  view('cards');
+  assert.equal(card.dataset.chatOpening, undefined);
+  assert.equal(card.dataset.replyEcho, '');
+  assert.equal(card.querySelectorAll('.chat-surface').length, 0);
+});
+
+test('1907 earlier parent links follow the answering bubble and reset in Cards', () => {
+  const { cards, messages, list, state, draw } = renderer('open', 1, 4);
+  for (const message of messages.values()) message.stack_position.view = 'chat';
+  messages.get('r1').acts = {};
+  Object.assign(messages.get('r3'), { reply_to: 'r1', reply_to_author: 'writer' });
+  Object.assign(messages.get('r4'), { reply_to: 'r2', reply_to_author: 'writer', author_id: 'reader' });
+  const landed = [];
+  state.on = { landReply: id => landed.push(id) };
+  draw();
+  const links = list.querySelectorAll('.reply-echo');
+  assert.deepEqual(links.map(link => link.dataset.chatSide), ['peer', 'own']);
+  for (const link of links) link.onclick();
+  assert.deepEqual(landed, ['r1', 'r2']);
+  assert.equal(cards.get('r4').dataset.replyParentVisible, undefined);
+  for (const message of messages.values()) message.stack_position.view = 'cards';
+  draw();
+  assert.deepEqual(list.querySelectorAll('.reply-echo').map(link => link.dataset.chatSide), [undefined, undefined]);
+});
+
+test('1907 Chat repeats the words for a shared parent and Cards keeps its compact marker', () => {
+  const { cards, messages, list, state, draw } = renderer('open', 1, 4);
+  messages.get('r1').acts = {};
+  for (const id of ['r3', 'r4']) Object.assign(messages.get(id), { reply_to: 'r1', reply_to_author: 'writer' });
+  messages.get('r4').author_id = 'reader';
+  const landed = [];
+  state.on = { landReply: id => landed.push(id) };
+  for (const view of ['cards', 'chat', 'cards', 'chat']) {
+    for (const message of messages.values()) message.stack_position.view = view;
+    draw();
+    const links = list.querySelectorAll('.reply-echo');
+    const markers = cards.get('r4').querySelectorAll('.reply-echo-marker');
+    if (view === 'cards') {
+      assert.equal(links.length, 1);
+      assert.equal(markers.length, 1);
+      assert.equal(links[0].dataset.chatParent, undefined);
+    } else {
+      assert.equal(markers.length, 0);
+      assert.deepEqual(links.map(link => link.dataset.chatSide), ['peer', 'own']);
+      for (const link of links) {
+        assert.equal(link.dataset.chatParent, 'peer');
+        assert.equal(link.querySelector('.reply-echo-excerpt').dataset.words, 'Reply 1');
+        link.onclick();
+      }
+    }
+  }
+  assert.deepEqual(landed, ['r1', 'r1', 'r1', 'r1']);
+});
+
+test('1907 a complete Cards layout respects the selected Chat tail and local Earlier pages', () => {
+  const page = renderer('open', 1, 20);
+  let count = 7;
+  page.state.on = { chatCount: () => count };
+  for (const item of page.messages.values()) item.stack_position.view = 'chat';
+  const bubbles = () => [...page.cards.values()].filter(card => card.dataset.chatBubble).length;
+  const earlier = () => page.list.querySelectorAll('.stack-earlier').find(node => node.textContent.startsWith('··· '));
+  page.draw();
+  assert.equal(bubbles(), 7);
+  assert.equal(earlier().textContent, '··· 13 earlier replies');
+  earlier().onclick();
+  assert.equal(bubbles(), 19);
+  assert.equal(earlier().textContent, '··· 1 earlier reply');
+  count = 5;
+  page.draw();
+  assert.equal(bubbles(), 5);
+  assert.equal(earlier().textContent, '··· 15 earlier replies');
+});
+
+test('1907 Earlier skips visible stars when revealing one reply or a full page', () => {
+  for (const size of [20, 33]) {
+    const page = renderer('open', 1, size);
+    page.messages.get('r1').acts = {};
+    page.state.on = { chatCount: () => 7 };
+    for (const item of page.messages.values()) item.stack_position.view = 'chat';
+    for (let i = 1; i <= 12; i++) page.messages.get('r' + (size === 20 ? i + 1 : 2 * i)).acts.starred = true;
+    const earlier = () => page.list.querySelectorAll('.stack-earlier').find(node => node.textContent.startsWith('··· '));
+    page.draw();
+    assert.equal(earlier().textContent, size === 20 ? '··· 1 earlier reply' : '··· 14 earlier replies');
+    earlier().onclick();
+    if (size === 33) {
+      assert.equal(earlier().textContent, '··· 2 earlier replies');
+      assert.equal(page.cards.get('r3').hidden, true);
+      assert.equal(page.cards.get('r5').hidden, false);
+      earlier().onclick();
+    }
+    assert.equal(earlier(), undefined);
+    assert.equal(page.cards.get('r1').hidden, false);
+  }
+});
+
+test('1907 a stale positions read and a refused second switch leave the committed Chat view painted', async () => {
+  const f = queuedFeed();
+  const old = { ...position('open', 0), view: 'cards' };
+  f.reply.stack_position = old;
+  f.feed.commandOf = async request => {
+    f.calls.push(request);
+    if (f.calls.length === 2) return { status: 'refused', error: { code: 'STACK_CHANGED' } };
+    return { status: 'committed', result: { level: 'open', level_revision: 1, view: 'chat' } };
+  };
+  f.feed.refreshPositions = async () => { f.reply.stack_position = { ...old }; };
+  f.feed.setDossierView(f.stack, 'chat');
+  f.feed.setDossierView(f.stack, 'cards');
+  await f.feed.chain;
+  f.feed.arrange();
+  const shown = f.feed.shownMessages().get('reply').stack_position;
+  assert.equal(shown.view, 'chat');
+  assert.equal(shown.level_revision, 1);
+  assert.equal(f.failures.length, 1);
+  const page = renderer('open', 1);
+  for (const item of page.messages.values()) item.stack_position = shown;
+  page.draw();
+  assert.equal(page.state.sections.get('root').dataset.view, 'chat');
+});
+
+test('1907 rapid view changes on a fragment write just the view to its canonical root', async () => {
+  const f = queuedFeed();
+  const receipt = { level: 'open', level_revision: 0, view: 'cards' };
+  Object.assign(f.reply.stack_position, receipt);
+  f.feed.commandOf = async request => {
+    f.calls.push(request);
+    receipt.level_revision++;
+    receipt.view = request.args.view;
+    return { status: 'committed', result: { ...receipt } };
+  };
+  f.feed.refreshPositions = async () => { Object.assign(f.reply.stack_position, receipt); };
+  assert.ok(f.feed.setDossierView(f.stack, 'chat'));
+  assert.equal(f.feed.shownMessages().get('reply').stack_position.view, 'chat');
+  assert.ok(f.feed.setDossierView(f.stack, 'cards'));
+  assert.equal(f.feed.shownMessages().get('reply').stack_position.view, 'cards');
+  await f.feed.chain;
+  assert.deepEqual(f.calls.map(e => [e.target.message_id, e.args, e.expected.level_revision]),
+    [['root', { view: 'chat' }, 0], ['root', { view: 'cards' }, 1]]);
+  assert.deepEqual(f.failures, []);
 });

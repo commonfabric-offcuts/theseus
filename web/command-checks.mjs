@@ -35,6 +35,7 @@ const changes = {
   'topic.read_through': 'marking the topic read', 'topic_pin.set': 'changing the topic pin',
   'outline.order_set': 'reordering the sidebar', 'rail.dimming_set': 'changing sidebar dimming',
   'outcome.color_set': 'changing the outcome color', 'dossier_order.set': 'changing the dossier order',
+  'dossier_defaults.set': 'saving your dossier views',
   'person.prose_set': 'saving your agent reply preference',
   'folder.create': 'creating the folder', 'folder.rename': 'renaming the folder', 'folder.delete': 'deleting the folder',
   'folder.move': 'moving the folder', 'folder.move_undo': 'undoing the folder move',

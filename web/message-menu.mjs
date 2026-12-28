@@ -278,10 +278,21 @@ export class MessageMenu {
         return;
       }
       const card = cardIn(entry), pill = replyPill(card);
+      // The transparent hit area around the text belongs to the bubble.
+      // A press on padding can show the bar, but only words open Reader.
+      if (card.dataset.chatBubble === 'own' && event.target === card && event.detail > 0 &&
+          event.button === 0 && !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
+        const box = card.querySelector(':scope > .chat-surface')?.getBoundingClientRect();
+        if (box && event.clientX >= box.left && event.clientX <= box.right &&
+            event.clientY >= box.top && event.clientY <= box.bottom) {
+          this.pressOwnBubble(entry, false);
+          return;
+        }
+      }
       // Bubble buttons already own their action, including the excerpt link.
       if (card.classList.contains('dm-bubble') && event.target.closest?.('button')) return;
       // The Edit strip is still active. Reply requires the button itself.
-      if (pill?.hasAttribute('data-edit-pill') && (!this.touch || this.before === entry) && !card.hasAttribute('data-card-reply') &&
+      if (!card.dataset.chatBubble && pill?.hasAttribute('data-edit-pill') && (!this.touch || this.before === entry) && !card.hasAttribute('data-card-reply') &&
           event.target.matches?.('.message-reactions') &&
           event.target.closest('.message-card') === card) {
         event.preventDefault(); event.stopPropagation();
@@ -500,6 +511,8 @@ export class MessageMenu {
       return button;
     };
     this.buttons = {
+      reply: make('reply', '', 'Reply'),
+      emoji: make('emoji', '+☺', 'Add emoji reaction'),
       yes: make('yes', '✅', 'Go ahead'),
       no: make('no', '🚫', "Don't"),
       update: make('update', '', 'Ask for update'),
@@ -509,6 +522,9 @@ export class MessageMenu {
       keep: make('keep', '', CLOSE_IN_DOCK),
     };
     this.buttons.more.setAttribute('aria-haspopup', 'menu'); this.buttons.more.setAttribute('aria-expanded', 'false');
+    this.buttons.reply.hidden = this.buttons.emoji.hidden = true;
+    this.buttons.emoji.setAttribute('aria-haspopup', 'dialog');
+    showGlyph(this.buttons.reply, 'reply', doc);
     showGlyph(this.buttons.keep, 'close', doc);
     showGlyph(this.buttons.full, 'full', doc);
     showGlyph(this.buttons.pin, 'pin', doc);
@@ -529,7 +545,13 @@ export class MessageMenu {
     return this.cardLayer?.contains(at) || this.cardLayer?.contains(this.lit) ? this.cardLayer : this.host;
   }
   // A dossier's title bar glyphs are its controls too (reply-stacks.mjs): pressing or focusing one keeps the light.
-  ownsControls(target) { return this.bar.contains(target) || Boolean(target?.closest?.('.message-menu-list, .stack-tools, .notice-actions, .emoji-picker')); }
+  ownsControls(target) {
+    // A Chat excerpt sits between cards. Removing the preceding touch bar
+    // on pointerup or focusin shifts the excerpt away from the pending
+    // native click. Let the link hand focus to its original first.
+    if (this.touch && !pressOf(this.doc).keyboard && target?.closest?.('.reply-echo[data-chat-side]')) return true;
+    return this.bar.contains(target) || Boolean(target?.closest?.('.message-menu-list, .stack-tools, .notice-actions, .emoji-picker'));
+  }
   // The entries on show, in the page's order; a stack's folded replies are not.
   entries() {
     return navigationStops(this.host);
@@ -607,8 +629,20 @@ export class MessageMenu {
     if (event.buttons || open || this.host.closest('[inert]') || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
     this.claim(event.target, false);
   }
+  // Hover and focus can light a card before its first click. Only a
+  // completed press on its own words counts toward opening the Reader.
+  pressOwnBubble(entry, words = true) {
+    if (words && this.pressedBubble === entry && this.lit === entry) {
+      this.light(null);
+      return true;
+    }
+    this.pressedBubble = entry;
+    this.light(entry);
+    return false;
+  }
   light(entry, intent = true) {
     if (preparedDossierOf(entry)) entry = null;
+    if (entry !== this.pressedBubble) this.pressedBubble = null;
     // With no lit card there is nothing to place. In particular a late wakes
     // notice can resize the page during WebKit's first rail layout in Agents.
     if (entry && !this.lit) {
@@ -661,6 +695,7 @@ export class MessageMenu {
     // viewport to measure until the original card becomes visible.
     const card = cardIn(this.lit);
     if (card.dataset.cardEdit !== undefined) {
+      this.pressedBubble = null;
       if (card.closest?.('[data-center-dossier]')) paintReplyPill(card, false);
       // The touch toolbar lights the whole card. The open editor already has focus.
       if (open?.anchor === this.buttons.pin) open.close(false);
@@ -673,6 +708,14 @@ export class MessageMenu {
     this.paintCardTools(card, tools);
     if (card.closest?.('[data-center-dossier]')) paintReplyPill(card, Boolean(this.editChoice?.(item, card)));
     const { yes, no, update, full, pin } = this.buttons;
+    const bubble = Boolean(card.dataset.chatBubble);
+    if (this.buttons.reply) {
+      const reply = bubble && !isDismissOnlyMessage(item, this.viewer) && Boolean(card.querySelector('.message-card-reply'));
+      const emoji = bubble && Boolean(card.querySelector('.emoji-add'));
+      if (this.buttons.reply.hidden === reply || this.buttons.emoji.hidden === emoji) this.barFit = null;
+      this.buttons.reply.hidden = !reply;
+      this.buttons.emoji.hidden = !emoji;
+    }
     const pins = this.pinChoices?.(item, card) ?? [];
     const canPin = pins.length > 0, picker = pins.length > 1;
     const pinned = pins.some(choice => choice.glyph === 'unpin');
@@ -763,7 +806,8 @@ export class MessageMenu {
     if (this.bar.hidden || !this.lit) return;
     const body = this.lit.closest('.message-window-body');
     const clip = body?.getBoundingClientRect();
-    const box = this.lit.getBoundingClientRect();
+    const card = cardIn(this.lit), bubble = card.dataset.chatBubble;
+    const box = (bubble ? card.querySelector(':scope > .chat-surface') ?? card : this.lit).getBoundingClientRect();
     if (clip && (box.bottom <= clip.top || box.top >= clip.bottom)) { this.light(null); return; }
     this.bar.toggleAttribute('data-window-controls', Boolean(body));
     const feedTop = body ? 0 : this.feedTop();
@@ -772,9 +816,30 @@ export class MessageMenu {
     const view = this.doc.documentElement.clientWidth;
     const window = body?.closest('.message-window');
     const panel = window?.getBoundingClientRect();
-    const limit = Math.min(view - 2 * BAR_MARGIN, panel ? panel.width - 2 * WINDOW_BAR_INSET : box.width);
+    const limit = Math.min(view - 2 * BAR_MARGIN, panel ? panel.width - 2 * WINDOW_BAR_INSET : bubble ? view : box.width);
     const width = this.fitBar(view, limit), height = this.bar.offsetHeight;
-    const card = cardIn(this.lit);
+    if (bubble && !panel) {
+      const own = bubble === 'own';
+      if (this.touch || (own && this.pressedBubble === this.lit)) {
+        // Grow only the track below the tapped words. Clamping the bar to
+        // the bottom of the screen would put it back over a long message.
+        card.style.setProperty('--chat-bar-space', (height + 8) + 'px');
+        const left = own ? box.right - width : box.left;
+        this.bar.style.left = Math.max(BAR_MARGIN, Math.min(left, view - width - BAR_MARGIN)) + 'px';
+        this.bar.style.top = (box.bottom + 4) + 'px';
+        return;
+      }
+      card.style.removeProperty('--chat-bar-space');
+      const edge = own ? box.left - width - 4 : box.right + 4;
+      const fits = edge >= BAR_MARGIN && edge + width <= view - BAR_MARGIN;
+      const left = fits ? edge : own ? box.left : box.right - width;
+      const above = box.top - height - 2;
+      const top = fits ? Math.max(box.top, Math.min(box.bottom - height, feedTop + 4)) :
+        above >= feedTop + 4 ? above : box.bottom + 2;
+      this.bar.style.left = Math.max(BAR_MARGIN, Math.min(left, view - width - BAR_MARGIN)) + 'px';
+      this.bar.style.top = Math.max(feedTop + 4, Math.min(top, this.doc.documentElement.clientHeight - height - 4)) + 'px';
+      return;
+    }
     if (panel) {
       const above = panel.top - height >= 4 && body.querySelector('.message-card, .dossier-cover') === card;
       let top = panel.top - height;
@@ -1047,6 +1112,7 @@ export class MessageMenu {
     }
     this.acted(item.id);
     if (name === 'reply') return this.inlineReply(item.id, card);
+    if (name === 'emoji') return card.querySelector('.emoji-add')?.openPicker?.(this.buttons.emoji);
     if (name === 'pop' && !this.doc.documentElement?.hasAttribute('data-touch-card-tools') && this.canPopOut?.(item)) {
       this.popOut?.(item.id);
       this.light(null);
@@ -1383,6 +1449,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
       button.append(bringBackWords);
     }
     if (item.key) button.dataset.menuKey = item.key;
+    if (item.dossierView) button.dataset.dossierView = item.dossierView;
     button.disabled = Boolean(item.disabled);
     if (item.awaiting) button.setAttribute('aria-disabled', 'true');
     if (item.tooltip) button.setAttribute('aria-description', item.tooltip);
