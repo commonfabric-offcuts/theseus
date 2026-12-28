@@ -209,6 +209,25 @@ test('1814 only an opted-in editor send asks for placement and an older server c
   assert.equal(requests[0].url, '/api/command');
 });
 
+test('1876 the final journal write completes before placement even if the timing callback fails', async t => {
+  const f = await fixture(t), events = [];
+  const timing = { span(name) {
+    if (name === 'send_persist') {
+      events.push('persist');
+      return () => { events.push('persisted'); throw Error('broken observer'); };
+    }
+    if (name === 'journal_backend' && events.at(-1) === 'persist') {
+      events.push('write');
+      return () => events.push('written');
+    }
+  } };
+  f.session.published = () => events.push('published');
+  f.editor.edit({ body: 'Test receipt timing' });
+  const item = await f.session.send({ timing });
+  assert.equal(item.status, 'confirmed');
+  assert.deepEqual(events, ['persist', 'write', 'written', 'persisted', 'published']);
+});
+
 test('1814 placement only reaches the live publisher, never the receipt, successor draft or recovery journal', async t => {
   const f = await fixture(t), gate = deferred(), entered = deferred();
   const placed = { items:[{ body:'Private transient projection' }] };

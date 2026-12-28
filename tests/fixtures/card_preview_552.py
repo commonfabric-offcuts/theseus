@@ -6,7 +6,6 @@ import argparse
 from contextlib import closing
 import json
 from pathlib import Path
-import sqlite3
 import sys
 from time import perf_counter_ns
 from unittest.mock import patch
@@ -22,6 +21,8 @@ WINDOW_MS = 14 * 24 * 60 * 60 * 1000
 
 
 def seed(original, target):
+    import aim_next  # Select --repo's binding before the scale fixture imports SQLite.
+    import sqlite3
     from fixtures.scale_1250 import copy_seed, open_seed
 
     path, ledger = copy_seed(original, target, keep_ledger=True)

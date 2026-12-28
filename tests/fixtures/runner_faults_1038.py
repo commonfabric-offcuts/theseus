@@ -6,7 +6,6 @@ from contextlib import contextmanager
 import importlib.util
 import os
 from pathlib import Path
-import sqlite3
 import sys
 import hashlib
 from types import SimpleNamespace
@@ -14,10 +13,12 @@ from unittest import mock
 
 root = Path(os.environ.get('AIM_1038_ROOT', str(Path(__file__).resolve().parents[2])))
 sys.path[:0] = [str(root), str(root / 'tests')]
+from aim_next.effects_runner import EffectsLoop
+import sqlite3
+
 spec = importlib.util.spec_from_file_location('http1038', root / 'tests/fixtures/ui_http.py')
 http = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(http)
-from aim_next.effects_runner import EffectsLoop
 
 session = {}
 original = http.item_757_control

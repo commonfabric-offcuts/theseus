@@ -137,11 +137,11 @@ const timers = { setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: t => cl
 const LAG_NOTICE_MS = 20_000;
 export class Freshness {
   constructor({ api, bootstrap, topicId, checkpoint, actorCheckpoint = null, read, keys, refresh, binding = () => bootstrap,
-    status = () => {}, lagStatus = null, authorityLost = async () => {}, denied = async () => {}, rebuild = async () => {},
+    status = () => {}, contentPending = () => {}, lagStatus = null, authorityLost = async () => {}, denied = async () => {}, rebuild = async () => {},
     refreshKeys = () => [], timers: clock = timers, random = Math.random, yieldRead = () => new Promise(resolve => setTimeout(resolve, 0)),
     live = null, actorTarget = 0, fileChange = () => {}, fileWorkspaceChange = () => {}, messageChange = () => {}, tagChange = () => {},
     actorRead = () => {}, actorChanges = () => {}, changeGap = () => {}, topicKnowledge = false }) {
-    Object.assign(this, { api, bootstrap: copy(bootstrap), topicId, read, keys, refresh, binding, status, lagStatus, authorityLost, denied, rebuild,
+    Object.assign(this, { api, bootstrap: copy(bootstrap), topicId, read, keys, refresh, binding, status, contentPending, lagStatus, authorityLost, denied, rebuild,
       refreshKeys, timers: clock, random, yieldRead, live, actorTarget, fileChange, fileWorkspaceChange, messageChange, tagChange, actorRead, actorChanges, changeGap,
       topicKnowledge });
     // settled: the last pass ran to its end and found nothing left to read.
@@ -170,6 +170,7 @@ export class Freshness {
       this.reads.delete(old);
       this.dirty.set(key, { version: Math.max(version, old?.version ?? 0), serial: ++this.serial,
         ...(!old && !force && actsVersion && { actsVersion }) });
+      if (!old && !this.hasUnclassifiedContent()) this.contentPending();
     }
   }
   // Live announces a commit before the scoped reads can say what changed.
@@ -328,7 +329,11 @@ export class Freshness {
     return checkedView(answer, this.bootstrap.instance_id);
   }
   request({ refresh = false, retry = false, changes = true, contentChanged = false } = {}) {
-    if (contentChanged) ++this.announcedContent;
+    // A visible total can lose its proof before even the first read returns.
+    if (contentChanged) {
+      ++this.announcedContent;
+      if (!this.disposed) this.contentPending();
+    }
     if (!this.enabled || !this.visible || this.disposed || this.stopped && !retry) return Promise.resolve();
     if (retry) { this.stopped = false; this.failures = 0; }
     if (refresh) for (const { key, version } of this.refreshKeys()) this.invalidate(key, version, true);
@@ -342,6 +347,7 @@ export class Freshness {
   }
   retryLater(failure) {
     this.delay = failure.kind !== 'retry' ? 500 : Math.min(5000, 500 * 2 ** Math.min(this.failures++, 4) + Math.floor(this.random() * 100));
+    if (failure.kind === 'retry' && this.failures === 1) this.contentPending();
     // Initial attempt plus two automatic retries precede a visible delay.
     if (failure.kind === 'defer' || failure.kind === 'retry' && this.failures >= 3) this.status(failure);
   }
@@ -389,8 +395,11 @@ export class Freshness {
           for (const item of answer.items) for (const entry of this.keys(item)) this.invalidate(entry.key, entry.version);
           // Recording every invalidation precedes checkpoint progress; resource
           // success is independent and failures remain in the dirty map.
+          const unclassified = this.hasUnclassifiedContent();
           if (answer.has_more) this.continuation = copy(answer.continuation);
           else { this.checkpoint = copy(answer.checkpoint); this.continuation = null; }
+          // A poll can advance ahead of the actor cursor without a Live announcement.
+          if (!unclassified && this.hasUnclassifiedContent()) this.contentPending();
           readingActor = true;
           await this.readWhispers(read, current);
           readingActor = false;

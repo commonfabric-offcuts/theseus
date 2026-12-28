@@ -60,7 +60,8 @@ from .removal import unsent
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS, release_workspace_id
-from . import codex_quota, health_watchers, hosted_connector_health, machine_health, mail_watcher_health, owner_signal, owner_wait_notices, runner_faults
+from . import codex_quota, health_watchers, hosted_connector_health, hosted_wake_alerts
+from . import machine_health, mail_watcher_health, owner_signal, owner_wait_notices, runner_faults
 from .agent_roles import ROLE_MASK_SQL, audit_holders, role_holders, roles_in_mask
 
 
@@ -595,6 +596,8 @@ class Health:
         db.execute("INSERT OR IGNORE INTO wake_facts(recipient_id) VALUES (?)", (recipient,))
         row = db.execute("SELECT %s FROM wake_facts WHERE recipient_id=?" % ",".join(NO_FACTS), (recipient,)).fetchone()
         facts = settled(dict(zip(NO_FACTS, row)), attempt)
+        if attempt.outcome in THROUGH:
+            hosted_wake_alerts.reached(db, recipient, attempt.ended_ms)
         db.execute("UPDATE wake_facts SET %s WHERE recipient_id=?" % ",".join(key + "=?" for key in NO_FACTS),
                    [facts[key] for key in NO_FACTS] + [recipient])
 
@@ -612,6 +615,8 @@ class Health:
             return
         at = min(lease_end, now) if outcome == "expired" else now
         self._attempt_settled(db, recipient, claim_attempt(outcome, reason, began, at, work))
+        if work and outcome in ("unavailable", "error"):
+            hosted_wake_alerts.refused(self, db, recipient, WHY.get(reason), at)
 
     def _turn_handed(self, db, attempt, turn, now, carried):
         """A hand Core recorded while its turn runs: the turn's attempt began with its first claim,
@@ -834,16 +839,20 @@ class Health:
             owner_wait_notices.schedule(db, now + owner_wait_notices.DAY_MS)
         routes = self._health_routes(db)
         release_workspace = release_workspace_id(db)
+        wake_changed, wake_due = hosted_wake_alerts.settle(self, db, now, release_workspace)
         notice_started, initialized = health_watchers.notice_start(db, now)
         asks = health_watchers.owner_asks(db, release_workspace)
         watcher_posted = self._health_watch_notices(db, now, asks, notice_started)
         if watcher_posted:
             asks = health_watchers.owner_asks(db, release_workspace)
         every = self._health_reds(db, now, routes, asks)
-        posted = self._health_tell(db, now, routes, every) or clock_posted or stale_changed or snooze_changed or watcher_posted or notice_posted
+        posted = (self._health_tell(db, now, routes, every) or clock_posted or stale_changed or snooze_changed
+                  or watcher_posted or notice_posted or wake_changed)
         if posted:
             every = self._health_reds(db, now, routes, asks)
         red, due = sorted(every), self._health_due(db, now, every, asks, notice_started)
+        if wake_due is not None:
+            due = wake_due if due is None else min(due, wake_due)
         kept = dict(db.execute("SELECT key,value FROM metadata WHERE key IN (?,?)", (LIGHT_KEY, DUE_KEY)))
         previous = {}
         try:

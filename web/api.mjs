@@ -737,6 +737,10 @@ export class Api {
       if (busyCode(code)) observation.busy(code);
       else if (code === 'REQUEST_UNCONFIRMED' || response.status >= 500) observation.failure('failed');
       else if (!response.ok || body?.error) observation.failure('refused');
+      else if (view === 'topic_opening') {
+        try { observation.openingCache?.(response.headers?.get?.('X-AIM-Opening-Cache')); }
+        catch { /* Optional observations cannot refuse a read. */ }
+      }
     }
     // A busy view can also be a JSON answer with HTTP 200. Reader page
     // validation must not mistake it for a malformed page or a lost draft.
