@@ -73,7 +73,7 @@ export async function messageChanges1169({ check, until, control, shot }, helper
       await press(p, 'phone', read);
       await until(() => p.calls.slice(first).some(({ payload }) => payload?.name === 'source' &&
         payload.args?.kind === 'message' && payload.args.id === ids.root), 'Reader requested the edited root');
-      await until(async () => (await readerOn(p))?.includes(latest), 'Reader shows the corrected rate');
+      await until(async () => (await readerOn(p))?.startsWith(latest), 'Reader shows the corrected rate');
       await expectToggle('#reader-origin .message-changes-toggle', true);
       assert.deepEqual(await marks('#source-body'), { added: [], removed: [] });
       await press(p, 'phone', '#reader-origin .message-changes-toggle');
