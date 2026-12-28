@@ -18,8 +18,13 @@ async function onAgents(t) {
     replaceState() {},
     pushState(_state, _unused, href) { shell.win.location.href = new URL(href, shell.win.location.href).href; },
   });
+  f.editor.dirty = false;
+  f.registry.keepEditorsLocal = async () => {};
   const moves = [];
-  nav.navigateTarget = (target, still) => { if (still()) moves.push(target); };
+  shell.go = (target, still) => {
+    if (shell.mayLeave({ still })) moves.push(structuredClone(target));
+    return true;
+  };
   const toggle = f.get('topic-team-link');
   const agents = () => {
     f.runObservation("openAgentsTab(document.getElementById('topic-team-link'))");
@@ -72,7 +77,7 @@ test('2039 a refused Agents switch keeps focus, selection and history for local 
   const { f, nav, shell, moves, click, toggle } = await onAgents(t);
   const pane = f.runObservation('topicAgents'), index = shell.places.index;
   const retry = f.get('retry');
-  pane.cards = { prepareToLeave() { retry.focus(); return false; }, dispose() {} };
+  pane.cards = { prepareToLeave() { retry.focus(); return false; }, holdsRetirement: () => false, dispose() {} };
   for (const id of ['t1', 'other']) {
     toggle.focus();
     assert.equal(await click(id), false);
@@ -86,4 +91,44 @@ test('2039 a refused Agents switch keeps focus, selection and history for local 
   await click('other');
   assert.deepEqual(moves, [{ kind: 'topic', id: 'other', message: 'root', land: 'dossier' }]);
   assert.equal(shell.places.index, index, 'no intermediate Feed entry on another topic');
+});
+
+test('2039 Setup can start saving during editor persistence or the final build read', async t => {
+  const { f, nav, shell, moves, click } = await onAgents(t);
+  const pane = f.runObservation('topicAgents'), initial = shell.places.index;
+  let saving = false, checks = 0;
+  pane.day = { inlineSetup: {
+    prepareToLeave() { checks++; return !saving; }, holdsRetirement: () => false,
+  }, dispose() {} };
+  const guard = defer();
+  nav.beforeLeave = () => guard.promise;
+  const first = click('other');
+  assert.equal(checks, 1);
+  saving = true;
+  guard.resolve();
+  await first;
+  assert.deepEqual(moves, [], 'a save started before the shell was asked to move');
+  assert.equal(f.runObservation('topicAgents'), pane);
+  assert.equal(shell.places.index, initial);
+
+  saving = false;
+  let way;
+  const go = shell.go;
+  shell.go = (target, still) => { way = { target, still }; return true; };
+  await click('other', true);
+  assert.equal(way.target.message, 'oldest');
+  const before = checks;
+  saving = true;
+  shell.checkWriting(() => true);
+  assert.equal(checks, before, 'unrelated guards leave Setup alone');
+  assert.throws(() => shell.mayLeave(way), /Keep this page open/);
+  assert.equal(f.runObservation('topicAgents'), pane);
+  assert.equal(nav.current.view, 'agents');
+  assert.equal(shell.places.index, initial);
+
+  saving = false;
+  shell.go = go;
+  assert.equal(await click('other'), true);
+  assert.equal(moves.length, 1);
+  assert.equal(moves[0].message, 'root');
 });

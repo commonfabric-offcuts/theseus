@@ -13677,6 +13677,9 @@ async function initialize() {
   window.addEventListener('focus', noteRead);
   document.addEventListener('visibilitychange', notePageRead);
   window.addEventListener('focus', notePageRead);
+  // The same departure callback reaches the shell before and after its
+  // build read. Keep its identity for the local writing guard.
+  const agentDossierMoves = new WeakSet();
   topicNavigation = new TopicNavigation({ registry, current: route,
     beforeLeave: async (...args) => {
       if (topicKnowledge?.canLeave() === false)
@@ -13687,8 +13690,10 @@ async function initialize() {
       return keepNotebookRenames(...args);
     },
     sending: () => retiringWikiWriters.size > 0 || topicKnowledge?.activeDiscussions?.unprotected,
-    navigateTarget: (target, still, title, started, opening) =>
-      navigateDestination(target, still, title, started, opening, () => marks.leave()) });
+    navigateTarget: (target, still, title, started, opening) => {
+      if (topicAgents && isDossierLanding(target)) agentDossierMoves.add(still);
+      return navigateDestination(target, still, title, started, opening, () => marks.leave());
+    } });
   const place = dossierPaging ? dossierPlace() : null;
   const hasSavedPlace = typeof place?.root === 'string' && Number.isFinite(place.offset);
   holdCardReplyRestores = true;
@@ -13803,7 +13808,9 @@ async function initialize() {
   shell.guard(still => (still && still === registry.localDeparture ? registry.hasUnprotectedLocalWriting : registry.hasUnprotectedWriting) ||
     outcomeTitle?.hasUnprotectedWriting || coverAsks.unprotected ||
     topicKnowledge?.activeDiscussions?.unprotected || retiringWikiWriters.size > 0);
-  shell.guard(() => topicAgents?.day?.inlineSetup?.holdsRetirement() || topicAgents?.cards?.holdsRetirement());
+  shell.guard(still => topicAgents && agentDossierMoves.has(still)
+    ? !mayLeaveTopicAgents(topicAgents)
+    : topicAgents?.day?.inlineSetup?.holdsRetirement() || topicAgents?.cards?.holdsRetirement());
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
   window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal?.close(); revokeMedia(); messageEdit?.writing?.close(); });
   const linkedFeed = openingMessageLink ? $('messages') : null;
@@ -14885,9 +14892,12 @@ function navigateDestination(target, still, title, started, opening, depart) {
   if (!shell.go(target, still, title, started, opening)) shell.leave(routeHref(target));
   return true;
 }
+function isDossierLanding(target) {
+  return target.kind === 'topic' && target.message && !target.act && (target.land === 'dossier' || target.land === true);
+}
+
 function openRailDestination(target, title, options) {
-  if (topicAgents && !options?.popped && target.kind === 'topic' && target.message && !target.act &&
-      (target.land === 'dossier' || target.land === true)) {
+  if (topicAgents && !options?.popped && isDossierLanding(target)) {
     // A title or unread badge chooses Feed. An older move waiting on a
     // save must not take over after this click, even when Setup refuses it.
     topicNavigation?.cancelPending();
