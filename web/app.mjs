@@ -3617,6 +3617,10 @@ function deferRecordFolds(saved) {
   if (changed) feedOf().arrange();
 }
 
+function hasSelectedText(section, selection) {
+  return section && selection?.isCollapsed === false && selection.containsNode(section, true);
+}
+
 function deferredRecordRoots(list, { offscreen = false } = {}) {
   const state = stackState(list);
   const roots = [...state.deferredArrivalFolds?.keys() ?? []];
@@ -3625,8 +3629,7 @@ function deferredRecordRoots(list, { offscreen = false } = {}) {
   const selection = list.ownerDocument.getSelection();
   return roots.filter(root => {
     const section = state.sections.get(root);
-    return !replyPlaceVisible(list, section) &&
-      !(section && selection?.isCollapsed === false && selection.containsNode(section, true));
+    return !replyPlaceVisible(list, section) && !hasSelectedText(section, selection);
   });
 }
 
@@ -3636,6 +3639,32 @@ function applyDeferredRecordFolds(list, roots) {
     const fold = state.deferredArrivalFolds.get(root);
     state.deferredArrivalFolds.delete(root);
     if (state.sections.has(root)) state.arrivalFolds.set(root, fold);
+  }
+}
+
+function releaseFocusedRecordFolds(list) {
+  const state = stackState(list);
+  for (const [root, fold] of state.deferredArrivalFolds) {
+    if (!fold.readingId) continue;
+    const entry = messageEntries.get(fold.readingId);
+    const moved = readingGesture !== fold.gesture;
+    if (!fold.fromSelection && !moved && entry?.contains(document.activeElement)) continue;
+    // A gesture can start a selection across other cards after the snapshot.
+    // Wait for the range to clear before replacing the expanded run.
+    if (hasSelectedText(state.sections.get(root), list.ownerDocument.getSelection())) continue;
+    // The reader may have moved onto another card in the waiting fold.
+    // Keep that card, or the just-released row on a plain blur.
+    const active = entryOf(list, document.activeElement);
+    if (active) fold.archive.delete(active.dataset.id);
+    // A tap on the gutter releases the fold without scrolling. Keep the
+    // same row there, but yield to an actual change of reading position.
+    const samePlace = !moved || window.scrollY === fold.scrollY;
+    const prior = samePlace && entry?.isConnected && inView(entry) ? entry : null;
+    const reading = fold.fromSelection && !moved ? prior ?? active : active ?? prior;
+    keepListAnchor(() => {
+      applyDeferredRecordFolds(list, [root]);
+      feedOf().arrange();
+    }, null, { recordReading: root, replyOpening: reading && inView(reading) ? { node: reading } : null });
   }
 }
 
@@ -3664,6 +3693,14 @@ function afterRecordArrival(saved) {
     } else if (drawn(list, id)) feedArrivals.push(entry);
   }
   const newest = feedArrivals.sort((a, b) => Number(b.dataset.seq) - Number(a.dataset.seq))[0];
+  for (const root of saved.roots) {
+    const fold = state.deferredArrivalFolds?.get(root);
+    if (fold?.readingId) {
+      fold.gesture = saved.gesture;
+      fold.scrollY = window.scrollY;
+      saved.nearBottom = false;
+    }
+  }
   const follow = Boolean(!openingHeld && saved.nearBottom && untouched() && newest && canFollowRecord());
   const offerBelow = (covered = null) => {
     if (!current()) return;
@@ -3727,6 +3764,7 @@ function watchListAnchor() {
     feedHoldRest = null;
     if (!canJumpNew(list)) return;
     if (pressHold.down || anchorDepth || anchorActing) { scheduleFeedHolds(); return; }
+    releaseFocusedRecordFolds(list);
     // The header or cover owns the reading position while it is visible.
     // Offer the arrivals in their held dossiers without compensating the page.
     if (topicHeaderInView()) { offerHeldRepliesAbove(list); return; }
@@ -3865,6 +3903,11 @@ function watchListAnchor() {
   };
   const acts = ['pointerdown', 'click', 'keydown', 'input', 'wheel', 'touchstart', 'touchmove', 'touchend'];
   for (const kind of acts) document.addEventListener(kind, acted, true);
+  list.addEventListener('focusout', scheduleFeedHolds);
+  const selectionChanged = () => {
+    if (stackState(list).deferredArrivalFolds?.size) scheduleFeedHolds();
+  };
+  document.addEventListener('selectionchange', selectionChanged);
   window.addEventListener('scroll', scrolled, { passive: true });
   main.addEventListener('scroll', scrolled, { capture: true, passive: true });
   const resized = () => { acted(); scheduleFeedHolds(); };
@@ -3902,6 +3945,8 @@ function watchListAnchor() {
     clearWritingPlace();
     trimWritingRooms(true);
     for (const kind of acts) document.removeEventListener(kind, acted, true);
+    list.removeEventListener('focusout', scheduleFeedHolds);
+    document.removeEventListener('selectionchange', selectionChanged);
     window.removeEventListener('scroll', scrolled); window.removeEventListener('resize', resized);
     window.visualViewport?.removeEventListener('resize', writingViewportResized);
     window.visualViewport?.removeEventListener('resize', scheduleFeedHolds);

@@ -1,0 +1,191 @@
+// Run with AIM_CHROME (Chrome for Testing) and AIM_PLAYWRIGHT_CORE as in
+// tools/release_check.py. A real live reply must leave the whole run intact.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fixtureControl } from './fixture_control.mjs';
+import { readingSeed } from './topic_reading_native.mjs';
+import { seedMessage } from './posting_seed.mjs';
+
+const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--live', '--freshness', '--agent-colors']);
+const { control, exit } = fixtureControl(fixture);
+
+async function check(page, { origin, actor }, engine, width, select = '') {
+  const topic = `focus-${engine}-${width}${select && '-' + select}`, other = 'aim-core', errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(10000);
+  const ids = await readingSeed(control)(topic, [
+    ['root', { sender: other, join: true, addressees: [actor], body: 'Arrival root.\nIts second line.', read: true }],
+    ...Array.from({ length: 9 }, (_, i) => [`r${i + 1}`, { sender: i % 2 ? 'aim-ux' : other,
+      join: i === 1, reply_to: 'root', addressees: [actor], body: `Arrival reply ${i + 1}.`, read: true }]),
+  ]);
+  await control({ method: 'stack_act', sender: actor, kind: 'message.fold', message_id: ids.r1,
+    operation_id: topic + '-fold', args: { folded: true } });
+  await page.goto(`${origin}/?topic=${topic}`);
+  await page.locator('body[data-ready=true]').waitFor();
+  const stack = page.locator(`#messages .reply-stack[data-stack="${ids.root}"]`);
+  const card = key => stack.locator(`.message-card[data-id="${ids[key]}"]`);
+  const press = locator => width === 390 ? locator.tap() : locator.click();
+  const toggle = stack.locator(':scope > .stack-toggle');
+  if (await toggle.getAttribute('data-state') !== 'open') await press(toggle);
+  await press(stack.locator('.stack-run[aria-expanded=false]'));
+  await card('r1').locator(':scope > .message-folded').waitFor();
+  const record = stack.locator(':scope > .stack-record-toggle:visible');
+  const snapshot = key => card(key).evaluate(node => {
+    const section = node.closest('.reply-stack');
+    const rows = [...section.querySelectorAll('.message-card, .stack-earlier')]
+      .filter(e => e.getClientRects().length && (e === node || e.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const run = section.querySelector('.stack-run[aria-expanded=true]');
+    return { focused: node.contains(document.activeElement), run: run?.getBoundingClientRect().top, rows: rows.map(e => {
+      const body = e.querySelector(':scope > .message-preview');
+      const face = body?.getClientRects().length ? body : e;
+      return [e.dataset.id ?? e.getAttribute('aria-label') ?? e.textContent, face.getBoundingClientRect().top];
+    }) };
+  });
+  const arrive = async name => {
+    const receipt = await seedMessage(control, { method: 'agent_message', operation_id: topic + name,
+      topic_id: topic, source: 'topic', sender: other, addressees: [actor], reply_to: ids.root, body: 'Arrival ' + name });
+    ids[name] = receipt.result.message_id;
+    await card(name).locator(':scope > .message-preview').waitFor();
+    // Observe beyond the 140ms fade, 260ms collapse and 150ms idle release.
+    await page.waitForTimeout(600);
+  };
+  const dragReplies = async () => {
+    // Use the actual text bounds. Dragging across the gap between cards
+    // exercises the browser's own focus and range handling.
+    const point = (key, end) => card(key).locator(':scope > .message-preview').evaluate((body, end) => {
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      let text;
+      while ((text = walker.nextNode()) && !text.data.includes('Arrival reply')) {}
+      if (!text) throw Error('Missing reply text');
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const box = range.getBoundingClientRect();
+      return { x: end ? box.right - 1 : box.left + 1, y: box.top + box.height / 2 };
+    }, end);
+    const start = await point('r2', false), end = await point('r3', true);
+    assert.ok(start.y > 0 && end.y > start.y && end.y < page.viewportSize().height);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 14 });
+    await page.mouse.up();
+    const selected = await page.evaluate(() => document.getSelection().toString());
+    assert.match(selected, /rrival reply 2[\s\S]+Arrival reply 3/);
+    return selected;
+  };
+  const checkSelection = async selected => {
+    assert.equal(await record.count(), 0, 'selecting text holds the expanded run');
+    for (const item of ['r2', 'r3']) assert.ok(await card(item).isVisible());
+    assert.equal(await page.evaluate(() => document.getSelection().toString()), selected);
+    return page.evaluate(() => {
+      document.getSelection().removeAllRanges();
+      return document.activeElement?.closest('.message-card')?.dataset.id ?? null;
+    });
+  };
+  if (select === 'before') {
+    await card('r2').evaluate(node => node.scrollIntoView({ block: 'center' }));
+    const selected = await dragReplies();
+    const endTop = async () => (await snapshot('r3')).rows.at(-1)[1];
+    const before = await endTop();
+    await arrive('n1');
+    const during = await endTop();
+    assert.ok(Math.abs(during - before) <= 1, 'arrival holds the selected reply');
+    await checkSelection(selected);
+    await record.waitFor();
+    assert.equal(await record.getAttribute('aria-expanded'), 'false');
+    assert.ok(await card('r3').isVisible());
+    const after = await endTop();
+    console.log(topic, 'selection end', before, during, after, await record.getAttribute('aria-label'));
+    assert.ok(Math.abs(after - during) <= 1, 'the selection end stays in place on release');
+    assert.deepEqual(errors, []);
+    return;
+  }
+  const receive = async (key, name, count) => {
+    const face = card(key).locator(key === 'r1' ? ':scope > .message-folded' : ':scope > .message-preview');
+    await face.evaluate(node => node.scrollIntoView({ block: 'center' }));
+    await card(key).evaluate(node => node.focus({ preventScroll: true }));
+    await page.waitForFunction(() => !document.querySelector('.record-fold-space'));
+    const before = await snapshot(key);
+    assert.ok(before.focused);
+    assert.equal(before.rows.at(-1)[0], ids[key]);
+    assert.ok(before.rows.at(-1)[1] >= 0 && before.rows.at(-1)[1] < page.viewportSize().height);
+    if (key === 'r1') {
+      assert.equal(before.rows[0][0], ids.root);
+      assert.equal(before.rows.length, 2, 'the opening and folded reply');
+      assert.ok(Number.isFinite(before.run), 'the expanded run ends at its earlier-replies control');
+      assert.equal(await record.count(), 0);
+    }
+    await arrive(name);
+    const after = await snapshot(key);
+    console.log(topic, key, before.rows.at(-1)[1], after.rows.at(-1)[1]);
+    assert.ok(after.focused && await face.isVisible());
+    if (key === 'r1') assert.ok(Math.abs(after.run - before.run) <= 1, 'the earlier-replies control stayed in place');
+    assert.deepEqual(after.rows.map(r => r[0]), before.rows.map(r => r[0]));
+    for (const [i, row] of before.rows.entries()) assert.ok(Math.abs(row[1] - after.rows[i][1]) <= 1,
+      `${topic}: ${row[0]} moved from ${row[1]} to ${after.rows[i][1]}`);
+    assert.equal(await stack.locator('.stack-replies > [data-id]:visible').last().getAttribute('data-id'), ids[name]);
+    assert.equal(await record.count(), count === 7 ? 0 : 1);
+    if (count === 7) assert.ok(await card('root').locator(':scope > .message-preview').isVisible());
+    else assert.equal(await record.getAttribute('aria-label'), '7 earlier messages');
+    let releaseCount = count, retained;
+    if (select === 'after') {
+      // The two read replies were both eligible for the saved fold. A
+      // gesture after arrival must not hide either end of the live range.
+      const selected = await dragReplies();
+      await page.waitForTimeout(600);
+      const focusedId = await checkSelection(selected);
+      // The native drag can leave keyboard focus on one of the two
+      // selected replies. That reply must stay out of the saved Record.
+      const focused = ['r2', 'r3'].find(reply => ids[reply] === focusedId);
+      retained = ['r1', ...(focused ? [focused] : []), 'r8', 'r9', name].map(reply => ids[reply]);
+      if (focused) releaseCount--;
+      console.log(topic, 'focus at release', focusedId, 'expected Record', releaseCount);
+    } else if (engine === 'webkit' && width === 390 && key === 'r1') {
+      const point = await page.evaluate(() => {
+        if (!navigator.maxTouchPoints) return null;
+        for (const y of [innerHeight / 2, innerHeight / 3, innerHeight * 2 / 3]) {
+          for (const x of [3, innerWidth - 4, 8, innerWidth - 9]) {
+            const hit = document.elementFromPoint(x, y);
+            if (hit && !hit.closest('.message-card, button, a, input, textarea, [role="button"], .stack-head')) return { x, y };
+          }
+        }
+      });
+      assert.ok(point, 'touch viewport has a clear margin outside the reply');
+      await page.touchscreen.tap(point.x, point.y);
+      console.log(topic, 'touch release outside r1', point);
+    } else await card(key).evaluate(node => node.blur());
+    await stack.locator(`:scope > .stack-record-toggle[aria-label="${releaseCount} earlier messages"][aria-expanded=false]`).waitFor();
+    if (retained) assert.deepEqual(await stack.locator('.stack-replies > [data-id]:visible')
+      .evaluateAll(nodes => nodes.map(node => node.dataset.id)), retained);
+    assert.equal(await card('root').locator(':scope > .message-preview').isVisible(), false);
+    assert.ok(await face.isVisible());
+    const released = await snapshot(key);
+    console.log(topic, 'release', key, released.rows.at(-1)[1], await record.getAttribute('aria-label'));
+    if (!select) assert.ok(Math.abs(released.rows.at(-1)[1] - before.rows.at(-1)[1]) <= 1, 'release holds the reading position');
+  };
+  await receive('r1', 'n1', 7);
+  if (!select) await receive('r9', 'n2', 8);
+  assert.deepEqual(errors, []);
+}
+
+const failures = [];
+try {
+  const facts = await control({ method: 'ready' });
+  for (const [engine, driver] of Object.entries({ webkit, chromium })) {
+    const browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+    try {
+      for (const [width, select] of [[1280, ''], [390, ''], [1280, 'before'], [1280, 'after']]) {
+        const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 },
+          hasTouch: width === 390, isMobile: width === 390 });
+        try { await check(page, facts, engine, width, select); }
+        catch (error) { failures.push(error); console.error(engine, width, error.message); }
+        finally { await page.close(); }
+      }
+    } finally { await browser.close(); }
+  }
+} finally {
+  fixture.stdin.end();
+  assert.equal((await exit).code, 0);
+}
+if (failures.length) throw new AggregateError(failures, 'Focused reply positions or Record counts changed');

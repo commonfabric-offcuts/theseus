@@ -2404,8 +2404,38 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   if (ids) {
     const fold = { archive: ids, ids: new Set(ids), shown: new Set() };
     for (const item of stack.replies) if (waiting(item)) fold.ids.delete(item.id);
-    if (state.deferredArrivalFolds.has(stack.id)) state.deferredArrivalFolds.set(stack.id, fold);
+    // Keeping just the focused message out of the archive is not enough:
+    // switching to Record also replaces the opening and expanded run above
+    // it. Save the arrival snapshot before that switch can discard the run.
+    const pending = state.deferredArrivalFolds.get(stack.id);
+    if (level === 'open' && state.replyPlaces.has(stack.id) && (!pending || pending.readingId)) {
+      // Match the feed's reading anchor at the moving end of a selection.
+      // Dragging text need not leave keyboard focus on either reply.
+      const visibleReply = node => node && stack.replies.find(item => {
+        const entry = byId.get(item.id);
+        return entry?.contains(node) && inViewport(entry, doc);
+      });
+      const selected = ranges.length && (visibleReply(selection.focusNode) || visibleReply(selection.anchorNode));
+      const reading = selected || visibleReply(doc.activeElement);
+      if (reading) {
+        fold.readingId = reading.id;
+        fold.fromSelection = Boolean(selected);
+      }
+    }
+    // A second arrival can beat the idle release while the reader selects
+    // text elsewhere in the run. Keep the new snapshot waiting too.
+    if (pending?.readingId && !fold.readingId && ranges.length) {
+      const section = state.sections.get(stack.id);
+      if (section && ranges.some(range => range.intersectsNode(section))) {
+        fold.readingId = pending.readingId;
+        fold.fromSelection = true;
+      }
+    }
+    if (fold.readingId || pending && !pending.readingId) state.deferredArrivalFolds.set(stack.id, fold);
     else {
+      // Focus can leave just before a second arrival, ahead of the idle
+      // release. Apply the new snapshot instead of stranding the first one.
+      if (pending) state.deferredArrivalFolds.delete(stack.id);
       for (const id of fold.ids) if (!state.landingPeeks.has(id)) state.peeked.delete(id);
       state.arrivalFolds.set(stack.id, fold);
     }
