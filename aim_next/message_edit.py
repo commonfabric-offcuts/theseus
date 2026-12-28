@@ -138,10 +138,23 @@ EDIT_SESSION_OCCUPIED = ("SELECT EXISTS (SELECT 1 FROM message_edit_sessions WHE
 # run's random nonce; commands and open_media run with none. marks maps each token number this run handed out to the
 # (message_id, revision) whose words follow it.
 class Reading:
-    __slots__ = ("agent", "now", "held", "nonce", "marks", "marking")
+    __slots__ = ("agent", "started_ms", "held", "nonce", "marks", "marking", "clock_used")
 
     def __init__(self, agent, now, held, nonce, marking=True):
-        self.agent, self.now, self.held, self.nonce, self.marks, self.marking = agent, now, held, nonce, {}, marking
+        self.agent, self.started_ms, self.held = agent, now, held
+        self.nonce, self.marks, self.marking = nonce, {}, marking
+        self.clock_used = False
+
+    @property
+    def now(self):
+        # An answer based on time (e.g. a snooze) can change without a commit.
+        self.clock_used = True
+        return self.started_ms
+
+    @property
+    def held_after(self):
+        # The exposure boundary rechecks edit holds separately.
+        return self.started_ms - _hold_ms()
 
 
 reading = contextvars.ContextVar("reading", default=None)

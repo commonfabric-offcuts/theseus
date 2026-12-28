@@ -1,0 +1,527 @@
+diff --git a/web/action-timing.mjs b/web/action-timing.mjs
+index 16777e4d6128f83a7cbfbcb080393ffbf5889908..a3d55fe5a506649d03ba3b5d534a05eba2983999 100644
+--- a/web/action-timing.mjs
++++ b/web/action-timing.mjs
+@@ -1,3 +1,4 @@
++import { switchProbes, readProbes } from './switch-probe.mjs';
+ // Own-action observations. No ambient "last action", writing, or awaited report.
+ const copy = value => structuredClone(value);
+ const realTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
+@@ -620,6 +621,8 @@ export class TopicOpeningTiming {
+     if (this.finished) return;
+     const started = this.clock();
+     const transport = new OpeningReadTransport(this.clock);
++    const observe = switchProbes.get(this)?.request(view);
++    if (observe) readProbes.set(transport, observe);
+     let end, ended, captured = false;
+     const capture = () => {
+       if (captured) return;
+@@ -651,7 +654,14 @@ export class TopicOpeningTiming {
+   }
+
+   cardsShown() {
+-    this.firstCard ??= new Promise(resolve => this.paint(() => this.paint(() => resolve(this.clock()))));
++    this.firstCard ??= new Promise(resolve => {
++      const probe = switchProbes.get(this);
++      probe?.mark('armed');
++      this.paint(() => {
++        probe?.mark('frame1');
++        return this.paint(() => resolve(this.clock()));
++      });
++    });
+   }
+
+   burstAnswered() { this.burstTime ??= this.clock(); }
+@@ -706,6 +716,7 @@ export class TopicOpeningTiming {
+       }
+       if (actions) await actions.reportOpening(row, send);
+       else await send(row);
++      if (!outcome && this.kind === 'switch') switchProbes.get(this)?.publish(this, row, ready, firstCard);
+     };
+     this.later(() => publish().catch(() => {}));
+   }
+diff --git a/web/api.mjs b/web/api.mjs
+index 8f49bfd32ee7e77ba5607cd53c773b449f7bf6e7..2d6be5d4867fb2850709a5ee90c5cda4bbabe35e 100644
+--- a/web/api.mjs
++++ b/web/api.mjs
+@@ -1,3 +1,4 @@
++import { readProbes } from './switch-probe.mjs';
+ import { readCauseLabel } from './read-cause.mjs';
+ import { SharedReadTiming, timingCall } from './action-timing.mjs';
+ import { POSITION_FORMAT, offeredPositionFormat, expandPositions } from './dossier-positions.mjs';
+@@ -669,10 +670,11 @@ export class Api {
+     if (path === '/api/view') timingCall(timing, 'mark', 'followup_read', fields);
+     timingCall(timing, 'mark', 'fetch_dispatch', { ...fields, call });
+     if (path === '/api/view') this.openingTiming?.starAttempt?.(data.name);
+-    let response;
++    let response, attempt;
+     try {
+       response = await receive(() => {
+         observation?.dispatch();
++        attempt = readProbes.get(observation)?.();
+         return this.fetcher(url, {
+           method: data === undefined ? 'GET' : 'POST',
+           credentials: 'same-origin', cache: 'no-store',
+@@ -694,6 +696,7 @@ export class Api {
+       throw failure;
+     }
+     timingCall(timing, 'mark', 'response_headers', fields);
++    if (attempt) attempt.headers = performance.now();
+     try {
+       const header = response.headers?.get?.('Server-Timing') ?? '';
+       for (const [metric, name] of [['aim_admission', 'server_admission'], ['aim_store', 'server_store']]) {
+@@ -706,6 +709,7 @@ export class Api {
+       }
+     } catch { /* Optional observations cannot refuse an action. */ }
+     let body;
++    if (attempt) attempt.jsonStart = performance.now();
+     try { body = await receive(() => response.json()); } catch (error) {
+       if (!signal?.aborted && !isReadCancellation(error)) observation?.failure('failed');
+       const failure = new AttemptError(view ? readMessage(view) : 'Theseus returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
+@@ -713,10 +717,13 @@ export class Api {
+       throw failure;
+     }
+     timingCall(timing, 'mark', 'response_decoded', fields);
++    if (attempt) attempt.decoded = performance.now();
+     try {
+       const exact = tagged && globalThis.performance?.getEntriesByName?.(new URL(url, globalThis.location?.href).href, 'resource');
+       if (exact?.length === 1 && exact[0].requestStart > 0 && exact[0].fetchStart > 0)
+         timingCall(timing, 'mark', 'resource_stall', { ...fields, duration_ms: Math.max(0, exact[0].requestStart - exact[0].fetchStart) });
++      if (attempt && exact?.length === 1 && exact[0].responseEnd > 0)
++        attempt.bodyEnd = exact[0].responseEnd;
+     } catch { /* Missing/evicted entries are unavailable, never estimated. */ }
+     body = publicAnswer(body, view);
+     if (body?.error?.code === 'RESYNC_REQUIRED') this.live?.cancelDraft();
+diff --git a/web/app.mjs b/web/app.mjs
+index 00e9a9a0cded33a59bac60d891bb4f07d5a8c3e1..c1b4ddb7e5334cd9b1f90e9ad0e0201db4a06639 100644
+--- a/web/app.mjs
++++ b/web/app.mjs
+@@ -1,3 +1,4 @@
++import { SwitchProbe, switchProbes, takeProbe } from './switch-probe.mjs';
+ import { DirectMessages, directAddress } from './direct-messages.mjs';
+ import { PersonPage, privatePartner } from './person-pages.mjs';
+ import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoots, visibleWaitTotal, waitTotal, waitWords } from './dossier-waits.mjs';
+@@ -4730,7 +4731,10 @@ function paintViews(kind, reactionId = null) {
+   const reading = kind === 'messages' ? readingLatest($('messages'), id => messageEntries.get(id)) : null;
+   if (kind === 'messages' && views.windowOptions) { releaseWindowReferences(); syncDossierHeads(); }
+   // Newest first, so where each new card goes is at or after where the one before it went.
++  const paintProbe = kind === 'messages' ? switchProbes.get(menu) : null;
++  paintProbe?.mark('mapStart');
+   const renderedMessages = kind === 'messages' ? feedMessages() : null;
++  paintProbe?.mark('mapEnd');
+   const arriving = renderedMessages && arrivalsForFeed;
+   const delayedReplies = new Set();
+   const arrivals = arriving && new Set();
+@@ -4758,6 +4762,7 @@ function paintViews(kind, reactionId = null) {
+     !messageEntries.size && !hasPendingSendCards(list) ? [] : null;
+   let following = list.firstElementChild;
+   const messages = renderedMessages;
++  paintProbe?.mark('cardsStart');
+   for (const item of messages ? [...messages.values()].sort((a, b) => b.seq - a.seq) : []) {
+     let card = messageEntries.get(item.id);
+     if (!card) {
+@@ -4788,6 +4793,7 @@ function paintViews(kind, reactionId = null) {
+     if (views.dossierPaging && bootstrap.actor_kind === 'human') views.learnDossierReply(item);
+   }
+   if (kind === 'messages') {
++    paintProbe?.mark('cardsBuilt');
+     syncDossierHeads();
+     messageWindows?.sync(arrivals);
+     // A direct answer settles the Ask before the folded summary is drawn.
+@@ -4795,13 +4801,19 @@ function paintViews(kind, reactionId = null) {
+     const delayedArrivals = [...delayedReplies].filter(id => arriving?.has(id));
+     arrivalsForFeed = delayedArrivals.length ? new Set(delayedArrivals) : null;
+     const items = [...views.messages.values()];
++    paintProbe?.mark('arrangeStart');
+     feedOf().arrived(delayedReplies.size ? items.filter(item => !delayedReplies.has(item.id)) : items,
+       reading, firstEntries, arrivals);
++    paintProbe?.mark('arrangeEnd');
+     if (recordArrival) deferRecordFolds(recordArrival);
+   }
+   if (kind === 'messages') {
+     movedDossiers.paint($('messages'), views.movedPointers ?? []);
+-    placeLine(); menu?.paint(undefined, { openingFeed }); paintDossierSourceStatus();
++    placeLine();
++    paintProbe?.mark('menuStart');
++    menu?.paint(undefined, { openingFeed });
++    paintProbe?.mark('menuEnd');
++    paintDossierSourceStatus();
+   }
+   if (kind === 'messages') {
+     paintMessageContext(); syncCardReplies(); paintSubmittedWriting();
+@@ -10122,8 +10134,10 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
+     paging.topicVersion = page.relevant_versions.topic;
+   }
+   if (!recovering) paging.cursor = cursor;
++  if (initial) switchProbes.get(menu)?.mark('merged');
+   paintDossierCounts(page, paging, initial);
+   paintViews('messages');
++  if (initial) switchProbes.get(menu)?.mark('paintReturned');
+   if (paging.hasEvicted) refreshDossierCounts(true);
+   return true;
+ }
+@@ -12364,6 +12378,7 @@ async function initialize() {
+   window.addEventListener('pagehide', event => { if (!event.persisted) client.readNotices.dispose(); });
+   const openTiming = shell.openingTiming?.(thisRun);
+   api.openingTiming = openTiming;
++  const openingProbe = switchProbes.get(openTiming);
+   openTiming?.modulesRan(openTiming.kind === 'cold' ?
+     document.querySelector('script[type="module"][src]')?.src : null, appStarted);
+   const cachedRun = shell.cachedRun, arrivalRoute = shell.begun;
+@@ -12375,6 +12390,7 @@ async function initialize() {
+     if (supersededOpening()) return;
+     bootstrap = preparedBootstrap ?? await api.bootstrap();
+     if (preparedBootstrap) api.adoptReadFormats(preparedBootstrap);
++    openingProbe?.mark('bootstrapAccepted');
+   }
+   catch (error) {
+     if (sessionRefused(error)) {
+@@ -12734,6 +12750,7 @@ async function initialize() {
+   // Consume the prepared snapshot once, under the same run and identity checks
+   // as a plain opening. A missing or incompatible snapshot keeps the old path.
+   const preparedSnapshot = openingId === topicId && !notebookReturning() ? await preparedOpening?.snapshot(bootstrap) : null;
++  openingProbe?.mark(preparedSnapshot ? 'preparedSnapshot' : 'noSnapshot');
+   if (retired || supersededOpening()) return;
+   const loadOpening = () => preparedSnapshot === undefined
+     ? readTopicOpening(api, bootstrap, topicId, undefined, shell.forYouDismissals, anchored) : preparedSnapshot;
+@@ -12859,8 +12876,10 @@ async function initialize() {
+     read: (name, args) => api.view(name, args, { readClass: 'background' }).then(answer => checkedView(answer, bootstrap.instance_id)),
+     current: () => views === headViews && !registry?.disposed && !topicUnavailable && !authorityReviewPending(),
+     changed: () => paintViews('messages') });
++  openingProbe?.mark('headerStart');
+   const result = opening?.header ?? await firstTopicRead('topic', { topic_id: topicId }); topic = result.topic;
+   views.topic = topic; views.participants = result.participants;
++  openingProbe?.mark('headerInstalled');
+   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
+   const partner = privatePartner(topic, result.participants, bootstrap.actor);
+   if (partner) {
+@@ -13042,6 +13061,7 @@ async function initialize() {
+     throw error;
+   }
+   openTiming?.burstAnswered();
++  openingProbe?.mark(opening && !partner ? 'snapshotFeed' : 'otherFeed');
+   const teamLink = $('topic-team-link');
+   let keptRead = 0;
+   const paintWorkspace = workspace => {
+@@ -13843,6 +13863,7 @@ async function initialize() {
+     // The reaction row's Show all uses the same whole-message action as ⋯.
+     clipped: (card, item) => Boolean(cardScroll?.clipped(card, item)),
+     showFull: (card, item) => run(() => cardScroll.showFull(card, item)) });
++  if (openingProbe) switchProbes.set(menu, openingProbe);
+   // The Reader's 👍 is a reply of one thumb, whether the reply is its quiet
+   // line or being written: once Core holds it the Reader closes, as after
+   // Send, keeping what the reply holds. Refused, or taken back, it stays.
+@@ -14089,7 +14110,9 @@ async function initialize() {
+   }
++  openingProbe?.mark(dossierPaging ? 'admit' : 'otherPage');
+   if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
+   else views.messagesPage(messageAnswer, { initial: true });
+   if (memoryAnswer) views.memoryPage(memoryAnswer, { initial: true });
++  openingProbe?.mark('installed');
+   if (messageAnswer.items?.length) openTiming?.cardsShown();
+   if (openingBackground) {
+     const release = openingBackground.release;
+@@ -14351,7 +14374,11 @@ async function initialize() {
+     });
+   }
+   const forYouMedia = watchForYouViewport();
+-  if (messageWindows) menu.paint();
++  if (messageWindows) {
++    openingProbe?.mark('windowMenuStart');
++    menu.paint();
++    openingProbe?.mark('windowMenuEnd');
++  }
+   if (messageWindows || forYouMedia?.matches) {
+     const restore = () => run(async () => {
+       void run(openForYouWindow);
+@@ -15116,6 +15143,8 @@ function navigateDestination(target, still, title, started, opening, depart) {
+ }
+ // from: the link pressed, which takes the focus back when the Reader closes.
+ async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false, railMove = null, outcomeChoice = null, draftOpening = null } = {}) {
++  const departureProbe = takeProbe(target) ?? new SwitchProbe();
++  departureProbe.mark('destination');
+   const landing = ++landingSerial;
+   const wikiRoute = isKnowledgeRoute(target);
+   if (target.kind === 'topic' && target.id === topic?.id && views) {
+@@ -15264,6 +15293,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
+   // monogram may open a Conversation or the legacy outcome home.
+   const opening = draftOpening ? { draftOpening } : outcomeChoice ? { outcomeChoice } : railMove ? { railMove } :
+     target.kind === 'topic' ? noteOpening : null;
++  switchProbes.set(target, departureProbe);
+   const pending = topicNavigation.openTarget(target, title, opening);
+   const serial = topicNavigation.serial;
+   // A press on a rail row whose move went nowhere (the place being read, or a
+diff --git a/web/in-place-navigation.mjs b/web/in-place-navigation.mjs
+index ee23c0f638200446485d6d2e3d45aff4d8d13e16..fc39910dff2b8ef1e1c49098cb22113045e2e8b0 100644
+--- a/web/in-place-navigation.mjs
++++ b/web/in-place-navigation.mjs
+@@ -1,3 +1,4 @@
++import { SwitchProbe, switchProbes, readProbes } from './switch-probe.mjs';
+ import { linkHref, railLinkGestures } from './rail-links.mjs';
+ // Moving between topics, Conversations, outcomes and Outcomes home without the
+ // page loading again (items 272 and 901; docs/rails.md). The outline on the left
+@@ -185,15 +186,20 @@ export async function servedBuild(fetcher = (...args) => globalThis.fetch(...arg
+   const deadline = new Deadline(5000, 'The build check did not answer.');
+   try {
+     return await deadline.bound((async () => {
++      const attempt = readProbes.get(this)?.();
++      readProbes.delete(this);
+       const response = await fetcher('/api/build', {
+         cache: 'no-store', credentials: 'same-origin', signal: deadline.signal
+       });
++      if (attempt) attempt.headers = performance.now();
+       if (response.status >= 500) return undefined;
+       if (!response.ok) return null;
++      if (attempt) attempt.jsonStart = performance.now();
+       const body = await response.json().catch(error => {
+         if (error.name === 'SyntaxError') return null;
+         throw error;
+       });
++      if (attempt) attempt.decoded = performance.now();
+       return typeof body?.build === 'string' && body.build ? body.build : null;
+     })());
+   } catch { return undefined; }
+@@ -739,6 +745,8 @@ export class Shell {
+   // (TopicNavigation.openTarget), asked again where the move is made (decide).
+   go(target, still = () => true, title, started = globalThis.performance?.now() ?? 0, noteOpening = null) {
+     this.railNameDeparture = null;
++    const probe = switchProbes.get(still);
++    probe?.mark('go');
+     const from = this.route(), popped = this.popping;
+     this.popping = null;
+     if (this.peopleFenced) return true;
+@@ -754,6 +762,7 @@ export class Shell {
+     const began = popped ? null : this.by === 'keys' ? at : this.pressed;
+     for (const listener of this.listeners) listener.leaving?.(began);
+     const timing = noteOpening?.timing ?? (this.win?.performance && ['topic', 'conversation'].includes(target.kind) ? new TopicOpeningTiming('switch', { started }) : null);
++    if (probe && timing) switchProbes.set(timing, probe);
+     const way = { target, popped, still, title, timing, noteOpening, landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page', writing: !popped && this.writeTo === routeKey(target) };
+     const openingTopicId = openingTopic(target);
+     way.keepSource = Boolean(openingTopicId && !target.act && !way.writing && !noteOpening?.confirm);
+@@ -865,6 +874,7 @@ export class Shell {
+           if (!buildWait?.signal.aborted) throw error;
+           this.reconnecting(false);
+         }
++        switchProbes.get(way.timing)?.mark('buildGate');
+         waitingForBuild = false;
+         if (retried) {
+           this.dropOpening();
+@@ -879,6 +889,7 @@ export class Shell {
+           // cancellation also stops a wait for a response that never arrives.
+           const [fresh, destination] = await waitForRead(
+             Promise.allSettled([opening.bootstrap, snapshot]), controller.signal);
++          switchProbes.get(way.timing)?.mark('joined');
+           if (destination.status === 'rejected') throw destination.reason;
+           if (fresh.status === 'rejected') throw fresh.reason;
+           if (fresh.value.build !== this.build) {
+@@ -938,6 +949,7 @@ export class Shell {
+     }
+   }
+   prepareOpening(way) {
++    switchProbes.get(way.timing)?.mark('prepare');
+     const topicId = openingTopic(way.target), previous = this.handles?.bootstrap;
+     const token = this.handles?.api?.token;
+     if (this.peopleFenced || way.writing || !topicId || !token || previous?.build !== this.build || !supportsAdmission(previous)) return;
+@@ -1020,6 +1032,8 @@ export class Shell {
+       if (back) await back;
+       if (!current()) break;
+       const ended = timing?.read('build');
++      // servedBuild takes the attempt synchronously, before its first await.
++      readProbes.set(this, switchProbes.get(timing)?.request('build'));
+       try { build = await this.served(); }
+       finally { ended?.(); }
+       if (!current() || build !== undefined) break;
+@@ -1244,6 +1258,12 @@ export class Shell {
+   cameBack() { if (!this.leaving) return; this.leaving = false; this.reads.stay(); }
+   // The newest ask while no run is up stands for every one before it.
+   owe(ask) {
++    if (ask.open) {
++      const probe = new SwitchProbe();
++      probe.mark('openQueued');
++      switchProbes.set(ask, probe);
++    }
++    if (ask.go) switchProbes.get(ask.still)?.mark('goQueued');
+     if (ask.open || ask.go || ask.pop) this.page?.openingRead?.abort();
+     this.topicPreview?.close();
+     this.cancelTopicCreationPaint();
+@@ -1267,6 +1287,12 @@ export class Shell {
+   // The run is up: what was asked meanwhile is done now, through its guard.
+   async settle(owed) {
+     if (this.peopleFenced) { owed.resolve?.(false); return; }
++    if (owed.go) switchProbes.get(owed.still)?.mark('goResumed');
++    if (owed.open && switchProbes.has(owed)) {
++      const probe = switchProbes.get(owed);
++      probe.mark('openResumed');
++      switchProbes.set(owed.open, probe);
++    }
+     if (owed.go) { this.go(owed.go, owed.still, owed.title, owed.started, owed.noteOpening); return; }
+     if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title, owed.options)); return; }
+     if (owed.topicView) {
+diff --git a/web/message-menu.mjs b/web/message-menu.mjs
+index edf98c6c22ebb427d085387f43af88e2e2ae6195..77edde0cde144aa14005903b2c0cd5998ed05b91 100644
+--- a/web/message-menu.mjs
++++ b/web/message-menu.mjs
+@@ -1,3 +1,4 @@
++import { switchProbes } from './switch-probe.mjs';
+ import { dismissMenuUndos } from './toast-tray.mjs';
+ import { onLayout, swipeLanding } from './after-paint.mjs';
+ import { menuColorSwatches } from './color-picker.mjs';
+@@ -426,6 +427,8 @@ export class MessageMenu {
+     const paintTools = () => {
+       const landing = swipeLanding(doc.defaultView);
+       if (landing) { landing.then(() => onLayout(doc.defaultView, paintTools)); return; }
++      const probe = switchProbes.get(this);
++      probe?.mark('toolsReadStart');
+       toolFrame = null;
+       const changed = resizeTools ? this.cardEntries() : [...toolEntries];
+       toolEntries.clear();
+@@ -441,10 +444,13 @@ export class MessageMenu {
+         if (entry === this.lit && state.full !== this.barActions?.full) clippingChanged = true;
+         tools.push([card, state]);
+       }
++      probe?.mark('toolsReadEnd');
+       return () => {
++        probe?.mark('toolsWriteStart');
+         for (const [card, state] of tools) this.paintCardTools(card, state);
+         if (clippingChanged) this.paintBar();
+         else this.place();
++        probe?.mark('toolsWriteEnd');
+       };
+     };
+     const refreshTools = entry => {
+diff --git a/web/switch-probe.mjs b/web/switch-probe.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..eaad9b17e15bfbde6e117e94950d08a9d9b0b00b
+--- /dev/null
++++ b/web/switch-probe.mjs
+@@ -0,0 +1,55 @@
++// Local Chrome diagnostic overlay only. Match the event being dispatched,
++// never a prior click, route string, rounded clock value or current page.
++const clicks = new WeakMap();
++globalThis.addEventListener?.('click', event => clicks.set(event, performance.now()), { capture: true, passive: true });
++export const switchProbes = new WeakMap();
++export const readProbes = new WeakMap();
++export function takeProbe(key) {
++  const probe = switchProbes.get(key);
++  switchProbes.delete(key);
++  return probe;
++}
++
++const required = new Set(['bootstrap', 'topic_opening', 'build']);
++let serial = 0;
++
++export class SwitchProbe {
++  number = ++serial;
++  click = clicks.get(globalThis.event) ?? null;
++  events = [];
++  requests = [];
++  dropped = 0;
++
++  mark(name, at) {
++    if (this.closed) return;
++    if (this.events.length < 256) this.events.push([name, at ?? performance.now()]);
++    else this.dropped++;
++  }
++
++  request(view) {
++    if (!required.has(view)) return;
++    if (this.requests.length >= 96) { this.dropped++; return; }
++    const request = { view, attempts: [] };
++    this.requests.push(request);
++    return () => {
++      if (request.attempts.length >= 32) { this.dropped++; return; }
++      const attempt = { dispatch: performance.now(), bodyEnd: null };
++      request.attempts.push(attempt);
++      return attempt;
++    };
++  }
++
++  publish(timing, row, ready, firstCard) {
++    // Copy the exact existing endpoints after the normal report. Only read
++    // classifications and numeric measurements leave the local owners.
++    this.closed = true;
++    try {
++      const reads = row.reads.filter(r => required.has(r.view));
++      const detail = { number: this.number, started_ms: row.started_ms, click: this.click, start: timing.start,
++        script: timing.scriptTime ?? null, burst: timing.burstTime ?? null, ready, frame2: firstCard,
++        events: this.events, requests: this.requests, reads, dropped: this.dropped + row.dropped_reads,
++        busyFallbacks: row.busy_fallbacks };
++      performance.mark('theseus.switch', { detail });
++    } catch { /* A missing browser diagnostic cannot fail a switch. */ }
++  }
++}
+diff --git a/web/topic-navigation.mjs b/web/topic-navigation.mjs
+index f71efaa2757ab555a4e92064d28b65ccca3eeeab..b44f586decceafd539bcfea3f87b48f81ff1bce9 100644
+--- a/web/topic-navigation.mjs
++++ b/web/topic-navigation.mjs
+@@ -1,3 +1,4 @@
++import { switchProbes, takeProbe } from './switch-probe.mjs';
+ import { linkHref, railLink } from './rail-links.mjs';
+ import { appendRailClock, clockLines } from './coming-up-clock.mjs';
+ import { waitTotal, validWaitCounts, needsYou, needWords } from './dossier-waits.mjs';
+@@ -499,9 +500,12 @@ export class TopicNavigation {
+   async openTarget(destination, title = destination.kind, noteOpening = null) {
+     const started = globalThis.performance?.now() ?? 0;
+     const destinationKey=routeKey(destination);
++    const probe = takeProbe(destination);
++    probe?.mark('target', started);
+     const request = ++this.serial;
+     if (destinationKey === routeKey(this.current)) return false;
+     if(this.beforeLeave){await this.beforeLeave(destinationKey,title);if(request!==this.serial)return false;}
++    probe?.mark('beforeLeaveEnd');
+     // still: the guard's last look, handed to the move, which asks it again where it is made (a move in place may
+     // wait first, in-place-navigation.mjs). Without writing owners there is nothing for it to look at.
+     const navigate = (still = () => true) => this.navigateTarget ? this.navigateTarget(structuredClone(destination), still, title, started, noteOpening) :
+@@ -541,10 +545,12 @@ export class TopicNavigation {
+     try {
+       sendGuard();
+       if (!imagesAttached()) throw Error('Stayed here: finish, retry, or remove the selected image before changing topics.');
++      probe?.mark('flushStart');
+       const saves = Promise.allSettled(snapshots.map(s => s.needsSave ? registry.flush(s.editor, { switching: local }) : null));
+       // A pending save or send already has its own journaled operation.
+       // Keep the current text and image bytes outside that network queue.
+       const results = local ? null : await saves;
++      probe?.mark(local ? 'flushLaunched' : 'flushSettled');
+       if (request !== this.serial) return false;
+       if (!same()) throw Error('Writing changed while saving. Stayed here; choose the topic again when ready.');
+       for (let n = 0; results && n < snapshots.length; ++n) {
+@@ -557,8 +563,10 @@ export class TopicNavigation {
+       }
+       // Rewriting a restored save takes a storage transaction before the
+       // destination can start reading. Keep checking that card in same().
++      probe?.mark('keepStart');
+       try { await registry.keepEditorsLocal(snapshots.filter(s => !s.savedCard).map(s => s.editor)); }
+       catch (cause) { throw localFailure(cause); }
++      probe?.mark('keepEnd');
+       if (request !== this.serial) return false;
+       if (local && snapshots.some(s => s.needsSave || s.editor.submissions.some(item =>
+           !item.detached && item.status !== 'confirmed'))) {
+@@ -578,6 +586,8 @@ export class TopicNavigation {
+       };
+       if (!still()) return false;
+       if (local) registry.localDeparture = still;
++      if (probe) switchProbes.set(still, probe);
++      probe?.mark('departureReady');
+       if (noteOpening?.confirm) return (await navigate(still)) !== false;
+       navigate(still); return true;
+     } catch (error) {
+diff --git a/web/topic-opening.mjs b/web/topic-opening.mjs
+index fb439f6cfbd032f920eb2c644a998c0f7b6e2591..4179f6a676b12b679d7c47747acb444afa1f752c 100644
+--- a/web/topic-opening.mjs
++++ b/web/topic-opening.mjs
+@@ -1,3 +1,4 @@
++import { switchProbes } from './switch-probe.mjs';
+ import { checkedView, readFailure, scopedChangesPage, supportsAdmission } from './freshness.mjs';
+ import { actionReporter } from './action-timing.mjs';
+ import { attemptOf, isReadCancellation, sessionRefused } from './api.mjs';
+@@ -45,7 +46,9 @@ export async function readTopicOpening(api, bootstrap, topicId, options, dismiss
+     if (['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW'].includes(code)) return null;
+     throw error;
+   }
+-  return confirmTopicOpening(answer, bootstrap, topicId, messageId);
++  const snapshot = confirmTopicOpening(answer, bootstrap, topicId, messageId);
++  switchProbes.get(api.openingTiming)?.mark(snapshot ? 'confirmed' : 'unconfirmed');
++  return snapshot;
+ }
+
+ // Record only authenticated terminal attempts. The refused destination is
