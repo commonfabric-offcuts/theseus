@@ -6,18 +6,33 @@ import { expression783, assertLook783, assertWords783, WORDS783, page783 } from 
 import { coverSheet } from '../web/dossier-cover.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { names783, coverChecks783 } from './cover_783_native.mjs';
-const good = {first:true,visible:true,background:'rgb(1, 2, 3)',folderBackground:'rgb(1, 2, 3)',shadow:'rgb(0, 0, 0) 0px 1px 3px inset, rgb(255, 255, 255) 0px -1px 0px inset',
+const good = {first:true,visible:true,background:'rgb(9, 11, 11)',folderBackground:'rgb(235, 232, 223)',shadow:'none',
+  borders:Array(4).fill('1px solid rgb(37, 45, 44)'),
   cover:{top:60,bottom:150,left:8,right:300,width:292,height:90},tab:{bottom:60},folder:{left:0,right:310},faces:[{top:151}],overflow:0,
   stands:WORDS783.stands,payload:WORDS783.payload,waits:['Waits on you '+WORDS783.wait+'Default: '+WORDS783.default+'.'],links:[{text:'Source message',href:'/?topic=t&message=a'}]};
 const clone = x=>structuredClone(x);
 test('783 geometry tolerances catch wrong ordering, containment, overflow, face overlap and visibility',()=>{
   assertLook783(good);assertWords783(good);
   for(const mutate of [a=>a.first=false,a=>a.cover.top=58,a=>a.cover.left=-2,a=>a.cover.right=312,a=>a.faces[0].top=148,a=>a.overflow=2,a=>a.visible=false,
-    a=>a.shadow=a.shadow.replace('3px','30px'),a=>a.background='rgb(99, 99, 99)',a=>a.shadow='none',a=>a.shadow=a.shadow.replaceAll('inset','')]) {
+    a=>a.background=a.folderBackground,a=>a.shadow='rgb(0, 0, 0) 0px 1px 3px inset, rgb(255, 255, 255) 0px -1px 0px inset',
+    a=>a.shadow='rgb(0, 0, 0) 0px 8px 12px',a=>delete a.borders]) {
     const bad=clone(good);mutate(bad);assert.throws(()=>assertLook783(bad),{name:'AssertionError'});
   }
   const boundary=clone(good);boundary.cover.top=59;boundary.cover.left=-1;boundary.cover.right=311;boundary.faces[0].top=149;boundary.overflow=1;assertLook783(boundary);
   for(const k of ['stands','payload','waits','links']) {const a=clone(good);a[k]=k==='waits'||k==='links'?[]:'changed';assert.throws(()=>assertWords783(a));}
+});
+test('783 every cover edge uses the dark rail line in either folder theme',()=>{
+  for(const folderBackground of ['rgb(235, 232, 223)','rgb(42, 53, 56)']) {
+    const at={...good,folderBackground};
+    assertLook783(at);
+    assert.throws(()=>assertLook783({...at,background:folderBackground}),{oracle783:'783.panel'});
+    for(const [index,side] of ['top','right','bottom','left'].entries()) {
+      for(const border of ['0px none rgb(37, 45, 44)','2px solid rgb(37, 45, 44)','1px dashed rgb(37, 45, 44)','1px solid rgb(0, 0, 0)']) {
+        const bad=clone(at);bad.borders[index]=border;
+        assert.throws(()=>assertLook783(bad),{oracle783:'783.border-'+side});
+      }
+    }
+  }
 });
 function pageModel() {
   const rect=(b)=>({getBoundingClientRect:()=>b,getClientRects:()=>[b]});
@@ -28,13 +43,31 @@ function pageModel() {
   const folder={...rect(good.folder),dataset:{fold:'folded'},firstElementChild:cover,querySelector:s=>s.includes('dossier-cover')?cover:s==='.stack-head'?rect({bottom:60}):null,querySelectorAll:s=>s==='.message-card'?[card]:[]};
   const reader={...folder,...rect({bottom:50}),open:true};
   const cite={}; const document={activeElement:cite,documentElement:{scrollWidth:320},querySelector:s=>s==='cite'?cite:s==='toggle'?{dataset:{state:'folded'}}:s.includes('stack-name')?{textContent:'Literal dossier 783'}:s.includes('data-id="private"')?null:s.includes('data-id="lone"')?card:s==='#reader-cover'?reader:s==='#source-body'?rect({top:51}):s.startsWith('script')?{src:'/b/stamp/app.mjs'}:folder,querySelectorAll:()=>[card]};
-  return {document,innerWidth:320,getComputedStyle:e=>({backgroundColor:good.background,boxShadow:good.shadow})};
+  const style={backgroundColor:good.background,boxShadow:good.shadow};
+  for(const side of ['Top','Right','Bottom','Left']) {
+    style['border'+side+'Width']='1px';
+    style['border'+side+'Style']='solid';
+    style['border'+side+'Color']='rgb(37, 45, 44)';
+  }
+  return {document,innerWidth:320,getComputedStyle:e=>e===cover?style:{backgroundColor:good.folderBackground}};
 }
+test('783 generated expression measures each edge independently',()=>{
+  const script=new vm.Script(expression783('r'));
+  for(const side of ['Top','Right','Bottom','Left']) {
+    const model=pageModel();
+    const cover=model.document.querySelector('s').firstElementChild;
+    model.getComputedStyle(cover)['border'+side+'Width']='2px';
+    const changed=script.runInNewContext(model);
+    assert.throws(()=>assertLook783(changed),{oracle783:'783.border-'+side.toLowerCase()});
+  }
+});
 test('783 exact generated expressions compile and execute below browser in deliberate page models',()=>{
   const context=vm.createContext(pageModel());
   for(const root of ['r','r-with-punctuation']) {
     const result=new vm.Script(expression783(root)).runInContext(context);
     const plain=JSON.parse(JSON.stringify(result));assertLook783(plain);assertWords783(plain);
+    assert.equal(plain.folderBackground,good.folderBackground);
+    assert.deepEqual(plain.borders,good.borders);
     assert.equal(new vm.Script(expression783(root,'#reader-cover')).runInContext(context).visible,true);
   }
   for(const [name,args,want] of [['state',['toggle'],'folded'],['title',['s'],'Literal dossier 783'],['privateDrawn',['private'],false],['focused',['cite'],true],['readerOpen',[],true],['readerOrder',[],true],['build',['stamp'],true]])

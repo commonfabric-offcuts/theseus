@@ -17,6 +17,7 @@ export function expression783(root, scope = null) {
       faces=messages.map(e=>e.querySelector('.message-preview')).filter(shown);
     return {first:s.firstElementChild===c,cover:box(c),tab:box(tab),folder:box(s),faces:faces.map(box),
       background:cs.backgroundColor,folderBackground:getComputedStyle(s).backgroundColor,shadow:cs.boxShadow,
+      borders:['Top','Right','Bottom','Left'].map(side=>['Width','Style','Color'].map(key=>cs['border'+side+key]).join(' ')),
       visible:shown(c),stands:c.querySelector('.cover-stands')?.textContent,payload:c.querySelector('.cover-payload-text')?.textContent,
       waits:[...c.querySelectorAll('.cover-wait')].map(e=>e.textContent),links:[...c.querySelectorAll('a')].map(e=>({text:e.textContent,href:e.getAttribute('href')})),
       cards:[...s.querySelectorAll('.message-card')].map(e=>({id:e.dataset.id,author:e.querySelector('.author-name')?.textContent,color:getComputedStyle(e).backgroundColor,star:e.dataset.starred})),
@@ -26,15 +27,14 @@ export function assertLook783(at, { folder = true } = {}) {
   assert.ok(at?.visible, '783 cover visible');
   if (folder) {
     equal783('783.first-child', at.first, true, '783 cover is first child');
-    equal783('783.folder-background', at.background, at.folderBackground, '783 same folder background');
+    // The cover keeps its own dark rail colors in both themes (stack-look.css).
+    equal783('783.panel', at.background, 'rgb(9, 11, 11)', '783 dark rail panel');
     assert.ok(at.tab && at.cover.top >= at.tab.bottom - TOLERANCE783.order, '783 cover below name');
     assert.ok(at.cover.left >= at.folder.left - TOLERANCE783.order && at.cover.right <= at.folder.right + TOLERANCE783.order, '783 cover within folder');
-    // Computed shadows serialize rgb() commas too; split only between shadows.
-    const shadows = at.shadow.split(/,(?![^()]*\))/).map(s=>s.trim());
-    equal783('783.inset-pair', shadows.length, 2, '783 approved pair of inset shadows');
-    assert.ok(shadows.every(s=>s.includes('inset')), '783 no outer raised shadow');
-    const lengths=shadows.map(s=>s.replace(/rgba?\([^)]*\)/g,'').match(/-?[\d.]+px/g)?.map(v=>parseFloat(v)));
-    assert.ok(lengths.every((v,i)=>v && v.length>=3 && v.length<=4 && v.slice(0,3).every((n,j)=>n===[[0,1,3],[0,-1,0]][i][j]) && (v[3]??0)===0), '783 subtle approved inset geometry');
+    for (const [index, side] of ['top','right','bottom','left'].entries()) {
+      equal783('783.border-'+side, at.borders?.[index], '1px solid rgb(37, 45, 44)', '783 cover line on '+side);
+    }
+    equal783('783.shadow', at.shadow, 'none', '783 cover has no shadow');
   }
   assert.ok(at.faces.every(face=>face.top >= at.cover.bottom - TOLERANCE783.order), '783 cover above message words');
   assert.ok(at.overflow <= TOLERANCE783.overflow, '783 no horizontal overflow');
