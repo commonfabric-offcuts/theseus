@@ -1,7 +1,7 @@
 // Retained review source SHA256 1c9ff7f6d633032ec4a60006d136857052bf819a670ed6c35f967597bef91305; adaptations: docs/card-text-review-867.json.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { text867, card, details, A, B, C, metaOf, parseDeck, CardTextProjection } from './fixtures/card_text_867.mjs';
+import { checkMissingSave867, text867, card, details, A, B, C, metaOf, parseDeck, CardTextProjection } from './fixtures/card_text_867.mjs';
 const sh=rows=>rows.map(r=>`${r.title}:${r.id?r.id.slice(2,3):'-'}/${r.color??'-'}`).join('  ');
 const span=(v,i)=>{const d=parseDeck(v);let s=d.opening.length;for(let k=0;k<i;k++)s+=d.cards[k].raw.length;return {start:s,end:s+d.cards[i].raw.length,raw:d.cards[i].raw};};
 const editWords=(h,i,from,to)=>{const v=h.p.text.value,s=span(v,i),k=s.raw.indexOf(from);assert.ok(k>=0);return h.input(s.start+k,s.start+k+from.length,to);};
@@ -16,6 +16,7 @@ test('K1 (M14) offline Set color, type in that card, Undo back to the base text:
  const at=h.p.text.value.indexOf('two')+3;h.input(at,at,'x');
  const rows=h.input(at,at+1,'','historyUndo');console.log('K1 undone',sh(rows));
  assert.deepEqual(rows.map(r=>[r.id,r.color]),[[A,'blue'],[id,'green']]);
+ await checkMissingSave867(h);
  h.api.command=send;await h.w.flush();await h.w.flush();
  assert.deepEqual(metaOf(h.w.base.content.body).map(r=>[r.id,r.color]),[[A,'blue'],[id,'green']]);
 });

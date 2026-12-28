@@ -70,7 +70,7 @@ export async function notebookDeleteUI({doc,shell,api,bootstrap,open,current}) {
       const run=(async()=>{
         let page=ui.pages.get(id),w=page?.writing,store,owned=false;
         if(!w||w.closed){store=await notebookStore({instance_id:ui.owner.bootstrap.instance_id,actor_id:ui.owner.bootstrap.actor,item_id:id});
-          w=new NotebookWriting({item:id,bootstrap:ui.owner.bootstrap,api:{view:(...args)=>ui.owner.api.view(...args),command:envelope=>{if(documents.get(doc)!==ui||!ui.owner.current())throw Error('This page has moved. Retry on the current page.');return ui.owner.api.command(envelope);}},store,changed:writer=>ui.observe(writer)});owned=true;}
+          w=new NotebookWriting({item:id,bootstrap:ui.owner.bootstrap,api:{view:(...args)=>ui.owner.api.view(...args),command:(envelope,options)=>{if(documents.get(doc)!==ui||!ui.owner.current())throw Error('This page has moved. Retry on the current page.');return ui.owner.api.command(envelope,options);}},store,changed:writer=>ui.observe(writer)});owned=true;}
         try {
           if(owned)await w.open(async()=>{
             // The journal is loaded now. A request that joined before the

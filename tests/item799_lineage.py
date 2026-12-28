@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import sqlite3
 import sys
 import tempfile
 from urllib.parse import urlparse, unquote
@@ -16,6 +15,9 @@ CODE = Path(sys.argv[2]).resolve()
 REPO = Path(__file__).resolve().parents[1]
 assert CODE == REPO or ROOT in CODE.parents
 sys.path.insert(0, str(CODE))
+from aim_next import Store, initialize
+import sqlite3
+
 def owned(path):
     path = Path(path).resolve()
     assert OWNED in path.parents, 'every fixture Store/SQLite path is owned'
@@ -26,7 +28,6 @@ def connect(database, *args, **kwargs):
     owned(unquote(urlparse(value).path) if value.startswith('file:') else value)
     return real_connect(database, *args, **kwargs)
 sqlite3.connect = connect
-from aim_next import Store, initialize
 
 phases, receipts = {}, []
 with tempfile.TemporaryDirectory(prefix='run-', dir=str(OWNED)) as temporary:

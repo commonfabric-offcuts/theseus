@@ -222,8 +222,8 @@ Undo puts the reply back in doubt ([replies-in-doubt.md](replies-in-doubt.md)).
   writing (a message's in the Reader), closes it and presses another topic,
   which goes on the first try; then, in a second tab, the writing is ready to
   send and the press goes.
-- `tests/ui_inline_wiring.test.mjs`: "a reply set aside with its words kept has
-  a Set aside chip the guard does not name".
+- `tests/ui_inline_wiring_session.test.mjs` covers leaving with replies in doubt
+  without sending or discarding them.
 - Node units: `tests/ui_topic_navigation.test.mjs`, "an image retained from
   the draft lets the page leave while it is still being checked; one the draft
   does not name holds".
