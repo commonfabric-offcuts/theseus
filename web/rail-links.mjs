@@ -1,4 +1,4 @@
-import { railLinkRing } from './pane-keys.mjs';
+import { returnInput, railLinkRing } from './pane-keys.mjs';
 
 // An href invites the browser to display its URL over the rail. Keep the
 // destination on the row for menus, keyboard shortcuts and auxiliary clicks.
@@ -17,12 +17,13 @@ export const linkHref = row => row.dataset?.href ?? row.href;
 // clicks still belong to the row, including selection, Pencil and folding.
 // Handle People buttons here too, before the page-wide writing shortcut.
 export function railLinkGestures(doc, listen) {
+  const input = returnInput(doc, listen);
   listen(doc, 'keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.key !== 'Enter' ||
         event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const row = event.target.closest?.('[data-href]');
     if (!row) return;
-    if (row.matches?.('#rail [data-href]') && !railLinkRing(row, doc)) {
+    if (row.matches?.('#rail [data-href]') && (input.keyboard === false || !railLinkRing(row, doc))) {
       // On pages without the feed capture listener, also block the native
       // Enter click of an unringed People button.
       if (row.matches('button')) event.preventDefault();

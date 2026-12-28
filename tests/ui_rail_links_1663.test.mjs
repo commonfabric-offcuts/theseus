@@ -121,7 +121,7 @@ test('1663 departure waits for a rail name write and leaves ordinary links nativ
 // key in bubble, including native People buttons with their own click action.
 for (const kind of ['topic', 'person-row', 'ol-tile', 'ol-name']) {
   test('1922 rail Return requires a painted keyboard ring on ' + kind, async () => {
-    const { returnIntent } = await import('../web/pane-keys.mjs');
+    const { returnInput, returnIntent } = await import('../web/pane-keys.mjs');
     const { railLinkGestures } = await import('../web/rail-links.mjs');
     const listeners = {}, lit = [], clicks = [];
     const button = kind === 'ol-tile' || kind === 'person-row';
@@ -141,17 +141,33 @@ for (const kind of ['topic', 'person-row', 'ol-tile', 'ol-name']) {
         opacity: '1', outlineStyle: el.painted ? 'solid' : 'none', outlineWidth: el.painted ? '2px' : '0px',
       }) } };
     const feed = { contains: () => false, querySelectorAll: () => lit };
-    railLinkGestures(doc, (_, name, fn) => { listeners[name] = fn; });
+    railLinkGestures(doc, (_, name, fn, capture) => { listeners[capture ? 'capture-' + name : name] = fn; });
     const key = () => ({ key: 'Enter', target: row, preventDefault() { this.defaultPrevented = true; } });
-    const intent = (controls = true) => returnIntent(key(), doc, feed, undefined, controls);
+    const firstFeed = returnInput(doc);
+    const intent = () => returnIntent(key(), doc, feed, undefined, returnInput(doc).keyboard !== false);
 
     ring.painted = true;
     assert.deepEqual(intent(), {}, 'pointer focus takes no Return');
     const stale = key();
     listeners.keydown(stale);
     assert.equal(Boolean(stale.defaultPrevented), button, 'suppress native button activation');
+    // A cold workspace has the shell but no feed key handler. A cancelled
+    // pointer press leaves focus behind. Enter itself can turn the outline on.
+    listeners['capture-pointerdown']({ target: row });
     row.keyboard = true;
-    assert.deepEqual(intent(false), {}, 'the first Enter cannot confer keyboard ownership');
+    assert.deepEqual(intent(), {}, 'the first Enter cannot confer keyboard ownership');
+    for (const keyName of ['Shift', 'Enter', 'Enter']) {
+      const first = { ...key(), key: keyName };
+      listeners['capture-keydown'](first);
+      listeners.keydown(first);
+      assert.deepEqual(clicks, [], 'a pointer-focused link stays inactive on Return');
+      assert.equal(Boolean(first.defaultPrevented), button && keyName === 'Enter');
+    }
+    // There is no feed during the move. The next feed sees the Tab that
+    // reached this link on the workspace before the topic opened.
+    listeners['capture-keydown']({ key: 'Tab' });
+    assert.equal(returnInput(doc), firstFeed);
+    assert.equal(intent(), null, 'a remounted feed yields to the keyboard ring');
     ring.painted = false;
     lit.push({ ...visible, matches: () => false, closest: () => null });
     assert.equal(intent().entry, lit[0], 'the lit card suppressed the ring');

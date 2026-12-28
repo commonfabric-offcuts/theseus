@@ -64,6 +64,22 @@ function returnShown(el, doc) {
   return right > left && bottom > top;
 }
 
+// The shell survives moves between pages with and without a feed. Remember
+// input there so both Return listeners see the same prior keyboard action.
+// Enter itself can give a pointer-focused element :focus-visible.
+const returnInputs = new WeakMap();
+export function returnInput(doc, listen = (target, ...args) => target.addEventListener(...args)) {
+  let input = returnInputs.get(doc);
+  if (input) return input;
+  input = { keyboard: undefined };
+  returnInputs.set(doc, input);
+  listen(doc, 'pointerdown', () => { input.keyboard = false; }, true);
+  listen(doc, 'keydown', event => {
+    if (!event.isComposing && !['Enter', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) input.keyboard = true;
+  }, true);
+  return input;
+}
+
 // The outcome name paints its ring on the enclosing row. A lit card can
 // suppress either outline even while the link still matches :focus-visible.
 export function railLinkRing(link, doc) {
