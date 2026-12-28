@@ -377,10 +377,17 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
     for (const type of ['mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
   };
-  // From the logo block, Tab to the outline's one stop.
+  // Each desktop disclosure is a separate stop before the tree's roving
+  // row. The selected outcome can be last, even on a long rail.
   const tabToOutline = async p => {
     await fromLogo(p);
-    for (let n = 0; n < 12 && !/^(topic|name):/.test(await keyedAt(p)); ++n) await p.key('Tab');
+    const stops = await p.evaluate(`[...document.querySelectorAll('#rail :is(a[href], button, summary, input, textarea, select, [tabindex])')]
+      .filter(e => e.tabIndex >= 0 && !e.disabled && e.checkVisibility()).length`);
+    for (let n = 0; n < stops; ++n) {
+      await p.key('Tab');
+      if (/^(topic|name):/.test(await keyedAt(p))) return;
+    }
+    assert.fail('Tab did not reach the selected outline row within ' + stops + ' visible rail stops');
   };
   // Into the outline, then Home and ↓ to the row named (as keyedAt names it).
   const keysTo = async (p, row) => {
@@ -1880,6 +1887,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       await control({ method: 'order_as', ids: elsewhere, operation_id: 'rail-kbd-other-device' });
       await until(async () => JSON.stringify(await outcomeOrder(p)) === JSON.stringify(elsewhere), 'another device\'s order shows here, live');
       await tabToOutline(p);
+      assert.equal(await keyedAt(p), 'topic:rail-kbd-a2', 'Tab reaches the selected topic under the last outcome');
       await p.key('ArrowLeft');
       assert.equal(await keyedAt(p), 'name:rail-kbd-a');
       await p.key('ArrowUp', 4);
