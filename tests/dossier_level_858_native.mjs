@@ -11,14 +11,17 @@ export async function dossierLevel858Checks(
   for (const device of ['laptop', 'phone']) {
     await check(`reading item 858 ${device}: dossier choice survives reload and a second page`, async () => {
       const topic = `level858-${device}`;
+      // An agent opening a separate dossier creates a cover. When folded, that
+      // cover hides all read replies. The ordinary stack here keeps the latest.
       const ids = await seed(topic, [
-        ['root', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Persist this dossier choice.' }],
+        ['root', { sender: 'person', body: 'Persist this dossier choice.' }],
         ['first', { sender: 'aim-ux', join: true, reply_to: 'root', addressees: [facts.actor], body: 'A reply folded independently of the dossier.' }],
-        ['middle', { sender: 'aim-core', reply_to: 'root', addressees: [facts.actor], body: 'An ordinary earlier answer with its own visible card.' }],
+        ['middle', { sender: 'aim-core', join: true, reply_to: 'root', addressees: [facts.actor], body: 'An ordinary earlier answer with its own visible card.' }],
         ['last', { sender: 'aim-core', reply_to: 'root', addressees: [facts.actor], body: 'The latest answer stays readable.' }],
       ].map(([key, args]) => [key, { ...args, read: true,
-        ...(args.reply_to ? { reply_without_quote: 'An isolated reading-state reply for858' }
-          : { divergence_reason: 'Separate isolated dossier-level858 reading check' }) }]));
+        ...(args.reply_to ? { reply_without_quote: 'An isolated reading-state reply for858' } : {}) }]));
+      const dossier = await view('dossier_cover', { message_id: ids.root });
+      assert.equal(dossier.cover, null, 'ordinary dossier has no cover');
       const section = `#messages .reply-stack[data-stack="${ids.root}"]`, toggle = section + ' > .stack-toggle';
       const capture = `(()=>{window.level858=[];const f=window.fetch;window.fetch=async function(input,init){
         let request;try{request=JSON.parse(init?.body??'null')}catch{};
@@ -33,7 +36,9 @@ export async function dossierLevel858Checks(
       await until(async () => await level(p) === 'open', 'ordinary dossier begins expanded');
       const initialPosition = await position();
       const revealMiddle = async () => {
-        if (await visible(p, ids.middle)) return;
+        const disclosed = await visible(p, ids.middle);
+        observations.push({ name: `858 ${device} earlier history`, engine, alreadyVisible: disclosed });
+        if (disclosed) return;
         const earlier = section + ' > .stack-replies > .stack-earlier.stack-run[aria-expanded="false"]';
         await until(() => p.evaluate('Boolean(document.querySelector(' + JSON.stringify(earlier) + ')?.getClientRects().length)'),
           'the open dossier shows its earlier replies control');
