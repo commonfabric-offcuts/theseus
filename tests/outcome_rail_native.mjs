@@ -3046,8 +3046,13 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await settled(p, 'the topic is up');
     // What has the keys, as it shows selected (a message's entry, else the element itself): its box against the
     // area it scrolls in, the rail it is in or else the window, and how far that area is and can be scrolled.
-    const AREA = `const a=document.activeElement,e=a.closest('#messages [data-id]')??a,rail=a.closest('.rail'),s=rail?rail.getBoundingClientRect():{top:0,bottom:innerHeight},
-      areaTop=Math.max(s.top,0),areaBottom=Math.min(s.bottom,innerHeight),scroll=by=>rail?rail.scrollBy({top:by,behavior:'instant'}):scrollBy({top:by,behavior:'instant'});`;
+    // The rail reserves space for its footer and the feed for the pinned
+    // view bar. The title row itself sits above that bar in the document.
+    const AREA = `const a=document.activeElement,e=a.closest('#messages [data-id]')??a,rail=a.closest('.rail'),
+      s=rail?rail.getBoundingClientRect():{top:0,bottom:innerHeight},style=getComputedStyle(rail??document.documentElement),
+      areaTop=Math.max(s.top,0)+(a.closest('#main > .topic-header')?0:parseFloat(style.scrollPaddingTop)||0),
+      areaBottom=Math.min(s.bottom,innerHeight)-(parseFloat(style.scrollPaddingBottom)||0),
+      scroll=by=>rail?rail.scrollBy({top:by,behavior:'instant'}):scrollBy({top:by,behavior:'instant'});`;
     const keyed = () => p.evaluate(`(()=>{${AREA}const r=e.getBoundingClientRect();
       return {at:a.id||a.dataset.topicId||e.dataset.id||a.textContent.trim().slice(0,30),top:r.top-areaTop,bottom:r.bottom-areaTop,h:areaBottom-areaTop,
         y:rail?rail.scrollTop:scrollY,max:rail?rail.scrollHeight-rail.clientHeight:document.documentElement.scrollHeight-innerHeight}})()`);
@@ -3159,6 +3164,10 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const first = await p.evaluate("[...document.querySelectorAll('#messages [data-id]')].find(e=>e.checkVisibility()).dataset.id");
     for (let n = 0; n < 40 && await keyedAt(p) !== 'message:' + first; ++n) await p.key('ArrowUp');
     assert.equal(await keyedAt(p), 'message:' + first, '↑ reaches the message at the top');
+    // Unpin the view bar before choosing its first control. The compact
+    // title disappears when we place the row just inside the scrolling area.
+    await p.evaluate("scrollTo({top:0,behavior:'instant'})");
+    await until(() => p.evaluate("!document.querySelector('#main > .topic-header-bar[data-pinned]')"), 'the full header is visible');
     const lowestHeaderControl = `(() => {
       const selectors = ['#main > .feed-filters button', '#main > #outline-elsewhere',
         '#main > .topic-header-bar :is(button, a[href])', '#main > .topic-header :is(button, a[href])'];
