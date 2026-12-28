@@ -204,7 +204,10 @@ try {
         await show.waitFor();
         assert(log.failedPlacement);
         const line = page.locator('.dm-pending.dm-mine');
-        assert.equal(await line.innerText(), 'Show sent message');
+        // WebKit adds a layout newline after the button in the row's innerText.
+        // Check the visible label and require the entire row to contain only it.
+        assert.equal(await show.innerText(), 'Show sent message');
+        assert.equal(await line.textContent(), 'Show sent message');
         await page.screenshot({ path: join(output, 'dm-recovery-action.png') });
         blockPlacement = false;
         await show.click();
