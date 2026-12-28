@@ -1359,6 +1359,10 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const moved = await arrived(p, '?topic=' + b.id, null, 'the sibling topic opens');
     assert.equal(moved.origin, before.origin, 'navigation kept the document');
     await expectDock(b, false, 'still folded on the other topic');
+    await toggle();
+    await expectDock(b, true, 'the in-place move replaced the first topic’s opening');
+    await toggle();
+    await expectDock(b, false, 'folded again before reload');
     await reloaded(p, 'a new document on the other topic');
     await expectDock(b, false, 'still folded after reload');
     await toggle();
@@ -4508,6 +4512,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.equal(receipt.status, 'committed');
       await tag(page, { topic_id: id, page_id: page });
     }
+    // The agent opened this topic. Start with it read so the separate unread
+    // action cannot disappear between the two Down presses.
+    await fixtureCommand(facts, 'rail-keys-read', 'topic.read_through', { topic_id: a.id }, { seq: Number.MAX_SAFE_INTEGER });
     const p = await arrowsAt('rail-arrows-things', '/?topic=' + a.id, 'laptop');
     await settled(p, 'the topic is up');
     await noScope(p);
@@ -4521,6 +4528,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await until(async () => await drawn(filter + '[aria-pressed=true]') && await drawn(opening) &&
       await drawn(create) && await drawn(note + '[role=treeitem]'), 'the tag shows its dossier, Notebook action and page');
     await settled(p, 'tagged sections have finished reading');
+    await until(async () => !(await drawn(dock + ' [data-open-dossier-unread]')), 'the opening has no unread stop');
     await noScope(p);
     assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('${note}')].map(e=>[e.dataset.pageId,e.getAttribute('href')])`),
       [[a.id + '-page', '?topic=' + a.id + '&page=' + a.id + '-page']], 'only this topic’s page, with the right destination');
@@ -4531,9 +4539,18 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.ok(await on(selector), `${why}, got ${await focusAt(p)}`);
       assert.ok(await focusInView(p), why + ': focus is in view');
     };
+    const reachRail = async () => {
+      for (let n = 0; n < 3; n++) {
+        await p.key('ArrowRight');
+        if ((await focusAt(p)).startsWith('things:')) break;
+      }
+      assert.match(await keyedAt(p), /^things:/, '→ reaches the right rail');
+      assert.ok(await focusInView(p), 'the rail receives visible focus');
+    };
     await p.evaluate(`document.querySelector('#outline a[data-topic-id="${a.id}"]').focus()`);
-    for (let n = 0; n < 3 && !(await focusAt(p)).startsWith('things:'); n++) await p.key('ArrowRight');
-    assert.match(await keyedAt(p), /^things:/, '→ reaches the right rail');
+    assert.equal(await keyedAt(p), 'topic:' + a.id, 'the keys start on this topic in the outline');
+    assert.ok(await focusInView(p), 'the outline topic is in view');
+    await reachRail();
     await step('Home', first, 'Home reaches Dossiers');
     await step('ArrowUp', '#things .rail-tag-clear', '↑ above the first heading reaches Clear tag');
     await step('ArrowDown', first, '↓ returns to the first heading');
@@ -4559,6 +4576,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.equal(await drawn(note), false, 'the folded page is out of the tree');
     await step('ArrowRight', heading, '→ opens the folded section without moving the focus');
     await until(() => drawn(note + '[role=treeitem]'), 'the page is a tree row again');
+    await toCreate();
+    await step('ArrowLeft', '#messages [data-id], #messages [data-id] *', '← from New page returns to the messages');
+    await reachRail();
     await step('End', filter, 'End reaches the last row, the only tag');
     await step('Home', first, 'Home returns from the last row');
     const { missing, lost, dead } = await arrowClosure(p, '#things', treeStart(p, '#things'));
