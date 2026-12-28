@@ -948,6 +948,29 @@ Pass `ids` to look up only the listed actor IDs, up to the recipient limit.
 Retain an opening's publish request before sending it; on uncertainty look up
 that operation, and resend the identical request only.
 
+## Refreshing hosted seats
+
+The human owner can name one agent on the outcome team that they own with
+`seat-refresh-delegate OUTCOME AGENT`. Use `--off` to revoke that agent.
+This sends `workspace.hosted_seat_refresh_delegate_set` with target
+`{workspace_id}` and arguments `{actor_id, present}`. Choosing another agent
+replaces the grant. Neither coordination nor the Operate role grants this
+permission. Adding, retrying and ending seats still require the human owner.
+
+The owner or the named delegate can run `seat-refresh OUTCOME AGENT... --status`.
+The `hosted_seat_refresh` view takes `workspace_id` and `actor_ids` and returns
+`delegate` (the agent ID or null), the outcome revision and seat snapshots.
+Omit `--status` to request a fresh thread. The CLI sends the captured seat IDs,
+execution revisions and thread IDs as `seats` to `workspace.hosted_seat_refresh`
+with the outcome revision. Reuse `--operation ID` to retry a saved request.
+
+Owners can queue a refresh. Delegates must confirm a saved handoff first and
+can refresh only other idle seats. An open turn or a pending delivery refuses
+the whole request with `HOSTED_SEAT_BUSY`. The runner can replace a delegated
+thread without starting a turn. It checks the same grant and idle state again
+before switching. Revocation or new work cancels the switch and retains the
+old thread. The replacement event identifies the requester.
+
 ## Hosted seat runtime
 
 `seat-runtime OUTCOME SEAT_REQUEST [--model MODEL] [--effort LEVEL] [--operation ID]`
