@@ -699,6 +699,7 @@ class IntakeCase(IntakeFixture):
                     return receive(guid)
                 # Hold a real lock only for the first event, after relay validation.
                 with closing(sqlite3.connect(self.path)) as blocker:
+                    blocker.execute("PRAGMA locking_mode=EXCLUSIVE")
                     blocker.execute("BEGIN EXCLUSIVE")
                     return receive(guid)
 

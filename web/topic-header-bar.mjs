@@ -224,19 +224,39 @@ export class TopicHeaderBar {
         tabs[(index + tabs.length + offset) % tabs.length];
       next.focus(); next.click();
     });
-    this.resize = new this.win.ResizeObserver(() => {
+    this.resize = new this.win.ResizeObserver((entries = []) => {
+      const tray = entries.find(entry => entry.target === this.tray);
+      if (this.fitProbes) {
+        const { pending, pillWidths } = this.fitProbes;
+        for (const { target, borderBoxSize } of entries) {
+          const key = pending.get(target);
+          if (!key) continue;
+          const width = borderBoxSize?.[0]?.inlineSize;
+          if (width) (typeof key === 'string' ? this.moreWidths : pillWidths).set(key, width);
+          this.resize.unobserve(target);
+          pending.delete(target);
+        }
+        if (pending.size && !tray) return;
+        for (const probe of pending.keys()) this.resize.unobserve(probe);
+        this.fitProbes = null;
+        this.layout(tray?.contentRect ? Math.round(tray.contentRect.width) : this.observedWidth, false, pillWidths);
+        this.probe.replaceChildren();
+        return;
+      }
       if (!this.active || this.bar.hidden) {
         this.observedWidth = null;
         return;
       }
       if (!this.phone && this.bar.hasAttribute('data-pinned')) return;
-      const width = this.tray.clientWidth;
+      // The tray has no border or padding. Its native content width
+      // avoids forcing a flush after another observer updated the feed.
+      const width = tray?.contentRect ? Math.round(tray.contentRect.width) : this.tray.clientWidth;
       if (!this.chips) {
         this.observedWidth = width;
         return;
       }
       if (width === this.observedWidth && !this.needsLayout) return;
-      this.layout(width);
+      this.layout(width, !this.hasLaidOut && tray?.borderBoxSize?.length > 0);
     });
     this.resize.observe(this.tray);
     this.invalidateTypeFit = () => {
@@ -308,6 +328,7 @@ export class TopicHeaderBar {
   }
 
   mount(active) {
+    this.cancelFitProbes();
     this.cancelRosterMotion();
     const focused = this.doc.activeElement;
     const rosterFocus = this.tray.contains(focused);
@@ -596,7 +617,7 @@ export class TopicHeaderBar {
         const usual = this.currentOrder(new Set());
         const order = this.displayOrder(usual);
         if (this.attention) this.order = usual;
-        const cap = Math.max(8, Math.ceil(((this.win.innerWidth || 1280) + GAP) / 24));
+        const cap = order.length <= 8 ? 8 : Math.max(8, Math.ceil(((this.win.innerWidth || 1280) + GAP) / 24));
         const orderedPills = order.map(id => this.pills.get(id).chip);
         const initial = orderedPills.slice(0, cap);
         if (this.add) initial.push(this.add);
@@ -655,7 +676,15 @@ export class TopicHeaderBar {
     button.setAttribute('aria-label', label);
   }
 
-  layout(cleanWidth = null) {
+  cancelFitProbes() {
+    if (!this.fitProbes) return;
+    for (const probe of this.fitProbes.pending.keys()) this.resize.unobserve(probe);
+    this.fitProbes = null;
+    this.probe.replaceChildren();
+  }
+
+  layout(cleanWidth = null, nativeFit = false, pillWidths = null) {
+    this.cancelFitProbes();
     if (!this.active || !this.chips || this.bar.hidden || (!this.phone && this.bar.hasAttribute('data-pinned'))) return;
     if (this.frame) {
       this.win.cancelAnimationFrame(this.frame);
@@ -691,6 +720,10 @@ export class TopicHeaderBar {
       const widths = new Array(limit);
       for (let index = 0; index < limit; index++) {
         const pill = pills[index];
+        if (pillWidths?.has(pill)) {
+          widths[index] = pillWidths.get(pill);
+          continue;
+        }
         const inChips = pill.parentNode === this.chips;
         const inPlaceWidth = inChips ? pill.getBoundingClientRect().width : 0;
         // #topic-people .person-pill { max-inline-size: 100% } clamps a single pill
@@ -703,9 +736,12 @@ export class TopicHeaderBar {
           copy.style.maxInlineSize = 'none';
           probePills.push(copy);
           probeIndices.push(index);
+          // A lower bound lets us prepare every possible More label in
+          // the same pass as the unclamped names, bounded by the row limit.
+          if (nativeFit) widths[index] = 0;
         }
       }
-      if (probePills.length) {
+      if (!nativeFit && probePills.length) {
         this.probe.replaceChildren(...probePills);
         for (let i = 0; i < probePills.length; i++) {
           widths[probeIndices[i]] = probePills[i].getBoundingClientRect().width;
@@ -716,7 +752,7 @@ export class TopicHeaderBar {
       const totalWidth = measuredWidths.reduce((sum, width) => sum + width, Math.max(0, measuredWidths.length - 1) * GAP);
 
       fit = pills.length;
-      if (totalWidth > available) {
+      if (totalWidth > available || (nativeFit && probePills.length)) {
         const fontKey = `${this.win.devicePixelRatio}:${this.doc.documentElement?.getAttribute?.('data-type') ?? ''}:${this.win.getComputedStyle?.(this.more).font ?? ''}`;
         if (this.measuredFont !== fontKey) {
           this.measuredFont = fontKey;
@@ -740,6 +776,16 @@ export class TopicHeaderBar {
             moreCopies.set(key, copy);
           }
           used += measuredWidths[index] + GAP;
+        }
+        // The probes descend from the tray. Their native box sizes arrive
+        // in the next resize pass of this same frame.
+        if (nativeFit && (probePills.length || moreCopies.size)) {
+          const pending = new Map(probePills.map((copy, i) => [copy, pills[probeIndices[i]]]));
+          for (const [key, copy] of moreCopies) pending.set(copy, key);
+          this.fitProbes = { pending, pillWidths: new Map() };
+          this.probe.replaceChildren(...pending.keys());
+          for (const copy of pending.keys()) this.resize.observe(copy);
+          return;
         }
         if (moreCopies.size) {
           this.probe.replaceChildren(...moreCopies.values());
@@ -870,6 +916,7 @@ export class TopicHeaderBar {
     this.cancelRosterMotion();
     this.stopOutside?.();
     this.pinObserver?.disconnect();
+    this.cancelFitProbes();
     this.resize.disconnect();
     this.typeObserver.disconnect();
     this.doc.fonts?.removeEventListener('loadingdone', this.invalidateTypeFit);

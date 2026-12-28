@@ -63,7 +63,7 @@ class Intake(unittest.TestCase):
         share = directory(self.root / "fake-share", 0o750)
         self.queue = directory(share / "replies", 0o2750)
         self.acks = directory(share / "reply-acks", 0o2750)
-        self.policy = dict(enabled=True, generation=1, handle=HANDLE, chat=CHAT,
+        self.policy = dict(enabled=True, generation=1, lapse="catch-up", handle=HANDLE, chat=CHAT,
                            account=ACCOUNT, host_uid=os.getuid(), alias="sailor")
         self.configure()
         self.now = START
@@ -110,23 +110,45 @@ class Intake(unittest.TestCase):
         self.db.commit()
         return fields["guid"]
 
-    def tick(self, want, delta=100, metadata=False, disabled=False, expired=None):
+    def tick(self, want, delta=100, metadata=False, disabled=False, expired=None,
+             stop=None, finish=0, recovered=False, offline_first=None, offline_scope=None):
         self.now += delta
         env = dict(os.environ)
         if metadata:
             env["METADATA_ONLY"] = "1"
+        if stop:
+            env["STOP_AT"] = stop
+        env["FINISH_MS"] = str(self.now + finish)
         result = subprocess.run([OUT / "fixture", str(self.now)], cwd=self.root, env=env,
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.stderr, "")
+        if stop:
+            self.assertEqual((result.returncode, result.stdout), (75, ""))
+            return
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout.strip(), want)
         if expired:
             self.assertFalse((self.queue / (expired + ".json")).exists(), "expired reply survived")
         private = self.private / "status.json"
+        if offline_first is not None:
+            self.assertTrue(private.exists())
         if private.exists() and stat.S_IMODE(self.private.stat().st_mode) == 0o700:
             expected = {"code": want, "at_ms": self.now}
-            if expired and want != "expired":
+            if recovered:
+                expected["code"] = "lapsed"
+                if want != "expired":
+                    expected["report"] = want
+            if expired and (want != "expired" or recovered):
                 expected["expired_ms"] = self.now
+            if offline_first is not None:
+                expected["first_fault"] = offline_first
+                expected["fault_generation"] = self.policy["generation"] if offline_scope is None else offline_scope
+            else:
+                state = self.ledger("SELECT value FROM state")
+                if state and "first_fault" in json.loads(state[0][0]):
+                    checkpoint = json.loads(state[0][0])
+                    expected["first_fault"] = checkpoint["first_fault"]
+                    expected["fault_generation"] = checkpoint["generation"]
             self.assertEqual(json.loads(private.read_bytes()), expected)
             self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o600)
         public = self.queue / "status.json"
@@ -502,6 +524,16 @@ class Intake(unittest.TestCase):
                 service.terminate()
             self.assertEqual(service.communicate(timeout=5), (b"", b""))
 
+    def test_recover_same_generation_after_expiry(self):
+        self.activate()
+        one = self.append()
+        two = self.append()
+        self.tick("lapsed", delta=90_000)
+        self.assertEqual(set(self.records()), {one, two})
+        self.assertEqual(json.loads((self.queue / "status.json").read_bytes()),
+                         dict(enabled=True, generation=1, expires_ms=self.now + 90_000))
+        self.tick("ready", metadata=True)
+
     def test_transient_busy_keeps_original_expiry(self):
         self.activate()
         key = self.append()
@@ -537,10 +569,12 @@ class Intake(unittest.TestCase):
         self.db.execute("BEGIN EXCLUSIVE")
         try:
             self.tick("busy")
-            self.tick("staleConsent", delta=90_000, disabled=True)
+            grant = (self.queue / "status.json").read_bytes()
+            self.tick("busy", delta=90_000)
+            self.assertEqual((self.queue / "status.json").read_bytes(), grant)
         finally:
             self.db.rollback()
-        self.tick("staleConsent", disabled=True)
+        self.tick("lapsed")
 
     def test_malformed_text_and_archive(self):
         self.activate()
@@ -654,9 +688,9 @@ class Intake(unittest.TestCase):
         self.activate()
         key = self.append()
         self.tick("ready")
-        self.tick("staleConsent", delta=DAY - 100, disabled=True)
+        self.tick("lapsed", delta=DAY - 100)
         self.assertIn(key, self.records())
-        self.tick("expired", delta=1, disabled=True)
+        self.tick("expired", delta=1)
         self.assertFalse(self.records())
         self.assertEqual(self.ledger("SELECT pending FROM events"), [(0,)])
 
@@ -889,7 +923,7 @@ class Intake(unittest.TestCase):
         self.configure(generation=2)
         self.activate()
         self.append()
-        self.tick("staleConsent", delta=90000, metadata=True, disabled=True)
+        self.tick("lapsed", delta=90000)
         self.configure(generation=3)
         self.activate()
 
@@ -949,10 +983,10 @@ class Intake(unittest.TestCase):
         self.tick("access", disabled=True)
         self.assertFalse(self.source.exists())
 
-    def test_expired_consent_stops_before_store(self):
+    def test_expired_lease_still_requires_the_original_store(self):
         self.activate()
         self.source.unlink()
-        self.tick("staleConsent", delta=90000, metadata=True, disabled=True)
+        self.tick("access", delta=90000, metadata=True, disabled=True)
         self.assertFalse(self.source.exists())
 
     def test_private_policy_and_paths(self):
@@ -965,6 +999,633 @@ class Intake(unittest.TestCase):
         self.queue.chmod(0o2770)
         self.tick("unsafePath")
         self.assertFalse(self.records())
+
+    def checkpoint(self):
+        return json.loads(self.ledger("SELECT value FROM state")[0][0])
+
+    def grant(self):
+        return json.loads((self.queue / "status.json").read_bytes())
+
+    def stamps(self):
+        return {p.stem: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes())
+                for p in self.queue.glob("*.json") if p.stem != "status"}
+
+    def assert_stopped(self, code):
+        first = dict(code=code, at_ms=self.now)
+        for attempt in range(3):
+            if attempt:
+                self.tick("staleConsent", metadata=True, disabled=True)
+            state = self.checkpoint()
+            self.assertFalse(state["active"])
+            self.assertNotIn("renewal", state)
+            self.assertEqual(state["first_fault"], first)
+            self.assertEqual(json.loads((self.private / "status.json").read_bytes())["first_fault"], first)
+            self.assertFalse(self.records())
+
+    def test_unavailable_ledger_retains_first_fault_across_two_restarts(self):
+        self.activate()
+        self.append()
+        ledger = self.private / "state.sqlite3"
+        ledger.chmod(0o644)
+        first = dict(code="unsafePath", at_ms=self.now + 100)
+        self.tick("unsafePath", metadata=True, disabled=True, offline_first=first)
+        ledger.chmod(0o600)
+        for _ in range(2):
+            self.tick("staleConsent", metadata=True, disabled=True)
+            state = self.checkpoint()
+            self.assertFalse(state["active"])
+            self.assertEqual(state["first_fault"], first)
+            self.assertEqual(json.loads((self.private / "status.json").read_bytes())["first_fault"], first)
+            self.assertFalse(self.records())
+        self.configure(generation=2)
+        self.activate()
+        self.assertNotIn("first_fault", self.checkpoint())
+
+    def interrupt_enrollment(self, *, pause=False):
+        self.configure(generation=6)
+        self.activate()
+        if pause:
+            self.configure(enabled=False)
+            self.tick("paused", metadata=True, disabled=True)
+            self.assertEqual(self.checkpoint()["first_fault"], dict(code="paused", at_ms=self.now))
+        ledger = self.private / "state.sqlite3"
+        older = ledger.read_bytes()
+        self.configure(generation=7, enabled=True)
+        self.tick(None, stop="after_activation_save", metadata=True)
+        self.assertEqual(self.checkpoint()["generation"], 7)
+        self.assertEqual(self.grant()["generation"], 6)
+        self.assertFalse(self.grant()["enabled"])
+        self.append()
+        return ledger, older
+
+    def check_interrupted_pause(self, *, offline=False, replaced=False):
+        ledger, _ = self.interrupt_enrollment(pause=True)
+        activation = self.checkpoint()["activation"]
+        first = dict(code="unsafePath" if offline else "staleConsent", at_ms=self.now + 100)
+        if offline:
+            ledger.chmod(0o644)
+            for _ in range(2):
+                self.tick("unsafePath", metadata=True, disabled=True, offline_first=first)
+            ledger.chmod(0o600)
+        if replaced:
+            ledger.unlink()
+        for _ in range(3):
+            self.tick("staleConsent", metadata=True, disabled=True)
+            state = self.checkpoint()
+            self.assertEqual(state["generation"], 7)
+            self.assertEqual(self.grant()["generation"], 7)
+            self.assertFalse(state["active"])
+            self.assertEqual(state["first_fault"], first)
+            self.assertGreater(first["at_ms"], activation)
+            self.assertFalse(self.records())
+        self.configure(generation=8)
+        self.activate()
+        self.assertNotIn("first_fault", self.checkpoint())
+
+    def test_interrupted_paused_enrollment(self):
+        self.check_interrupted_pause()
+
+    def test_interrupted_paused_enrollment_offline(self):
+        self.check_interrupted_pause(offline=True)
+
+    def test_interrupted_paused_enrollment_lost_checkpoint(self):
+        self.check_interrupted_pause(replaced=True)
+
+    def test_interrupted_paused_enrollment_replaced_after_outage(self):
+        self.check_interrupted_pause(offline=True, replaced=True)
+
+    def check_revocation_with_unsafe_share(self, *, restore_before, reject_write=False, lose_health=False):
+        ledger, older = self.interrupt_enrollment(pause=True)
+        if restore_before:
+            write(ledger, older, 0o600)
+        elif not reject_write:
+            ledger.unlink()
+        if reject_write:
+            db = sqlite3.connect(ledger)
+            try:
+                if not restore_before:
+                    db.execute("DELETE FROM state")
+                db.execute("CREATE TRIGGER refuse BEFORE INSERT ON state BEGIN SELECT RAISE(FAIL, 'blocked'); END")
+                db.commit()
+            finally:
+                db.close()
+
+        self.queue.chmod(0o2770)
+        first = dict(code="unsafePath", at_ms=self.now + 100)
+        for _ in range(2):
+            self.tick("unsafePath", metadata=True, offline_first=first)
+            self.assertEqual(self.grant()["generation"], 6)
+            self.assertFalse(self.grant()["enabled"])
+            if reject_write:
+                if restore_before:
+                    self.assertEqual(self.checkpoint()["generation"], 6)
+                else:
+                    self.assertEqual(self.ledger("SELECT value FROM state"), [])
+            else:
+                state = self.checkpoint()
+                self.assertEqual(state["generation"], 7)
+                self.assertFalse(state["active"])
+                self.assertEqual(state["first_fault"], first)
+        if lose_health:
+            (self.private / "status.json").unlink()
+        else:
+            # Discard even a successful repair. Private health must suffice.
+            write(ledger, older, 0o600)
+        self.queue.chmod(0o2750)
+        for _ in range(2):
+            self.tick("staleConsent", metadata=True, disabled=True)
+            self.assertEqual(self.grant()["generation"], 7)
+            state = self.checkpoint()
+            self.assertEqual(state["generation"], 7)
+            self.assertFalse(state["active"])
+            self.assertEqual(state["first_fault"], first)
+            self.assertFalse(self.records())
+        self.configure(generation=8)
+        self.activate()
+
+    def test_unsafe_share_older_checkpoint_before_stop(self):
+        self.check_revocation_with_unsafe_share(restore_before=True)
+
+    def test_unsafe_share_missing_checkpoint_restored_after_stop(self):
+        self.check_revocation_with_unsafe_share(restore_before=False)
+
+    def test_unsafe_share_older_checkpoint_rejects_stop(self):
+        self.check_revocation_with_unsafe_share(restore_before=True, reject_write=True)
+
+    def test_unsafe_share_empty_checkpoint_rejects_stop(self):
+        self.check_revocation_with_unsafe_share(restore_before=False, reject_write=True)
+
+    def test_unsafe_share_repaired_checkpoint_without_health(self):
+        self.check_revocation_with_unsafe_share(restore_before=False, lose_health=True)
+
+    def test_newer_private_stop_fences_older_checkpoint_and_grant(self):
+        self.configure(generation=6)
+        self.activate()
+        ledger = self.private / "state.sqlite3"
+        prior = ledger.read_bytes()
+        self.configure(generation=7)
+        self.tick(None, stop="after_activation_save", metadata=True)
+        ledger.chmod(0o644)
+        self.queue.chmod(0o2770)
+        first = dict(code="unsafePath", at_ms=self.now + 100)
+        self.tick("unsafePath", metadata=True, offline_first=first)
+        self.queue.chmod(0o2750)
+        write(ledger, prior, 0o600)
+        self.append()
+        self.tick("staleConsent", metadata=True, disabled=True)
+        self.assertEqual(self.checkpoint()["generation"], 7)
+        self.assertEqual(self.checkpoint()["first_fault"], first)
+        self.assertFalse(self.records())
+        self.configure(generation=8)
+        self.activate()
+
+    def test_unknown_fault_scope_stops_without_transplanting_a_diagnostic(self):
+        self.configure(generation=7)
+        self.activate()
+        self.append()
+        ledger = self.private / "state.sqlite3"
+        policy = self.private / "policy.json"
+        ledger.chmod(0o644)
+        policy.chmod(0o644)
+        self.queue.chmod(0o2770)
+        self.tick("unsafePath", metadata=True, offline_scope=0,
+                  offline_first=dict(code="unsafePath", at_ms=self.now + 100))
+        ledger.chmod(0o600)
+        policy.chmod(0o600)
+        self.queue.chmod(0o2750)
+        self.assertTrue(self.grant()["enabled"])
+        self.tick("staleConsent", metadata=True, disabled=True)
+        self.assert_stopped("staleConsent")
+
+    def test_old_health_does_not_reappear_during_busy_successor(self):
+        self.configure(generation=6, enabled=False)
+        self.tick("paused", metadata=True, disabled=True)
+        private = self.private / "status.json"
+        old = private.read_bytes()
+        self.configure(generation=7, enabled=True)
+        self.tick("activated", delta=0, metadata=True)
+        write(private, old, 0o600)
+        self.db.execute("BEGIN EXCLUSIVE")
+        try:
+            self.tick("busy", metadata=True)
+            self.assertTrue(self.grant()["enabled"])
+        finally:
+            self.db.rollback()
+        self.tick("ready")
+        self.assertNotIn("first_fault", self.checkpoint())
+
+    def test_unavailable_ledger_prior_grant_without_a_fault_report(self):
+        ledger, _ = self.interrupt_enrollment()
+        ledger.unlink()
+        self.tick("staleConsent", metadata=True, disabled=True)
+        self.assertEqual(self.checkpoint()["generation"], 7)
+        self.assert_stopped("staleConsent")
+        self.configure(generation=8)
+        self.activate()
+
+    def check_interrupted_enrollment(self, *, block_revocation=False):
+        ledger, _ = self.interrupt_enrollment()
+        ledger.chmod(0o644)
+        if block_revocation:
+            self.queue.chmod(0o2770)
+        first = dict(code="unsafePath", at_ms=self.now + 100)
+        self.tick("unsafePath", metadata=True, disabled=True, offline_first=first)
+        revoked = self.grant()["generation"]
+        self.queue.chmod(0o2750)
+        ledger.unlink()
+        for _ in range(2):
+            self.tick("staleConsent", metadata=True, disabled=True)
+            state = self.checkpoint()
+            self.assertEqual(state["generation"], 7)
+            self.assertEqual(state["first_fault"], first)
+            self.assertFalse(state["active"])
+            self.assertFalse(self.records())
+        self.assertEqual(revoked, 6 if block_revocation else 7)
+        self.configure(generation=8)
+        self.activate()
+        self.assertNotIn("first_fault", self.checkpoint())
+
+    def test_unavailable_ledger_prior_grant_behind_policy(self):
+        self.check_interrupted_enrollment()
+
+    def test_unavailable_ledger_prior_grant_and_blocked_revocation(self):
+        self.check_interrupted_enrollment(block_revocation=True)
+
+    def check_replaced_ledger(self, *, lose_lease=False, invalid_lease=False):
+        self.configure(generation=7)
+        self.activate()
+        ledger = self.private / "state.sqlite3"
+        ledger.chmod(0o644)
+        public = self.queue / "status.json"
+        if invalid_lease:
+            write(public, encoded(dict(self.grant(), generation=0)))
+        first = dict(code="unsafePath", at_ms=self.now + 100)
+        self.tick("unsafePath", metadata=True, disabled=True, offline_first=first)
+        self.assertEqual(self.grant()["generation"], 7)
+        # A replacement ledger must not make the original policy look fresh.
+        ledger.unlink()
+        if lose_lease:
+            public.unlink()
+        self.tick("staleConsent", metadata=True, disabled=True)
+        self.assertEqual(self.checkpoint()["first_fault"], first)
+        self.assertEqual(self.grant()["generation"], 7)
+        self.configure(generation=8)
+        self.activate()
+
+    def test_unavailable_ledger_does_not_lower_revoked_generation(self):
+        self.check_replaced_ledger()
+
+    def test_unavailable_ledger_replacement_without_a_lease_is_not_fresh_consent(self):
+        self.check_replaced_ledger(lose_lease=True)
+
+    def test_unavailable_ledger_rejects_invalid_lease_generation(self):
+        self.check_replaced_ledger(invalid_lease=True)
+
+    def test_unavailable_ledger_and_spool_cannot_revive_old_grant(self):
+        self.activate()
+        self.append()
+        self.tick(None, stop="before_publish")
+        ledger = self.private / "state.sqlite3"
+        ledger.chmod(0o644)
+        self.queue.chmod(0o2770)
+        first = dict(code="unsafePath", at_ms=self.now + 100)
+        for _ in range(2):
+            self.tick("unsafePath", metadata=True, offline_first=first)
+        self.assertTrue(self.grant()["enabled"])  # Neither safe revocation path was available.
+        ledger.chmod(0o600)
+        self.queue.chmod(0o2750)
+        self.tick("staleConsent", metadata=True, disabled=True)
+        self.assertEqual(self.checkpoint()["first_fault"], first)
+        self.assertNotIn("renewal", self.checkpoint())
+        self.assertFalse(self.records())
+
+    def test_unavailable_ledger_does_not_overwrite_prior_fault(self):
+        self.activate()
+        self.configure(alias="changed")
+        self.tick("changedIdentity", metadata=True, disabled=True)
+        first = dict(code="changedIdentity", at_ms=self.now)
+        ledger = self.private / "state.sqlite3"
+        ledger.chmod(0o644)
+        self.tick("unsafePath", metadata=True, disabled=True, offline_first=first)
+        ledger.chmod(0o600)
+        self.configure(enabled=False)
+        self.tick("paused", metadata=True, disabled=True)
+        self.assertEqual(self.checkpoint()["first_fault"], first)
+
+    def test_unavailable_ledger_write_reconciles_before_busy_reenrollment(self):
+        self.activate()
+        db = sqlite3.connect(self.private / "state.sqlite3")
+        self.addCleanup(db.close)
+        db.execute("CREATE TRIGGER refuse BEFORE INSERT ON state BEGIN SELECT RAISE(FAIL, 'blocked'); END")
+        self.configure(alias="changed")
+        first = dict(code="changedIdentity", at_ms=self.now + 100)
+        self.tick("changedIdentity", metadata=True, disabled=True, offline_first=first)
+        self.assertTrue(self.checkpoint()["active"])
+        db.execute("DROP TRIGGER refuse")
+        self.configure(generation=2)
+        self.db.execute("BEGIN EXCLUSIVE")
+        try:
+            self.tick("busy", metadata=True, disabled=True)
+            self.assertFalse(self.checkpoint()["active"])
+            self.assertEqual(self.checkpoint()["first_fault"], first)
+        finally:
+            self.db.rollback()
+        self.activate()
+        self.assertNotIn("first_fault", self.checkpoint())
+
+    def test_unavailable_ledger_rejects_arbitrary_diagnostics(self):
+        self.activate()
+        forged = dict(code=SECRET, at_ms=self.now)
+        write(self.private / "status.json", encoded(dict(fault_generation=1, first_fault=forged)), 0o600)
+        ledger = self.private / "state.sqlite3"
+        ledger.chmod(0o644)
+        first = dict(code="unsafePath", at_ms=self.now + 100)
+        self.tick("unsafePath", metadata=True, disabled=True, offline_first=first)
+        ledger.chmod(0o600)
+        self.tick("staleConsent", metadata=True, disabled=True)
+        self.assertEqual(self.checkpoint()["first_fault"], first)
+
+    def test_lapse_choice_required_when_enabled(self):
+        del self.policy["lapse"]
+        self.configure()
+        self.tick("invalidPolicy", metadata=True, disabled=True)
+        self.configure(enabled=False)
+        self.tick("paused", metadata=True, disabled=True)
+        self.configure(enabled=True, generation=2, lapse="auto")
+        self.tick("invalidPolicy", metadata=True, disabled=True)
+        self.configure(lapse="skip")
+        self.activate()
+        self.assertNotIn("first_fault", self.checkpoint())
+
+    def test_pause_retains_first_fault_until_reenrollment(self):
+        self.activate()
+        self.append()
+        self.tick(None, stop="after_publish")
+        self.configure(enabled=False)
+        self.tick("paused", metadata=True, disabled=True)
+        self.configure(enabled=True)
+        self.assert_stopped("paused")
+        self.configure(generation=2)
+        self.activate()
+        self.assertNotIn("first_fault", self.checkpoint())
+
+    def test_lapse_choice_is_consent(self):
+        self.activate()
+        self.append()
+        self.configure(lapse="skip")
+        self.tick("changedIdentity", delta=90_000, metadata=True, disabled=True)
+        self.configure(lapse="catch-up")
+        self.assert_stopped("changedIdentity")
+
+    def test_inflight_high_water_cannot_regress(self):
+        self.activate()
+        self.append()
+        self.tick(None, stop="before_publish")
+        self.db.execute("DELETE FROM message")
+        self.db.commit()
+        self.tick("cursorRegression", delta=90_000, metadata=True, disabled=True)
+        self.assert_stopped("cursorRegression")
+
+    def test_lapse_does_not_authorize_a_replacement_store(self):
+        self.activate()
+        self.append()
+        self.db.close()
+        saved = self.source.with_suffix(".old")
+        self.source.rename(saved)
+        shutil.copy(saved, self.source)
+        self.tick("replacedStore", delta=90_000, metadata=True, disabled=True)
+        self.assert_stopped("replacedStore")
+
+    def test_new_deadline_is_still_enforced(self):
+        self.activate()
+        self.append()
+        self.tick("staleConsent", finish=90_000, metadata=True, disabled=True)
+        self.assert_stopped("staleConsent")
+
+    def test_no_republish_after_receipt_during_interrupted_lapse(self):
+        self.activate()
+        first = self.append()
+        second = self.append(date=apple(self.now + 2))
+        self.tick(None, delta=90_000, stop="after_event")
+        self.assertEqual(set(self.records()), {first})
+        write(self.acks / first, first.encode())
+        self.tick(None, stop="before_publish")
+        self.assertFalse(self.records())
+        self.tick("lapsed")
+        self.assertEqual(set(self.records()), {second})
+        self.assertEqual(self.ledger("SELECT guid FROM events WHERE pending=0"), [(first,)])
+
+    def test_skip_boundary_survives_publish_and_restart(self):
+        self.configure(lapse="skip")
+        self.activate()
+        self.append()
+        self.tick("ready")
+        self.append()
+        self.tick(None, delta=90_000, stop="before_publish", metadata=True)
+        self.assertFalse(self.records())
+        self.assertEqual(self.checkpoint()["cursor"], 2)
+        self.append()
+        self.tick(None, stop="after_publish", metadata=True)
+        state = self.checkpoint()
+        self.assertEqual((state["boundary"], state["cursor"], state["activation"]), (3, 3, self.now))
+        self.append(date=apple(self.now))  # Late arrival from the gap.
+        fresh = self.append()
+        self.tick("lapsed")
+        self.assertEqual(set(self.records()), {fresh})
+        self.assertEqual(self.ledger("SELECT pending FROM events ORDER BY rowid"), [(0,), (1,)])
+
+    def test_catch_up_respects_batch_size_and_arrival_order(self):
+        self.activate()
+        keys = [self.append(date=apple(self.now + i)) for i in range(1, 67)]
+        self.tick("lapsed", delta=90_000)
+        self.assertEqual(self.checkpoint()["cursor"], 64)
+        self.assertEqual(set(self.records()), set(keys[:64]))
+        first_batch = self.stamps()
+        self.tick("ready")
+        self.assertLessEqual(first_batch.items(), self.stamps().items())
+        self.assertEqual(self.ledger("SELECT guid FROM events ORDER BY rowid"), [(k,) for k in keys])
+        self.assertEqual(set(self.records()), set(keys))
+
+    def test_lapse_keeps_early_retry(self):
+        self.activate()
+        key = self.append(date=apple(self.now + 90_001))
+        self.tick("early", delta=90_000, metadata=True, recovered=True)
+        self.assertFalse(self.records())
+        self.tick("ready", delta=5_000)
+        self.assertEqual(set(self.records()), {key})
+
+    def test_lapse_keeps_expiry_report(self):
+        self.activate()
+        key = self.append()
+        self.tick("ready")
+        self.tick("expired", delta=DAY, recovered=True, expired=key)
+        self.assertFalse(self.records())
+
+    def test_recovery_health_survives_checkpoint_exit(self):
+        self.configure(lapse="skip")
+        self.activate()
+        self.append()
+        self.tick(None, delta=90_000, stop="after_checkpoint", metadata=True)
+        self.assertNotIn("renewal", self.checkpoint())
+        self.assertEqual(json.loads((self.private / "status.json").read_bytes()),
+                         dict(code="lapsed", at_ms=self.now))
+        fresh = self.append()
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {fresh})
+
+    def test_busy_reenrollment_preserves_first_fault(self):
+        self.activate()
+        self.configure(alias="changed")
+        self.tick("changedIdentity", metadata=True, disabled=True)
+        self.configure(generation=2)
+        self.db.execute("BEGIN EXCLUSIVE")
+        try:
+            self.tick("busy", disabled=True)
+        finally:
+            self.db.rollback()
+        self.activate()
+        self.assertNotIn("first_fault", self.checkpoint())
+
+    def test_service_retries_twice_while_source_locked(self):
+        self.activate()
+        key = self.append()
+        original = self.grant()
+        private = self.private / "status.json"
+        self.db.execute("BEGIN EXCLUSIVE")
+        started = time.monotonic()
+        service = subprocess.Popen([OUT / "fixture", str(self.now + 60_000)], cwd=self.root,
+                                   env=dict(os.environ, RETRY_SERVICE="1"),
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+        def wait_for(predicate, seconds):
+            deadline = time.monotonic() + seconds
+            while not predicate():
+                self.assertIsNone(service.poll())
+                self.assertLess(time.monotonic(), deadline, "missed scheduled retry")
+                time.sleep(0.03)
+
+        try:
+            wait_for(lambda: json.loads(private.read_bytes())["code"] == "busy", 4)
+            first = private.stat().st_ino
+            wait_for(lambda: private.stat().st_ino != first, 9)
+            self.assertGreaterEqual(time.monotonic() - started, 5)
+            self.assertEqual(json.loads(private.read_bytes())["code"], "busy")
+            self.assertEqual(self.grant(), original)
+            self.db.rollback()
+            wait_for(lambda: json.loads(private.read_bytes())["code"] == "ready", 9)
+            self.assertGreaterEqual(time.monotonic() - started, 10)
+            self.assertEqual(set(self.records()), {key})
+        finally:
+            self.db.rollback()
+            if service.poll() is None:
+                service.terminate()
+            self.assertEqual(service.communicate(timeout=5), (b"", b""))
+
+    def check_double_stop(self, mode, first, second):
+        self.configure(lapse=mode)
+        self.activate()
+        # Interrupt catch-up itself. Skip has no event to interrupt on its
+        # boundary pass, so interrupt the first eligible rows above that cut.
+        if mode == "skip":
+            self.append()
+            self.tick("lapsed", delta=90_000, metadata=True)
+            self.assertFalse(self.records())
+        boundary = self.checkpoint()["boundary"]
+        recovering = mode == "catch-up"
+        keys = [self.append()]
+        for index, point in enumerate((first, second)):
+            keys.append(self.append())
+            stamps = self.stamps()
+            prior = self.grant()["expires_ms"]
+            checked = self.checkpoint()["checked"]
+            self.tick(None, stop=point, delta=90_000 if recovering and index == 0 else 100)
+            state = self.checkpoint()
+            self.assertEqual(state["boundary"], boundary)
+            pending = self.now + 90_000
+            visible = prior if point == "before_publish" else pending
+            self.assertEqual(self.grant(), dict(enabled=True, generation=1, expires_ms=visible))
+            if point == "after_checkpoint":
+                self.assertNotIn("renewal", state)
+                self.assertEqual((state["checked"], state["cursor"]), (self.now, boundary + len(keys)))
+                recovering = False
+            else:
+                self.assertEqual(state["checked"], checked)
+                self.assertEqual(state["renewal"], dict(observed=prior, pending=pending, lapsed=recovering))
+            if point == "after_event":
+                self.assertIn(keys[state["cursor"] - boundary], self.records())
+            self.assertLessEqual(stamps.items(), self.stamps().items())
+        stamps = self.stamps()
+        self.tick("lapsed" if recovering else "ready")
+        self.assertLessEqual(stamps.items(), self.stamps().items())
+        self.assertEqual(self.ledger("SELECT guid FROM events ORDER BY rowid"), [(k,) for k in keys])
+        self.assertEqual(set(self.records()), set(keys))
+        self.assertEqual(self.checkpoint()["checked"], self.now)
+        self.assertNotIn("renewal", self.checkpoint())
+        stamps = self.stamps()
+        self.tick("ready", metadata=True)
+        self.assertEqual(self.stamps(), stamps)
+
+    def check_rollback(self, mode):
+        self.configure(lapse=mode)
+        self.activate()
+        original = self.grant()
+        self.append()
+        self.tick(None, stop="after_publish")
+        self.tick(None, stop="before_publish")
+        self.assertNotIn(original["expires_ms"], self.checkpoint()["renewal"].values())
+        write(self.queue / "status.json", encoded(original))
+        self.tick("staleConsent", metadata=True, disabled=True)
+        self.assert_stopped("staleConsent")
+
+    def check_bad_lease(self, mode, fault):
+        self.configure(lapse=mode)
+        self.activate()
+        self.append()
+        public = self.queue / "status.json"
+        grant = self.grant()
+        if fault == "missing":
+            public.unlink()
+        elif fault == "corrupt":
+            write(public, b"{")
+        else:
+            grant.update({"disabled": dict(enabled=False), "generation": dict(generation=2),
+                          "expiry": dict(expires_ms=grant["expires_ms"] - 1)}[fault])
+            write(public, encoded(grant))
+        self.tick("staleConsent", delta=90_000, metadata=True, disabled=True)
+        self.assert_stopped("staleConsent")
+
+    def check_lock_and_deadline(self, mode):
+        self.configure(lapse=mode)
+        self.activate()
+        key = self.append()
+        grant = self.grant()
+        self.db.execute("BEGIN EXCLUSIVE")
+        try:
+            for delta in (60_000, 5_000):
+                self.tick("busy", delta=delta)
+                self.assertEqual(self.grant(), grant)
+                self.assertNotIn("renewal", self.checkpoint())
+        finally:
+            self.db.rollback()
+        self.tick("ready", delta=24_999, finish=2)
+        self.assertEqual(set(self.records()), {key})
+        self.assertEqual(self.grant()["expires_ms"], self.now + 90_000)
+        self.assertNotIn("first_fault", self.checkpoint())
+
+
+# Give each interruption pair its own synthetic home, database and test result.
+STOPS = ("before_publish", "after_publish", "after_event", "after_checkpoint")
+for mode in ("catch-up", "skip"):
+    label = mode.replace("-", "_")
+    for first in STOPS:
+        for second in STOPS:
+            setattr(Intake, f"test_{label}_{first}_then_{second}",
+                    lambda self, m=mode, a=first, b=second: self.check_double_stop(m, a, b))
+    for fault in ("missing", "corrupt", "disabled", "generation", "expiry"):
+        setattr(Intake, f"test_{label}_bad_lease_{fault}",
+                lambda self, m=mode, f=fault: self.check_bad_lease(m, f))
+    setattr(Intake, f"test_{label}_rollback", lambda self, m=mode: self.check_rollback(m))
+    setattr(Intake, f"test_{label}_lock_and_deadline", lambda self, m=mode: self.check_lock_and_deadline(m))
 
 
 class Shipping(unittest.TestCase):

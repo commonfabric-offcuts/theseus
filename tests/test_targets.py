@@ -10,11 +10,14 @@ import json
 from pathlib import Path
 import sqlite3
 import unittest
+from contextlib import closing
+from unittest.mock import patch
 
 from aim_next import cli, outcome_rules, speed_checks
 from aim_next.contract import Refusal
 from aim_next.outcome_rules import check_status, reach_offered, streak, target_failing, target_word
 from aim_next.profile import write_profile
+from aim_next.store import _connect
 from tools import checks as deploy_checks
 from test_posting_fixtures import choices
 import reader_fixture
@@ -148,6 +151,88 @@ class TargetCase(reader_fixture.ReaderCase):
     def record_run(self, commit, at, readings, steps=(), tools=None):
         return self.store.record_checks({"outcome": "w1", "commit": commit, "started_at": at, "finished_at": at, "tools": tools or {},
                                          "steps": list(steps), "note": "", "readings": readings}, "agent-a")
+
+
+class WorkspaceCheckSummaryCase(TargetCase):
+    def setUp(self):
+        super().setUp()
+        check = {"check_id": "ready", "name": "Ready", "group_name": "Checks", "position": 1,
+                 "kind": "pass", "source": "reported"}
+        self.committed(self.define(check))
+
+    def raw_runs(self, rows):
+        with closing(sqlite3.connect(str(self.path))) as db, db:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.executemany(
+                "INSERT INTO check_runs(id,workspace_id,source,started_ms,finished_ms,tools,base_for_commit,"
+                "trial_of,without,recorded_by) VALUES (?,'w1',?,?,?,'{}',?,?,?,'owner')", rows)
+
+    def reading_in(self, run):
+        with closing(sqlite3.connect(str(self.path))) as db, db:
+            db.execute("INSERT INTO check_readings(run_id,workspace_id,check_id,result,words)"
+                       " VALUES (?,'w1','ready','passed','Covered')", (run,))
+
+    def reader_light(self, actor="agent-b"):
+        with patch("aim_next.outcome_light._now_ms", return_value=4_102_444_800_000):
+            result = self.store.view(actor, "outcome_light", {"workspace_id": "w1"})
+            self.assertNotIn("error", result, result)
+            listed = self.store.view(actor, "workspaces", {})["items"]
+            counted = self.store.view(actor, "workspace_counts", {"workspace_ids": ["w1"]})["items"]
+        self.assertEqual(listed[0]["light"], result["light"])
+        self.assertEqual(counted[0]["light"], result["light"])
+        return result
+
+    def test_light_uses_the_first_main_run_inside_the_non_skill_window(self):
+        self.raw_runs([("older-main", "reported", 1, 2, None, None, None)])
+        self.reading_in("older-main")
+        aux = []
+        for i in range(2, 402):
+            trial = i % 2 == 0
+            aux.append(("aux-%d" % i, "reported", i, i + 1, None if trial else SHA_NEW,
+                        "older-main" if trial else None, "[]" if trial else None))
+        self.raw_runs(aux[:-1] + [("skill", "skill-check", 900, 999, None, None, None)])
+        self.reading_in("skill")
+        first = self.reader_light()
+        self.assertEqual(first["light"]["short"], {"kind": "checks_pass"})
+        self.assertIn({"kind": "checks_pass", "count": 1, "last_run_ms": 2}, first["facts"])
+        self.raw_runs(aux[-1:])
+        following = self.reader_light()
+        self.assertEqual(following["light"]["light"], "quiet")
+        self.assertIsNone(self.done_facts()["checks"]["last_run_ms"])
+
+    def test_light_last_run_follows_start_time_and_breaks_ties_in_run_order(self):
+        self.raw_runs([
+            ("older", "reported", 1, 100, None, None, None),
+            ("first-tied", "reported", 2, 3, None, None, None),
+            ("second-tied", "reported", 2, 4, None, None, None),
+        ])
+        self.reading_in("first-tied")
+        result = self.reader_light()
+        self.assertIn({"kind": "checks_pass", "count": 1, "last_run_ms": 3}, result["facts"])
+
+    def done_facts(self):
+        with closing(_connect(self.path)[0]) as db:
+            db.execute("BEGIN")
+            return self.store._done_facts(db, "w1")
+
+    def test_light_summary_counts_only_check_asks_to_the_owner(self):
+        self.raw_runs([("main", "reported", 1, 2, None, None, None)])
+        self.reading_in("main")
+        subject = [{"kind": "check", "ref": "ready"}]
+        question = "Can we rely on this check?"
+        self.post(question, intent="ask", addressees=["agent-a"], actor="agent-b", subjects=subject)
+        self.assertEqual(self.done_facts()["target_word"], "on_target")
+        ask = self.post(question, intent="ask", addressees=["owner"], subjects=subject, ask_wait=choices(question))
+        self.assertEqual(self.done_facts()["target_word"], "not_on_target")
+        self.assertEqual(self.reader_light("owner")["light"]["short"], {"kind": "asks", "count": 1})
+        self.post("Yes", actor="owner", reply_to=ask)
+        self.assertEqual(self.done_facts()["target_word"], "on_target")
+
+    def test_light_never_loads_the_full_check_history(self):
+        self.raw_runs([("main", "reported", 1, 2, None, None, None)])
+        self.reading_in("main")
+        with patch.object(self.store, "_checks_context", side_effect=AssertionError("light loaded the chart history")):
+            self.assertEqual(self.reader_light()["light"]["short"], {"kind": "checks_pass"})
 
 
 class WritingTheTargetCase(TargetCase):

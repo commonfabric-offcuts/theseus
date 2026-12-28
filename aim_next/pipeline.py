@@ -670,8 +670,10 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         db.execute("UPDATE pipelines SET version=version+1 WHERE workspace_id=?", (workspace_id,))
         version = db.execute("SELECT version FROM pipelines WHERE workspace_id=?", (workspace_id,)).fetchone()[0]
         self._change(db, "workspace", workspace_id, "pipeline", str(record), version)
-        from .source_item_covers import notify
-        notify(self, db, workspace_id, record, source_messages=source_messages, release_subjects=release_subjects)
+        # Planning metadata refreshes the board without changing any source cover.
+        if record not in ("release_plan", "audit-window"):
+            from .source_item_covers import notify
+            notify(self, db, workspace_id, record, source_messages=source_messages, release_subjects=release_subjects)
         return version
 
     def _event(self, db, workspace_id, number, kind, actor, payload, ms=None):

@@ -12,12 +12,15 @@ const freshCursor = 'fresh cursor';
 
 test('Hide quiet starts hidden and only a confirmed Feed reveals it in both Docks', () => {
   const doc = miniDocument(), details = doc.createElement('details');
+  const popupControls = doc.createElement('span'), railControls = doc.createElement('span');
   const dock = Object.assign(Object.create(OpenDossiers.prototype), {
-    doc, chooseView() {}, popup: doc.createElement('dialog'), popupHead: doc.createElement('div'),
-    rail: { part: { details, sum: { before() {} } } }, invalidate() {}, paint() {},
+    doc, chooseView() {}, popup: doc.createElement('dialog'), popupHead: doc.createElement('div'), popupControls,
+    rail: { part: { details }, controls: railControls }, invalidate() {}, paint() {},
   });
   dock.popupHide = dock.hideQuietButton();
   dock.rail.hideQuiet = dock.hideQuietButton();
+  popupControls.append(dock.popupHide);
+  railControls.append(dock.rail.hideQuiet);
   const check = hidden => {
     assert.equal(dock.popupHide.hidden, hidden);
     assert.equal(dock.rail.hideQuiet.hidden, hidden);

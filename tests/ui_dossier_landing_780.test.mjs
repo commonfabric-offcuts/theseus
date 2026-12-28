@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { DraftWarnings, EditorRegistry } from '../web/app-session.mjs';
 import { OutlineDossiers } from '../web/outline-dossiers.mjs';
 import { isKnowledgeRoute, parseRoute, routeHref, routeKey, TopicNavigation } from '../web/topic-navigation.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
@@ -31,7 +32,7 @@ function app({loaded=false, readerOpen=false}={}) {
   if(loaded) views.messages.set('root',item);
   const presentation=readerOpen?{source:'existing',writing:'exact unsaved words'}:null;
   const registry={disposed:false,generation:0,current:presentation,cleanup:{foreground:()=>({read:job=>job({readClass:'foreground'}),release:()=>calls.push(['release'])})}};
-  const scope={singleDossier:null,desktopTopicBar:null,console,structuredClone,checkedView,document:doc,routeHref,isKnowledgeRoute,topicLinkNeedsLookup,resolveTopicLink,
+  const scope={openingBackground:null,singleDossier:null,desktopTopicBar:null,console,structuredClone,checkedView,document:doc,routeHref,isKnowledgeRoute,topicLinkNeedsLookup,resolveTopicLink,
     registry,topic:{id:'t',workspace_id:'w1'},views,topicUnavailable:false,listAccessEpoch:0,retired:null,landingSerial:0,windowReadSerial:0,windowTargets:new Set(),
     linkOwnerScope:null,pageHereOutcome:null, messageWindows:null, topicKnowledgeHost:null,
     messageEntries:{get:id=>views.messages.has(id)&&id===card.dataset.id?card:undefined},
@@ -40,7 +41,9 @@ function app({loaded=false, readerOpen=false}={}) {
     reveal:(_entry,opts)=>calls.push(['reveal',opts]),opened:()=>card,
     releaseTopArrivals:()=>calls.push(['releaseTopArrivals']),anchorHold:null,rememberListAnchor:()=>{},
     run:job=>Promise.resolve().then(job), closeTopicKnowledge:()=>{},
-    openSource:async ref=>{calls.push(['openSource',copy(ref)]); scope.reader.dialog.open=true;},
+    draftWarnings:new DraftWarnings(doc, {instance_id:'i',actor_id:'fixture'}, {blocked:()=>true}),
+    openSource:async (ref,opener,act,mode)=>{calls.push(['openSource',copy(ref),mode]); scope.reader.dialog.open=true;},
+    openingId:null,supersededOpening:()=>false,
     notebookReturning:()=>false,notebookSheetOf:()=>({resume:()=>calls.push(['resume'])}),
     paintConversationPage:()=>calls.push(['conversation']),
     api:{view:async(name,args,options)=>{calls.push(['read',name,copy(args),options]);
@@ -78,7 +81,7 @@ function app({loaded=false, readerOpen=false}={}) {
         const arrivalNavigation = landingSerial;
         let finishWritingArrival;
         const pickTopicAgents = false;
-        const linkedWriting = null;
+        const linkedWriting = shell.handles?.draftOpening && route.message ? async () => true : null;
         ${anchors}
         let arrivingMessage = openingMessageLink;
         ${notice}${arrival}
@@ -222,6 +225,26 @@ for(const loaded of [true,false]) test(`780 same-topic ${loaded?'loaded':'unload
     assert.equal(reads[1][2].limit,30);assert.equal(reads[1][2].cursor,5);}
 });
 
+test('1831 an initial link uses its position once and checks the source again if bootstrap is newer',async()=>{
+  for(const commit of [4,5]){
+    const f=app();
+    let snapshots=0;
+    f.scope.openingId='t';
+    f.scope.bootstrap.transport={live:{seq:5}};
+    f.scope.preparedOpening={snapshot:async bootstrap=>{
+      assert.equal(bootstrap,f.scope.bootstrap);
+      snapshots++;
+      return {commit,landing:{instance_id:'i',source_ref:{kind:'message',id:'root'},topic_id:'t',seq:4}};
+    }};
+    await f.initial(target());
+    assert.equal(snapshots,1);
+    const reads=f.calls.filter(c=>c[0]==='read').map(c=>c[1]);
+    assert.deepEqual(reads,commit<5?['source','topic_messages']:['topic_messages']);
+    assert.equal(f.doc.activeElement,f.card);
+    assert.equal(f.scope.reader.dialog.open,false);
+  }
+});
+
 test('780 cross-topic initial anchor retains landing intent after URL consumption and opens no Reader',async()=>{
   const f=app();await f.initial(target());
   assert.equal(f.scope.reader.dialog.open,false);assert.equal(f.doc.activeElement,f.card);
@@ -233,6 +256,126 @@ for(const initial of [false,true]) test(`780 ordinary ${initial?'initial':'same-
   const f=app();const route={kind:'topic',id:'t',message:'root'};
   await (initial?f.initial(route):f.open(route));
   assert.equal(f.scope.reader.dialog.open,true);assert.equal(f.calls.filter(c=>c[0]==='openSource').length,1);
+});
+
+test('1864 initial Reader opens a private Note only for the matching Open draft destination', async () => {
+  for (const [key, expected] of [['saved-note', 'note'], ['other', 'reply'], [undefined, 'reply']]) {
+    const f = app();
+    const editor = { key: 'saved-note', dirty: true, context: {
+      topicId: 't', kind: 'note', sourceRef: { kind: 'message', id: 'root' },
+    } };
+    f.scope.draftWarnings.update({ editor, unsettledSave: () => ({ error: { code: 'CONNECTION_UNKNOWN' } }) }, () => 'Lamps');
+    if (key) f.scope.shell.handles = { draftOpening: f.scope.draftWarnings.drafts.get(key) ?? { key } };
+    await f.initial({ kind: 'topic', id: 't', message: 'root' });
+    assert.deepEqual(f.calls.filter(([name]) => name === 'openSource'),
+      [['openSource', { kind: 'message', id: 'root' }, expected]]);
+  }
+});
+
+for (const [label, sourceRef, kind, topicId] of [
+  ['pinned Notebook Note', { kind: 'memory', id: 'page', revision: 1 }, 'note', 't'],
+  ['Conversation reply', { kind: 'message', id: 'root' }, 'reply', 'discussion'],
+]) {
+  test('1864 Open draft returns to the ' + label + ' after switching topics', async () => {
+    const f = app(), { scope } = f;
+    vm.runInContext(between('async function openDraft(', 'function changed(editor)'), scope);
+    const editor = { key: 'kept', dirty: true, sourceRef, context: { kind, topicId,
+      sourceRef: sourceRef.kind === 'memory' ? { ...sourceRef, revision: 2 } : sourceRef } };
+    scope.draftWarnings.update({ editor, unsettledSave: () => ({ error: { code: 'CONNECTION_UNKNOWN' } }) },
+      () => 'Lamps', 't');
+    const draft = scope.draftWarnings.drafts.get(editor.key), opened = [];
+    scope.openSource = (ref, opener, act, mode, card, options) => {
+      opened.push([copy(ref), mode, options?.replyTopicId]);
+    };
+    let move;
+    scope.topic = { id: 'away' };
+    scope.openDestination = (route, title, opener, query, options) => { move = { route: copy(route), options }; };
+    await scope.openDraft(draft, f.card);
+    assert.deepEqual(opened, []);
+    scope.topic = { id: 't', workspace_id: 'w1' };
+    scope.shell.handles = move.options;
+    await f.initial(move.route, { beforeRecovery: supersede => supersede() });
+    assert.deepEqual(opened, []);
+    await f.initial(move.route);
+    assert.deepEqual(opened, [[sourceRef, kind, topicId]]);
+    assert.deepEqual(move.route, { kind: 'topic', id: 't',
+      ...(sourceRef.kind === 'message' ? { message: 'root' } : {}) });
+    assert.equal(move.options.draftOpening, draft);
+    await scope.openDraft(draft, f.card);
+    assert.deepEqual(opened, [[sourceRef, kind, topicId], [sourceRef, kind, topicId]]);
+  });
+}
+
+for (const moving of [true, false]) {
+  test('1864 delayed Conversation editor respects a later drawn dossier selection, switching topics = ' + moving, async () => {
+    for (const supersede of [false, true]) {
+      const f = app({ loaded: true }), { scope } = f, gate = deferred();
+      const sourceRef = { kind: 'message', id: 'original' };
+      const editor = { key: 'kept', dirty: true, context: { kind: 'reply', topicId: 'discussion', sourceRef } };
+      scope.draftWarnings.update({ editor, unsettledSave: () => ({ error: { code: 'CONNECTION_UNKNOWN' } }) },
+        () => 'Conversation', 't');
+      const draft = scope.draftWarnings.drafts.get(editor.key);
+      scope.shell.handles = { draftOpening: draft };
+      // Keep the real startup, Reader, registry and same-topic landing paths. Delay only
+      // the editor response, after the source and the topic's own writing have arrived.
+      vm.runInContext(between('async function openDraft(', 'function changed(editor)'), scope);
+      vm.runInContext(between('async function openSource(', '// Synchronous repaint owners'), scope);
+      const reads = [], presented = [], errors = [];
+      Object.assign(scope, {
+        opening: 0, holdCardReplyRestores: false, clearVisitNew() {}, authorityReviewPending: () => false,
+        status(value) { if (value) errors.push(value); },
+        marks: { open: (registry, ref, options) => EditorRegistry.prototype.open.call(registry, ref, options) },
+        drawnStarredRoot: id => id === 'root' && f.views.messages.has(id),
+      });
+      Object.assign(scope.reader, { showAdmittedSource() {}, paintOffer() {} });
+      scope.bootstrap.actor = 'fixture';
+      scope.api.view = async (name, args) => {
+        if (name === 'source') return { instance_id: 'i', source_ref: sourceRef, topic_id: 't' };
+        if (name !== 'editor_state') throw Error(name);
+        reads.push([copy(args.source_ref), args.topic_id]);
+        await gate.promise;
+        return { source_available: true, destination_available: true, submissions: [] };
+      };
+      Object.assign(scope.registry, {
+        api: scope.api, bootstrap: scope.bootstrap, runtime: { current: {} },
+        activity() {}, keepBeforeStep() {}, setPending() {}, validateState() {}, isCurrent: () => false,
+        register: async context => ({ context, read() {} }),
+        present(p) { presented.push([p.mode, p.editors.reply.context.topicId]); },
+      });
+      const pending = moving ? f.initial({ kind: 'topic', id: 't', message: sourceRef.id }) : scope.openDraft(draft, f.card);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(errors, []);
+      assert.deepEqual(reads, [[sourceRef, 'discussion']]);
+      assert.deepEqual(presented, []);
+      if (supersede) {
+        await f.open({ ...target(), land: 'dossier', drawnStarredDossier: () => true });
+        assert.equal(f.doc.activeElement, f.card);
+      }
+      gate.resolve();
+      await pending;
+      assert.deepEqual(errors, []);
+      assert.deepEqual(presented, supersede ? [] : [['reply', 'discussion']]);
+      if (supersede) assert.equal(f.doc.activeElement, f.card);
+    }
+  });
+}
+
+test('1859 a linked Reader waits for paint and rechecks the intended visit before reading the message', async () => {
+  for (const outcome of ['painted', 'cancelled', 'superseded']) {
+    const f = app(), paint = deferred();
+    f.scope.openingBackground = { waiting: paint.promise };
+    let supersede;
+    const arrived = f.initial({ kind: 'topic', id: 't', message: 'root' }, {
+      beforeRecovery: choose => { supersede = choose; },
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    const opened = () => f.calls.filter(call => call[0] === 'openSource').length;
+    assert.equal(opened(), 0);
+    if (outcome === 'superseded') supersede();
+    paint.resolve(outcome !== 'cancelled');
+    await arrived;
+    assert.equal(opened(), outcome === 'painted' ? 1 : 0, outcome);
+  }
 });
 
 test('1406 a new destination clears the old dossier arrival during writing recovery', async () => {

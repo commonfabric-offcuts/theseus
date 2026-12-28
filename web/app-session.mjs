@@ -1,4 +1,5 @@
 import { isBusy, repeatBusyRead, sessionRefused, unconfirmed } from './api.mjs';
+import { activeToastScope, mountToast } from './toast-tray.mjs';
 import { timingCall } from './action-timing.mjs';
 import { Editor, editorKey, restoreEditor, holdsWriting, noWriting, WRITING_FIELDS } from './editor.mjs';
 import { dossierImage, dossierOccupied, dossierWriting } from './dossier-writing.mjs';
@@ -37,6 +38,91 @@ const pairedReads = async reads => {
   if (failed) throw failed.reason;
   return settled.map(result => result.value);
 };
+
+const unconfirmedSave = entry => ['CONNECTION_UNKNOWN', 'REQUEST_UNCONFIRMED'].includes(entry?.error?.code);
+const deviceOnly = 'Saved on this device — not yet saved to Theseus';
+
+// In-place topic switches retire the registry and the DOM. Carry only
+// destinations and their labels across runs of this same bound document.
+// The journal remains the sole owner of writing, receipts and retries.
+const warnings = new WeakMap();
+export class DraftWarnings {
+  constructor(doc, binding, { field, open, blocked }) {
+    Object.assign(this, { doc, field, open, blocked });
+    const scope = JSON.stringify(binding);
+    const previous = warnings.get(doc);
+    const state = previous?.scope === scope ? previous : { scope, drafts: new Map(), destinations: new WeakSet() };
+    this.drafts = state.drafts;
+    this.destinations = state.destinations;
+    warnings.set(doc, state);
+  }
+
+  update(session, title, hostTopicId) {
+    if (this.disposed) return;
+    const { editor } = session, { key, context } = editor;
+    if (editor.dirty && !editor.journalError && !editor.unavailable && !editor.authorityRecovery && !editor.conflict &&
+        context.topicId && unconfirmedSave(session.unsettledSave?.())) {
+      // A Reader can be hosted in one topic and send to its Conversation.
+      // A Notebook editor can still be pinned to an older revision.
+      const source = editor.sourceRef ?? context.sourceRef;
+      const draft = { key, topicId: context.topicId, source,
+        hostTopicId: source.kind === 'topic' ? context.topicId : hostTopicId ?? context.topicId,
+        kind: context.kind, title: title() || this.drafts.get(key)?.title || 'Draft' };
+      this.drafts.set(key, draft);
+      this.destinations.add(draft);
+    } else if (!this.drafts.delete(key)) return;
+    this.paint();
+  }
+
+  // A save may settle while the move is pending. Honor the clicked
+  // destination even after its warning clears, only within this binding.
+  readerDraft(draft, hostTopicId, messageId) {
+    if (!this.destinations.has(draft) || draft.hostTopicId !== hostTopicId) return null;
+    if (messageId) return draft.source.kind === 'message' && draft.source.id === messageId ? draft : null;
+    return draft.source.kind === 'memory' ? draft : null;
+  }
+
+  paint() {
+    if (this.disposed || !this.drafts.size && !this.toast && !this.fields?.size) return;
+    let away;
+    const fields = new Set();
+    if (!this.blocked()) for (const draft of this.drafts.values()) {
+      const field = this.field(draft);
+      if (field) fields.add(field);
+      const rect = field?.getBoundingClientRect();
+      if (!rect?.width || !rect.height || rect.bottom <= 0 || rect.top >= this.doc.defaultView.innerHeight) away ??= draft;
+    }
+    if (fields.size && !this.observer) this.observer = new this.doc.defaultView.IntersectionObserver(() => this.paint());
+    for (const before of this.fields ?? []) if (!fields.has(before)) this.observer.unobserve(before);
+    for (const field of fields) if (!this.fields?.has(field)) this.observer.observe(field);
+    this.fields = fields;
+    if (!away) {
+      this.toast?.dismiss();
+      this.toast = null;
+      return;
+    }
+    if (!this.toast) {
+      const line = this.doc.createElement('div'), action = this.doc.createElement('button');
+      line.className = 'release-toast page-toast draft-save-warning';
+      line.setAttribute('role', 'status');
+      this.text = this.doc.createElement('span');
+      action.type = 'button';
+      action.textContent = 'Open draft';
+      action.onclick = () => this.open(this.away, action);
+      line.append(this.text, action);
+      this.toast = mountToast(this.doc, line, { tone: 'trouble', persistent: true });
+    } else this.toast.move(activeToastScope(this.doc));
+    this.away = away;
+    const words = away.title + ' · ' + deviceOnly;
+    if (this.text.textContent !== words) this.text.textContent = words;
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.observer?.disconnect();
+    this.toast?.dismiss();
+  }
+}
 
 // Composition owns presentations and scheduling; EditorSession remains the only
 // owner of save/prepare/send envelopes and authority recovery.
@@ -347,10 +433,18 @@ export class EditorRegistry {
     const noteUpdated = note && this.sessionFor(note).acceptSharedSave(state.note);
     const updated = { updated: true, presentation: p, reader: Boolean(reader) };
     if (!fence || !state.destination_available || !state.draft) return noteUpdated ? updated : true;
-    // An edit while reading either box still needs this confirmation.
-    // Let freshness retry against the new writing while it is on screen.
-    if (!same(session.sharedReplyFence({ forSave: true }), fence)) {
+    const next = session.sharedReplyFence({ forSave: true });
+    if (!same(next, fence)) {
       if (noteUpdated) { session.sharedRefreshDue = editor.visibleReply; return updated; }
+      // A keystroke during a card read must not restart the whole read
+      // when Core confirms the exact version already acknowledged here.
+      // Never adopt the fetched body over newer typing. A different
+      // writer's save or a new send cycle still needs another read.
+      const draft = editor.draft;
+      if (!reader && !composer && editor.visibleReply && next && next.cycle === fence.cycle &&
+          same(next.authority, fence.authority) && draft.revision > 0 && state.draft.id === draft.id &&
+          state.draft.generation === draft.generation && state.draft.revision === draft.revision &&
+          Number.isSafeInteger(draft.reply_through) && state.submissions.reply_through === draft.reply_through) return true;
       return !editor.visibleReply;
     }
     const previous = fence.snapshot.draft.reply_through;
@@ -480,6 +574,7 @@ export class EditorRegistry {
     const session = new EditorSession(editor, { api: this.api, journal: this.journal, authority: this.runtime.current,
       runtime: this.runtime, snapshot: row?.snapshot,
       changed: current => {
+        if (this.disposed) return;
         const pending = current.dossierSendPending;
         if (dossierWasPending && !pending && current.dirty && current.restoredVersion !== current.localVersion &&
             !current.conflict && !current.unavailable && !current.authorityRecovery) this.schedule(current);
@@ -487,11 +582,21 @@ export class EditorRegistry {
         scheduleRetry();
         this.scheduleRecovery(session); this.changed(current);
       },
-      published: (current, item, timing) => this.published(current, item, timing),
+      published: (current, item, timing, placed) => { if (!this.disposed) this.published(current, item, timing, placed); },
       persisted: (saved, snapshot) => {
         const row = { id: this.journal.id(editor.key), writerId: this.journal.writerId, stamp: 'eligibility',
           active: 1, scope: JSON.stringify([context.instanceId, context.actor]), editorKey: editor.key, snapshot };
-        if (eligible(row, context) || snapshot.format === 2) this.cleanup.request(saved);
+        if (snapshot.format === 2) return this.cleanup.request(saved);
+        if (!eligible(row, context)) return;
+        const writing = this.localWrites.get(editor.key);
+        if (!writing?.continuous || writing.version !== snapshot.localVersion) return this.cleanup.request(saved);
+        // The maximum-delay save fired while keys were still arriving.
+        // Keep the recovery copy and run its usual proof only if this
+        // version survives a pause. The next edit gets its own proof.
+        this.timers.setTimeout(() => {
+          if (!this.disposed && this.sessions.get(editor.key) === saved &&
+              this.localWrites.get(editor.key) === writing) this.cleanup.request(saved);
+        }, this.saveDelayMs)?.unref?.();
       },
       prepared: (_editor, _item, options) => {
         if (editor.dirty && editor.draft.generation && !editor.conflict && !editor.authorityRecovery) this.schedule(editor);
@@ -598,7 +703,7 @@ export class EditorRegistry {
   }
 
   async open(sourceRef, { topicId, opener, mode = 'reply', replyCard = null, fromCardReply = false, timing = null,
-    previewSource = null, currentSource = () => true, openingTrigger, linkedWriting = null } = {}) {
+    previewSource = null, currentSource = () => true, openingTrigger, linkedWriting = null, inspectArchive = false, confirmStep = null } = {}) {
     // Reserve before local keeping so queued cleanup cannot overtake the open.
     let foreground = this.cleanup.foreground();
     const token = ++this.generation;
@@ -609,7 +714,7 @@ export class EditorRegistry {
     await this.keepBeforeStep(this.interactive);
     if (this.cards?.size) await this.keepEditorsLocal([...this.cards.values()].flatMap(p => Object.values(p.editors)));
     const sourceAuthority = copy(this.runtime.current);
-    const previewsSource = previewSource && !this.current && mode === 'reply' && !replyCard && !fromCardReply && sourceRef.kind === 'message';
+    const previewsSource = previewSource && !confirmStep && !this.current && mode === 'reply' && !replyCard && !fromCardReply && sourceRef.kind === 'message';
     const current = () => !this.disposed && !this.peopleSignedOut && token === this.generation && currentSource();
     const ownsOpen = source => current() && (!previewsSource || same(this.runtime.current, sourceAuthority)) &&
       (!source || currentSource(source));
@@ -676,6 +781,14 @@ export class EditorRegistry {
     if (!sourceUnavailable && !confirmed(sourceAnswer)) throw Error('The full source identity could not be confirmed.');
     const availableSource = sourceUnavailable ? null : sourceAnswer;
     if (!ownsOpen(availableSource)) return null;
+    // The source and editor can both be slow. Confirm an archived reply's
+    // placement after both arrive and before it can replace the current text.
+    if (confirmStep) {
+      if (!availableSource) return null;
+      foreground?.release(); foreground = null;
+      await foregroundRead(this.cleanup, confirmStep, current);
+      if (!ownsOpen(availableSource)) return null;
+    }
     const context = { instanceId: this.bootstrap.instance_id, actor: this.bootstrap.actor, sourceRef, topicId };
     // The fresh list stands even if this open is dropped below; the view is told.
     this.setPending(editorKey({ ...context, kind: 'reply' }), copy(state.submissions));
@@ -694,7 +807,7 @@ export class EditorRegistry {
     const source = sourceUnavailable ? { instance_id: this.bootstrap.instance_id, source_ref: copy(sourceRef),
       topic_id: topicId ?? null, title: 'Source unavailable', body: '', attachments: [] } : sourceAnswer;
     const presentation = { token, source, sourceAuthority, sourceUnavailable, destinationAvailable: state.destination_available,
-      editors: { reply, note }, mode, opener, mark: state.mark ?? null, replyCard, fromCardReply, timing };
+      editors: { reply, note }, mode, opener, mark: state.mark ?? null, replyCard, fromCardReply, timing, inspectArchive };
     this.pendingOpen = null;
     this.current = presentation; await this.present(presentation);
     if (token !== this.generation || this.disposed) return null;
@@ -712,11 +825,11 @@ export class EditorRegistry {
     ++this.generation; this.pendingOpen = null; this.activity(); return true;
   }
 
-  persistLocal(editor) {
+  persistLocal(editor, typing = false) {
     const session = this.sessionFor(editor), marker = { version: editor.localVersion, pending: true };
     this.localWrites.set(editor.key, marker);
     // persist captures now; it does not wait behind a command or session queue.
-    const saved = session.persist();
+    const saved = session.persist(undefined, typing);
     this.changed(editor);
     const settled = () => { marker.pending = false; this.changed(editor); };
     saved.then(() => { this.savedAt(editor).device = this.timers.now(); settled(); }, settled);
@@ -724,7 +837,7 @@ export class EditorRegistry {
   }
 
   edited(editor) {
-    const saved = this.persistLocal(editor);
+    const saved = this.persistLocal(editor, editor.visibleReply && editor.sourceRef.kind === 'message');
     if (!editor.authorityRecovery && !editor.conflict && !editor.unavailable) this.schedule(editor);
     return saved;
   }
@@ -734,7 +847,11 @@ export class EditorRegistry {
     let pending = this.scheduled.get(editor.key);
     const save = () => { this.flush(editor).catch(error => { editor.journalError = error.message; this.changed(editor); }); };
     if (!pending) {
-      pending = { maximum: this.timers.setTimeout(save, this.maxSaveDelayMs) };
+      pending = { maximum: this.timers.setTimeout(() => {
+        const writing = this.localWrites.get(editor.key);
+        if (writing && editor.visibleReply && editor.sourceRef.kind === 'message') writing.continuous = true;
+        save();
+      }, this.maxSaveDelayMs) };
       this.scheduled.set(editor.key, pending);
     }
     if (pending.idle !== undefined) this.timers.clearTimeout(pending.idle);
@@ -748,16 +865,23 @@ export class EditorRegistry {
     this.scheduled.delete(editor.key);
   }
 
-  flush(editor) {
+  flush(editor, options) {
     this.cancelSave(editor);
     if (editor.unavailable || this.peopleSignedOut) return this.persistLocal(editor).then(() => null);
     // Saves to Theseus under way, for the saving sign.
-    const saved = this.sessionFor(editor).save();
+    const saved = this.sessionFor(editor).save(options);
     this.serverSaves.set(editor.key, (this.serverSaves.get(editor.key) ?? 0) + 1); this.changed(editor);
     saved.then(receipt => { if (receipt?.status === 'committed') this.savedAt(editor).theseus = this.timers.now(); }, () => {});
     const settled = () => {
       const left = this.serverSaves.get(editor.key) - 1;
-      if (left) this.serverSaves.set(editor.key, left); else this.serverSaves.delete(editor.key);
+      if (left) this.serverSaves.set(editor.key, left);
+      else {
+        this.serverSaves.delete(editor.key);
+        // A failed lookup can outlast reconnect. Its journal notification
+        // ran while this save was busy, possibly under a previous owner.
+        const owner = this.sessions.get(editor.key);
+        if (owner?.unsettledSave?.()) this.scheduleRecovery(owner);
+      }
       this.changed(editor);
     };
     saved.then(settled, settled);
@@ -974,7 +1098,13 @@ export class EditorRegistry {
     const reply = () => editor.submissions.map(item => this.confirmationWork(session, item)).find(Boolean);
     const saving = () => {
       const entry = session.unsettledSave();
-      return !editor.conflict && entry && isBusy(entry.error) && !this.serverSaves.has(editor.key);
+      if (!entry || editor.conflict || this.peopleSignedOut || this.serverSaves.has(editor.key)) return false;
+      // A retired editor can leave only the dispatched ticket. The new owner
+      // checks that operation before retrying. Journal errors are plain data.
+      const { error } = entry;
+      if (!error) return entry.dispatched && !entry.receipt;
+      if (isBusy(error)) return true;
+      return error.retryable !== false && unconfirmedSave(entry);
     };
     if (!reply() && !saving()) return;
     const timer = this.timers.setTimeout(async () => {
@@ -1026,13 +1156,17 @@ export class EditorRegistry {
     if (editor.conflict) return editor.sendConflict ? sign('attention', 'Could not save — writing kept on this device')
       : sign('device', 'Saved on this device');
     if (!editor.dirty) return sign('saved', 'Saved to Theseus');
+    if (unconfirmedSave(this.sessions.get(editor.key)?.unsettledSave?.())) return sign('device', deviceOnly);
     return this.scheduled.has(editor.key) || this.serverSaves.has(editor.key)
-      ? sign('saving', 'Saved on this device — saving to Theseus…') : sign('device', 'Saved on this device — not yet saved to Theseus');
+      ? sign('saving', 'Saved on this device — saving to Theseus…') : sign('device', deviceOnly);
   }
 
   async neighbors(presentation, { read } = {}) {
     const source = presentation.source;
-    if (source.source_ref.kind !== 'message' || !Number.isInteger(source.seq) || presentation.sourceUnavailable) return { previous: null, next: null };
+    // An archived address inspects one dossier. Topic-wide neighbours are
+    // neither its members nor its boundaries, including on a freshness pass.
+    if (presentation.inspectArchive || source.source_ref.kind !== 'message' || !Number.isInteger(source.seq) ||
+        presentation.sourceUnavailable) return { previous: null, next: null };
     const generation = ++this.neighborGeneration;
     const args = direction => ({ topic_id: source.topic_id, cursor: source.seq, audience: 'reader', direction, limit: 1 });
     let reads;
@@ -1288,8 +1422,9 @@ export class EditorRegistry {
     return { ids, items, unread, count: ids.size + Number(!localOnly && unread) };
   }
   get hasInFlightSend() { return [...this.sessions.values()].some(session => session.sends.size > 0); }
-  get hasUnprotectedWriting() {
-    return this.hasInFlightSend || [...this.sessions.values()].some(({ editor }) => this.localWrites.get(editor.key)?.pending ||
+  get hasUnprotectedWriting() { return this.hasInFlightSend || this.hasUnprotectedLocalWriting; }
+  get hasUnprotectedLocalWriting() {
+    return [...this.sessions.values()].some(({ editor }) => this.localWrites.get(editor.key)?.pending ||
       editor.imageBusy || editor.imageReservation || editor.imageStorageError || editor.uploadState?.entries.some(e => e.selected && ['memory-only', 'capturing'].includes(e.bytes_state)) ||
       (editor.journalError && (uploadWork(editor) || editor.dirty || editor.submissions.some(item => item.status !== 'confirmed'))));
   }

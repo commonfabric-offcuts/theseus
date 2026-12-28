@@ -29,7 +29,7 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
 import { revealDossierFrame } from './fold-motion.mjs';
-import { afterPaint } from './after-paint.mjs';
+import { afterPaint, onLayout, swipeLanding } from './after-paint.mjs';
 import { archiveOrder, closedStarOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival } from './stack-order.mjs';
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -783,7 +783,8 @@ function foldCueLayout(doc) {
   if (foldCueLayouts.has(doc)) return foldCueLayouts.get(doc);
   const pending = new Set();
   const queue = header => {
-    if (!pending.size) afterPaint(doc.defaultView, () => {
+    const schedule = swipeLanding(doc.defaultView) ? afterPaint : onLayout;
+    if (!pending.size) schedule(doc.defaultView, () => {
       const changes = [];
       const words = doc.createRange();
       for (const header of pending) {
@@ -1549,7 +1550,31 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   const current = target => row.isConnected && row.contains(target) &&
     row.closest('.reply-stack')?.dataset.stack === stack.id && drawnIndexes.get(state)?.get(stack.id)?.stack.id === stack.id;
   card.dataset.dossierHead = String(original);
-  const head = headOf(stack, { preview: original ? dossierPreview : () => 'Dossier', unread });
+  const name = piece('name', () => element(doc, 'span', 'stack-name'));
+  // The whole heading is one text node. Even selecting a word outside
+  // the link would lose its Range if a late name replaced that node.
+  const currentName = () => current(name) && kept.get('nameSource') === onNamed;
+  let latest, waiting = false;
+  const paintName = text => {
+    latest = text;
+    if (waiting || name.textContent === text) return;
+    const selection = name.textContent && name.isConnected && doc.getSelection?.();
+    if (selection && !selection.isCollapsed && selection.containsNode(name, true)) {
+      waiting = true;
+      doc.addEventListener('selectionchange', () => {
+        waiting = false;
+        if (currentName()) paintName(latest);
+      }, { once: true });
+      return;
+    }
+    detailText(name, text);
+  };
+  const onNamed = () => {
+    if (currentName()) paintName(dossierPreview(stack.head, { card: true }));
+  };
+  kept.set('nameSource', onNamed);
+  const preview = item => original ? dossierPreview(item, { card: true, onNamed }) : 'Dossier';
+  const head = headOf(stack, { preview, unread });
   if (!original) {
     head.count += 1;
     head.repliers = [...new Set([stack.head.author_id, ...head.repliers])];
@@ -1560,8 +1585,7 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
     const span = element(doc, 'span', `stack-act ${className}`, text); span.dataset.stackAct = name;
     return span;
   };
-  const name = piece('name', () => element(doc, 'span', 'stack-name'));
-  detailText(name, head.name);
+  paintName(head.name);
   name.classList.toggle('retracted-words', original && !head.typed && stack.head.removal?.kind === 'retracted');
   name.setAttribute('aria-description', head.typed ? `Named by ${nameOf(head.typed.by)}${head.mintedBy ? ' when the first reply landed' : ''} for everyone here. Double-click to rename.` : 'Double-click to give it a short name everyone here sees');
   if (separate) name.tabIndex = -1;
@@ -1617,6 +1641,12 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   pen.onclick = rename;
   const meta = piece('meta', () => element(doc, 'span', 'stack-meta'));
   const count = piece('count', () => element(doc, 'span', 'stack-count'));
+  // The rail can be hidden on phones, and answered Asks have no rail row.
+  // Revealing a link moves the stack above More without reopening it.
+  const centered = original && state.singleDossierRoot === stack.dossier;
+  const placement = centered && archivedStarred(state, stack) && positionOf(stack);
+  const closed = placement?.below && !placement.aside_until_ms
+    ? piece('closed', () => element(doc, 'span', 'stack-closed', 'closed')) : null;
   detailText(count, `${head.count} ${replies(head.count)}${moreReplies ? ' shown' : ''}`);
   const repliers = head.repliers.length ? piece('repliers', () => element(doc, 'span', 'stack-repliers')) : null;
   if (repliers) detailText(repliers, ` · ${head.repliers.map(nameOf).join(', ')}`);
@@ -1722,7 +1752,7 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   detailChildren(detailLine, [
     who,
     ...(carried ? [carried] : []),
-    ...[minted, newHead, star, meta, tagLine, removal, update].filter(Boolean),
+    ...[minted, newHead, star, closed, meta, tagLine, removal, update].filter(Boolean),
   ]);
   detailChildren(row, [titleLine, detailLine, hide].filter(Boolean));
   row.dataset.renaming = String(state.renaming === stack.id);

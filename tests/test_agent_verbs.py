@@ -800,12 +800,14 @@ class WatchReadingCase(AgentVerbCase):
         original_wait = watch.wait
 
         def wait(timeout):
+            blocker.execute("PRAGMA locking_mode=EXCLUSIVE")
             blocker.execute("BEGIN EXCLUSIVE")
             return original_wait(timeout)
         watch.wait = wait
         agent.watch_changes(watch)
         self.assertTrue(blocker.in_transaction, "the lock was never released")
         blocker.rollback()
+        blocker.close()
         # The baseline and the pending deliveries are read, then the locked read.
         self.assertEqual(reads, [None, None, "DATABASE_BUSY"])
         self.assertEqual(self.stdout.getvalue(), "watching agent-b from change %s\n" % self.store.view(
@@ -841,6 +843,7 @@ class WatchReadingCase(AgentVerbCase):
 
         def view(actor, name, args):
             if name == "deliveries" and not blocker.in_transaction:
+                blocker.execute("PRAGMA locking_mode=EXCLUSIVE")
                 blocker.execute("BEGIN EXCLUSIVE")
                 watch.stopped = True  # SIGTERM arrives while the lock is held
             return original(actor, name, args)
@@ -1043,24 +1046,39 @@ class WatchVerbCase(AgentVerbCase):
         prefix = os.environ.get("PYTHONPYCACHEPREFIX")
         interpreter = [sys.executable, "-I"] + (["-X", "pycache_prefix=" + prefix] if prefix else [])
         process = subprocess.Popen(interpreter + [str(ROOT / "bin" / "aim-next"), "--profile", str(self.profiles["agent-b"]), "watch"],
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
         stopped = False
         try:
             selector = selectors.DefaultSelector()
             self.addCleanup(selector.close)
             selector.register(process.stdout, selectors.EVENT_READ)
             self.assertTrue(self.readline(process, selector).startswith("watching agent-b from change "))
+            if self.sql("PRAGMA journal_mode")[0][0] == "wal":
+                # Create the WAL after watch starts and retain this snapshot
+                # across both notifications so no checkpoint can rescue them.
+                pin = sqlite3.connect(self.path, isolation_level=None)
+                self.addCleanup(pin.close)
+                pin.execute("BEGIN")
+                pin.execute("SELECT * FROM metadata").fetchall()
             code, out, _ = self.watch_post("Watch for this\nsecond line")
             self.assertEqual(code, 0, out)
             message = self.latest()
             delivery = self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='agent-b'", (message[0],))[0][0]
-            self.assertEqual(self.readline(process, selector),
+            def next_notice():
+                # A new stack also advances the shared acts view. Do not
+                # confuse those notices with an addressed delivery.
+                for _ in range(10):
+                    line = self.readline(process, selector)
+                    if not line.startswith("change acts t1 "):
+                        return line
+                self.fail("no addressed notice after the topic changes")
+
+            self.assertEqual(next_notice(),
                              'delivery "Topic" #%s agent-a: Watch for this second line  [%s in t1]\n' % (message[1], delivery))
-            # A write that is not this actor's change prints nothing; the next
-            # line is the acknowledgment that follows it.
-            self.run_cli("post", "t1", "--divergence-reason", "Unrelated message", "Not for agent-b")
+            # An unrelated post must not create a second delivery.
+            self.assertEqual(self.run_cli("post", "t1", "--divergence-reason", "An unrelated notice.", "Not for agent-b")[0], 0)
             self.assertEqual(self.run_cli("ack", delivery, actor="agent-b")[0], 0)
-            self.assertEqual(self.readline(process, selector), "acknowledged %s\n" % delivery)
+            self.assertEqual(next_notice(), "acknowledged %s\n" % delivery)
             process.send_signal(signal.SIGTERM)
             stopped = True
             self.assertEqual(process.wait(30), 0)

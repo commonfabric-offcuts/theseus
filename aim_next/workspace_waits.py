@@ -15,9 +15,10 @@ from .whispers import VISIBLE
 
 
 class WorkspaceWaits:
-    """One permitted outcome in one read. Never cache across readers or snapshots."""
+    """Waits for one outcome, or all readable outcomes for For you, within one snapshot."""
 
-    def __init__(self, db, actor, workspace, snoozed):
+    def __init__(self, db, actor, workspace, snoozed, *, payloads=None):
+        self.payloads = payloads
         self.visibility = VisibleWaitDossiers(db, actor)
         self.roots = self.visibility.roots
         self.covers = []
@@ -27,13 +28,23 @@ class WorkspaceWaits:
         self.root_rows = {}
         # Only examine addressed messages in places still waiting on this
         # reader. The topic's one pointer need not name the oldest open Ask.
+        if workspace is None and not db.execute(
+                "SELECT 1 FROM topic_waiting INDEXED BY reader_waiting WHERE actor_id=? AND " +
+                WAITS_FROM_AN_ASK + " LIMIT 1", (actor,)).fetchone():
+            return
+        scope = (" AND t.workspace_id=:workspace " if workspace is not None else
+                 " AND t.archived=0 AND t.replaced_by IS NULL "
+                 "AND a.seq>=CASE WHEN t.kind='conversation' THEN coalesce("
+                 "(SELECT seq FROM messages WHERE id=topic_waiting.ask_message_id),1) ELSE 1 END "
+                 "AND NOT EXISTS (SELECT 1 FROM question_closures WHERE message_id=m.id) ")
         rows = db.execute(
             "SELECT " + ASK_COLUMNS + ",t.workspace_id,b.kind AS block_kind "
             "FROM topic_waiting INDEXED BY reader_waiting CROSS JOIN topics t ON t.id=topic_waiting.topic_id "
             "CROSS JOIN workspaces w ON w.id=t.workspace_id "
-            "CROSS JOIN message_addressees a ON a.topic_id=t.id AND a.actor_id=:actor "
+            "CROSS JOIN message_addressees a INDEXED BY sqlite_autoindex_message_addressees_1 "
+            "ON a.topic_id=t.id AND a.actor_id=:actor "
             "CROSS JOIN messages m ON m.seq=a.seq LEFT JOIN message_blocks b ON b.message_id=m.id "
-            "WHERE topic_waiting.actor_id=:actor AND " + WAITS_FROM_AN_ASK + " AND t.workspace_id=:workspace "
+            "WHERE topic_waiting.actor_id=:actor AND " + WAITS_FROM_AN_ASK + scope +
             "AND m.intent='ask' AND " + READABLE + " AND " + VISIBLE + " AND " + ACTIVE +
             " AND NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=m.id) "
             "AND NOT EXISTS (SELECT 1 FROM ask_cover_links l WHERE l.ask_id=m.id AND l.actor_id=:actor AND l.active=0) "
