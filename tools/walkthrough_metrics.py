@@ -104,14 +104,16 @@ def capture(http, database):
     """Install instrumentation only in this child and only for its private DB."""
     rows = {}
 
-    original = store._connect
-
-    def connect(path, *args, **kw):
-        # Store construction verifies the authority before the named command
-        # or view. Cover those plain _connect calls on this file as well.
-        if path == database and _current.get() is not None and request_trace.configuration.get() is None:
-            return request_trace.connect(original, "walkthrough.open", path, *args, **kw)
-        return original(path, *args, **kw)
+    def instrument(original):
+        def connect(path, *args, **kw):
+            # Select tracing before a read can borrow a warm handle. Direct
+            # opens also need timing, but never change a pool's chosen factory
+            # or override the operation already selected by a view or command.
+            if (path == database and _current.get() is not None
+                    and request_trace.configuration.get() is None and not kw.get("pooled")):
+                return request_trace.connect(original, "walkthrough.open", path, *args, **kw)
+            return original(path, *args, **kw)
+        return connect
 
     class Handler(server.Handler):
         def do_POST(self):
@@ -157,7 +159,8 @@ def capture(http, database):
             return super()._send(status, body, *args, **kw)
 
     with ExitStack() as stack:
-        stack.enter_context(patch.object(store, "_connect", connect))
+        stack.enter_context(patch.object(store, "_read_connect", instrument(store._read_connect)))
+        stack.enter_context(patch.object(store, "_connect", instrument(store._connect)))
         stack.enter_context(patch.object(http, "RequestHandlerClass", Handler))
         stack.enter_context(patch.object(request_trace, "Connection", Measured))
         stack.enter_context(patch.object(request_trace, "MAX_BYTES", 16 * 1024**2))

@@ -583,20 +583,28 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
 
     def _passkey_read(self, read, *, noun="passkey records"):
         with self._authority.shared() as fence:
-            db = None
             try:
-                db, _ = _connect(self.path, fence=fence)
-                db.execute("BEGIN")
-                fence.verify()
-                self._check_instance(db)
-                return read(db)
+                db, _ = _read_connect(self.path, fence=fence)
+                clean = False
+                try:
+                    # A later view may promote its transaction. Only this
+                    # checkout is read-only, even for a warm connection.
+                    db.execute("PRAGMA query_only=ON")
+                    db.execute("BEGIN")
+                    fence.verify()
+                    self._check_instance(db)
+                    result = read(db)
+                    db.execute("PRAGMA query_only=OFF")
+                    clean = True
+                    return result
+                finally:
+                    # Reset closes outstanding cursors and rolls back before
+                    # reuse. Discard the handle on any failure, even a refusal.
+                    read_connections.finish(db, clean)
             except sqlite3.OperationalError as error:
                 if "locked" in str(error).lower() or "busy" in str(error).lower():
                     raise StoreOpenError("DATABASE_BUSY", "The selected instance is busy", retryable=True) from error
                 raise StoreError("The %s could not be read" % noun) from error
-            finally:
-                if db is not None:
-                    db.close()
 
     def for_person_session(self, token):
         """Return a request-scoped Store and its authenticated session facts."""
