@@ -263,7 +263,11 @@ when a newer reply comes in. Using that dossier’s chevron or leaving the
 topic clears this hold. If an arriving card above the reading position
 grows later, the reading position holds until the reader scrolls.
 
-Send lets the pending or sent card receive focus without scrolling to it.
+When you start a dossier at the bottom of the feed, Send keeps the empty
+field in place and ready for the next message. The new dossier takes its
+usual place in the feed. Tap **Sent · Show** or press Tab then Enter to go
+to it. The shortcut lasts ten seconds and stays while the button has focus.
+For replies the pending or sent card can receive focus without scrolling.
 **Show sent reply** takes the reader to the sent card when it is offered.
 `tests/steady_send_413_native.mjs` checks arrival and Send geometry at
 390 and 1280 pixels in Chromium and WebKit.

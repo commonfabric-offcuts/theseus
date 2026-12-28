@@ -106,7 +106,7 @@ export function pencilWritingKey(event, composer) {
   if (event.target !== field) return false;
   if (event.key === 'Tab') {
     // While the receipt is present, expose its one action before cycling modes.
-    const link = composer.routedReceipt?.link;
+    const link = composer.routedReceipt?.link ?? (event.shiftKey ? null : composer.dossierReceipt?.button);
     if (!link?.isConnected || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         event.metaKey || event.ctrlKey || event.altKey) return pencilModeTab(event, composer);
     event.preventDefault();
@@ -179,7 +179,7 @@ export function pencilKey(event, composer) {
     }
     return true;
   }
-  if (event.target?.closest?.('#inline-post-destination-open, #inline-earlier-post a')) return false;
+  if (event.target?.closest?.('#inline-post-destination-open, #inline-earlier-post a, #inline-sent-dossier button')) return false;
   // A floating pencil has one active editor, even with focus on a toolbar
   // control or a tab. Search owns Command-Return for opening a result.
   if (sheet?.open && composer.popped && !composer.agentDay && composer.mode !== 'search' &&

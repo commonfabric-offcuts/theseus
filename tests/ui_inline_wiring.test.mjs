@@ -7283,6 +7283,63 @@ function receipt894(request) {
     result: { item_id: request.target.item_id, revision: 1, owner_scope: request.target.owner_scope } };
 }
 
+function dockedSend2003() {
+  const f = pencil894(null, { popped: false }), answer = defer(), opened = [];
+  const { inline } = f;
+  inline.field.focus();
+  inline.callbacks.send = editor => {
+    editor.beginPrepare({ prepareOperationId: 'prepare', sendOperationId: 'send', submissionId: 'submission' });
+    inline.field.box = { top: 200, bottom: 240, height: 40 };
+    return answer.promise;
+  };
+  inline.callbacks.pending = () => 'composer';
+  inline.callbacks.pendingFocus = () => assert.fail('the pending card must not take focus');
+  inline.callbacks.showSentDossier = id => opened.push(id);
+  const sending = inline.send();
+  const button = () => f.get('inline-sent-dossier').querySelector('button');
+  assert.equal(inline.field.value, '');
+  assert.equal(f.document.activeElement === inline.field, true);
+  assert.equal(inline.field.getBoundingClientRect().top, 80, 'offset the local card before paint');
+  assert.equal(button(), null);
+  return { ...f, sending, answer, button, opened };
+}
+
+test('2003 a late confirmation leaves new writing and focus intact, and only Show opens the dossier', async () => {
+  const f = dockedSend2003();
+  f.write('Next observation.');
+  const other = f.get('inline-kind-message');
+  other.focus();
+  const result = { status: 'confirmed', receipt: { result: { message_id: 'first' } } };
+  const item = Object.assign(f.editor.submissions[0], result);
+  f.inline.published(item);
+  const action = f.button();
+  assert.equal(action.textContent, 'Sent · Show');
+  f.answer.resolve(result);
+  await f.sending;
+  assert.equal(f.document.activeElement === other, true);
+  assert.equal(f.inline.field.value, 'Next observation.');
+  assert.equal(f.button() === action, true, 'reconciliation and the callback share one receipt');
+  assert.deepEqual(f.opened, []);
+  action.onclick();
+  f.choose('note-card');
+  assert.equal(f.button(), null);
+  action.onclick();
+  assert.deepEqual(f.opened, ['first']);
+});
+
+for (const state of ['refused', 'detached', 'reopened', 'superseded']) {
+  test('2003 no receipt for a ' + state + ' send', async () => {
+    const f = dockedSend2003();
+    if (state === 'reopened') f.inline.opening = Symbol();
+    if (state === 'superseded') f.inline.sendOpening = { item: {} };
+    f.answer.resolve({ status: state === 'refused' ? 'refused' : 'confirmed', detached: state === 'detached',
+      receipt: { result: { message_id: 'old' } } });
+    await f.sending;
+    assert.equal(f.button(), null);
+    assert.deepEqual(f.opened, []);
+  });
+}
+
 test('1007 supplies a new prefill to an empty Tell and preserves writing already underway', () => {
   const f = pencil894(null, { popped: false });
   f.write('');

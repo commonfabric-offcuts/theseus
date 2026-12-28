@@ -884,10 +884,10 @@ async function sendCase(page, topic, { items }, { delayed, reader, at, fallback 
 
 async function rootCase(page, explicit) {
   const field = page.locator('#inline-writing-body');
-  await field.scrollIntoViewIfNeeded();
+  await field.click();
   await field.fill('A new independent observation.');
   await frames(page);
-  const anchor = card(page, await readingAnchor(page)), readingBefore = await box(anchor);
+  const fieldBefore = await box(field);
   const before = await y(page), published = deferred(), gate = deferred();
   await page.evaluate(() => { window.sendScrolls = []; });
   let blockPlacement = explicit, sent;
@@ -898,7 +898,9 @@ async function rootCase(page, explicit) {
   });
   await page.route('**/api/command', async route => {
     if (!command(route.request(), 'message.send')) return route.continue();
-    const response = await route.fetch(), receipt = await response.json();
+    const headers = await route.request().allHeaders();
+    if (explicit) delete headers['x-aim-send-placement']; // Exercise the failed placement read.
+    const response = await route.fetch({ headers }), receipt = await response.json();
     sent = receipt.result?.message_id;
     published.release(receipt);
     await gate.waiting;
@@ -911,7 +913,9 @@ async function rootCase(page, explicit) {
     assert.equal((await published.waiting).status, 'committed');
     const pending = page.locator('#messages [data-pending-send]');
     await pending.waitFor({ state: 'visible' });
-    const pendingFocus = await pending.evaluate(node => document.activeElement === node);
+    const writing = await box(field);
+    assert(writing.focus);
+    exact(fieldBefore.top, writing.top, 'pending insertion holds the field');
     const afterHandoff = await y(page);
     gate.release();
     const destination = card(page, sent);
@@ -931,13 +935,13 @@ async function rootCase(page, explicit) {
       await destination.waitFor({ state: 'visible' });
       await frames(page);
       const after = await y(page), naturalEnd = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
-      const readingAfter = await box(anchor), scrolls = await page.evaluate(() => window.sendScrolls);
-      record({ phase: 'root send', before, afterHandoff, after, naturalEnd, pendingFocus, readingBefore, readingAfter, scrolls });
-      assert.equal(pendingFocus, true);
-      exact(before, afterHandoff, 'pending focus never reveals the root submission');
-      exact(readingBefore.top, readingAfter.top, 'root confirmation keeps the existing reading position');
+      const fieldAfter = await box(field), scrolls = await page.evaluate(() => window.sendScrolls);
+      record({ phase: 'root send', before, afterHandoff, after, naturalEnd, fieldBefore, writing, fieldAfter, scrolls });
+      exact(fieldBefore.top, fieldAfter.top, 'root confirmation holds the field');
       assert.equal(scrolls.some(event => event.name === 'scrollIntoView'), false);
-      assert.equal((await box(destination)).focus, true);
+      assert(fieldAfter.focus && fieldAfter.top >= 0 && fieldAfter.bottom <= 844);
+      assert.equal((await box(destination)).focus, false);
+      assert.equal(await page.locator('#inline-sent-dossier button').innerText(), 'Sent · Show');
     }
   } finally { gate.release(); }
 }

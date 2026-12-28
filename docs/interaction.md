@@ -538,9 +538,11 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   ∂, ß and µ stay out of the pencil's text even when a guard holds the mode change.
   These keys type as usual in editors outside the pencil.
   Tab and Shift-Tab cycle modes from Search and from the main writing field
-  after the mention and image pickers have had their turn. Tab on other controls moves
-  focus as usual. With a collapsed caret, ↑ at the start of the draft goes to
-  the selected tab, and ↓ at the end goes to the controls below.
+  after the mention and image pickers have had their turn. While **Sent · Show**
+  is beside the docked field, Tab reaches it and Return opens the sent dossier.
+  Shift-Tab still cycles backward. Tab on other controls moves focus as usual.
+  With a collapsed caret, ↑ at the start of the draft goes to the selected
+  tab, and ↓ at the end goes to the controls below.
   After clicking Dossier or Note, Return and Command-Return use the usual
   Send guards while focus stays on the tab. Return on the composer's non-text
   controls uses the Send guards. Outside the composer, Return uses the focused

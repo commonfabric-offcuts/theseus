@@ -47,9 +47,10 @@ try {
       else await page.evaluate(() => scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' }));
       const field = sheet.locator('#inline-writing-body');
       assert.equal(await sheet.evaluate(dialog => dialog.open), popped);
+      await field.click();
       await field.fill('A new dossier from the ' + mode + ' pencil.');
       await field.focus();
-      const fieldTop = await field.evaluate(node => node.closest('.field-box').getBoundingClientRect().top);
+      const fieldTop = await field.evaluate(node => node.getBoundingClientRect().top);
       await page.evaluate(() => {
         const room = document.getElementById('messages');
         const sample = () => {
@@ -103,7 +104,15 @@ try {
       if (expected === 'fixed') {
         assert.deepEqual(metrics.maxRoom, { start: 0, end: 0 });
         if (interrupted) assert.ok(metrics.bottom < 0 && metrics.scroll > 1000, JSON.stringify(metrics));
-        else assert.ok(metrics.top < metrics.height - 60 && metrics.bottom > 48, JSON.stringify(metrics));
+        else if (popped) assert.ok(metrics.top < metrics.height - 60 && metrics.bottom > 48, JSON.stringify(metrics));
+        else {
+          assert.ok(metrics.bottom < 0 && !metrics.active, JSON.stringify(metrics));
+          const position = await field.evaluate(node => ({ top: node.getBoundingClientRect().top, active: document.activeElement === node }));
+          assert.ok(position.active && Math.abs(position.top - fieldTop) < 1, JSON.stringify(position));
+          await page.locator('#inline-sent-dossier button').click();
+          await page.waitForFunction(node => node.contains(document.activeElement) &&
+            node.getBoundingClientRect().bottom > 48 && node.getBoundingClientRect().top < innerHeight - 60, await card.elementHandle());
+        }
         assert.deepEqual(faults, []);
       }
     } finally { await context.close(); }

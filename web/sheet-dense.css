@@ -180,6 +180,21 @@ dialog.composer-home[open]:not(.notebook-mode){
 
   /* Header: Message | Note as a quiet segmented control, flush left. */
   .pencil-destination{justify-self:start;max-width:none;flex-wrap:nowrap;gap:.35rem}
+  #inline-sent-dossier { display:contents }
+  /* The receipt shares the tab row without adding a line when it arrives. */
+  .pencil-destination:has(#inline-sent-dossier > button) { max-width:100%; flex-wrap:nowrap; justify-content:start }
+  #inline-sent-dossier > button {
+    min-height:var(--sheet-chip-h);
+    padding:0 .4rem;
+    border:0;
+    background:transparent;
+    color:var(--accent);
+    font-size:.78rem;
+    white-space:nowrap;
+    text-underline-offset:.15em;
+    &:hover, &:focus-visible { text-decoration:underline }
+    @media (max-width:359px) { padding-inline:.1rem }
+  }
   .pencil-destination>.note-page-choice{min-height:0;height:var(--sheet-chip-h);max-width:12rem;padding:0 .4rem;border:1px solid var(--sheet-hair);border-radius:.45rem;font-size:.75rem;color:var(--ink)}
   .pencil-kinds{grid-area:kinds;justify-self:start;align-self:center;gap:1px;padding:1px;border-radius:.45rem;outline:0;border:1px solid var(--sheet-hair);background:transparent}
   .pencil-kinds button{min-height:0;height:calc(var(--sheet-chip-h) - 4px);padding:0 .6rem;border:0;border-radius:.35rem;font-size:.75rem;font-weight:550;color:var(--sheet-quiet)}
