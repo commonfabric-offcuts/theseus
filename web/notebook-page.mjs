@@ -1134,9 +1134,12 @@ export class NotebookPage extends DeckPage {
     // A card's image as it now stands: shown from this device while it uploads, then from Core.
     for(const figure of this.list.querySelectorAll('.deck-image'))this.picture(figure,cardImages(figure.dataset.cardImage).images[0]);
     if(this.unavailable)this.say(this.unavailable,'attention');
-    else if(w.journalError)this.say('Device copy unavailable: '+w.journalError+'. Keep this page open.','attention',()=>w.flush());
+    else if(w.journalError)this.say('Device copy unavailable: '+w.journalError+'. Keep this page open.','attention',
+      w.checkRequired ? {label:'Check again',act:()=>w.flush()} : ()=>w.flush());
     else if(this.imageError)this.say(this.imageError,'attention');
     else if(w.readOnly)this.say(w.error??'Writing is paused. Your words are kept on this device.','attention',()=>w.retry());
+    else if(w.error && w.checkRequired)this.say('Save unconfirmed. Your writing is kept on this device.',
+      'attention',{label:'Check again',act:()=>w.flush()});
     else if(w.error)this.say(w.error,'attention',()=>w.flush());
     else if(changed)this.say('Your writing is kept on this device. Review the changed page.','attention');
     else if(w.images.some(i=>!i.removed&&i.error))this.say('An image needs attention. Your words are kept.','attention');

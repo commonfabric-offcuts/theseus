@@ -111,7 +111,8 @@ test('887 actual Notebook writer drives grey, failure and retry to green without
     title:'Notes',body:'## First',attachments:[],references:[],reader_may_write:true,starred:false};
   const w=new NotebookWriting({item:'p',bootstrap:{instance_id:'i',actor:'reader',authority:{authority_id:'a',authority_epoch:'e'}},
     store:{get:async()=>null,put:async value=>{held=structuredClone(value);}},delay:60000,
-    api:{view:async()=>structuredClone(source),command:async envelope=>{
+    api:{view:async (name,args)=>name==='operation' ?
+      {instance_id:'i',operation_id:args.operation_id,recorded:false,status:'unknown'} : structuredClone(source),command:async envelope=>{
       assert.deepEqual(held.pending,envelope);calls.push(structuredClone(envelope));
       if(fail)throw Error('Connection lost');
       return {instance_id:'i',kind:envelope.kind,operation_id:envelope.operation_id,recorded:true,status:'committed',
@@ -122,9 +123,12 @@ test('887 actual Notebook writer drives grey, failure and retry to green without
   const stamp=savedTime(s);
   w.edit({body:'## First\n\nExact new words'},w.capture());assert.ok(s.saved.querySelector('[data-save="saving"]'));
   assert.equal(savedTime(s),stamp);
-  await w.flush();assert.equal(s.saved.querySelector('[data-save]'),null);assert.match(p.status.text,/Connection lost/);
+  await w.flush();assert.equal(s.saved.querySelector('[data-save]'),null);assert.match(p.status.text,/confirm/);
+  assert.equal(p.status.querySelector('button').textContent,'Check again');
   assert.equal(w.value.body,'## First\n\nExact new words');fail=false;
-  assert.ok(p.status.querySelector('button'),'writer Retry button remains');await p.status.querySelector('button').onclick();assert.ok(s.saved.querySelector('[data-save="saved"]'));
+  await p.status.querySelector('button').onclick();
+  assert.equal(calls.length,1,'Check again only reads the receipt');
+  assert.equal(p.status.querySelector('button').textContent,'Try again');await p.status.querySelector('button').onclick();assert.ok(s.saved.querySelector('[data-save="saved"]'));
   assert.equal(w.dirty,false);assert.equal(w.base.content.body,w.value.body);assert.equal(calls[1].operation_id,calls[0].operation_id);
 });
 test('887 actual view and writer notification hooks repaint header affordances',async t=>{

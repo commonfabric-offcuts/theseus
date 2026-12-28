@@ -1,4 +1,5 @@
 import { parseDeck, deckBody, cardText, applyAct, findCard } from './deck.mjs';
+import { Deadline, unconfirmed } from './api.mjs';
 const copy = structuredClone;
 const same = (a, b) => a === b || Boolean(a && b && typeof a === 'object' && typeof b === 'object' &&
   Array.isArray(a) === Array.isArray(b) && Object.keys(a).length === Object.keys(b).length &&
@@ -36,7 +37,7 @@ export class NotebookWriting {
   constructor({ item, bootstrap, api, store, changed = () => {}, reconcile = () => null, localActive = () => false, delay = 600 }) {
     Object.assign(this, { item, bootstrap, api, store, changed, reconcile, localActive, delay });
     this.base = null; this.value = null; this.pending = null; this.conflict = null;
-    this.error = null; this.readOnly = false; this.running = null; this.timer = null;
+    this.checkRequired = false; this.error = null; this.readOnly = false; this.running = null; this.timer = null;
     this.active = false; this.closed = false; this.serial = Promise.resolve(); this.localVersion = 0; this.images = [];
     // described: each attachment as Core last described it this visit, so one taken off the page and put back on it
     // (Undo after × in a card) is described as before once the revision carrying it is saved.
@@ -114,7 +115,7 @@ export class NotebookWriting {
     if (await beforeRetry(this) === false) return;
     if (this.actionPending) await this.retryAction();
     if (this.deleteUndo?.undoRequested) await this.finishDeleteUndo();
-    if (this.pending) await this.flush();
+    if (this.pending) { this.checkRequired = true; await this.flush({ reopening: true }); }
     const source = preparedSource?.();
     const reuse = source && mayReuse && source.source_ref.revision >= (this.pageState?.source_ref.revision ?? 0);
     await this.refresh(reuse ? source : null);
@@ -142,7 +143,7 @@ export class NotebookWriting {
       this.conflict ??= this.base;
       this.value = {...this.value,...copy(patch)};
     } else this.value = merged;
-    this.localVersion++; this.error = null;
+    this.localVersion++; if (!this.pending) this.error = null;
     this.persist().then(() => this.schedule()).catch(error => { this.error = `Device copy unavailable: ${error.message}. Keep this page open.`; this.notify(); });
     this.notify(); return true;
   }
@@ -184,27 +185,64 @@ export class NotebookWriting {
     return { v: 1, instance_id: this.bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'memory.revise',
       target: { item_id: this.item }, expected: { authority: authority(this.bootstrap), item_revision: this.base.revision }, args: copy(this.value) };
   }
-  flush() {
+  flush({ reopening = false } = {}) {
     clearTimeout(this.timer); this.timer = null;
     if (this.running) return this.running;
     if (this.closed || this.deleted || this.actionPending || this.actionRunning || this.readOnly || this.conflict || !this.base || (!this.pending && !this.dirty)) return Promise.resolve(null);
-    this.running = this.send().finally(() => { this.running = null; this.notify(); if (!this.error) this.schedule(); });
+    this.error = null;
+    this.running = this.send(reopening).finally(() => { this.running = null; this.notify(); if (!this.error) this.schedule(); });
     this.notify(); return this.running;
   }
-  async send() {
+  // Check again only reads. A scoped absence permits Try again with the
+  // same frozen request. On reopen the journal already owes that retry.
+  async saveReceipt(sent, reopening) {
+    if (this.checkRequired) {
+      const deadline = new Deadline(4000, 'Theseus couldn’t check yet.');
+      const answer = await deadline.bound(this.api.view('operation', { operation_id: sent.operation_id },
+        { signal: deadline.signal, readClass: 'foreground' }));
+      if (!same(answer, { instance_id: sent.instance_id, operation_id: sent.operation_id, status: 'unknown', recorded: false })) {
+        if (answer?.recorded !== true || !['committed', 'rejected'].includes(answer.status)) {
+          throw Error('Save confirmation is uncertain.');
+        }
+        return answer;
+      }
+      this.checkRequired = false;
+      if (!reopening || this.closed) throw Error('Theseus has no record of this save.');
+    }
+    try {
+      const receipt = await this.api.command(sent, { notebookSave: true });
+      // A malformed receipt cannot authorize a retry.
+      this.checkRequired = true;
+      return receipt;
+    } catch (error) {
+      this.checkRequired = !error.beforeDispatch && !error.checkedUnknown && unconfirmed(error);
+      if (error.checkedUnknown) throw Error('Theseus has no record of this save.');
+      throw error;
+    }
+  }
+  async send(reopening) {
     try {
       this.pending ??= this.envelope();
       // The full frozen envelope is durable before any request leaves.
       await this.persist();
-      const sent = copy(this.pending), receipt = await this.api.command(sent);
+      const sent = copy(this.pending), receipt = await this.saveReceipt(sent, reopening);
       if (receipt?.instance_id !== sent.instance_id || receipt.operation_id !== sent.operation_id || receipt.kind !== sent.kind ||
           !['committed', 'rejected', 'retryable'].includes(receipt.status)) throw Error('Save confirmation does not match the request.');
-      if (receipt.status === 'retryable') throw Error(receipt.error?.message ?? 'Theseus is busy.');
+      if (typeof receipt.recorded !== 'boolean' || receipt.error?.code === 'REQUEST_UNCONFIRMED' ||
+          (receipt.status !== 'committed' && (!receipt.error?.code || receipt.result))) {
+        throw Error('Save confirmation is uncertain.');
+      }
+      if (receipt.status === 'retryable') {
+        if (receipt.recorded) throw Error('Save confirmation is uncertain.');
+        this.checkRequired = false;
+        throw Error(receipt.error?.message ?? 'Theseus is busy.');
+      }
       if (receipt.status === 'committed') {
-        if (receipt.recorded !== true) throw Error('Save confirmation is uncertain.');
+        if (receipt.recorded !== true || receipt.error) throw Error('Save confirmation is uncertain.');
         if (receipt.result?.item_id !== this.item || receipt.result.revision !== sent.expected.item_revision + 1 ||
             receipt.result.source_ref?.kind !== 'memory' || receipt.result.source_ref.id !== this.item ||
             receipt.result.source_ref.revision !== receipt.result.revision) throw Error('The saved revision does not match this page.');
+        this.checkRequired = false;
         for (const described of this.base.source.attachments) if (described.name) this.described.set(described.id, described);
         const nextNotebook = Number.isSafeInteger(receipt.result.notebook_version)
           ? { relevant_versions: { ...this.base.source.relevant_versions, notebook: receipt.result.notebook_version } } : {};
@@ -220,7 +258,7 @@ export class NotebookWriting {
         await this.persist(); this.notify();
         return receipt;
       }
-      this.pending = null;
+      this.checkRequired = false; this.pending = null;
       if (receipt.error?.code === 'REVISION_CONFLICT') this.takeLatest(await this.read());
       else {
         this.refusalCode = receipt.error?.code;
@@ -228,7 +266,10 @@ export class NotebookWriting {
         this.error = receipt.error?.message ?? 'Theseus did not save the page.';
       }
       await this.persist(); this.notify(); return receipt;
-    } catch (error) { this.error = `Not saved yet: ${error.message}`; this.notify(); return null; }
+    } catch (error) {
+      this.error = this.checkRequired ? `Save unconfirmed. ${error.message}` : `Not saved yet: ${error.message}`;
+      this.notify(); return null;
+    }
   }
   async action(kind, args, undo = null) {
     if (this.closed || this.actionRunning || this.actionPending || !this.pageState) return null;

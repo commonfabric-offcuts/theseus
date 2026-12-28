@@ -296,7 +296,10 @@ export class DeckPage {
     if (state) span.dataset.save = state;
     this.status.replaceChildren(...(words ? [span] : []));
     if (state === 'saved') { const time = timeNode(Date.now(), this.doc); time.classList.add('save-time'); this.status.append(time); }
-    if (again) { const retry = this.node('button', 'deck-again', 'Try again'); retry.type = 'button'; retry.onclick = again; this.status.append(retry); }
+    if (again) {
+      const retry = this.node('button', 'deck-again', again.label ?? 'Try again');
+      retry.type = 'button'; retry.onclick = again.act ?? again; this.status.append(retry);
+    }
   }
 
   // An act on the deck: made at once, then saved.

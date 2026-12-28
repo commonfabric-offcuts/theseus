@@ -114,7 +114,13 @@ test('1159 title save failure retains the exact journal and retry operation', as
   assert.equal(p.doc.activeElement, p.editing.field);
   assert.match(w.error, /1159 isolated lost response/);
   assert.deepEqual(journal().pending, tried[0]); assert.equal(calls.length, 0);
+  api.view = async (name, args) => {
+    assert.equal(name, 'operation'); assert.deepEqual(args, {operation_id: tried[0].operation_id});
+    return {instance_id: tried[0].instance_id, ...args, status: 'unknown', recorded: false};
+  };
   fail = false; await w.flush();
+  assert.equal(tried.length, 1, 'checking the lost title response writes nothing');
+  assert.deepEqual(journal().pending, tried[0]); await w.flush();
   assert.deepEqual(tried[1], tried[0]); assert.equal(w.base.content.title, 'Renamed page');
   assert.equal(w.pending, null); assert.equal(calls.length, 1);
 });
