@@ -135,7 +135,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const before = seen;
       await until(async () => {
         seen = await state();
-        return seen.ids.length > before.ids.length || seen.closed < before.closed || (before.more && !seen.more);
+        // Opening the prefix paints a temporary Load earlier button before
+        // the page arrives. A second press while it loads would do nothing.
+        return seen.ids.length > before.ids.length || (before.more && !seen.more);
       }, 'pressing a run reveals replies or reaches the start of the dossier');
     }
     await becomes(async () => (await state()).ids, expected, 'the exact replies are drawn once, oldest first');
@@ -7958,6 +7960,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     assert.deepEqual(reached, ['reply', 'archive', 'menu', 'keep', 'row'], 'Tab visits the dossier tools in order before the earlier replies');
     const sent = await p.evaluate('window.sent.length');
     await p.key('Enter');
+    // Return starts the first read. Wait for actual earlier replies before
+    // testing focus or pressing the next page's control.
+    await until(async () => (await earlierLook(p, ids)).messages.length > 2, 'Return reveals replies between the opening and the newest message');
     await becomes(() => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(run)})&&document.activeElement.getAttribute('aria-expanded')`),
       'true', 'Return opens the paged run and keeps its button focused');
     await expandRuns(p, 'laptop', ids.root, numberedReplies(ids, 14));
@@ -8239,7 +8244,15 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       for (const h of seen) assert.deepEqual([h.picture, h.role, h.name, h.title], [true, 'group', `Image: ${h.filename}`, ''], `${at}: ${h.message}'s thumbnail shows, named`);
     };
     for (const device of Object.keys(DEVICES)) {
-      const topic = `card-thumbs-near-${device}`, ids = await seed(topic, seeds);
+      const topic = `card-thumbs-near-${device}`;
+      // navigation_topics posts an opening of its own, with no picture.
+      // Count that last dossier without treating it as an image card.
+      let opening;
+      const ids = await seed(topic, seeds, async () => {
+        const { items } = await view('topic_messages', { topic_id: topic, direction: 'before', limit: 2 });
+        assert.equal(items.length, 1, 'the topic starts with just its opening');
+        opening = items[0].id;
+      });
       const media = Object.fromEntries(seeds.map(([key], n) => [key, `${topic}-${n}-media-0`]));
       for (const key of ['s2', 's5', 's15']) await dossierFold(topic, ids[key]);
       const p = await open(topic, device, topic, ids.root, READS);
@@ -8249,7 +8262,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       // At load: the cards near the window, and nothing else.
       let look = await settle(p, `${device} at load`);
       const atLoad = fresh(look, [], `${device} at load`, look.H / 2);
-      const dossierOrder = [ids.root, ...Array.from({length: 19}, (_, n) => ids['s' + (19 - n)])];
+      const dossierOrder = [ids.root, ...Array.from({ length: 19 }, (_, n) => ids['s' + (19 - n)]), opening];
       const roots = () => p.evaluate(`[...document.querySelectorAll('#messages > .reply-stack[data-stack]')].map(s=>s.dataset.stack)`);
       assert.deepEqual(await roots(), dossierOrder.slice(0, 8), 'only the first eight dossiers have been admitted');
       assert.ok(!look.hosts.some(h => h.message === ids.s1), 'the oldest singleton has no square before paging');
@@ -8261,7 +8274,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       // approaching each button separately from those made after admission.
       let before;
       const older = '#messages button[data-window-gap=dossiers]';
-      for (const count of [16, 20]) {
+      for (const count of [16, dossierOrder.length]) {
         before = look.reads;
         await centre(p, older);
         look = await settle(p, `${device} before page ${count}`);
