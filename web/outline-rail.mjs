@@ -3,7 +3,7 @@ import { PeopleRail } from './person-pages.mjs';
 import { RailForYou } from './rail-for-you.mjs';
 import { SoftMonograms, startMonograms, homeMonograms } from './soft-monograms.mjs';
 import { swipeLanding } from './after-paint.mjs';
-import { validWaitCounts, waitTotal, waitWords, needsYou, needWords } from './dossier-waits.mjs';
+import { validWaitCounts, waitTotal, waitWords, needWords } from './dossier-waits.mjs';
 import { nameForId } from './actor-names.mjs';
 import { outcomeColors, validOutcomeColor } from './outcome-colors.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
@@ -46,7 +46,10 @@ import { displayRead } from './read-notices.mjs';
 // it come from the run of the page that is up, and from nothing before it.
 // Each run's reads and drawing are its own: what a run read lands only while
 // it is still the page, and a run that has gone draws nothing.
-import { readTopicList, revealTopicGroup, bindPencilLink, isPencilClick, pencilTarget, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintRailPip, landsOnUnread, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR, hasReaderWait, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
+import { readTopicList, revealTopicGroup, bindPencilLink, isPencilClick, pencilTarget, TopicRail, TopicPages,
+  WorkspacePages, reread, routeHref, topicTarget, paintRailPip, paintRailMarks, landsOnUnread, landsOnReply,
+  railBadges, validRailBadges, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR,
+  hasReaderWait, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
 import { Superseded } from './in-place-navigation.mjs';
@@ -242,7 +245,7 @@ function placedTopics(box) {
 // A topic row's title, without its count and the words read out for it.
 function rowTitle(link) {
   const copy = link.cloneNode(true);
-  for (const part of copy.querySelectorAll('.sr-only, .unread-count, .rail-need, .topic-state, .topic-work, .rail-hotkeycap, .ol-alias-arrow, .ol-unfollowed')) part.remove();
+  for (const part of copy.querySelectorAll('.sr-only, .unread-count, .rail-need, .rail-reply, .topic-state, .topic-work, .rail-hotkeycap, .ol-alias-arrow, .ol-unfollowed')) part.remove();
   return copy.textContent.replace(/\s+/g, ' ').trim();
 }
 const plainClick = event => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
@@ -492,7 +495,7 @@ export class OutlineRail {
     }
     this.unlisten?.();
     const run = this.run, current = () => this.handles === handles && this.run === run;
-    this.sidebarChanges = new SidebarChanges({ bootstrap, current, invalidatePreview: handles.invalidatePreview,
+    this.sidebarChanges = new SidebarChanges({ live: handles.live, bootstrap, current, invalidatePreview: handles.invalidatePreview,
       read: (name, args, readClass) => handles.view(name, args, readClass), context: () => this.changeContext(),
       outcomesKey: this.outcomesKey, actorCheckpoint: handles.outlineActorCheckpoint,
       workspaceCheckpoint: handles.outlineWorkspaceCheckpoint, onMemoryStars: handles.onMemoryStars });
@@ -1065,7 +1068,7 @@ export class OutlineRail {
       }
       this.failed = error; this.listRead = true; this.paint(); this.restoreSnapshotScroll(true); return false;
     }
-    if (wants('people') || wants('outcomes') || wants('counts') || wants('following')) this.peopleRail?.refresh(handles);
+    if (wants('people') || wants('outcomes') || (wants('counts') && !dirty?.agentPostsOnly) || wants('following')) this.peopleRail?.refresh(handles);
     this.listRead = true;
     this.restored = false;
     this.paint();
@@ -1102,7 +1105,8 @@ export class OutlineRail {
     for (const outcome of this.outcomes.values()) {
       const changed = (wants('topics') || wants('counts')) &&
         (!dirty?.topicWorkspaces?.size || dirty.topicWorkspaces.has(outcome.id));
-      if (changed || newlyOpen(outcome.id) || !outcome.folders.projected && this.pages.loaded.has(outcome.id)) this.refreshFolders(outcome);
+      if (changed || newlyOpen(outcome.id) || !outcome.folders.projected && this.pages.loaded.has(outcome.id))
+        this.refreshFolders(outcome, false, !dirty?.agentPostsOnly);
     }
     // Share a sync read begun during this pass, but follow any older read
     // (including More/visible-row sync) which may predate the changed window.
@@ -1118,7 +1122,7 @@ export class OutlineRail {
     const max = handles.bootstrap.limits?.page_max ?? PAGE;
     const validCount = value => Number.isSafeInteger(value) && value >= 0;
     const fields = ['id', 'unread', 'addressed', 'build', 'cover_waiting', 'light'];
-    const allowed = new Set([...fields, 'needs_you', 'wait_counts', 'uncovered_waiting', 'color', 'color_revision']);
+    const allowed = new Set([...fields, 'needs_you', 'wait_counts', 'rail_badges', 'uncovered_waiting', 'color', 'color_revision']);
     const fail = () => { throw Error('The outcome counts could not be confirmed. Retry outcomes.'); };
     for (let start = 0; start < ids.length; start += max) {
       const wanted = new Set(ids.slice(start, start + max));
@@ -1131,6 +1135,7 @@ export class OutlineRail {
           (Object.hasOwn(item, 'needs_you') && !validCount(item.needs_you)) ||
           (Object.hasOwn(item.build, 'needs_you') && !validCount(item.build.needs_you)) ||
           (Object.hasOwn(item, 'wait_counts') && !validWaitCounts(item.wait_counts)) ||
+          !validRailBadges(item.rail_badges) ||
           (Object.hasOwn(item, 'uncovered_waiting') && !validCount(item.uncovered_waiting)) ||
           !(item.light === null || typeof item.light === 'object' && typeof item.light.light === 'string')) fail();
         // Never pair an incomplete color with an older row's revision.
@@ -1145,6 +1150,7 @@ export class OutlineRail {
       if (current) {
         const row = { ...current, ...item };
         if (!Object.hasOwn(item, 'needs_you')) delete row.needs_you;
+        if (!Object.hasOwn(item, 'rail_badges')) delete row.rail_badges;
         if (!Object.hasOwn(item, 'uncovered_waiting')) delete row.uncovered_waiting;
         this.pages.loaded.set(item.id, row);
       }
@@ -1238,6 +1244,7 @@ export class OutlineRail {
     outcome.folders = new OutlineFolders({ host, opened: this.folderOpened,
       selectFolder: (row, event) => this.folderSelection?.click(outcome, row.folder, row.button, event, { folder: true }),
       makeRail: row => this.folderRail(outcome, row),
+      openReply: (row, title) => this.openRailReply(row, title),
       activate: (row, event, toggle) => {
         const open = !row.body.hidden;
         const name = !event.target.closest('.ol-folder-marks,.glyph');
@@ -1286,6 +1293,7 @@ export class OutlineRail {
     name.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault();
+      if (landsOnReply(event.target) && this.openRailReply(outcome.item, outcome.item.title)) return;
       const choice = ++this.badgeChoice, unread = landsOnUnread(event.target);
       if (!unread) {
         if (!this.handles) return event.stopPropagation();
@@ -1321,6 +1329,13 @@ export class OutlineRail {
   openOutcomeUnread(outcome, topic) {
     if (topic) return this.open(topicTarget(topic.id, null, 'unread'), topic.title);
     return this.open(this.nameTarget(outcome), outcome.item.title);
+  }
+  openRailReply(row, title) {
+    const { oldest_reply_id: message, oldest_reply_topic_id: topic } = railBadges(row);
+    if (!this.handles || !message || !topic) return false;
+    ++this.badgeChoice;
+    this.open(topicTarget(topic, message), title);
+    return true;
   }
   async readOutcomeUnread(outcome, rail, choice) {
     const run = this.run, navigationCurrent = this.handles.navigationCurrent?.();
@@ -1675,7 +1690,7 @@ export class OutlineRail {
     const rows = [...group.rows.keys()];
     return rows.slice(0, rows.indexOf(group.key) + 1).reverse();
   }
-  async placeBeside(outcome, parent, kind, id, { after = [], before = null, alreadyRead = false, current } = {}, retry = true) {
+  async placeBeside(outcome, parent, kind, id, { after = [], before = null, alreadyRead = false, current, force = false } = {}, retry = true) {
     const handles = this.handles;
     if (!handles || handles.current?.() === false) return;
     const folder = parent === null ? null : outcome.folders.rows.get(parent);
@@ -1688,20 +1703,21 @@ export class OutlineRail {
       const el = node.matches('.ol-folder') ? node.firstElementChild : node;
       return el.matches('a[data-topic-id], .ol-folder-name') ? [el] : [];
     });
-    const first = shown[0] && this.orderGroup(outcome, shown[0]);
+    const firstRow = shown.find(row => !row.closest('.ol-folder[data-folder-draft]:not([data-folder-id])'));
+    const first = firstRow && this.orderGroup(outcome, firstRow);
     if (!first?.rows.has(key)) return;
     const rows = [...first.rows.keys()];
     const next = rows.filter(entry => entry !== key);
     if (before && !next.includes(before)) return;
     const anchor = after.find(entry => next.includes(entry));
     const to = before ? next.indexOf(before) : anchor ? next.indexOf(anchor) + 1 : 0;
-    if (rows[to] === key && !rail.creating.get(id)?.needsPlacement) return;
+    if (!force && rows[to] === key && !rail.creating.get(id)?.needsPlacement) return;
     next.splice(to, 0, key);
     const result = await this.save(first.scope, next, null, { rereadOnConflict: !retry });
     if (result?.conflict && retry && handles === this.handles && current?.() !== false) {
       // The item exists already. Refresh and place only that item among the
       // new siblings, preserving the order another device just committed.
-      await this.placeBeside(outcome, parent, kind, id, { after, before, current }, false);
+      await this.placeBeside(outcome, parent, kind, id, { after, before, current, force }, false);
     }
   }
   // ⌘↑ ⌘↓: an outcome among the outcomes shown, a topic within the list that
@@ -2000,6 +2016,13 @@ export class OutlineRail {
   createFolder(workspaceId) {
     return this.folderSelection.createFolder(this.outcomes.get(workspaceId));
   }
+  folderCreationRail(outcome, parent) {
+    if (!this.isOpen(outcome.id)) this.setOpen(outcome, true, { load: false });
+    const root = this.ownRail(outcome);
+    if (!parent) return root;
+    outcome.folders.setOpen(parent, true);
+    return (parent.rail ??= this.folderRail(outcome, parent));
+  }
   folderCreationActions(outcome, row) {
     const { doc } = this, { id, name } = row.folder;
     row.newFolder = creationButton(doc, { id: `ol-folder-plus-${id}`, className: 'ol-new-folder',
@@ -2060,13 +2083,14 @@ export class OutlineRail {
         if (!folderId) outcome.folders.selectTopicHome(outcome.rail?.selected, pages.selectedHome);
         return outcome.folders.atLevel(folderId);
       },
+      placeLocalFolders: cards ? null : nodes => this.folderSelection?.placeLocalFolders?.(outcome, folderId, nodes) ?? nodes,
       orderHost: cards ? null : parts.host,
       aliasOf: folderId ? item => outcome.folders.aliasOf(item, folderId) : null,
       canCompose: () => Boolean(this.handles?.compose),
       compose: (item, opener) => this.handles?.compose?.(pencilTarget(outcome.item, item), opener),
       selectTopic: cards ? null : (item, link, event) => this.folderSelection?.click(outcome, item, link, event),
       activateTopic: cards ? null : (item, link, event, open) => this.renameClick.choose(link, event, {
-        eligible: !this.phone && this.topicRename.allows(outcome, item) && !event.target.closest('.unread-count,.rail-pip,.rail-need,.topic-state'),
+        eligible: !this.phone && this.topicRename.allows(outcome, item) && !event.target.closest('.unread-count,.rail-pip,.rail-need,.rail-reply,.topic-state'),
         activate: open,
         rename: () => this.topicRename.request(outcome, item, link),
       }),
@@ -2194,13 +2218,15 @@ export class OutlineRail {
     await Promise.all([outcome.rail?.load(false, true), cards?.load(false, true), ...restored]);
     this.refreshFolders(outcome, true);
   }
-  refreshFolders(outcome, asked = false) {
+  refreshFolders(outcome, asked = false, refreshPeople = true) {
     if (!this.handles || !this.isOpen(outcome.id) || !outcome.folders.rows.size) return;
     if (this.folderRefresh) {
+      this.folderRefresh.refreshPeople ||= refreshPeople;
       this.folderRefresh.set(outcome, asked || this.folderRefresh.get(outcome));
       return;
     }
     const pending = this.folderRefresh = new Map([[outcome, asked]]);
+    pending.refreshPeople = refreshPeople;
     const handles = this.handles, run = this.run;
     const current = () => run === this.run && handles.current?.() !== false;
     this.doc.defaultView.requestAnimationFrame(() => setTimeout(async () => {
@@ -2221,7 +2247,7 @@ export class OutlineRail {
           (_, openingRetry) => handles.view('workspace_counts', args, 'background', undefined, undefined, undefined, openingRetry),
           { whileBusy: current, foreground: () => false });
       };
-      if (countable.length) this.peopleRail?.refresh(handles);
+      if (countable.length && pending.refreshPeople) this.peopleRail?.refresh(handles);
       try {
         // Closed-folder totals and open topic lists have independent answers.
         // Let the active outcome enter the shared background queue first.
@@ -2747,24 +2773,31 @@ export class OutlineRail {
       this.paintConversation(outcome);
       const { item, balloon, waitingBadge } = outcome;
       const quiet = this.following && this.following.has(item.id) !== false;
-      const number = quiet ? 0 : Math.max(0, needsYou(item, waitingIn(item)) +
+      const facts = railBadges(item, waitingIn(item));
+      const number = quiet ? 0 : Math.max(0, facts.asks +
         (item.id === topic?.workspace_id ? outcomeWaiting - sum.waiting : 0));
       const fresh = quiet ? 0 : count(item.unread);
-      this.single?.counts(item, fresh, number);
+      this.single?.counts(item, fresh, number, quiet ? 0 : facts.replies);
       // An expanded outcome still signals activity, but only a folded
       // outcome's pip takes a press to its oldest unread message.
-      const marked = Boolean(fresh || number);
-      const counted = rowCount(item, { open: this.isOpen(item.id) || quiet });
-      const mark = JSON.stringify([marked, counted]);
+      const open = this.isOpen(item.id);
+      const badges = open || quiet ? null : { ...facts, asks: number };
+      const marked = Boolean(fresh || number || badges?.asks || badges?.replies);
+      const counted = rowCount(item, { open: open || quiet });
+      const mark = JSON.stringify([marked, counted, badges]);
       if (outcome.mark !== mark) {
         outcome.mark = mark;
         outcome.unreadMark.replaceChildren();
         outcome.unreadMark.hidden = !marked;
-        if (marked) paintRailPip(outcome.unreadMark, counted);
+        if (marked) {
+          if (badges?.asks || badges?.replies) paintRailMarks(outcome.unreadMark, { ...counted, wait_counts: item.wait_counts }, badges);
+          else paintRailPip(outcome.unreadMark, counted);
+        }
       }
       const label = `${item.title}, its page${number ? ', ' + needWords(number) : ''}`;
       if (balloon.getAttribute('aria-label') !== label) balloon.setAttribute('aria-label', label);
-      if (waitingBadge.hidden !== !number) waitingBadge.hidden = !number;
+      const hideBadge = !number || !open;
+      if (waitingBadge.hidden !== hideBadge) waitingBadge.hidden = hideBadge;
       const badge = number ? String(number) : '';
       if (waitingBadge.textContent !== badge) waitingBadge.textContent = badge;
     }

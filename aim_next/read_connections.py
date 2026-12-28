@@ -68,6 +68,7 @@ class Pool:
     def __init__(self):
         self._pid = os.getpid()
         self._idle = []
+        self.idle_limit = 4
         self._key = None
         self._closed = False
         with _lock:
@@ -124,7 +125,7 @@ class Pool:
         try:
             if clean and db.reset():
                 with _lock:
-                    if not self._closed and db.key == self._key and len(self._idle) < 4:
+                    if not self._closed and db.key == self._key and len(self._idle) < self.idle_limit:
                         db.owner = None
                         self._idle.append(db)
                         returned = True

@@ -249,6 +249,7 @@ export function quietDossierMotion(list, change, { leaving = [], returning = [],
 // Snapshot before the live paint moves any cards into the Record.
 export function captureRecordFolds(list, cards, candidates, roots, {
   scroller = null, rootOf = node => node.closest('.reply-stack')?.dataset.stack, motion = true, preferred = null,
+  replyOpening = null, readingAfterScroll = null,
 } = {}) {
   const doc = list.ownerDocument, view = doc.defaultView;
   if (!view?.requestAnimationFrame || !roots.size) return null;
@@ -279,12 +280,14 @@ export function captureRecordFolds(list, cards, candidates, roots, {
     if (!parents.has(parent)) parents.set(parent, [...parent.children]);
     rows.set(node, { rect, ghost: inView(rect) ? node.cloneNode(true) : null });
   }
-  return { list, doc, view, anchors, parents, rows, reduced, preferred: preferredAnchor };
+  return { list, doc, view, anchors, parents, rows, reduced, preferred: preferredAnchor, replyOpening, readingAfterScroll };
 }
 
-export function recordFoldAnchor({ list, anchors, preferred }, folded = new Set()) {
+export function recordFoldAnchor({ list, anchors, preferred, replyOpening }, folded = new Set()) {
   const stays = anchors.filter(({ node }) => !folded.has(node.dataset.id) && list.contains(node) && box(node)?.height > 0);
-  if (preferred && list.contains(preferred.node) && box(preferred.node)?.height > 0) return preferred;
+  for (const anchor of [preferred, replyOpening]) {
+    if (anchor && list.contains(anchor.node) && box(anchor.node)?.height > 0) return anchor;
+  }
   return stays.reduce((newest, saved) => saved.seq > (newest?.seq ?? 0) ? saved : newest, null) ?? stays[0];
 }
 
@@ -304,7 +307,7 @@ export function recordToggle(doc) {
 export function animateRecordFolds(before, folded, adjust, current, interrupted, settled) {
   if (!before || !folded.size) return null;
   const { list, doc, view, parents, rows, reduced } = before;
-  const anchor = recordFoldAnchor(before, folded);
+  let anchor = recordFoldAnchor(before, folded);
   const keep = (top = anchor?.top) => { if (anchor && current() && box(anchor.node)?.height > 0) adjust(anchor.node, top); };
   if (reduced || !list.animate) { keep(); return null; }
   const slots = [];
@@ -338,12 +341,21 @@ export function animateRecordFolds(before, folded, adjust, current, interrupted,
   }
   keep();
   if (!slots.length) return null;
+  // scrollIntoView and assistive scrolling need not start with a gesture.
+  // When the reader moves, close the remaining space against their new row.
+  // A panel above the feed can also change scrollY while preserving
+  // this exact reading point. Let the animation continue in that case.
+  let keptY = before.readingAfterScroll && view.scrollY;
+  const moved = () => before.readingAfterScroll && keptY !== view.scrollY &&
+    !(anchor && Math.abs(box(anchor.node)?.top - anchor.top) <= 1);
   let frame = 0, start = null, finished = false;
   const finish = (completed = false) => {
     if (finished) return;
     finished = true;
     view.cancelAnimationFrame(frame);
-    const actualTop = interrupted() && box(anchor?.node)?.top;
+    const scrolled = moved();
+    if (scrolled && current()) anchor = { node: before.readingAfterScroll() };
+    const actualTop = (scrolled || interrupted()) && box(anchor?.node)?.top;
     for (const { slot } of slots) slot.remove();
     keep(typeof actualTop === 'number' ? actualTop : anchor?.top);
     settled?.(completed);
@@ -351,7 +363,7 @@ export function animateRecordFolds(before, folded, adjust, current, interrupted,
   const step = now => {
     start ??= now;
     const elapsed = now - start;
-    if (!current() || interrupted()) {
+    if (!current() || interrupted() || moved()) {
       finish();
       return;
     }
@@ -364,6 +376,7 @@ export function animateRecordFolds(before, folded, adjust, current, interrupted,
       for (const { slot, height } of slots) slot.style.height = height * remaining + 'px';
     }
     keep();
+    if (before.readingAfterScroll) keptY = view.scrollY;
     frame = view.requestAnimationFrame(step);
   };
   frame = view.requestAnimationFrame(step);

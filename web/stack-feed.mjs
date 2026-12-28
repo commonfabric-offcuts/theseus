@@ -257,7 +257,7 @@ export class StackFeed {
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, dockShortcuts = false, unsent = () => false, dossierNotice = null, doneFiling = null, archiveFiling = null,
     focusOpenHeading = null, foldArchive = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
-    openCover = null, coverSlot = null, floatingEntry = null, readerStar = null,
+    openCover = null, coverSlot = null, floatingEntry = null, readerStar = null, dossierCount = null,
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, previewStar, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCounts, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
@@ -265,6 +265,7 @@ export class StackFeed {
     this.canReplyToDossier = canReplyToDossier;
     this.floatingEntry = floatingEntry;
     this.readerStar = readerStar;
+    this.dossierCount = dossierCount;
     this.keepArchivedStarred = keepArchivedStarred;
     this.dockShortcuts = dockShortcuts;
     this.unsent = unsent;
@@ -2343,18 +2344,14 @@ export class StackFeed {
   }
   // What the Reader's archive button offers for the dossier a message is in
   // (item 378): Archive, or Bring back once it is there, the same act
-  // as ⋯'s (setAside), with how many of the page's messages go with it. The
-  // act moves Core's whole dossier, which the page draws as one stack, its
-  // first message loaded or not (item 550), and the older messages of it More
-  // messages showed where its button was as cards of their own, so the count is
-  // of every stack drawn from that dossier. Null where ⋯ offers neither: no
-  // stack drawn holds the message, or Core sent no position for it.
+  // as ⋯'s (setAside). The act moves Core's whole dossier. A drawn subset
+  // never supplies the total on its own.
   asideOffer(id) {
     const stack = this.state.stacks.find(each => each.id === id || each.replies.some(item => item.id === id));
     const position = stack && positionOf(stack);
     if (!position) return null;
-    const dossier = this.state.stacks.filter(each => positionOf(each)?.root_id === position.root_id);
-    return { stack, below: position.below, count: dossier.reduce((count, each) => count + 1 + each.replies.length, 0) };
+    const dossierCount = asideMessageCount(this, position);
+    return { stack, below: position.below, count: dossierCount };
   }
   canKeepDossier(stack) {
     const position = !this.gone && (this.keepArchivedStarred || this.dockShortcuts) && stack && positionOf(stack);
@@ -3446,12 +3443,18 @@ export class StackFeed {
     const acts = this.actsOf(item.id, item);
     const retained = !reader && !messageOnly && canRetainFold(this, item.id);
     const folded = acts.folded && (acts.starred || !this.hasOpenCardReply(item.id) && !retained);
+    const asideCount = asideMessageCount(this, position);
+    const bringBackCountCurrent = asideCount > 0 ? () => {
+      const current = this.messages().get(item.id)?.stack_position;
+      return current?.root_id === position.root_id && asideMessageCount(this, current) === asideCount;
+    } : null;
     return stackMenuItems({ starred: dossierStarred || Boolean(acts.starred), folded, foldFeedback: Boolean(acts.starred),
       trash: Boolean((found?.head || reader) && position && !position.trashed),
       keepDossier: (reader && centerDossier) || (this.keepArchivedStarred && this.canKeepDossier(stack)),
       dockShortcuts: this.dockShortcuts, dockMoves: sourceAnchor?.matches?.('button[data-open-dossier]'),
       keepOnArchive: reader && this.keepArchivedStarred && Boolean(stack && this.state.starred.has(dossierOf(stack))),
       head: found?.head, centerDossier,
+      asideCount, bringBackCountCurrent,
       hasReplies: Boolean(stack?.replies.length || centerDossier && this.earlierReplies?.(stack.dossier)),
       position, below: position?.below,
       asideDone: position?.aside_done, trashed: position?.trashed,
@@ -3498,4 +3501,15 @@ export class StackFeed {
     reveal(entry, { full: true, landing: true });
     return this.entryFor(id);
   }
+}
+
+function asideMessageCount(feed, position) {
+  if (!position?.below || position.trashed || feed.pending?.size || feed.doubts?.size) return null;
+  const confirmed = feed.dossierCount?.(position);
+  if (!Number.isSafeInteger(confirmed) || confirmed < 1) return null;
+  // A partial page can contradict a total, never establish one. Count only
+  // the actual loaded rows, even when a filtered stack has a larger source.
+  const loaded = feed.state.stacks.reduce((count, each) => each.dossier === position.root_id
+    ? count + 1 + each.replies.length : count, 0);
+  return confirmed >= loaded ? confirmed : null;
 }

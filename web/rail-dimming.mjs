@@ -8,7 +8,7 @@ const folderId = row => row.closest('.ol-folder[data-folder-id]')?.dataset.folde
 export class RailDimming {
   constructor({ host, storage, enabled = () => true, doc = host.ownerDocument }) {
     Object.assign(this, { host, doc, enabled }); this.choices = new DimChoices(storage); this.press = null;
-    this.sync = new DimmingSync({ choices:this.choices, storage, visible:()=>this.doc.visibilityState!=='hidden', changed:()=>this.paint() });
+    this.sync = new DimmingSync({ choices:this.choices, storage, editWindowMs:16, visible:()=>this.doc.visibilityState!=='hidden', changed:()=>this.paint() });
     // Capture only Option presses on rail rows. Command/Control and every
     // other control keep the existing browser or navigation/menu owner.
     host.addEventListener('pointerdown', event => {
@@ -29,7 +29,7 @@ export class RailDimming {
     });
     this.observer.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-current','data-topic-id','data-folder-id','data-workspace-id','data-only','data-waiting','data-cover-waiting','data-folder-waiting','class'] });
     doc.defaultView.addEventListener?.('storage', event => {
-      if (this.sync.key) return; // Core changes, not another tab's unconfirmed cache, drive this owner.
+      if (this.sync.key) { this.sync.savedElsewhere(event.key, event.newValue); return; }
       if (this.choices.key && (event.key === this.choices.key || event.key === null)) { this.choices.refresh(); this.paint(); }
     });
     doc.defaultView.addEventListener?.('online',()=>{ if(this.sync.key)this.sync.retry(); });

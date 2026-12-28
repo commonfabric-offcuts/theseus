@@ -14814,12 +14814,12 @@
   },
   {
    "item": 378,
-   "act": "The Reader's archive button is labelled with the count of the messages that move below More with it, each stack's replies included",
+   "act": "The Reader's archive button names the dossier action and shows the exact visible membership on Bring back when known",
    "break": [
     [
      "web/stack-feed.mjs",
-     "count + 1 + each.replies.length",
-     "count + 1"
+     "const dossierCount = asideMessageCount(this, position);",
+     "const dossierCount = this.state.stacks.filter(each => positionOf(each)?.root_id === position.root_id).reduce((count, each) => count + 1 + each.replies.length, 0);"
     ]
    ],
    "check": {

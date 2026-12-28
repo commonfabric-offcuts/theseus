@@ -4,6 +4,7 @@ import { miniDocument, Element } from './fixtures/mini_dom.mjs';
 import { withReaderArchive } from './fixtures/reader_archive.mjs';
 import { arrangeStacks, stackState } from '../web/reply-stacks.mjs';
 import { CardReplies } from '../web/card-replies.mjs';
+import { paintNoteCorner } from '../web/marks.mjs';
 import { Editor } from '../web/editor.mjs';
 import { EditorRegistry } from '../web/app-session.mjs';
 import { EditorSession, RuntimeAuthority } from '../web/session.mjs';
@@ -104,12 +105,26 @@ test('item 800 actual closed quiet dossier exposes note cards without changing i
   assert.equal(f.cards.get('m2').hidden,true);
 });
 
-test('item 800 a restored reply composer precedes the actual note corner on a replaced card',()=>{
+test('item 800 a restored reply composer follows the actual note corner on a replaced card',()=>{
   const doc=miniDocument(),card=doc.createElement('article'),corner=doc.createElement('span'),root=doc.createElement('div');
   card.root=true;corner.className='note-corner';card.append(corner);
   const row={card:doc.createElement('article'),ui:{root}},owner={rows:new Map([['m1',row]]),closed:new Set(),queue:new Map(),drain(){},replyHost:()=>null,place:CardReplies.prototype.place};
   CardReplies.prototype.sync.call(owner,[{id:'m1',yours:{reply:true}}],()=>card);
-  assert.deepEqual(card.children,[root,corner],'reply content cannot displace the corner from the bottom');
+  assert.deepEqual(card.children,[corner,root],'reply restoration cannot move the note target');
+});
+
+test('item 1996 a note added or repainted after reply restoration stays above the editor',()=>{
+  const doc=miniDocument(),card=doc.createElement('article'),words=doc.createElement('span'),reply=doc.createElement('div');
+  reply.className='card-reply-composer';
+  card.append(words,reply);
+  const paint=note=>paintNoteCorner(card,item(1,{yours:{note}}),()=>{},doc);
+  paint(true);
+  const corner=card.querySelector('.note-corner');
+  assert.deepEqual(card.children,[words,corner,reply]);
+  paint(true);
+  assert.deepEqual(card.children,[words,corner,reply],'repainting keeps the same target and editor');
+  paint(false);
+  assert.deepEqual(card.children,[words,reply],'clearing the note leaves the editor in place');
 });
 
 async function reopenNote(change = () => {}) {
