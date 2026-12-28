@@ -190,6 +190,15 @@ def cli_direct_read(read, *args):
         raise StoreOpenError("DATABASE_BUSY", "Read is temporarily unavailable", retryable=True) from error
 
 
+def _write_wait(db):
+    # A read may explicitly become a writer at the exposure boundary below.
+    db.execute("PRAGMA busy_timeout=%d" % WRITE_BUSY_MS)
+    if db.execute("PRAGMA busy_timeout").fetchone()[0] != WRITE_BUSY_MS:
+        raise StoreError("The selected write lock wait is not active")
+    if journal.preferred() == "wal":
+        _limit_wal(db)
+
+
 def _limit_wal(db):
     # Limit retained space at WAL reset to about one default checkpoint
     # (1,000 4 KiB pages). A transaction can still grow beyond this limit.
@@ -198,13 +207,8 @@ def _limit_wal(db):
         raise StoreError("The selected WAL size limit is not active")
 
 
-def _write_wait(db):
-    # A read may explicitly become a writer at the exposure boundary below.
-    if journal.preferred() == "wal":
-        _limit_wal(db)
-    db.execute("PRAGMA busy_timeout=%d" % WRITE_BUSY_MS)
-    if db.execute("PRAGMA busy_timeout").fetchone()[0] != WRITE_BUSY_MS:
-        raise StoreError("The selected write lock wait is not active")
+def _read_wait():
+    return WRITE_BUSY_MS if _one_shot_cli.get() else READ_BUSY_MS
 
 
 def _read_connect(path, *, fence, busy_ms=None):
@@ -214,7 +218,7 @@ def _read_connect(path, *, fence, busy_ms=None):
             return _connect(path, fence=fence)
         return _connect(path, busy_ms=busy_ms, fence=fence)
     if busy_ms is None:
-        busy_ms = WRITE_BUSY_MS if _one_shot_cli.get() else READ_BUSY_MS
+        busy_ms = _read_wait()
     return pool.checkout(_connect, path, fence, busy_ms, journal.preferred())
 
 
@@ -224,7 +228,7 @@ def _connect(path, busy_ms=None, *, write=False, initializing=False, migrating=F
     if write:
         busy_ms = WRITE_BUSY_MS
     elif busy_ms is None:
-        busy_ms = WRITE_BUSY_MS if _one_shot_cli.get() else READ_BUSY_MS
+        busy_ms = _read_wait()
     uri = Path(path).absolute().as_uri() + "?mode=rw"
     # A view can upgrade to a writer. Check the bound pathname around open
     # and setup, including the PRAGMAs that can create WAL sidecars. These
@@ -925,9 +929,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
     def _view(self, actor, view_name, args, between=None, marks=True, *, opening=None, sent_placement=False):
         """One view, read in one transaction. between and marks are test seams (docs/message-edit.md): between() runs
         after phase 1's rollback and before phase 2, and marks=False runs the handler with nothing marked or recorded."""
+        failed = False
         db = None
         fence = None
-        clean = False
         try:
             args = _view_arguments(view_name, args)
             if opening is None:
@@ -951,7 +955,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             if view_name == "capabilities":
                 from .dossier_positions import FORMAT
                 outline_version = db.execute("SELECT value FROM metadata WHERE key=?", ('outcome_list:' + actor,)).fetchone()
-                answer = {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"],
+                return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"],
                                          "image_stars": ["image-stars-v1"], "outline_star_pages": ["outline-star-pages-v1"],
                                          "dossier_reading": ["dossier-reading-v1"]},
                         "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,
@@ -964,8 +968,6 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                         **({"delegated_acts": True} if delegation.enabled()
                                                          or delegation.operator_writer(identity) else {}),
                         **({"operator_delegation": True} if delegation.operator_writer(identity) else {})}
-                clean = True
-                return answer
             if view_name == "operation":
                 op_id = _identifier(args.get("operation_id"), "operation_id")
                 expected = args.get('expected_fingerprint')
@@ -982,33 +984,35 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                     row = db.execute("SELECT outcome,fingerprint FROM operations WHERE actor_id=? AND id=?", (actor, op_id)).fetchone()
                 if row is not None and expected is not None and row['fingerprint'] != expected:
                     raise Refusal('OPERATION_PAYLOAD_MISMATCH', 'This operation already names different content')
-                answer = json.loads(row['outcome']) if row else {"instance_id": self.instance_id, "operation_id": op_id,
+                return json.loads(row['outcome']) if row else {"instance_id": self.instance_id, "operation_id": op_id,
                                                      "status": "unknown", "recorded": False}
-                clean = True
-                return answer
             handler = getattr(self, "_view_" + view_name, None)
             if handler is None:
                 raise Refusal("UNKNOWN_VIEW", "Unsupported view")
             if sent_placement:
                 handler = partial(handler, sent_placement=True)
-            answer = self._hand_over(db, fence, actor, kind, args, handler, between, marks, read_only=sent_placement)
-            clean = True
-            return answer
+            return self._hand_over(db, fence, actor, kind, args, handler, between, marks, read_only=sent_placement)
         except Refusal as exc:
+            failed = True
             return {"instance_id": self.instance_id, "error": {"code": exc.code, "message": exc.message, "retryable": False}}
         except AuthorityError as exc:
+            failed = True
             return {"instance_id": self.instance_id, "error": {"code": exc.code, "message": exc.message, "retryable": exc.retryable}}
         except sqlite3.OperationalError as exc:
+            failed = True
             if runner_faults.busy(exc):
                 return {"instance_id": self.instance_id, "error": {"code": "DATABASE_BUSY", "message": "Read is temporarily unavailable", "retryable": True}}
             if exc.__cause__ is not None:
                 raise StoreOpenError("STORE_OPEN_UNCONFIRMED", "Storage view cleanup could not be confirmed") from exc
             raise StoreError("Storage view could not be read") from exc
+        except BaseException:
+            failed = True
+            raise
         finally:
             try:
                 if db is not None:
                     if opening is None:
-                        read_connections.finish(db, clean)
+                        read_connections.finish(db, not failed)
                     elif db.in_transaction:
                         db.rollback()
             except sqlite3.Error as error:
