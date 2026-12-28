@@ -1953,12 +1953,14 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     if (!await sectionOpen()) await p.key('ArrowRight', 4);
     await until(() => p.evaluate("document.querySelector('#things [data-open-dossier]')?.checkVisibility()"), 'the dossier rows are drawn');
     await p.key('ArrowDown');
-    const dossier = await p.evaluate('document.activeElement.dataset.openDossier');
+    const focusedDossier = () => p.evaluate(`(e=>e.matches('#things [data-open-dossier]') && e.checkVisibility()
+      ? e.dataset.openDossier : null)(document.activeElement)`);
+    const dossier = await focusedDossier();
     assert.ok(dossier, '↓ goes from the heading to a dossier');
     await p.key('ArrowLeft');
     assert.equal(await keyedAt(p), lit, '← from the dossier comes back to the message last lit');
     await leaveFeed('ArrowRight');
-    assert.equal(await p.evaluate('document.activeElement.dataset.openDossier'), dossier, '→ returns to that same dossier');
+    assert.equal(await focusedDossier(), dossier, '→ returns to that same dossier');
     await p.key('ArrowUp');
     assert.equal(await keyedAt(p), 'things:dossiers', '↑ goes back to the heading');
     await p.key('ArrowLeft', 4);
@@ -1969,6 +1971,14 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await p.key('ArrowLeft');
     assert.equal(await keyedAt(p), lit, 'plain ← crosses back to the last lit message');
     assert.equal(await sectionOpen(), true, 'crossing leaves the section open');
+    // Leave the keys on a specific row. A reset to the default heading
+    // would otherwise look like a remembered position after changing topics.
+    await leaveFeed('ArrowRight');
+    assert.equal(await keyedAt(p), 'things:dossiers', '→ comes back to the heading');
+    await p.key('ArrowDown');
+    assert.equal(await focusedDossier(), dossier, '↓ selects the same dossier before leaving the topic');
+    await p.key('ArrowLeft');
+    assert.equal(await keyedAt(p), lit, '← leaves the dossier for the same message');
     await leaveFeed('ArrowLeft');
     assert.equal(await keyedAt(p), 'topic:t1', '← from the messages comes back to the topic in the outline');
     assert.equal(await p.evaluate("Boolean(document.querySelector('#messages .lit'))"), false, 'the outline alone owns the highlight');
@@ -1999,10 +2009,12 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await settled(p, 'the topic is up again');
     assert.equal((await placeOf(p)).origin, start.origin, 'in place, with no load');
     await until(async () => await keyedAt(p) === 'topic:t1', 'the keys stay on the topic');
+    await until(() => p.evaluate(`[...document.querySelectorAll('#things [data-open-dossier]')]
+      .some(e=>e.dataset.openDossier===${JSON.stringify(dossier)}&&e.checkVisibility())`), 'the original dossier is visible again');
     await p.key('ArrowRight');
     await feedMessage(p, '→ goes to the messages again');
     await leaveFeed('ArrowRight');
-    assert.equal(await keyedAt(p), 'things:dossiers', 'and → to the right rail, on the section it was on');
+    assert.equal(await focusedDossier(), dossier, '→ returns to the same dossier after switching topics and back');
     await p.key('ArrowLeft');
     // Move past a folded dossier to a message with a visible passage.
     for (let n = 0; n < 4 && await p.evaluate("Boolean(document.activeElement?.matches?.('.stack-head-card') && document.activeElement.closest('.reply-stack')?.dataset.headOpen === 'false')"); ++n) await p.key('ArrowDown');
