@@ -100,6 +100,14 @@
     return (!paired || view === expected) && new Set(ids).size === ids.length &&
       ids.every(id => replies[root].includes(id)) && selected.every((id, i) => recent[i] === id);
   }
+  // Every synthetic reply is plain text. Check its actual presentation,
+  // independently of the mode saved on the surrounding section.
+  function presentation(card) {
+    const surface = card.querySelector(':scope > .chat-surface');
+    if (!surface && !card.hasAttribute('data-chat-bubble')) return 'cards';
+    if (visible(surface) && ['own', 'peer'].includes(card.dataset.chatBubble)) return 'chat';
+    return 'incomplete';
+  }
   function inspect(row) {
     const drawn = {};
     for (const section of document.querySelectorAll('#messages:not([inert]) .reply-stack[data-stack]')) {
@@ -111,10 +119,12 @@
       if (drawn[root]) throw Error('Duplicate mounted dossier');
       const view = section.dataset.view ?? null;
       if (paired && view !== boards[row.topic].defaults.views[root]) row.wrongView = true;
-      drawn[root] = {ids, view};
+      const rendered = paired ? cards.map(presentation) : [];
+      if (rendered.some(mode => mode !== view)) row.wrongView = true;
+      drawn[root] = {ids, view, rendered};
       if (!ids.length) continue;
-      row.first[root] ??= {at: now(), ids, view};
-      if (complete(row, root, drawn[root])) row.filled[root] ??= {at: now(), ids, view};
+      row.first[root] ??= {at: now(), ...drawn[root]};
+      if (complete(row, root, drawn[root])) row.filled[root] ??= {at: now(), ...drawn[root]};
     }
     observePosition(row, drawn);
     return drawn;
@@ -171,7 +181,9 @@
     const states = [state()];
     if (paired) {
       const target = () => sections().find(s => s.dataset.stack === root);
-      if (target()?.dataset.view !== 'cards') throw Error('Wrong stress starting mode');
+      const initial = target()?.querySelector('.stack-replies .message-card[data-id]');
+      if (target()?.dataset.view !== 'cards' || !visible(initial) || presentation(initial) !== 'cards')
+        throw Error('Wrong stress starting mode');
       for (const view of ['chat', 'cards']) {
         // The view choices live in a transient menu outside the section.
         const menu = target().querySelector(':scope > .stack-tools [data-tool="menu"]');
@@ -190,13 +202,13 @@
         await frame();
         const elapsed_ms = now() - current.clicked;
         const landed = target().querySelector('.stack-replies .message-card[data-id="' + id + '"]');
-        if (!visible(landed)) throw Error('Lost reply on switch');
+        if (!visible(landed) || presentation(landed) !== view) throw Error('Lost or mispainted reply on switch');
         const drift = Math.abs(landed.getBoundingClientRect().top - top);
         await sleep(350);
         await frame();
         const settled = target().querySelector('.stack-replies .message-card[data-id="' + id + '"]');
         if (!visible(settled) || target().dataset.view !== view) throw Error('Switch did not settle');
-        states.push({...state(), view, elapsed_ms,
+        states.push({...state(), view, rendered: presentation(settled), elapsed_ms,
           drift_px: Math.max(drift, Math.abs(settled.getBoundingClientRect().top - top))});
       }
     }

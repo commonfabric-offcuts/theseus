@@ -58,7 +58,8 @@ def check_toggles(states, paired):
     require(len(states) == (3 if paired else 1) and all(
         row["seeded"] == row["loaded"] == row["painted"] == TOGGLE_DOSSIERS and
         row["gaps"] == 0 and row["pressure"] is None and row.get("drift_px", 0) <= 1 for row in states)
-        and [r["view"] for r in states[1:]] == (["chat", "cards"] if paired else []),
+        and [r["view"] for r in states[1:]] == (["chat", "cards"] if paired else [])
+        and all(r.get("rendered") == r["view"] for r in states[1:]),
         "partial or unstable mode-switch fixture")
 
 

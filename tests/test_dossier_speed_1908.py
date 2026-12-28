@@ -10,7 +10,8 @@ from unittest.mock import Mock
 from dossier_speed_1908.run import arguments, check_toggles
 from dossier_speed_1908.fixture import HISTORY, SHAPE, TOPICS, build_seed, preferences, resolve, toggle_roots
 from dossier_speed_1908.stats import (
-    ENDPOINTS, accepted, anchor_stats, assess, check_reads, common_frames, fill_peak, fill_stats, milestones, newest, spread,
+    ENDPOINTS, accepted, anchor_stats, assess, check_reads, common_frames, fill_peak, fill_stats, milestones, newest,
+    opening_order, spread,
 )
 
 
@@ -61,7 +62,13 @@ class DossierTiming(unittest.TestCase):
         self.assertEqual((custom.scale_source, custom.sample_time, custom.inaccessible), ("provisional", None, None))
         state = dict(seeded=50, loaded=50, painted=50, gaps=0, pressure=None)
         check_toggles([state], False)
-        check_toggles([state, dict(state, view="chat"), dict(state, view="cards")], True)
+        switches = [state, dict(state, view="chat", rendered="chat"), dict(state, view="cards", rendered="cards")]
+        check_toggles(switches, True)
+        for index, wrong in ((1, "cards"), (2, "chat")):
+            stale = deepcopy(switches)
+            stale[index]["rendered"] = wrong
+            with self.assertRaises(ValueError):
+                check_toggles(stale, True)
         for patch in (dict(seeded=723, loaded=723, painted=723), dict(loaded=49), dict(painted=49), dict(gaps=1)):
             with self.assertRaises(ValueError):
                 check_toggles([dict(state, **patch)], False)
@@ -111,6 +118,14 @@ class DossierTiming(unittest.TestCase):
         for depth in SHAPE:
             for n in (5, 7, 15, 30):
                 self.assertEqual(newest(ids[:depth][-n:], ids[:depth], n), [])
+
+    def test_opening_order_is_checked_before_rendering(self):
+        replies = {"a": [1, 2, 3, 4], "b": [5, 6, 7]}
+        opening_order(["a", 1, 3, "b", 6, 7, 4], replies)
+        for invalid in (["a", 1, 4, "b", 6, 7, 3], ["a", 1, 3, 4, "b", 7, 6],
+                        ["a", 1, 3, 4, "b", 5, 7], ["a", 3, 4, "b", 6, 6, 7]):
+            with self.assertRaises(ValueError):
+                opening_order(invalid, replies)
 
     def test_rejected_combined_opening_cannot_pass_via_fallback(self):
         read = dict(topic="t", view="topic_opening", status=200, bytes=123, ids=list(range(24)), page=[{}] * 8)
@@ -200,10 +215,17 @@ class DossierTiming(unittest.TestCase):
         replies = {i: list(range(depth)) for i, depth in enumerate(SHAPE)}
         counts = {0: 2, **dict.fromkeys(range(1, 8), 7)}
         views = {0: "cards", **dict.fromkeys(range(1, 8), "chat")}
-        drawn = {i: dict(ids=ids[-counts[i]:], view=views[i]) for i, ids in replies.items()}
+        drawn = {i: dict(ids=ids[-counts[i]:], view=views[i], rendered=[views[i]] * counts[i])
+                 for i, ids in replies.items()}
         row = dict(candidate=dict(at=110, drawn=deepcopy(drawn)), common=deepcopy(drawn), final=drawn,
                    filled={i: dict(at=105) for i in replies}, painted=120)
         common_frames(row, replies, views, counts, True)
+        for root in (0, 1):
+            wrong = deepcopy(row)
+            for sample in (wrong["candidate"]["drawn"], wrong["common"], wrong["final"]):
+                sample[root]["rendered"][0] = "cards" if root else "chat"
+            with self.assertRaises(ValueError):
+                common_frames(wrong, replies, views, counts, True)
         for point in ("candidate", "common", "final"):
             trace = deepcopy(row)
             stage = trace[point]["drawn"] if point == "candidate" else trace[point]

@@ -20,6 +20,18 @@ def newest(painted, replies, count):
     return [mid for mid in painted if mid not in need]
 
 
+def opening_order(wire, replies):
+    # A correct DOM can hide a reordered preview on the wire.
+    received = set(wire)
+    require(len(wire) == len(received) and received <= set(replies).union(*replies.values()),
+            "duplicate or unrelated opening rows")
+    for root, ids in replies.items():
+        members = {root, *ids}
+        require({root, *ids[-2:]} <= received and
+                [mid for mid in wire if mid in members] == [root] + [mid for mid in ids if mid in received],
+                "missing or unordered opening preview")
+
+
 def accepted(reads, topic):
     scoped = [r for r in reads if r.get("topic") == topic]
     combined = [r for r in scoped if r["view"] == "topic_opening"]
@@ -149,7 +161,9 @@ def common_frames(row, replies, views, counts, paired):
     for root, ids in replies.items():
         common = row["common"][root]
         require(row["filled"][root]["at"] <= first["at"] and
-                (not paired or common["view"] == views[root]), "wrong common mode or premature paint")
+                (not paired or common["view"] == views[root] and
+                 common.get("rendered") == [views[root]] * len(common["ids"])),
+                "wrong common mode, reply surface or premature paint")
         newest(common["ids"], ids, counts[root])
 
 
@@ -178,9 +192,7 @@ def measure(row, board, route, engine, origin, mode, limit, paired, delay, seen,
             and read["open"] == len(roots) and {d["root"] for d in read["page"]} == set(replies)
             and set(row["first"]) == set(row["filled"]) == set(row["final"]) == set(replies),
             "seeded, opened and painted targets differ")
-    require(len(read["ids"]) == len(set(read["ids"])) and all(
-        {root, *ids[-2:]} <= set(read["ids"]) for root, ids in replies.items())
-        and set(read["ids"]) <= set(replies).union(*replies.values()), "missing preview or unrelated opening rows")
+    opening_order(read["ids"], replies)
     views = dict.fromkeys(replies, mode)
     if exercise == "boundary":
         views[roots[-8]] = "cards"
