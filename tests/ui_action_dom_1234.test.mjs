@@ -1,5 +1,6 @@
 // Actual owner functions with modeled ports. No native gesture/pixel claim.
 import test from 'node:test';
+import { isDismissOnlyMessage } from '../web/question-state.mjs';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
@@ -16,7 +17,7 @@ function fixture() {
     uuid: () => 'id-' + ++serial, frame: fn => { frames.push(fn); return frames.length; }, timers: { setTimeout: () => 1, clearTimeout() {} }, Observer: null });
   const beginTiming = kind => { const trace = recorder.begin(kind); traces.push(trace); return trace; };
   const field = { matches: () => true }, doc = { activeElement: field };
-  const ctx = { beginTiming, timingCall, document: doc, opening: 0, cardReplyRequest: 0, retired: false, messageWindows: null, messageEntries: new Map(),
+  const ctx = { isDismissOnlyMessage, feedMessages: () => new Map(), bootstrap: { actor: 'owner' }, beginTiming, timingCall, document: doc, opening: 0, cardReplyRequest: 0, retired: false, messageWindows: null, messageEntries: new Map(),
     reader: { dialog: { open: true, contains: node => node === field }, reply() {}, quoteFrom() {} }, marks: { capture: () => ({}) },
     registry: { current: { source: { source_ref: { id: 'message' } } }, disposed: false, isCurrent: () => true },
     openSource: async (_ref, _card, _act, _mode, _reply, options) => { ctx.openTiming = options.timing; },
