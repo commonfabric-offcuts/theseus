@@ -630,6 +630,89 @@ test('1541 an unread Ask leaves the same author’s latest read row in view on a
   assert.equal(f.state.arrivalFolds.get('m1').ids.has('m4'), false);
 });
 
+test('1976 a reader fold releases the focused head in both arrival snapshots and keeps each Record', () => {
+  const items = sample(), arrivals = new Set(['m4']);
+  items[3].author_id = items[4].author_id = 'reader';
+  // The page holds the focused card as its scroll anchor during the arrival paint.
+  let held;
+  const f = fixture(items, [], { heldReply: () => held }, { headerUnread: () => false, arrivals });
+  const { arrivalFolds, deferredArrivalFolds, sections } = f.state;
+  f.messages.delete('m5');
+  f.cards.get('m5').remove();
+  f.cards.get('m1').focus();
+  f.draw();
+  const previous = arrivalFolds.get('m1');
+  assert.deepEqual(previous.ids, new Set(['m2', 'm3']));
+  f.messages.set('m5', items[4]);
+  f.list.append(f.cards.get('m5'));
+  arrivals.clear();
+  arrivals.add('m5');
+  held = 'm1';
+  f.draw();
+  arrivals.clear();
+  // As in deferRecordFolds, keep the earlier view until this stack leaves the viewport.
+  assert.deepEqual(arrivalFolds.get('m1').ids, new Set(['m2', 'm3', 'm4']));
+  deferredArrivalFolds.set('m1', arrivalFolds.get('m1'));
+  arrivalFolds.set('m1', previous);
+  setLevel(f.state, f.state.stacks[0], 'folded');
+  f.draw();
+  assert.equal(sections.get('m1').dataset.headOpen, 'true', 'passive fold protects the focused head');
+  setLevel(f.state, f.state.stacks[0], 'open', { save: true });
+  f.draw();
+  assert.equal(sections.get('m1').dataset.headOpen, 'true', 'opening keeps the head in view');
+  sections.get('m1').querySelector('.stack-toggle').onclick();
+  assert.equal(sections.get('m1').dataset.fold, 'folded');
+  assert.equal(sections.get('m1').dataset.headOpen, 'false');
+  assert.deepEqual(arrivalFolds.get('m1').ids, new Set(['m1', 'm2', 'm3']));
+  arrivalFolds.set('m1', deferredArrivalFolds.get('m1'));
+  deferredArrivalFolds.delete('m1');
+  f.draw();
+  assert.equal(sections.get('m1').dataset.headOpen, 'false', 'releasing the deferred fold cannot reopen the head');
+  held = undefined;
+  const archived = new Set(['m1', 'm2', 'm3', 'm4']);
+  assert.deepEqual(arrivalFolds.get('m1').ids, archived);
+
+  const section = sections.get('m1');
+  section.querySelector('.stack-toggle').onclick();
+  assert.equal(section.dataset.fold, 'open');
+  assert.equal(section.dataset.headOpen, 'false', 'opening the dossier leaves the original in Record');
+  assert.deepEqual(arrivalFolds.get('m1').ids, archived);
+  const record = section.querySelector('.stack-record-toggle');
+  assert.equal(record.getAttribute('aria-expanded'), 'false');
+  record.onclick();
+  assert.equal(record.getAttribute('aria-expanded'), 'true');
+  assert.equal(section.dataset.headOpen, 'true');
+  assert.ok(f.cards.get('m1').querySelector('.stack-record-row'), 'Record reveals the original as a row');
+  section.querySelector('.stack-toggle').onclick();
+  assert.equal(section.dataset.fold, 'folded');
+  assert.equal(section.dataset.headOpen, 'false');
+  assert.equal(record.getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(arrivalFolds.get('m1').ids, archived);
+});
+
+for (const reason of ['selection', 'recent author', 'writing', 'window reference', 'star', 'unread']) {
+  test(`1976 a reader fold keeps a focused head also protected by ${reason}`, () => {
+    const items = sample(), arrivals = new Set(['m5']);
+    if (reason === 'recent author') items[0].author_id = 'other';
+    if (reason === 'star') items[0].acts.starred = true;
+    const f = fixture(items, [], { heldReply: () => 'm1' }, {
+      headerUnread: item => reason === 'unread' && item.id === 'm1', arrivals,
+    });
+    const head = f.cards.get('m1');
+    head.focus();
+    if (reason === 'writing') head.setAttribute('data-card-reply', 'true');
+    if (reason === 'window reference') head.dataset.windowReference = '';
+    if (reason === 'selection') f.doc.getSelection = () => ({ isCollapsed: false, rangeCount: 1,
+      getRangeAt: () => ({ intersectsNode: node => node === head }) });
+    f.draw();
+    arrivals.clear();
+    setLevel(f.state, f.state.stacks[0], 'folded', { save: true });
+    f.draw();
+    assert.equal(f.state.sections.get('m1').dataset.headOpen, 'true');
+    assert.deepEqual(f.state.arrivalFolds.get('m1').ids, new Set(['m2', 'm3']));
+  });
+}
+
 test('1541 explicitly folding after More restores active older replies to time order', () => {
   const items = sample();
   items[1].question = waiting('reader');

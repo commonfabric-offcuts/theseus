@@ -396,6 +396,16 @@ export function setLevel(state, stack, level, { save = false } = {}) {
   }
   state.openRuns.delete(stack.id);
   state.recordOpen?.delete(stack.id);
+  if (save && level === 'folded') {
+    // A deferred snapshot can replace the visible one after the reader scrolls away.
+    for (const folds of [state.arrivalFolds, state.deferredArrivalFolds]) {
+      const fold = folds?.get(stack.id);
+      if (fold?.headFocus !== 'held') continue;
+      fold.headFocus = 'released';
+      fold.archive.add(stack.id);
+      fold.ids.add(stack.id);
+    }
+  }
   state.peeked.delete(stack.id);
   state.landingPeeks?.delete(stack.id);
   for (const item of stack.replies) {
@@ -2379,27 +2389,33 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   const selection = arrivals && doc.getSelection?.();
   const ranges = selection && !selection.isCollapsed
     ? Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index)) : [];
-  const held = item => {
+  const held = (item, ignoreReadingHold = false) => {
     // A folded visit keeps its replies in view after reading and through later arrivals.
     if (folded && (state.unreadKept.has(item.id) || state.explicitReplyFolds.has(item.id))) return true;
     const entry = byId.get(item.id);
     return item.id === stack.id && keepOpening ||
-      item.id === state.heldReply || state.writing.has(item.id) || state.on?.writingSource?.(item.id) || entry?.dataset.windowReference !== undefined ||
+      !ignoreReadingHold && item.id === state.heldReply ||
+      state.writing.has(item.id) || state.on?.writingSource?.(item.id) || entry?.dataset.windowReference !== undefined ||
       item.yours?.note === true || item.acts?.starred === true;
   };
   // An Ask can be on the cover or arrive while the dossier is open.
   // Its wait is temporary in either case, independent of the folded rows.
   const waiting = item => item !== stack.head && waitingForReader(item, state.viewer);
+  // A live paint also reports the focused card as heldReply, the list's scroll anchor.
+  const focusedHead = arrivals && byId.get(stack.id)?.contains(doc.activeElement);
   const ids = arrivals && foldReadOnArrival(stack, arrivals, {
     viewer: state.viewer, waiting, unread: item => state.headerUnread(item) ||
       arrivals.has(item.id) && !item.addressees?.length,
     inUse: item => {
       const entry = byId.get(item.id);
-      return held(item) || Boolean(entry && (entry.contains(doc.activeElement) || ranges.some(range => range.intersectsNode(entry))));
+      return held(item, item === stack.head && focusedHead) || Boolean(entry && (
+        item !== stack.head && entry.contains(doc.activeElement) || ranges.some(range => range.intersectsNode(entry))));
     },
   });
   if (ids) {
-    const fold = { archive: ids, ids: new Set(ids), shown: new Set() };
+    // Only focus can be released by a manual fold. Let the other rules decide first.
+    const headFocus = focusedHead && ids.delete(stack.id) ? 'held' : null;
+    const fold = { archive: ids, ids: new Set(ids), shown: new Set(), headFocus };
     for (const item of stack.replies) if (waiting(item)) fold.ids.delete(item.id);
     if (state.deferredArrivalFolds.has(stack.id)) state.deferredArrivalFolds.set(stack.id, fold);
     else {
@@ -2412,7 +2428,8 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   const archive = fold.archive ?? fold.ids;
   const items = [stack.head, ...stack.replies].filter(item => {
     if (!archive.has(item.id) || waiting(item)) return false;
-    if (!state.headerUnread(item) && !held(item) && !state.peeked.has(item.id)) return true;
+    const released = item === stack.head && fold.headFocus === 'released';
+    if (!state.headerUnread(item) && !held(item, released) && !state.peeked.has(item.id)) return true;
     archive.delete(item.id);
     return false;
   });
