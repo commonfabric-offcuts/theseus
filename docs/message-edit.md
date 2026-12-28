@@ -620,7 +620,9 @@ What the edit mode shows (`web/message-edit.mjs`):
   refreshes any drawn copy below the confirmed revision. If the original
   operation is absent and any known copy has a newer revision, the page keeps
   the words on the device and offers Try again. Unconfirmed recovery offers the same control. Try again opens
-  the kept edit and follows its normal recovery or conflict path.
+  the kept edit and follows its normal recovery or conflict path. Its button
+  works on the first tap even on an unlit card. On phones the button has a
+  touch target at least 44 px wide and tall, only while it is offered.
 - **busy**: "Not saved: Theseus was busy." Try again sends the same request,
   under the same operation id.
 - **too long**: `BODY_TOO_LARGE` shows "Not saved: too long"; the words stay

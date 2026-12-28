@@ -128,6 +128,7 @@ export function paintEditRecovery(host, edit, retry, mount = bar => host.append(
   if (!showingWords) {
     const button = doc.createElement('button');
     button.type = 'button';
+    button.className = 'message-edit-retry';
     button.dataset.act = 'retry';
     button.textContent = 'Try again';
     button.addEventListener('click', async event => {

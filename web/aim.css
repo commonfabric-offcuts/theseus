@@ -2101,7 +2101,7 @@ textarea.message-edit-field:focus-visible{outline:none}
 .message-edit-in-card .message-edit-actions [data-act=save]{background:var(--accent);color:var(--on-accent);border-color:transparent}
 @media(max-width:760px),(pointer:coarse){
   .message-edit-tools .stack-tool,.message-edit-in-card .message-edit-actions button,
-  .message-edit-in-card .message-edit-link button,
+  .message-edit-in-card .message-edit-link button,button.message-edit-retry,
   :is(.message-edit-field,.notebook-rendered) .md-task-toggle{min-height:44px;min-width:44px}
   :is(.message-edit-field,.notebook-rendered) .md-task:has(>.md-task-toggle)>.md-item-words{padding-block:max(0px,calc((44px - 1lh) / 2))}
 }

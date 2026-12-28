@@ -33,7 +33,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // leaves. window.faultOf[kind] says what happens to the next one of that kind: 'hold' keeps it unsent until
 // window.letOf[kind](lose) sends it (lose: Core takes it and its answer is lost); 'drop' sends it and loses its answer;
 // 'busy' answers DATABASE_BUSY without reaching Core. For a Save, as in slice 1: window.holdEdit (held until
-// window.letEdit()), window.dropEdit (no answer, though Core took it), window.busyEdit, and window.refuseEdit's
+// window.letEdit()), window.dropEdit (no answer, though Core took it), window.busyEdit (true or a count), and window.refuseEdit's
 // {code, message} answered without reaching Core. window.edits counts the Saves that reached Core.
 // window.clock, when a number, is the page's clock (Date.now): a check holds the time the hold's renewal reads, and moves it.
 export const EDIT_FAULTS = `(()=>{window.edits=0;window.session=[];window.faultOf={};window.letOf={};window.clock=null;
@@ -48,7 +48,8 @@ export const EDIT_FAULTS = `(()=>{window.edits=0;window.session=[];window.faultO
   let fault=window.faultOf[b.kind]||null;delete window.faultOf[b.kind];
   if(b.kind==='message.edit'){
     if(window.refuseEdit){const e=window.refuseEdit;window.refuseEdit=null;return answer('rejected',true,{code:e.code,message:e.message})}
-    if(window.busyEdit){window.busyEdit=false;fault='busy'}
+    const busy=window.busyEdit;
+    if(busy){window.busyEdit=busy>1?busy-1:false;fault='busy'}
     else if(window.holdEdit){window.holdEdit=false;fault='hold'}
     else if(window.dropEdit){window.dropEdit=false;fault='drop'}}
   if(fault==='busy')return answer('retryable',false,{code:'DATABASE_BUSY',message:'Theseus is busy.'});
@@ -1077,6 +1078,40 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     assert.deepEqual(p.errors, []);
     await p.close();
     assert.equal(exposed, false, 'the first paint must not expose the original words while checking the held Save');
+  });
+
+  await check('reading edit hold recovered Save: one tap on Try again retries the original operation on an unlit phone card', async () => {
+    const topic = 'retry-unlit-phone', ids = await edited(topic);
+    let p = await open(topic, 'phone', topic, ids.mine, EDIT_FAULTS);
+    await editInReader(p, 'phone', ids.mine);
+    await editing(p, 'phone', 'My own words, as I sent them.');
+    await replaceWords(p, 'Saved across a reload.');
+    await p.evaluate('window.holdEdit = true');
+    await p.key('Enter', 4);
+    await until(async () => (await kindsOf(p)).includes('edit'), 'the interrupted Save is on the device');
+    const save = (await sessionOf(p)).find(([kind]) => kind === 'edit');
+    await p.close();
+
+    // Refuse the initial recovery and all three automatic retries before the person taps.
+    p = await open(topic + '-reload', 'phone', topic, ids.mine, EDIT_FAULTS + ';window.busyEdit = 4');
+    const retry = card(ids.mine) + ' .message-edit-recovery [data-act="retry"]';
+    const size = await until(() => p.evaluate(`(() => {
+      const b = document.querySelector(${JSON.stringify(retry)})?.getBoundingClientRect();
+      return b?.height && [b.width, b.height];
+    })()`), 'Try again after four busy replies');
+    assert.deepEqual(await sessionOf(p), Array(4).fill(save));
+    assert.equal((await coreItem(topic, ids.mine)).revision, 1);
+    assert.equal((await deviceRow(p, ids.mine)).pending.operation_id, save[1]);
+    assert.ok(!(await lit(p)).includes(ids.mine), 'the card has not been selected');
+    await shot(p, topic + '-before');
+    await tap(p, retry);
+    await until(async () => (await coreItem(topic, ids.mine)).revision === 2 &&
+      (await deviceRow(p, ids.mine)) === null, 'one tap saves the held edit and clears its journal');
+    assert.deepEqual((await sessionOf(p)).filter(([kind]) => kind === 'edit'), Array(5).fill(save));
+    assert.deepEqual(await agentItem(topic, ids.mine), { withheld: false, body: 'Saved across a reload.' });
+    assert.ok(size.every(px => px >= 44), 'Try again touch target is at least 44 × 44 px: ' + size);
+    assert.deepEqual(p.errors, []);
+    await p.close();
   });
 
   await check('reading edit hold resumed Save: a reload while saving replays the Save as it was made, then closes once; Core holds revision 2 and an agent reads it', async () => {
