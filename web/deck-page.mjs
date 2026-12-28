@@ -674,7 +674,7 @@ export class DeckPage {
     // body keeps the textarea's blank rows. A wrapped title already takes
     // extra lines in the textarea; do not also add them to its padding.
     const title = row?.querySelector(':scope > .deck-title'), body = row?.querySelector(':scope > .deck-words');
-    let bodyStart = null;
+    let bodyStart = null, titleFont = null;
     if (words && title && body && (title.querySelector('.deck-fold') || body.classList.contains('deck-paragraphs'))) {
       let extra = 0;
       if (this.doc.createRange && title.lastChild) {
@@ -683,8 +683,14 @@ export class DeckPage {
         if (lines.length) extra = lines[lines.length - 1].top - lines[0].top;
       }
       bodyStart = body.getBoundingClientRect().top - title.getBoundingClientRect().top - extra;
+      // A plain title sits at the top of its row. The actions can make that
+      // row taller than the text. Keep the spare room below the title.
+      if (!extra && !title.querySelector('.deck-fold')) {
+        const style = this.doc.defaultView?.getComputedStyle?.(title);
+        if (style) titleFont = `${style.fontWeight} ${style.fontSize}/${style.lineHeight} ${style.fontFamily}`;
+      }
     }
-    this.open({ text: cardText(card), shown: cardText({ title: card.title, words }), stacks, images, details, kept: images.join('\n'), shownAt, depth: card.depth, near: this.picked, fresh: false, at, height, bodyStart });
+    this.open({ text: cardText(card), shown: cardText({ title: card.title, words }), stacks, images, details, kept: images.join('\n'), shownAt, depth: card.depth, near: this.picked, fresh: false, at, height, bodyStart, titleFont });
   }
   written(card) {
     const meta = cardDetails(card.words);
@@ -744,8 +750,12 @@ export class DeckPage {
     const field = this.editorField();
     field.rows = 1;
     field.setAttribute('autocomplete', 'off');
-    field.value = editing.shown ?? editing.text;
     if (editing.bodyStart != null) field.style.setProperty('--body-start', `${editing.bodyStart}px`);
+    if (editing.titleFont && field.classList.contains('notebook-rendered')) {
+      field.style.setProperty('--card-title-font', editing.titleFont);
+      field.classList.add('deck-measured-title');
+    }
+    field.value = editing.shown ?? editing.text;
     field.setAttribute('aria-labelledby', this.editorLabel);
     if (editing.revealAboveKeyboard) field.setAttribute('data-notebook-child-editor', '');
     field.addEventListener('input', () => {

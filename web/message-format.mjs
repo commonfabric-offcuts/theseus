@@ -1552,12 +1552,33 @@ export function placeInlineReplyMarker(preview, marker) {
   if (line.firstChild !== marker) line.prepend(marker);
 }
 
+// Separate a card's plain title only where the first line already ends in
+// literal text. Never cut across a link, emphasis or another Markdown span.
+// Keep the body's mapped text and inline nodes at their original offsets.
+function separateCardTitle(doc, nodes, text) {
+  const first = nodes[0], span = SOURCE.get(first);
+  const newline = text.indexOf('\n');
+  if (newline <= 0 || span?.start !== 0 || !first.classList?.contains('md-p')) return false;
+  const end = text[newline - 1] === '\r' ? newline - 1 : newline;
+  if (!end || span.end < end) return false;
+  if (span.end === end) return true;
+  const [lead, ...tail] = first.childNodes;
+  const words = SOURCE.get(lead)?.words;
+  if (!words || words.text.indexOf('\n') !== end || words.text.slice(0, end) !== text.slice(0, end)) return false;
+  if (words.text.length > end + 1) tail.unshift(sliceFormattedText(doc, lead, end + 1));
+  nodes.splice(0, 1,
+    el(doc, 'span', 'md-block md-p', [sliceFormattedText(doc, lead, 0, end)], {start: 0, end}),
+    el(doc, 'span', 'md-block md-p', tail, {start: newline + 1, end: span.end}));
+  return true;
+}
+
 export function formatWords(host, text, options = {}) {
   if (deferFencePaint(host, () => formatWords(host, text, options))) return host;
   // The card's leading context button is outside the message's source words.
   const marker = host.classList.contains('message-preview') && host.querySelector?.('.reply-echo-marker');
   const doc = host.ownerDocument ?? globalThis.document;
   const nodes = formatNodes(text, { doc, ...options });
+  if (options.cardTitleLine) host.classList.toggle('deck-title-line', separateCardTitle(doc, nodes, text));
   // A textarea preserves literal blank lines. Use those same breaks for a
   // message's unformatted own paragraphs, retaining their source offsets.
   const plainFlow = options.editablePlain === true && !options.displayRules?.length && nodes.length > 0 &&

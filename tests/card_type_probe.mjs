@@ -33,11 +33,15 @@ export function startCardTypeProbe(selector) {
     const body = field || card?.querySelector('.deck-words');
     if (sheet !== document.querySelector(selector) || !body?.getClientRects().length) return {missing: true};
     const {fontFamily, fontSize, lineHeight} = getComputedStyle(body);
-    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT), nodes = [];
+    const nodes = [];
     let text = '', node;
-    while ((node = walker.nextNode())) {
-      nodes.push({node, start: text.length});
-      text += node.data;
+    for (const part of field ? [field] : [card.querySelector(':scope > .deck-title'), body]) {
+      if (!part) return {missing: true};
+      const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+      while ((node = walker.nextNode())) {
+        nodes.push({node, start: text.length});
+        text += node.data;
+      }
     }
     const inserted = 'Kept words';
     const original = text.replace(inserted, '');
@@ -63,7 +67,7 @@ export function startCardTypeProbe(selector) {
       return boxes.map(box => [box.left, box.top, box.right, box.bottom]);
     };
     return {editing: Boolean(field), fontFamily, fontSize, lineHeight,
-      inserted: rects(inserted), visible, lines: Array.from({length: 36}, (_, i) => rects('Line ' + (i+1) + ' stays where it was.'))};
+      title: rects('Long card'), inserted: rects(inserted), visible, lines: Array.from({length: 36}, (_, i) => rects('Line ' + (i+1) + ' stays where it was.'))};
   }
   let frame;
   const tick = () => { samples.push(read()); frame = requestAnimationFrame(tick); };
@@ -71,7 +75,7 @@ export function startCardTypeProbe(selector) {
   return () => { cancelAnimationFrame(frame); samples.push(read()); return samples; };
 }
 
-export function assertCardTypeHeld(samples, {phone = true} = {}) {
+export function assertCardTypeHeld(samples, {phone = true, restingTitle} = {}) {
   const first = samples[0];
   assert.equal(first.editing, true, 'starts with the typed card');
   assert.equal(samples.at(-1).editing, false, 'ends with the rendered card');
@@ -94,6 +98,7 @@ export function assertCardTypeHeld(samples, {phone = true} = {}) {
           `${key} fragment ${j} at frame ${i} moved from ${start} to ${rect}`);
       }
     };
+    compare('Long card', restingTitle ?? first.title, sample.title);
     compare('Kept words', first.inserted, sample.inserted);
     sample.lines.forEach((rects, n) => compare('Line ' + (n+1), first.lines[n], rects));
   }

@@ -1784,6 +1784,8 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
   }
 }
 .notebook-rendered>.md-block~.md-block{text-indent:0}
+.deck-worded>.deck-editor.deck-title-line{padding-top:0}
+.deck-editor.deck-title-line>.md-p:first-child{font:var(--card-title-font);min-height:var(--body-start)}
 .notebook-text.notebook-rendered{
   border:1px solid var(--line);border-radius:.6rem;padding:1rem;background:var(--panel);
   min-height:clamp(11rem,30dvh,21rem);max-height:60dvh;overflow:auto;scrollbar-gutter:stable;resize:none

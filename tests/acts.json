@@ -3584,6 +3584,11 @@
      "web/aim.css",
      ".deck-worded>.deck-editor{padding-top:max(0px,calc(var(--body-start,1.65rem) - 1lh))}",
      ""
+    ],
+    [
+     "web/aim.css",
+     ".deck-editor.deck-title-line>.md-p:first-child{font:var(--card-title-font);min-height:var(--body-start)}",
+     ".deck-editor.deck-title-line>.md-p:first-child{font:var(--card-title-font)}"
     ]
    ],
    "check": {

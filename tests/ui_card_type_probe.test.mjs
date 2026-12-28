@@ -4,7 +4,7 @@ import {cardTypeCases, assertCardTypeHeld} from './card_type_probe.mjs';
 
 function frames() {
   const sample = {fontFamily: 'system-ui', fontSize: '16px', lineHeight: '27.2px', visible: true,
-    inserted: [[210,71,248,89], [28,98,72,116]],
+    title: [[28,21,99,40]], inserted: [[210,71,248,89], [28,98,72,116]],
     lines: Array.from({length: 36}, (_, i) => [[28,71 + i*54,220,89 + i*54]])};
   return [true, true, false, false, false].map(editing => ({editing, ...structuredClone(sample)}));
 }
@@ -37,6 +37,10 @@ test('a transient move of any text fragment fails even after the card returns to
   assertCardTypeHeld(samples);
   samples[2].inserted[1][1] += .01;
   assert.throws(() => assertCardTypeHeld(samples), /Kept words fragment 1/);
+  const title = frames();
+  title[2].title[0][1] -= 21;
+  assert.throws(() => assertCardTypeHeld(title), /Long card fragment 0/);
+  assert.throws(() => assertCardTypeHeld(frames(), {restingTitle: [[28,0,99,19]]}), /Long card fragment 0/);
   const lower = frames();
   lower[3].lines[11][0][3] -= 44;
   assert.throws(() => assertCardTypeHeld(lower), /Line 12 fragment 0/);

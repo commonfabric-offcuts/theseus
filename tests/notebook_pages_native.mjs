@@ -1087,11 +1087,13 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       // Finish the opening layout and disclosure before the native gesture.
       // Start the sampler only after the requested position holds. There are
       // no corrective scrolls between the press and the last sampled frame.
+      // A second pass can leave the title visible beneath the sheet header.
+      const inset = look && process.env.AIM_NOTEBOOK_TITLE_IN_VIEW === '1' ? 10 : 40;
       const position = `(()=>{
         const c=document.querySelector('#deck-page .deck-card'), port=${surface==='page'?'document.scrollingElement':"document.querySelector('#deck-page')"};
         const top=port===document.scrollingElement?0:port.getBoundingClientRect().top;
         const offset=c.getBoundingClientRect().top-top;
-        const target=Math.max(0,Math.min(port.scrollHeight-port.clientHeight,port.scrollTop+offset+${state==='empty'?-60:40}));
+        const target=Math.max(0,Math.min(port.scrollHeight-port.clientHeight,port.scrollTop+offset+${state==='empty'?-60:inset}));
         if(Math.abs(port.scrollTop-target)>1) {
           port.scrollTo({top:target,behavior:'instant'});
           return null;
@@ -1107,7 +1109,8 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       }, 'the expanded card settles at the requested starting position');
       const resting = look && await evaluate(`(() => {
         const {fontFamily, fontSize, lineHeight} = getComputedStyle(document.querySelector('#deck-page .deck-card > .deck-words'));
-        return {fontFamily, fontSize, lineHeight, root: getComputedStyle(document.documentElement).fontSize};
+        const {title} = (${startCardTypeProbe.toString()})('#deck-page')()[0];
+        return {fontFamily, fontSize, lineHeight, title, root: getComputedStyle(document.documentElement).fontSize};
       })()`);
       await shot(p, `${image}-card-before`);
       await evaluate(`(window.item644=(${startCardScrollProbe.toString()})(),true)`);
@@ -1183,7 +1186,8 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       assert.ok(cardScrollHeld(trail), `the page holds on every frame: ${JSON.stringify(trail)}`);
       if (look) {
         const phone = touch || width <= 760;
-        assertCardTypeHeld(samples, {phone});
+        assert.ok(resting.title?.length, 'the title is measurable before editing');
+        assertCardTypeHeld(samples, {phone, restingTitle: resting.title});
         for (const key of ['fontFamily', 'fontSize', 'lineHeight']) assert.equal(samples[0][key], resting[key], 'opening keeps ' + key);
         const normal = type === 'editorial' ? 16 : (look === 'paper' ? 1.04 : .92) * parseFloat(resting.root);
         const expected = phone ? Math.max(16, normal) : normal;

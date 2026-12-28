@@ -361,8 +361,11 @@ On touch screens and at widths up to 760px the resting card body shares
 the editor’s 16px minimum and keeps Paper’s larger reading size. From
 settled typing through Done, every text fragment stays within one CSS pixel
 when the caret is already visible. The Notebook checks for item 1978 compare
-the computed type before, during and after editing. They follow “Kept words”
-and all 36 numbered lines on every frame, including line 12. Run the native
+the computed type before, during and after editing. A one-line plain title
+keeps its reading font and the spare room for the action button below it.
+The checks follow the title, “Kept words” and all 36 numbered lines on every
+frame, including line 12. Set `AIM_NOTEBOOK_TITLE_IN_VIEW=1` for a second
+pass with the title just below the sheet header. Run the native
 Notebook mode with `AIM_NOTEBOOK_TYPE_MATRIX=1` and filter `^notebook item 1978 `
 to cover both themes, Black and Paper, System and Editorial, 320px and 390px
 with touch and 390px and 1280px with a mouse. Desktop keeps the resting
