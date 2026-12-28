@@ -212,12 +212,13 @@ test('863 id commands stay in place, fence the named record and keep one request
   assert.equal(f.doc.defaultView.location.href, href);
 });
 
-for (const label of ['Archive dossier', 'Bring back dossier']) {
-  test('863 a stale unstarred rail row hands ' + label + ' to the focused feed menu without sending', async () => {
+for (const action of ['Archive', 'Bring back']) {
+  test('863 a stale unstarred rail row hands ' + action + ' to the focused feed menu without sending', async () => {
+    const label = action + ' dossier';
     const f = railFixture(), requests = [], destinations = [], arrivals = [];
     // The row was listed while starred, but another device removed its star.
     f.item.acts.starred = false; f.item.stack_position.starred = [];
-    f.item.stack_position.below = label === 'Bring back dossier';
+    f.item.stack_position.below = action === 'Bring back';
     f.handles.api = { command: async request => { requests.push(request); return { status: 'committed' }; } };
     f.outline.dossiers = { refresh() {} };
     f.handles.dossierMenu = (item, _row, choose) => stackMenuItems({ position: true, below: item.stack_position.below },
