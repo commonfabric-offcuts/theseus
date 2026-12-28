@@ -331,16 +331,12 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
       // Tabbing back through the Wheelhouse scrolls the offer away.
       if(device==='laptop'){
        await p.point('#things .things-sec:not([hidden]) > summary > .things-disclosure');
-       // Option-Shift-Tab can leave focus on the rail in WebKit.
-       // Use native Shift-Tab there, keeping the shared activation test.
+       // WebKit can leave reverse Tab on a pointer-focused disclosure.
+       // Tab forward to New first so the keyboard owns the starting stop.
        if(engine==='webkit'){
-        const steps=[];
-        for(let n=0;n<4&&!await p.evaluate(E.activePill);n++){
-         await p.key('Tab',8,{plainTab:true});
-         steps.push(await p.evaluate("({id:document.activeElement.id,classes:document.activeElement.className})"));
-        }
-        history('WebKit reverse tab from right rail',{steps});
-        assert.ok(await p.evaluate(E.activePill),'native Shift-Tab reaches New above from the right rail');
+        await p.key('Tab');
+        await until(()=>p.evaluate("document.activeElement===document.getElementById('new-message')"),
+          'native Tab moves from the disclosure to New');
        }
       }
       await activate(p,device,id);
