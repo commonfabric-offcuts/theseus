@@ -23,8 +23,9 @@ export async function dossierLevel858Checks(
       const dossier = await view('dossier_cover', { message_id: ids.root });
       assert.equal(dossier.cover, null, 'ordinary dossier has no cover');
       const section = `#messages .reply-stack[data-stack="${ids.root}"]`, toggle = section + ' > .stack-toggle';
-      const capture = `(()=>{window.level858=[];const f=window.fetch;window.fetch=async function(input,init){
+      const capture = `(()=>{window.level858=[];window.level858Sent=0;const f=window.fetch;window.fetch=async function(input,init){
         let request;try{request=JSON.parse(init?.body??'null')}catch{};
+        if(request?.kind==='stack.level')window.level858Sent++;
         const answer=await f.call(this,input,init);
         if(request?.kind==='stack.level'){const response=await answer.clone().json();window.level858.push({request,response})}
         return answer;
@@ -35,31 +36,31 @@ export async function dossierLevel858Checks(
       const position = async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.last] })).items[0].stack_position;
       await until(async () => await level(p) === 'open', 'ordinary dossier begins expanded');
       const initialPosition = await position();
-      // The stack may be drawn before foreground catch-up replaces its cards.
-      // Wait for the expected level and settled reads before one native press.
-      const pressStack = async (pg, selector, expected) => {
-        await until(() => pg.evaluate(`document.visibilityState === 'visible' && window.fetchesOut === 0 &&
-          document.fonts.status === 'loaded' && document.querySelector(${JSON.stringify(section)})?.dataset.fold === ${JSON.stringify(expected)}`),
+      // A new page can replace its cards during startup. On return, the
+      // other session's level is the signal that this stack has caught up.
+      const pressStack = async (pg, selector, expected, returning = false) => {
+        await until(() => pg.evaluate(`document.visibilityState === 'visible' && (${returning} || window.fetchesOut === 0) &&
+          document.fonts.status === 'loaded' && document.querySelector(${JSON.stringify(section)})?.dataset.fold === ${JSON.stringify(expected)} &&
+          Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`),
           `the ${expected} dossier finishes loading in the foreground`);
         await centre(pg, selector);
         const before = await pg.evaluate('window.taps');
         await press(pg, device, selector);
         await until(() => pg.evaluate(`window.taps > ${before}`), `the page receives the click on ${selector}`);
       };
-      const revealMiddle = async () => {
+      const revealMiddle = async (returning = false) => {
         const disclosed = await visible(p, ids.middle);
         observations.push({ name: `858 ${device} earlier history`, engine, alreadyVisible: disclosed });
         if (disclosed) return;
-        const earlier = section + ' > .stack-replies > .stack-earlier.stack-run[aria-expanded="false"]';
-        await until(() => p.evaluate('Boolean(document.querySelector(' + JSON.stringify(earlier) + ')?.getClientRects().length)'),
-          'the open dossier shows its earlier replies control');
-        await pressStack(p, earlier, 'open');
-        await until(() => visible(p, ids.middle), 'the earlier replies control reveals the exact middle reply');
-        await until(() => p.evaluate('window.fetchesOut === 0'), 'earlier history disclosure settles');
+        const run = section + ' > .stack-replies > .stack-earlier.stack-run';
+        await pressStack(p, run + '[aria-expanded="false"]', 'open', returning);
+        await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(run + '[aria-expanded="true"]')})?.getClientRects().length) &&
+          Boolean(document.querySelector(${JSON.stringify(card(ids.middle))})?.getClientRects().length)`),
+          'the earlier replies control expands and reveals the exact middle reply');
       };
       await revealMiddle();
       assert.deepEqual(await position(), initialPosition, 'earlier history disclosure leaves the saved dossier choice intact');
-      assert.deepEqual(await p.evaluate('window.level858'), [], 'earlier history disclosure sends no dossier level change');
+      assert.equal(await p.evaluate('window.level858Sent'), 0, 'earlier history disclosure sends no dossier level change');
       const foldedMessage = await control({ method: 'stack_act', sender: facts.actor, kind: 'message.fold',
         message_id: ids.first, operation_id: topic + '-individual-fold', args: { folded: true } });
       assert.equal(foldedMessage.status, 'committed');
@@ -108,10 +109,10 @@ export async function dossierLevel858Checks(
       await until(async () => await level(p) === 'open', 'the first page learns the second session choice');
       const reopened = await position();
       assert.equal(reopened.level, 'open', 'the other session saved the open choice for this dossier');
-      const levelWrites = await p.evaluate('window.level858.length');
-      await revealMiddle();
+      const levelWrites = await p.evaluate('window.level858Sent');
+      await revealMiddle(true);
       assert.deepEqual(await position(), reopened, 'opening earlier history leaves the other session’s choice intact');
-      assert.equal(await p.evaluate('window.level858.length'), levelWrites, 'the first page sends no dossier level change');
+      assert.equal(await p.evaluate('window.level858Sent'), levelWrites, 'the first page sends no dossier level change');
 
       // Restore real Core writing, then type through the engine while another
       // session changes the dossier preference. A refresh must keep the exact
