@@ -74,6 +74,11 @@ test('1882 phone opening keeps only decorative glyphs during transfer and remove
   assert.ok(controls.querySelector('.preview-draft').querySelector('svg'));
   assert.ok(controls.querySelector('.preview-right-rail').querySelector('svg'));
   assert.equal(controls.querySelector('button, a, [tabindex], [id]'), null);
+  for (const selector of ['.preview-draft', '.preview-right-rail']) {
+    const press = new Event('pointerdown', { cancelable: true });
+    controls.querySelector(selector).onpointerdown(press);
+    assert.equal(press.defaultPrevented, true, 'the temporary panel must not take keyboard traversal');
+  }
   const tap = { preventDefault() {}, stopPropagation() {} };
   controls.querySelector('.preview-draft').onclick(tap);
   assert.equal(preview.noteFor(handles.bootstrap, 't', 'here'), null, 'admission is still pending');
