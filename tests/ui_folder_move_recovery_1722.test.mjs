@@ -221,6 +221,121 @@ test('a deferred refusal never appears for a different identity', async t => {
   assert.equal(moves.entries.size, 0);
 });
 
+test('a recovered Rename keeps its name when navigation interrupts the fresh root read', async t => {
+  const { selection, handles, writes, saved } = scenario(t, { pending: {
+    workspaceId: 'w', mode: 'rename',
+    envelope: { v: 1, instance_id: 'i', operation_id: 'rename', kind: 'folder.rename',
+      target: { workspace_id: 'w', folder_id: 'alder' }, args: { name: 'Alder' },
+      expected: { authority, folder_revision: 1 } },
+  } });
+  delete selection.finish;
+  selection.folderAdds = [];
+  const folder = { id: 'alder', parent_id: null, revision: 1 };
+  const row = { folder };
+  const outcome = { id: 'w', folders: { rows: new Map([['alder', row]]) } };
+  selection.outline.outcomes.set('w', outcome);
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  let reads = 0, checks = 0;
+  const shown = [];
+  handles.view = async (_, { operation_id }) => {
+    checks++;
+    return { ...unknown(operation_id), kind: 'folder.rename', recorded: true, status: 'rejected',
+      error: { code: 'REVISION_CONFLICT', message: 'Changed elsewhere' } };
+  };
+  selection.outline.folderCreationRail = opened => ({
+    async load() {
+      assert.equal(opened, outcome);
+      reads++;
+      if (reads === 1) {
+        entered.resolve();
+        await release.promise;
+      } else folder.revision = 2;
+      return true;
+    },
+  });
+  selection.makeFolderDraft = (opened, parent, target) => {
+    assert.equal(opened, outcome);
+    assert.equal(parent, undefined);
+    assert.equal(target, row);
+    return { input: {}, row: target };
+  };
+  selection.failFolderDraft = (draft, answer) =>
+    shown.push([draft.input.value, draft.row.folder.revision, answer.error.message]);
+
+  selection.recover();
+  await entered.promise;
+  selection.begin();
+  selection.outline.handles = null;
+  release.resolve();
+  await settled();
+  assert.equal(saved()?.pending?.envelope.args.name, 'Alder');
+  assert.deepEqual(shown, []);
+
+  const next = selection.outline.handles = { ...handles, workspaceId: 'other' };
+  selection.bind(next);
+  await settled();
+  selection.bind(next);
+  await settled();
+  assert.deepEqual(shown, [['Alder', 2, 'Changed elsewhere']]);
+  assert.equal(reads, 2);
+  assert.equal(checks, 1);
+  assert.deepEqual(writes, []);
+  assert.equal(saved(), null);
+});
+
+test('a created folder keeps its placement when a route switch interrupts refresh', async t => {
+  const { selection, handles } = scenario(t);
+  const order = ['a', 'b', 'c'];
+  const folder = { id: 'c', revision: 1, name: 'New folder' };
+  const outcome = { id: 'w', item: { title: 'Original workspace' },
+    folders: { rows: new Map(), identify(row, item) { row.folder = item; } } };
+  const draft = { outcome, parentId: null, after: [], status: {}, check: {},
+    row: { button: { setAttribute() {} } } };
+  Object.assign(selection, { activeSubmissions: 0, folderAdds: [], folderDrafts: new Set([draft]) });
+  selection.outline.outcomes.set(outcome.id, outcome);
+  selection.outline.folderCreationActions = () => {};
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  let reads = 0, placements = 0;
+  selection.refresh = async opened => {
+    assert.equal(opened, outcome);
+    if (++reads !== 1) return;
+    entered.resolve();
+    await release.promise;
+  };
+  selection.outline.placeBeside = async (opened, parent, kind, id, { after, current, force }) => {
+    assert.equal(opened, outcome);
+    assert.equal(parent, null);
+    assert.equal(kind, 'folder');
+    assert.equal(id, folder.id);
+    assert.deepEqual(after, []);
+    assert.equal(current(), true);
+    assert.equal(force, true);
+    placements++;
+    order.splice(order.indexOf(id), 1);
+    order.unshift(id);
+  };
+  selection.finishFolderDraft = () => {};
+
+  const created = selection.finishFolderAdd(draft, { status: 'committed',
+    result: { folder, undo: { operation_id: 'create-c' } } });
+  await entered.promise;
+  selection.begin();
+  selection.outline.handles = null;
+  release.resolve();
+  await created;
+  assert.deepEqual(order, ['a', 'b', 'c']);
+  assert.ok(!draft.placed, 'the interrupted refresh did not save placement');
+
+  const next = selection.outline.handles = { ...handles, workspaceId: 'other' };
+  selection.bind(next);
+  await settled();
+  selection.bind(next);
+  await settled();
+  assert.deepEqual(order, ['c', 'a', 'b']);
+  assert.equal(placements, 1);
+  assert.equal(draft.placed, true);
+});
+
 test('outcome cards skip a pending topic in ranges and direct selection only in its own workspace', async t => {
   const { selection, moves, writes } = scenario(t);
   const cards = ['a', 'b', 'c'].map(topicId => ({

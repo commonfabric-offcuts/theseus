@@ -146,7 +146,8 @@ export async function readingChecks({ check, page, until, view, control, shot, f
   // whatever moved under it. A page not shown draws no frames, and is measured as it stands.
   // during: what happens while the finger is down, before it lifts. WebKit's touchscreen only taps whole
   // (webkit_native.mjs), so there it happens just before the tap.
-  const tap = async (p, selector, at = 'corner', during = null) => {
+  // beforeTouch may release a delayed read after aiming. Do not re-aim at a moved target.
+  const tap = async (p, selector, at = 'corner', during = null, beforeTouch = null) => {
     const aim = await until(() => p.evaluate(`new Promise(done=>{const t=document.querySelector(${JSON.stringify(selector)}),
       rect=()=>{const b=t&&(${at === 'first'}?t.getClientRects()[0]:t.getBoundingClientRect());return b?{x:b.x,y:b.y,width:b.width,height:b.height}:null},
       tapStableTolerancePx=0.5,same=(a,b)=>Boolean(a&&b)&&['x','y','width','height'].every(key=>Math.abs(a[key]-b[key])<=tapStableTolerancePx),
@@ -160,6 +161,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     assert.ok(b && b.width > tapVisibleTolerancePx && b.height > tapVisibleTolerancePx, `visible target ${selector} (tapVisibleTolerancePx=0.5)`);
     assert.ok(aim.inside, `${selector} is inside the window before a tap (tapViewportTolerancePx=0.5)`);
     assert.equal(aim.hit, '', `${selector} is covered by ${aim.hit} where it would be tapped`);
+    if (beforeTouch) await beforeTouch(aim);
     await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
     if (during) await during();
     await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
@@ -304,15 +306,17 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         await p.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
         return p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(card(id))}),n=c.querySelector(':scope > .note-corner'),
           rect=e=>{const b=e.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height}},b=rect(n),host=rect(c),
-          content=[...c.children].filter(e=>e!==n&&!e.matches('.stack-head')).map(rect).filter(b=>b.width>0&&b.height>0),misses=[];
+          reply=c.querySelector(':scope > .card-reply-composer'),replyTop=reply?.getClientRects().length?rect(reply).top:null,
+          content=[...c.children].filter(e=>e!==n&&e!==reply&&!e.matches('.stack-head')).map(rect).filter(b=>b.width>0&&b.height>0),misses=[];
           for(let dx=.5;dx<44;dx++)for(let dy=.5;dy<44;dy++){const x=b.left+dx,y=b.top+dy;if(x<0||y<0||x>=innerWidth||y>=innerHeight||!n.contains(document.elementFromPoint(x,y)))misses.push({dx,dy})}
-          return {b,host,contentBottom:Math.max(host.top,...content.map(r=>r.bottom)),missCount:misses.length,misses:misses.slice(0,8)}})()`);
+          return {b,host,replyTop,contentBottom:Math.max(host.top,...content.map(r=>r.bottom)),missCount:misses.length,misses:misses.slice(0,8)}})()`);
       };
       const assertGeometry=g=>{
         assert.ok(g.b.width>=44-layoutTolerancePx&&g.b.height>=44-layoutTolerancePx,'layoutTolerancePx=1: 44px whole target');
         assert.ok(g.b.left>=g.host.left-layoutTolerancePx&&g.b.right<=g.host.right+layoutTolerancePx&&g.b.top>=g.host.top-layoutTolerancePx&&g.b.bottom<=g.host.bottom+layoutTolerancePx,
           'layoutTolerancePx=1: corner within its actual card');
         assert.ok(g.b.top>=g.contentBottom-layoutTolerancePx,'layoutTolerancePx=1: corner follows all actual content');
+        assert.ok(g.replyTop===null||g.replyTop>=g.b.bottom-layoutTolerancePx,'layoutTolerancePx=1: inline reply begins below the corner');
         assert.equal(g.missCount,0,'all 1936 CSS pixel centres hit this corner, including its bottom edge');
       };
       const coreFold=async(key,on,suffix,sender=facts.actor)=>{
@@ -570,7 +574,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     // Named tolerance for all measured bounds in these cases, including the 44px target.
     const layoutTolerancePx = 1;
     const name = `item 649 ${size} ${theme}`;
-    const setupNote = async suffix => {
+    const setupNote = async (suffix, init = '') => {
       const topic = `note-649-${size}-${theme}-${suffix}`;
       const ids = await seed(topic, [['note', { sender: 'aim-core', join: true, body: 'Check the exact destination before Friday.' }],
         ['plain', { sender: 'aim-core', body: 'No note of mine on this message.' }]]);
@@ -579,7 +583,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await control({ method: 'private_writing', operation_id: topic + '-note', topic_id: topic, message_id: ids.note, kind: 'note', body: note });
       await control({ method: 'private_writing', operation_id: topic + '-reply', topic_id: topic, message_id: ids.note, kind: 'draft', body: reply });
       await control({ method: 'private_writing', operation_id: topic + '-theirs', topic_id: topic, message_id: ids.plain, kind: 'note', body: 'Another actor secret.', sender: 'aim-core' });
-      const p = await open(topic, size, topic, ids.note, noteFaults, undefined, q => q.send('Emulation.setEmulatedMedia', {
+      const p = await open(topic, size, topic, ids.note, noteFaults + ';' + init, undefined, q => q.send('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-color-scheme', value: theme }] }));
       return { p, topic, ids, note, reply, corner: card(ids.note) + ' > .note-corner' };
     };
@@ -610,6 +614,56 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await noteShown(state);
       await shot(p, 'reading-' + name.replaceAll(' ', '-') + '-existing-note');
       assert.deepEqual(p.errors, []); await p.close();
+    });
+    if (size !== 'laptop') await check(`reading item 1996 ${size} ${theme} tap stays on the note as the saved reply appears`, async () => {
+      const state = await setupNote('settling', "window.waitView = 'editor_state'");
+      const {p, ids, topic, corner, reply, note} = state;
+      const composer = card(ids.note) + ' > .card-reply-composer';
+      const close = composer + ' > .card-reply-close';
+      const saved = () => view('editor_state', {source_ref:{kind:'message',id:ids.note}, topic_id:topic});
+      await until(() => p.evaluate('window.waitingViews.length > 0'), 'saved writing is in flight');
+      await centre(p, corner);
+      const trace = {name:'reading item 1996 ' + size + ' ' + theme};
+      await p.evaluate(`(() => {
+        const target = document.querySelector(${JSON.stringify(corner)});
+        window.noteHits = [];
+        for (const type of ['touchstart','click']) addEventListener(type, event => {
+          window.noteHits.push({type, trusted:event.isTrusted, note:target.contains(event.target),
+            close:Boolean(event.target.closest('.card-reply-close'))});
+        }, {capture:true, passive:true, once:true});
+      })()`);
+      await tap(p, corner, 'corner', null, async aim => {
+        trace.aim = aim;
+        assert.equal(await p.box(close), null, 'no reply close at aim');
+        await p.evaluate('window.letViews()');
+        await until(() => p.evaluate(`document.querySelector(${JSON.stringify(composer + ' textarea')})?.value === ${JSON.stringify(reply)}`),
+          'the actual reply has arrived before contact');
+        trace.after = await p.box(corner);
+        trace.close = await p.box(close);
+      });
+      trace.hits = await until(() => p.evaluate('window.noteHits.length === 2 && window.noteHits'), 'native touch and click');
+      observations.push(trace);
+      const {aim:{b:before}, after} = trace;
+      for (const key of ['x', 'y', 'width', 'height']) {
+        assert.ok(Math.abs(before[key] - after[key]) <= layoutTolerancePx,
+          `restoring the reply moved the note's ${key} from ${before[key]} to ${after[key]}`);
+      }
+      assert.deepEqual(trace.hits, ['touchstart','click'].map(type => ({type, trusted:true, note:true, close:false})));
+      await noteShown(state);
+      await closeReader(p, 'phone');
+      const writing = await saved();
+      assert.equal(writing.note.body, note);
+      assert.equal(writing.draft.body, reply);
+      assert.equal(writing.destination.topic_id, topic);
+      assert.deepEqual(writing.source_ref, {kind:'message', id:ids.note});
+      await shot(p, 'reading-item-1996-' + size + '-' + theme + '-reply');
+      await centre(p, close);
+      await tap(p, close, 'centre');
+      await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(composer)})?.getClientRects().length`),
+        'a deliberate tap on Close still closes the inline reply');
+      assert.equal((await saved()).note.body, note);
+      assert.deepEqual(p.errors, []);
+      await p.close();
     });
     await check(`reading ${name} normal corner opens the exact private note by pointer or touch and keyboard`, async () => {
       const state = await setupNote('normal'), {p,corner,note,reply,topic,ids} = state;
@@ -725,10 +779,11 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         await s.p.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
         return s.p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(card(s.ids[key]))}),n=c.querySelector(':scope > .note-corner'),
           rect=e=>{const b=e.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height}},b=rect(n),host=rect(c),
-          content=[...c.children].filter(e=>e!==n&&!e.matches('.stack-head')).map(e=>rect(e)).filter(r=>r.width>0&&r.height>0),
+          reply=c.querySelector(':scope > .card-reply-composer'),replyTop=reply?.getClientRects().length?rect(reply).top:null,
+          content=[...c.children].filter(e=>e!==n&&e!==reply&&!e.matches('.stack-head')).map(e=>rect(e)).filter(r=>r.width>0&&r.height>0),
           misses=[];for(let dx=.5;dx<44;dx++)for(let dy=.5;dy<44;dy++){const x=b.left+dx,y=b.top+dy,h=document.elementFromPoint(x,y);
             if(x<0||y<0||x>=innerWidth||y>=innerHeight||!n.contains(h))misses.push({dx,dy,hit:h?.className})}
-          return {key:${JSON.stringify(key)},b,host,contentBottom:Math.max(host.top,...content.map(r=>r.bottom)),misses:misses.slice(0,8),missCount:misses.length,
+          return {key:${JSON.stringify(key)},b,host,replyTop,contentBottom:Math.max(host.top,...content.map(r=>r.bottom)),misses:misses.slice(0,8),missCount:misses.length,
             bottomCentreMiss:misses.some(m=>m.dx===22.5&&m.dy===43.5),
             covered:c.dataset.stackCovered,tabPosition:getComputedStyle(c.closest('.reply-stack').querySelector('.stack-head')).position,
             rootPosition:getComputedStyle(c.closest('.reply-stack').querySelector('.stack-head-card')).position,
@@ -739,6 +794,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         assert.ok(g.b.left>=g.host.left-layoutTolerancePx&&g.b.right<=g.host.right+layoutTolerancePx&&g.b.top>=g.host.top-layoutTolerancePx&&g.b.bottom<=g.host.bottom+layoutTolerancePx,
           'layoutTolerancePx=1: corner belongs inside its own card');
         assert.ok(g.b.top>=g.contentBottom-layoutTolerancePx,'layoutTolerancePx=1: corner lies after all words and controls');
+        assert.ok(g.replyTop===null||g.replyTop>=g.b.bottom-layoutTolerancePx,'layoutTolerancePx=1: inline reply begins below the corner');
         assert.ok(g.overflow<=layoutTolerancePx,'layoutTolerancePx=1: no horizontal page overflow');
         // Hit testing is strict: a covered pixel is never counted as hittable.
         assert.deepEqual(g.misses,[],'every sampled point across the entire target hits its own corner');
@@ -789,7 +845,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           assert.throws(()=>assertGeometry(orderRed),/corner lies after all words/,'failed-head corner before words is native red');
           await shot(p,'reading-'+name.replaceAll(' ','-')+'-failed-head-red');
         } finally {
-          await p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(card(s.ids[s.key]))});c.append(c.querySelector(':scope > .note-corner'))})()`);
+          await p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(card(s.ids[s.key]))});c.insertBefore(c.querySelector(':scope > .note-corner'),c.querySelector(':scope > .card-reply-composer'))})()`);
         }
         assertGeometry(await geometry(s));
         // The ledger's real size mutant must also fail native geometry.
