@@ -755,6 +755,23 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   });
 
   // ---- Moving in place (item 272) and the outcome's things (item 131) ----
+  // A press on what the selector names, brought into view in its rail first.
+  const press = async (p, selector) => { await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`); await p.point(selector); };
+  // A selected desktop topic can be loaded behind its disclosure. Only
+  // callers about to interact with a topic need to open its list.
+  const showDesktopTopic = async (p, workspace, topic) => {
+    const group = `#outline .ol-outcome[data-workspace-id="${workspace}"]`;
+    if (!(await outline(p)).outcomes[workspace].open) await press(p, group + ' .ol-disclosure');
+    await until(async () => (await outline(p)).outcomes[workspace]?.topics.some(row => row.id === topic),
+      `${topic} is visible under ${workspace}`);
+  };
+  // Match the destination independently of either rail's painted link.
+  const conversationSearch = async workspace => {
+    const { conversation } = await view('conversation', { workspace_id: workspace });
+    assert.ok(conversation?.topic_id, 'the outcome has a Conversation');
+    return '?topic=' + encodeURIComponent(conversation.topic_id);
+  };
+
   // The rail's scroll, its folds, the window and the outline element itself
   // are what a load would lose; each move below keeps them.
   const placeOf = p => p.evaluate(`({search:location.search,title:document.getElementById('topic-title').textContent,ready:document.body.dataset.ready==='true',
@@ -763,21 +780,23 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail outcome to topic to Conversation and back moves in place: the outline stays the same element with its scroll, tidied to the place reached, the address follows, and back, forward and reload work', async () => {
     await control({ method: 'light_outcome', outcome: 'rail-move-o', title: 'Moving outcome', topic: { id: 'rail-move-t', title: 'Moving topic' } });
+    const destination = await conversationSearch('rail-move-o');
     const p = await page('rail-move', null, true, { url: facts.origin + '/?topic=t1', beforeNavigate: async q => {
-      await q.send('Emulation.setDeviceMetricsOverride', { ...SIZES.laptop, height: 420 });
+      // Keep the rail scrollable even when this is the first case in a shard.
+      await q.send('Emulation.setDeviceMetricsOverride', { ...SIZES.laptop, height: 240 });
     } });
     await until(async () => (await outline(p)).outcomes['rail-move-o'], 'the outline lists the other outcome');
     await settled(p, 'the topic is up');
     const start = await placeOf(p);
     await p.evaluate("(window.railKept=document.getElementById('outline'),window.railMark='this window')");
     const opens = async () => Object.entries((await outline(p)).outcomes).filter(([, row]) => row.open).map(([id]) => id);
-    assert.deepEqual(await opens(), ['w1'], 'only the outcome being read is open');
-    assert.equal(await p.evaluate("document.querySelectorAll('#outline .ol-fold, #outline .ol-fold-all').length"), 0, 'no fold triangle, no Fold all');
-    // A press on the other outcome's line that says where it stands (the whole row is one thing to press)
-    // opens its Conversation and its topics, and folds the outcome before.
-    await p.evaluate(`document.querySelector('.ol-outcome[data-workspace-id="rail-move-o"] .ol-name').scrollIntoView({block:'center'})`);
-    await p.point('.ol-outcome[data-workspace-id="rail-move-o"] .ol-name .standing');
-    const conversation = await arrived(p, '?conversation=rail-move-o', null, 'the Conversation opens');
+    assert.deepEqual(await opens(), [], 'a fresh desktop starts with every outcome folded');
+    assert.equal(await p.evaluate("document.querySelectorAll('#outline .ol-fold, #outline .ol-fold-all').length"), 0, 'no legacy fold controls');
+    assert.equal(await p.evaluate(`Boolean(document.querySelector(
+      '#outline [data-workspace-id="w1"] a[data-topic-id="t1"][aria-current=page]')?.closest('.ol-topics[hidden]'))`),
+      true, 'the selected topic is inside its folded group');
+    await press(p, '.ol-outcome[data-workspace-id="rail-move-o"] .ol-name');
+    const conversation = await arrived(p, destination, null, 'the Conversation opens');
     assert.deepEqual([conversation.origin, conversation.same, conversation.mark], [start.origin, true, 'this window'], 'in place: no load, the same outline element, the same window');
     await until(async () => (await outline(p)).outcomes['rail-move-o'].topics.some(row => row.id === 'rail-move-t'), 'its topics show under it');
     assert.deepEqual(await opens(), ['rail-move-o'], 'and every other outcome is folded');
@@ -792,21 +811,31 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual([after.scroll, after.outcomes['rail-move-o'].open, after.outcomes.w1.open], [room, true, false], 'its scroll kept, its outcome open, the other still folded');
     await until(async () => (await outline(p)).outcomes['rail-move-o'].topics.find(row => row.id === 'rail-move-t')?.current === 'page', 'the open topic is marked');
     await shot(p, 'rail-move-topic');
-    // Back, back, forward: each in place, each tidying the outline to the place reached.
+    // History changes the page without undoing the reader's fold choices.
     await p.evaluate('history.back()');
-    assert.equal((await arrived(p, '?conversation=rail-move-o', null, 'back to the Conversation')).origin, start.origin);
+    assert.equal((await arrived(p, destination, null, 'back to the Conversation')).origin, start.origin);
+    await settled(p, 'back on the Conversation');
+    assert.deepEqual(await opens(), ['rail-move-o']);
     await p.evaluate('history.back()');
     assert.equal((await arrived(p, '?topic=t1', null, 'back to where it started')).origin, start.origin);
-    await until(async () => JSON.stringify(await opens()) === JSON.stringify(['w1']), 'back where it started, only its outcome is open again');
+    await settled(p, 'back on the original topic');
+    assert.deepEqual(await opens(), ['rail-move-o'], 'the current outcome stays folded on Back');
     await p.evaluate('history.forward()');
-    const forward = await arrived(p, '?conversation=rail-move-o', null, 'forward to the Conversation');
+    const forward = await arrived(p, destination, null, 'forward to the Conversation');
     assert.deepEqual([forward.origin, forward.same], [start.origin, true], 'in place');
-    await until(async () => JSON.stringify(await opens()) === JSON.stringify(['rail-move-o']), 'forward, only that outcome is open');
-    // A reload is a load like any other: the outline starts tidy, on the place reached.
+    await settled(p, 'forward on the Conversation');
+    assert.deepEqual(await opens(), ['rail-move-o'], 'Forward preserves the open list');
+    // Save a non-current list as open and fold the current one before reload.
+    await showDesktopTopic(p, 'w1', 't1');
+    await press(p, '.ol-outcome[data-workspace-id="rail-move-o"] .ol-disclosure');
+    await until(async () => !(await outline(p)).outcomes['rail-move-o'].open, 'the current list folds');
+    assert.deepEqual(await opens(), ['w1']);
     await p.send('Page.reload');
     const reloaded = await until(async () => { const at = await placeOf(p).catch(() => null); return at?.ready && at.origin !== start.origin && at; }, 'the page loads again');
-    assert.equal(reloaded.search, '?conversation=rail-move-o');
-    await until(async () => { const seen = await outline(p); return seen.outcomes['rail-move-o']?.topics.length && seen.outcomes.w1 && JSON.stringify(await opens()) === JSON.stringify(['rail-move-o']); }, 'after a reload only the outcome being read is open');
+    assert.equal(reloaded.search, destination);
+    await settled(p, 'the resolved Conversation loads again');
+    assert.deepEqual(await opens(), ['w1'], 'reload preserves both choices');
+    assert.equal((await outline(p)).outcomes['rail-move-o'].current, 'page', 'the folded name is current');
     assert.deepEqual(p.errors, []); await p.close();
   });
 
@@ -1108,8 +1137,6 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   const outlineRead = (payload, event) => payload?.name === 'conversation' && readClass(event) === 'foreground';
   const thingsRead = (payload, event) => payload?.name === 'pipeline' && readClass(event) === 'background';
   const startRead = topicId => (payload, event) => payload?.name === 'topic' && payload.args?.topic_id === topicId && readClass(event) === null;
-  // A press on what the selector names, brought into view in its rail first.
-  const press = async (p, selector) => { await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`); await p.point(selector); };
   const releaseAll = async (p, which) => { for (const entry of p.held.filter(entry => which(entry.payload, entry.event))) { p.held.splice(p.held.indexOf(entry), 1); await p.release(entry); } };
 
   await check('rail back and forward across outcomes while the page before is still reading: both rails always show the address as a fresh load does', async () => {
@@ -1770,9 +1797,17 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   // docs/outline-order.md). Run last: they leave the person's folds as they found them.
   const swapped = (ids, id, delta) => { const next = [...ids], at = next.indexOf(id); [next[at], next[at + delta]] = [next[at + delta], next[at]]; return next; };
   const sameOrder = (saved, shown) => JSON.stringify(saved.filter(id => shown.includes(id))) === JSON.stringify(shown);
-  // What the outline shows of each outcome, but its place: its count, its light and whether it is open.
-  const standing = seen => ({ fresh: seen.fresh.text, waiting: seen.waiting.text,
-    outcomes: Object.fromEntries(Object.entries(seen.outcomes).map(([id, o]) => [id, { open: o.open, count: o.count, lit: o.lit, topics: o.topics.map(t => t.unread).sort() }])) });
+  // Compare activity by identity, independent of position. The outline
+  // carries counts in accessible text beside its pips.
+  const standing = p => p.evaluate(`(()=>{
+    const marks=row=>[!!row.querySelector('.rail-pip'),row.querySelector('.rail-pip + .sr-only')?.textContent];
+    return {totals:['new','waiting'].map(key=>document.getElementById('outline-only-'+key).textContent),
+      outcomes:Object.fromEntries([...document.querySelectorAll('#outline .ol-outcome:not([hidden])')].map(group=>
+        [group.dataset.workspaceId,{open:group.hasAttribute('data-open'),fresh:group.hasAttribute('data-fresh'),
+          waiting:group.hasAttribute('data-waiting'),name:marks(group.querySelector('.ol-name')),
+          topics:Object.fromEntries([...group.querySelectorAll('.ol-topics a[data-topic-id]')].filter(a=>a.checkVisibility())
+            .map(a=>[a.dataset.topicId,marks(a)]))}]))};
+  })()`);
 
   await check('rail ⌘↑ ⌘↓ move an outcome, and a topic within its outcome, keeping the focus and saying where it went; ⌘Z puts it back; the order is the reader\'s own, kept on reload, and moves no count or light', async () => {
     await control({ method: 'light_outcome', outcome: 'rail-kbd-a', title: 'Keyed outcome', topic: { id: 'rail-kbd-a1', title: 'Keyed first' } });
@@ -1782,20 +1817,21 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const p = await open('rail-kbd-order', '/?topic=rail-kbd-a1');
     try {
       await settled(p, 'the topic is up');
+      await showDesktopTopic(p, 'rail-kbd-a', 'rail-kbd-a1');
       await until(async () => { const o = await outline(p); return o.outcomes['rail-kbd-a']?.topics.length === 2 && o.outcomes['rail-kbd-b']; }, 'the outline lists both outcomes, the one being read with its two topics');
       await tabToOutline(p);
-      assert.equal(await keyedAt(p), 'topic:rail-kbd-a1', 'the one Tab stop is the topic being read');
+      assert.equal(await keyedAt(p), 'topic:rail-kbd-a1', 'the tree’s roving Tab stop is the topic being read');
       await p.key('ArrowLeft');
       assert.equal(await keyedAt(p), 'name:rail-kbd-a', '← on a topic goes to its outcome');
       // An outcome: up a place, or down when it is first.
-      const before = await outcomeOrder(p), lights = standing(await outline(p));
+      const before = await outcomeOrder(p), lights = await standing(p);
       const delta = before.indexOf('rail-kbd-a') > 0 ? -1 : 1, expected = swapped(before, 'rail-kbd-a', delta);
       await p.key(delta < 0 ? 'ArrowUp' : 'ArrowDown', 4);
       await until(async () => JSON.stringify(await outcomeOrder(p)) === JSON.stringify(expected), 'the outcome moves one place');
       assert.equal(await keyedAt(p), 'name:rail-kbd-a', 'the focus stays on the outcome moved');
       assert.equal((await keyTree(p)).said, `Keyed outcome moved to ${expected.indexOf('rail-kbd-a') + 1} of ${expected.length}`, 'a screen reader hears where it went');
       await until(async () => sameOrder((await control({ method: 'order_as' })).ids, expected), 'Core keeps the order');
-      assert.deepEqual(standing(await outline(p)), lights, 'the move changes no count, light or fold');
+      assert.deepEqual(await standing(p), lights, 'the move changes no count, light or fold');
       assert.deepEqual(await control({ method: 'order_as', actor: agent }), agentBefore, 'another reader\'s order is not touched');
       // ⌘Z puts it back, here and in Core.
       await p.key('z', 4);
@@ -1805,7 +1841,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       // Moved again, and kept across a reload.
       await p.key(delta < 0 ? 'ArrowUp' : 'ArrowDown', 4);
       await until(async () => sameOrder((await control({ method: 'order_as' })).ids, expected), 'the move is saved again');
-      // A topic within its outcome: the topic being read, in the page's own list (→ on the open outcome would go to the messages).
+      // ↓ passes the balloon and skips both creation buttons on the way to the topic.
       await p.key('ArrowDown');
       const topics = (await outline(p)).outcomes['rail-kbd-a'].topics.map(t => t.id);
       for (let n = 0; n < topics.length && await keyedAt(p) !== 'topic:rail-kbd-a1'; ++n) await p.key('ArrowDown');
@@ -1863,7 +1899,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await control({ method: 'navigation_topics', topics: [{ id: 'rail-kbd-p2', title: 'Panes second' }] });
     const p = await open('rail-kbd-panes', '/?topic=t1');
     await settled(p, 'the topic is up');
-    await until(() => p.evaluate("document.querySelectorAll('#messages [data-id]').length > 1 && Boolean(document.querySelector('#outline a[data-topic-id=rail-kbd-p2]'))"), 'the messages and the outline are drawn');
+    await showDesktopTopic(p, 'w1', 't1');
+    await until(() => p.evaluate("document.querySelectorAll('#messages [data-id]').length > 1 && document.querySelector('#outline a[data-topic-id=rail-kbd-p2]')?.checkVisibility()"), 'the messages and the outline are drawn');
     await tabToOutline(p);
     assert.equal(await keyedAt(p), 'topic:t1');
     // → on a topic: into the messages, on the message the light is on.
@@ -1930,12 +1967,25 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await leaveFeed('ArrowRight');
     assert.equal(await keyedAt(p), 'things:' + sections[1], 'and → to the right rail, on the section it was on');
     await p.key('ArrowLeft');
-    // On a dossier shown as its row, Return edits its title (item 385): the keys go on to a message of their own.
+    // Move past a folded dossier to a message with a visible passage.
     for (let n = 0; n < 4 && await p.evaluate("Boolean(document.activeElement?.matches?.('.stack-head-card') && document.activeElement.closest('.reply-stack')?.dataset.headOpen === 'false')"); ++n) await p.key('ArrowDown');
     const back = await keyedAt(p);
-    // Return on the message opens the Reader; the keys there are the writing's.
+    assert.match(back, /^message:/);
+    // Plain Return opens an inline reply. Light words on that same card
+    // so Return opens the Reader and exercises its own writing field.
+    const passage = await p.evaluate(`(()=>{
+      const words=document.activeElement.closest('[data-id]').querySelector(':scope > .message-preview');
+      words.scrollIntoView({block:'center'});
+      const range=document.createRange();range.selectNodeContents(words);
+      const line=[...range.getClientRects()].find(r=>r.width>8 && r.height>0);
+      return {x:line.left+4,y:line.top+line.height/2};
+    })()`);
+    await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...passage });
+    await until(() => p.evaluate("CSS.highlights.get('lit-passage')?.size>0"), 'a message passage lights');
+    assert.equal(await keyedAt(p), back, 'the same message keeps the keys');
     await p.key('Enter');
     await until(() => p.evaluate("document.getElementById('reader').open && document.activeElement?.id === 'writing-body'"), 'Return opens the Reader on the reply');
+    await p.evaluate("document.getElementById('writing-body').select()");
     await p.send('Input.insertText', { text: 'Keys stay here' });
     const order = await outcomeOrder(p);
     for (const [name, modifiers] of [['ArrowLeft', 0], ['ArrowRight', 0], ['ArrowLeft', 4], ['ArrowRight', 4], ['ArrowUp', 4], ['ArrowDown', 4]]) {
@@ -2106,6 +2156,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail on desktop a press opens its place in place with the keys kept on the row without a ring: ↑ and ↓ go on from it and → into the page; back lands on the heading with no ring', async () => {
     await control({ method: 'light_outcome', outcome: 'rail-ring-o', title: 'Ring outcome', topic: { id: 'rail-ring-t', title: 'Ring topic' } });
+    const destination = await conversationSearch('rail-ring-o');
     const p = await open('rail-ring', '/?topic=t1');
     await settled(p, 'the topic is up');
     await until(async () => (await outline(p)).outcomes['rail-ring-o'], 'the outline lists the other outcome');
@@ -2117,15 +2168,22 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const name = '.ol-outcome[data-workspace-id="rail-ring-o"] .ol-name', topicRow = '#outline a[data-topic-id="rail-ring-t"]';
     // Another outcome's row: its Conversation opens in place, its topics under it, and the keys are on its row.
     await press(p, name);
-    assert.equal((await arrived(p, '?conversation=rail-ring-o', null, 'the Conversation opens')).origin, start.origin, 'in place, with no load');
+    assert.equal((await arrived(p, destination, null, 'the Conversation opens')).origin, start.origin, 'in place, with no load');
     await pressedRow(p, 'name:rail-ring-o', 'another outcome');
     await until(async () => (await outline(p)).outcomes['rail-ring-o'].topics.some(row => row.id === 'rail-ring-t'), 'its topic shows under it');
     await stepsFrom(p, 'name:rail-ring-o', 'another outcome');
-    // → on the open outcome lands on its pencil (item 305); the next goes on into the page reached: its Conversation's messages, or the page itself while it has none.
-    await p.key('ArrowRight');
-    assert.equal(await keyedAt(p), 'outline:ol-pencil-rail-ring-o', 'another outcome: → lands on its pencil');
-    await p.key('ArrowRight');
-    assert.match(await keyedAt(p), /^(message:|main$)/, 'another outcome: the next → goes into the Conversation');
+    const onBalloon = () => p.evaluate(`document.activeElement.matches('.ol-outcome[data-workspace-id="rail-ring-o"] .ol-conversation-control')`);
+    const intoConversation = async () => {
+      await p.key('ArrowRight');
+      assert.equal(await onBalloon(), true, '→ from the open outcome goes to its balloon');
+      for (const row of ['outline:ol-pencil-rail-ring-o', 'outline:ol-folder-plus-rail-ring-o', 'topic:rail-ring-t']) {
+        await p.key('ArrowRight');
+        assert.equal(await keyedAt(p), row, '→ reaches ' + row);
+      }
+      await p.key('ArrowRight');
+      assert.match(await keyedAt(p), /^(message:|main$)/, '→ goes into the Conversation');
+    };
+    await intoConversation();
     // A topic: it opens in place, and the keys are on its row, drawn again for the page reached.
     await press(p, topicRow);
     assert.equal((await arrived(p, '?topic=rail-ring-t', 'Ring topic', 'the topic opens')).origin, start.origin, 'in place');
@@ -2134,21 +2192,22 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await stepsFrom(p, 'topic:rail-ring-t', 'a topic');
     await p.key('ArrowRight');
     assert.match(await keyedAt(p), /^message:/, 'a topic: → goes into its messages');
-    // The Conversation of the outcome being read, from one of its topics: it opens, its topics fold (item 320), and the keys are on its row.
+    // From a topic, pressing the name opens its Conversation and keeps the list open.
+    // Pressing the now-current name again folds it without navigating.
     await press(p, name);
-    await arrived(p, '?conversation=rail-ring-o', null, 'the Conversation opens again');
+    await arrived(p, destination, null, 'the Conversation opens again');
     await pressedRow(p, 'name:rail-ring-o', 'the Conversation');
-    assert.equal((await outline(p)).outcomes['rail-ring-o'].open, false, 'the Conversation: its topics folded');
+    assert.equal((await outline(p)).outcomes['rail-ring-o'].open, true);
+    await press(p, name);
+    await pressedRow(p, 'name:rail-ring-o', 'the folded Conversation');
+    assert.equal((await placeOf(p)).search, destination);
+    assert.equal((await outline(p)).outcomes['rail-ring-o'].open, false, 'the current name folds its topics');
     await stepsFrom(p, 'name:rail-ring-o', 'the Conversation');
-    // → on the folded outcome opens it, as the keys' → does; the next → lands on its pencil (item 305), and the next goes into the page.
     await p.key('ArrowRight');
     await until(async () => (await outline(p)).outcomes['rail-ring-o'].open, 'the Conversation: → opens its topics');
     assert.equal(await keyedAt(p), 'name:rail-ring-o', 'the Conversation: the keys stay on its row');
-    await p.key('ArrowRight');
-    assert.equal(await keyedAt(p), 'outline:ol-pencil-rail-ring-o', 'the Conversation: the next → lands on its pencil');
-    await p.key('ArrowRight');
-    assert.match(await keyedAt(p), /^(message:|main$)/, 'the Conversation: the next → goes into the page');
-    // The keys, as before: ← into the outline on the place being read, ↓ to the topic, Return opens it with the keys kept on its row.
+    await intoConversation();
+    // Return to the outline and use ↓ through the balloon to the topic.
     await p.key('ArrowLeft');
     assert.equal(await keyedAt(p), 'name:rail-ring-o', '← goes to the outline, on the Conversation being read');
     await until(async () => (await outline(p)).outcomes['rail-ring-o'].topics.some(row => row.id === 'rail-ring-t'), 'its topic shows under it');
@@ -2157,8 +2216,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       await settled(p, what + ': the outline\'s reads have landed');
       const before = await keyTree(p);
       await p.key('ArrowDown');
-      // Between an open outcome and its first topic is its pencil (item 305).
-      assert.equal(await keyedAt(p), 'outline:ol-pencil-rail-ring-o', `${what}: ↓ from the outcome is its pencil; the tree before ${JSON.stringify(before)}, after ${JSON.stringify(await keyTree(p))}`);
+      assert.equal(await onBalloon(), true, what + ': ↓ from the outcome is its balloon');
       await p.key('ArrowDown');
       const at = await keyedAt(p);
       assert.equal(at, 'topic:rail-ring-t', `${what}: ↓ goes to the topic; the tree before ${JSON.stringify(before)}, after ${JSON.stringify(await keyTree(p))}`);
@@ -2170,20 +2228,19 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     };
     await returnTo('Return on the topic opens it');
     // Return on the outcome's row: its Conversation, the keys kept on its row.
-    // Between an open outcome and its first topic is its pencil (item 305).
     await p.key('ArrowUp');
-    assert.equal(await keyedAt(p), 'outline:ol-pencil-rail-ring-o', '↑ from the first topic is the outcome\'s pencil');
+    assert.equal(await onBalloon(), true, '↑ from the first topic goes to the balloon');
     await p.key('ArrowUp');
     assert.equal(await keyedAt(p), 'name:rail-ring-o');
     await p.key('Enter');
-    await arrived(p, '?conversation=rail-ring-o', null, 'Return on the outcome opens its Conversation');
+    await arrived(p, destination, null, 'Return on the outcome opens its Conversation');
     await settled(p, 'the Conversation is up');
     await until(async () => await keyedAt(p) === 'name:rail-ring-o', 'the keys stay on the outcome\'s row');
     await returnTo('Return on the topic opens it again');
     assert.equal((await placeOf(p)).origin, start.origin, 'every move in place');
     // Back lands as a load does: the focus leaves the rail for the heading of the page reached, which wears no ring.
     await p.evaluate('history.back()');
-    await arrived(p, '?conversation=rail-ring-o', null, 'back to the Conversation');
+    await arrived(p, destination, null, 'back to the Conversation');
     assert.equal(await keyedAt(p), 'topic-title', 'back puts the focus on the heading, not the row the keys were on');
     assert.deepEqual(await rings(), { rails: [], heading: 'none' }, 'and nothing wears a ring');
     // A key that moves nothing (Escape) then rings nothing.
@@ -2697,6 +2754,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await writes('?topic=t1', null, '⌘Return on the page opens New message with the cursor in it');
     await closes('the page');
     // On the topic being read in the outline: this topic, no move.
+    await showDesktopTopic(p, 'w1', 't1');
     await keysTo(p, 'topic:t1');
     await p.key('Enter', 4);
     await writes('?topic=t1', null, '⌘Return on the topic being read opens its New message');
@@ -2723,10 +2781,11 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await writes('?topic=rail-write-t', 'Write second', '⌘Return in the right rail opens this topic\'s New message');
     await closes('the right rail');
     // On the outcome's row: its Conversation.
+    const destination = await conversationSearch('w1');
     await keysTo(p, 'name:w1');
     await p.key('Enter', 4);
-    await arrived(p, '?conversation=w1', null, '⌘Return on the outcome opens its Conversation');
-    await writes('?conversation=w1', null, '⌘Return on the outcome opens its Conversation\'s New message');
+    await arrived(p, destination, null, '⌘Return on the outcome opens its Conversation');
+    await writes(destination, null, '⌘Return on the outcome opens its Conversation\'s New message');
     await closes('the Conversation');
     assert.deepEqual(p.errors, []); await p.close();
   });
@@ -2735,6 +2794,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const p = await open('rail-stayed', '/?topic=t1');
     await settled(p, 'the topic is up');
     const start = await placeOf(p);
+    await showDesktopTopic(p, 'w1', 't1');
     await press(p, '#outline a[data-topic-id="t1"]');
     await pressedRow(p, 'topic:t1', 'the topic being read');
     assert.deepEqual([(await placeOf(p)).origin, (await placeOf(p)).search], [start.origin, '?topic=t1'], 'nothing moved');
@@ -2748,15 +2808,17 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.equal(await ringed(p), 'solid', 'with its ring');
     assert.deepEqual(p.errors, []); await p.close();
     // On a Conversation, a press on its own outcome's row: it folds its topics (item 320) and moves nothing, the keys on the row.
+    const destination = await conversationSearch('w1');
     const c = await open('rail-stayed-conversation', '/?conversation=w1');
     await settled(c, 'the Conversation is up');
-    const conversation = await placeOf(c);
+    const conversation = await arrived(c, destination, null, 'the old link resolves to the Conversation');
+    await showDesktopTopic(c, 'w1', 't1');
     await press(c, '.ol-outcome[data-workspace-id="w1"] .ol-name');
     await pressedRow(c, 'name:w1', 'the Conversation being read');
-    assert.deepEqual([(await placeOf(c)).origin, (await placeOf(c)).search], [conversation.origin, '?conversation=w1'], 'nothing moved');
-    // Folded, its row is the outline's only one beside the Outcomes heading's pencil (item 305): → opens it again, the keys still on it, and ↑ ↓ go on from there.
+    assert.deepEqual([(await placeOf(c)).origin, (await placeOf(c)).search], [conversation.origin, destination], 'nothing moved');
+    assert.equal((await outline(c)).outcomes.w1.open, false, 'pressing its name folds the open list');
     await c.key('ArrowRight');
-    await until(async () => (await keyTree(c)).rows.filter(row => row !== 'outline:outline-new-outcome').length > 1, '→ opens the outcome pressed, its topics under it');
+    await until(async () => (await outline(c)).outcomes.w1.topics.some(row => row.id === 't1'), '→ shows the topic under its outcome');
     assert.equal(await keyedAt(c), 'name:w1', 'the keys still on its row');
     await stepsFrom(c, 'name:w1', 'the Conversation being read');
     assert.deepEqual(c.errors, []); await c.close();
@@ -2769,8 +2831,10 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const p = await open('rail-refused', '/?topic=rail-refused-a');
     await settled(p, 'the topic is up');
     const start = await placeOf(p);
-    await until(() => p.evaluate(`document.querySelector(${JSON.stringify(row)})?.getClientRects().length>0`), 'the outline is ready');
+    await showDesktopTopic(p, 'w1', 'rail-refused-b');
     await until(() => p.evaluate(`document.querySelector(${JSON.stringify(words)})?.getClientRects().length>0`), 'its message is shown');
+    await press(p, words);
+    await until(() => p.evaluate(`document.getElementById('reply-${asked.result.message_id}-writing-body')?.checkVisibility()`), 'the message reply opens');
     await press(p, words);
     await until(() => readerOpen(p), 'the message opens in the Reader');
     // Offline, the reply cannot be confirmed saved, so the page refuses to leave it.
@@ -2804,6 +2868,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     // On a fresh page, so New topic, at the foot of a long outline, leaves it scrolled nowhere in particular.
     const q = await open('rail-press-own-row', '/?topic=t1');
     await settled(q, 'the topic is up again');
+    await showDesktopTopic(q, 'w1', 't1');
     await press(q, '#outline a[data-topic-id="t1"]');
     await pressedRow(q, 'topic:t1', 'the topic being read');
     const shownMessage = await q.evaluate(`[...document.querySelectorAll('#messages .message-card[data-id] > .message-preview')].find(el => el.getClientRects().length && el.getBoundingClientRect().height > 0)?.parentElement.dataset.id ?? null`);
