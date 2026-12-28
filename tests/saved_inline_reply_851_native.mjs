@@ -59,6 +59,16 @@ export async function savedInlineReply851Checks(
       };
       const go = async target => {
         if (device === 'phone') { await centre(p, '#rail-open'); await press(p, device, '#rail-open'); await until(() => p.evaluate("document.querySelector('#rail-open').getAttribute('aria-expanded')==='true'"), 'topic drawer opens'); }
+        // Desktop preserves a folded outcome even when one of its topics is current.
+        if (device === 'laptop') {
+          const disclosure = '#outline .ol-outcome[data-workspace-id="w1"] .ol-disclosure';
+          const expanded = () => p.evaluate(`document.querySelector(${JSON.stringify(disclosure)})?.getAttribute('aria-expanded')`);
+          if (await until(expanded, 'the fixture outcome is in the desktop rail') === 'false') {
+            await centre(p, disclosure);
+            await press(p, device, disclosure);
+            await until(async () => await expanded() === 'true', 'the fixture outcome opens to show its topics');
+          }
+        }
         const link = `#rail a.nav-item[data-topic-id="${target}"]`;
         await until(() => p.evaluate(`(()=>{const a=document.querySelector(${JSON.stringify(link)});if(!a)return false;const b=a.getBoundingClientRect();return b.width>0&&b.height>0})()`), 'actual topic link is rendered');
         await centre(p, link);
