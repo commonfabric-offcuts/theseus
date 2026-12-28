@@ -13,12 +13,10 @@ function phoneGlyph(doc, name, intent, captureNote) {
   icon.append(glyph(name, doc, 22));
   // The opening panel moves between page listener scopes. Keep the handler
   // on the glyph itself and carry just one bit, never a link to the old page.
-  // Do not move the keyboard traversal start to the temporary panel at
-  // the end of the document. A subsequent Tab should stay on the page.
-  icon.onpointerdown = event => {
-    event.preventDefault();
-    event.stopPropagation();
-  };
+  icon.onpointerdown = event => event.stopPropagation();
+  // Keep Tab from starting after the temporary panel at the end of the
+  // document. Cancelling pointerdown itself also cancels taps in WebKit.
+  icon.onmousedown = event => event.preventDefault();
   icon.onclick = event => {
     event.preventDefault();
     event.stopPropagation();

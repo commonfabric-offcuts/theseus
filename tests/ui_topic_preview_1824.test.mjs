@@ -75,8 +75,11 @@ test('1882 phone opening keeps only decorative glyphs during transfer and remove
   assert.ok(controls.querySelector('.preview-right-rail').querySelector('svg'));
   assert.equal(controls.querySelector('button, a, [tabindex], [id]'), null);
   for (const selector of ['.preview-draft', '.preview-right-rail']) {
-    const press = new Event('pointerdown', { cancelable: true });
-    controls.querySelector(selector).onpointerdown(press);
+    const touch = new Event('pointerdown', { cancelable: true });
+    controls.querySelector(selector).onpointerdown(touch);
+    assert.equal(touch.defaultPrevented, false, 'WebKit must still deliver the tap');
+    const press = new Event('mousedown', { cancelable: true });
+    controls.querySelector(selector).onmousedown(press);
     assert.equal(press.defaultPrevented, true, 'the temporary panel must not take keyboard traversal');
   }
   const tap = { preventDefault() {}, stopPropagation() {} };
