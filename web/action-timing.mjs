@@ -10,30 +10,34 @@ const privateCommand = kind => kind === 'star' || kind === 'choose';
 const burdenKeys = ['loaded_messages', 'retained_messages', 'rendered_cards', 'window_limit'];
 const id = () => crypto.randomUUID();
 const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
-const admissionPriority = 5;
-const requestPriority = 6;
+const sendDetailPriority = 5;
+const admissionPriority = 7;
+const requestPriority = 8;
 const callIdentifier = /^[a-z][a-z0-9_.-]{0,63}$/;
 
 // Journal and queue detail can fill a trace before its final request starts.
 // Keep request milestones and paint while either limit still has room for them.
-function phasePriority(name) {
+function phasePriority(name, request, phases) {
   if (name.startsWith('journal_')) return 0;
   switch (name) {
     case 'api_queue': return 1;
-    case 'response_decoded': return 2;
+    // Keep the start of the post-send interval ahead of diagnostic spans,
+    // even when a later placement read adds another response.
+    case 'response_decoded': return request && phases.some(phase =>
+      phase.name === 'fetch_dispatch' && phase.request === request && phase.call === 'message.send') ? 6 : 2;
     case 'session_queue': return 3;
     case 'server_admission': return admissionPriority;
     case 'fetch_dispatch':
     case 'response_headers':
     case 'server_store': return requestPriority;
-    default: return endpointPhase(name) ? 7 : 4;
+    default: return endpointPhase(name) ? 9 : name.startsWith('send_') ? sendDetailPriority : 4;
   }
 }
 
 function phaseToDrop(phases, below = Infinity) {
   let drop = -1;
   for (const [index, phase] of phases.entries()) {
-    const priority = phasePriority(phase.name);
+    const priority = phasePriority(phase.name, phase.request, phases);
     if (priority < below) {
       drop = index;
       below = priority;
@@ -200,7 +204,12 @@ export class ActionTimings {
         return row;
       });
       const overhead = finite(this.now() - began) / records.length;
-      for (const row of records) row.overhead_ms = finite(row.overhead_ms + overhead);
+      for (const [index, row] of records.entries()) {
+        row.overhead_ms = finite(row.overhead_ms + overhead);
+        // The idle interval and amortized cost can widen the encoding after snapshot().
+        // Freeze the fitted copy once so retries keep exactly the same batch.
+        if (row.kind === 'idle' || (overhead && nearLimit.has(row))) records[index] = fitReport(row);
+      }
       this.flight = { id: this.uuid(), records };
     }
     const batch = this.flight;
@@ -236,7 +245,8 @@ export class ActionTimings {
   observe() {
     if (this.disposed || this.observing) return;
     this.observing = true;
-    if (this.Observer) {
+    // Some browsers silently ignore an unsupported entry type.
+    if (this.Observer && this.Observer.supportedEntryTypes?.includes('longtask') !== false) {
       try {
         this.observer = new this.Observer(list => {
           const began = this.now();
@@ -245,7 +255,17 @@ export class ActionTimings {
             const overlap = Math.min(end, entry.startTime + entry.duration) - Math.max(trace.start, entry.startTime);
             if (trace.retired || !(overlap > 0) ||
                 (terminalSamples.has(trace.row.kind) && trace.terminalAt !== undefined)) continue;
-            trace.change(() => { trace.row.long_tasks.count++; trace.row.long_tasks.duration_ms += finite(overlap); });
+            trace.change(() => {
+              trace.row.long_tasks.count++;
+              trace.row.long_tasks.duration_ms += finite(overlap);
+              // Delivery can follow either paint. Clip to this send's own
+              // pending window using entry times, never observer delivery time.
+              const window = trace.pendingFrame;
+              if (window) {
+                const busy = Math.min(window.end, entry.startTime + entry.duration) - Math.max(window.start, entry.startTime);
+                if (busy > 0) window.busy += busy;
+              }
+            });
           }
           const overhead = finite(this.now() - began);
           for (const trace of this.records.values()) if (!trace.retired && trace.row.outcome === 'running') trace.row.overhead_ms += overhead;
@@ -291,7 +311,7 @@ class ActionTrace {
     this.change(() => {
       if (this.row.phases.length >= 32) {
         this.row.dropped_phases++;
-        const index = phaseToDrop(this.row.phases, phasePriority(name));
+        const index = phaseToDrop(this.row.phases, phasePriority(name, request, this.row.phases));
         if (index < 0) return;
         this.row.phases.splice(index, 1);
       }
@@ -327,11 +347,22 @@ class ActionTrace {
     this.endpoints.add(name);
     this.mark(name);
     if (!this.owner.frame || this.retired) return;
+    if (name === 'send_pending_dom' && this.row.support.long_tasks) {
+      const pending = this.row.phases.find(phase => phase.name === name);
+      if (pending) this.pendingFrame = { start: this.start + pending.at_ms, end: Infinity, busy: 0 };
+    }
     const schedule = (phase, next) => {
       const token = this.owner.frame(() => {
         this.frames.delete(token);
         if (this.retired) return;
         this.mark(phase, { request: name });
+        if (name === 'send_pending_dom' && phase === 'frame1' && this.pendingFrame) {
+          const frame = this.row.phases.find(p => p.name === phase && p.request === name);
+          if (frame) {
+            this.pendingFrame.end = this.start + frame.at_ms;
+            this.mark('send_pending_busy', { at_ms: this.pendingFrame.start - this.start });
+          }
+        }
         if (next) next(); else this.settle();
       });
       this.frames.add(token);
@@ -362,25 +393,43 @@ class ActionTrace {
   }
   snapshot() {
     const row = copy(this.row); row.lost_records = this.owner.localDropped; row.report_failures = this.owner.failedReports;
-    const encoder = new TextEncoder();
-    const tooLarge = record => encoder.encode(JSON.stringify(record)).length > 4096;
-    if (!tooLarge(row)) return row;
-    // Round only the oversized snapshot, keeping microsecond resolution.
-    for (const phase of row.phases) {
-      phase.at_ms = reportMs(phase.at_ms);
-      if (phase.duration_ms !== null) phase.duration_ms = reportMs(phase.duration_ms);
+    if (this.pendingFrame) {
+      const pending = row.phases.find(phase => phase.name === 'send_pending_busy');
+      if (pending) pending.duration_ms = finite(this.pendingFrame.busy);
     }
-    if (row.kind === 'send') {
-      trimReportPhases(row, tooLarge, admissionPriority);
-      if (!tooLarge(row)) return row;
-      const compact = compactRequestOperations(row);
-      trimReportPhases(compact, tooLarge, requestPriority);
-      if (!tooLarge(compact)) return compact;
-      // If the required milestones still cannot fit, retain the original links for survivors.
-    }
-    trimReportPhases(row, tooLarge);
-    return row;
+    return fitReport(row);
   }
+}
+
+// One bounded JS duration can grow by less than 32 bytes. Avoid encoding
+// ordinary snapshots twice when adding their share of the recording cost.
+const nearLimit = new WeakSet();
+// Account for Python's two-digit negative exponents when validating a timing row.
+// Other fields use the existing ASCII identifiers and bounded numeric values.
+function fitReport(row) {
+  const encoder = new TextEncoder();
+  const tooLarge = record => {
+    const wire = JSON.stringify(record);
+    const bytes = encoder.encode(wire).length + (wire.match(/e-[789](?=[,}])/g)?.length ?? 0);
+    if (bytes > 4096 - 32) nearLimit.add(record);
+    return bytes > 4096;
+  };
+  if (!tooLarge(row)) return row;
+  // Round only the oversized snapshot, keeping microsecond resolution.
+  for (const phase of row.phases) {
+    phase.at_ms = reportMs(phase.at_ms);
+    if (phase.duration_ms !== null) phase.duration_ms = reportMs(phase.duration_ms);
+  }
+  if (row.kind === 'send') {
+    trimReportPhases(row, tooLarge, sendDetailPriority);
+    if (!tooLarge(row)) return row;
+    const compact = compactRequestOperations(row);
+    trimReportPhases(compact, tooLarge, requestPriority);
+    if (!tooLarge(compact)) return compact;
+    // If the required milestones still cannot fit, retain the original links for survivors.
+  }
+  trimReportPhases(row, tooLarge);
+  return row;
 }
 
 const openingReadLimit = 96;

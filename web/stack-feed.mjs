@@ -2034,9 +2034,13 @@ export class StackFeed {
     const receipt = stack.replies.find(item => item.id === id);
     const previous = stack.replies.find(item => item.id === sent);
     if (!receipt || !previous || receipt.seq <= previous.seq) return;
-    if (this.entryFor(sent)?.contains(this.doc.activeElement)) this.state.reading.add(sent);
-    this.state.sentRows.set(stack.id, id);
-    this.arrange();
+    // Other dossiers can retain receipts. Only a real replacement moves
+    // rows and needs to capture and restore the reader's position.
+    this.hold(() => {
+      if (this.entryFor(sent)?.contains(this.doc.activeElement)) this.state.reading.add(sent);
+      this.state.sentRows.set(stack.id, id);
+      this.arrange();
+    }, null, { incoming: true });
   }
 
   // Folds a message to its one-line row (on true) or unfolds it, for the
