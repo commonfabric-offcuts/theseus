@@ -167,6 +167,7 @@ test('1880 show, input and activity keep their own settled send words without in
     c.postingSelected = busy === 'posting' ? editor : null;
     c.defaultDestination = route;
     step(() => c.show(presentation), label);
+    quiet(typed);
     step(() => c.show(presentation), label);
     if (pending && !busy) {
       editor.peopleSignedOut = true;
@@ -199,6 +200,7 @@ test('1880 show, input and activity keep their own settled send words without in
   editor.peopleSignedOut = true;
   step(activity, 'Sign in to send', 'Sign in to send');
   assert.equal(send.disabled, true);
+  quiet(typed);
   step(typed, 'Sign in to send', 'Sign in to send');
   step(choose, 'Sign in to send', 'Sign in to send');
   quiet(activity);
