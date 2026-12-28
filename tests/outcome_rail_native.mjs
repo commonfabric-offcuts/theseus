@@ -1322,9 +1322,18 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const add = async (id, exists) => {
       const receipt = await control({ method: 'light_outcome', outcome, title: 'Field work', exists, topic: { id, title: id } });
       assert.equal(receipt.status, 'committed');
-      return { id, root: receipt.result.message_id };
+      return { id, outcome, root: receipt.result.message_id };
     };
     return [await add(outcome + '-a', false), await add(outcome + '-b', true)];
+  };
+  // The topic rows can already be in the DOM under a folded outcome.
+  const revealRailTopic = async (p, topic) => {
+    const parent = `#outline .ol-outcome[data-workspace-id="${topic.outcome}"]`;
+    const link = parent + ` .ol-topics a[data-topic-id="${topic.id}"]`;
+    await until(() => p.evaluate(`Boolean(document.querySelector('${parent} .ol-disclosure')?.getClientRects().length)`), 'the outcome disclosure is visible');
+    if (!await p.evaluate(`document.querySelector('${parent}').hasAttribute('data-open')`)) await press(p, parent + ' .ol-disclosure');
+    await until(() => p.evaluate(`Boolean(document.querySelector('${link}')?.getClientRects().length)`), topic.id + ' is visible in the outline');
+    return link;
   };
   const dock = '#things details[data-key=dossiers]';
   const noScope = async p => assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#things .things-scope, #things button, #things [role=tab]')]
@@ -1355,7 +1364,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await toggle();
     await expectDock(a, false, 'the disclosure folds Dossiers');
     const before = await placeOf(p);
-    await press(p, `#outline a[data-topic-id="${b.id}"]`);
+    await press(p, await revealRailTopic(p, b));
     const moved = await arrived(p, '?topic=' + b.id, null, 'the sibling topic opens');
     assert.equal(moved.origin, before.origin, 'navigation kept the document');
     await expectDock(b, false, 'still folded on the other topic');
@@ -4338,7 +4347,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     if (gone.length) console.log('arrow closure', scope, 'gone while pressed', JSON.stringify(gone));
     // What each arrow did, for the evidence when a control is missed.
     if (missing.length || dead.length) console.log('arrow closure', scope, JSON.stringify({ start, missing, dead, skipped: [...skipped].map(label), edges: edges.map(edge => `${label(edge.from)} ${edge.key} → ${label(edge.to)}`) }));
-    return { missing, lost: edges.filter(edge => edge.to === 'page').map(edge => `${label(edge.from)} ${edge.key}`), dead, count: nodes.length };
+    return { missing, gone, lost: edges.filter(edge => edge.to === 'page').map(edge => `${label(edge.from)} ${edge.key}`), dead, count: nodes.length };
   };
 
   await check('rail arrows ↑ above the outline\'s first row goes on up the side rail to New outcome, the chips and the logo block, ↓ below its last row reaches Keys and then the rail\'s foot, and the arrows reach every control in the side rail', async () => {
@@ -4547,7 +4556,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.match(await keyedAt(p), /^things:/, '→ reaches the right rail');
       assert.ok(await focusInView(p), 'the rail receives visible focus');
     };
-    await p.evaluate(`document.querySelector('#outline a[data-topic-id="${a.id}"]').focus()`);
+    const start = await revealRailTopic(p, a);
+    await p.evaluate(`document.querySelector('${start}').focus()`);
     assert.equal(await keyedAt(p), 'topic:' + a.id, 'the keys start on this topic in the outline');
     assert.ok(await focusInView(p), 'the outline topic is in view');
     await reachRail();
@@ -4581,7 +4591,13 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await reachRail();
     await step('End', filter, 'End reaches the last row, the only tag');
     await step('Home', first, 'Home returns from the last row');
-    const { missing, lost, dead } = await arrowClosure(p, '#things', treeStart(p, '#things'));
+    // Left into the feed and Right back were checked above. Following
+    // the other panes' arrows here can change the topic and discard the
+    // Dock controls before we check whether the right rail reached them.
+    for (const control of ['[data-view=one]', '[data-view=feed]', '.open-dossiers-hide'])
+      assert.ok(await drawn(first + ' ' + control), control + ' is present for the arrow check');
+    const { missing, gone, lost, dead } = await arrowClosure(p, '#things', treeStart(p, '#things'), '#main, #rail');
+    assert.deepEqual(gone, [], 'no unreached right rail control disappeared during traversal');
     assert.deepEqual(missing, [], 'the arrows reach every control in the right rail from its sections');
     assert.deepEqual(lost, [], 'and no arrow there loses the focus to the page');
     assert.deepEqual(dead, [], 'and none stays put where a control lies that way');
