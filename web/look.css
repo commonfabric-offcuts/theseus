@@ -64,7 +64,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       box-shadow:0 34px 70px -24px rgb(0 0 0/.85),0 2px 0 #d6cfc0}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .notebook-sheet-head{border-bottom-color:#e2dccf}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .notebook-sheet-title{font-family:var(--look-book);font-weight:700;font-size:1.25rem;letter-spacing:0}
-    :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) :is(.deck-opening,.deck-words){font-family:var(--look-book);font-size:1.04rem}
+    :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) :is(.deck-opening,.deck-words,.deck-editor){font-family:var(--look-book);font-size:1.04rem}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .deck-opening{font-size:1.12rem}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .deck-card:not(.deck-tinted) .deck-words{color:#4a463e}
   }
@@ -553,8 +553,8 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   font-weight: 400;
 }
 
-:root[data-type=editorial] :is(.notebook-reading-words, .deck-opening, .deck-words, .deck-title,
-  .notebook-sheet-title, dialog.notebook-sheet-dialog :is(.deck-opening, .deck-words, .notebook-sheet-title)) {
+:root[data-type=editorial] :is(.notebook-reading-words, .deck-opening, .deck-words, .deck-editor, .deck-title,
+  .notebook-sheet-title, dialog.notebook-sheet-dialog :is(.deck-opening, .deck-words, .deck-editor, .notebook-sheet-title)) {
   font-family: var(--editorial-type);
   font-size: 16px;
 }
@@ -702,7 +702,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 }
 
 /* Use the reading surface's own ink and accent, including tinted cards. */
-:root :is(.notebook-rendered, .deck-opening, .deck-words, .page-here-body,
+:root :is(.notebook-rendered, .deck-opening, .deck-words, .deck-editor, .page-here-body,
   .message-preview, :where(#source-body:not([data-designed]:not([data-designed-plain]))),
   .cover-stands, .cover-section-body, .wiki-prose-paragraph,
   .ask-choice-question, .cover-wait-question, .cover-wait-lead, .cover-payload-text,
@@ -723,7 +723,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     &:not(.for-you-answer-words) { --reading-leading: 1.45; }
   }
 
-  &:not(.deck-opening) { color: color-mix(in srgb, var(--ink) 90%, transparent); }
+  &:not(.deck-opening, .deck-editor) { color: color-mix(in srgb, var(--ink) 90%, transparent); }
 
   :root[data-look=black] & {
     --reading-code: color-mix(in srgb, var(--ink) 76%, transparent);
