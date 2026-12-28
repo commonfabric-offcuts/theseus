@@ -4460,6 +4460,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       const railSteps = 30 + await p.evaluate("[...document.querySelectorAll('#outline .ol-disclosure')].filter(e=>e.checkVisibility()).length");
       const down = await walk(p, 'ArrowDown', railSteps, at => at.startsWith('rail:row:'));
       assert.ok(!down.includes('page'), 'no arrow loses the focus coming down: ' + down.join(' → '));
+      assert.ok(down.at(-1).startsWith('rail:row:'), '↓ from the logo reaches an outline tree item: ' + down.join(' → '));
       assert.match(await keyedAt(p), /^(name:|topic:|outline:outline-new-outcome$)/, '↓ comes back into the outline: ' + down.join(' → '));
       // → from New outcome, a row with nothing under it, goes on into the messages (docs/interaction.md, "Between the
       // panes"): the side rail's way on to the page. ← comes back.
