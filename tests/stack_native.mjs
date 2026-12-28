@@ -6501,8 +6501,14 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await typeX(p);
     await until(async () => await foldOf(topic, ids.root), 'x folds it once more');
     await centre(p, toggle); await press(p, 'laptop', toggle);
-    await becomes(head, ['folded', 'false', false], 'the dossier at latest and unread, its head one row');
+    // Capture both sides at the same point. During the fold a fading copy still covers the title.
+    const closedAt = Date.now();
+    await until(() => Date.now() - closedAt >= 500 && p.evaluate(`!document.querySelector('.fold-ghost') &&
+      document.getAnimations().every(a => a.effect?.getTiming().iterations === Infinity || a.playState !== 'running')`),
+      'settled fold with the title visible');
+    observations.push({ name: '1976 settled fold', elapsedMs: Date.now() - closedAt, state: await head() });
     await shot(p, '1976-folded');
+    await becomes(head, ['folded', 'false', false], 'the dossier at latest and unread, its head one row');
     // The compact card precedes its chevron in keyboard order.
     if (await p.evaluate(`document.activeElement === document.querySelector(${JSON.stringify(toggle)})`)) await p.key('ArrowUp');
     else await keyTo(p, ids.root);
