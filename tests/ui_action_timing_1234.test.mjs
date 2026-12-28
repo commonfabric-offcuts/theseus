@@ -546,7 +546,9 @@ test('1876 a crowded send keeps the send decode distinct from the placement read
     trace.mark('response_headers', { request, operation });
     trace.mark('response_decoded', { request, operation });
     if (call === 'message.send') trace.span('send_persist')();
-    for (let i = 0; i < 20; i++) trace.mark('journal_put', { duration_ms: i });
+    // Journal spans are dropped before any decode. Queue spans force the
+    // recorder to distinguish the send from the later placement read.
+    for (let i = 0; i < 20; i++) trace.mark('session_queue', { duration_ms: i });
   }
   trace.span('send_page')();
   trace.endpoint('send_canonical_dom'); trace.finish(); f.frame(); f.frame();
