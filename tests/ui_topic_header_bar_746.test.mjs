@@ -294,6 +294,45 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
   };
 }
 
+test('retiring a connected topic header cancels its work without unmounting the outgoing bar', () => {
+  const h = makeHeaderHarness(), { bar, doc, win } = h;
+  const stopped = [];
+  bar.frame = win.requestAnimationFrame(() => assert.fail('late header layout'));
+  bar.rosterMotion.add({ cancel: () => stopped.push('animation') });
+  bar.stopOutside = () => stopped.push('outside');
+  bar.cancelPillHold = () => stopped.push('pill');
+  bar.fitProbes = { pending: new Map([[bar.probe, 'pending']]) };
+  for (const observer of ['pinObserver', 'resize', 'typeObserver']) {
+    const original = bar[observer].disconnect.bind(bar[observer]);
+    bar[observer].disconnect = () => { stopped.push(observer); original(); };
+  }
+  for (const query of [bar.phoneQuery, bar.desktopQuery]) {
+    query.removeEventListener = (kind, fn) => {
+      assert.equal(kind, 'change');
+      assert.equal(fn, bar.switchMedia);
+      stopped.push('media');
+    };
+  }
+  assert.ok(doc.documentElement.hasAttribute('data-topic-header-bar'));
+  const before = h.mutations();
+  bar.dispose({ retiring: true });
+  h.firePin(-5);
+  h.flushFrames();
+  assert.equal(h.mutations(), before + 1, 'only clears the root attribute');
+  assert.equal(doc.documentElement.hasAttribute('data-topic-header-bar'), false);
+  assert.equal(bar.active, false);
+  assert.equal(bar.fitProbes, null);
+  assert.equal(bar.rosterMotion.size, 0);
+  assert.ok([bar.peopleHome, bar.pinEdge, bar.bar].every(node => node.isConnected));
+  assert.deepEqual(stopped.sort(), ['animation', 'media', 'media', 'outside', 'pill', 'pinObserver', 'resize', 'typeObserver']);
+
+  const standalone = makeHeaderHarness().bar;
+  standalone.dispose();
+  assert.equal(standalone.active, false);
+  assert.ok([standalone.peopleHome, standalone.pinEdge, standalone.bar].every(node => !node.isConnected));
+  assert.equal(standalone.team.parentNode, standalone.people);
+});
+
 test('initial topic open mounts fitting pills without scheduling rAF or cloning into the probe', () => {
   const h = makeHeaderHarness({ trayWidth: 400, pillWidth: 60 });
   const { pills, rows } = h.makeRoster(['agent-a', 'agent-b', 'tony']);

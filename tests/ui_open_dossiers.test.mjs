@@ -10,6 +10,50 @@ const remainingPage = rows.slice(40);
 const oldCursor = 'old cursor';
 const freshCursor = 'fresh cursor';
 
+test('dispose empties the retained rail without a scroll measurement and finishes cleanup', () => {
+  const doc = miniDocument(), events = [];
+  const record = name => () => events.push(name);
+  const view = () => {
+    const box = doc.createElement('div'), list = doc.createElement('ul');
+    const item = doc.createElement('li'), button = doc.createElement('button');
+    box.append(list);
+    list.append(item);
+    item.append(button);
+    return { box, list, rows: new Map([['old', { item, button }]]),
+      note: doc.createElement('p'), more: doc.createElement('button'),
+      cancelSwipe: record('swipe'), cancelMenu: record('menu') };
+  };
+  const popList = view(), list = view();
+  doc.byId('things').append(list.box);
+  list.below = { schedule() {}, dispose: record('below') };
+  doc.removeEventListener = type => events.push(type);
+  const dock = Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, popList, popup: { open: false }, button: doc.createElement('button'),
+    rail: { list, part: { sum: doc.createElement('span') } },
+    win: { clearTimeout() {}, removeEventListener: doc.removeEventListener },
+    media: { removeEventListener: doc.removeEventListener },
+    unfiltered: { address: { release: record('address') } }, epoch: 0, current: 'old',
+    archivedFromRail: new Set(), archiveFolds: new Map(), placements: new Map(),
+    pointerListeners: new AbortController(), firstWatch: record('first'),
+    observer: { disconnect: record('observer') }, said: { remove: record('said') },
+    undoNotices: new Map([['old', { dismiss: record('toast') }]]),
+    holdScroll: () => assert.fail('retirement measured the old rail'),
+  });
+  dock.dispose();
+  assert.ok(list.box.isConnected);
+  for (const copy of [popList, list]) {
+    assert.equal(copy.rows.size, 0);
+    assert.equal(copy.list.childElementCount, 0);
+  }
+  assert.equal(dock.pointerListeners.signal.aborted, true);
+  assert.deepEqual(events, ['address', 'swipe', 'toast', 'first', 'observer', 'said', 'below', 'menu',
+    'pointerdown', 'keydown', 'keydown', 'keydown', 'pointermove', 'scroll', 'focusin', 'visibilitychange', 'resize', 'change']);
+
+  dock.holdScroll = () => ({ restore: record('restore') });
+  dock.clear();
+  assert.equal(events.at(-1), 'restore', 'clearing an open page still holds scroll');
+});
+
 test('Hide quiet starts hidden and only a confirmed Feed reveals it in both Docks', () => {
   const doc = miniDocument(), details = doc.createElement('details');
   const popupControls = doc.createElement('span'), railControls = doc.createElement('span');

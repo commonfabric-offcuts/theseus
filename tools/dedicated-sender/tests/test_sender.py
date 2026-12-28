@@ -131,6 +131,24 @@ class SenderTests(unittest.TestCase):
         self.assertRaises(spool.Refused, register, "1 2")
         self.assertEqual(bridge.helper.approved_group(self.state, "old-well"), [EMAIL, PHONE])
 
+    def test_register_distinct_groups_without_overwriting(self):
+        for alias, pair in (("one", "1 2"), ("two", "2 1")):
+            answers = iter([pair, alias])
+            register_group.register(self.state, alias, lambda _: next(answers), lambda _: None)
+        self.assertEqual(json.loads((self.state / "approved-groups.json").read_text()),
+                         {"one": [PHONE, EMAIL], "two": [EMAIL, PHONE]})
+
+    def test_group_does_not_grant_direct_access_or_depend_on_it(self):
+        self.register_group()
+        self.allowed.write_text(PHONE + "\n")
+        self.queue()
+        self.assertEqual(self.drain(), b"G")
+        self.verify("sent")
+        self.msg = dict(id="direct", recipients=[EMAIL], text=TEXT)
+        self.queue()
+        self.assertEqual(self.drain(), b"")
+        self.verify("refused", spool.key_for("direct") + ".json")
+
     def test_mcp_group_pipeline(self):
         self.register_group()
         with ThreadPoolExecutor(1) as pool:
@@ -146,7 +164,7 @@ class SenderTests(unittest.TestCase):
 
     def register_group(self):
         self.groups = self.state / "approved-groups.json"
-        self.groups.write_text(json.dumps({"fixture-pair": [EMAIL.lower(), PHONE]}))
+        self.groups.write_text(json.dumps({"fixture-pair": [EMAIL, PHONE]}))
         self.groups.chmod(0o600)
         del self.msg["recipients"]
         self.msg["group"] = "fixture-pair"
@@ -223,9 +241,9 @@ class SenderTests(unittest.TestCase):
                json.dumps({"fixture-pair": [EMAIL]}),
                json.dumps({"fixture-pair": [PHONE, EMAIL, PHONE]}),
                json.dumps({"fixture-pair": [EMAIL.lower(), EMAIL]}),
-               json.dumps({"fixture-pair": [EMAIL, "other@example.test"]}),
+               json.dumps({"fixture-pair": [EMAIL, "invalid"]}),
                json.dumps({"fixture-pair": [PHONE, 1]}),
-               '{"fixture-pair":[],' + valid[1:], "nonprivate", "revoked"]
+               '{"fixture-pair":[],' + valid[1:], "nonprivate"]
         for i, raw in enumerate(bad):
             with self.subTest(case=i):
                 self.msg["id"] = "group-invalid-" + str(i)
@@ -234,10 +252,8 @@ class SenderTests(unittest.TestCase):
                 if raw is None:
                     self.groups.unlink()
                 else:
-                    self.groups.write_text(valid if raw in ("nonprivate", "revoked") else raw)
+                    self.groups.write_text(valid if raw == "nonprivate" else raw)
                     self.groups.chmod(0o644 if raw == "nonprivate" else 0o600)
-                if raw == "revoked":
-                    self.allowed.write_text(PHONE + "\n")
                 self.assertEqual(self.drain(), b"")
                 self.verify("refused")
 
