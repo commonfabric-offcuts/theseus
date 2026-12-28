@@ -75,7 +75,9 @@ export class CardReplies {
     const focused = ui.root.contains(ui.root.ownerDocument.activeElement) ? ui.root.ownerDocument.activeElement : null;
     const selection = typeof focused?.selectionStart === 'number'
       ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
-    host.insertBefore(ui.root, host === card ? card.querySelector(':scope > .note-corner') : null);
+    // The saved reply can arrive after the reader has aimed at the note.
+    // Grow below the message and its corner, keeping that tap on the note.
+    host.append(ui.root);
     if (focused) {
       focused.focus({ preventScroll: true });
       if (selection) focused.setSelectionRange(...selection);
