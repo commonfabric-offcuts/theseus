@@ -23,6 +23,10 @@ ACTIVITY = 'hosted_cli_activity.v1:'
 MAX_RECORD = 32768
 REFRESH_REASON = 'The outcome human owner requested a fresh hosted thread.'
 REFRESH_BATCH_LIMIT = 32
+MCP_FAILURE_STREAK = 3
+MCP_RETRYABLE_STATES = frozenset(('failed', 'cancelled'))
+MCP_RECOVERY = 'hosted_connector_recovery.v1:'
+MCP_RECOVERY_REASON = 'Three consecutive wakes confirmed that a configured connector could not connect.'
 
 
 def read(db, key):
@@ -394,14 +398,63 @@ class HostedRecovery:
                 db.execute('UPDATE recipient_schedule SET unanswered_wakes=0,named_seq=NULL WHERE recipient_id=?', (actor,))
         self._save_recovery(db, actor, value)
 
+    def _clear_connector_recovery(self, db, actor, *, handed=False):
+        # An intervening refusal clears a partial streak. Only a successful
+        # handoff releases the automatic allowance after it has been spent.
+        sql = ("DELETE FROM metadata WHERE key=? AND "
+               "CASE WHEN json_valid(value) THEN json_extract(value,'$.binding')=? END")
+        if not handed:
+            sql += " AND CASE WHEN json_valid(value) THEN json_extract(value,'$.used')=0 END"
+        db.execute(sql, (MCP_RECOVERY + actor, _json(self._recovery_binding(actor))))
+
+    def _record_connector_refusal(self, db, attempt, failure, now):
+        actor = attempt['recipient_id']
+        destination = failure['destination']
+        binding = self._recovery_binding(actor)
+        key = route_pins._key(binding)
+        expected = dict(v=1, binding=binding, destination=destination)
+        child = db.execute('SELECT codex_home FROM hosted_children WHERE id=? AND runner_token=? '
+                           'AND user_agent IS NOT NULL AND exited_ms IS NULL',
+                           (failure['child_id'], attempt['runner_token'])).fetchone()
+        if (child is None or child['codex_home'] != destination.get('codex_home')
+                or destination['kind'] != route_pins.HOSTED_KIND or route_pins._stored(db, key) != expected):
+            return self._clear_connector_recovery(db, actor)
+        context = self._recovery_context(db, actor, destination)
+        if context is None:
+            return self._clear_connector_recovery(db, actor)
+        context['config_sha256'] = failure['fingerprint']
+        budget_key = MCP_RECOVERY + actor
+        streak = read(db, budget_key)
+        if streak and streak.get('binding') != binding:
+            raise Refusal('HOSTED_RECOVERY_BINDING_MISMATCH', 'Retain the original recovery binding')
+        if streak and streak['used']:
+            return
+        same = (streak and streak['old'] == destination and streak['context'] == context
+                and streak.get('server_sha256') == failure['server_sha256'])
+        count = streak['count'] if same else 0
+        count = min(count + 1, MCP_FAILURE_STREAK)
+        used = False
+        if count == MCP_FAILURE_STREAK:
+            value = self._recovery_record(db, actor)
+            intent = value['intent']
+            if intent is None or intent['phase'] in ('cancelled', 'committed'):
+                value['intent'] = dict(id='hr-' + uuid.uuid4().hex, phase='ready', old=destination, new=None,
+                    origin=(value.get('receipt') or {}).get('origin', destination), context=context,
+                    turns=[], triggering_turns=[], created_ms=now, reason=MCP_RECOVERY_REASON,
+                    trigger=dict(kind='connector_refusal', attempt_id=attempt['id'], status=failure['status']))
+                value['streak'] = []
+                self._save_recovery(db, actor, value)
+                used = True
+        put(db, budget_key, dict(v=1, binding=binding, old=destination, context=context, count=count, used=used,
+                                 server_sha256=failure['server_sha256']))
+
     def hosted_recovery(self, guard, token, actor, destination, action='read', args=None, fingerprint=None):
         destination = route_pins._request(self, actor, destination)[1]['destination']
         args = args or {}
-        if action not in ('read', 'creating', 'created', 'persisted', 'activate', 'failed') or type(args) is not dict:
-            raise Refusal('INVALID_ARGUMENT', 'Use a hosted recovery phase')
         allowed = {'read':set(), 'creating':{'intent_id'}, 'created':{'intent_id','thread_id'},
-                   'persisted':{'intent_id'}, 'activate':{'intent_id'}, 'failed':{'intent_id'}}
-        if set(args) != allowed[action]:
+                   'persisted':{'intent_id'}, 'activate':{'intent_id'}, 'failed':{'intent_id'},
+                   'connector_exhausted':{'intent_id'}}
+        if action not in allowed or type(args) is not dict or set(args) != allowed[action]:
             raise Refusal('INVALID_ARGUMENT', 'Use the exact hosted recovery phase fields')
         def effect(db, now):
             if self._ownership(self._runner_state(db), guard, token, now) != 'running':
@@ -421,11 +474,22 @@ class HostedRecovery:
                 prior.update(new=new, phase='cancelled')
                 put(db, INTENTS + prior['id'], prior)
                 return {'status':'late', 'intent':prior}, True
+            if action != 'read' and (intent is None or args['intent_id'] != intent['id']):
+                # A response can race a stop, resume and new refresh. Only
+                # acknowledge a known, superseded operation for this exact
+                # seat and pin. Never run its callback against the successor.
+                prior = read(db, INTENTS + args['intent_id'])
+                if (action in ('persisted', 'activate', 'failed', 'connector_exhausted')
+                        and prior and prior.get('binding') == value['binding'] and prior.get('old') == destination
+                        and prior.get('phase') == 'cancelled'):
+                    return {'status': 'late', 'intent': None}, False
+                if intent is not None:
+                    raise Refusal('HOSTED_RECOVERY_STALE', 'Retain the original recovery identity')
             if intent is None:
                 self._recovery_context(db, actor, destination)
                 return {'status':'ok', 'intent':None}, False
-            if action != 'read' and args['intent_id'] != intent['id']:
-                raise Refusal('HOSTED_RECOVERY_STALE', 'Retain the original recovery identity')
+            if action == 'connector_exhausted' and intent.get('trigger', {}).get('kind') != 'connector_refusal':
+                raise Refusal('HOSTED_RECOVERY_STALE', 'Only automatic connector repair can exhaust its allowance')
             if action == 'created' and intent['new'] is not None and intent['new']['thread_id'] != args['thread_id']:
                 raise Refusal('HOSTED_RECOVERY_ID_MISMATCH', 'This intent already has its one new thread')
             if intent['phase'] == 'committed' and intent['new'] == destination:
@@ -446,7 +510,8 @@ class HostedRecovery:
                     raise Refusal('HOSTED_RECOVERY_STALE', 'Creation was not authorized for this intent')
                 intent.update(new=new, phase=intent['phase'] if intent['phase'] in ('cancelled','prepared') else 'created')
             else:
-                manual = intent.get('trigger', {}).get('kind') == 'seat_refresh'
+                trigger = intent.get('trigger', {}).get('kind')
+                manual = trigger == 'seat_refresh'
                 context = self._refresh_context(db, actor, intent) if manual else self._recovery_context(db, actor, destination)
                 if context is not None:
                     context['config_sha256'] = fingerprint
@@ -458,7 +523,7 @@ class HostedRecovery:
                                     (destination['thread_id'],)).fetchone()
                 if context != intent['context']:
                     intent['phase'] = 'cancelled'
-                elif active and manual:
+                elif active and trigger in ('seat_refresh', 'connector_refusal'):
                     self._save_recovery(db, actor, value)
                     return {'status':'waiting', 'intent':intent,
                             **({'create':False} if action == 'creating' else {})}, True
@@ -470,6 +535,8 @@ class HostedRecovery:
                     return {'status':'ok', 'intent':intent, 'create':True}, True
                 elif action == 'failed' and intent['phase'] == 'creating':
                     intent['phase'] = 'uncertain'
+                elif action == 'connector_exhausted' and intent['phase'] == 'prepared':
+                    intent.update(phase='cancelled', connector_exhausted_ms=now)
                 elif action == 'persisted' and intent['phase'] == 'created':
                     intent['phase'] = 'prepared'
                 elif action == 'activate' and intent['phase'] == 'prepared':

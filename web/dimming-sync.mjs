@@ -16,9 +16,9 @@ export const dimCacheKey = (instance, actor, authority, version = 2) =>
   `aim-next.rail-dimming.core.v${version}:${JSON.stringify([instance, actor, authority?.authority_id, authority?.authority_epoch])}`;
 
 export class DimmingSync {
-  constructor({ choices, storage = choices.storage, journalFactory = openDimJournal, visible = () => true,
+  constructor({ choices, storage = choices.storage, journalFactory = openDimJournal, visible = () => true, editWindowMs = 0,
     timers = {setTimeout:(fn,ms)=>setTimeout(fn,ms),clearTimeout:id=>clearTimeout(id)}, changed = () => {}, id = () => crypto.randomUUID() }) {
-    Object.assign(this, { choices, storage, journalFactory, visible, timers, changed, id }); this.epoch = 0; this.key = null; this.retryTimer=null; this.failures=0;
+    Object.assign(this, { choices, storage, journalFactory, visible, editWindowMs, timers, changed, id }); this.epoch = 0; this.key = null; this.retryTimer=null; this.failures=0;
   }
   get pending() { return this.prepared?.[0] ?? null; }
   connect({ api, bootstrap, live = null, railReadOrder = null, newPersonMarker = null, outlineActorCheckpoint = null, outcomeChanges = null }) {
@@ -38,7 +38,7 @@ export class DimmingSync {
       // Only a new outcome binding can start here. Its checked actor cursor
       // predates this first Dim read. A retained owner keeps its own window.
       this.openingCursor = outcomeChanges && outlineActorCheckpoint ? copy(outlineActorCheckpoint) : null;
-      this.initialized = false; this.error = null; this.cacheKept = true; this.presented = null;
+      this.siblingRevision = 0; this.initialized = false; this.error = null; this.cacheKept = true; this.presented = null;
       try { const raw = this.storage?.getItem(this.legacyKey); if (raw) this.legacy = decodeDimming(raw); } catch { /* No valid legacy import. */ }
       this.newPersonMarker = newPersonMarker;
       this.restore(); this.task = null; this.queuedWake = null;
@@ -199,9 +199,24 @@ export class DimmingSync {
   }
   async changes(input, epoch) {
     const scope = {kind:'actor',id:this.bootstrap.actor};
-    const answer = await this.api.view('changes',{scope,limit:50,...(input?{cursor:input}:{})},{readClass:'background'});
+    const pages = input?.kind === 'checkpoint' && this.api.live?.changePages
+      ? await this.api.live.changePages([{ scope, cursor: input }]) : null;
+    if (epoch !== this.epoch) return null;
+    const answer = pages?.(input) ?? await this.api.view('changes',{scope,limit:50,...(input?{cursor:input}:{})},{readClass:'background'});
     if (epoch !== this.epoch) return null;
     return scopedChangesPage(answer,this.bootstrap,scope,input);
+  }
+  savedElsewhere(key, raw) {
+    // A confirmed sibling save can arrive while live wakes are suspended.
+    // The revision is only a hint. Read the change and value through Core.
+    if (!this.key || key !== this.cacheKey || this.visible()) return;
+    let rev;
+    try { rev = JSON.parse(raw)?.confirmed?.dim_revision; } catch { return; }
+    if (!revision(rev) || rev <= (this.confirmed?.dim_revision ?? 0)) return;
+    // Do not retry or replace an uncertain save. Check again after settlement,
+    // even when this hint arrived before the previous command's receipt.
+    this.siblingRevision = Math.max(this.siblingRevision, rev);
+    if (this.initialized && !this.pending && !this.intents.length && !this.awaitingActivity) return this.wake();
   }
   get awaitingActivity() { return this.failures > RETRY_BACKOFF.length; }
   activate() { return this.awaitingActivity ? this.wake() : this.retry(); }
@@ -264,6 +279,7 @@ export class DimmingSync {
         this.initialized = true;
         this.readSettled();
       } else if(!this.pending&&!this.intents.length) {
+        this.siblingRevision = 0;
         let input = this.cursor, changed = false, page;
         do {
           page = await this.changes(input,epoch); if (epoch !== this.epoch) return;
@@ -276,11 +292,20 @@ export class DimmingSync {
         this.readSettled();
       }
       if (!this.pending && this.intents.length) {
+        // Local edits are already painted and journaled. Collect a rapid pair
+        // before making an immutable request that other windows can observe.
+        if (this.editWindowMs && this.visible() && this.intents[0].action.kind !== 'import') {
+          await new Promise(done => this.timers.setTimeout(done, this.editWindowMs));
+          if (epoch !== this.epoch) return;
+        }
         this.prepared.push({ ids:this.intents.map(x=>x.id), envelope:{v:1,instance_id:this.bootstrap.instance_id,operation_id:this.id(),
           kind:'rail.dimming_set',target:{},expected:{dim_revision:this.confirmed.dim_revision,authority:{authority_id:this.bootstrap.authority.authority_id,authority_epoch:this.bootstrap.authority.authority_epoch}},
           args:{value:this.projected()}} });
       }
-      if (!this.pending) { this.paint(); continue; }
+      if (!this.pending) {
+        if (this.siblingRevision > this.confirmed.dim_revision) this.again = true;
+        this.paint(); continue;
+      }
       if (!this.persist()) throw diagnostic(this.journalError ?? 'Pending Dim changes could not be kept; retry before saving.');
       const pending = copy(this.pending), envelope = copy(pending.envelope);
       const receipt = await this.api.command(envelope); if (epoch !== this.epoch) return;
@@ -315,7 +340,7 @@ export class DimmingSync {
         }
       } else throw diagnostic(receipt.error?.message ?? 'Dim save is unconfirmed; retry keeps its exact request.');
       this.persist(); this.paint();
-      if (this.intents.length) this.again = true;
+      if (this.intents.length || this.siblingRevision > this.confirmed.dim_revision) this.again = true;
     }
   }
 }

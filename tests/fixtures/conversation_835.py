@@ -9,6 +9,7 @@ print('835_CHILD_RUNTIME ' + json.dumps({'executable': sys.executable, 'python':
     'argv': [sys.executable, '-I', '-X', 'pycache_prefix=' + sys.pycache_prefix, str(Path(__file__).resolve())]}),
     file=sys.stderr, flush=True)
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[1])]
+import aim_next  # Select the binding before the unit helper imports SQLite.
 from test_conversation import ConversationCase
 
 case = ConversationCase()
