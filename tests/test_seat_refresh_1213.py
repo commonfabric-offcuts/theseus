@@ -598,6 +598,8 @@ class CachedRefreshHost(unittest.TestCase):
         self.host._settle.assert_called_once_with(self.work, 'unavailable', None, 'refresh_turn_open')
 
     def test_delegate_stopped_control_never_acquires_the_dispatch_slot(self):
+        self.host.protected_homes = (self.thread.home,)
+        self.host.monotonic = lambda: 0
         self.host.current = None
         self.thread.control_stopped = True
         self.thread.config.profile = SimpleNamespace(actor_id='one')
