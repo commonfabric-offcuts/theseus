@@ -1051,7 +1051,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await atRest(p, who);
     if (device !== 'phone') await p.point(who, 'move');
     // The card keeps the toolbar visible through WebKit's focus change on touchend.
-    else await p.evaluate(`document.querySelector(${JSON.stringify(who)}).closest('.message-card').focus({ preventScroll: true })`);
+    else await p.evaluate(`document.querySelector(${JSON.stringify(card(root))}).focus({ preventScroll: true })`);
     await until(shown, 'the dossier More button is visible and receives the press');
     if (device === 'phone') await tap(p, more, 'centre');
     else await p.point(more);
@@ -1065,47 +1065,51 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
 
   // At a compact laptop width the archive is inline, just as on a phone.
   // A wide laptop can replace that button with a separate Archived shelf.
-  for (const device of ['laptop', 'phone']) await check(`reading stacks dossier menu: Archive and Bring back twice on a ${device}`, async () => {
-    const topic = 'stack-menu-roundtrip-' + device;
-    const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Return this dossier.', read: true }],
-      ['reply', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'Keep the reply with it.', read: true }]]);
-    const p = await open(topic, device, topic, ids.root);
-    if (device === 'laptop') await p.send('Emulation.setDeviceMetricsOverride', { ...DEVICES.laptop, width: 960 });
-    const position = async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.root] })).items[0].stack_position;
-    const visible = () => p.evaluate(`Boolean(document.querySelector('#messages > .reply-stack[data-stack="${ids.root}"]')?.getClientRects().length)`);
-    const expand = '#messages .stack-more';
-    const toggle = async () => {
-      await centre(p, expand);
-      // On short feeds the Undo notice can temporarily cover Archived.
-      await until(() => p.evaluate(`(button => {
-        const r = button.getBoundingClientRect();
-        return button.contains(document.elementFromPoint(r.left + Math.min(12, r.width / 2), r.top + Math.min(12, r.height / 2)));
-      })(document.querySelector('${expand}'))`), 'Archived is clear of the Undo notice');
-      await press(p, device, expand);
-    };
-    for (const revision of [1, 3]) {
-      await chooseDossierPosition(p, device, ids.root);
-      await until(async () => (await position()).below, 'Archive persists in Core');
-      assert.equal((await position()).aside_revision, revision);
-      await until(() => p.evaluate(`Boolean(document.querySelector('${expand}')?.getClientRects().length)`), 'the archive can be opened');
-      // Opening Archived is a personal view choice that can survive an empty archive.
-      if (await p.evaluate(`document.querySelector('${expand}').getAttribute('aria-expanded') === 'true'`)) {
-        await becomes(visible, true, 'the dossier appears under the open Archived button');
+  for (const [device, single] of [['laptop', false], ['phone', false], ['phone', true]]) {
+    await check(`reading stacks dossier menu: Archive and Bring back twice on a ${device}${single ? ' (single message)' : ''}`, async () => {
+      const topic = 'stack-menu-roundtrip-' + device + (single ? '-single' : '');
+      const rows = [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Return this dossier.', read: true }]];
+      // A single message has a separate dossier heading outside its card.
+      if (!single) rows.push(['reply', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'Keep the reply with it.', read: true }]);
+      const ids = await seed(topic, rows);
+      const p = await open(topic, device, topic, ids.root);
+      if (device === 'laptop') await p.send('Emulation.setDeviceMetricsOverride', { ...DEVICES.laptop, width: 960 });
+      const position = async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.root] })).items[0].stack_position;
+      const visible = () => p.evaluate(`Boolean(document.querySelector('#messages > .reply-stack[data-stack="${ids.root}"]')?.getClientRects().length)`);
+      const expand = '#messages .stack-more';
+      const toggle = async () => {
+        await centre(p, expand);
+        // On short feeds the Undo notice can temporarily cover Archived.
+        await until(() => p.evaluate(`(button => {
+          const r = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(r.left + Math.min(12, r.width / 2), r.top + Math.min(12, r.height / 2)));
+        })(document.querySelector('${expand}'))`), 'Archived is clear of the Undo notice');
+        await press(p, device, expand);
+      };
+      for (const revision of [1, 3]) {
+        await chooseDossierPosition(p, device, ids.root);
+        await until(async () => (await position()).below, 'Archive persists in Core');
+        assert.equal((await position()).aside_revision, revision);
+        await until(() => p.evaluate(`Boolean(document.querySelector('${expand}')?.getClientRects().length)`), 'the archive can be opened');
+        // Opening Archived is a personal view choice that can survive an empty archive.
+        if (await p.evaluate(`document.querySelector('${expand}').getAttribute('aria-expanded') === 'true'`)) {
+          await becomes(visible, true, 'the dossier appears under the open Archived button');
+          await toggle();
+        }
+        await becomes(visible, false, 'a closed archive hides the whole dossier');
         await toggle();
+        await becomes(visible, true, 'opening Archived reveals the dossier');
+        assert.equal((await position()).below, true, 'opening Archived keeps the saved position');
+        await chooseDossierPosition(p, device, ids.root, 'Bring back');
+        await until(async () => !(await position()).below, 'Bring back clears the saved position');
+        assert.equal((await position()).aside_revision, revision + 1);
+        await until(() => p.evaluate(`!document.querySelector('${expand}')`), 'the last dossier has left Archived');
+        await becomes(visible, true, 'the restored dossier stays visible');
       }
-      await becomes(visible, false, 'a closed archive hides the whole dossier');
-      await toggle();
-      await becomes(visible, true, 'opening Archived reveals the dossier');
-      assert.equal((await position()).below, true, 'opening Archived keeps the saved position');
-      await chooseDossierPosition(p, device, ids.root, 'Bring back');
-      await until(async () => !(await position()).below, 'Bring back clears the saved position');
-      assert.equal((await position()).aside_revision, revision + 1);
-      await until(() => p.evaluate(`!document.querySelector('${expand}')`), 'the last dossier has left Archived');
-      await becomes(visible, true, 'the restored dossier stays visible');
-    }
-    assert.deepEqual(p.errors, []);
-    await p.close();
-  });
+      assert.deepEqual(p.errors, []);
+      await p.close();
+    });
+  }
 
   await check('reading coordination dossiers stay compact, can be hidden, and return for human or room replies', async () => {
     for (const device of Object.keys(DEVICES)) {
@@ -1826,7 +1830,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const take = (list, entry) => list.splice(list.indexOf(entry), 1);
     if (engine === 'chrome') {
       if (before) await p.send('Fetch.enable', { patterns: [{ urlPattern: facts.origin + '/api/command', requestStage: 'Request' }, { urlPattern: facts.origin + '/api/view', requestStage: 'Response' }] });
-      return { hold: test => p.intercept(test && (payload => test(payload))), held: () => p.held,
+      return { hold: test => p.intercept(test && ((payload, event) => test(payload, event.request.headers))), held: () => p.held,
         drop: entry => { take(p.held, entry); return p.fail(entry); },
         pass: entry => { take(p.held, entry); return entry.event.responseStatusCode === undefined ? p.send('Fetch.continueRequest', { requestId: entry.event.requestId }) : p.release(entry); },
         answer: (entry, status, body) => { take(p.held, entry); return p.send('Fetch.fulfillRequest', { requestId: entry.event.requestId, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }], body: Buffer.from(JSON.stringify(body)).toString('base64') }); } };
@@ -1834,7 +1838,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const held = []; let test = null;
     await p.pw.route(facts.origin + '/api/*', async route => {
       let payload = null; try { payload = route.request().postDataJSON(); } catch { /* not JSON */ }
-      if (!test?.(payload)) return route.continue();
+      if (!test?.(payload, route.request().headers())) return route.continue();
       held.push({ payload, route, response: before ? null : await route.fetch() });
     });
     return { hold: given => { test = given; }, held: () => held,
@@ -4384,18 +4388,18 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       'the page names the unconfirmed archive and the dossier');
     const again = await until(() => heldOf(asides), 'the page asks Core about the same move again');
     assert.deepEqual(again.payload, first.payload, 'the archive retry keeps the whole operation');
-    // Only fail the refresh initiated once Core answers this retry.
-    net.hold(payload => asides(payload) || positions(payload));
-    await net.pass(again);
     // A background acts refresh can read these same positions while the retry settles.
-    const refresh = await until(() => net.held().find(entry => {
-      if (!positions(entry.payload)) return false;
-      const headers = entry.event?.request.headers ?? entry.route.request().headers();
-      return Object.entries(headers).some(([key, value]) => key.toLowerCase() === 'x-aim-read-cause' && value === 'other');
-    }), 'the Archive retry triggers its own positions read');
-    await net.drop(refresh);
+    // Hold only the retry's own read, before either browser starts fetching its answer.
+    let captured = false;
+    net.hold((payload, headers) => {
+      if (captured || !positions(payload)) return false;
+      captured = Object.entries(headers).some(([key, value]) => key.toLowerCase() === 'x-aim-read-cause' && value === 'other');
+      return captured;
+    });
+    await net.pass(again);
+    const refresh = await until(() => heldOf(positions), 'the Archive retry triggers its own positions read');
     net.hold(null);
-    for (const entry of [...net.held()]) await net.pass(entry);
+    await net.drop(refresh);
     await until(async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.root] })).items[0].stack_position.below, 'Core holds the move');
     assert.equal((await positionIn(topic, ids.root)).aside_revision, 1, 'the Archive retry is idempotent');
     await becomes(notices, [], 'the Archive receipt clears despite the lost positions read');
