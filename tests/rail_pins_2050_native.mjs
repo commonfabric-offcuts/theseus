@@ -83,10 +83,12 @@ try {
       const press = button => phone ? button.tap() : button.click();
       const dock = page.locator('#things .things-sec[data-key=dossiers]');
       const section = dock.locator('.rail-pins'), buttons = section.locator('li button');
+      // Keep the same document as we go from Field notes to Harbor to Orchard.
+      // Reloading during each topic's follow-up reads interrupts them in WebKit.
+      await page.goto(origin + '/?topic=trail');
       const open = async () => {
-        await page.goto(origin + '/?topic=trail');
         await page.locator('body[data-ready=true]').waitFor();
-        if (phone) await page.locator('#things-open').tap();
+        if (phone && !await page.locator('html[data-things-open]').count()) await page.locator('#things-open').tap();
         await dock.waitFor();
         if (!await dock.evaluate(el => el.open)) await press(dock.locator('.things-disclosure'));
         await dock.locator('[data-open-notices]').waitFor();
@@ -135,14 +137,32 @@ try {
             card?.dataset.id === id && card.getClientRects().length > 0;
         }, target);
         await open();
-        await press(buttons.first());
-        await page.waitForFunction(id => {
-          const url = new URL(location.href);
-          return url.searchParams.get('topic') === 'garden' && url.searchParams.get('message') === id &&
-            document.body.dataset.ready === 'true';
-        }, message);
-        await page.getByText('Meet by the plum trees.', { exact: true }).filter({ visible: true }).first().waitFor();
-        report.visits.push({ target, message });
+        // Once the topic is known, the shell drops the message from the URL.
+        // Verify both the Reader's source request and its rendered reply.
+        await Promise.all([
+          page.waitForRequest(request => {
+            if (request.url() !== origin + '/api/view' || request.method() !== 'POST') return false;
+            const { name, args } = request.postDataJSON();
+            return name === 'source' && (args.source_ref ?? args).id === message;
+          }),
+          press(buttons.first()),
+        ]);
+        const reader = page.locator('#reader[open]:not([data-editor-pending])');
+        await reader.locator('#source-body').waitFor();
+        assert.equal(new URL(page.url()).searchParams.get('topic'), 'garden');
+        assert.match(await reader.locator('#source-body').textContent(), /Meet by the plum trees\.\s*$/);
+        await press(reader.locator('#reader-close'));
+        await page.locator('#reader[open]').waitFor({ state: 'hidden' });
+        // A cross-topic link replaces the old rail. Reader's opener belongs
+        // to the destination topic, with main as fallback for an absent card.
+        const focus = await page.evaluate(() => {
+          const el = document.activeElement;
+          return { pin: el.dataset.railPin ?? null, card: el.closest('.message-card')?.dataset.id ?? null,
+            main: el.id === 'main', visible: el.getClientRects().length > 0 };
+        });
+        report.visits.push({ target, message, focus });
+        assert.ok(focus.visible && (focus.card === message || focus.main ||
+          focus.pin === JSON.stringify(['garden', 'message', message])), JSON.stringify(focus));
       }
       // Core caps names at 200. Keep the separate 300-character layout stress
       // capture out of the real-data screenshots and navigation assertions.
@@ -162,7 +182,8 @@ try {
     } catch (error) {
       report.failure = error.stack;
       await page.screenshot({ path: out + '/' + label + '-failure.png' }).catch(() => {});
-      throw error;
+      // Keep the other widths and themes observable even when one case fails.
+      process.exitCode = 1;
     } finally {
       await context.close();
       fixture.stdin.end();
