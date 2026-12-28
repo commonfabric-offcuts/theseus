@@ -22,9 +22,10 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
     await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   };
-  const readLink = p => p.evaluate(`(()=>{const a=document.getElementById('health-link'),s=getComputedStyle(a),b=a.getBoundingClientRect(),root=getComputedStyle(document.documentElement);
+  const linkReading = `(()=>{const a=document.getElementById('health-link'),s=getComputedStyle(a),b=a.getBoundingClientRect(),root=getComputedStyle(document.documentElement);
     const swatch=document.createElement('span');swatch.style.color='var(--alert)';document.body.append(swatch);const alert=getComputedStyle(swatch).color;swatch.remove();
-    return {text:a.textContent,red:a.classList.contains('red'),label:a.getAttribute('aria-label'),color:getComputedStyle(a,'::after').backgroundColor,alert,edges:[s.borderLeftWidth,s.borderTopWidth],height:b.height,visible:b.width>0&&b.height>0}})()`);
+    return {text:a.textContent,red:a.classList.contains('red'),label:a.getAttribute('aria-label'),color:getComputedStyle(a,'::after').backgroundColor,alert,edges:[s.borderLeftWidth,s.borderTopWidth],height:b.height,visible:b.width>0&&b.height>0}})()`;
+  const readLink = p => p.evaluate(linkReading);
   const readPage = p => p.evaluate(`(()=>{const top=document.querySelector('.health-top');const lines=[...document.querySelectorAll('.health-line')];
     return {top:top?[...top.querySelectorAll('p')].map(n=>n.textContent):null,bad:top?.classList.contains('health-bad')??null,
       lines:lines.map(d=>({key:d.dataset.key,bad:d.classList.contains('bad'),summary:d.querySelector('summary').textContent,details:[...d.querySelectorAll('p')].map(n=>n.textContent)}))}})()`);
@@ -523,7 +524,19 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     const sockets = `(()=>{const Real=window.WebSocket;window.liveSockets=[];window.liveBlocked=false;
       const fetch=window.fetch.bind(window);
       window.fetch=async(...args)=>{const response=await fetch(...args);if(window.liveBlocked)await window.resumeReads;return response};
-      const Socket=function(url,protocols){if(window.liveBlocked)throw new Error('unreachable');const socket=new Real(url,protocols);window.liveSockets.push(socket);return socket;};
+      const Socket=function(url,protocols){
+        if(window.liveBlocked)throw new Error('unreachable');
+        const socket=new Real(url,protocols);
+        window.liveSockets.push(socket);
+        // A quiet link that stays stale makes no mutation. Sample the first paint after the replacement feed speaks.
+        if(window.resumeReads)socket.addEventListener('message',event=>{
+          if(window.recovery)return;
+          const {seq,health}=JSON.parse(event.data);
+          window.recovery={seq,health};
+          requestAnimationFrame(()=>{window.recovery.link=${linkReading}});
+        },{once:true});
+        return socket;
+      };
       Socket.prototype=Real.prototype;Object.assign(Socket,{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3});window.WebSocket=Socket;})()`;
     const p = await healthPage('health-feed-down', { beforeNavigate: q => q.send('Page.addScriptToEvaluateOnNewDocument', { source: sockets }) });
     assert.deepEqual((await view('health_light', {})).red, []);
@@ -555,6 +568,11 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     assert.deepEqual(light(await readLink(p)), light(before));
     assert.deepEqual(await p.evaluate('window.linkSaid'), [], 'no temporary alert or repaint during the gap');
     await p.evaluate('(()=>{window.liveBlocked=false;window.resume();return true})()');
+    const first = await until(() => p.evaluate('window.recovery?.link && window.recovery'), 'a paint after the new socket’s first frame');
+    assert.ok(Number.isSafeInteger(first.seq) && first.health?.seq === first.seq, 'the frame carries Health at its own commit');
+    assert.deepEqual(first.health.red, [`failing:${agent}`]);
+    assert.deepEqual(light(first.link), ['Health · needs attention', true, 'Health: something needs attention', first.link.alert],
+      'the first paint after the red frame already shows the failure');
     await until(connected, 'the socket and connection dot recover');
     const lit = await until(async () => { const l = await readLink(p); return l.text === 'Health · needs attention' && l; }, 'the first fresh reading shows the failure');
     assert.deepEqual([lit.red, lit.label, lit.color], [true, 'Health: something needs attention', lit.alert]);
