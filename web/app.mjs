@@ -13699,7 +13699,8 @@ async function initialize() {
       return outcomeScope.load(dirty, openingTrigger);
     }, conversation: loadConversation, marks: loadMarks,
       markedHere: id => marks.isMarkedIn(topic.id, id),
-      unread: loadUnread, read: loadReadState, shown: loadShownPage, wakes: projection => wakeLights.load(projection),
+      unread: loadUnread, read: loadReadState, shown: loadShownPage,
+      wakes: projection => wakeLights.load(projection, () => recordedCurrent() ? participantsPanel : null),
       tagRows: () => stackFeed?.shelf?.tags?.refreshRows?.(views.unreadAt),
       participants: seatChanged => {
         if (seatChanged) return refreshSeatPeople();

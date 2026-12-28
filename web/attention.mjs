@@ -56,7 +56,11 @@ export class Attention {
         if (Number.isSafeInteger(event.seq)) this.pendingTitle = { seq: event.seq, unread: event.attention.unread };
         this.hiddenTimer ??= this.reads.timers.setTimeout(() => {
           this.hiddenTimer = null;
-          if (this.current()) this.refresh('commit');
+          if (!this.current()) return;
+          // A later hint can overtake every read on a busy board. Keep
+          // this deadline even if the confirming read is still pending.
+          if (this.pendingTitle) this.title(this.pendingTitle.unread);
+          this.refresh('commit');
         }, 5000);
         return;
       }

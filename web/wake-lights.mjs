@@ -15,17 +15,25 @@ const PAUSED = { operator_pause: 'was paused by an operator', cleanup_failed: 'p
 export class WakeLights {
   constructor({ read, painted = () => {} }) { this.read = read; this.painted = painted; this.quiet = new Map(); this.down = null; }
 
-  async load(projection) {
+  async load(projection, currentPanel) {
+    let previous;
     try {
       const answer = projection ?? await this.read();
       if (Array.isArray(answer?.quiet)) {
-        this.quiet = new Map(answer.quiet.map(item => [item.actor_id, item]));
+        const next = new Map(answer.quiet.map(item => [item.actor_id, item]));
+        previous = this.quiet;
+        this.quiet = next;
         const waiting = answer.notice?.waiting_agents;
         // Core sends a notice only while wakes are not going out.
         this.down = Number.isInteger(waiting) && waiting > 0 ? { runner: answer.runner, waiting } : null;
       }
     } catch {}
     this.painted();
+    // The reader can share an agent with another topic. A sibling change
+    // carries no roster edit, but may change that agent's visible label.
+    const panel = previous && currentPanel?.();
+    if (panel?.pills && [...panel.pills.keys()].some(id => this.words(id, previous) !== this.words(id)))
+      panel.paintPeople();
     return true;
   }
 
@@ -41,8 +49,8 @@ export class WakeLights {
     return `Wakes are not going out: ${why}. ${waiting} ${waiting === 1 ? 'agent has' : 'agents have'} work waiting.`;
   }
 
-  words(actorId) {
-    const item = this.quiet.get(actorId);
+  words(actorId, quiet = this.quiet) {
+    const item = quiet.get(actorId);
     if (!item || !Number.isInteger(item.waiting)) return null;
     const waiting = `${item.waiting} waiting`;
     if (item.why === 'wakes_paused') return `wakes paused · ${waiting}`;

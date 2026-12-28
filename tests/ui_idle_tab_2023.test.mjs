@@ -191,3 +191,27 @@ test('a first sibling delivery can raise a paused-runner notice, and mismatched 
     assert.equal(separate, Number(mismatch));
   }
 });
+
+test('a busy hidden title advances on each deadline even when a newer count overtakes the read', async () => {
+  const doc = { hidden: true, title: 'Inbox' }, pending = [];
+  let now = 0, deadline;
+  const attention = new Attention({ doc, instanceId: 'i', notifications: null, after: 4,
+    clock: { now: () => now, timers: {
+      setTimeout(fn, ms) { assert.equal(ms, 5000); deadline = fn; return fn; }, clearTimeout() {},
+    } },
+    api: { view() { const gate = Promise.withResolvers(); pending.push(gate); return gate.promise; } } });
+  const commit = seq => attention.heard({ kind: 'commit', seq, attention: { unread: seq, addressed: 0,
+    waiting_on_me: 0, waiting_outcomes: 0, after: 20 + seq, waiting_marker: 'a', addressed_marker: 'b' } });
+  commit(1);
+  for (const seq of [1, 2]) {
+    now += 5000;
+    deadline();
+    assert.equal(doc.title, '(' + seq + ') Inbox');
+    assert.equal(attention.after, 4);
+    commit(seq + 1);
+    pending.shift().resolve({ instance_id: 'i', commit_seq: seq, unread: seq - 1, addressed: 0, latest_addressed: [] });
+    await attention.running;
+    assert.equal(doc.title, '(' + seq + ') Inbox');
+  }
+  assert.equal(attention.after, 4);
+});
