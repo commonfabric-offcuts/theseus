@@ -35,22 +35,25 @@ export async function dossierLevel858Checks(
       const position = async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.last] })).items[0].stack_position;
       await until(async () => await level(p) === 'open', 'ordinary dossier begins expanded');
       const initialPosition = await position();
+      // The stack may be drawn before foreground catch-up replaces its cards.
+      // Wait for the expected level and settled reads before one native press.
+      const pressStack = async (pg, selector, expected) => {
+        await until(() => pg.evaluate(`document.visibilityState === 'visible' && window.fetchesOut === 0 &&
+          document.fonts.status === 'loaded' && document.querySelector(${JSON.stringify(section)})?.dataset.fold === ${JSON.stringify(expected)}`),
+          `the ${expected} dossier finishes loading in the foreground`);
+        await centre(pg, selector);
+        const before = await pg.evaluate('window.taps');
+        await press(pg, device, selector);
+        await until(() => pg.evaluate(`window.taps > ${before}`), `the page receives the click on ${selector}`);
+      };
       const revealMiddle = async () => {
-        // An open stack can be drawn before foreground catch-up replaces its
-        // cards. Aim the single native press at the settled history control.
-        await until(() => p.evaluate(`document.visibilityState === 'visible' && window.fetchesOut === 0 &&
-          document.fonts.status === 'loaded' && document.querySelector(${JSON.stringify(section)})?.dataset.fold === 'open'`),
-          'the open dossier finishes loading in the foreground');
         const disclosed = await visible(p, ids.middle);
         observations.push({ name: `858 ${device} earlier history`, engine, alreadyVisible: disclosed });
         if (disclosed) return;
         const earlier = section + ' > .stack-replies > .stack-earlier.stack-run[aria-expanded="false"]';
         await until(() => p.evaluate('Boolean(document.querySelector(' + JSON.stringify(earlier) + ')?.getClientRects().length)'),
           'the open dossier shows its earlier replies control');
-        await centre(p, earlier);
-        const before = await p.evaluate('window.taps');
-        await press(p, device, earlier);
-        await until(() => p.evaluate(`window.taps > ${before}`), 'the page receives the earlier replies click');
+        await pressStack(p, earlier, 'open');
         await until(() => visible(p, ids.middle), 'the earlier replies control reveals the exact middle reply');
         await until(() => p.evaluate('window.fetchesOut === 0'), 'earlier history disclosure settles');
       };
@@ -60,7 +63,7 @@ export async function dossierLevel858Checks(
       const foldedMessage = await control({ method: 'stack_act', sender: facts.actor, kind: 'message.fold',
         message_id: ids.first, operation_id: topic + '-individual-fold', args: { folded: true } });
       assert.equal(foldedMessage.status, 'committed');
-      await centre(p, toggle); await press(p, device, toggle);
+      await pressStack(p, toggle, 'open');
       await until(async () => await level(p) === 'folded', 'explicit native collapse is drawn');
       await until(async () => !(await visible(p, ids.middle)) && await visible(p, ids.last),
         'collapse visibly hides earlier read replies while retaining the latest');
@@ -91,7 +94,7 @@ export async function dossierLevel858Checks(
       if (device === 'laptop') {
         await q.evaluate(`document.querySelector(${JSON.stringify(toggle)}).focus()`);
         await q.key('ArrowRight');
-      } else { await centre(q, toggle); await press(q, device, toggle); }
+      } else { await pressStack(q, toggle, 'folded'); }
       await until(async () => (await position()).level === 'open', 'the second page commits its explicit open choice');
       if (device === 'laptop') {
         await q.key('z', 4);
