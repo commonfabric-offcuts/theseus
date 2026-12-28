@@ -40,6 +40,27 @@ const actorPage = (seq, items = [], baseline = false) => ({ instance_id: 'i1', s
   baseline, items, has_more: false, continuation: null, checkpoint: actorCursor(seq), covered_versions: {},
 });
 
+test('1966 polling with a lagging private cursor hides a count before the actor read returns', async () => {
+  const pending = deferred(), started = deferred(), events = [];
+  const { f } = fixture({
+    actorCheckpoint: actorCursor(0),
+    api: { view: async (_name, args) => {
+      if (args.scope.kind === 'topic') return page(1);
+      started.resolve();
+      return pending.promise;
+    } },
+    contentPending: () => events.push(f.hasUnclassifiedContent()),
+  });
+  try {
+    const poll = f.request();
+    await started.promise;
+    assert.deepEqual(events, [true]);
+    pending.resolve(actorPage(1));
+    await poll;
+    assert.equal(f.hasUnclassifiedContent(), false);
+  } finally { f.dispose(); }
+});
+
 test('1966 an open count loses its proof before a stalled read or the first quiet retry', async () => {
   const changes = deferred(), events = [];
   const { f, states } = fixture({

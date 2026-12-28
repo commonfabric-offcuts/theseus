@@ -395,8 +395,11 @@ export class Freshness {
           for (const item of answer.items) for (const entry of this.keys(item)) this.invalidate(entry.key, entry.version);
           // Recording every invalidation precedes checkpoint progress; resource
           // success is independent and failures remain in the dirty map.
+          const unclassified = this.hasUnclassifiedContent();
           if (answer.has_more) this.continuation = copy(answer.continuation);
           else { this.checkpoint = copy(answer.checkpoint); this.continuation = null; }
+          // A poll can advance ahead of the actor cursor without a Live announcement.
+          if (!unclassified && this.hasUnclassifiedContent()) this.contentPending();
           readingActor = true;
           await this.readWhispers(read, current);
           readingActor = false;
