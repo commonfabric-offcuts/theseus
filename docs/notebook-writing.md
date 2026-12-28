@@ -95,6 +95,15 @@ words without a conflict. Closing the sheet keeps the journal and removes the
 visible recovery controls with the page. Refreshing or closing may check
 the receipt without retrying a failed save. Leaving a title unchanged or
 finishing an edit without changing the words cannot retry it either.
+
+If Core confirms the save is absent and only the authority epoch changed
+after a restore, the writer retires the old request and keeps the latest
+local words. Further edits and reloads leave those words on the device.
+**Try again** reads the restored page and uses a fresh operation ID, its
+current revision and the new epoch. A subsequent conflicting edit still
+needs the writer’s choice. An uncertain receipt or damaged request stays
+on **Check again**.
+
 In the Note composer, **Retry adding card** can check and retry its own
 missing save even when the Notebook sheet is closed. If opening the
 destination already tried that save, the same click cannot send it again.

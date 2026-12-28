@@ -27,6 +27,7 @@ export function notebookActionEnvelope(bootstrap, item, state, kind, args) {
     expected: { authority: authority(bootstrap), ...(kind === 'memory.star' ? { star_revision: state.star_revision ?? 0 } : { item_revision: state.source_ref.revision }),
       ...(kind==='memory.copy'?{copy_revision:0}:{}) } };
 }
+const restoredPage = Symbol('unrecorded save from before restore');
 const transferring=kind=>['memory.move','memory.copy','memory.transfer.undo'].includes(kind);
 export const NOTEBOOK_UNDO_MS = 10 * 60 * 1000;
 const readOnly = new Set(['FORBIDDEN', 'OUTCOME_REACHED', 'AUTHORITY_CHANGED', 'PAGE_DELETED']);
@@ -39,6 +40,7 @@ export class NotebookWriting {
     this.base = null; this.value = null; this.pending = null; this.conflict = null;
     this.reloadAttempt = null;
     this.reloadBusy = null;
+    this.restoreState = null;
     this.checkRequired = false; this.error = null; this.readOnly = false; this.running = null; this.timer = null;
     this.active = false; this.closed = false; this.serial = Promise.resolve(); this.localVersion = 0; this.images = [];
     // described: each attachment as Core last described it this visit, so one taken off the page and put back on it
@@ -55,13 +57,14 @@ export class NotebookWriting {
   get busy() { return Boolean(this.running || this.pending || this.actionRunning || this.actionPending); }
   get binding() { return { instance_id: this.bootstrap.instance_id, actor_id: this.bootstrap.actor, item_id: this.item }; }
   snapshot() {
-    if (!this.deleteUndo && !this.dirty && !this.pending && !this.actionPending && !this.conflict && !this.images.some(image => !image.removed && !image.associated)) return null;
+    if (!this.deleteUndo && !this.dirty && !this.restoreState && !this.pending && !this.actionPending && !this.conflict && !this.images.some(image => !image.removed && !image.associated)) return null;
     // Bytes are immutable and held separately by the store. Do not clone a
     // pending photograph every time a single character changes.
     const images = this.images.map(({bytes, ...image}) => ({...copy(image), bytes}));
     return { ...copy({ v: 1, binding: this.binding, base: this.base, value: this.value, pending: this.pending,
       ...(this.pending && this.reloadAttempt === this.pending.operation_id ? { reloadAttempt: this.reloadAttempt } : {}),
       ...(this.pending && this.reloadBusy === this.pending.operation_id ? { reloadBusy: this.reloadBusy } : {}),
+      ...(this.restoreState ? { restoreState: this.restoreState } : {}),
       conflict: this.conflict, ...(this.saveRefusal ? { saveRefusal: this.saveRefusal, refusalOperation: this.refusalOperation } : {}),
       actionPending: this.actionPending, deleteUndo: this.deleteUndo, actionError:this.actionError, pageState:this.pageState, localVersion: this.localVersion }), images };
   }
@@ -117,6 +120,7 @@ export class NotebookWriting {
       if (held.saveRefusal) {
         this.error = this.saveRefusal = held.saveRefusal;
         this.refusalOperation = held.refusalOperation ?? null;
+        this.restoreState = held.restoreState ?? null;
       }
       // For permission and authority checks, access can change between visits.
       // Refusals are scoped to this opening. A fresh bootstrap and a new
@@ -166,23 +170,34 @@ export class NotebookWriting {
       this.conflict ??= this.base;
       this.value = {...this.value,...copy(patch)};
     } else this.value = merged;
-    this.localVersion++; if (!this.pending) this.error = this.saveRefusal = null;
+    this.localVersion++; if (!this.pending && !this.restoreState) this.error = this.saveRefusal = null;
     this.persist().then(() => this.schedule()).catch(error => { this.error = `Device copy unavailable: ${error.message}. Keep this page open.`; this.notify(); });
     this.notify(); return true;
   }
   schedule() {
     clearTimeout(this.timer);
     if (!this.dirty) this.dirtySince=null;
-    if (!this.dirty || this.pending || this.conflict || this.readOnly || this.closed || this.error) return;
+    if (!this.dirty || this.pending || this.conflict || this.readOnly || this.closed || this.error || this.restoreState) return;
     this.dirtySince ??= Date.now();
     this.timer = setTimeout(() => { this.timer = null; this.flush(); }, Math.max(0,Math.min(this.delay,3000-(Date.now()-this.dirtySince))));
   }
   async refresh(initialSource = null) {
     if (this.running || this.pending || this.actionRunning || this.actionPending || this.closed) return false;
     try {
-      const latest = await this.read(initialSource);
-      if (this.running || this.pending || this.actionRunning || this.actionPending || this.closed || (this.base && latest.revision <= this.base.revision)) return true;
-      this.takeLatest(latest);
+      const latest = await this.read(this.restoreState === 'unread' ? null : initialSource);
+      if (this.running || this.pending || this.actionRunning || this.actionPending || this.closed) return true;
+      if (this.restoreState === 'unread') {
+        // A restored page can have a lower revision. Keep the local words
+        // and fence the next save against this copy. Later changes still conflict.
+        this.pageState = null;
+        this.observe(latest.source);
+        this.base = latest;
+        if (this.conflict) this.conflict = latest;
+        this.restoreState = 'ready';
+      } else {
+        if (this.base && latest.revision <= this.base.revision) return true;
+        this.takeLatest(latest);
+      }
       await this.persist(); this.error = this.saveRefusal ?? null; this.notify(); return true;
     } catch (error) { this.error = `The page could not be read: ${error.message}`; this.notify(); return false; }
   }
@@ -212,7 +227,7 @@ export class NotebookWriting {
     clearTimeout(this.timer); this.timer = null;
     if (this.running) return this.running;
     // A refresh or close may check a receipt, but cannot press Try again.
-    if (automatic && this.error && !this.checkRequired) return Promise.resolve(null);
+    if (this.restoreState || (automatic && this.error && !this.checkRequired)) return Promise.resolve(null);
     // Resolve needs the revision of the outstanding save first. A local
     // conflict must not block that lookup or its exact, explicit retry.
     if (this.closed || this.deleted || this.actionPending || this.actionRunning || this.readOnly || !this.base ||
@@ -224,9 +239,12 @@ export class NotebookWriting {
   // A later edit can make this.value different from the frozen request.
   // Validate the request against its page and fence without rebuilding it.
   intactSave(sent) {
+    const current = authority(this.bootstrap), epoch = sent.expected?.authority?.authority_epoch;
     return sent.v === 1 && sent.kind === 'memory.revise' && sent.instance_id === this.bootstrap.instance_id &&
       typeof sent.operation_id === 'string' && sent.operation_id.length > 0 && same(sent.target, { item_id: this.item }) &&
-      Number.isSafeInteger(this.base.revision) && same(sent.expected, { authority: authority(this.bootstrap), item_revision: this.base.revision }) &&
+      typeof current.authority_id === 'string' && current.authority_id.trim() &&
+      typeof epoch === 'string' && epoch.trim() && typeof current.authority_epoch === 'string' && current.authority_epoch.trim() &&
+      Number.isSafeInteger(this.base.revision) && same(sent.expected, { authority: { ...current, authority_epoch: epoch }, item_revision: this.base.revision }) &&
       typeof sent.args?.title === 'string' && typeof sent.args.body === 'string' &&
       Array.isArray(sent.args.attachments) && Array.isArray(sent.args.references) &&
       (!Object.hasOwn(sent.args, 'draft') || typeof sent.args.draft === 'boolean');
@@ -250,6 +268,7 @@ export class NotebookWriting {
       }
       if (!this.intactSave(sent)) throw Error('The kept save does not match this page.');
       this.checkRequired = false;
+      if (sent.expected.authority.authority_epoch !== this.bootstrap.authority.authority_epoch) return restoredPage;
       // Check again, refresh and close only read. On reopen, spend the one
       // retry durably before dispatch, even if the next reload interrupts it.
       if (this.reloadAttempt === sent.operation_id && this.reloadBusy === sent.operation_id)
@@ -283,6 +302,13 @@ export class NotebookWriting {
       // The full frozen envelope is durable before any request leaves.
       await this.persist();
       const sent = copy(this.pending), receipt = await this.saveReceipt(sent, reopening);
+      if (receipt === restoredPage) {
+        this.pending = null;
+        this.refusalOperation = sent.operation_id;
+        this.restoreState = 'unread';
+        this.error = this.saveRefusal = 'Not saved: Theseus went back to an earlier copy. Your words are kept.';
+        await this.persist(); this.notify(); return null;
+      }
       if (receipt?.instance_id !== sent.instance_id || receipt.operation_id !== sent.operation_id || receipt.kind !== sent.kind ||
           !['committed', 'rejected', 'retryable'].includes(receipt.status)) throw Error('Save confirmation does not match the request.');
       if (typeof receipt.recorded !== 'boolean' || receipt.error?.code === 'REQUEST_UNCONFIRMED' ||
@@ -466,7 +492,9 @@ export class NotebookWriting {
     const keep = useMine && this.hasLocal;
     this.base = this.conflict; this.conflict = null;
     if (!keep) this.value = copy(this.base.content);
-    this.error = this.saveRefusal = null; this.localVersion++;
+    if (!keep) this.restoreState = null;
+    if (!this.restoreState) this.error = this.saveRefusal = null;
+    this.localVersion++;
     await this.persist(); this.notify(); this.schedule();
   }
   async retry(startSave = () => this.flush()) {
@@ -475,7 +503,17 @@ export class NotebookWriting {
     const refused = this.refusalOperation;
     this.readOnly=false; this.refusalCode=null; this.error=null;
     // A new save may have started or been refused during the read.
-    if(await this.refresh() && !this.running && !this.pending && this.refusalOperation === refused) await startSave();
+    if(await this.refresh() && !this.running && !this.pending && this.refusalOperation === refused) {
+      if (this.restoreState) {
+        if (this.restoreState !== 'ready' || this.conflict || this.closed || this.deleted || this.actionPending || this.actionRunning) {
+          this.error = this.saveRefusal; this.notify(); return;
+        }
+        this.restoreState = null;
+        this.error = this.saveRefusal = this.refusalOperation = null;
+        if (!this.dirty) { await this.persist(); this.notify(); return; }
+      }
+      await startSave();
+    }
   }
   async discard() {
     if(this.closed || this.pending || this.running) return false;
@@ -484,7 +522,7 @@ export class NotebookWriting {
       this.discardVersion=(this.discardVersion??0)+1;
       for(const image of this.images){image.removed=true;image.bytes=null;}
       this.base=latest;this.value=copy(latest.content);this.conflict=null;this.images=[];this.error=this.saveRefusal=null;
-      this.readOnly=false;this.refusalCode=null;
+      this.restoreState=null;this.readOnly=false;this.refusalCode=null;
       this.localVersion++;await this.persist();this.notify();return true;
     } catch(error) { this.error='Your writing is kept: '+error.message;this.notify();return false; }
   }

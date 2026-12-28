@@ -847,6 +847,7 @@ export class NotebookPage extends DeckPage {
       job.card = this.ensureCardId(this.cardRef(this.picked));
       await saveNote();
     } else if (job.saveOperation && job.saveOperation === w.refusalOperation) {
+      if (w.restoreState) throw Error(w.saveRefusal);
       await w.retry(saveNote);
     } else if (job.saveOperation && job.saveOperation === w.pending?.operation_id && hasCard(w.pending.args.body)) {
       // Retry adding card is explicit. An open page may still need the
@@ -1182,7 +1183,7 @@ export class NotebookPage extends DeckPage {
     for(const figure of this.list.querySelectorAll('.deck-image'))this.picture(figure,cardImages(figure.dataset.cardImage).images[0]);
     if(this.unavailable)this.say(this.unavailable,'attention');
     else if(w.journalError)this.say('Device copy unavailable: '+w.journalError+'. Keep this page open.','attention',
-      w.checkRequired ? {label:'Check again',act:()=>w.flush()} : ()=>w.flush());
+      w.checkRequired ? {label:'Check again',act:()=>w.flush()} : ()=>w.restoreState ? w.retry() : w.flush());
     else if(this.imageError)this.say(this.imageError,'attention');
     // A star update can redraw this status between failed reads. The save
     // already has a receipt, so Try again must still read the current page.
@@ -1194,6 +1195,7 @@ export class NotebookPage extends DeckPage {
       'attention',{label:w.checkRequired ? 'Check again' : 'Try again',act:()=>w.flush()});
     else if(w.error && w.checkRequired)this.say('Save unconfirmed. Your writing is kept on this device.',
       'attention',{label:'Check again',act:()=>w.flush()});
+    else if(w.restoreState && !changed)this.say(w.error ?? w.saveRefusal,'attention',()=>w.retry());
     else if(w.error && !changed)this.say(w.error,'attention',()=>w.flush());
     else if(changed)this.say('Your writing is kept on this device. Review the changed page.','attention');
     else if(w.images.some(i=>!i.removed&&i.error))this.say('An image needs attention. Your words are kept.','attention');

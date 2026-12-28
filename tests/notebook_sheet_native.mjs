@@ -1377,6 +1377,18 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     // including any transparent retry inside the API client.
     const writes = JSON.parse(sessionStorage.getItem(id) ?? '[]');
     const original = writes[0];
+    if (outcome === 'restored' && !original) {
+      // Model a pre-restore device copy in this isolated page only. The
+      // bootstrap, operation lookup and eventual Try again all use real Core.
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function(value, ...keys) {
+        if (value?.pending?.kind === 'memory.revise' && value.pending.target.item_id === id) {
+          value = structuredClone(value);
+          value.pending.expected.authority.authority_epoch = 'before-backup-restore';
+        }
+        return put.call(this, value, ...keys);
+      };
+    }
     globalThis.probe2032 = { writes, checked: false };
     const response = receipt => new Response(JSON.stringify(receipt), { headers: { 'Content-Type': 'application/json' } });
     globalThis.fetch = async (...args) => {
@@ -1405,7 +1417,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
       return send(...args);
     };
   }
-  for (const width of [390, 1280]) for (const outcome of ['saved', 'busy', 'refused']) {
+  for (const width of [390, 1280]) for (const outcome of ['saved', 'busy', 'refused', 'restored']) {
     await check(`notebook item 2032 reload of a pending card at ${width} · ${outcome}`, async () => {
       const id = await outcomePage(`notebook-2032-${width}-${outcome}`, 'Reload writing', cardsBody);
       const entry = await postPageLink(id);
@@ -1493,12 +1505,27 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
         } else {
           await manual();
           if (outcome === 'busy') { await reopen(); await manual(); }
+          if (outcome === 'restored') {
+            assert.equal((await sign642(p)).words, 'Not saved: Theseus went back to an earlier copy. Your words are kept.');
+            assert.deepEqual(await p.evaluate('probe2032.writes'), [first]);
+            checkPreview(await preview());
+            await shot(p, id + '-refusal');
+            const retry = '#notebook-sheet-dialog[open] .notebook-sheet-status .deck-status button';
+            if (width === 390) await tap(p, retry);
+            else await p.point(retry);
+            await until(async () => (await sign642(p)).mark === 'saved', 'Try again saves the kept card');
+          }
         }
         await shot(p, id);
-        assert.deepEqual(await p.evaluate('probe2032.writes'), outcome === 'refused' ? [first] : [first, first]);
+        const writes = await p.evaluate('probe2032.writes');
+        if (outcome === 'restored') {
+          assert.notEqual(writes[1].operation_id, first.operation_id);
+          assert.deepEqual(writes, [first, { ...first, operation_id: writes[1].operation_id }]);
+        } else assert.deepEqual(writes, outcome === 'refused' ? [first] : [first, first]);
         const latest = await view('memory_current', { item_id: id });
-        assert.equal(latest.source_ref.revision, outcome === 'saved' ? 2 : 1);
-        assert.equal(latest.body, outcome === 'saved' ? first.args.body : cardsBody);
+        const saved = outcome === 'saved' || outcome === 'restored';
+        assert.equal(latest.source_ref.revision, saved ? 2 : 1);
+        assert.equal(latest.body, saved ? first.args.body : cardsBody);
         assert.deepEqual(p.errors, []);
       } finally { await p.close(); }
     });

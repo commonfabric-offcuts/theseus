@@ -288,12 +288,74 @@ test('2032 a lost manual retry supersedes the busy answer for the same request',
   assert.deepEqual(again.pending,sent);
 });
 
+const restoredNotice = 'Not saved: Theseus went back to an earlier copy. Your words are kept.';
+
+test('2032 a backup restore keeps later words across openings until Try again saves against the restored revision', async t => {
+  const {f}=await interruptedSave(t), journal=f.held(), view=f.api.view, checks=[];
+  // The restored page went backwards, and typing continued after the lost save.
+  journal.base.revision=journal.base.source.source_ref.revision=journal.pending.expected.item_revision=4;
+  journal.pageState.source_ref.revision=4;
+  journal.value.body='Later words';
+  await f.store.put(journal);
+  f.bootstrap.authority.authority_epoch='e2';
+  f.api.view=(name,args)=>{if(name==='operation') checks.push(args.operation_id);return view(name,args);};
+  const w=await f.make();
+  assert.equal(w.pending,null);assert.equal(w.checkRequired,false);assert.equal(w.error,restoredNotice);
+  assert.equal(w.value.body,'Later words');assert.equal(w.base.revision,1);assert.equal(w.pageState.source_ref.revision,1);
+  assert.equal(w.edit({body:'Kept through the restore'},w.capture()),true);
+  await w.serial;await w.flush({automatic:true});await w.flush();w.close();
+  const again=await f.make();
+  assert.equal(again.error,restoredNotice);assert.equal(again.value.body,'Kept through the restore');
+  assert.equal(again.timer,null);assert.equal(f.calls.length,1);assert.deepEqual(checks,[journal.pending.operation_id]);
+  await again.retry();
+  assert.equal(f.calls.length,2);assert.notEqual(f.calls[1].operation_id,journal.pending.operation_id);
+  assert.deepEqual(f.calls[1].expected,{authority:f.bootstrap.authority,item_revision:1});
+  assert.equal(f.source().body,'Kept through the restore');assert.equal(f.held(),null);
+});
+
+test('2032 an uncertain lookup stays pending until exact absence, and a failed restored page read cannot authorize a send', async t => {
+  const {f,sent}=await interruptedSave(t),view=f.api.view;
+  f.bootstrap.authority.authority_epoch='e2';
+  f.api.view=async(name,args)=>({...await view(name,args),operation_id:'another'});
+  const w=await f.make();
+  assert.deepEqual(w.pending,sent);assert.equal(w.checkRequired,true);
+  f.api.view=async(name,args)=>{if(name==='operation')return view(name,args);throw Error('Page unavailable');};
+  await w.flush();
+  assert.equal(w.error,restoredNotice);assert.equal(w.checkRequired,false);assert.equal(w.pending,null);
+  await w.retry();await w.flush({automatic:true});assert.deepEqual(f.calls,[sent]);w.close();
+  f.api.view=view;
+  const next=await f.make();
+  assert.equal(next.error,restoredNotice);assert.deepEqual(f.calls,[sent]);
+  await next.retry();assert.equal(f.source().body,'Waiting');assert.equal(f.calls.length,2);
+});
+
+test('2032 a change after restoring the page still requires resolving the conflict before retry', async t => {
+  const {f,sent}=await interruptedSave(t);
+  f.bootstrap.authority.authority_epoch='e2';
+  const w=await f.make();
+  f.revise({body:'Someone else wrote here'});
+  await w.retry();
+  assert.equal(w.conflict.content.body,'Someone else wrote here');assert.equal(w.value.body,'Waiting');
+  await w.resolve(true);await w.flush();assert.deepEqual(f.calls,[sent]);assert.equal(w.error,restoredNotice);
+  await w.retry();assert.equal(f.calls[1].expected.item_revision,2);assert.equal(f.source().body,'Waiting');
+});
+
+test('2032 a recorded receipt still wins even if a later bootstrap reports a new epoch', async t => {
+  const {f,sent,send}=await interruptedSave(t);
+  await send(sent);
+  f.bootstrap.authority.authority_epoch='e2';
+  const w=await f.make();
+  assert.equal(w.error,null);assert.equal(w.pending,null);assert.equal(w.dirty,false);
+  assert.equal(w.base.revision,2);assert.equal(f.calls.length,2);assert.equal(f.held(),null);
+});
+
 test('2032 incomplete or differently scoped saves and mismatched absence replies never dispatch on reload', async t => {
   const {f,sent}=await interruptedSave(t), held=f.held(), view=f.api.view;
   for(const damage of [e=>{delete e.args.body;},e=>{e.kind='memory.delete';},e=>{e.target.item_id='elsewhere';},
-    e=>{e.expected.item_revision++;},e=>{e.expected.authority.authority_epoch='other';},e=>{e.instance_id='elsewhere';}]) {
+    e=>{e.expected.item_revision++;},e=>{delete e.expected.authority.authority_epoch;},e=>{e.expected.authority.authority_epoch=' ';},
+    e=>{e.expected.authority.authority_id='another';},e=>{e.instance_id='elsewhere';}]) {
     const journal=copy(held);damage(journal.pending);await f.store.put(journal);
-    const w=await f.make();assert.ok(w.error);assert.deepEqual(w.pending,journal.pending);w.close();
+    const w=await f.make();assert.ok(w.error);assert.equal(w.checkRequired,true);assert.deepEqual(w.pending,journal.pending);w.close();
   }
   await f.store.put(held);
   f.api.view=async(name,args)=>({...await view(name,args),operation_id:'different'});
