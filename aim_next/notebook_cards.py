@@ -72,6 +72,43 @@ def _saved_id(line):
     return identities[0]
 
 
+def pin_excerpt(body, limit):
+    """Keep a bounded prefix of writing, even when a saved identity is longer."""
+    if '<!-- theseus-card: ' not in body:
+        return body[:limit]
+    visible, fence, at, kept = '', None, 0, 0
+    # A marker may own up to four preceding separator characters (two CRLFs).
+    while at < len(body) and len(visible) + at - kept < limit + 4:
+        end = body.find('\n', at)
+        stop = len(body) if end < 0 else end + 1
+        raw = body[at:stop]
+        line = raw.removesuffix('\n').removesuffix('\r')
+        # Only a backtick opener can need the following line to decide its fence.
+        following = ''
+        if not fence and '```' in line:
+            next_end = body.find('\n', stop)
+            following = body[stop:None if next_end < 0 else next_end].removesuffix('\r')
+        before, fence = fence, _fence_after(line, following, fence)
+        if not before and not fence and _saved_id(line):
+            # Use source positions, as in web/card-details.mjs detailRanges.
+            start, end = at, stop
+            if body[max(0, at - 4):at] == '\r\n\r\n':
+                start -= 4
+            elif body[max(0, at - 2):at] == '\n\n':
+                start -= 2
+            if start != at:
+                end = at + len(line)
+            if start == 0:
+                if body.startswith('\r\n', end):
+                    end += 2
+                elif body.startswith('\n', end):
+                    end += 1
+            visible += body[kept:start]
+            kept = end
+        at = stop
+    return visible[:limit] + body[kept:kept + max(0, limit - len(visible))]
+
+
 def searchable_cards(body, expired):
     """Project current Notebook writing and its saved cards, without hidden markers."""
     lines = body.split('\n')
