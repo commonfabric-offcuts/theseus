@@ -269,7 +269,9 @@
 .reply-stack[data-unframed=true] .message-card > .message-reactions > [data-react=thumb][data-thumb-chip] { display:none; }
 #main[data-hide-unwatched] :is(#messages, #message-windows > .message-window:not([data-cross-topic-window]))
   .reply-wait[data-unwatched=true] { display:none; }
-.reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-tools:has(>[data-card-tool=pop]):not(:has(>button:not([hidden],[data-card-tool=pop]))) { display:none; }
+/* Repeat the state attribute here and in the touch rules to keep the two
+   attribute weights. The tools span replaces the old button type weight. */
+.reply-stack[data-unframed=true] .message-card > .message-reactions > span.message-card-tools[data-pop-only][data-pop-only] { display:none; }
 /* When those hidden tools are the entire row, adding them after paint
    must not introduce the reaction row's top margin. */
 .reply-stack[data-unframed=true] .message-card > .message-reactions:has(> .message-card-tools:only-child > [data-card-tool=pop]):not(:has(> .message-card-tools > button:not([hidden],[data-card-tool=pop]))) { margin-top:0; }
@@ -2336,14 +2338,14 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-card.scroll-in-place>.message-reactions:has(>.message-card-tools)
   >:is(.reaction-first:not([aria-disabled=true],:disabled),[data-thumb-chip][aria-busy=true]){opacity:1}
 [data-touch-card-tools] .message-card-tools>[data-card-tool=pop],
-[data-touch-card-tools] .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden]))){display:none}
+[data-touch-card-tools] .message-card-tools[data-pop-only][data-pop-only]{display:none}
 [data-touch-card-tools] .message-card-tools>[data-card-tool=full]{border-radius:inherit}
-[data-touch-card-tools] .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden])))+.message-card-reply{margin-inline-start:auto}
+[data-touch-card-tools] .message-card-tools[data-pop-only][data-pop-only]+.message-card-reply{margin-inline-start:auto}
 @media(max-width:760px),(hover:none),(pointer:coarse){
   .message-card-tools>[data-card-tool=pop]{display:none}
-  .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden]))){display:none}
+  .message-card-tools[data-pop-only][data-pop-only]{display:none}
   .message-card-tools>[data-card-tool=full]{border-radius:inherit}
-  .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden])))+.message-card-reply{margin-inline-start:auto}
+  .message-card-tools[data-pop-only][data-pop-only]+.message-card-reply{margin-inline-start:auto}
   .message-reactions:has(>.message-card-tools>[data-card-tool=full]:not([hidden]))>.reaction-count[data-thumb-few]{
     max-inline-size:32%;
   }

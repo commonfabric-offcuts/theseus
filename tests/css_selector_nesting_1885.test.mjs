@@ -83,10 +83,36 @@ function checkSelectors(css, file) {
   }
 }
 
+const styles = new Map(readdirSync(web).filter(file => file.endsWith('.css')).sort()
+  .map(file => [file, readFileSync(new URL(file, web), 'utf8')]));
+
 test('web styles keep combinators out of :is(), :where() and :not() inside :has()', () => {
-  const files = readdirSync(web).filter(file => file.endsWith('.css')).sort();
-  assert.ok(files.includes('stack-look.css'));
-  for (const file of files) checkSelectors(readFileSync(new URL(file, web), 'utf8'), 'web/' + file);
+  assert.ok(styles.has('stack-look.css'));
+  for (const [file, css] of styles) checkSelectors(css, 'web/' + file);
+});
+
+test('the five tool selectors retain their cascade weights without inspecting children', () => {
+  const css = styles.get('stack-look.css')
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').replace(/\s*([>+,{}])\s*/g, '$1');
+  assert.doesNotMatch(css, /\.message-card-tools(?::not\()?:has\(/);
+  // Only the flat selectors on the tools are in scope. Parent and button rules still use :has().
+  const rules = [];
+  for (const [, group, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    for (const selector of group.split(',')) {
+      if (!selector.includes('[data-pop-only]')) continue;
+      rules.push([selector, body.replace(/\s+/g, '').replace(/;$/, '')]);
+    }
+  }
+  // Keep the descendant space and the adjacent-sibling combinator. Replacing
+  // either with a child combinator preserves specificity but loses the rule.
+  const tools = '.message-card-tools[data-pop-only][data-pop-only]';
+  const touch = '[data-touch-card-tools] ' + tools;
+  const reply = '+.message-card-reply';
+  assert.deepEqual(rules, [
+    ['.reply-stack[data-unframed=true] .message-card>.message-reactions>span' + tools, 'display:none'],
+    [touch, 'display:none'], [touch + reply, 'margin-inline-start:auto'],
+    [tools, 'display:none'], [tools + reply, 'margin-inline-start:auto'],
+  ]);
 });
 
 test('the dossier regression and each nested combinator trip the same guard', () => {
