@@ -679,10 +679,12 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       const name = `item 649 ${size} ${theme} ${shape}`;
       const setup = async branch => {
         const topic = `note-649-${size}-${theme}-${shape}-${branch}`;
+        // A reply to the immediately previous card keeps the two faces adjacent.
+        const lastReplySource = shape === 'B2-covered' ? 'covered' : 'root';
         const ids = await seed(topic, [
           ['root', {sender:'aim-core', join:true, addressees:[facts.actor], body:'Root words belong to this first card.'}],
           ['covered', {sender:'aim-core', reply_to:'root', addressees:[facts.actor], body:'Earlier reply words stay readable and selectable.'}],
-          ['last', {sender:'aim-core', reply_to:'root', addressees:[facts.actor], body:'Last reply has its own different private writing.'}],
+          ['last', {sender:'aim-core', reply_to:lastReplySource, addressees:[facts.actor], body:'Last reply has its own different private writing.'}],
           ['absent', {sender:'aim-core', addressees:[facts.actor], body:'No note was saved on this separate card.'}]
         ]);
         const notes = {root:'Root private words — exactly.\nTwo  spaces.', covered:'Earlier reply private words — distinct.\nKeep  this.', last:'Last reply private words — different.\nOnly  here.'};
