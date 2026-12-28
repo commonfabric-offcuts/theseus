@@ -85,8 +85,8 @@ def _approved_pages(run, argv, binding, instance, outcome):
             # release and pieces need not agree with a different revision.
             waiting, open_release, pieces = None, unseen, {}
         expected = version
-        facts = page.get('facts') or {}
-        numbers = facts.get('approved_waiting')
+        facts = page.get('facts')
+        numbers = facts.get('approved_waiting') if isinstance(facts, dict) else None
         require(isinstance(numbers, list) and all(type(n) is int and n > 0 for n in numbers),
                 'The admission pipeline omitted its approved/unshipped facts')
         require(waiting is None or set(numbers) == waiting, 'The admission pipeline has inconsistent approval facts')
@@ -104,14 +104,21 @@ def _approved_pages(run, argv, binding, instance, outcome):
         require(open_release is unseen or open_release == next_release,
                 'The admission pipeline changed its open release while paging')
         open_release = next_release
+        pending = waiting | (set(open_release['items']) if open_release else set())
         require(isinstance(page.get('pieces'), list) and isinstance(page.get('items'), list) and 'next_cursor' in page,
                 'The admission pipeline answer is incomplete')
         for piece in page['pieces']:
             require(isinstance(piece, dict) and isinstance(piece.get('id'), str) and isinstance(piece.get('items'), list) and
-                    all(type(n) is int and n > 0 for n in piece['items']), 'The admission pipeline has a malformed piece')
+                    all(type(n) is int and n > 0 for n in piece['items']) and
+                    (piece.get('stage') is None or isinstance(piece['stage'], dict)),
+                    'The admission pipeline has a malformed piece')
             value = {'id': piece['id'], 'items': piece['items'], 'freeze': piece.get('freeze'),
                      'version': piece.get('version'), 'stage': (piece.get('stage') or {}).get('stage_id'),
                      'approval': piece.get('approval')}
+            # A later revision can invalidate the snapshot, never a local
+            # classification error on this page or an earlier one.
+            if not pending.isdisjoint(value['items']):
+                _freeze(value)
             require(piece['id'] not in pieces or pieces[piece['id']] == value,
                     'The admission pipeline changed a piece while paging')
             pieces[piece['id']] = value
@@ -125,6 +132,7 @@ def _approved_pages(run, argv, binding, instance, outcome):
             value = {'id': release['id'], 'items': release['items'], 'freeze': release.get('freeze'),
                      'version': release['version'], 'stage': release['stage']['stage_id'], 'release': open_release['release'],
                      'train_sources': release.get('train_sources'), 'train_candidate': release.get('train_candidate')}
+            _freeze(value)
             require(value['id'] not in pieces or pieces[value['id']] == value,
                     'The admission pipeline changed a release while paging')
             pieces[value['id']] = value
@@ -137,7 +145,6 @@ def _approved_pages(run, argv, binding, instance, outcome):
         if changed:
             return None
         if next_cursor is None:
-            pending = waiting | (set(open_release['items']) if open_release else set())
             require(pending <= {n for p in pieces.values() for n in p['items']},
                     'The admission pipeline omitted an approved piece')
             return list(pieces.values()), pending, expected

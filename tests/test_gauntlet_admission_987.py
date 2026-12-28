@@ -117,10 +117,16 @@ else:
         moved['relevant_versions']['pipeline'] = 2
         incomplete = moved.copy()
         del incomplete['pieces']
+        release = dict(self.piece(42), kind='release', release_number=7, freeze={'judged': True})
+        owner = {'release': 7, 'piece_id': release['id'], 'items': [42], 'stage': release['stage']}
         for bad, reason in [(incomplete, 'answer is incomplete'),
                             (dict(moved, pieces=[{}]), 'malformed piece'),
+                            (dict(moved, pieces=[dict(self.piece(42), stage=[1])]), 'malformed piece'),
                             (dict(moved, next_cursor=100), 'did not complete its pages'),
                             (dict(moved, release_piece={}), 'unaccounted open release'),
+                            (dict(moved, release_piece=release, facts=dict(moved['facts'], next_release=owner)),
+                             'no source freeze owner'),
+                            (dict(moved, facts=[1]), 'omitted its approved/unshipped facts'),
                             (dict(moved, facts={}), 'omitted its approved/unshipped facts')]:
             with self.subTest(reason=reason), mock.patch('time.sleep') as sleep:
                 # A third read would erroneously authorize the candidate.
@@ -131,6 +137,25 @@ else:
                     deploy.gauntlet_admission.approved(self.config, deploy.run)
                 sleep.assert_not_called()
                 self.assertEqual(cursors.read_text().splitlines(), ['0', '100'])
+
+    def test_2019_malformed_waiting_freeze_stops_before_revision_retry(self):
+        piece = self.piece(42)
+        piece['freeze']['head_commit'] = 'bad'
+        first = self.page(approved=[42], cursor=100)
+        second = self.page(approved=[42], relevant_versions={'pipeline': 2})
+        fresh = self.page(relevant_versions={'pipeline': 3})
+        for pages, reads in [
+                ([dict(first, pieces=[piece]), second, fresh], ['0']),
+                ([first, dict(second, pieces=[piece]), fresh], ['0', '100']),
+                ([first, self.page([piece], [42])], ['0', '100'])]:
+            with self.subTest(pages=pages), mock.patch('time.sleep') as sleep:
+                cursors = self.root/'cursors'
+                cursors.unlink(missing_ok=True)
+                self.pages(pages)
+                with self.assertRaisesRegex(deploy.Refused, 'malformed or inconsistent freeze'):
+                    deploy.admit(self.config, self.head)
+                sleep.assert_not_called()
+                self.assertEqual(cursors.read_text().splitlines(), reads)
 
     def test_2019_preflight_retries_fresh_pages_and_reports_the_new_blocker(self):
         candidate = self.proposed_merge(self.base, self.head, 987)
