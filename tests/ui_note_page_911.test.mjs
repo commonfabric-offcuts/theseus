@@ -248,3 +248,41 @@ test('1989 a new title refusal during the Note retry read still needs its own re
   assert.equal(f.sent.length,2);assert.equal(add.saveOperation,f.sent[0].operation_id);
   assert.equal(f.sent[1].args.title,'Separate edit');
 });
+
+for (const entry of ['open','sheet']) test('1989 a successful '+entry+' read at the same revision clears the way for a Note',async t=>{
+  const f=await fixture(t),add=job();
+  await f.sheet.open('p');
+  const page=f.sheet.current, append=()=>entry==='open'?page.appendNote(add):f.sheet.appendNote('p',add);
+  await page.load();
+  f.source.refused=true;
+  await assert.rejects(append(),/read/);
+  assert.equal(f.sent.length,0);assert.equal(add.applied,undefined);
+  f.source.refused=false;
+  await append();
+  assert.equal(f.sent.length,1);assert.equal(f.sent[0].expected.item_revision,1);
+  assert.equal(page.writing.error,null);
+  assert.equal(parseDeck(f.source.body).cards.filter(c=>c.title==='New card').length,1);
+});
+test('1989 a recovered read cannot erase a refused title save to add a Note',async t=>{
+  const f=await fixture(t,request=>refusal(request)),add=job();
+  await f.sheet.open('p');const page=f.sheet.current,w=page.writing;
+  w.edit({title:'Refused title'},w.capture());await w.flush();
+  f.source.refused=true;
+  await assert.rejects(page.appendNote(add),/read/);
+  f.source.refused=false;
+  await assert.rejects(page.appendNote(add),/Refused this edit/);
+  assert.equal(f.sent.length,1);assert.equal(add.applied,undefined);
+  assert.equal(w.value.title,'Refused title');assert.doesNotMatch(w.value.body,/New card/);
+});
+test('1989 Retry adding card can recover a failed read after its own refusal',async t=>{
+  const f=await fixture(t,(request,n)=>n===1?refusal(request):null),add=job();
+  await f.sheet.open('p');const page=f.sheet.current;
+  await assert.rejects(page.appendNote(add),/Refused this edit/);
+  f.source.refused=true;
+  await assert.rejects(page.appendNote(add),/read/);
+  assert.equal(f.sent.length,1);assert.equal(add.saveOperation,f.sent[0].operation_id);
+  f.source.refused=false;
+  await page.appendNote(add);
+  assert.equal(f.sent.length,2);assert.notEqual(f.sent[0].operation_id,f.sent[1].operation_id);
+  assert.equal(parseDeck(f.source.body).cards.filter(c=>c.title==='New card').length,1);
+});

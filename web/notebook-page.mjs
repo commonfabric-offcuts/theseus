@@ -809,9 +809,10 @@ export class NotebookPage extends DeckPage {
     };
     if (!job.applied) {
       if (!w || this.unavailable || !await w.refresh()) throw Error(this.unavailable || w?.error || 'This Notebook page is no longer available.');
-      // The destination read can finish after another editor starts saving.
-      if (w.running || w.pending || w.actionRunning || w.actionPending || w.error || w.conflict || w.closed) {
-        throw Error(w.error || 'Finish saving the page before adding a Note.');
+      // A save may have started during the read. A previous read error
+      // alone cannot block this successful refresh at the same revision.
+      if (w.running || w.pending || w.saveRefusal || w.journalError) {
+        throw Error(w.saveRefusal || w.journalError || w.error || 'Finish saving the page before adding a Note.');
       }
       const scope = w.pageState?.owner_scope ?? w.base?.source.owner_scope;
       if (!this.cardWritable() || scope?.kind !== job.scope.kind || scope?.id !== job.scope.id) throw Error('This Notebook page is no longer available for writing.');
@@ -825,7 +826,7 @@ export class NotebookPage extends DeckPage {
       job.applied = true;
       job.card = this.ensureCardId(this.cardRef(this.picked));
       await saveNote();
-    } else if (job.saveOperation && job.saveOperation === w.refusalOperation && w.refusalCode) {
+    } else if (job.saveOperation && job.saveOperation === w.refusalOperation) {
       await w.retry(saveNote);
     } else if (job.saveOperation && job.saveOperation === w.pending?.operation_id && hasCard(w.pending.args.body)) {
       // Retry adding card is explicit. An open page may still need the
