@@ -50,8 +50,10 @@ class Reading785Runtime:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(changed if filename == name else data)
             self.server.build = self.load(destination)
+            # A copy without the startup archive can have a different stamp
+            # even when the intended mutation never reached the public file.
+            assert self.server.build.files[name] == changed, "copied public mutant has the intended bytes"
             assert self.server.build.stamp != self.candidate.stamp, "copied public mutant changes Build stamp"
-            assert self.server.build.files[name] == changed
             script_src = " ".join(["'self'"] + ["'%s'" % digest for digest in self.server.build.script_hashes])
             first, rest = self.csp.split("script-src ", 1)
             self.server.csp = first + "script-src " + script_src + ";" + rest.split(";", 1)[1]
