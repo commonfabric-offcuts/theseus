@@ -406,10 +406,29 @@ async function checkEditRecovery(browser, engine, theme, width, manualRetry = fa
     page = await context.newPage();
     page.setDefaultTimeout(9000);
     const press = locator => phone ? locator.tap() : locator.click();
-    let reloading = false;
+    let reloading = false, interrupted = null;
+    const commands = new Set();
+    const commandURL = origin + '/api/command';
+    page.on('request', request => {
+      if (request.url() !== commandURL) return;
+      commands.add(request);
+      if (interrupted) interrupted = null;
+    });
+    for (const event of ['requestfinished', 'requestfailed'])
+      page.on(event, request => commands.delete(request));
+    page.on('framenavigated', frame => {
+      if (frame === page.mainFrame()) interrupted = null;
+    });
+    result.interruptions = [];
     page.on('pageerror', error => {
       if (reloading && error.message === `/${new URL(origin).host}/api/view due to access control checks.`) {
         result.reloadNetworkErrors.push(error.message);
+      } else if (engine === 'webkit' && interrupted &&
+          error.message === `/${new URL(origin).host}/api/command due to access control checks.`) {
+        // WebKit can report the single edit we just aborted in the old
+        // document. A new request, main frame commit or second error fails.
+        result.interruptions.push({ attempt: interrupted, message: error.message });
+        interrupted = null;
       } else result.errors.push(error.message);
     });
 
@@ -432,12 +451,18 @@ async function checkEditRecovery(browser, engine, theme, width, manualRetry = fa
       gate.resolve(route);
     });
     const reloadDuring = async route => {
+      const request = route.request();
+      assert.ok(saves.length === 1 || saves.length === 3);
       reloading = true;
       try {
         const navigation = page.reload();
-        await route.abort('failed').catch(() => {});
+        if (commands.size === 1 && commands.has(request)) interrupted = saves.length;
+        await route.abort('failed');
         await navigation;
-      } finally { reloading = false; }
+      } finally {
+        interrupted = null;
+        reloading = false;
+      }
     };
     await page.goto(origin + '/?conversation=w1&member=agent-a');
     const day = page.locator('[data-agent-view=agent-a]');
