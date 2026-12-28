@@ -187,6 +187,13 @@ else:
                     sleep.assert_called_once_with(0.05)
                     self.assertEqual(cursors.read_text().splitlines(), ['0', '100', '0'])
 
+        # Core accepts a short commit hint for a single judged item.
+        cursors.unlink()
+        moved['release_piece'] = dict(release, train_sources=[source], train_candidate=self.head[:8])
+        self.pages([moved])
+        self.assertTrue(deploy.admit(self.config, self.head)['judged'])
+        self.assertEqual(cursors.read_text().splitlines(), ['0'])
+
     def test_2019_preflight_retries_fresh_pages_and_reports_the_new_blocker(self):
         candidate = self.proposed_merge(self.base, self.head, 987)
         moved = self.page()

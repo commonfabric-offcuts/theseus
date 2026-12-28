@@ -138,8 +138,9 @@ def _approved_pages(run, argv, binding, instance, outcome):
                 # Combine stores the whole judged snapshot on its release,
                 # even when the ordinary pipeline pieces span several pages.
                 single = len(value['items']) == 1
-                require(isinstance(sources, list) and (single and candidate is None or
-                        isinstance(candidate, str) and SHA.fullmatch(candidate)),
+                # For one item the optional commit is only a hint. _sources
+                # checks exact identity when admission needs a producer.
+                require(isinstance(sources, list) and (single or isinstance(candidate, str) and SHA.fullmatch(candidate)),
                         'The open judged bundle has no exact candidate/source snapshot')
                 _source_records(sources, set(value['items']), allow_missing_approval=single)
             require(value['id'] not in pieces or pieces[value['id']] == value,
