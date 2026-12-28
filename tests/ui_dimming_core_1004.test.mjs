@@ -500,3 +500,59 @@ test('Dim reads a shared actor window but keeps its own cursor when the group ca
   assert.deepEqual(core.calls[0].args.cursor, shared.checkpoint);
   assert.equal(reader.choices.selected, 1);
 });
+
+test('hidden Dim wakes only for a newer scoped save and gets the value from Core', async () => {
+  const core = server();
+  let visible = false;
+  const reader = device(core, 'reader', storage(), core.api('reader'), {visible: () => visible});
+  await reader.ready;
+  const {sync, choices} = reader, key = sync.cacheKey;
+  const hint = JSON.stringify({confirmed: {dim_revision: 1, value: {...freshDimming(), selected: 1}}});
+  await core.other('reader', {...freshDimming(), selected: 2});
+  core.calls.length = 0;
+  await sync.savedElsewhere(key + 'foreign', hint);
+  await sync.savedElsewhere(key, 'bad data');
+  visible = true;
+  await sync.savedElsewhere(key, hint);
+  assert.equal(core.calls.length, 0);
+  visible = false;
+  await sync.savedElsewhere(key, hint);
+  await sync.savedElsewhere(key, hint);
+  assert.deepEqual(core.calls.map(x => x.name), ['changes', 'rail_dimming']);
+  assert.equal(choices.selected, 2);
+});
+
+test('two Dim edits in one frame paint immediately but send only the final value', async () => {
+  const core = server(), frame = deferred();
+  const timers = {setTimeout(done, ms) { assert.equal(ms, 16); frame.resolve(done); }};
+  const reader = device(core, 'reader', storage(), core.api('reader'), {timers, editWindowMs: 16});
+  await reader.ready;
+  reader.choices.select(1);
+  const finish = await frame.promise;
+  assert.equal(reader.choices.selected, 1);
+  reader.choices.select(2);
+  assert.equal(reader.choices.selected, 2);
+  assert.equal(core.calls.filter(x => x.envelope).length, 0);
+  finish();
+  await reader.sync.idle();
+  assert.deepEqual(core.calls.filter(x => x.envelope).map(x => x.envelope.args.value.selected), [2]);
+  assert.equal(reader.choices.kept, true);
+});
+
+test('retirement during the Dim edit window leaves recovery to the same actor', async () => {
+  const core = server(), kept = storage(), frame = deferred();
+  const reader = device(core, 'reader', kept, core.api('reader'), {
+    timers: {setTimeout: done => frame.resolve(done)}, editWindowMs: 16,
+  });
+  await reader.ready;
+  reader.choices.select(1);
+  const finish = await frame.promise;
+  reader.sync.disconnect();
+  finish();
+  await reader.sync.idle();
+  assert.equal(core.calls.filter(x => x.envelope).length, 0);
+  const reopened = device(core, 'reader', kept);
+  await reopened.ready;
+  assert.equal(reopened.choices.selected, 1);
+  assert.equal(core.states.get('reader').value.selected, 1);
+});

@@ -16,9 +16,9 @@ export const dimCacheKey = (instance, actor, authority, version = 2) =>
   `aim-next.rail-dimming.core.v${version}:${JSON.stringify([instance, actor, authority?.authority_id, authority?.authority_epoch])}`;
 
 export class DimmingSync {
-  constructor({ choices, storage = choices.storage, journalFactory = openDimJournal, visible = () => true,
+  constructor({ choices, storage = choices.storage, journalFactory = openDimJournal, visible = () => true, editWindowMs = 0,
     timers = {setTimeout:(fn,ms)=>setTimeout(fn,ms),clearTimeout:id=>clearTimeout(id)}, changed = () => {}, id = () => crypto.randomUUID() }) {
-    Object.assign(this, { choices, storage, journalFactory, visible, timers, changed, id }); this.epoch = 0; this.key = null; this.retryTimer=null; this.failures=0;
+    Object.assign(this, { choices, storage, journalFactory, visible, editWindowMs, timers, changed, id }); this.epoch = 0; this.key = null; this.retryTimer=null; this.failures=0;
   }
   get pending() { return this.prepared?.[0] ?? null; }
   connect({ api, bootstrap, live = null, railReadOrder = null, newPersonMarker = null, outlineActorCheckpoint = null, outcomeChanges = null }) {
@@ -206,6 +206,15 @@ export class DimmingSync {
     if (epoch !== this.epoch) return null;
     return scopedChangesPage(answer,this.bootstrap,scope,input);
   }
+  savedElsewhere(key, raw) {
+    // A confirmed sibling save can arrive while live wakes are suspended.
+    // The revision is only a hint. Read the change and value through Core.
+    if (!this.key || key !== this.cacheKey || !this.initialized || this.visible() ||
+        this.pending || this.intents.length || this.awaitingActivity) return;
+    let rev;
+    try { rev = JSON.parse(raw)?.confirmed?.dim_revision; } catch { return; }
+    if (revision(rev) && rev > this.confirmed.dim_revision) return this.wake();
+  }
   get awaitingActivity() { return this.failures > RETRY_BACKOFF.length; }
   activate() { return this.awaitingActivity ? this.wake() : this.retry(); }
   readSettled() {
@@ -279,6 +288,12 @@ export class DimmingSync {
         this.readSettled();
       }
       if (!this.pending && this.intents.length) {
+        // Local edits are already painted and journaled. Collect a rapid pair
+        // before making an immutable request that other windows can observe.
+        if (this.editWindowMs && this.visible() && this.intents[0].action.kind !== 'import') {
+          await new Promise(done => this.timers.setTimeout(done, this.editWindowMs));
+          if (epoch !== this.epoch) return;
+        }
         this.prepared.push({ ids:this.intents.map(x=>x.id), envelope:{v:1,instance_id:this.bootstrap.instance_id,operation_id:this.id(),
           kind:'rail.dimming_set',target:{},expected:{dim_revision:this.confirmed.dim_revision,authority:{authority_id:this.bootstrap.authority.authority_id,authority_epoch:this.bootstrap.authority.authority_epoch}},
           args:{value:this.projected()}} });
