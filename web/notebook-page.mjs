@@ -525,7 +525,7 @@ export class NotebookPage extends DeckPage {
       const text = drawnText(words);
       if (text === undefined) continue;
       if (drawnRevision(words) !== revision) formatWords(words, text,
-        { copyFences: true, editableCode: !this.readOnly, interactiveHTML: true, revision });
+        { copyFences: true, editableCode: !this.readOnly, interactiveHTML: true, preservePlainBreaks: true, revision });
       const title = row.querySelector(':scope > .deck-title');
       const heading = `${'#'.repeat(card.depth + 2)}${card.title ? ' ' + card.title : ''}`;
       const whole = heading + (text ? '\n\n' + text : '');

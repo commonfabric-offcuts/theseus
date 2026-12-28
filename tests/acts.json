@@ -3579,6 +3579,11 @@
      "web/aim.css",
      ".deck-worded>.deck-editor{padding-top:calc(var(--body-start,1.65rem) - .92rem * 1.55)}",
      ""
+    ],
+    [
+     "web/aim.css",
+     ".deck-worded>.deck-editor{padding-top:max(0px,calc(var(--body-start,1.65rem) - 1lh))}",
+     ""
     ]
    ],
    "check": {
@@ -3593,6 +3598,11 @@
     [
      "web/aim.css",
      ".deck-writing:not(.deck-worded)>.deck-editor{margin:calc((1.35rem - .92rem * 1.55) / 2) 0}",
+     ""
+    ],
+    [
+     "web/aim.css",
+     ".deck-writing:not(.deck-worded)>.deck-editor{margin:calc((1.35rem - 1lh) / 2) 0}",
      ""
     ]
    ],

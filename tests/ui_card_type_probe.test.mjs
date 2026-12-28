@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {cardTypeCases, assertCardTypeHeld} from './card_type_probe.mjs';
+
+function frames() {
+  const sample = {fontFamily: 'system-ui', fontSize: '16px', lineHeight: '27.2px', visible: true,
+    inserted: [[210,71,248,89], [28,98,72,116]],
+    lines: Array.from({length: 36}, (_, i) => [[28,71 + i*54,220,89 + i*54]])};
+  return [true, true, false, false, false].map(editing => ({editing, ...structuredClone(sample)}));
+}
+
+test('the expanded card type matrix includes all standing checks and fine and coarse pointers at 390px', () => {
+  const all = [...cardTypeCases(true)];
+  assert.equal(new Set(all.map(c => JSON.stringify(c))).size, 32);
+  for (const standard of cardTypeCases()) assert.ok(all.some(c => JSON.stringify(c) === JSON.stringify(standard)));
+  for (const look of ['black', 'paper']) for (const type of ['system', 'editorial']) {
+    for (const theme of ['light', 'dark']) {
+      assert.ok(all.some(c => c.look === look && c.type === type && c.width === 1280 && c.pointer === 'mouse' && c.theme === theme));
+    }
+    for (const pointer of ['touch', 'mouse']) {
+      assert.ok(all.some(c => c.look === look && c.type === type && c.width === 390 && c.pointer === pointer));
+    }
+  }
+});
+
+test('desktop card sizes can be less than 16px only outside the phone rule', () => {
+  const desktop = frames().map(sample => ({...sample, fontSize: '14.72px'}));
+  assert.throws(() => assertCardTypeHeld(desktop), /phone zoom/);
+  assertCardTypeHeld(desktop, {phone: false});
+  desktop[2].fontSize = '16px';
+  assert.throws(() => assertCardTypeHeld(desktop, {phone: false}), /fontSize changed/);
+});
+
+test('a transient move of any text fragment fails even after the card returns to its starting position', () => {
+  const samples = frames();
+  samples[2].inserted[1][1] += 1;
+  assertCardTypeHeld(samples);
+  samples[2].inserted[1][1] += .01;
+  assert.throws(() => assertCardTypeHeld(samples), /Kept words fragment 1/);
+  const lower = frames();
+  lower[3].lines[11][0][3] -= 44;
+  assert.throws(() => assertCardTypeHeld(lower), /Line 12 fragment 0/);
+});
+
+test('missing, obscured, rewrapped or resized text and incomplete traces cannot pass', () => {
+  for (const change of [s => s.inserted.pop(), s => s.lines[11] = [], s => s.visible = false,
+    s => s.fontSize = '14.72px', s => s.lineHeight = '25px', s => s.missing = true]) {
+    const samples = frames();
+    change(samples[2]);
+    assert.throws(() => assertCardTypeHeld(samples), assert.AssertionError);
+  }
+  assert.throws(() => assertCardTypeHeld(frames().slice(0, 3)), /two rendered frames/);
+});

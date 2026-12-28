@@ -84,6 +84,17 @@ const render = (text, options = {}) => format.formatWords(new Element('span'), t
 const kinds = text => format.parseBlocks(text).map(block => block.kind);
 const webLinksOf = node => byTag(node, 'a').map(a => a.textContent);
 
+test('1978 Notebook card paragraphs keep blank rows, formatting and source positions', () => {
+  const source = 'First line\n\n**Second line**\n\n\nThird line';
+  const words = render(source, { preservePlainBreaks: true });
+  const paragraphs = byClass(words, 'md-p');
+  assert.deepEqual(texts(paragraphs), ['First line', 'Second line', 'Third line']);
+  assert.deepEqual(paragraphs.map(paragraph => paragraph.style.props['margin-block-start']), [undefined, '1lh', '2lh']);
+  assert.deepEqual(texts(byTag(words, 'strong')), ['Second line']);
+  assert.equal(format.sourcePosition(paragraphs[2].childNodes[0], 0), source.indexOf('Third'));
+  assert.ok(byClass(render(source), 'md-p').every(paragraph => !paragraph.style.props['margin-block-start']));
+});
+
 test('designed cards keep multiline Markdown spans around URL-only lines', () => {
   const url = 'https://example.com/story';
   const standalone = 'https://example.org/next';

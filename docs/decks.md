@@ -357,6 +357,18 @@ also have a browser-free instrument control in
 `tests/ui_card_scroll_probe.test.mjs`; removing the sheet-owner sample must
 fail that check. This unit control alone does not establish native behavior.
 
+On touch screens and at widths up to 760px the resting card body shares
+the editor’s 16px minimum and keeps Paper’s larger reading size. From
+settled typing through Done, every text fragment stays within one CSS pixel
+when the caret is already visible. The Notebook checks for item 1978 compare
+the computed type before, during and after editing. They follow “Kept words”
+and all 36 numbered lines on every frame, including line 12. Run the native
+Notebook mode with `AIM_NOTEBOOK_TYPE_MATRIX=1` and filter `^notebook item 1978 `
+to cover both themes, Black and Paper, System and Editorial, 320px and 390px
+with touch and 390px and 1280px with a mouse. Desktop keeps the resting
+font size on both sides of Done. Dark cases hold back a failed save until
+typing settles. Light cases save normally.
+
 | act | laptop | phone |
 | --- | --- | --- |
 | pick the card above or below | ↑ ↓ | tap the card, or Edit |
@@ -716,18 +728,22 @@ writing is being saved, with the last confirmation time retained. The time
 uses `times.mjs` and is observed on this visit, as in the existing full-page
 status: Core does not expose a historical save timestamp. Repainting or
 switching views never advances the time for the same revision. A failed or
-refused save removes the dot; its complete explanation, Try again and Discard
-my writing stay in the scroller, with their existing recovery acts and live
-region. The empty recovery region stays rendered using the shared visually
-hidden pattern; a failure fills that same existing region. The compact dot/time
+refused save removes the dot. Its complete explanation, Try again and Discard
+my writing appear below the page scroller so they can grow without moving
+the card or the top edge of its scroll port. The existing recovery acts and
+live region follow the active page. The empty recovery region stays rendered
+using the shared visually hidden pattern. The compact dot/time
 has its own live region and an accessible save name. A late response from a
 departing page cannot change the current header.
 
 The same controls move with the active NotebookPage; neither the writing nor
 its scroll owner is replaced. New message keeps its own composer, available
 from the pencil while Notebook is docked; its close/send leaves Notebook intact.
-Below the header the dossier picker, recovery, page notices, card count and
+Below the header the dossier picker, page notices, card count and
 same vertical cards remain in the scroller. The short keyboard hints remain.
+Plain card words keep the written blank rows through Done. Save recovery uses
+the sheet's surface and hairline. It sits above the phone keyboard, and the
+focused caret is revealed if the footer clips it.
 
 Dragging the Notebook sheet right by a third of its width or flicking right
 acts as Escape does. A swipe from outside a field first finishes focused

@@ -1,3 +1,4 @@
+import { cardTypeCases, startCardTypeProbe, assertCardTypeHeld } from './card_type_probe.mjs';
 import { knowledge, tileFor, workspaceRow, showWorkspace, showKnowledge, revealTile, chooseSheetAction, pageAction, showSheetCards, sheetPage } from './notebook_view_native.mjs';
 import { notebookDraft827Checks } from './notebook_menu_draft_827_native.mjs';
 import assert from 'node:assert/strict';
@@ -995,9 +996,17 @@ export async function notebookChecks({ check, page, until, control, view, facts,
 
   // Item 644: a click is not a request to reveal the whole card. In particular a long
   // card may already extend above and below the viewport when its composer opens.
+  const cardCases = [];
   for (const width of [320, 375, 390, 1280]) for (const theme of ['light', 'dark']) for (const state of ['normal', 'saving', 'refused', 'read-only', 'empty', 'error']) for (const surface of ['page', 'sheet']) {
-    await check(`notebook item 644 ${width} ${theme} ${state} ${surface}: opening, using and closing a card composer holds the page`, async () => {
-      const id = `item-644-card-${width}-${theme}-${state}-${surface}`;
+    cardCases.push({width, theme, state, surface});
+  }
+  cardCases.push(...cardTypeCases(process.env.AIM_NOTEBOOK_TYPE_MATRIX === '1'));
+  for (const {width, theme, state, surface, look, type, pointer} of cardCases) {
+    const touch = pointer ? pointer === 'touch' : width < 760;
+    const label = look ? `item 1978 ${look} ${type} ${pointer}` : 'item 644';
+    await check(`notebook ${label} ${width} ${theme} ${state} ${surface}: opening, using and closing a card composer holds the page`, async () => {
+      const id = `${label.replaceAll(' ', '-')}-card-${width}-${theme}-${state}-${surface}`;
+      const image = look ? id : `item-644-${width}-${theme}-${state}-${surface}`;
       const body = state === 'empty' ? '## Empty\n' : '## Long card\n\n' + Array.from({length: 36}, (_, i) => `Line ${i + 1} stays where it was.`).join('\n\n') + '\n\n## Next\n\nUntouched.\n';
       let topic = 't1';
       if (state === 'read-only') {
@@ -1007,6 +1016,13 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         assert.equal((await view('memory_current',{item_id:id})).reader_may_write,false);
       } else assert.equal((await control({method:'outcome_reference',operation_id:id,item_id:id,title:'Card composer',body})).status,'committed');
       const p = await page(id, null, true, {url: surface === 'page' ? `${facts.origin}/?cards=${id}&view=cards` : `${facts.origin}/?topic=${topic}&page=${id}`, beforeNavigate: async q => {
+        if (look) await q.send('Page.addScriptToEvaluateOnNewDocument', {source: `
+          const settings = {'theseus-look': '${look}', 'theseus-type': '${type === 'system' ? '' : type}'};
+          const previous = Object.keys(settings).map(k => [k, localStorage.getItem(k)]);
+          for (const [k,v] of Object.entries(settings)) localStorage.setItem(k, v);
+          window.restoreCardSettings = () => {
+            for (const [k,v] of previous) v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v);
+          };`});
         await q.send('Page.addScriptToEvaluateOnNewDocument', {source: `
           const state=${JSON.stringify(state)}, originalFetch=fetch.bind(globalThis);
           globalThis.fetch=async(...args)=>{let e;try{e=JSON.parse(args[1]?.body)}catch{}
@@ -1014,6 +1030,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
               window.item644Attempt=e;
               if(state==='saving')await new Promise(done=>window.item644Release=done);
               if(state==='error'){
+                if(${Boolean(look)} && !window.item644Missed)await new Promise(done=>window.releaseCardRefusal=done);
                 if(!window.item644Missed){window.item644Missed=true;throw Error('Item 644 isolated network refusal');}
                 return new Response(JSON.stringify({error:{code:'REQUEST_UNCONFIRMED',message:'Item 644 isolated network refusal'}}),{status:503,headers:{'Content-Type':'application/json'}});
               }
@@ -1021,10 +1038,19 @@ export async function notebookChecks({ check, page, until, control, view, facts,
             }
             return originalFetch(...args);
           };`});
-        await q.send('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: width < 760});
+        await q.send('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: touch});
         await q.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: theme}]});
-        if (width < 760) await q.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
+        if (touch) await q.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
       }});
+      if (look) {
+        const actual = await p.evaluate(`(() => {
+          restoreCardSettings();
+          const data = document.documentElement.dataset;
+          return [innerWidth, data.look, data.type || 'system', matchMedia('(pointer: coarse)').matches,
+            matchMedia('(prefers-color-scheme: dark)').matches];
+        })()`);
+        assert.deepEqual(actual, [width, look, type, touch, theme === 'dark'], 'the requested look, width and pointer are active');
+      }
       if (surface === 'sheet') await showSheetCards(p, until);
       const host = surface === 'page' ? '#deck-page' : sheetPage;
       const evaluate = expression => p.evaluate(expression.replaceAll('#deck-page', host));
@@ -1046,6 +1072,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
             requestAnimationFrame(()=>{trail.running=false;spacer.remove();owner.scrollTop=top;resolve({applied,trail});});
           });
         })`);
+        if (look) observations.push({id, control});
         assert.equal(control.applied, 350, 'B1: the 350px mutation applied to the sheet scroll owner');
         assert.equal(cardScrollHeld(control.trail), false, 'B1: the every-frame predicate must reject the transient sheet-page jump');
       }
@@ -1078,7 +1105,11 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         previousPosition = current;
         return stableFrames >= 3;
       }, 'the expanded card settles at the requested starting position');
-      await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-before`);
+      const resting = look && await evaluate(`(() => {
+        const {fontFamily, fontSize, lineHeight} = getComputedStyle(document.querySelector('#deck-page .deck-card > .deck-words'));
+        return {fontFamily, fontSize, lineHeight, root: getComputedStyle(document.documentElement).fontSize};
+      })()`);
+      await shot(p, `${image}-card-before`);
       await evaluate(`(window.item644=(${startCardScrollProbe.toString()})(),true)`);
       await evaluate("(document.addEventListener('click',event=>window.item644Pressed=event.target.closest('.deck-card')===document.querySelector('#deck-page .deck-card'),{once:true,capture:true}),true)");
       const at = await evaluate(`(()=>{
@@ -1090,7 +1121,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       assert.equal(at.onCard,true,'the native pointer is over the measured card');
       if (state!=='empty') assert.ok(at.offset<0,'the long card starts above the scroll port: '+JSON.stringify(at));
       const point = {x:at.x,y:at.y};
-      if (width < 760) {
+      if (touch) {
         await p.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[point]});
         await p.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
       } else for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', {type,...point,button:'left',clickCount:1});
@@ -1098,20 +1129,31 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       if (state === 'read-only') {
         assert.equal(await evaluate("Boolean(document.querySelector('#deck-page .deck-writing'))"), false, 'a read-only card opens no composer');
         assert.equal((await view('memory_current', {item_id:id})).body, body, 'read-only makes no revision');
-        await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-after`);
+        await shot(p, `${image}-card-after`);
         const trail = await evaluate('(item644.running=false,item644)');
         assert.ok(cardScrollHeld(trail), JSON.stringify(trail));
         assert.deepEqual(p.errors, []); await p.close(); return;
       }
       await until(() => evaluate("document.activeElement.matches('#deck-page .deck-writing .deck-editor')"), 'the card opens under the native press');
-      await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-writing`);
+      await shot(p, `${image}-card-writing`);
       await p.send('Input.insertText', {text: 'Kept words'});
+      if (look) {
+        await evaluate(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => {
+          window.stopTypeProbe = (${startCardTypeProbe.toString()})('#deck-page');
+          done(true);
+        })))`);
+        await shot(p, `${image}-card-typed`);
+        if (state === 'error') {
+          await until(() => evaluate("typeof window.releaseCardRefusal==='function'"), 'the attempted save is pending');
+          await evaluate('(releaseCardRefusal(),true)');
+        }
+      }
       if (state === 'saving') {
         const busy = surface === 'sheet'
           ? `document.querySelector('#notebook-sheet-dialog .notebook-save-dot[data-save=saving][aria-label=Saving]')?.getClientRects().length`
           : `document.querySelector('#deck-page .deck-status').textContent.includes('Saving')`;
         await until(() => evaluate(`typeof window.item644Release==='function' && ${busy}`), 'saving is visibly busy');
-        await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-busy`);
+        await shot(p, `${image}-card-busy`);
         await evaluate('(item644Release(),true)');
       }
       let retained;
@@ -1125,7 +1167,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         retained = await evaluate("document.querySelector('#deck-page .deck-writing .deck-editor').value");
         assert.ok(retained.includes('Kept words'), 'refusal keeps the words');
       } else await until(async () => (await view('memory_current', {item_id:id})).body.includes('Kept words'), 'the words save without leaving the card');
-      await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-saved`);
+      await shot(p, `${image}-card-saved`);
       // Done commits the rendered editor. Escape is cancellation (524fcaa56).
       await p.key('Enter', 4);
       if (state === 'refused') {
@@ -1133,9 +1175,20 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
         assert.deepEqual(await evaluate("((f)=>[f.readOnly,f.value])(document.querySelector('#deck-page .deck-writing .deck-editor'))"),[true,retained]);
       } else await until(() => evaluate("!document.querySelector('#deck-page .deck-writing')"), 'the card composer closes');
-      await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-after`);
+      await shot(p, `${image}-card-after`);
+      if (look) await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
       const trail = await evaluate('(item644.running=false,item644)');
+      const samples = look && await evaluate('stopTypeProbe()');
+      if (look) observations.push({id, resting, samples, trail});
       assert.ok(cardScrollHeld(trail), `the page holds on every frame: ${JSON.stringify(trail)}`);
+      if (look) {
+        const phone = touch || width <= 760;
+        assertCardTypeHeld(samples, {phone});
+        for (const key of ['fontFamily', 'fontSize', 'lineHeight']) assert.equal(samples[0][key], resting[key], 'opening keeps ' + key);
+        const normal = type === 'editorial' ? 16 : (look === 'paper' ? 1.04 : .92) * parseFloat(resting.root);
+        const expected = phone ? Math.max(16, normal) : normal;
+        assert.ok(Math.abs(parseFloat(resting.fontSize) - expected) < .01, 'preserve the reading size for this look');
+      }
       let after = await view('memory_current', {item_id:id});
       if (state === 'refused' || state === 'error') {
         assert.equal(after.body,body,'Done never records refused writing');

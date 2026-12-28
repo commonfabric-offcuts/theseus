@@ -1569,6 +1569,19 @@ export function formatWords(host, text, options = {}) {
     return node.textContent === text.slice(start, end);
   });
   host.classList.toggle('edit-plain-flow', plainFlow);
+  const keepParagraphBreaks = options.preservePlainBreaks === true;
+  if (keepParagraphBreaks) {
+    // The two block lines already provide the first newline. Give the
+    // remaining blank rows their written height without flattening paragraphs.
+    for (let index = 1; index < nodes.length; index++) {
+      const previous = nodes[index - 1], next = nodes[index];
+      if (!previous.classList?.contains('md-p') || !next.classList?.contains('md-p')) continue;
+      const between = text.slice(SOURCE.get(previous).end, SOURCE.get(next).start);
+      const blankRows = between.split('\n').length - 2;
+      if (blankRows > 0 && !between.trim()) next.style.setProperty('margin-block-start', `${blankRows}lh`);
+    }
+  }
+  host.classList.toggle('deck-paragraphs', keepParagraphBreaks && nodes[0]?.classList?.contains('md-p') === true);
   host.replaceChildren(...(plainFlow ? [literalTextAt(doc, text, 0)] : nodes));
   if (options.copyFences) wireCodeWords(host, { doc, editable: options.editableCode ?? options.editablePlain, external: options.copyFences === 'feed' });
   if (options.broadcastWords) paintBroadcastWords(host, text, doc);
