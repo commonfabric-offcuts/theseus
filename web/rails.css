@@ -1058,32 +1058,44 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   box-sizing:border-box;min-height:0;height:var(--rail-rename-height,1.5rem);
   min-width:0;max-width:none;padding:0 0 0 1px;line-height:normal;font:inherit;border-radius:.35rem
 }
-#outline .ol-folder-draft-status {
-  position:absolute;inset-block-start:0;inset-inline-end:.15rem;z-index:var(--rail-rename-feedback-z-index,4);
-  padding:0 .25rem;border:0;background:transparent;opacity:.6
+#outline span.ol-folder-draft-status {
+  position:absolute;inset-block-start:calc((var(--folder-header-height) - .5rem) / 2);
+  inset-inline-end:.35rem;z-index:var(--rail-rename-feedback-z-index,4)
 }
+#outline button.ol-folder-draft-status { display:block;margin:.15rem .35rem .25rem auto }
+#outline .ol-folder-draft-status[hidden] { display:none }
 #outline .ol-folder-draft-error:not([hidden]) {
-  display:flex;align-items:center;margin:.15rem .15rem .2rem .5rem;
-  color:var(--alert);font-size:.75rem
+  display:flex;align-items:center;justify-content:space-between;gap:.4rem;
+  margin:.15rem .35rem .3rem .5rem;color:var(--ink);font-size:.75rem;overflow-wrap:anywhere
 }
-#outline .ol-folder-draft-retry { padding-inline:.35rem;white-space:nowrap }
-#outline .ol-folder-draft-retry:hover { color:var(--ink) }
-/* At deep levels the error row can use some of its indent for the name.
-   The retry sits below the input, in the row's layout before its children. */
+#outline .ol-folder-draft-retry,#outline button.ol-folder-draft-status {
+  flex:none;padding:.2rem .35rem;border:1px solid var(--line);border-radius:.35rem;
+  background:var(--paper);color:var(--ink);font:inherit
+}
 #outline .ol-folder[data-folder-draft][data-folder-draft-error] {
   margin-inline-start:min(0px, calc(100% - 10.5rem))
 }
-/* A wide root row can keep the retry beside the name without moving another draft. */
+#outline .ol-folder[data-folder-draft]:not([data-folder-draft-error])>.ol-rail-rename {
+  max-inline-size:calc(100% - 3.25rem)
+}
+/* Keep an expanded root's children still when a stale name can be retried.
+   The typed name stays visible. The status and button retain the full reason. */
 @container (min-width:14rem) {
-  #outline .ol-folder:not(.ol-folder-body .ol-folder) > .ol-folder-draft-error:not([hidden]) {
+  #outline .ol-folder[data-folder-name-conflict]:not(.ol-folder-body .ol-folder) > .ol-folder-draft-error {
     position:absolute;inset-block-start:0;block-size:var(--folder-header-height);inset-inline-end:.15rem;
     z-index:var(--rail-rename-feedback-z-index,4);margin:0
   }
-  #outline .ol-folder[data-folder-open]:not(.ol-folder-body .ol-folder) > .ol-folder-draft-error > .ol-folder-draft-retry {
+  #outline .ol-folder[data-folder-name-conflict]:not(.ol-folder-body .ol-folder) > .ol-folder-draft-error::before {
+    content:'Not saved'
+  }
+  #outline .ol-folder[data-folder-name-conflict]:not(.ol-folder-body .ol-folder) > .ol-folder-draft-error > .ol-folder-draft-reason {
+    position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)
+  }
+  #outline .ol-folder[data-folder-name-conflict]:not(.ol-folder-body .ol-folder) > .ol-folder-draft-error > button {
     height:var(--folder-header-height);min-height:0;padding-block:0
   }
-  #outline .ol-folder:not(.ol-folder-body .ol-folder)[data-folder-draft][data-folder-draft-error] > .ol-rail-rename {
-    max-width:calc(100% - 6.5rem)
+  #outline .ol-folder[data-folder-name-conflict]:not(.ol-folder-body .ol-folder) > .ol-rail-rename {
+    max-width:calc(100% - 10.35rem)
   }
 }
 #outline [data-rail-renaming] > :is(.ol-folder-title,.topic-rail-title) { visibility:hidden }
@@ -1324,3 +1336,29 @@ html[data-topic-creation-paint]::view-transition-old(root){opacity:0}
   grid-template-columns:.85rem minmax(0,1fr) auto;color:var(--muted);font-weight:400}
 .snoozed-dossier-row .open-dossier-title{font-weight:400}
 .snoozed-time{font-size:.72rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+
+/* Folder editor and feedback styles. */
+.ol-folder-change-editor { display:flex;align-items:center;gap:.35rem }
+.ol-folder-change-editor input { flex:1;min-inline-size:0 }
+.ol-folder-change-dot {
+  flex:0 0 .5rem;inline-size:.5rem;block-size:.5rem;margin-inline:.3rem;
+  border-radius:50%;background:currentColor;color:var(--muted)
+}
+.ol-folder-change-dot[hidden],.ol-folder-change-feedback[hidden] { display:none }
+.ol-folder-change-feedback {
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.25rem .5rem;
+  margin:.15rem .35rem .3rem;padding-inline-start:.35rem;
+  color:var(--ink);font-size:.75rem;overflow-wrap:anywhere
+}
+.ol-folder-change-feedback > [role=status] { flex:1 1 7rem;min-inline-size:0 }
+.ol-folder-change-feedback > button {
+  flex:none;margin-inline-start:auto;padding:.2rem .35rem;border:1px solid var(--line);
+  border-radius:.35rem;background:var(--paper);color:var(--ink);font:inherit
+}
+.ol-folder-change-feedback > button:focus-visible { outline:2px solid var(--accent);outline-offset:1px }
+
+@media (pointer:coarse),(max-width:760px) {
+  #outline .ol-folder-draft-retry,#outline button.ol-folder-draft-status,.ol-folder-change-feedback > button {
+    min-height:2.75rem
+  }
+}

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate as settled } from 'node:timers/promises';
+import { Api, observeProblems } from '../web/api.mjs';
 import { FolderSelection } from '../web/folder-selection.mjs';
 import { FolderMoveRecovery } from '../web/folder-move-recovery.mjs';
 
@@ -360,4 +361,145 @@ test('outcome cards skip a pending topic in ranges and direct selection only in 
   assert.deepEqual(writes.map(bytes => JSON.parse(bytes).args.topic_ids), [['b'], ['a', 'c']]);
   select(1, { metaKey: true }, { id: 'another' });
   assert.deepEqual([...selection.ids], ['b']);
+});
+
+
+function folderTransport(t, kind, reply = () => [200, null]) {
+  const writes = [], pauses = [], warnings = [], reads = [];
+  const rows = new Map([['current', { folder: { parent_id: null } }], ['dest', { folder: { parent_id: null } }]]);
+  const api = new Api('reader-token', async (url, options) => {
+    assert.equal(url, '/api/command');
+    const command = JSON.parse(options.body);
+    writes.push(command);
+    const [status, body] = reply(writes.length);
+    return new Response(JSON.stringify(body ?? committed(command)), {
+      status, headers: { 'Content-Type': 'application/json' },
+    });
+  }, async delay => pauses.push(delay));
+  const handles = { bootstrap: { actor: 'a', instance_id: 'i', authority }, api,
+    view: async name => { reads.push(name); return null; } };
+  const outline = { handles, outcomes: new Map([['w', { folders: { rows } }]]), sessionFenced: () => false };
+  const selection = Object.assign(Object.create(FolderSelection.prototype), { outline });
+  const envelope = { v: 1, instance_id: 'i', kind, operation_id: 'op', expected: { authority },
+    target: { workspace_id: 'w', ...(kind === 'folder.create' ? {} : { folder_id: 'current' }) },
+    args: { name: 'Typed folder', parent_id: 'dest' } };
+  let observing = false;
+  t.after(observeProblems(row => { if (observing) warnings.push(row.reason); }));
+  observing = true;
+  return { envelope, handles, api, rows, writes, pauses, warnings, reads,
+    run: () => selection.receipt(handles, envelope) };
+}
+
+for (const kind of ['folder.create', 'folder.move', 'folder.rename']) {
+  test(`${kind} waits through a local people check with its exact payload`, async t => {
+    const fixture = folderTransport(t, kind);
+    fixture.api.peopleChecking = true;
+    const receipt = fixture.run();
+    await settled();
+    assert.deepEqual(fixture.writes, []);
+    assert.deepEqual(fixture.warnings, []);
+    fixture.api.peopleChecking = false;
+    assert.deepEqual(await receipt, committed(fixture.envelope));
+    assert.deepEqual(fixture.writes, [fixture.envelope]);
+    assert.deepEqual(fixture.reads, []);
+    assert.deepEqual(fixture.warnings, []);
+  });
+}
+
+for (const changed of ['actor', 'instance', 'authority', 'confirmed authority', 'destination', 'sign-out']) {
+  test(`folder Add never dispatches automatically after ${changed} changes during the hold`, async t => {
+    const fixture = folderTransport(t, 'folder.create');
+    fixture.api.peopleChecking = true;
+    const receipt = fixture.run();
+    await settled();
+    if (changed === 'actor') fixture.handles.bootstrap.actor = 'different';
+    if (changed === 'instance') fixture.handles.bootstrap.instance_id = 'different';
+    if (changed === 'authority') fixture.handles.bootstrap.authority = { ...authority, authority_epoch: 5 };
+    if (changed === 'confirmed authority') fixture.api.peopleCheck.confirmedAuthority = { ...authority, authority_epoch: 5 };
+    if (changed === 'destination') fixture.rows.get('dest').folder.parent_id = 'another-folder';
+    if (changed === 'sign-out') fixture.api.signedOut = true;
+    fixture.api.peopleChecking = false;
+    const answer = await receipt;
+    assert.equal(answer.error.code, changed === 'sign-out' ? 'PERSON_SESSION_REQUIRED' : 'FOLDER_DESTINATION_CHANGED');
+    assert.deepEqual(fixture.writes, []);
+    assert.deepEqual(fixture.reads, []);
+    assert.deepEqual(fixture.warnings, []);
+  });
+}
+
+for (const [status, code] of [[401, 'PERSON_SESSION_REQUIRED'], [409, 'OPERATION_PAYLOAD_MISMATCH']]) {
+  test(`folder Rename treats server ${code} as terminal`, async t => {
+    const refusal = { recorded: false, error: { code } };
+    const fixture = folderTransport(t, 'folder.rename', () => [status, refusal]);
+    assert.deepEqual(await fixture.run(), refusal);
+    assert.deepEqual(fixture.writes, [fixture.envelope]);
+    assert.deepEqual(fixture.pauses, []);
+    assert.deepEqual(fixture.reads, []);
+  });
+}
+
+for (const exhausted of [false, true]) {
+  test(`folder Move retries busy quietly with the same operation, exhaustion=${exhausted}`, async t => {
+    const busy = { recorded: false, error: { code: 'DATABASE_BUSY' } };
+    const fixture = folderTransport(t, 'folder.move', count => count < (exhausted ? 6 : 3) ? [503, busy] : [200, null]);
+    assert.deepEqual(await fixture.run(), exhausted ? busy : committed(fixture.envelope));
+    assert.deepEqual(fixture.pauses, exhausted ? [250, 750, 1500] : [250, 750]);
+    assert.deepEqual(fixture.writes, Array(exhausted ? 4 : 3).fill(fixture.envelope));
+    assert.deepEqual(fixture.warnings, []);
+    assert.deepEqual(fixture.reads, []);
+  });
+}
+
+test('a reader check during the busy backoff cannot restart its retry budget', async t => {
+  const busy = { recorded: false, error: { code: 'DATABASE_BUSY' } };
+  const fixture = folderTransport(t, 'folder.move', count => count < 6 ? [503, busy] : [200, null]);
+  const entered = Promise.withResolvers();
+  fixture.api.pause = async delay => {
+    fixture.pauses.push(delay);
+    if (fixture.pauses.length === 1) {
+      fixture.api.peopleChecking = true;
+      entered.resolve();
+    }
+  };
+  const result = fixture.run();
+  await entered.promise;
+  await settled();
+  assert.equal(fixture.writes.length, 1);
+  fixture.api.peopleChecking = false;
+  assert.deepEqual(await result, busy);
+  assert.deepEqual(fixture.pauses, [250, 750, 1500]);
+  assert.deepEqual(fixture.writes, Array(4).fill(fixture.envelope));
+  assert.deepEqual(fixture.warnings, []);
+});
+
+test('an unrecorded busy response cannot redirect a delayed folder write', async t => {
+  const fixture = folderTransport(t, 'folder.move', count =>
+    count === 1 ? [200, { recorded: false, error: { code: 'SERVER_BUSY' } }] : [200, null]);
+  fixture.api.pause = async () => fixture.rows.delete('dest');
+  assert.equal((await fixture.run()).error.code, 'FOLDER_DESTINATION_CHANGED');
+  assert.deepEqual(fixture.writes, [fixture.envelope]);
+  assert.deepEqual(fixture.reads, []);
+});
+
+test('server refusal racing a new reader check stays terminal even before the check finishes', async t => {
+  const terminal = { recorded: false, error: { code: 'PERSON_SESSION_REQUIRED' } };
+  const fixture = folderTransport(t, 'folder.rename', () => {
+    fixture.api.peopleChecking = true;
+    return [401, terminal];
+  });
+  const result = fixture.run();
+  await settled();
+  fixture.api.peopleChecking = false;
+  assert.deepEqual(await result, terminal);
+  assert.deepEqual(fixture.writes, [fixture.envelope]);
+  assert.deepEqual(fixture.reads, []);
+});
+
+test('recorded busy refusal stays terminal', async t => {
+  const refusal = { ...committed({ kind: 'folder.rename', operation_id: 'op' }),
+    status: 'rejected', error: { code: 'AUTHORITY_BUSY' } };
+  const fixture = folderTransport(t, 'folder.rename', () => [200, refusal]);
+  assert.deepEqual(await fixture.run(), refusal);
+  assert.deepEqual(fixture.writes, [fixture.envelope]);
+  assert.deepEqual(fixture.pauses, []);
 });

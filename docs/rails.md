@@ -262,6 +262,19 @@ vanishes under the hand.
   the clicked link still opens. The tab keeps the queued name and its
   original write. When the earlier change is resolved, the name can be sent.
 
+A folder addition, move or rename waits through a tab's sign-in check.
+The tab can send the original change only after confirming the same reader,
+instance, authority and destination. A busy service can retry the same
+unrecorded operation three times. A move keeps its clock while it waits.
+Other folder edits show a dot beside the field.
+
+A refusal leaves the folder in its confirmed position and keeps the typed
+name. The row names the action and folder, explains why it failed and offers
+**Try again** for a new attempt. A lost answer instead offers **Check folder
+change** for the original operation. Escape can close the editor without
+removing that check. Signing out stops dispatch. The same reader can retry
+after signing in again.
+
 The outline uses the highlight color for the current open topic or outcome
 and the matching ink for its text, icons and counts. When the topic's home
 is inside a closed folder, the outermost closed folder on that path carries

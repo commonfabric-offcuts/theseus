@@ -11802,6 +11802,7 @@ const peopleWriting = method => Promise.all([registry, outcomePencil?.registry].
 async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
   const first = !api.signedOut;
+  if (first) api.peopleSignOutReason = reason;
   api.signedOut = true;
   resolveIdsWith(null);
   api.readNotices?.dispose();

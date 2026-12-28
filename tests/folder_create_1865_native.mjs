@@ -350,7 +350,8 @@ try {
           assert.equal(await retry.getAttribute('aria-description'), message);
           const reason = retryRow.locator(':scope > .ol-folder-draft-error [role="status"]');
           assert.equal(await reason.count(), 1);
-          assert.equal(await reason.textContent(), message);
+          assert.match(await reason.textContent(), /Couldn’t (add|rename to) “.+”\./);
+          assert.ok((await reason.textContent()).endsWith(message));
           assert.equal(await page.locator('.kept-dossier-toast').filter({ hasText: message }).count(), 0);
           if (frame === 'folder.rename') {
             const afterScroll = await loadingRows.count();
