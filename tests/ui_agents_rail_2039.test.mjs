@@ -132,3 +132,24 @@ test('2039 Setup can start saving during editor persistence or the final build r
   assert.equal(moves.length, 1);
   assert.equal(moves[0].message, 'root');
 });
+
+test('2039 the grid Setup save can veto a move during local editor persistence', async t => {
+  const { f, nav, shell, moves, click } = await onAgents(t);
+  const pane = f.runObservation('topicAgents'), index = shell.places.index;
+  const entered = defer(), persistence = defer();
+  let saving = false;
+  pane.cards = { prepareToLeave: () => !saving, holdsRetirement: () => false, dispose() {} };
+  f.registry.keepEditorsLocal = async () => { entered.resolve(); await persistence.promise; };
+  const moving = click('other');
+  await Promise.race([entered.promise, moving.then(() => assert.fail('departure skipped local persistence'))]);
+  saving = true;
+  persistence.resolve();
+  await moving;
+  assert.deepEqual(moves, []);
+  assert.equal(f.runObservation('topicAgents'), pane);
+  assert.equal(nav.current.view, 'agents');
+  assert.equal(shell.places.index, index);
+  saving = false;
+  assert.equal(await click('other'), true);
+  assert.equal(moves.length, 1);
+});

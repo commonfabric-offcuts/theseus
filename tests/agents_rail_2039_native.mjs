@@ -96,6 +96,11 @@ try {
     await page.goBack();
     await onAgents(feedUrl);
     await choose(width + '-repeat');
+    await page.goBack();
+    await onAgents(feedUrl);
+    await page.goForward();
+    await page.waitForURL(feedUrl);
+    await feed.waitFor();
     await press(agents);
     await press(page.getByRole('tab', { name: /^Feed/ }));
     await press(agents);
