@@ -70,6 +70,11 @@ Object.assign(expressions785,{
  })()`,
  visible:selector=>`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`,
  reveal:selector=>`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center',behavior:'instant'})`,
+ menuPoint:id=>`(()=>{
+   const card=document.querySelector(${JSON.stringify(card785(id))}),box=card.getBoundingClientRect();
+   const x=box.left+10,y=box.top+box.height/2;
+   return {x,y,hit:card.contains(document.elementFromPoint(x,y))};
+ })()`,
  headerBottom:`document.querySelector('.topic-header-bar[data-pinned]')?.getBoundingClientRect().bottom??0`,
  readerWords:`document.querySelector('#reader[open] #source-body')?.textContent??null`,
  // WebKit has no lexical debugger. Observe the actual page requests on both

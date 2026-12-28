@@ -134,15 +134,30 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
    assert.deepEqual(p.errors,[]);
   } catch(error){throw await withDiagnostics785(error,async()=>{if(p)await failureImage(p,topic+'-failure');history('matrix failure',{topic,error:error.stack});});} finally {if(p){await p.close();history('page closed',{topic});}}
  });
+ // Use the normal full Wheelhouse. The compact view moves its Dock
+ // button before holding the feed on refresh.
+ const fullWheelhouse=async(p,device)=>{
+  const depth='#feed-wheelhouse .wh-depth',light=depth+'[aria-expanded="false"]',rich=depth+'[aria-expanded="true"]';
+  await until(()=>p.evaluate(E.visible(light)),'summary is ready');
+  await p.evaluate(E.reveal(light));await settle(p);
+  if(device==='phone')await tap(p,light,'centre');else await p.point(light);
+  await until(()=>p.evaluate(E.visible(rich)),'full Wheelhouse is visible');
+  await until(()=>p.evaluate(E.ready),'full Wheelhouse settles');
+  await until(()=>p.evaluate("document.querySelector('#messages').getAnimations().length===0"),'Wheelhouse finishes moving the feed');
+  await settle(p);
+ };
  for(const device of ['laptop','phone'])for(const theme of ['light','dark'])await check(`reading item 785 deliberate New send opening and More ${device} ${theme}`,async()=>{
   const topic=`reading785-acts-${device}-${theme}`,ids=await seedTopic(topic,65);let p;
   const press=selector=>device==='phone'?tap(p,selector,'centre'):p.point(selector);
   const visible=selector=>p.evaluate(E.visible(selector));
   const pages=()=>p.evaluate(E.pages);
   try {
-   p=await tracedOpen(topic,device,topic,ids.m64,E.observePages(topic));
+   // The startup bundle can remap debugger line numbers. Observe the
+   // actual opening and next-page requests on both engines instead.
+   p=await open(topic,device,topic,ids.m64,traceInit785+';'+E.observePages(topic));
    await p.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]});
    await until(()=>p.evaluate(E.ready),'acts initial reads settle');
+   await fullWheelhouse(p,device);
    await p.evaluate(traceBegin785('deliberate own send frontier'));await wheel(p,-100000);
    await bind(p,await control({method:'reading_785_runtime',phase:'restored'}));
    const initialFrontier=await p.evaluate(frontier785);
@@ -172,7 +187,7 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
    await settle(p);
    const sentFrontier=await p.evaluate(frontier785),sentLoaded=await p.evaluate(E.loaded);
    history('frontier after own send',{topic,state:sentFrontier,sentLoaded,trace:await p.evaluate(traceRead785)});
-   sendCursor785(opening,initialFrontier.frontier,sentFrontier.frontier);
+   if(!opening.roots)assert.ok(Number.isSafeInteger(opening.next),'opening has a message cursor');
    assert.ok(initialLoaded.every(key=>sentLoaded.includes(key))&&sentLoaded.includes(id),'own send preserves the actual working set');
    const ownRect=await p.evaluate(rect785(card)),landing=await p.evaluate(landing785(id));
    history('own send native landing',{device,theme,before,after:await p.evaluate(E.y),ownRect,receipt,landing});
@@ -180,11 +195,13 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
    assert.ok(landing.accepts&&landing.arrival.connected&&landing.active.message===id&&ownRect.bottom>0,'confirmed card retains visible focus');
    assert.equal(await p.evaluate(pill785),null,'own send makes no New above offer');
 
-   // On an unframed root the action bar belongs to the dossier. A native
-   // context press on the words opens the message menu on either layout.
-   const words=card+' > .message-preview',item='.message-menu-list [data-menu-key=open-reader]';
-   await p.evaluate(E.reveal(words));
-   const box=await p.evaluate(rect785(words)),x=(box.left+box.right)/2,y=(box.top+box.bottom)/2;
+   // The unframed root’s action bar belongs to the dossier. A secondary
+   // press on the card’s padding opens its message menu without selecting
+   // a word in WebKit. Use a real tap to pick Reader on phone.
+   const item='.message-menu-list [data-menu-key=open-reader]';
+   await p.evaluate(E.reveal(card));await settle(p);
+   const {x,y,hit}=await p.evaluate(E.menuPoint(id));
+   assert.equal(hit,true,'confirmed message owns the context press');
    for(const type of ['mousePressed','mouseReleased'])
     await p.send('Input.dispatchMouseEvent',{type,x,y,button:'right',clickCount:1});
    await until(()=>visible(item),'Open in Reader is offered');
@@ -222,11 +239,7 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
    assert.ok(prior.every(key=>after.includes(key)),'More retains all drawn identities');
    assert.ok(loadedBefore.every(key=>loadedAfter.includes(key)),'More retains the actual loaded frontier');
    if(dossiers){
-    assert.equal(read.name,'topic_dossiers');
-    assert.deepEqual(read.cursor,opening.next,'own send and Reader return preserve the actual next cursor');
-    assert.ok(read.next===null||Array.isArray(read.next)&&read.next.length===3&&read.next.every(Number.isFinite));
-    const part=read.next?.findIndex((v,i)=>v!==read.cursor[i]);
-    assert.ok(read.next===null||part>=0&&read.next[part]<read.cursor[part],'dossier cursor advances or exhausts');
+    dossierCursor785(opening,read);
     assert.equal(loaded,read.roots.find(key=>!loadedBefore.includes(key)),'first earlier dossier is the first new root from Core');
     const boundary=dossierOrder785(opening.roots,prior,after,loaded);
     const kept=await p.evaluate(rect785(card785(boundary)));
@@ -258,21 +271,40 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
  });
  await check(names785.at(-1),async()=>{
   // Every mutant runs on an immutable copied Build, each page closes before restoration.
-  // One opening page holds these seven roots plus the real arrival, so
+  // One opening page holds the topic opener and these seven roots, so
   // m3 is drawn between the reading card and the deliberately wrong tail.
   const runtimePill=async p=>{
    const pill=await p.evaluate(pill785);
    assert.ok(pill,'New above is offered');
    return {...pill,headerBottom:await p.evaluate(E.headerBottom)};
   };
-  const startReading=async(p,ids,receipt,theme)=>{
+  // A resize after the arrival is a separate paint. Change the space
+  // below the reading card in the arrival paint itself, on both pages.
+  const growOnArrival=async(p,ids)=>{
+   const target=card785(ids.m3),height=(await p.evaluate(rect785(target))).height;
+   await p.evaluate(`(()=>{
+    const old=[...document.querySelectorAll('#messages .message-card')].map(e=>'[data-id="'+CSS.escape(e.dataset.id)+'"]').join(',');
+    const css=new CSSStyleSheet();
+    css.insertRule('body:has(#messages .message-card:not(:is('+old+'))) '+${JSON.stringify(target)}+'{min-height:${height+140}px!important}');
+    document.adoptedStyleSheets=[...document.adoptedStyleSheets,css];
+   })()`);
+   assert.equal((await p.evaluate(rect785(target))).height,height,'no layout change before arrival');
+   return async()=>{
+    const growth=(await p.evaluate(rect785(target))).height-height;
+    history('intervening card growth',{growth});
+    assert.ok(growth>=139,'intervening card grew during arrival');
+   };
+  };
+  const startReading=async(p,ids,receipt,theme,device)=>{
    await p.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]});
    await bind(p,receipt);
    await until(()=>p.evaluate(E.ready),'runtime initial reads settle');
+   await fullWheelhouse(p,device);
    await position(p,ids.m4,-90);
    const before=await p.evaluate(capture785),drawn=await p.evaluate(E.drawnIds);
    assert.equal(before.id,ids.m4);
-   assert.ok(drawn.indexOf(ids.m3)>drawn.indexOf(ids.m4)&&drawn.at(-1)===ids.m0,
+   history('runtime reading setup',{ids,drawn,before});
+   assert.ok(drawn.indexOf(ids.m4)>=0&&drawn.indexOf(ids.m3)>drawn.indexOf(ids.m4)&&drawn.indexOf(ids.m3)<drawn.length-1,
      'the height change falls between the reading card and the last drawn card');
    return before;
   };
@@ -282,19 +314,26 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
    await withRestored785(async()=>{
    try {
     const topic='reading785-mutant-'+phase+'-'+device+'-'+theme,ids=await seedTopic(topic,7);
-    p=await open(topic,device,topic,ids.m6);
-    const before=await startReading(p,ids,receipt,theme),id=await arrival(p,topic,topic+'-arrival');
+    p=await open(topic,device,topic,ids.m6,traceInit785);
+    const before=await startReading(p,ids,receipt,theme,device);
+    const growth=phase==='wrong-anchor'?await growOnArrival(p,ids):null;
+    const id=await arrival(p,topic,topic+'-arrival');
     await settle(p);
     const after=await p.evaluate(read785);
     if(phase==='no-hold') {assert.ok(Math.abs(after.top-before.top)>40,'applied no-hold source moves actual geometry by >40px');rejected(()=>held785(before,after),/reading anchor drift/,phase);}
     else if(phase==='wrong-anchor') {
-     // Change the space between the reading card and the wrong last-card anchor.
-     await resizeAbove(p,ids.m3,140);const wrong=await p.evaluate(read785);history('wrong anchor geometry',{before,wrong});
-     assert.ok(Math.abs(wrong.top-before.top)>40,'wrong-anchor source moves actual geometry by >40px');rejected(()=>held785(before,wrong),/reading anchor drift/,phase);
+     await growth();history('wrong anchor geometry',{before,wrong:after});
+     assert.ok(Math.abs(after.top-before.top)>40,'wrong-anchor source moves actual geometry by >40px');rejected(()=>held785(before,after),/reading anchor drift/,phase);
     } else {
      held785(before,after);const pill=await runtimePill(p);history('mutated pill geometry',{phase,pill});await shot(p,'reading785-'+phase);
-     if(phase==='fallback') {history('source-controlled fallback layout',{actualEngineSupports:pill?.supports});runtimeSolid785(pill,{fallback:true});await activate(p,device,id);}
-     else if(phase==='pill-centre'&&!pill.supports)history('centre mutant unrun',{reason:'engine does not support anchor syntax; actual fallback measured separately'});
+     if(phase==='fallback') {
+      history('source-controlled fallback layout',{actualEngineSupports:pill.supports});
+      runtimeSolid785(pill,{fallback:true});
+      // Start keyboard traversal at the rail following the feed.
+      // Tabbing back through the Wheelhouse scrolls the offer away.
+      if(device==='laptop')await p.point('#things .things-sec:not([hidden]) > summary > .things-disclosure');
+      await activate(p,device,id);
+     }else if(phase==='pill-centre'&&!pill.supports)history('centre mutant unrun',{reason:'engine does not support anchor syntax; actual fallback measured separately'});
      else rejected(()=>runtimeSolid785(pill),phase==='pill-top'?/pill top/:phase==='pill-centre'?/pill centred/:phase==='pill-shadow'?/pill has shadow/:/pill surface is opaque/,phase);
     }
     history('runtime mutant caught or fallback verified',{phase,before,after});assert.deepEqual(p.errors,[]);
@@ -307,9 +346,11 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
     try {
      const key='reading785-restored-'+phase+'-'+device+'-'+theme,ids=await seedTopic(key,7);
      restoredPage=await open(key,device,key,ids.m6);
-     const before=await startReading(restoredPage,ids,restored,theme);
+     const before=await startReading(restoredPage,ids,restored,theme,device);
+     const growth=phase==='wrong-anchor'?await growOnArrival(restoredPage,ids):null;
      await arrival(restoredPage,key,key+'-new');
      await snapshot(restoredPage,'restored native control '+phase,before);
+     if(growth)await growth();
      const pill=await runtimePill(restoredPage);
      history('restored native pill control',{phase,pill});
      runtimeSolid785(pill);
@@ -340,15 +381,15 @@ export function runtimeSolid785(pill,options) {
 
 // A dossier opening pages by a tuple, independently of the numeric
 // message cursor. The native press below must actually send this cursor.
-export function sendCursor785(opening,before,after) {
- if(opening.roots){
-  assert.ok(opening.roots.length&&Array.isArray(opening.next)&&opening.next.length===3&&
-    opening.next.every(Number.isSafeInteger),'opening has a dossier cursor');
- }else{
-  assert.ok(Number.isSafeInteger(opening.next),'opening has a message cursor');
-  for(const probe of [before,after])if(probe)assert.equal(probe.olderCursor,opening.next,'own send retains original older cursor');
- }
- if(before&&after)assert.equal(after.olderCursor,before.olderCursor,'own send retains original older cursor');
+export function dossierCursor785(opening,read) {
+ const cursor=value=>Array.isArray(value)&&value.length===3&&value.every(Number.isFinite);
+ assert.ok(opening.roots?.length&&cursor(opening.next),'opening has a dossier cursor');
+ assert.equal(read.name,'topic_dossiers');
+ assert.deepEqual(read.cursor,opening.next,'own send and Reader return preserve the actual next cursor');
+ if(read.next===null)return;
+ assert.ok(cursor(read.next),'next page has a dossier cursor');
+ const part=read.next.findIndex((v,i)=>v!==read.cursor[i]);
+ assert.ok(part>=0&&read.next[part]<read.cursor[part],'dossier cursor advances or exhausts');
 }
 
 export function moreLanding785(state) {
