@@ -1,13 +1,14 @@
-// Focused routing evidence only. This DOM model does not prove native gestures,
+// Routing and menu pass evidence only. This DOM model does not prove native gestures,
 // CSS painting, focus modality or physical touch/keyboard hardware.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MessageMenu } from '../web/message-menu.mjs';
+import { DossierHeads } from '../web/stack-order.mjs';
 import { Element } from './fixtures/mini_dom.mjs';
 import { shell } from '../web/in-place-navigation.mjs';
 import { panes } from '../web/panes.mjs';
 
-function fixture({ useShell = false, distinctReply = false } = {}) {
+function fixture({ useShell = false, distinctReply = false, messages } = {}) {
   const listeners = [];
   const doc = { activeElement: null, addEventListener(type, fn, capture = false) { listeners.push({ type, fn, capture }); }, getSelection: () => ({ isCollapsed: true }) };
   const noObserver = class { observe() {} disconnect() {} };
@@ -72,7 +73,7 @@ function fixture({ useShell = false, distinctReply = false } = {}) {
   const items = new Map(['A', 'B', 'H'].map(id => [id, { id }])), calls = [];
   const tools = make('div', 'stack-tools', section), dossierReply = make('button', '', tools);
   dossierReply.dataset.tool = 'reply'; dossierReply.click = () => calls.push(['reply', 'H', 'H']);
-  const menu = new MessageMenu({ host, item: id => items.get(id), viewer: 'fixture', kind: 'human', doc, mac: true,
+  const menu = new MessageMenu({ host, messages: messages ?? (() => items), viewer: 'fixture', kind: 'human', doc, mac: true,
     reply: (id, card) => calls.push(['reply', id, card.dataset.id]), quote: (id, card, chosen) => calls.push(['quote', id, card.dataset.id, chosen]),
     ...(distinctReply ? { inlineReply: (id, card) => calls.push(['inlineReply', id, card.dataset.id]) } : {}),
     ...(useShell ? {} : { write: () => calls.push(['write', null]) }) });
@@ -99,6 +100,49 @@ function fixture({ useShell = false, distinctReply = false } = {}) {
   const pointerDown = target => { for (const l of listeners.filter(l => l.type === 'pointerdown')) l.fn({ target, pointerType: 'mouse', screenX: 10, screenY: 10 }); };
   return { doc, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, make, move, native: () => native };
 }
+
+test('1972 opening reactions, deferred clipping and window repaint each read one fresh feed map', async () => {
+  const heads = new DossierHeads({ topicId: 't' });
+  heads.records.set('H', { state: 'available', item: { id: 'H', revision: 1 } });
+  const loaded = new Map(['A', 'B'].map(id => [id, { id, revision: 1 }]));
+  let copies = 0;
+  const { menu, a, b, h, make, doc } = fixture({ messages: () => { ++copies; return heads.messages(loaded); } });
+  const floating = make('article', 'message-card', doc.body);
+  floating.dataset.id = 'B'; floating.dataset.floatingEntry = '';
+  b.dataset.windowReference = 'reply';
+  menu.cardEntries = () => [a, b, h, floating];
+  const reactions = [], clips = [];
+  const seen = (card, item) => [card === floating ? 'floating' : card.dataset.id, item.revision];
+  menu.paintCardReactions = (card, item) => reactions.push(seen(card, item));
+  menu.clipped = (card, item) => { clips.push(seen(card, item)); return false; };
+  menu.paintCardTools = () => {};
+
+  menu.paint(undefined, { openingFeed: true });
+  assert.equal(copies, 1);
+  assert.deepEqual(reactions, [['A', 1], ['H', 1], ['floating', 1]]);
+  assert.deepEqual(clips, []);
+  loaded.set('A', { id: 'A', revision: 2 });
+  heads.removals = new Map([['H', { kind: 'unsent' }]]);
+  await Promise.resolve(); // The fixture's onLayout uses the microtask fallback.
+  assert.equal(copies, 2);
+  assert.deepEqual(clips, [['A', 2], ['floating', 1]]);
+
+  reactions.length = clips.length = 0;
+  loaded.set('B', { id: 'B', revision: 3 });
+  menu.paint();
+  assert.equal(copies, 3);
+  assert.deepEqual(reactions, [['A', 2], ['floating', 3]]);
+  assert.deepEqual(clips, reactions);
+  menu.paint([b]);
+  assert.equal(copies, 3, 'a window reference alone needs no map');
+  menu.refreshTools(floating);
+  floating.remove();
+  await Promise.resolve();
+  assert.equal(copies, 3, 'a card detached before layout needs no map');
+  loaded.set('A', { id: 'A', revision: 4 });
+  menu.paintMessage('A', a);
+  assert.deepEqual(reactions.at(-1), ['A', 4], 'a later single-card action reads the current item');
+});
 
 test('1611 a pointer press quiets the same focused dossier until the next navigation key', () => {
   for (const keys of [{ key: 'Tab' }, { key: 'ArrowRight', metaKey: true }, { key: 'ArrowDown' }]) {

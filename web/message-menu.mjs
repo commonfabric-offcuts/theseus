@@ -155,7 +155,7 @@ class CardFooter {
 }
 
 export class MessageMenu {
-  // host: #messages. item(id): its loaded topic_messages item. viewer, kind:
+  // host: #messages. messages(): current feed including dossier heads. viewer, kind:
   // who reads. reply(id, card): the Reader on it, the cursor in the reply.
   // inlineReply(id, card): the card's Reply in that source card.
   // thumb(item, on) and answer(item, yes|no): the person's acts.
@@ -171,9 +171,9 @@ export class MessageMenu {
   // Show full message does. The card's bottom row also offers a desktop pop-out.
   // navigate(): materialize waiting arrivals at a confirmed feed-key destination.
   // feedTop(): the top edge available below pinned topic controls.
-  constructor({ host, cardLayer = null, feedTop = () => 0, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, updateChoice = () => null, pinChoices, expand = () => {}, copy = () => {},
+  constructor({ host, cardLayer = null, feedTop = () => 0, messages, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, updateChoice = () => null, pinChoices, expand = () => {}, copy = () => {},
     clipped = () => false, showFull = async () => {}, keepChoice, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, emoji = null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
-    Object.assign(this, { host, cardLayer, feedTop, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, updateChoice, pinChoices, expand, copy, clipped, showFull, keepChoice, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
+    Object.assign(this, { host, cardLayer, feedTop, messages, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, updateChoice, pinChoices, expand, copy, clipped, showFull, keepChoice, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
     this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     this.bar = this.buildBar();
     keepWindowOverlayScroll(this.bar, true);
@@ -431,10 +431,11 @@ export class MessageMenu {
       toolEntries.clear();
       resizeTools = false;
       const tools = [];
-      let clippingChanged = false;
+      // Layout can run after removals or new arrivals. Read the feed afresh.
+      let messages, clippingChanged = false;
       for (const entry of changed) {
         if (!entry.isConnected || entry.dataset.windowReference) continue;
-        const item = this.item(entry.dataset.id);
+        const item = (messages ??= this.messages()).get(entry.dataset.id);
         if (!item) continue;
         const card = cardIn(entry);
         const state = this.cardToolState(card, item);
@@ -848,15 +849,18 @@ export class MessageMenu {
       this.buttons.more.focus({ preventScroll: true });
     return width;
   }
+  item(id) { return this.messages().get(id); }
   cardEntries() {
     return [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]:not(.fold-ghost)') ?? [])];
   }
   // A repaint: each loaded card's reaction line, and the bar as it now stands.
   paint(affected = this.cardEntries(), { openingFeed = false } = {}) {
     const cards = [];
+    // Build the combined map once, only if a card needs it in this pass.
+    let messages;
     for (const entry of affected) {
       if (entry.dataset.windowReference) continue;
-      const item = this.item(entry.dataset.id);
+      const item = (messages ??= this.messages()).get(entry.dataset.id);
       if (!item) continue;
       const card = cardIn(entry);
       this.paintCardReactions(card, item);
