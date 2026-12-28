@@ -240,6 +240,11 @@ class PicturePagePinsCase(ReaderCase):
         self.assertGreater(len(marker), 160)
         invalid = marker.replace("null", '"invalid"')
         cases = [
+            ("~~~\rNotes\n" + marker + "\nPier", "~~~\rNotes\nPier"),
+            ("~~~\u2028Notes\n" + marker + "\nPier", "~~~\u2028Notes\nPier"),
+            ("~~~\u2029Notes\n" + marker + "\nPier", "~~~\u2029Notes\nPier"),
+            ("Pier\n\n" + marker + "\r", "Pier"),
+            ("~~~\r\n" + marker + "\r\n~~~", "~~~\r\n" + marker[:155]),
             ("\ufeff" + marker + "\ufeff\n\nPier", "Pier"),
             ("\x85" + marker, ("\x85" + marker)[:160]),
             (marker + "\x85", marker[:160]),

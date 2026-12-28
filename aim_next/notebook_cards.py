@@ -40,9 +40,12 @@ def _fence_end(line, fence):
     return -1
 
 
-def _fence_after(line, following, fence):
+def _fence_after(line, following, fence, *, web=False):
     if fence:
         return None if _fence_end(line, fence) >= 0 else fence
+    # Web's fence opener cannot cross an embedded ECMAScript line terminator.
+    if web and re.search(r'[\r\u2028\u2029]', line):
+        return None
     opening = _FENCE.fullmatch(line)
     if not opening:
         return None
@@ -53,7 +56,7 @@ def _fence_after(line, following, fence):
         return None
     if marks[0] == '`' and '`' in info and not re.search(r'https?://', info, re.I):
         closing = _fence_end(following, fence)
-        if closing < 0 or following[:closing].strip():
+        if closing < 0 or following[:closing].strip(_WEB_SPACE if web else None):
             return None
     return fence
 
@@ -99,7 +102,7 @@ def pin_excerpt(body, limit):
         if not fence and line.lstrip(' ').startswith('```') and '`' in line.lstrip(' ').lstrip('`'):
             next_end = body.find('\n', stop)
             following = body[stop:None if next_end < 0 else next_end].removesuffix('\r')
-        before, fence = fence, _fence_after(line, following, fence)
+        before, fence = fence, _fence_after(line, following, fence, web=True)
         if not before and not fence and _saved_id(line, _PIN_DETAIL):
             # Use source positions, as in web/card-details.mjs detailRanges.
             start, end = at, stop
@@ -107,7 +110,7 @@ def pin_excerpt(body, limit):
                 start -= 4
             elif body[max(0, at - 2):at] == '\n\n':
                 start -= 2
-            if start != at:
+            if start != at and raw.endswith('\n'):
                 end = at + len(line)
             if start == 0:
                 if body.startswith('\r\n', end):
