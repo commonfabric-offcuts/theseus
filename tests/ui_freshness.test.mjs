@@ -334,6 +334,21 @@ test('capability requires exact supported fixed partition, not merely a version'
   }
 });
 
+test('two foreground slots require the matching partition and preserve automatic updates', async () => {
+  const parallel = { ...admission, version: 2, foreground: { ...admission.foreground, slots: 2 } };
+  const boot = read_admission => ({ ...bootstrap, transport: { read_admission } });
+  assert.equal(fresh.supportsAdmission(boot(parallel)), true);
+  for (const changed of [{ version: 3 }, { foreground: admission.foreground },
+    { foreground: { ...parallel.foreground, max_waiters: 9 } },
+    { background: { ...parallel.background, slots: 2 } }]) {
+    assert.equal(fresh.supportsAdmission(boot({ ...parallel, ...changed })), false);
+  }
+  const order = [];
+  const api = { view: async name => { order.push(name); return page(4, [], { baseline: true }); } };
+  await fresh.initialViews({ api, bootstrap: boot(parallel), topicId: 't1', load: async () => order.push('initial') });
+  assert.deepEqual(order, ['changes', 'initial']);
+});
+
 test('baseline precedes every initial dependent view and unsupported server does not poll', async () => {
   const order = [], api = { view: async (name, args) => { order.push(name); assert.equal(Object.hasOwn(args, 'cursor'), false); return page(4, [], { baseline: true }); } };
   const saved = await fresh.initialViews({ api, bootstrap, topicId: 't1', load: async () => order.push('initial') });

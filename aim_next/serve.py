@@ -8,16 +8,20 @@ import signal
 import sys
 from threading import Thread
 
+from aim_next import journal
 from aim_next.profile import load_profile, ProfileError
-from aim_next.server import ProfileStores, create_people_listener, create_server, tailnet_authority
+from aim_next.server import ProfileStores, ReadAdmission, create_people_listener, create_server, tailnet_authority
 from aim_next.store import StoreError
 from aim_next.outside_http import DEFAULT_AGENTS_PORT, create_outside_listener
 from aim_next.tailnet_route import verify_tailnet_route
 
 
-def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None, people_port=None, agents_port=None):
+def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None, people_port=None,
+                       agents_port=None, parallel_reads=False):
     if type(port) is not int or not 0 <= port <= 65535:
         raise ValueError("Choose an explicit loopback port from 0 through 65535")
+    if type(parallel_reads) is not bool:
+        raise ValueError("Parallel reads require an explicit boolean")
     if people_port is not None and tailnet_origin is None:
         raise ValueError("The people port requires a tailnet origin")
     if tailnet_origin is not None and people_port is None:
@@ -33,6 +37,10 @@ def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None
     capabilities = profile.store().view(profile.actor_id, "capabilities", {})
     if capabilities.get("error") or capabilities.get("instance_id") != profile.instance_id:
         raise ProfileError("The instance/actor binding could not be confirmed")
+    if parallel_reads:
+        runtime = capabilities.get("runtime")
+        if journal.preferred() != "wal" or not isinstance(runtime, dict) or runtime.get("journal_mode") != "wal":
+            raise ValueError("Parallel reads require verified SQLite WAL")
     local = create_server(ProfileStores(profile), profile.instance_id, profile.actor_id, web_root,
                           port=port, max_json_bytes=capabilities["limits"]["http_envelope_bytes"],
                           operator_name=capabilities.get('actor_name'),
@@ -40,6 +48,10 @@ def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None
                           # An invited agent's sign-in file goes beside this one (docs/agents.md, "Inviting an agent").
                           sign_in_folder=Path(profile_path).resolve().parent)
     try:
+        # Install before any listener shares the partition or starts serving.
+        # Store checks the journal again on every connection.
+        if parallel_reads:
+            local.read_admission = ReadAdmission(foreground_slots=2)
         if people_port is not None:
             verify_tailnet_route(tailnet_origin, local.server_port, people_port)
             create_people_listener(local, people_port, tailnet_origin)
@@ -104,6 +116,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Serve one explicitly bound AIM Next instance on loopback.")
     parser.add_argument("--profile", required=True, help="Private actor/instance profile")
     parser.add_argument("--port", required=True, type=int, help="Explicit loopback port; 0 asks the OS for a free port")
+    parser.add_argument("--parallel-reads", action="store_true",
+                        help="Use two foreground read slots on a verified WAL database")
     parser.add_argument("--tailnet-origin", help="One explicit HTTPS .ts.net origin served by Tailscale Serve")
     parser.add_argument("--people-port", type=int, help="Separate loopback port for the people listener")
     parser.add_argument("--agents-port", type=int, nargs="?", const=DEFAULT_AGENTS_PORT,
@@ -114,7 +128,8 @@ def main(argv=None):
         agents_port = DEFAULT_AGENTS_PORT
     try:
         server = server_for_profile(args.profile, args.port, tailnet_origin=args.tailnet_origin,
-                                    people_port=args.people_port, agents_port=agents_port)
+                                    people_port=args.people_port, agents_port=agents_port,
+                                    parallel_reads=args.parallel_reads)
     except (ProfileError, StoreError, OSError, ValueError) as error:
         print("AIM Next did not start: %s%s" % ("%s: " % error.code if getattr(error, "code", None) else "", error),
               file=sys.stderr)
