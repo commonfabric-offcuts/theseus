@@ -4227,9 +4227,12 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await q.send('Emulation.setDeviceMetricsOverride', ARROW_SIZES[size]);
     if (ARROW_SIZES[size].mobile) await q.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
   } });
+  // walk stops on a repeated value. Adjacent outcomes can have identical
+  // titles, but their independent disclosure buttons control different lists.
   const focusAt = p => p.evaluate(`(()=>{const e=document.activeElement;if(!e||e===document.body||e===document.documentElement)return 'page';
     const pane=e.closest('dialog[open]')?'dialog':e.closest('.message-bar')?'bar':e.closest('#rail')?'rail':e.closest('#things')?'things':e.closest('#main')?'main':'elsewhere';
     const m=e.closest('#messages [data-id]');if(m&&pane==='main')return 'message:'+m.dataset.id;
+    if(e.matches('#outline .ol-disclosure'))return pane+':disclosure:'+e.getAttribute('aria-controls');
     if(e.getAttribute('role')==='treeitem')return pane+':row:'+(e.dataset?.topicId||e.textContent.trim().replace(/\\s+/g,' ').slice(0,40));
     return pane+':'+(e.id||e.dataset?.act||e.dataset?.topicId||(e.getAttribute('aria-label')??e.textContent).trim().replace(/\\s+/g,' ').slice(0,40))})()`);
   // Whether the focused control shows in the window, whole enough to see.
@@ -4452,8 +4455,10 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.ok(up.length > 2 && up.slice(1).every(at => at.startsWith('rail:') && !at.startsWith('rail:row:')), '↑ above New outcome goes on up the side rail, out of the outline: ' + up.join(' → '));
       assert.ok(up.some(at => /^rail:(Theseus Outcomes|health-link|How Theseus answers)/.test(at)), '↑ reaches the logo block: ' + up.join(' → '));
       await shot(p, 'rail-arrows-logo-laptop-' + theme);
-      // Back down, into the outline's one stop.
-      const down = await walk(p, 'ArrowDown', 30, at => at.startsWith('rail:row:'));
+      // Allow a stop per visible disclosure in addition to the controls
+      // outside the tree and the presses that scroll without moving focus.
+      const railSteps = 30 + await p.evaluate("[...document.querySelectorAll('#outline .ol-disclosure')].filter(e=>e.checkVisibility()).length");
+      const down = await walk(p, 'ArrowDown', railSteps, at => at.startsWith('rail:row:'));
       assert.ok(!down.includes('page'), 'no arrow loses the focus coming down: ' + down.join(' → '));
       assert.match(await keyedAt(p), /^(name:|topic:|outline:outline-new-outcome$)/, '↓ comes back into the outline: ' + down.join(' → '));
       // → from New outcome, a row with nothing under it, goes on into the messages (docs/interaction.md, "Between the
@@ -4474,7 +4479,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       await until(() => p.evaluate("document.querySelector('#settings-dialog[open] [data-section=Health]')?.checkVisibility()"), 'Settings offers Health');
       await p.key('Escape');
       await until(() => p.evaluate("!document.getElementById('settings-dialog').open && document.activeElement.id==='settings-open'"), 'Escape restores the foot');
-      const back = await walk(p, 'ArrowUp', 30, at => at.startsWith('rail:row:'));
+      const back = await walk(p, 'ArrowUp', railSteps, at => at.startsWith('rail:row:'));
       assert.ok(!back.includes('page'), 'no arrow loses focus returning from Settings: ' + back.join(' → '));
       assert.ok(back.at(-1).startsWith('rail:row:'), '↑ from Settings returns to the outline');
       if (theme === 'light') {
