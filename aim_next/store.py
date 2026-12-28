@@ -190,6 +190,18 @@ def cli_direct_read(read, *args):
         raise StoreOpenError("DATABASE_BUSY", "Read is temporarily unavailable", retryable=True) from error
 
 
+def _data_version(db):
+    row = db.execute("PRAGMA main.data_version").fetchone()
+    return row[0] if row else None
+
+
+def _reading(db, kind, marks):
+    now = _delivery._now_ms()
+    agent = kind == "agent"
+    held = message_edit.held_ids(db, now) if agent else set()
+    return message_edit.Reading(agent, now, held, secrets.token_hex(4), marking=marks)
+
+
 def _write_wait(db):
     # A read may explicitly become a writer at the exposure boundary below.
     db.execute("PRAGMA busy_timeout=%d" % WRITE_BUSY_MS)
@@ -571,20 +583,28 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
 
     def _passkey_read(self, read, *, noun="passkey records"):
         with self._authority.shared() as fence:
-            db = None
             try:
-                db, _ = _connect(self.path, fence=fence)
-                db.execute("BEGIN")
-                fence.verify()
-                self._check_instance(db)
-                return read(db)
+                db, _ = _read_connect(self.path, fence=fence)
+                clean = False
+                try:
+                    # A later view may promote its transaction. Only this
+                    # checkout is read-only, even for a warm connection.
+                    db.execute("PRAGMA query_only=ON")
+                    db.execute("BEGIN")
+                    fence.verify()
+                    self._check_instance(db)
+                    result = read(db)
+                    db.execute("PRAGMA query_only=OFF")
+                    clean = True
+                    return result
+                finally:
+                    # Reset closes outstanding cursors and rolls back before
+                    # reuse. Discard the handle on any failure, even a refusal.
+                    read_connections.finish(db, clean)
             except sqlite3.OperationalError as error:
                 if "locked" in str(error).lower() or "busy" in str(error).lower():
                     raise StoreOpenError("DATABASE_BUSY", "The selected instance is busy", retryable=True) from error
                 raise StoreError("The %s could not be read" % noun) from error
-            finally:
-                if db is not None:
-                    db.close()
 
     def for_person_session(self, token):
         """Return a request-scoped Store and its authenticated session facts."""
@@ -934,6 +954,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         failed = False
         db = None
         fence = None
+        data_version = None
         try:
             args = _view_arguments(view_name, args)
             if opening is None:
@@ -943,6 +964,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 db, runtime = request_trace.connect(connect, 'view/' + view_name, self.path, fence=fence)
                 db.execute("BEGIN")
                 fence.verify()
+                # Opt in only message pages backed by this snapshot. Other views
+                # can depend on host state. Take the stamp before any other SQL.
+                if marks and not sent_placement and view_name in ("topic_messages", "source", "knowledge_subject_messages"):
+                    data_version = _data_version(db)
                 self._check_instance(db)
             else:
                 # Only startup can borrow the transaction checked and owned by _open.
@@ -993,7 +1018,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 raise Refusal("UNKNOWN_VIEW", "Unsupported view")
             if sent_placement:
                 handler = partial(handler, sent_placement=True)
-            return self._hand_over(db, fence, actor, kind, args, handler, between, marks, read_only=sent_placement)
+            return self._hand_over(db, fence, actor, kind, args, handler, between, marks,
+                                   read_only=sent_placement, data_version=data_version)
         except Refusal as exc:
             failed = True
             return {"instance_id": self.instance_id, "error": {"code": exc.code, "message": exc.message, "retryable": False}}
@@ -1023,12 +1049,11 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 if opening is None and fence is not None:
                     fence.close()
 
-    def _read_once(self, db, actor, kind, args, handler, marks):
+    def _read_once(self, db, actor, kind, args, handler, marks, *, current=None):
         """Run the handler once with the read context set, and walk its answer at the boundary: the answer with this
         run's markers taken out, the (message_id, revision) pairs it handed, and the clock it read at."""
-        now = _delivery._now_ms()
-        agent = kind == "agent"
-        current = message_edit.Reading(agent, now, message_edit.held_ids(db, now) if agent else set(), secrets.token_hex(4), marking=marks)
+        if current is None:
+            current = _reading(db, kind, marks)
         token = message_edit.reading.set(current)
         try:
             answer = handler(db, actor, args)
@@ -1062,24 +1087,24 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                     size += field_bytes
         # Empty image/attachment projections have no words marker. Their final
         # content identities cross this same boundary, including raw media.
-        if agent and marks:
+        if current.agent and marks:
             extra = set(removal.content_ids(answer, pairs, args)) - {identity for identity, _ in pairs} - current.held
             if extra:
                 pairs.extend((row[0], row[1]) for row in db.execute(
                     "SELECT m.id," + message_edit.revision('m') + " FROM messages m WHERE m.id IN (SELECT value FROM json_each(?))",
                     (json.dumps(sorted(extra)),)))
-        return answer, pairs, now
+        return answer, pairs, current.started_ms
 
-    def _hand_over(self, db, fence, actor, kind, args, handler, between, marks, *, read_only=False):
+    def _hand_over(self, db, fence, actor, kind, args, handler, between, marks, *, read_only=False, data_version=None):
         """The boundary (docs/message-edit.md, "Exposure"): what leaves the store is the handler's answer with every
         marker taken out, and each person's message whose words reached an agent at a revision it was not yet known to
         have been handed is recorded, so a later edit corrects exactly the agents that were handed the old words.
 
         A read that grows nothing returns as today, with no write. One that grows rolls back, opens BEGIN IMMEDIATE on
-        the same connection under the same fence, and runs the handler once more at a fresh clock, so nothing can
-        commit between the words it returns and the exposure it records; if the second run grows nothing (another
-        read recorded it, or the message became held) it rolls back with no write."""
-        answer, pairs, now = self._read_once(db, actor, kind, args, handler, marks)
+        the same connection under the same fence, and rechecks the snapshot and holds at a fresh clock. An intervening
+        commit, changed hold or time-dependent answer requires another read. If nothing grows it rolls back."""
+        current = _reading(db, kind, marks)
+        answer, pairs, now = self._read_once(db, actor, kind, args, handler, marks, current=current)
         first = removal.first_exposures(db, actor, removal.content_ids(answer, pairs, args)) if marks else []
         grows = message_edit.growing(db, actor, pairs) if kind == 'agent' and marks else []
         if not first and not grows:
@@ -1098,9 +1123,21 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         kind = self._actor(db, actor)["kind"]
         if self._outside_access is not None:
             self._outside_request_topic(db, actor)
+        # data_version detects other connections' commits only. Keep this
+        # connection exclusively through promotion, with no commit of its own.
+        if data_version is not None and not current.clock_used and _data_version(db) == data_version:
+            now = _delivery._now_ms()
+            # A hold can hide a row omitted from the first page, or revive
+            # after a backward clock step. Compare every ID, even off-page.
+            if kind != "agent" or message_edit.held_ids(db, now) == current.held:
+                return self._finish_exposure(db, hold, actor, answer, first, grows, now)
+
         answer, pairs, now = self._read_once(db, actor, kind, args, handler, marks)
         grows = message_edit.growing(db, actor, pairs) if kind == 'agent' else []
         first = removal.first_exposures(db, actor, removal.content_ids(answer, pairs, args))
+        return self._finish_exposure(db, hold, actor, answer, first, grows, now)
+
+    def _finish_exposure(self, db, hold, actor, answer, first, grows, now):
         if not grows and not first:
             db.rollback()
             hold.released()
@@ -1110,7 +1147,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                        "ON CONFLICT(actor_id,message_id) DO UPDATE SET revision=max(revision,excluded.revision)",
                        [(actor, message_id, number) for message_id, number in grows])
         db.executemany("INSERT INTO message_first_exposures VALUES (?,?,?)", [(identity, actor, now) for identity in first])
-        # Every commit keeps what is red with it (health.py), at the clock this run read.
+        # Every commit keeps what is red with it (health.py), at the writer's checked time.
         self._health_commit(db, now, content_unchanged=True)
         journal.commit(db, self.path)
         hold.released()

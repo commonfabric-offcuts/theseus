@@ -100,7 +100,7 @@ try {
     assert.equal(await keep.getAttribute('data-menu-label'), 'Close · stays in Dossiers');
     await assertCloseGlyph(keep);
     const archive = menu.locator('[data-menu-key=aside]');
-    assert.equal(await archive.getAttribute('data-menu-label'), 'Archive');
+    assert.equal(await archive.getAttribute('data-menu-label'), 'Archive dossier');
     assert.equal(await keep.getAttribute('data-menu-keys'), '⌘→');
     assert.equal(await archive.getAttribute('data-menu-keys'), '⌃⌘→');
     assert.equal(await section(a).locator('.stack-tools [aria-label="Archive"]').count(), 1);
@@ -250,7 +250,7 @@ try {
       await assertCloseGlyph(titleTool);
       await menuFor(dossier);
       const choice = menu.locator('[data-menu-key=aside]');
-      assert.equal(await choice.getAttribute('data-menu-label'), 'Archive');
+      assert.equal(await choice.getAttribute('data-menu-label'), 'Archive dossier');
       assert.equal(await choice.locator('svg').getAttribute('data-glyph'), 'archive');
       await page.keyboard.press('Escape');
     }

@@ -1043,6 +1043,96 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     assert.ok(at >= 0, `${label} is in the menu`);
     await press(p, device, `.message-menu-list button:nth-of-type(${at + 1})`);
   };
+  // Restoring focus after Archive or Undo can move a target offscreen or under
+  // the sticky header. Check the corner used by point and press after the redraw.
+  const aimAtCorner = async (p, selector) => {
+    await centre(p, selector);
+    await atRest(p, selector);
+    await until(() => p.evaluate(`(target => {
+      if (!target) return false;
+      const r = target.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + Math.min(12, r.width / 2), r.top + Math.min(12, r.height / 2));
+      if (r.width && r.height && target.contains(hit)) return window.fetchesOut === 0;
+      target.scrollIntoView({ block: 'center' });
+      return false;
+    })(document.querySelector(${JSON.stringify(selector)}))`), `${selector} is on screen and receives the press`);
+  };
+  // Archive and Bring back belong to the dossier, even when the visible reply is a child.
+  // Both are on the first menu on phones. Close and Mark done have different effects.
+  const chooseDossierPosition = async (p, device, root, label = 'Archive') => {
+    const folder = `#messages > .reply-stack[data-stack="${root}"][data-dossier="${root}"]`;
+    const who = folder + ' .stack-head .stack-who';
+    const more = folder + ' > .stack-tools > [data-tool=menu]';
+    // Use the dossier button on both devices. A secondary click on the author's words
+    // can select text in WebKit. Check the same point that tap and point will press.
+    const shown = () => p.evaluate(`(b => {
+      if (!b || b.disabled || getComputedStyle(b).opacity !== '1') return false;
+      const r = b.getBoundingClientRect();
+      const offset = size => ${device === 'phone'} ? size / 2 : Math.min(12, size / 2);
+      return r.width > 0 && r.height > 0 && b.contains(document.elementFromPoint(r.left + offset(r.width), r.top + offset(r.height)));
+    })(document.querySelector(${JSON.stringify(more)}))`);
+    if (device !== 'phone') {
+      await aimAtCorner(p, who);
+      await p.point(who, 'move');
+    } else {
+      // The card keeps the toolbar visible through WebKit's focus change on touchend.
+      await centre(p, who);
+      await atRest(p, who);
+      await p.evaluate(`document.querySelector(${JSON.stringify(card(root))}).focus({ preventScroll: true })`);
+    }
+    await until(shown, 'the dossier More button is visible and receives the press');
+    if (device === 'phone') await tap(p, more, 'centre');
+    else await p.point(more);
+    const choice = '.message-menu-list[role=menu][aria-label="This dossier"] button[data-menu-key=aside]';
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(choice)}))`), 'the dossier menu offers a position action');
+    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll(${JSON.stringify(choice)})].map(b=>b.dataset.menuLabel)`),
+      [label], `the dossier offers exactly one ${label} action`);
+    await centre(p, choice);
+    await press(p, device, choice);
+  };
+
+  // At a compact laptop width the archive is inline, just as on a phone.
+  // A wide laptop can replace that button with a separate Archived shelf.
+  for (const [device, single] of [['laptop', false], ['phone', false], ['phone', true]]) {
+    await check(`reading stacks dossier menu: Archive and Bring back twice on a ${device}${single ? ' (single message)' : ''}`, async () => {
+      const topic = 'stack-menu-roundtrip-' + device + (single ? '-single' : '');
+      const rows = [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Return this dossier.', read: true }]];
+      // A single message has a separate dossier heading outside its card.
+      if (!single) rows.push(['reply', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'Keep the reply with it.', read: true }]);
+      const ids = await seed(topic, rows);
+      const p = await open(topic, device, topic, ids.root);
+      if (device === 'laptop') await p.send('Emulation.setDeviceMetricsOverride', { ...DEVICES.laptop, width: 960 });
+      const position = async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.root] })).items[0].stack_position;
+      const visible = () => p.evaluate(`Boolean(document.querySelector('#messages > .reply-stack[data-stack="${ids.root}"]')?.getClientRects().length)`);
+      const expand = '#messages .stack-more';
+      const toggle = async () => {
+        await aimAtCorner(p, expand);
+        await press(p, device, expand);
+      };
+      for (const revision of [1, 3]) {
+        await chooseDossierPosition(p, device, ids.root);
+        await until(async () => (await position()).below, 'Archive persists in Core');
+        assert.equal((await position()).aside_revision, revision);
+        await until(() => p.evaluate(`Boolean(document.querySelector('${expand}')?.getClientRects().length)`), 'the archive can be opened');
+        // Opening Archived is a personal view choice that can survive an empty archive.
+        if (await p.evaluate(`document.querySelector('${expand}').getAttribute('aria-expanded') === 'true'`)) {
+          await becomes(visible, true, 'the dossier appears under the open Archived button');
+          await toggle();
+        }
+        await becomes(visible, false, 'a closed archive hides the whole dossier');
+        await toggle();
+        await becomes(visible, true, 'opening Archived reveals the dossier');
+        assert.equal((await position()).below, true, 'opening Archived keeps the saved position');
+        await chooseDossierPosition(p, device, ids.root, 'Bring back');
+        await until(async () => !(await position()).below, 'Bring back clears the saved position');
+        assert.equal((await position()).aside_revision, revision + 1);
+        await until(() => p.evaluate(`!document.querySelector('${expand}')`), 'the last dossier has left Archived');
+        await becomes(visible, true, 'the restored dossier stays visible');
+      }
+      assert.deepEqual(p.errors, []);
+      await p.close();
+    });
+  }
 
   await check('reading coordination dossiers stay compact, can be hidden, and return for human or room replies', async () => {
     for (const device of Object.keys(DEVICES)) {
@@ -1469,9 +1559,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const section = `#messages .reply-stack[data-stack="${ids.root}"]`;
       const below = async () => (await view('stack_positions', {topic_id:topic,message_ids:[ids.root]})).items[0].stack_position.below;
       const visible = () => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(section)})?.getClientRects().length)`);
-      await menuOf(p, device, ids.two);
-      if (device === 'phone') await choose(p, device, 'Move or join…');
-      await choose(p, device, 'Move below More');
+      await chooseDossierPosition(p, device, ids.root);
       await until(below, 'Core kept the move');
       await becomes(visible, false, 'the dossier disappears below More');
       assert.equal((await actsOf(topic, ids.root, other))?.aside ?? null, null, 'the other reader has no move');
@@ -1480,7 +1568,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await p.key('z', 4);
         await until(async () => !await below(), 'Command-Z undoes the whole-dossier move');
         await becomes(visible, true, 'Undo brings it back');
-        await menuOf(p, device, ids.two); await choose(p, device, 'Move below More');
+        await chooseDossierPosition(p, device, ids.root);
         await until(below, 'moved aside again');
       }
       await shot(p, 'stack-aside-' + device);
@@ -1493,11 +1581,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       assert.equal(await below(), true); assert.equal(await visible(), false);
       await press(p, device, '#messages .stack-more');
       await becomes(visible, true, 'More opens its dossiers');
-      await menuOf(p, device, own); if (device === 'phone') await choose(p, device, 'Move or join…');
-      await choose(p, device, 'Bring back above More');
+      await chooseDossierPosition(p, device, ids.root, 'Bring back');
       await until(async () => !await below(), 'Bring back clears the personal move');
-      await menuOf(p, device, own); if (device === 'phone') await choose(p, device, 'Move or join…');
-      await choose(p, device, 'Move below More'); await until(below, 'put aside before someone answers');
+      await chooseDossierPosition(p, device, ids.root); await until(below, 'put aside before someone answers');
       // More was explicitly opened; close it again without changing the durable act.
       if (await p.evaluate(`document.querySelector('.stack-more')?.getAttribute('aria-expanded')==='true'`)) await press(p, device, '.stack-more');
       const answer = (await seedMessage(control, {method:'agent_message',operation_id:topic+'-answer',topic_id:topic,source:'topic',sender:other,reply_to:own,addressees:[facts.actor],body:'Here is the new answer.'})).result.message_id;
@@ -1694,9 +1780,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await openReader(p, device, ids.two, 'Two coats');
         await press(p, device, '#reader-aside');
       } else {
-        await menuOf(p, device, ids.two);
-        if (device === 'phone') await choose(p, device, 'Move or join…');
-        await choose(p, device, 'Move below More');
+        await chooseDossierPosition(p, device, ids.root);
       }
       await until(async () => (await positionIn(topic, ids.root)).below, 'the starred dossier moves below More');
       const saved = await positionIn(topic, ids.root);
@@ -1769,7 +1853,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const take = (list, entry) => list.splice(list.indexOf(entry), 1);
     if (engine === 'chrome') {
       if (before) await p.send('Fetch.enable', { patterns: [{ urlPattern: facts.origin + '/api/command', requestStage: 'Request' }, { urlPattern: facts.origin + '/api/view', requestStage: 'Response' }] });
-      return { hold: test => p.intercept(test && (payload => test(payload))), held: () => p.held,
+      return { hold: test => p.intercept(test && ((payload, event) => test(payload, event.request.headers))), held: () => p.held,
         drop: entry => { take(p.held, entry); return p.fail(entry); },
         pass: entry => { take(p.held, entry); return entry.event.responseStatusCode === undefined ? p.send('Fetch.continueRequest', { requestId: entry.event.requestId }) : p.release(entry); },
         answer: (entry, status, body) => { take(p.held, entry); return p.send('Fetch.fulfillRequest', { requestId: entry.event.requestId, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }], body: Buffer.from(JSON.stringify(body)).toString('base64') }); } };
@@ -1777,7 +1861,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const held = []; let test = null;
     await p.pw.route(facts.origin + '/api/*', async route => {
       let payload = null; try { payload = route.request().postDataJSON(); } catch { /* not JSON */ }
-      if (!test?.(payload)) return route.continue();
+      if (!test?.(payload, route.request().headers())) return route.continue();
       held.push({ payload, route, response: before ? null : await route.fetch() });
     });
     return { hold: given => { test = given; }, held: () => held,
@@ -3851,9 +3935,20 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.b3))}))`), 'the returning reply is drawn');
         await becomes(order, [ids.b, ids.c, ids.a], 'reawakened B returns to the top');
         await showBeforeReply(p, ids.a);
+        const opening = () => p.evaluate(`document.querySelector('#messages > .reply-stack[data-stack="${ids.a}"]').getBoundingClientRect().top`);
+        const before = device === 'phone-320' && route === 'topic' ? await opening() : null;
         await post('a2', 'a');
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.a2))}))`), 'the reply to A is drawn');
         assert.deepEqual(await order(), [ids.b, ids.c, ids.a], 'A stays where it was visible');
+        if (before !== null) {
+          // Order alone can pass while the fold scrolls the opening away.
+          const draw = await opening();
+          await until(() => p.evaluate("!document.querySelector('#messages .record-fold-space')"), 'the reply fold settles');
+          const settled = await opening();
+          assert.ok(Math.abs(draw - before) <= 2 && Math.abs(settled - before) <= 2,
+            'the phone keeps the dossier opening at the same height ' + JSON.stringify({ before, draw, settled }));
+          assert.deepEqual(await order(), [ids.b, ids.c, ids.a], 'the visible order survives the fold');
+        }
         await post('b4', 'b');
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.b4))}))`), 'a second reply is drawn');
         await p.close(); p = await open(key + '-returned-order', device, topic, ids.b, '', query);
@@ -4306,30 +4401,59 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       ['two', { sender: other, reply_to: 'one', addressees: [facts.actor], body: 'The newest reply.' }],
       ['b', { sender: other, addressees: [facts.actor], body: 'The card folded after.' }]]);
     const p = await open(topic, 'laptop', topic, ids.root);
-    const net = await network(p), asides = payload => payload?.kind === 'stack.aside', positions = payload => payload?.name === 'stack_positions';
+    const net = await network(p), asides = payload => payload?.kind === 'stack.aside';
+    const positions = payload => payload?.name === 'stack_positions' && payload.args?.topic_id === topic &&
+      payload.args.message_ids?.includes(ids.root);
     const heldOf = test => net.held().find(entry => test(entry.payload));
-    net.hold(payload => asides(payload) || positions(payload));
-    await menuOf(p, 'laptop', ids.two); await choose(p, 'laptop', 'Move below More');
-    await net.drop(await until(() => heldOf(asides), 'the move reached Core; its answer is held, then lost'));
-    await until(async () => /^Not known yet whether moving below More/.test((await statusLine(p)).text), 'the move is said as not known');
-    for (let entry; (entry = heldOf(positions));) await net.drop(entry);
+    net.hold(asides);
+    await chooseDossierPosition(p, 'laptop', ids.root);
+    // Core has answered. Hide its receipt from the page, keeping the connection up:
+    // a transport loss can resolve by lookup before the feed gets a chance to retry.
+    const unconfirmed = entry => net.answer(entry, 500, { error: {
+      code: 'REQUEST_UNCONFIRMED', message: 'The request could not be confirmed; reconcile its operation.',
+    } });
+    const notices = () => p.evaluate(`[...document.querySelectorAll('#page-notices > .command-check')]
+      .filter(n => n.getClientRects().length).map(n => n.firstChild.textContent.trim())`);
+    const first = await until(() => heldOf(asides), 'the move reached Core and its answer is held');
+    assert.equal(first.payload.target.message_id, ids.root);
+    assert.equal((await positionIn(topic, ids.root)).below, true, 'Core archived the dossier before the receipt was lost');
+    await unconfirmed(first);
+    await becomes(notices, ['Couldn’t confirm archiving “The root moved aside.”. Theseus is checking whether it saved.'],
+      'the page names the unconfirmed archive and the dossier');
     const again = await until(() => heldOf(asides), 'the page asks Core about the same move again');
+    assert.deepEqual(again.payload, first.payload, 'the archive retry keeps the whole operation');
+    // A background acts refresh can read these same positions while the retry settles.
+    // Hold only the retry's own read, before either browser starts fetching its answer.
+    let captured = false;
+    net.hold((payload, headers) => {
+      if (captured || !positions(payload)) return false;
+      captured = Object.entries(headers).some(([key, value]) => key.toLowerCase() === 'x-aim-read-cause' && value === 'other');
+      return captured;
+    });
     await net.pass(again);
-    await net.drop(await until(() => heldOf(positions), 'Core took the move; the positions read after it is held, and its answer lost'));
+    const refresh = await until(() => heldOf(positions), 'the Archive retry triggers its own positions read');
     net.hold(null);
-    for (const entry of [...net.held()]) await net.pass(entry);
+    await net.drop(refresh);
     await until(async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.root] })).items[0].stack_position.below, 'Core holds the move');
-    // Another card's fold, its answer lost too: the line says that fold alone, and goes once Core answers it.
+    assert.equal((await positionIn(topic, ids.root)).aside_revision, 1, 'the Archive retry is idempotent');
+    await becomes(notices, [], 'the Archive receipt clears despite the lost positions read');
+    // Lose the next fold receipt. Only the fold should be reported as unconfirmed.
     const foldsB = payload => payload?.kind === 'message.fold' && payload.target.message_id === ids.b;
     net.hold(foldsB);
-    await menuOf(p, 'laptop', ids.b); await choose(p, 'laptop', 'Fold');
-    await net.drop(await until(() => heldOf(foldsB), 'the other card\'s fold reached Core; its answer is held, then lost'));
-    await becomes(() => statusLine(p), { shown: true, text: 'Not known yet whether folding “The card folded after.” was saved: the connection was interrupted. The page asks Theseus again.' },
-      'the line says the fold alone: the move Core took is not said as not known');
+    await keyTo(p, ids.b); await p.key('x');
+    const fold = await until(() => heldOf(foldsB), 'the other card’s fold reached Core and its answer is held');
+    assert.equal(fold.payload.args.folded, true);
+    assert.equal((await actsOf(topic, ids.b))?.fold_revision, 1, 'Core folded the card before the receipt was lost');
+    await unconfirmed(fold);
+    await becomes(notices, ['Couldn’t confirm folding “The card folded after.”. Theseus is checking whether it saved.'],
+      'only the later fold is still unconfirmed after the failed positions read');
     const againB = await until(() => heldOf(foldsB), 'the page asks Core about the fold again');
+    assert.deepEqual(againB.payload, fold.payload, 'the fold retry keeps the whole operation');
     net.hold(null); await net.pass(againB);
-    await until(async () => !(await statusLine(p)).shown, 'Core answers the fold: the line goes, with nothing of the move left on it');
-    assert.equal((await actsOf(topic, ids.b))?.fold_revision, 1, 'Core holds the fold once');
+    await becomes(notices, [], 'Core answers the fold and neither notice remains');
+    const saved = await actsOf(topic, ids.b);
+    assert.equal(saved?.folded, true, 'Core still holds the fold');
+    assert.equal(saved?.fold_revision, 1, 'Core holds the fold once');
     assert.deepEqual(p.errors, []);
     await p.close();
   });
@@ -4422,7 +4546,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const shown = () => p.evaluate(`[...document.querySelector('#messages').children].filter(e=>e.getClientRects().length)
       .map(e=>e.classList.contains('stack-more')?'More':(${JSON.stringify(names)})[e.dataset.id??e.dataset.stack]).filter(Boolean)`);
     await becomes(shown, ['c', 'b', 'a'], 'newest on top');
-    await menuOf(p, 'laptop', ids.b); await choose(p, 'laptop', 'Move below More');
+    await chooseDossierPosition(p, 'laptop', ids.b);
     await until(async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.b] })).items[0].stack_position.below, 'Core holds B below More');
     await becomes(shown, ['c', 'a', 'More'], 'B is below More, out of sight');
     return { ids, p, shown };
@@ -4539,7 +4663,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const p = await open(topic, 'laptop', topic, ids.a);
     await becomes(() => shown(p), ['y', 'c', 'x', 'a', 'opening'], 'newest on top');
     for (const id of [ids.y, ids.x]) {
-      await menuOf(p, 'laptop', id); await choose(p, 'laptop', 'Move below More');
+      await chooseDossierPosition(p, 'laptop', id);
       await until(async () => (await view('stack_positions', { topic_id: topic, message_ids: [id] })).items[0].stack_position.below, 'Core holds it below More');
     }
     await becomes(() => shown(p), ['c', 'a', 'opening', 'More'], 'X and Y are below More');
@@ -4635,6 +4759,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     return q.evaluate(`[...document.querySelector('#messages').children].filter(e=>e.getClientRects().length)
       .map(e=>e.classList.contains('stack-more')?'More':(${JSON.stringify(names)})[e.dataset.id??e.dataset.stack]??(e.querySelector?.('.own-message')||e.classList.contains('own-message')?'opening':null)).filter(Boolean)`);
   };
+  const archiveAndCheck = async (q, device, topic, id) => {
+    await chooseDossierPosition(q, device, id);
+    await until(async () => (await view('stack_positions', { topic_id: topic, message_ids: [id] })).items[0].stack_position.below, 'Core holds it below More');
+  };
   const putAsideBy = async (q, device, topic, id) => {
     await menuOf(q, device, id);
     if (device === 'phone') await choose(q, device, 'Move or join…');
@@ -4657,7 +4785,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       // X marked unread, as the Reader's Mark unread leaves it.
       await control({ method: 'mark', operation_id: topic + '-mark', message_ids: [ids.x], marked: true });
       await until(() => p.evaluate(`!document.querySelector('#topic-marks').hidden`), device + ': the page says one message is marked unread');
-      for (const id of [ids.y, ids.x]) await putAsideBy(p, device, topic, id);
+      for (const id of [ids.y, ids.x]) await archiveAndCheck(p, device, topic, id);
       await becomes(() => pageShown(p, ids), ['c', 'a', 'opening', 'More'], device + ': X and Y are below More');
       await centre(p, '#read-mark'); await press(p, device, '#read-mark');
       await until(async () => (await readerOn(p))?.startsWith('Stack X'), device + ': Read it opens X in the Reader');
@@ -4688,13 +4816,13 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         ['c', { sender: other, addressees: [facts.actor], body: 'Stack C.', read: true }]]);
       const p = await open(topic, device, topic, ids.a);
       await becomes(() => pageShown(p, ids), ['c', 'y', 'a', 'opening'], device + ': newest on top');
-      await putAsideBy(p, device, topic, ids.y);
+      await archiveAndCheck(p, device, topic, ids.y);
       await becomes(() => pageShown(p, ids), ['c', 'a', 'opening', 'More'], device + ': Y below More');
       await openReader(p, device, ids.c, 'Stack C.');
       await until(async () => (await stepsOffered(p)).below, device + ': the Reader knows its neighbours');
       const q = await open(topic + '-other', 'laptop', topic, ids.a);
       await becomes(() => pageShown(q, ids), ['c', 'a', 'opening', 'More'], 'the other device shows the same');
-      await putAsideBy(q, 'laptop', topic, ids.c);
+      await archiveAndCheck(q, 'laptop', topic, ids.c);
       await q.close(); await p.send('Page.bringToFront');
       await becomes(() => pageShown(p, ids), ['a', 'opening', 'More'], device + ': the first device hears C went below More');
       const n = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-n', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor], body: 'Stack N, new.', read: true })).result.message_id;
@@ -4783,12 +4911,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         ['c', { sender: other, addressees: [facts.actor], body: 'Stack C.', read: true }],
         ['y', { sender: other, addressees: [facts.actor], body: 'Stack Y, put aside.', read: true }]]);
       const p = await open(topic, device, topic, ids.a);
-      for (const id of [ids.y, ids.x]) await putAsideBy(p, device, topic, id);
+      for (const id of [ids.y, ids.x]) await archiveAndCheck(p, device, topic, id);
       await becomes(() => pageShown(p, ids), ['c', 'a', 'opening', 'More'], device + ': X and Y below More');
       await press(p, device, '#messages .stack-more');
       await becomes(() => pageShown(p, ids), ['c', 'a', 'opening', 'More', 'y', 'x'], device + ': More open');
-      await menuOf(p, device, ids.x); if (device === 'phone') await choose(p, device, 'Move or join…');
-      await choose(p, device, 'Bring back above More');
+      await chooseDossierPosition(p, device, ids.x, 'Bring back');
       await until(async () => !(await view('stack_positions', { topic_id: topic, message_ids: [ids.x] })).items[0].stack_position.below, device + ': X back in Core');
       await becomes(() => pageShown(p, ids), ['c', 'x', 'a', 'opening', 'More', 'y'], device + ': X above More, More still open');
       await press(p, device, '#messages .stack-more');
@@ -4818,7 +4945,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await readerStep(p, 'laptop', 'above', 'Stack C.', '↑ from C\'s reply is C, order within the dossier kept');
     await closeReader(p, 'laptop');
     // Put aside again, then a link to B: it opens, and the Reader steps from it along the page.
-    await menuOf(p, 'laptop', ids.b); await choose(p, 'laptop', 'Move below More');
+    await chooseDossierPosition(p, 'laptop', ids.b);
     await until(async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.b] })).items[0].stack_position.below, 'B below More again');
     await becomes(shown, ['c', 'a', 'More'], 'B below More');
     const linking = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
@@ -4843,7 +4970,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       ['c1', { sender: other, reply_to: 'c', addressees: [facts.actor], body: 'First reply to C.', read: true }],
       ['c2', { sender: other, reply_to: 'c', addressees: [facts.actor], body: 'Second reply to C.', read: true }]]);
     const p = await open(topic, 'laptop', topic, ids.a);
-    await putAsideBy(p, 'laptop', topic, ids.b);
+    await archiveAndCheck(p, 'laptop', topic, ids.b);
     await becomes(() => pageShown(p, ids), ['c', 'a', 'opening', 'More'], 'B below More');
     await control({ method: 'stack_act', sender: facts.actor, kind: 'message.fold', message_id: ids.c1, operation_id: topic + '-fold', args: { folded: true } });
     await until(async () => (await actsOf(topic, ids.c1))?.folded === true, 'C\'s first reply is folded');
@@ -4868,13 +4995,13 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await openReader(p, 'laptop', ids.c, 'Stack C.');
     await until(async () => (await stepsOffered(p)).above, 'laptop: ↑ from C is offered, Y above it');
     const q = await open(topic + '-other', 'laptop', topic, ids.a);
-    await putAsideBy(q, 'laptop', topic, ids.y);
+    await archiveAndCheck(q, 'laptop', topic, ids.y);
     await p.send('Page.bringToFront');
     await becomes(() => pageShown(p, ids), ['c', 'a', 'opening', 'More'], 'the Reader\'s page hears Y went below More');
     await becomes(async () => (await stepsOffered(p)).above, false, '↑ from C is no longer offered: Y went below More on another device');
     await q.send('Page.bringToFront');
     await press(q, 'laptop', '#messages .stack-more');
-    await menuOf(q, 'laptop', ids.y); await choose(q, 'laptop', 'Bring back above More');
+    await chooseDossierPosition(q, 'laptop', ids.y, 'Bring back');
     await until(async () => !(await view('stack_positions', { topic_id: topic, message_ids: [ids.y] })).items[0].stack_position.below, 'Core holds Y above More again');
     await q.close(); await p.send('Page.bringToFront');
     await becomes(() => pageShown(p, ids), ['y', 'c', 'a', 'opening'], 'the Reader\'s page hears Y came back');
@@ -4897,7 +5024,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       .map(e=>e.dataset.line?'New':e.classList.contains('stack-more')?'More':(${JSON.stringify(names)})[e.dataset.id??e.dataset.stack]??(e.classList.contains('own-message')||e.querySelector?.('.own-message')?'opening':null)).filter(Boolean)`);
     const p = await open(topic, 'laptop', topic, ids.a);
     await becomes(() => lined(p), ['c', 'b', 'New', 'a', 'opening'], 'the line under B, the oldest new');
-    await menuOf(p, 'laptop', ids.b); await choose(p, 'laptop', 'Move below More');
+    await chooseDossierPosition(p, 'laptop', ids.b);
     await until(async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.b] })).items[0].stack_position.below, 'Core holds B below More');
     await becomes(() => lined(p), ['c', 'New', 'a', 'opening', 'More'], 'with B below More, the line sits under C, the first place shown after B');
     await p.close();
@@ -4920,7 +5047,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       .map(e=>e.dataset.line?'New':e.classList.contains('stack-more')?'More':(${JSON.stringify(names)})[e.dataset.id??e.dataset.stack]??(e.classList.contains('own-message')||e.querySelector?.('.own-message')?'opening':null)).filter(Boolean)`);
     const p = await open(topic, 'laptop', topic, ids.a);
     await becomes(() => lined(p), ['c', 'b', 'New', 'a', 'opening'], 'the line under B, the oldest new');
-    await menuOf(p, 'laptop', ids.b); await choose(p, 'laptop', 'Move below More');
+    await chooseDossierPosition(p, 'laptop', ids.b);
     await until(async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.b] })).items[0].stack_position.below, 'Core holds B below More');
     await becomes(() => lined(p), ['c', 'New', 'a', 'opening', 'More'], 'with B below More, the line sits under C');
     await press(p, 'laptop', '#messages .stack-more');
@@ -9182,7 +9309,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const section = `#messages .reply-stack[data-stack="${ids.b}"]`;
     const drawn = () => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(section)})?.getClientRects().length)`);
     await becomes(drawn, true, 'B is drawn');
-    await menuOf(p, 'laptop', ids.b1); await choose(p, 'laptop', 'Move below More');
+    await chooseDossierPosition(p, 'laptop', ids.b);
     await until(async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.b] })).items[0].stack_position.below, 'Core holds B below More');
     await becomes(drawn, false, 'B is below a closed More');
     const linking = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
@@ -9217,7 +9344,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const section = `#messages .reply-stack[data-stack="${ids.b}"]`;
     const drawn = () => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(section)})?.getClientRects().length)`);
     await becomes(drawn, true, 'B is drawn');
-    await menuOf(p, 'laptop', ids.b1); await choose(p, 'laptop', 'Move below More');
+    await chooseDossierPosition(p, 'laptop', ids.b);
     await until(async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.b] })).items[0].stack_position.below, 'Core holds B below More');
     await becomes(drawn, false, 'B is below a closed More');
     const linking = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
@@ -9258,7 +9385,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const elsewhere = (kind, id, args) => control({ method: 'stack_act', sender: facts.actor, kind, message_id: id, operation_id: `${topic}-elsewhere-${n++}`, args });
     const more = () => p.evaluate(`(m=>m?{text:m.textContent,shown:m.getClientRects().length>0}:null)(document.querySelector('#messages .stack-more'))`);
     await becomes(drawn, true, 'B is drawn');
-    if (mine) { await menuOf(p, device, ids.b1); await choose(p, device, 'Move below More'); }
+    if (mine) await chooseDossierPosition(p, device, ids.b);
     else await elsewhere('stack.aside', ids.b, { through: await newest() });
     await until(below, 'Core holds B below More');
     await becomes(drawn, false, 'B is below a closed More');

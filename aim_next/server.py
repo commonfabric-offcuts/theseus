@@ -27,7 +27,7 @@ from .store import Store
 from .contract import LIMITS, Refusal, StoreError
 from .database_contention import ReadWaits, WINDOW_SECONDS, publish_read_refusals, refresh_after_ms
 from .effects_watch import WatchError
-from . import invite, read_connections, request_trace
+from . import invite, read_connections, request_trace, topic_open_timing
 from .live import LiveFeed, person_snapshot
 from .live_attention import LiveAttention
 from .media import INLINE_TYPES, PDF_TYPE
@@ -561,6 +561,8 @@ class Handler(BaseHTTPRequestHandler):
         timing = getattr(self, "_action_timing", {})
         if timing and not static:
             self.send_header("Server-Timing", ", ".join("%s;dur=%.3f" % (name, max(0, min(duration, 3600000))) for name, duration in timing.items()))
+            if status == 200 and getattr(self, "_opening_cache", None):
+                self.send_header("X-AIM-Opening-Cache", self._opening_cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -788,6 +790,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _run(self, action):
         self._action_timing = {}
+        self._opening_cache = None
         try:
             # Scope the label before dispatch, including any fast path for capabilities.
             # Each handler keeps its own context. Only the one running a shared read
@@ -882,6 +885,12 @@ class Handler(BaseHTTPRequestHandler):
             admission = self.server.read_admission
             arrived = None if admission is None else admission.clock()
             def view(store):
+                if value["name"] == "topic_opening":
+                    with topic_open_timing.observe_caches() as passes:
+                        answer = store.view(self.request_actor, value["name"], value["args"])
+                    if 1 <= len(passes) <= 2 and isinstance(answer, dict) and "error" not in answer:
+                        self._opening_cache = " ".join(f"{p.front}/{p.exchange}" for p in passes)
+                    return answer
                 if value["name"] == "health":
                     return store.view(self.request_actor, "health", value["args"], probe_passkey_helper=False)
                 if value["name"] in PEOPLE_VIEWS:
@@ -1660,7 +1669,11 @@ def create_people_listener(local, people_port, origin):
     people.people_bearer_key = secrets.token_bytes(32)
     people.ceremony_limits = CeremonyLimits()
     people.ceremony_slot = threading.BoundedSemaphore(1)
-    people.session_read_slots = threading.BoundedSemaphore(4)
+    session_slots = 4
+    people.session_read_slots = threading.BoundedSemaphore(session_slots)
+    # Sign-in checks can overlap both foreground and background views.
+    # Retain their peak together without changing either admission limit.
+    local.read_pool.idle_limit = session_slots + 2
     people.shared_reads = SharedReads()
     for name in ("started_ms", "busy_answers", "read_pool", "store_factory", "instance_id", "build", "csp", "max_json_bytes",
                  "request_timeout", "read_slots", "read_admission", "command_slots", "read_through_slots",

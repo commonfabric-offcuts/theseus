@@ -42,6 +42,22 @@ const confirm = f => {
   return {id:'m-real',topic_id:'t',seq:42,author_id:'person',author_kind:'human',body:f.item.snapshot.body,attachments:[],revision:1};
 };
 
+test('1876 only an empty pending pass can skip the feed scan', t => {
+  const f = fixture(t), needed = () => pending.needsPendingPaint(f.host, [f.editor], 't');
+  assert.equal(needed(), true, 'the first pending card has no retained node yet');
+  f.paint();
+  assert.equal(pending.needsPendingPaint(f.host, [], 'elsewhere'), true, 'navigation must clear the old card');
+  const sent = confirm(f);
+  assert.equal(needed(), true, 'a receipt alone does not retire a pending card');
+  assert.ok(pending.adoptPendingSend(f.host, [f.editor], sent, { topicId: 't', authority: pin }));
+  assert.equal(needed(), false, 'the same submission is already canonical');
+  const other = { ...f.item, id: 'other', status: 'refused', receipt: null };
+  f.editor.submissions.push(other);
+  assert.equal(needed(), true, 'another submission can still need a retry control');
+  other.detached = true;
+  assert.equal(needed(), false);
+});
+
 for (const status of ['preparing','prepared','confirmed']) test('1273 frozen message submission without reply_to targets its dossier ('+status+')',t=>{
   const f=fixture(t);f.item.sourceRef={kind:'message',id:'earlier-parent'};f.item.status=status;
   f.item.replySource={sourceRef:{...f.item.sourceRef},topicId:'t',destinationId:'t',whisper:false,authority:{...pin}};

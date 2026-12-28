@@ -7,9 +7,10 @@
 // repaintTimes.
 import { spokenNode, spokenTime } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
+import { on, repaint } from './repaint.mjs';
 import { presses } from './waiting-questions.mjs';
 import { ENDED, SOURCE, alsoWords, factParts, keptToRead, lampKind, lastLine, leadWords, lightName, shortPieces } from './outcome-light-words.mjs';
-import { BRING_BACK, BRING_BACK_BUSY, BRING_BACK_TITLE, wordButton } from './outcome-end.mjs';
+import { BRING_BACK, BRING_BACK_BUSY, BRING_BACK_TITLE, endDay, wordButton } from './outcome-end.mjs';
 
 const element = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -91,13 +92,48 @@ function stateWords(light, facts, open, place, hold) {
 // keeps it when it is drawn again, and the page does not move to it; focus
 // anywhere else is left alone. bringBack: given to the owner of an outcome he
 // archived or completed (item 404), a Bring back word beside "tony archived it".
-export function paintStanding(host, answer, { open, retry, outcome = '', place = null, bringBack = null } = {}) {
+export function paintStanding(host, answer, { open, retry, outcome = '', place = null, bringBack = null, compact = false, bringingBack = false } = {}) {
   const light = answer?.light ?? null, facts = Array.isArray(answer?.facts) ? answer.facts : [], also = Array.isArray(answer?.also) ? answer.also : [];
   const unreadable = !light || light.light === null;
   const focused = globalThis.document.activeElement ?? null;
   const held = focused && host.contains(focused) ? focused.dataset?.hold : undefined;
   let refocus = null;
   const hold = (key, node) => { node.dataset.hold = key; if (key === held) refocus ??= node; return node; };
+  const backButton = () => hold('bring-back', wordButton(document, {
+    word: bringingBack ? BRING_BACK_BUSY : BRING_BACK, title: BRING_BACK_TITLE, key: 'bring-back', busy: bringingBack,
+    onclick: button => {
+      button.textContent = BRING_BACK_BUSY; button.setAttribute('aria-disabled', 'true');
+      bringBack();
+    },
+  }));
+  if (compact) {
+    // Only an owner's ended target mounts this section inside the card.
+    // A failed light read can offer a retry there, never a stale action.
+    host.removeAttribute('data-standing-row');
+    const ended = !unreadable && bringBack && ENDED.includes(answer?.lead?.kind);
+    if (ended || (unreadable && retry)) {
+      const heading = element('h2', { id: 'standing-heading', className: 'sr-only', textContent: 'Where it stands' });
+      const state = element('span', { className: ended ? 'sr-only' : '' }, ...partsNodes(lightName(light)), '. ');
+      if (ended) {
+        const { kind, ms } = answer.lead;
+        host.dataset.standingRow = kind;
+        const summary = element('span', { className: 'end-summary' });
+        summary.setAttribute('aria-hidden', 'true');
+        summary.dataset.words = [kind === 'archived' ? 'Archived' : 'Completed', endDay(ms)].filter(Boolean).join(' · ');
+        const attribution = element('span', { className: 'sr-only' }, ...partsNodes(lastLine(answer).text));
+        // Keep a held press on the same button across independent light refreshes.
+        repaint(host, heading, state, element('p', { className: 'standing-last with-end' }, summary, attribution, ' ', backButton()));
+      } else {
+        host.dataset.standingRow = 'retry';
+        const again = hold('retry', element('button', { type: 'button', className: 'retry', textContent: 'Try again' }));
+        on(again, 'onclick', retry);
+        repaint(host, heading, state, again);
+      }
+      host.hidden = false;
+      if (held === 'retry' || held === 'bring-back') host.querySelector('button')?.focus({ preventScroll: true });
+      return;
+    }
+  }
   const more = [];
   const lead = leadWords(answer?.lead, facts, outcome);
   if (lead.length) more.push(element('p', { className: 'lead' }, ...partsNodes(lead)));
@@ -121,12 +157,8 @@ export function paintStanding(host, answer, { open, retry, outcome = '', place =
   ];
   const last = unreadable ? null : lastNode(answer, open, 'p', hold);
   if (last && bringBack && ENDED.includes(answer?.lead?.kind)) {
-    const button = hold('bring-back', wordButton(globalThis.document, { word: BRING_BACK, title: BRING_BACK_TITLE, key: 'bring-back', onclick: () => {
-      button.textContent = BRING_BACK_BUSY; button.setAttribute('aria-disabled', 'true');
-      bringBack();
-    } }));
     last.classList.add('with-end');
-    last.append(' ', button);
+    last.append(' ', backButton());
   }
   if (last) children.push(last);
   if (unreadable && retry) children.push(hold('retry', element('button', { type: 'button', className: 'retry', textContent: 'Try again', onclick: retry })));
@@ -137,8 +169,8 @@ export function paintStanding(host, answer, { open, retry, outcome = '', place =
 }
 
 // The panel when its read failed: no light, no guess, and a way to try again.
-export function paintStandingFailed(host, retry) {
-  paintStanding(host, { light: null, lead: { kind: 'unreadable' }, facts: [], also: [] }, { retry });
+export function paintStandingFailed(host, retry, compact = false) {
+  paintStanding(host, { light: null, lead: { kind: 'unreadable' }, facts: [], also: [] }, { retry, compact });
 }
 
 // On an outcome's page, other outcomes' questions in one quiet line:
