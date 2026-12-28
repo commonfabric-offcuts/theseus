@@ -31,6 +31,16 @@ async function check(page, { origin, actor }, engine, width, select = '') {
   if (await toggle.getAttribute('data-state') !== 'open') await press(toggle);
   await press(stack.locator('.stack-run[aria-expanded=false]'));
   await card('r1').locator(':scope > .message-folded').waitFor();
+  if (select) {
+    // The compact, read rows have no selectable body. Open both before
+    // arrival so a click to open them cannot release the pending fold.
+    for (const key of ['r2', 'r3']) {
+      const row = card(key).locator(':scope > .message-earlier');
+      if (await row.isVisible()) await press(row.locator('.folded-words'));
+      await card(key).locator(':scope > .message-preview').waitFor();
+    }
+    await page.mouse.move(1, 1);
+  }
   const record = stack.locator(':scope > .stack-record-toggle:visible');
   const snapshot = key => card(key).evaluate(node => {
     const section = node.closest('.reply-stack');
@@ -62,15 +72,25 @@ async function check(page, { origin, actor }, engine, width, select = '') {
       const range = document.createRange();
       range.selectNodeContents(text);
       const box = range.getBoundingClientRect();
-      return { x: end ? box.right - 1 : box.left + 1, y: box.top + box.height / 2 };
+      const x = end ? box.right - 1 : box.left + 1, y = box.top + box.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      if (!box.width || !box.height || !body.contains(hit)) {
+        throw Error(JSON.stringify({ text: text.data, box, x, y, hit: hit?.className }));
+      }
+      return { x, y };
     }, end);
     const start = await point('r2', false), end = await point('r3', true);
-    assert.ok(start.y > 0 && end.y > start.y && end.y < page.viewportSize().height);
+    assert.ok(start.y > 0 && end.y > start.y && end.y < page.viewportSize().height, JSON.stringify({ start, end }));
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
     await page.mouse.move(end.x, end.y, { steps: 14 });
     await page.mouse.up();
-    const selected = await page.evaluate(() => document.getSelection().toString());
+    const [selected, startId, endId] = await page.evaluate(() => {
+      const range = document.getSelection();
+      const id = node => node?.parentElement?.closest('.message-card')?.dataset.id;
+      return [range.toString(), id(range.anchorNode), id(range.focusNode)];
+    });
+    assert.deepEqual([startId, endId], [ids.r2, ids.r3]);
     assert.match(selected, /rrival reply 2[\s\S]+Arrival reply 3/);
     return selected;
   };
@@ -103,7 +123,7 @@ async function check(page, { origin, actor }, engine, width, select = '') {
   }
   const receive = async (key, name, count) => {
     const face = card(key).locator(key === 'r1' ? ':scope > .message-folded' : ':scope > .message-preview');
-    await face.evaluate(node => node.scrollIntoView({ block: 'center' }));
+    await (select === 'after' ? card('r2') : face).evaluate(node => node.scrollIntoView({ block: 'center' }));
     await card(key).evaluate(node => node.focus({ preventScroll: true }));
     await page.waitForFunction(() => !document.querySelector('.record-fold-space'));
     const before = await snapshot(key);
@@ -142,17 +162,28 @@ async function check(page, { origin, actor }, engine, width, select = '') {
       if (focused) releaseCount--;
       console.log(topic, 'focus at release', focusedId, 'expected Record', releaseCount);
     } else if (engine === 'webkit' && width === 390 && key === 'r1') {
-      const point = await page.evaluate(() => {
-        if (!navigator.maxTouchPoints) return null;
-        for (const y of [innerHeight / 2, innerHeight / 3, innerHeight * 2 / 3]) {
-          for (const x of [3, innerWidth - 4, 8, innerWidth - 9]) {
-            const hit = document.elementFromPoint(x, y);
-            if (hit && !hit.closest('.message-card, button, a, input, textarea, [role="button"], .stack-head')) return { x, y };
+      const point = await card(key).evaluate(node => {
+        const outside = target => target && !target.closest('.message-card, button, a, input, textarea, [role="button"], .stack-head');
+        // Check what WebKit actually delivers, including touch retargeting.
+        window.releaseTouches = [];
+        for (const type of ['touchstart', 'touchend']) {
+          window.addEventListener(type, event => {
+            window.releaseTouches.push([type, event.isTrusted, outside(event.target)]);
+          }, { capture: true, once: true, passive: true });
+        }
+        const box = node.getBoundingClientRect(), middle = Math.round(box.top + box.height / 2);
+        for (let distance = 0; distance < innerHeight; distance += 12) {
+          for (const y of [middle + distance, middle - distance]) {
+            if (y < 60 || y >= innerHeight - 60) continue;
+            for (const x of [3, innerWidth - 4, 8, innerWidth - 9]) {
+              if (outside(document.elementFromPoint(x, y))) return { x, y };
+            }
           }
         }
+        throw Error('No outside margin beside ' + JSON.stringify(box));
       });
-      assert.ok(point, 'touch viewport has a clear margin outside the reply');
       await page.touchscreen.tap(point.x, point.y);
+      assert.deepEqual(await page.evaluate(() => window.releaseTouches), [['touchstart', true, true], ['touchend', true, true]]);
       console.log(topic, 'touch release outside r1', point);
     } else await card(key).evaluate(node => node.blur());
     await stack.locator(`:scope > .stack-record-toggle[aria-label="${releaseCount} earlier messages"][aria-expanded=false]`).waitFor();
