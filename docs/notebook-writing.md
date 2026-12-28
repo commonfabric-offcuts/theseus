@@ -100,7 +100,9 @@ If Core confirms the save is absent and only the authority epoch changed
 after a restore, the writer retires the old request and keeps the latest
 local words. Further edits and reloads leave those words on the device.
 **Try again** reads the restored page and uses a fresh operation ID, its
-current revision and the new epoch. A subsequent conflicting edit still
+current revision and the new epoch. After another restore the writer
+reads that copy afresh, even if the kept words matched the previous
+backup. A subsequent conflicting edit still
 needs the writer’s choice. An uncertain receipt or damaged request stays
 on **Check again**.
 

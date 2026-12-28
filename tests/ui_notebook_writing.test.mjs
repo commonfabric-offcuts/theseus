@@ -313,6 +313,34 @@ test('2032 a backup restore keeps later words across openings until Try again sa
   assert.equal(f.source().body,'Kept through the restore');assert.equal(f.held(),null);
 });
 
+for (const clean of [true,false]) test('2032 a second restore rechecks the revision when kept words ' +
+  (clean ? 'matched the previous copy' : 'were still dirty'), async t => {
+  const {f,sent}=await interruptedSave(t);
+  f.bootstrap.authority.authority_epoch='e2';
+  for (let i=0;i<6;i++) f.revise({body:'Second copy'});
+  const w=await f.make();
+  assert.equal(w.base.revision,7);
+  const kept=clean ? 'Second copy' : 'Typing after the first restore';
+  w.edit({body:kept},w.capture());await w.serial;w.close();
+  assert.equal(w.dirty,!clean);assert.deepEqual(f.calls,[sent]);
+  assert.deepEqual(f.held().restoreAuthority,f.bootstrap.authority);
+
+  // Same device and identity, but a different backup was restored while closed.
+  const next=fixture(t);
+  next.bootstrap.authority.authority_epoch='e3';
+  next.revise({body:'Third copy'});next.revise({body:'Third copy'});
+  await next.store.put(f.held());
+  const reopened=await next.make();
+  assert.equal(reopened.base.revision,3);assert.equal(reopened.pageState.source_ref.revision,3);
+  assert.equal(reopened.value.body,kept);assert.equal(reopened.error,restoredNotice);
+  assert.equal(next.held().value.body,kept);assert.deepEqual(next.calls,[]);
+  await reopened.retry();
+  assert.equal(next.calls.length,1);assert.notEqual(next.calls[0].operation_id,sent.operation_id);
+  assert.deepEqual(next.calls[0].expected,{authority:next.bootstrap.authority,item_revision:3});
+  assert.equal(next.source().body,kept);assert.equal(next.source().source_ref.revision,4);
+  assert.equal(next.held(),null);
+});
+
 test('2032 an uncertain lookup stays pending until exact absence, and a failed restored page read cannot authorize a send', async t => {
   const {f,sent}=await interruptedSave(t),view=f.api.view;
   f.bootstrap.authority.authority_epoch='e2';

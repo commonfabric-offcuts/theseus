@@ -64,7 +64,7 @@ export class NotebookWriting {
     return { ...copy({ v: 1, binding: this.binding, base: this.base, value: this.value, pending: this.pending,
       ...(this.pending && this.reloadAttempt === this.pending.operation_id ? { reloadAttempt: this.reloadAttempt } : {}),
       ...(this.pending && this.reloadBusy === this.pending.operation_id ? { reloadBusy: this.reloadBusy } : {}),
-      ...(this.restoreState ? { restoreState: this.restoreState } : {}),
+      ...(this.restoreState ? { restoreState: this.restoreState, restoreAuthority: authority(this.bootstrap) } : {}),
       conflict: this.conflict, ...(this.saveRefusal ? { saveRefusal: this.saveRefusal, refusalOperation: this.refusalOperation } : {}),
       actionPending: this.actionPending, deleteUndo: this.deleteUndo, actionError:this.actionError, pageState:this.pageState, localVersion: this.localVersion }), images };
   }
@@ -120,7 +120,10 @@ export class NotebookWriting {
       if (held.saveRefusal) {
         this.error = this.saveRefusal = held.saveRefusal;
         this.refusalOperation = held.refusalOperation ?? null;
-        this.restoreState = held.restoreState ?? null;
+        // A second restore can lower the revision again, even if the words
+        // matched the previous copy when this journal was last written.
+        if (held.restoreState) this.restoreState = held.restoreState === 'ready' &&
+          same(held.restoreAuthority, authority(this.bootstrap)) ? 'ready' : 'unread';
       }
       // For permission and authority checks, access can change between visits.
       // Refusals are scoped to this opening. A fresh bootstrap and a new
