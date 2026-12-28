@@ -213,6 +213,44 @@ reset it. Each crossing and its notice are committed together, so reopening
 the runner on the same database cannot queue the same crossing again. The
 usual batching and receipt handling apply. Health notices link to Health.
 
+### A hosted seat that cannot be woken
+
+When a hosted claim with work waiting settles as `unavailable` or `error`,
+Health starts a 15-minute clock for that agent. It counts further refusals
+and keeps the latest fixed reason. Busy claims, expired leases, traffic to
+a turn that is still running and a failed turn itself do not start this
+clock or increase the count. An empty queue or a deliberate Stop cancels
+the clock before a page. A restart, connector check or replacement thread
+does not reset it. Health keeps the deadline even when no new claim arrives.
+
+If work still waits at the deadline, Theseus sends a private notice to
+`tony-hands` in an open Conversation the operator can read, preferring the
+release outcome. It also queues a Health notice for the hosted owner's
+configured Signal sender. Seats without owner controls use the instance
+owner channel. A named owner's notice never goes to another sender.
+The configured iMessage assistant goes first when several seats are due.
+Private work qualifies for the timer. Only the on-record count, seat,
+failed wake count and fixed explanation go in the notice. An unknown
+reason gets a generic explanation. No message or connector details travel
+with it.
+
+Each channel gets one notice per outage. A missing route retries after
+a minute while work waits. Core commits each successful post or queue
+entry with the incident. Signal uses its usual batching and receipt rules.
+After a page, draining the queue does not announce recovery. Only a wake
+that gets through closes the outage. For a hosted turn that means the
+agent acts in it or it completes. A handoff alone leaves the outage open.
+Health queues one recovery per notified channel and can retry it for up to
+24 hours. Ending the seat closes the record silently.
+
+Each seat keeps its latest notice identifier. A recovery displaces a delayed
+outage alert. A later outage that reaches 15 minutes displaces any pending
+recovery on both channels. Signal checks the identifier before it claims a
+batch and again before sending. A queued or definitely refused alert can
+travel above its recovery in the same message if both fit. An uncertain
+receipt stays on file and its text is never replayed. Other seats in a retry
+batch keep their notices and timing.
+
 An attempt is left unanswered when it got through to the agent with work
 waiting (below) and the agent recorded no command after its wake began: a
 notice accepted into its chat with work waiting, or a hosted turn that was
@@ -732,6 +770,18 @@ counts. The two optional Server-Timing durations sum observed samples across
 dispatches. Their sample counts show coverage and preserve the difference
 between an observed zero and a missing header. Store time includes work and lock
 wait. The build check keeps its own interval.
+
+For a successful single-dispatch `topic_opening` read, the server that ran
+the view can also report `transport.cache_passes`. The first entry describes
+the initial read. A second describes the fresh read under the exposure lock,
+even if another reader already recorded exposure. Each entry has only
+`front` and `exchange`. Each is `hit`, `miss` or `bypass` (no lookup).
+An expired front page is a miss. Exchange lookups include remembered
+oversized dossiers and can be `mixed` when some hit and others miss.
+These flags describe reuse. They contain no keys or identifiers.
+Missing flags mean unknown, including shared HTTP joiners, retries and
+older builds. Use the raw read alongside its Store duration. Speed and
+the aggregate transport summary do not use these flags.
 
 An authenticated opening that ends in failure or refusal can publish a private
 terminal observation. It has no destination or ready milestone, does not feed

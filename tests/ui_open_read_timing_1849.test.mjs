@@ -42,6 +42,53 @@ test('one shared opening read produces one dispatch and keeps measured zero', as
   assert.doesNotMatch(JSON.stringify(read), new RegExp(topic + '|private diagnostic|other'));
 });
 
+async function openingReport(header, { view = 'topic_opening', store = true, retry = false,
+  rollback = false, outcome } = {}) {
+  const { api, calls, recorder, scheduled } = fixture(count => {
+    if (retry && count === 1) return answer(503, 'SERVER_BUSY', '', false);
+    const response = answer(200, null, store ? 'aim_store;dur=0' : '');
+    if (header) response.headers.set('X-AIM-Opening-Cache', header);
+    return response;
+  });
+  let now = 0, row, confirmed = bootstrap.build;
+  recorder.start = 0;
+  recorder.perf = { timeOrigin: 1 };
+  recorder.clock = () => ++now;
+  recorder.modulesRan(null);
+  const result = await api.view(view, args, { retryBusy: 'opening', whileBusy: () => true });
+  assert.equal(result.instance_id, 'fixture');
+  assert.equal(calls.length, retry ? 2 : 1);
+  recorder.burstAnswered();
+  recorder.finish({ topicId: topic, messageCount: 1, build: bootstrap.build, serverBuild: bootstrap.build,
+    confirmedBuild: () => confirmed, current: () => true, send: value => { row = value; }, outcome });
+  if (rollback) confirmed = 'older-build';
+  await scheduled[0]();
+  assert.ok(row);
+  delete row.id;
+  return row;
+}
+
+test('cache flags preserve the opening answer, dispatch count and every timing mark', async () => {
+  const legacy = await openingReport(null);
+  const row = await openingReport('miss/mixed hit/hit');
+  assert.deepEqual(row.reads[0].transport.cache_passes, [
+    { front: 'miss', exchange: 'mixed' }, { front: 'hit', exchange: 'hit' },
+  ]);
+  delete row.reads[0].transport.cache_passes;
+  assert.deepEqual(row, legacy);
+  const one = await openingReport('hit/bypass');
+  assert.deepEqual(one.reads[0].transport.cache_passes, [{ front: 'hit', exchange: 'bypass' }]);
+});
+
+test('private, malformed and unattributable cache flags leave the existing sample intact', async () => {
+  for (const header of ['mixed/hit', 'miss/private', 'hit/hit, hit/hit', 'hit/hit hit/hit hit/hit', 'hit/hit/id']) {
+    assert.deepEqual(await openingReport(header), await openingReport(null));
+  }
+  for (const options of [{ view: 'topic' }, { store: false }, { retry: true }, { rollback: true }, { outcome: 'failed' }]) {
+    assert.deepEqual(await openingReport('miss/hit', options), await openingReport(null, options));
+  }
+});
+
 test('display retry has a distinct row and observed wait', async () => {
   const { api, calls, recorder } = fixture(count => count === 1 ? answer(500, 'REQUEST_UNCONFIRMED') : answer());
   await displayView(api, 'topic', args);
