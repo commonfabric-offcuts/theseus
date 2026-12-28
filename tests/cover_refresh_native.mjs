@@ -354,6 +354,7 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
     }, 'the same dossier exposes its refresh target');
     assert.equal(after.root, root);
     assert.ok(after.body && after.controls === after.body);
+    observations.push({ name: 'item 738 open Deep dive', topic, phase, after });
     await centre(p, where + ' ' + CONTROL);
     geometry(await look(p, where), device);
     return where;
@@ -367,7 +368,7 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
       const lines=sheet?.querySelectorAll('.refresh-request-line'), line=lines?.[0], time=line?.querySelector('time');
       if(glyph?.tagName!=='SPAN'||!time?.getClientRects().length||sheet.querySelector('.cover-refresh-status')?.textContent)return null;
       return {count:lines.length,words:line.textContent,ms:time.dataset.ms,stamp:time.dateTime,shown:time.textContent,
-        sameTarget:!!line.dataset.coverRefresh&&line.dataset.coverRefresh===glyph.closest('.cover-refresh')?.dataset.coverRefresh,
+        target:line.dataset.coverRefresh,glyphTarget:glyph.closest('.cover-refresh')?.dataset.coverRefresh,
         link:!!glyph.closest('a,[role="link"]')||!!glyph.querySelector('a,[role="link"]'),
         label:glyph.getAttribute('aria-label'),dots:glyph.querySelector('.item-waiting')?.getAttribute('aria-label')};
     })()`), 'pending span and timed line appear together with the error cleared');
@@ -398,7 +399,8 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
     assert.equal(refresh.observed_revision, request.expected.cover_revision);
     assert.equal(refresh.observed_revision, cover_revision);
     assert.equal(activity.count, 1);
-    assert.equal(activity.sameTarget, true);
+    assert.equal(activity.target, 'aim-next-cover-refresh:' + JSON.stringify([request.instance_id, facts.actor, root]));
+    assert.equal(activity.glyphTarget, activity.target);
     assert.equal(activity.link, false);
     assert.ok(activity.shown.trim());
     assert.equal(activity.ms, String(refresh.at_ms));
@@ -423,7 +425,7 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
       const topic = `refresh738-${failure}-${device}-${theme}`, ids = await setup(topic);
       if (failure === 'unavailable') await write(topic, ids.root, { stands: 'Human latest cover' }, 'human', facts.actor);
       if (failure === 'missing') await write(topic, ids.root, { stands: null, waiting: [], payload: null }, 'clear');
-      const before = await read(ids.root);
+      const openCover = await read(ids.root);
       const init = GATE + (failure === 'storage' ? `
 {const keep=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('aim-next-cover-refresh:'))throw Error('Fixture read-only storage');return keep.call(this,k,v)}}` : '');
       let p, closed = false;
@@ -446,6 +448,9 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
           await show(p, device, topic, ids, 'sheet');
           assert.deepEqual(p.errors, []); return;
         }
+        // Archive hides waiting questions and payload choice context. Compare
+        // the entire refusal in that state, then the entire open cover again.
+        const before = closed ? await read(ids.root) : openCover;
         const where = await recoverySheet(p, device, topic, ids.root, 'initial');
         if (failure === 'offline' || failure === 'lost') await p.evaluate(`window.coverGate=${JSON.stringify(failure)}`);
         await activate(p, device, where + ' ' + CONTROL, device === 'laptop');
@@ -461,6 +466,9 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
           await recoveryPending(p, device, where, ids.root, { sent, receipts });
           await assertWriting(p, 'sheet', heldWriting, 'lost response reload preserves writing and To');
           assert.equal(await p.evaluate('window.coverSends.length'), 0, 'reload reconciles without a duplicate prompt');
+          // Reload can start a finite transition on the next
+          // paint. Let that frame land before capture collects its animations.
+          await p.evaluate('new Promise(done => requestAnimationFrame(done))');
           await capture(p, topic + '-reload');
           observations.push({ name: 'item 738 actual lost receipt', topic, device, theme, sent, receipts, pending: await read(ids.root) });
           assert.deepEqual(p.errors, []); return;
@@ -480,7 +488,10 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
         await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
         await recoverySheet(p, device, topic, ids.root, 'refusal reload');
         await assertWriting(p, 'sheet', heldWriting, 'refused reload preserves exact writing and To');
-        if (failure === 'readonly') { await end('open'); closed = false; }
+        if (failure === 'readonly') {
+          await end('open'); closed = false;
+          assert.deepEqual(originalCover(await read(ids.root)), originalCover(openCover), 'reopening restores the full cover after refusal');
+        }
         if (failure === 'unavailable') {
           await write(topic, ids.root, { stands: 'Actual agent takes over' }, 'takeover');
           await until(async () => (await look(p, where)).words.includes('Actual agent takes over'), 'actual new writer reaches the page before a fresh deliberate retry');
