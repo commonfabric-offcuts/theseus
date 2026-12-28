@@ -82,6 +82,14 @@ function pressOf(doc) {
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 const POP_OUT_TOOL = '[data-card-tool="pop"], .stack-tools > .message-pop-out, .cover-window-tools > .cover-pop-out';
 
+// The author and count share the outer tab. Buttons inside it keep their own press.
+function dossierTab(host, at) {
+  const tab = at.closest?.('.stack-head:not(.stack-tab-details)');
+  if (!tab || !host.contains(at) || at.closest('.only-new')) return null;
+  const control = at.closest('a, button, [role=button], .stack-act, input, textarea, select, [contenteditable]');
+  return tab.contains(control) ? null : tab;
+}
+
 const READING_ACTION_ROW = ':scope > .message-reactions:has(>.message-card-tools)';
 const READING_GAP = 8, READING_FADE = 16;
 
@@ -175,7 +183,7 @@ export class MessageMenu {
   constructor({ host, cardLayer = null, feedTop = () => 0, messages, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, updateChoice = () => null, pinChoices, expand = () => {}, copy = () => {},
     clipped = () => false, showFull = async () => {}, keepChoice, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, emoji = null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
     Object.assign(this, { host, cardLayer, feedTop, messages, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, updateChoice, pinChoices, expand, copy, clipped, showFull, keepChoice, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
-    this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
+    this.lit = null; this.touch = pressOf(doc).touch; this.before = null; this.beforeTab = null;
     this.bar = this.buildBar();
     keepWindowOverlayScroll(this.bar, true);
     this.passages = new FeedPassages({ host, cardLayer, doc, lights: () => this.returns(), entryOf: target => this.entryOf(target) });
@@ -237,6 +245,7 @@ export class MessageMenu {
       const pill = event.target.closest?.('[data-reply-pill]');
       this.pillPress = pill && { pill, edit: pill.hasAttribute('data-edit-pill') };
       reverseTab = null; this.touch = event.pointerType === 'touch'; this.before = this.lit;
+      this.beforeTab = this.touch && doc.activeElement?.matches?.('.stack-head') ? doc.activeElement : null;
       touchPopPress = this.touch && Boolean(event.target.closest?.(POP_OUT_TOOL));
       if (touchPopPress) event.preventDefault();
       cardToolInput(this.touch);
@@ -292,6 +301,13 @@ export class MessageMenu {
       // drawn whole under Only new, light first as any card's does.
       if (onEarlierRow(entry, event.target)) return;
       if (event.target.closest?.('[data-card-image-control], .stack-name, .stack-pen')) return;
+      // claim focuses the tab and clears the card light. Only a tap that
+      // began on the already selected tab should reach headClick and fold.
+      const tab = this.touch && event.detail ? dossierTab(host, event.target) : null;
+      if (tab?.closest('.reply-stack')?.dataset.fold === 'open') {
+        if (tab !== this.beforeTab) { event.preventDefault(); event.stopPropagation(); }
+        return;
+      }
       // A message folded to its row unfolds at the first tap (reply-stacks.mjs).
       // A focused row can have lost its light to the pointer. Restore it on
       // touch so the bar appears when the row opens, even without a focusin.
@@ -584,10 +600,7 @@ export class MessageMenu {
     const at = target?.nodeType === 1 ? target : target?.parentElement, focused = this.doc.activeElement;
     if (!at || at.closest('.message-changes-toggle, .message-edit-history-button, .message-edit-in-card, .dossier-end-status, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji, .message-card-reply, [data-card-tool]') ||
         writing(at) || writing(focused) || focused?.isContentEditable || this.doc.getSelection?.()?.isCollapsed === false) return;
-    const tab = selectDossier && this.host.contains(at) && !at.closest('.only-new')
-      ? at.closest('.stack-head:not(.stack-tab-details)') : null;
-    const control = tab && at.closest('a, button, [role=button], .stack-act, input, textarea, select, [contenteditable]');
-    const title = tab && !tab.contains(control) ? tab : null;
+    const title = selectDossier ? dossierTab(this.host, at) : null;
     const header = title ?? at.closest('.stack-toggle');
     const entry = header ? null : this.entryOf(at);
     const stop = header ?? (entry && (cardIn(entry).hidden ? entry.querySelector('.fold-line') : cardIn(entry)));

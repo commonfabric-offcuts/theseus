@@ -1027,9 +1027,10 @@ their acts.
   line, as a folded message reads but saying nothing of a fold, since none is
   made. The first message instead shows whole under its tab, or as its saved
   personal folded row (1101), so its drawn fold and Fold menu agree. The keys go on to the
-  first of them when they were on the row; a tap lights nothing, so on a phone
-  the dossier's tab still lights at its first tap and acts at the next, as on
-  any open dossier. A message the reader folded keeps
+  first of them when they were on the row. A tap on the row lights nothing.
+  On a phone, the first tap on an open dossier's tab selects the dossier.
+  A second tap on that same tab folds it to latest and unread. Neither tap
+  lights the opening message. A message the reader folded keeps
   its own row and a starred one shows whole. A press on a row (one tap on a
   phone) shows that message whole in its place, its images with it, and from
   there it opens in the Reader as any card does. Under Only new, which shows

@@ -62,6 +62,12 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
   doc.getElementById = id => doc.body.querySelector('#' + id);
   const main = make('main', '', doc.body); main.id = 'main';
   const host = make('div', '', main); host.id = 'messages';
+  // A stopped capture still runs the other listeners on the same host.
+  const captures = [], listen = host.addEventListener.bind(host);
+  host.addEventListener = (type, fn, capture) => {
+    if (type === 'click' && capture) captures.push(fn);
+    listen(type, fn, capture);
+  };
   const rail = make('aside', 'rail', doc.body); rail.id = 'rail';
   const link = make('a', '', rail); link.setAttribute('href', '?topic=B');
   const head = make('h1', '', main);
@@ -97,8 +103,14 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
     for (const l of listeners.filter(l => l.type === 'pointermove')) l.fn({ target, pointerType: 'mouse', screenX: ++move.x, screenY: 10, buttons: 0 });
   };
   move.x = 0;
-  const pointerDown = target => { for (const l of listeners.filter(l => l.type === 'pointerdown')) l.fn({ target, pointerType: 'mouse', screenX: 10, screenY: 10 }); };
-  return { doc, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, make, move, native: () => native };
+  const pointerDown = (target, pointerType = 'mouse') => { for (const l of listeners.filter(l => l.type === 'pointerdown')) l.fn({ target, pointerType, screenX: 10, screenY: 10 }); };
+  function captureClick(target, detail = 1) {
+    const event = { target, detail, defaultPrevented: false, stopped: false,
+      preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+    for (const fn of captures) fn(event);
+    return [event.defaultPrevented, event.stopped];
+  }
+  return { doc, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, captureClick, make, move, native: () => native };
 }
 
 test('1972 opening reactions, deferred clipping and window repaint each read one fresh feed map', async () => {
@@ -209,6 +221,51 @@ test('1331 a click on tab metadata selects the whole dossier and its Reply', () 
   assert.equal(f.doc.activeElement === tab, true);
   f.press();
   assert.deepEqual(f.calls, [['reply', 'H', 'H']]);
+});
+
+test('2025 an open tab selects the dossier, then lets the next touch reach its fold without lighting a card', () => {
+  const f = fixture();
+  f.section.dataset.fold = 'open';
+  const tab = f.make('span', 'stack-head', f.h);
+  const details = f.make('span', 'stack-head stack-tab-details', tab);
+  const who = f.make('span', 'stack-who', details), count = f.make('span', 'stack-count', details);
+  const lit = [], light = f.menu.light.bind(f.menu);
+  f.menu.light = entry => { if (entry) lit.push(entry.dataset.id); light(entry); };
+  f.pointerDown(who, 'touch');
+  assert.deepEqual(f.captureClick(who), [true, true], 'first touch stops before the card click');
+  assert.equal(f.doc.activeElement === tab, true);
+  f.pointerDown(count, 'touch');
+  f.doc.body.focus(); // Focus can change between pointerdown and click.
+  assert.deepEqual(f.captureClick(count), [false, false], 'second touch on another part of the same tab reaches headClick');
+  assert.deepEqual(lit, [], 'neither touch lit the opening, even transiently');
+  const other = f.make('span', 'stack-head', f.a);
+  other.focus(); f.pointerDown(count, 'touch');
+  tab.focus(); // Native focus on the new tab cannot count as the previous selection.
+  assert.deepEqual(f.captureClick(count), [true, true], 'another tab cannot arm this tab');
+  f.h.focus(); f.menu.light(f.h);
+  f.pointerDown(count, 'touch');
+  assert.deepEqual(f.captureClick(count), [true, true], 'a selected message is not a selected tab');
+  assert.equal(f.menu.lit, null);
+  f.head.focus(); f.pointerDown(who);
+  assert.deepEqual(f.captureClick(who), [false, false], 'a mouse click acts immediately');
+});
+
+test('2025 tapping a separate control or the opening message keeps its own action', () => {
+  const f = fixture();
+  f.section.dataset.fold = 'open';
+  const tab = f.make('span', 'stack-head', f.h);
+  for (const target of [f.make('span', 'stack-name', tab), f.make('span', 'stack-act stack-star', tab), f.toggle]) {
+    f.head.focus(); f.pointerDown(target, 'touch');
+    assert.deepEqual(f.captureClick(target), [false, false], target.className);
+  }
+  for (const cls of ['message-author', 'message-body']) {
+    const target = f.make('span', cls, f.h);
+    tab.focus(); f.menu.light(null); f.pointerDown(target, 'touch');
+    assert.deepEqual(f.captureClick(target), [true, true], cls);
+    assert.equal(f.menu.lit === f.h, true, 'the message can still take its own light');
+    f.pointerDown(target, 'touch');
+    assert.deepEqual(f.captureClick(target), [false, false], cls);
+  }
 });
 
 test('784 current outlined message wins over stale focus, including a suppressed rail focus ring', () => {
