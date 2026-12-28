@@ -295,8 +295,21 @@ export function earlierOf(stack, level, { held = null } = {}) {
   return all.length > RECENT ? all.slice(0, all.length - RECENT) : [];
 }
 
+// A message whose tells or asks name the reader stays whole in an open dossier
+// until the reader folds it: their own fold on it, or Fold through over it,
+// which records the same personal fold (1101). Reading, replying, reacting and
+// Mark read never release it. A message to everyone names no one, and the
+// reader's own messages are not addressed to them; both keep the ordinary
+// rules, and so does a message its author withdrew or that was removed.
+export function staysForReader(item, viewer) {
+  return viewer !== null && viewer !== undefined && item.author_id !== viewer &&
+    item.addressees?.includes(viewer) === true && actsOf(item).folded !== true &&
+    !item.withdrawal && !item.removal && !item.withheld;
+}
+
 // Item 556: retain the first message and the useful points in the loaded
 // conversation. An answer whose parent is off the page stands on its own.
+// A message that stays for the reader (staysForReader) is one of those points.
 export function importantOpenMessages(stack, { viewer = null, unread = () => false } = {}) {
   const all = [stack.head, ...stack.replies];
   const loaded = new Set(all.map(item => item.id)), keep = new Set([stack.head.id]);
@@ -307,7 +320,8 @@ export function importantOpenMessages(stack, { viewer = null, unread = () => fal
   };
   for (const item of all) {
     if (unread(item)) withParent(item);
-    if (actsOf(item).starred || item.reactions?.thumbs?.length || item.reactions?.answers?.length) keep.add(item.id);
+    if (actsOf(item).starred || item.reactions?.thumbs?.length || item.reactions?.answers?.length ||
+      staysForReader(item, viewer)) keep.add(item.id);
     if (compareReplies(item, newest, stack.dossier) > 0) newest = item;
     if (viewer !== null && item.author_id === viewer && (!own || item.seq > own.seq)) own = item;
   }
@@ -318,7 +332,9 @@ export function importantOpenMessages(stack, { viewer = null, unread = () => fal
 
 // An arrival takes one snapshot of the visible conversation. Read receipts
 // between arrivals can release a card for the next snapshot, never this one.
-export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () => false, waiting = () => false }) {
+// stays(item): a card the caller keeps out of the Record whatever its receipt,
+// as an open dossier does for a message that names the reader (staysForReader).
+export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () => false, waiting = () => false, stays = () => false }) {
   const recent = [stack.head, ...stack.replies];
   if (!recent.some(item => arrivals.has(item.id))) return null;
   recent.sort((a, b) => b.seq - a.seq);
@@ -329,7 +345,7 @@ export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () 
     const fresh = unread(item);
     // A pending question is lifted from the archive only while it waits.
     // It still counts as unread when picking the author's newest read row.
-    if (fresh && !waiting(item) || inUse(item)) keep.add(item.id);
+    if (fresh && !waiting(item) || inUse(item) || stays(item)) keep.add(item.id);
     if ((own && item.seq <= own.seq) || item.author_id === viewer) continue;
     if (authors.size < 3) authors.add(item.author_id);
     if (authors.has(item.author_id) && !fresh && !newestRead.has(item.author_id)) {

@@ -31,7 +31,7 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 import { cardIn, opened } from './fold.mjs';
 import { revealDossierFrame } from './fold-motion.mjs';
 import { afterPaint, onLayout, swipeLanding } from './after-paint.mjs';
-import { archiveOrder, closedStarOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival } from './stack-order.mjs';
+import { archiveOrder, closedStarOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival, staysForReader } from './stack-order.mjs';
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { dossierPreview, foldedMessagePreview } from './message-preview.mjs';
@@ -2394,6 +2394,9 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   // Its wait is temporary in either case, independent of the folded rows.
   const waiting = item => item !== stack.head && waitingForReader(item, state.viewer);
   const ids = arrivals && foldReadOnArrival(stack, arrivals, {
+    // Open, a message that names the reader stays out of the Record until the
+    // reader folds it. A closed dossier keeps the ordinary rule.
+    stays: item => level === 'open' && staysForReader(item, state.viewer),
     viewer: state.viewer, waiting, unread: item => state.headerUnread(item) ||
       arrivals.has(item.id) && !item.addressees?.length,
     inUse: item => {
@@ -2401,7 +2404,12 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
       return held(item) || Boolean(entry && (entry.contains(doc.activeElement) || ranges.some(range => range.intersectsNode(entry))));
     },
   });
-  if (ids) {
+  // An arrival that folds nothing in an open dossier leaves it drawn as it was:
+  // its row for earlier replies stays, and with it the way to load them. A
+  // Record that already exists, or one that empties later, is not touched.
+  const nothingFolded = ids && !ids.size && level === 'open' &&
+    !state.arrivalFolds.has(stack.id) && !state.deferredArrivalFolds.has(stack.id);
+  if (ids && !nothingFolded) {
     const fold = { archive: ids, ids: new Set(ids), shown: new Set() };
     for (const item of stack.replies) if (waiting(item)) fold.ids.delete(item.id);
     if (state.deferredArrivalFolds.has(stack.id)) state.deferredArrivalFolds.set(stack.id, fold);
@@ -2673,7 +2681,10 @@ function paintStack(section, stack, byId, context) {
     const displayed = row.items.some(item => item.id === state.heldReply ||
       state.writing.has(item.id) || item.yours?.note === true || item.yours?.reply === true);
     if (displayed) { grouped.view.open.add(row.id); row.open = true; }
-    const members = row.items.map(item => ({ kind: 'reply', item, exchange: row.id, exchangeHidden: !row.open && !item.acts?.starred }));
+    // A settled exchange keeps a star in view, and in an open dossier a message that names the
+    // reader too: its author settling the exchange is not the reader folding the message.
+    const members = row.items.map(item => ({ kind: 'reply', item, exchange: row.id,
+      exchangeHidden: !row.open && !item.acts?.starred && !(drawnOpen && staysForReader(item, state.viewer)) }));
     return [{ kind: 'exchange', row }, ...(row.open ? editMarkerRows(members.flatMap(withJoin), { ...stack, replies: row.items }, null) : members)];
   });
   const exchangeHeading = grouped && paintExchangeHeading(section, grouped, context);
