@@ -1120,18 +1120,45 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await control({ method: 'stack_act', sender: facts.actor, kind: 'message.star', message_id: ids.middle, operation_id: topic + '-star', args: { starred: true } });
       const p = await open(topic, device, topic, ids.root); await dossierOpen(p, device, ids.root);
       const full = await p.evaluate(`(()=>{const ids=${JSON.stringify(ids)},c=id=>document.querySelector('#messages .message-card[data-id="'+id+'"]'),single=c(ids.single),s=getComputedStyle(single);
-        return {bodies:[ids.root,ids.middle,ids.last].map(id=>{const e=c(id).querySelector('.message-preview');return e.getClientRects().length>0&&getComputedStyle(e).display!=='none'}),
-          echo:c(ids.last).previousElementSibling?.matches('.reply-echo')&&c(ids.last).hasAttribute('data-reply-echo'),
+        const echo=c(ids.last).previousElementSibling,author=echo?.querySelector('.reply-echo-author'),excerpt=echo?.querySelector('.reply-echo-excerpt');
+        const visible=e=>e&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0&&getComputedStyle(e).visibility==='visible'&&getComputedStyle(e).opacity!=='0';
+        return {bodies:[ids.root,ids.middle,ids.last].map(id=>visible(c(id).querySelector('.message-preview'))),
+          echo:echo?.matches('button.reply-echo')&&c(ids.last).hasAttribute('data-reply-echo')&&[echo,author,excerpt].every(visible)
+            &&[author.dataset.words,excerpt.dataset.words.startsWith('Dossier original words.')],
           single:{stack:single.closest('.reply-stack[data-single=true][data-placed=false]')?.dataset.stack,padding:parseFloat(s.paddingTop),folded:single.dataset.folded==='true'},overflow:document.documentElement.scrollWidth>innerWidth}})()`);
       assert.deepEqual(full.bodies, [true,true,true], 'all original and reply words stay shown when open');
-      assert.equal(full.echo, true, 'a sibling reply retains its provenance line between the faces');
+      assert.deepEqual(full.echo, [other,true], 'the visible sibling echo names the original author and quotes the root, not the preceding reply');
       assert.deepEqual(full.single, { stack:ids.single,padding:16,folded:false }, 'a single message keeps its normal box and behavior');
       assert.equal(full.overflow, false, 'no horizontal overflow');
-      // Focus is setup; the actual x key must refuse folding a star in Core.
-      await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.middle))}).focus()`); await p.key('x');
-      assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.middle))}).dataset.folded==='true'`), false, 'a starred message never folds');
-      const acts = await view('message_acts', { topic_id: topic });
-      assert.equal(acts.items.find(item => item.message_id === ids.middle).acts.folded, false, 'no fold was recorded for the star');
+      const targets = [ids.root, ids.middle, ids.last, ids.single];
+      const saved = async () => {
+        const { items } = await view('message_acts', { topic_id: topic });
+        return targets.map(id => {
+          const a = items.find(item => item.message_id === id)?.acts;
+          return [a?.starred ?? false, a?.folded ?? false, a?.fold_revision ?? 0];
+        });
+      };
+      const drawn = () => p.evaluate(`${JSON.stringify(targets.map(card))}.map(sel=>document.querySelector(sel).dataset.folded==='true')`);
+      const pressX = async (id, starred) => {
+        const sel = JSON.stringify(card(id));
+        assert.deepEqual(await p.evaluate(`(()=>{const e=document.querySelector(${sel});e.focus();
+          return [e===document.activeElement,e.querySelector('.card-star')?.getAttribute('aria-pressed')]})()`),
+          [true,String(starred)], 'the intended card has focus and its saved star state');
+        await p.key('x');
+        await until(() => p.evaluate(`window.fetchesOut===0&&new Promise(done=>requestAnimationFrame(()=>
+          requestAnimationFrame(()=>done(window.fetchesOut===0))))`), 'the key and any resulting fold have settled');
+      };
+      const before = await saved();
+      assert.deepEqual(before, targets.map(id => [id === ids.middle,false,0]), 'only the middle reply is starred and none has folded');
+      assert.deepEqual(await drawn(), [false,false,false,false]);
+      await pressX(ids.middle, true);
+      assert.equal(await p.evaluate(`!!document.querySelector(${JSON.stringify(card(ids.middle) + ' .starred-fold-feedback')})?.getClientRects().length`),
+        true, 'X explains on the starred card why it stays open');
+      assert.deepEqual(await drawn(), [false,false,false,false], 'X leaves the star and all its neighbours open');
+      assert.deepEqual(await saved(), before, 'no fold revision or star changed on any card');
+      await pressX(ids.last, false);
+      await becomes(saved, targets.map(id => [id === ids.middle,id === ids.last,Number(id === ids.last)]), 'the same X saves exactly one fold on the unstarred sibling');
+      await becomes(drawn, [false,false,true,false], 'only that sibling folds on screen');
       await dossierToggle(p, device, ids.root);
       await becomes(() => dossierLevel(p, ids.root), 'folded', 'the chevron folds the dossier');
       await dossierOpen(p, device, ids.root);
@@ -7424,10 +7451,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const ringy = (x, y, screen = image) => screen.pixel(Math.floor(inside(x, box.innerWidth) * scale), Math.floor(inside(y, box.innerHeight) * scale))
       .every((v, i) => Math.abs(v - (screen === image ? box.ring : probeColor)[i]) <= 24);
     // The runs of the ring's colour along a line, each [first, last] in CSS pixels.
-    const runs = (from, to, point) => {
+    const runs = (from, to, point, confirmProbe = true) => {
       const out = [];
       for (let v = Math.floor(from); v <= Math.ceil(to); v++) {
-        if (!ringy(...point(v)) || !ringy(...point(v), probe)) continue;
+        if (!ringy(...point(v)) || (confirmProbe && !ringy(...point(v), probe))) continue;
         if (out.length && out.at(-1)[1] === v - 1) out.at(-1)[1] = v; else out.push([v, v]);
       }
       return out;
@@ -7475,7 +7502,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     need(read.across.length === 2 && band(read.across[0], box.left - 2, box.left) && band(read.across[1], box.right, box.right + 2),
       `${at}: across ${key} the ring shows once at each side, on its edges: runs ${JSON.stringify(read.across)}, ${says}`);
     if (box.last !== null && box.last + 3 < box.innerHeight) {
-      read.below = runs(box.last + .5, box.last + 2.5, y => [mid, y]);
+      // This strip is text-free. A stray fixed-colour rule would not follow the probe.
+      read.below = runs(box.last + .5, box.last + 2.5, y => [mid, y], false);
       need(!read.below.length, `${at}: no ring is drawn below the dossier's last card while ${key} is lit: ${says}`);
     }
     observations.push({ name: 'stack lit ring', engine, at, key, ring: box.ring, down: read.down, across: read.across, scrollsInPlace: box.scrollsInPlace, scrollTop: box.scrollTop, problems });
@@ -8222,7 +8250,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // earlier message's row once the row is opened, stays shown where it was. Changing the dossier's state counts them
   // again. At a laptop's width and 390, 375 and 320 on a phone.
   await check('reading stacks a message arriving in an open dossier hides nothing being read: the seven are counted when it opened, the row and the cards stay where they were, and changing its state counts again', async () => {
-    const arrivalSeed = (topic, n) => seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Arrival root.\nIts second line.' }],
+    const arrivalSeed = (topic, n) => seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Arrival root.\nIts second line.', read: true }],
       ...Array.from({ length: n - 1 }, (_, k) => [`r${k + 1}`, { sender: k % 2 ? 'aim-ux' : other, join: k === 1, reply_to: 'root', addressees: [facts.actor], body: `Arrival reply ${k + 1}.`, read: true }])]);
     const arrive = async (topic, root, name) => (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-${name}`, topic_id: topic, source: 'topic', sender: other,
       addressees: [facts.actor], reply_to: root, body: `Arrives while a card is read (${name}).` })).result.message_id;
@@ -8275,11 +8303,17 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await expandRuns(q, device, b.root, numberedReplies(b, 9));
       await becomes(async () => (await earlierLook(q, b)).messages, pagedRows(9).map(m => m === 'r1:row' ? 'r1:folded' : m),
         `${at}: the run opens in order with its first reply still folded`);
+      // Unlike the focused opening above, this read opening goes into the Record.
+      // Check its tab and the closed Record count as well as every retained face.
+      const record = () => q.evaluate(`[...document.querySelectorAll('#messages .reply-stack[data-stack="${b.root}"] > .stack-record-toggle')]
+        .filter(e=>e.getClientRects().length).map(e=>[e.getAttribute('aria-expanded'),e.getAttribute('aria-label')])`);
       const first = await readDuring(q, ten, b, 'r1', '.message-folded', 'n1');
-      assert.deepEqual(first.slice(1), ['r1:folded', 'r8:card', 'r9:card', 'n1:card'],
+      assert.deepEqual(first, ['root:tab', 'r1:folded', 'r8:card', 'r9:card', 'n1:card'],
         `${at}: only the held row, the latest read from each author and the arrival remain outside the Record`);
+      assert.deepEqual(await record(), [['false','7 earlier messages']], 'the opening and r2 through r7 entered the Record');
       const second = await readDuring(q, ten, b, 'r9', '.message-preview', 'n2');
-      assert.deepEqual(second.slice(-3), ['r9:card', 'n1:card', 'n2:card'], `${at}: both arrivals follow the card being read`);
+      assert.deepEqual(second, ['root:tab', 'r8:card', 'r9:card', 'n1:card', 'n2:card'], `${at}: both arrivals follow the card being read and the other author stays visible`);
+      assert.deepEqual(await record(), [['false','8 earlier messages']], 'only the released r1 joined the Record');
       assert.deepEqual(q.errors, []); await q.close();
     }
   });
@@ -8345,7 +8379,15 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const ids = await seed(topic, seeds);
     await dossierFold(topic, ids.folded);
     // The fixture names each image after the message it came with (its seed's place): which message carries which.
-    const carrier = Object.fromEntries(seeds.flatMap(([key, more], n) => (more.attachments ?? []).map((_, k) => [`${topic}-${n}-media-${k}`, ids[key]])));
+    const carrier = Object.fromEntries(seeds.flatMap(([key, more], n) => (more.attachments ?? []).map((item, k) =>
+      item.image ? [`${topic}-${n}-media-${k}`, ids[key]] : null).filter(Boolean)));
+    const checkReads = async (p, device) => {
+      const { reads, rail } = await p.evaluate(`({reads:window.mediaReads,rail:[...document.querySelectorAll('.things-thumbs a[data-rail-image]')]
+        .filter(a=>a.getClientRects().length&&a.querySelector('img.image-thumb')).map(a=>a.dataset.railImage)})`);
+      const expected = Object.keys(carrier).filter(id => carrier[id] !== ids.folded || (device === 'laptop' && rail.includes(id)));
+      assert.deepEqual(reads.map(r => r.media_id).sort(), expected.sort(), `${device}: exactly one request per visible image, including any visible rail tile`);
+      for (const read of reads) assert.deepEqual(read.source_ref, { kind: 'message', id: carrier[read.media_id] }, `${device}: ${read.media_id} is read through its own message`);
+    };
     const THUMB_SIZE_PX = 1.5, THUMB_SQUARE_PX = .75, THUMB_EDGE_PX = 1.5; // Engine-tolerant bounds; a shrunken square still fails.
     // Each image read the page makes, as it sends it; with window.refuseMedia, Theseus's refusal of that image.
     const READS = `(()=>{window.mediaReads=[];const f=window.fetch;window.fetch=function(input,init){let b=null;
@@ -8373,9 +8415,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await dossierTheme(p, 'light');
       }
       // Each picture was read through the message that carries it, and nothing else was read.
-      const reads = await p.evaluate('window.mediaReads');
-      assert.ok(reads.length >= 3, `${device}: the thumbnails were read: ${JSON.stringify(reads)}`);
-      for (const read of reads) assert.deepEqual(read.source_ref, { kind: 'message', id: carrier[read.media_id] }, `${device}: ${read.media_id} is read through its own message`);
+      await checkReads(p, device);
       // The plain card is as it was: its author line and its words, nothing after them.
       assert.deepEqual(await p.evaluate(`[...document.querySelector(${JSON.stringify(card(ids.plain))}).children].filter(e=>e.getClientRects().length).map(e=>e.className).filter(c=>/card-images/.test(c))`), [], `${device}: a message with no image draws no thumbnails`);
       // The Reader keeps Open for each attachment, an image's and a file's alike.
@@ -8397,6 +8437,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await showRows(refused, 'laptop', ids.root, [ids.two, ids.plain, ids.file, ids.folded, ids.last]);
     await becomes(() => thumbs(refused), want((await thumbs(refused)).rail, true), 'a refused image shows its name and no picture; the others show');
     await shot(refused, 'card-thumbs-refused-laptop');
+    await checkReads(refused, 'laptop');
     await refused.close();
   });
 
@@ -8417,20 +8458,19 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       ...Array.from({ length: 10 }, (_, n) => [`r${n + 1}`, { sender: n % 2 ? 'aim-ux' : other, reply_to: 'root', addressees: [facts.actor], body: `Reply ${n + 1}, with a picture.`, read: true, ...pic(n + 20) }])];
     // Each image read the page makes, by its media id, as it sends it; and how many are out unanswered.
     const READS = `(()=>{window.mediaReads=[];window.mediaOut=0;const f=window.fetch;window.fetch=function(input,init){let read=null;
-      try{const u=typeof input==='string'?input:input.url;if(u.endsWith('/api/media/read'))read=JSON.parse(init.body).media_id}catch(e){}
+      try{const u=typeof input==='string'?input:input.url;if(u.endsWith('/api/media/read'))read=JSON.parse(init.body)}catch(e){}
       const answer=f.call(this,input,init);if(read!==null){window.mediaReads.push(read);window.mediaOut++;const back=()=>{window.mediaOut--};answer.then(back,back)}
       return answer}})();
       (()=>{window.namesShown={};const each=()=>{for(const h of document.querySelectorAll('#messages .card-image')){const n=h.querySelector(':scope > .card-image-name'),b=h.getBoundingClientRect();
         if(n&&n.getClientRects().length&&h.getClientRects().length&&b.bottom>0&&b.top<innerHeight){const k=h.dataset.key.slice(h.dataset.key.lastIndexOf(':')+1);window.namesShown[k]=(window.namesShown[k]||0)+1}}
         requestAnimationFrame(each)};requestAnimationFrame(each)})()`;
-    // The squares in view that drew their image's name in some frame since the last look (every image here comes, so
-    // a name drawn is a picture on its way drawn as if refused), sampled each frame just before it is painted.
-    const named = async p => p.evaluate('(()=>{const out=window.namesShown;window.namesShown={};return out})()');
+    // Keep all sampled frames for the visit. A filename drawn even once while
+    // a page is loading must still fail the next settled observation.
     // Every thumbnail square in the page: its image's media id, its message, whether it is drawn (has a box), where,
     // whether a picture was ever asked for (its img) and shows, and its name; every image read so far; and the images
     // the right rail shows, which it reads for itself (things-rail.mjs) and are no card's reads.
-    const LOOK = `(()=>{const media=k=>k.slice(k.lastIndexOf(':')+1),out={H:innerHeight,reads:window.mediaReads.slice(),out:window.mediaOut,hosts:[],
-        rail:[...document.querySelectorAll('.things-thumbs img.image-thumb')].map(i=>media(i.dataset.key))};
+    const LOOK = `(()=>{const media=k=>k.slice(k.lastIndexOf(':')+1),out={H:innerHeight,requests:window.mediaReads.slice(),names:window.namesShown,out:window.mediaOut,hosts:[],
+        rail:[...document.querySelectorAll('.things-thumbs a[data-rail-image]')].filter(a=>a.getClientRects().length&&a.querySelector('img.image-thumb')).map(a=>a.dataset.railImage)};
       for(const h of document.querySelectorAll('#messages .card-image')){const b=h.getBoundingClientRect(),i=h.querySelector(':scope > img'),k=h.dataset.key;
         out.hosts.push({media:media(k),message:h.closest('.message-card').dataset.id,drawn:h.getClientRects().length>0,top:b.top,bottom:b.bottom,
           asked:Boolean(i),picture:Boolean(i&&!i.hidden&&i.naturalWidth>0),name:h.getAttribute('aria-label'),filename:h.querySelector(':scope > .card-image-name').textContent,title:h.title,role:h.getAttribute('role')})}
@@ -8438,12 +8478,6 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     // Drawn within half a window of the window, give or take slack pixels at its edges.
     const near = (look, h, slack) => h.drawn && h.bottom > -look.H / 2 - slack && h.top < look.H * 1.5 + slack;
     const inView = (look, h) => h.drawn && h.bottom > 4 && h.top < look.H - 4;
-    // Settled: no read out, every square asked for shows its picture, and every square drawn near the window does.
-    const settle = async (p, at) => {
-      let look;
-      await until(async () => { look = await p.evaluate(LOOK); return look.out === 0 && look.hosts.every(h => (!h.asked || h.picture) && (!near(look, h, -4) || h.picture)); }, `${at}: every picture asked for has come`);
-      return look;
-    };
     // What a look read for cards since before (the reads of images the right rail shows aside): no square read
     // twice, nothing read but squares drawn near the window (slack pixels either way), and every square drawn well
     // inside that span read, by its card or the rail; a square never drawn never read. Returns the cards' reads.
@@ -8455,7 +8489,6 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const counts = { at, squares: look.hosts.length, drawn: look.hosts.filter(h => h.drawn).length, near: look.hosts.filter(h => near(look, h, 0)).length,
         cardReadsNow: got.length, cardReadsAll: cards.length, railReads: look.reads.length - cards.length };
       observations.push({ name: 'card thumbnails read near the window', engine, ...counts }); console.log('card thumbnails near: ' + JSON.stringify({ engine, ...counts }));
-      assert.equal(new Set(cards).size, cards.length, `${at}: no card's picture is read twice: ${JSON.stringify(cards)}`);
       assert.deepEqual(got.filter(media => !look.hosts.find(h => h.media === media)?.drawn), [], `${at}: no picture is read for a card shown as a row or hidden: ${JSON.stringify(counts)}`);
       assert.deepEqual(got.filter(media => !allowed.has(media)), [], `${at}: nothing is read but the cards drawn near the window: ${JSON.stringify(counts)}`);
       assert.deepEqual(missed, [], `${at}: every card drawn near the window is read: ${JSON.stringify(counts)}`);
@@ -8479,6 +8512,22 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         opening = items[0].id;
       });
       const media = Object.fromEntries(seeds.map(([key], n) => [key, `${topic}-${n}-media-0`]));
+      const carrier = new Map(Object.entries(media).map(([key, id]) => [id, ids[key]]));
+      // Check the full network history before separating the visible laptop
+      // rail from card reads. Both surfaces share an image cache.
+      const settle = async (page, at) => {
+        let look;
+        await until(async () => { look = await page.evaluate(LOOK); return look.out === 0 && look.hosts.every(h => (!h.asked || h.picture) && (!near(look, h, -4) || h.picture)); }, `${at}: every picture asked for has come`);
+        assert.deepEqual(look.names, {}, `${at}: no in-view square flashed its filename while loading`);
+        if (device === 'phone') assert.deepEqual(look.rail, [], 'no laptop rail read exemption on a phone');
+        look.reads = look.requests.map(r => r.media_id);
+        assert.equal(new Set(look.reads).size, look.reads.length, `${at}: no duplicate reads across cards and rail: ${JSON.stringify(look.reads)}`);
+        for (const request of look.requests) {
+          assert.ok(carrier.has(request.media_id), `${at}: unexpected picture ${request.media_id}`);
+          assert.deepEqual(request.source_ref, { kind:'message', id:carrier.get(request.media_id) }, `${at}: ${request.media_id} came from its own message`);
+        }
+        return look;
+      };
       for (const key of ['s2', 's5', 's15']) await dossierFold(topic, ids[key]);
       const p = await open(topic, device, topic, ids.root, READS);
       // A card's picture as the page holds it: read for that card (not the right rail's), and showing.
@@ -8494,7 +8543,6 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       assert.ok(atLoad.length <= 15 && look.hosts.some(h => near(look, h, -4) && h.picture), `${device}: at load only the cards near the window are read, ${atLoad.length} of 30 for cards alone`);
       for (const key of ['s2', 's5', 's15', 'r1', 'r2', 'r3']) if (!look.hosts.find(h => h.media === media[key])?.drawn) assert.ok(!atLoad.includes(media[key]), `${device}: ${key}, not drawn as a card, is not read`);
       shown(look, `${device} at load`);
-      assert.deepEqual(await named(p), {}, `${device} at load: no square in view draws its image's name while its picture is on the way`);
       // Follow the two real dossier cursors and account for the reads made
       // approaching each button separately from those made after admission.
       let before;
@@ -8520,13 +8568,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         .sort((a, b) => far(look.hosts.find(h => h.media === media[b])) - far(look.hosts.find(h => h.media === media[a])))[0];
       assert.ok(furthest && !near(look,look.hosts.find(h=>h.media===media[furthest]),4), `${device}: a distant unread card remains after paging`);
       before = look.reads;
-      await named(p);
       await centre(p, card(ids[furthest]));
       look = await settle(p, `${device} scrolled to ${furthest}`);
       const scrolled = fresh(look, before, `${device} scrolled to ${furthest}`);
       assert.ok(pictured(look, furthest) && (look.rail.includes(media[furthest]) || scrolled.includes(media[furthest])), `${device}: ${furthest}'s picture is read once it is near, and shows`);
       shown(look, `${device} scrolled to ${furthest}`);
-      assert.deepEqual(await named(p), {}, `${device} scrolled to ${furthest}: no square in view draws its image's name while its picture is on the way`);
       for (const theme of ['light', 'dark']) { await dossierTheme(p, theme); await shot(p, `card-thumbs-near-${device}-${theme}`); }
       await dossierTheme(p, 'light');
       // A folded message (one the right rail does not show), brought into view, reads nothing; unfolded, it reads its own picture.
