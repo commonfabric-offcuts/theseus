@@ -8264,7 +8264,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       // the row itself, as for the seven-card renderer, and the actual words
       // on a full card. In both cases the named face must remain visible.
       const r=(e.matches('.message-folded')?c:e).getBoundingClientRect();
-      return {id:c.dataset.id,root:c.closest('.reply-stack').dataset.stack,top:Math.round(r.top),
+      return {id:c.dataset.id,root:c.closest('.reply-stack').dataset.stack,top:r.top,
         visible:r.bottom>0&&r.top<innerHeight,focused:c.contains(document.activeElement)}})()`);
     const readDuring = async (p, topic, ids, key, face, name) => {
       const id = ids[key];
@@ -8273,10 +8273,25 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await atRest(p, card(id) + ' > ' + face);
       const before = await place(p, id, face);
       assert.deepEqual(before, { id, root:ids.root, top:before?.top, visible:true, focused:true }, `${topic}: reading ${key}`);
+      const above = () => p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(card(id))});
+        return [...c.closest('.reply-stack').querySelectorAll('.message-card, .stack-earlier')]
+          .filter(e=>e.getClientRects().length&&(e.matches('.stack-run')||e.compareDocumentPosition(c)&Node.DOCUMENT_POSITION_FOLLOWING))
+          .map(e=>[e.dataset.id??e.textContent,e.getBoundingClientRect().top])})()`);
+      const prior = key === 'root' ? null : await above();
+      if (key === 'r1') assert.deepEqual(prior.map(row=>row[0]), [ids.root, (await earlierLook(p, ids)).button]);
       ids[name] = await arrive(topic, ids.root, name);
       await until(async () => (await earlierLook(p, ids)).messages.at(-1) === name + ':card', `${topic}: ${name} joins the same dossier last`);
       await atRest(p, card(id) + ' > ' + face);
-      assert.deepEqual(await place(p, id, face), before, `${topic}: the same ${key} face stays at its reading position`);
+      // Compare CSS positions directly. A fraction of a pixel can cross a
+      // rounding boundary, and rounding can also hide a shift over 1px.
+      const held = await place(p, id, face);
+      assert.deepEqual(held, { ...before, top:held?.top }, `${topic}: the same ${key} face stays visible and focused`);
+      assert.ok(Math.abs(held.top-before.top)<=1, `${topic}: ${key} moved from ${before.top} to ${held.top}`);
+      if (prior) {
+        const after = await above();
+        assert.deepEqual(after.map(row=>row[0]), prior.map(row=>row[0]));
+        for (const [i, row] of prior.entries()) assert.ok(Math.abs(after[i][1]-row[1])<=1, `${topic}: ${row[0]} stays in place`);
+      }
       return (await earlierLook(p, ids)).messages;
     };
     for (const device of Object.keys(DEVICES)) for (const width of device === 'phone' ? [390, 375, 320] : [1280]) {
@@ -8303,17 +8318,27 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await expandRuns(q, device, b.root, numberedReplies(b, 9));
       await becomes(async () => (await earlierLook(q, b)).messages, pagedRows(9).map(m => m === 'r1:row' ? 'r1:folded' : m),
         `${at}: the run opens in order with its first reply still folded`);
-      // Unlike the focused opening above, this read opening goes into the Record.
-      // Check its tab and the closed Record count as well as every retained face.
+      // The earlier-replies run waits for focus to leave. The Record then
+      // applies the arrival snapshot, including the read opening.
       const record = () => q.evaluate(`[...document.querySelectorAll('#messages .reply-stack[data-stack="${b.root}"] > .stack-record-toggle')]
         .filter(e=>e.getClientRects().length).map(e=>[e.getAttribute('aria-expanded'),e.getAttribute('aria-label')])`);
-      const first = await readDuring(q, ten, b, 'r1', '.message-folded', 'n1');
-      assert.deepEqual(first, ['root:tab', 'r1:folded', 'r8:card', 'r9:card', 'n1:card'],
-        `${at}: only the held row, the latest read from each author and the arrival remain outside the Record`);
-      assert.deepEqual(await record(), [['false','7 earlier messages']], 'the opening and r2 through r7 entered the Record');
-      const second = await readDuring(q, ten, b, 'r9', '.message-preview', 'n2');
-      assert.deepEqual(second, ['root:tab', 'r8:card', 'r9:card', 'n1:card', 'n2:card'], `${at}: both arrivals follow the card being read and the other author stays visible`);
-      assert.deepEqual(await record(), [['false','8 earlier messages']], 'only the released r1 joined the Record');
+      const release = async (key, face, count, expected) => {
+        const before = await place(q, b[key], face);
+        await q.evaluate(`document.querySelector(${JSON.stringify(card(b[key]))}).blur()`);
+        await becomes(record, [['false', `${count} earlier messages`]], `${at}: the closed Record updates after releasing ${key}`);
+        await atRest(q, card(b[key]) + ' > ' + face);
+        assert.deepEqual((await earlierLook(q, b)).messages, expected, `${at}: exact faces after release`);
+        const after = await place(q, b[key], face);
+        assert.ok(after?.visible && !after.focused && Math.abs(after.top-before.top)<=1, `${at}: release retains the reading anchor`);
+      };
+      const expanded = (await earlierLook(q, b)).messages;
+      assert.deepEqual(await readDuring(q, ten, b, 'r1', '.message-folded', 'n1'), [...expanded, 'n1:card']);
+      assert.deepEqual(await record(), [], 'the opening and expanded replies stay in view');
+      const first = ['root:tab', 'r1:folded', 'r8:card', 'r9:card', 'n1:card'];
+      await release('r1', '.message-folded', 7, first);
+      assert.deepEqual(await readDuring(q, ten, b, 'r9', '.message-preview', 'n2'), [...first, 'n2:card']);
+      assert.deepEqual(await record(), [['false','7 earlier messages']], 'the Record waits for the second release');
+      await release('r9', '.message-preview', 8, ['root:tab', 'r8:card', 'r9:card', 'n1:card', 'n2:card']);
       assert.deepEqual(q.errors, []); await q.close();
     }
   });
@@ -8323,11 +8348,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   await check('reading stacks on a phone the first tap on an open dossier\'s tab lights it, whether its first message shows whole, as the tab alone behind the earlier-messages row, or as that row opened; the next tap folds it', async () => {
     const tabSeed = (topic, n) => seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Tab root.' }],
       ...Array.from({ length: n - 1 }, (_, k) => [`r${k + 1}`, { sender: other, reply_to: 'root', addressees: [facts.actor], body: `Tab reply ${k + 1}.`, read: true }])]);
-    const topics = { 'stack-tab-7': await tabSeed('stack-tab-7', 7), 'stack-tab-15': await tabSeed('stack-tab-15', 15) };
+    // The second tap saves a fold. Every pair needs a fresh dossier so no
+    // previous width or view can change the opening for the next pair.
     for (const width of [390, 375, 320]) for (const state of ['seven', 'closed', 'opened']) {
-      const topic = state === 'seven' ? 'stack-tab-7' : 'stack-tab-15';
-      const ids = topics[topic], at = `${width}px, ${state}`;
-      const p = await open(`stack-tab-${state}-${width}`, 'phone', topic, ids.root);
+      const topic = `stack-tab-${state}-${width}`, at = `${width}px, ${state}`;
+      const ids = await tabSeed(topic, state === 'seven' ? 7 : 15);
+      const p = await open(topic, 'phone', topic, ids.root);
       await p.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
       await dossierOpen(p, 'phone', ids.root);
       await initialRun(p, ids, state === 'seven' ? 'r6' : 'r14');
