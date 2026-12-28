@@ -792,6 +792,16 @@ When Combine transfers a current ordinary offer for one exact carry, the
 combine record keeps the link to its source. A resumed landing rechecks
 that source’s evidence and latest Audit verdict before merge.
 
+One ordinary piece can carry up to eight items in piece order. Each item
+needs a current independent Audit ship verdict for the same review round
+and the same frozen or carried commit. A hold on any member stops the
+offer. For a multi-item piece, `ordinary_merge` binds the offer message to
+the verified merge and its ordered parents (live, carry). Combine transfers
+the entire ordered list. Checks and publication verify that list again.
+The landing folder uses the first item number. Set `items` in `SPEC.json`
+to the full list and prepare one card per item. Only groups of separate
+pieces use `source_piece_ids`, with one item per source.
+
 The Now response's `facts.release_options` compares the earliest ready
 ordinary fix with the next ordinary companion when the release slot is free.
 It uses the open pieces already read for the board and the typical durations

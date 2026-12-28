@@ -152,6 +152,48 @@ class VerifyPublishedRelease(unittest.TestCase):
                 patch.object(verification, 'read_command', return_value=remote):
             return verification.verify(self.settings, folder, 498, 9)
 
+    def test_five_item_piece_rechecks_the_transferred_offer_even_on_publication_retry(self):
+        folder = self.source()
+        self.serve()
+        spec = json.loads((folder / 'SPEC.json').read_text())
+        items = [498, 499, 500, 502, 501]
+        spec.update(items=items, piece='p-source', topic='t-piece')
+        self.write(folder / 'SPEC.json', spec)
+        self.records[0]['items'] = items
+        train = json.loads((folder / 'TRAIN.json').read_text())
+        train['items'] = [dict(train['items'][0], item=n) for n in items]
+        train.update(kind='ordinary', ordinary_piece=True)
+        self.write(folder / 'TRAIN.json', train)
+        self.records[0]['measurements'] = {'train': json.loads((folder / 'TRAIN.json').read_text())}
+        merge = train['merge_commit']
+        receipt = {'parents': [self.base, spec['source']], 'merge_commit': merge, 'offer_message_id': 'm-offer'}
+        self.write(folder / 'ORDINARY-MERGE.json', receipt)
+        offer = dict(items=items, status='ready', message_id='m-offer', base=self.base, head=spec['source'],
+                     source_piece_id='p-source', merge_commit=merge)
+        piece = dict(kind='release', items=items, release_number=9, commit=merge, topic={'id': 't-piece'}, landing_offer=offer)
+        saved = folder / 'ITEM-STAGE-PREDEPLOY.json'
+        self.write(saved, {'item': {'piece': piece}})
+        self.assertEqual(self.verify(folder)['items'], items)
+        self.write(folder / 'SPEC.json', dict(spec, kind='judged-first'))
+        self.write(folder / 'TRAIN.json', dict(train, kind='judged-first'))
+        with self.assertRaisesRegex(verification.Refused, 'publication kind'):
+            self.verify(folder)
+        self.write(folder / 'SPEC.json', spec)
+        self.write(folder / 'TRAIN.json', train)
+        offer['items'] = sorted(items)
+        self.write(saved, {'item': {'piece': piece}})
+        with self.assertRaisesRegex(verification.Refused, 'bound items'):
+            self.verify(folder)
+        offer['items'] = items
+        self.write(saved, {'item': {'piece': piece}})
+        train['items'][-1]['approved_head'] = self.base
+        self.write(folder / 'TRAIN.json', train)
+        with self.assertRaisesRegex(verification.Refused, 'saved train'):
+            self.verify(folder)
+        self.records[0]['measurements']['train'] = train
+        with self.assertRaisesRegex(verification.Refused, 'same carry'):
+            self.verify(folder)
+
     def test_group_checks_both_approved_carries_and_every_served_asset(self):
         folder = self.source(group=True)
         prefix, responses = self.serve()

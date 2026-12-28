@@ -33,8 +33,10 @@ GROUP_ORDINARY = 'source_piece_ids' in SPEC
 if GROUP_ORDINARY:
     from landing_path_reading import Recorder, _atomic_write, _json_bytes
     from release_group import checked_group, clear_unmerged_gate, current_options, group_folder, resumed_group
-PAIRED_ORDINARY = KIND == 'ordinary' and len(ITEMS) == 2 and not GROUP_ORDINARY
-pair_offer_message = None
+if KIND == 'ordinary' and not decisions.valid_ordinary_items(ITEMS, group=GROUP_ORDINARY):
+    raise SystemExit('REFUSED: the ordinary landing needs distinct positive item numbers within the release limit')
+MULTI_ITEM_ORDINARY = KIND == 'ordinary' and len(ITEMS) > 1 and not GROUP_ORDINARY
+piece_offer_message = None
 group_offer = None
 
 def now(): return datetime.datetime.now().astimezone().isoformat()
@@ -62,7 +64,7 @@ def item(name):
 def require_offer(observed):
     if KIND != 'ordinary':
         return
-    refusal = decisions.ordinary_offer_refusal(observed, SOURCE, BASE)
+    refusal = decisions.ordinary_offer_refusal(observed, SOURCE, BASE, ITEMS)
     if refusal:
         raise RuntimeError(refusal)
 
@@ -92,15 +94,17 @@ def require_deploy_resources(receipt):
         save(receipt, reading)
 
 def before_merge(attempt):
-    global pair_offer_message, group_offer
+    global piece_offer_message, group_offer
     require_deploy_resources('DEPLOY-RESOURCES-PREMERGE.json')
     receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
-    observed = item(receipt)
-    if GROUP_ORDINARY:
+    if GROUP_ORDINARY or MULTI_ITEM_ORDINARY:
         pr = read_pr()
         if ((pr['number'], pr['state'], pr['headRefOid'], pr['baseRefName'], pr['baseRefOid'])
                 != (PR, 'OPEN', SOURCE, BRANCH, BASE) or remote_base() != BASE):
-            raise RuntimeError('The group pull request or release predecessor changed before merge admission')
+            raise RuntimeError('The pull request or release predecessor changed before merge admission')
+    # Read the offer after the remote checks, which can wait through several retries.
+    observed = item(receipt)
+    if GROUP_ORDINARY:
         group_offer, comparison = read_group_offer()
         packet = {'offer': group_offer, 'comparison': comparison}
         path = OUT / 'GROUP-PREMERGE.json'
@@ -119,9 +123,9 @@ def before_merge(attempt):
         carry_read = decisions.message_from_read([json.loads(line) for line in raw.splitlines() if line.strip()],
                                                  ref['id'])
     authority = decisions.merge_authority(SPEC, observed, REUSE_COMBINE, carry_read)
-    if PAIRED_ORDINARY:
-        pair_offer_message = observed['piece']['landing_offer']['message_id']
-        return authority, pair_offer_message
+    if MULTI_ITEM_ORDINARY:
+        piece_offer_message = observed['piece']['landing_offer']['message_id']
+        return authority, piece_offer_message
     return authority
 
 def stage(name, argv):
@@ -209,6 +213,8 @@ try:
     run([sys.executable, '-IB', str(KIT / 'rehearsal_checks.py'), str(WT), guard['checkout']])
     sys.path.insert(0,guard['checkout'])
     from tools import deploy as deployment, releases, train
+    if MULTI_ITEM_ORDINARY and not callable(getattr(releases, 'approved_piece_items', None)):
+        raise RuntimeError('Install a release guard supporting ordered multi-item pieces before merging')
     if GROUP_ORDINARY:
         if not callable(getattr(releases, 'shipped_group', None)):
             raise RuntimeError('Install a release guard with approved group ordering before merging an ordinary group')
@@ -261,8 +267,10 @@ try:
         assert ((current.get('piece') or {}).get('topic') or {}).get('id')==TOPIC, ('SPEC topic is not the piece\'s build topic', TOPIC, ((current.get('piece') or {}).get('topic') or {}).get('id'))
     # A release piece fable has already combined is reused as it stands: its number, members, source commit and stage are
     # checked here, before any effect, and no ENTER-WAIT or second combine is attempted on it.
-    if PAIRED_ORDINARY and REUSE_COMBINE:
-        raise RuntimeError('The ordinary pair must transfer its offer when it combines the verified GitHub merge')
+    if KIND == 'ordinary' and not GROUP_ORDINARY and release_piece_record.get('items') != ITEMS:
+        raise RuntimeError('The piece must name all landing items in order')
+    if MULTI_ITEM_ORDINARY and REUSE_COMBINE:
+        raise RuntimeError('The multi-item piece must transfer its offer when it combines the verified GitHub merge')
     if REUSE_COMBINE:
         assert str(release_piece_record.get('release_number'))==str(RELEASE), ('release piece number', release_piece_record.get('release_number'), RELEASE)
         expected_release_commits = (group_resume_merge,) if GROUP_ORDINARY else (None, SOURCE)
@@ -294,7 +302,9 @@ try:
     if GROUP_ORDINARY:
         group_carries = git('show', '-s', '--format=%P', SOURCE).split()
         group = (SOURCE, group_carries, ITEMS)
-    items, _ = deployment.shipped_between(deploy_config, BASE, pre, group=group)
+    items, commits = deployment.shipped_between(deploy_config, BASE, pre, group=group)
+    if MULTI_ITEM_ORDINARY:
+        items = releases.approved_piece_items(commits, pre, ITEMS)
     if items != ITEMS:
         raise RuntimeError(f'Prospective merge ships Pipeline items {items}. Landing expects {ITEMS}.')
     if not group_resume_merge:
@@ -408,7 +418,9 @@ try:
         group_logs = [run(releases.log_argv(WT, BASE, carry, topo_order=True)) for carry in group_carries]
         items, _ = releases.shipped_group(log, merge, SOURCE, ITEMS, group_logs)
     else:
-        items, _ = releases.shipped(log)
+        items, commits = releases.shipped(log)
+        if MULTI_ITEM_ORDINARY:
+            items = releases.approved_piece_items(commits, merge, ITEMS)
     assert items == ITEMS, items
     if GROUP_ORDINARY:
         comparison = json.loads((OUT/'GROUP-PREMERGE.json').read_text())['comparison']
@@ -420,11 +432,13 @@ try:
                     'items':train_items,'hosted_run':None,'judgment':JUDGMENT}
     if GROUP_ORDINARY:
         train_record['ordinary_group'] = True
+    if MULTI_ITEM_ORDINARY:
+        train_record['ordinary_piece'] = True
     if 'lookahead' in SPEC:
         train_record['lookahead'] = SPEC['lookahead']
     save('TRAIN.json', train_record)
     phase='combine'
-    if not (PAIRED_ORDINARY or GROUP_ORDINARY):
+    if not (MULTI_ITEM_ORDINARY or GROUP_ORDINARY):
         stage('STAGE-NOTE.json', ['stage-note',PIECE,REVIEW]) if PIECE else save('STAGE-NOTE.json',{'skipped':'no piece'})
     if PIECE and REUSE_COMBINE:
         existing_piece = release_piece_record['id']
@@ -436,9 +450,9 @@ try:
     elif PIECE:
         extra = []
         selected_pieces = PIECE
-        if PAIRED_ORDINARY:
+        if MULTI_ITEM_ORDINARY:
             # merge_pull already verified both parents and the exact carried tree.
-            save('ORDINARY-MERGE.json', {'offer_message_id': pair_offer_message, 'parents': [BASE, SOURCE], 'merge_commit': merge})
+            save('ORDINARY-MERGE.json', {'offer_message_id': piece_offer_message, 'parents': [BASE, SOURCE], 'merge_commit': merge})
             extra = ['--ordinary-merge', str(OUT/'ORDINARY-MERGE.json')]
         if GROUP_ORDINARY:
             _atomic_write(OUT/'ORDINARY-GROUP.json', _json_bytes(
@@ -450,9 +464,9 @@ try:
                                      '--topic',TOPIC,'--commit',merge,*extra]), 'combine refused'
         current=item('COMBINE-READBACK.json')
         release_piece=current['piece']['id']
-        if PAIRED_ORDINARY or GROUP_ORDINARY:
+        if MULTI_ITEM_ORDINARY or GROUP_ORDINARY:
             refusal = (decisions.ordinary_group_transfer_refusal(current, SPEC, merge, group_offer) if GROUP_ORDINARY
-                       else decisions.ordinary_pair_transfer_refusal(current, SPEC, merge, pair_offer_message))
+                       else decisions.ordinary_pair_transfer_refusal(current, SPEC, merge, piece_offer_message))
             if refusal:
                 raise RuntimeError(refusal)
             # The release owns this progress note. Changing the source here
@@ -470,10 +484,10 @@ try:
         host_policy=deployment.runner_policy(deploy_config,merge)
         save('RUNNER-POLICY-PREDEPLOY.json',host_policy)
         if host_policy['kind']=='restart' and not waited_before_merge: wait_boundary(INSTANCE, SETTINGS['seat'])
-        if PAIRED_ORDINARY or GROUP_ORDINARY:
+        if MULTI_ITEM_ORDINARY or GROUP_ORDINARY:
             current = item('ITEM-STAGE-PREDEPLOY.json')
             refusal = (decisions.ordinary_group_transfer_refusal(current, SPEC, merge, group_offer) if GROUP_ORDINARY
-                       else decisions.ordinary_pair_transfer_refusal(current, SPEC, merge, pair_offer_message))
+                       else decisions.ordinary_pair_transfer_refusal(current, SPEC, merge, piece_offer_message))
             if refusal or (current.get('stage') or {}).get('stage_id') != 'checks':
                 raise RuntimeError(refusal or 'The release left Checks before deploy')
         phase='deploy'

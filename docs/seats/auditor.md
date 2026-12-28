@@ -86,9 +86,11 @@ the placeholders with the item number, review round and full audited SHA.
 (codex) ship — item N, round R at <sha>
 ```
 
-For a hold, replace `ship` with `hold`. For an ordinary piece with two items,
-use `N and M` in place of `N`. Both need a current ship verdict on the same
-audited head and review round. A hold on either item holds the pair.
+For a hold, replace `ship` with `hold`. Each verdict names one item or
+two items (`N and M` in place of `N`). For an ordinary piece of up to
+eight items, send separate verdicts until every member is covered. All
+must have current ship verdicts on the same audited head and review round.
+A hold on any member holds the piece.
 
 Say what you checked and give the finding if any. Read your reply back,
 acknowledge the delivery, and return the turn.

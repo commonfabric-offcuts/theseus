@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
+import decisions  # noqa: E402
 import startup_archive_carry  # noqa: E402
 from cleanup_released_work import releases  # noqa: E402
 from aim_next.ordinary_landing import VERDICT  # noqa: E402
@@ -251,6 +252,24 @@ def verify(settings, folder, item, release):
     rows = train['items']
     require([row['item'] for row in rows] == items, 'The approved train items differ from the release')
     approved = [row['approved_head'] for row in rows]
+    measured = (record.get('measurements') or {}).get('train') or {}
+    if len(items) > 1 and 'source_piece_ids' not in spec:
+        kind = spec.get('kind', 'ordinary')
+        require(train.get('kind') == kind and measured.get('kind', kind) == kind,
+                'The publication kind differs from the deployed train')
+        require(measured.get('items', rows) == rows and measured.get('ordinary_piece') == train.get('ordinary_piece'),
+                'The saved train differs from the deployed train')
+    if train.get('ordinary_piece') or measured.get('ordinary_piece'):
+        require(len(items) > 1 and 'source_piece_ids' not in spec and train.get('kind') == 'ordinary',
+                'The deployment names a single multi-item ordinary piece')
+    if len(items) > 1 and 'source_piece_ids' not in spec and train.get('kind') == 'ordinary':
+        # Verify independently of the publisher, including recovery from a saved dossier.
+        transfer = read_json(folder / 'ORDINARY-MERGE.json')
+        saved = (folder / 'ITEM-STAGE-PREDEPLOY.json').read_text()
+        observed = json.JSONDecoder().raw_decode(saved)[0]['item']
+        problem = decisions.ordinary_receipt_refusal(observed, spec, transfer, merge)
+        require(not problem, problem)
+        require(all(head == source for head in approved), 'The ordinary train must name the same carry for every item')
     original = spec.get('approved_head') or source
     if 'source_piece_ids' not in spec:
         approved.append(original)

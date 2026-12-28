@@ -222,6 +222,8 @@ def _identity(record, full):
         items = [item["item"] for item in train["items"]]
         if "group_head" in train:
             _require(items == record["items"], "group items differ from the approved release order")
+        elif train.get("ordinary_piece"):
+            _require(items == record["items"], "piece items differ from the approved release order")
         else:
             _require(sorted(items) == sorted(record["items"]), "train items differ from shipped items")
     else:
@@ -301,6 +303,17 @@ def shipped(log_text):
     Raises Malformed naming the commit whose Pipeline or Train-Item: Revert trailer does not name item numbers."""
     commits = _pipeline_commits(log_text)
     return _active_items(commits), commits
+
+
+def approved_piece_items(commits, merge, approved):
+    """A partial claim in an earlier fix must not move that item ahead of its approved position."""
+    if (not 2 <= len(approved) <= train_check.MAX_ORDINARY_GROUP_ITEMS or len(set(approved)) != len(approved)
+            or not commits or commits[-1]["commit"] != merge or commits[-1]["items"] != approved
+            or any(row["commit"] == merge for row in commits[:-1])):
+        raise Malformed("the piece merge must name exactly the approved Pipeline items in order")
+    if any(row["reverts"] for row in commits) or set(_active_items(commits)) != set(approved):
+        raise Malformed("the ordinary piece history has unexpected Pipeline items or reverts")
+    return list(approved)
 
 
 def shipped_group(log_text, merge, group_head, approved, carry_logs):
@@ -409,6 +422,8 @@ def train_measurements(train):
         result["train"]["base_move"] = train["base_move"]
     if "group_head" in train:
         result["train"]["group_head"] = train["group_head"]
+    if train.get("ordinary_piece"):
+        result["train"]["ordinary_piece"] = True
     if "scoped" in train:
         result["scoped"] = train["scoped"]
     return result
