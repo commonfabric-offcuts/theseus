@@ -185,8 +185,12 @@ export async function savedInlineReply851Checks(
 
         await into(p, device, field('second'));
         await centre(p, `#reply-${ids.second}-send`); await press(p, device, `#reply-${ids.second}-send`);
-        await until(async () => (await view('topic_messages', { topic_id: topic, direction: 'before', limit: 50 })).items.some(m => m.body === bodies.second), 'actual Core publication');
+        const sentId = await until(async () => (await view('topic_messages', { topic_id: topic, direction: 'before', limit: 50 })).items
+          .find(m => m.author_id === facts.actor && m.reply_to === ids.second && m.body === bodies.second)?.id, 'actual Core publication');
         await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(field('second'))})?.getClientRects().length`), 'confirmed send closes its field');
+        // The composer hides before the feed has finished applying the send.
+        await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(sentId))})) && window.fetchesOut === 0`),
+          'the sent reply is in the feed and the page has finished its reads before reload');
         await reload();
         await until(() => p.evaluate(`document.body.dataset.ready==='true'&&Boolean(document.querySelector(${JSON.stringify(card(ids.plain))}))`), 'sent topic reloads');
         assert.equal(await p.evaluate('document.querySelectorAll(".card-reply-composer textarea").length'), 0, 'sent and cleared writing opens no fields');
