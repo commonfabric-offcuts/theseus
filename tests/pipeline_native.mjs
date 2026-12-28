@@ -721,7 +721,30 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     await offerFromOutline(r, message, said);
     await close();
     assert.deepEqual(await kept('candidates'), before, 'closing a preview adds no item');
-    assert.equal(r.calls.filter(({ payload }) => payload?.kind === 'pipeline.item_add').length, 0, 'no preview sent an add command');
+    const additions = () => r.calls.filter(({ payload }) => payload?.kind === 'pipeline.item_add');
+    assert.equal(additions().length, 0, 'no preview sent an add command');
+
+    // Share only the title the person chooses. Check the browser's operation
+    // against Core as well as the new Candidate and its exact private source.
+    await offerFromOutline(r, whisper, privateText);
+    const title = 'Schedule a release review';
+    await r.key('a', 4);
+    await r.send('Input.insertText', { text: title });
+    assert.equal((await focused(r)).value, title);
+    await r.key('Enter');
+    const done = await until(() => r.evaluate(`document.querySelector('#pipeline-add [role=status]')?.textContent`),
+      'Return confirms the item from the person’s whisper');
+    assert.equal(additions().length, 1);
+    const { operation_id, args } = additions()[0].payload;
+    assert.deepEqual([args.title, args.sources], [title, [{ message_id: whisper }]]);
+    const receipt = await view('operation', { operation_id });
+    assert.equal(receipt.status, 'committed');
+    const { number } = receipt.result;
+    assert.equal(done, `Added ${number} to Candidates.Open it`);
+    assert.deepEqual(await kept('candidates'), [...before, number]);
+    const item = await record(number);
+    assert.deepEqual([item.title, item.raised_by, item.sources.shown.map(source => source.message_id)],
+      [title, facts.actor, [whisper]], 'the neutral title came from the person’s own whisper');
     assert.deepEqual(r.errors, []); await r.close();
   });
 
