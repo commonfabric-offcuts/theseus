@@ -9,7 +9,7 @@ from collections import Counter
 from .contract import LIMITS, Refusal, StoreError, _identifier, _json, _page_size, _prefix
 from .marks import MARKED
 from .topic_reading import ADDRESSED, LISTENING, SUBSCRIBED, sent_to_person, unjoined_grandparent, unread_delivery, unread_groups
-from .message_edit import current_words, held_refusal, holding, is_held, mark, plain, words_at
+from .message_edit import current_words, held_refusal, holding, is_held, mark, plain, reading, words_at
 from .removal import ACTIVE
 
 
@@ -267,6 +267,10 @@ REWAKE_MS = 60000
 
 
 def _now_ms():
+    # Mark here so callers that import this function see the same guard.
+    current = reading.get()
+    if current is not None:
+        current.clock_used = True
     return int(time.time() * 1000)
 
 

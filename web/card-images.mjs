@@ -50,11 +50,11 @@ function wholePictures(strip, withLayout, fillSingleRow = false) {
   const win = strip.ownerDocument.defaultView;
   if (!win?.ResizeObserver || typeof win.requestAnimationFrame !== 'function') return;
   strip.dataset.wholePictures = '';
-  let cancel = null, previous = '';
-  const schedule = () => { cancel ??= onLayout(win, draw); };
+  let cancel = null, previous = '', disposed = false;
+  const schedule = () => { if (!disposed) cancel ??= onLayout(win, draw); };
   function draw() {
     cancel = null;
-    if (!strip.isConnected || !strip.clientWidth) return;
+    if (disposed || !strip.isConnected || !strip.clientWidth) return;
     const width = strip.clientWidth, style = win.getComputedStyle(strip);
     const minimum = parseFloat(style.getPropertyValue('--picture-minimum'));
     const upright = parseFloat(style.getPropertyValue('--picture-upright'));
@@ -75,7 +75,8 @@ function wholePictures(strip, withLayout, fillSingleRow = false) {
     const rows = pictureRows(measured.map((size, index) => ({ ...(size ?? unknown), photo: photos[index] })), {
       width: rowWidth, height: Math.min(.8 * win.innerHeight, 46 * rem), gap, minimum, upright, tallWidth: 26 * rem,
     });
-    return () => withLayout(() => {
+    // The page can retire between the layout batch's read and write.
+    return () => !disposed && withLayout(() => {
       // A picture smaller than its place: a Design look gives it room (designed-card.css).
       strip.toggleAttribute('data-picture-small', tiles.length === 1 && rows[0][0].width < rowWidth - 2);
       let index = 0;
@@ -109,12 +110,15 @@ function wholePictures(strip, withLayout, fillSingleRow = false) {
   win.addEventListener('resize', schedule);
   strip.addEventListener('load', loaded, true);
   strip.addEventListener('error', loaded, true);
-  layouts.set(strip, { schedule, dispose() {
+  layouts.set(strip, { schedule, dispose(retiring = false) {
+    disposed = true;
     observer.disconnect();
     cancel?.();
     win.removeEventListener('resize', schedule);
     strip.removeEventListener('load', loaded, true);
     strip.removeEventListener('error', loaded, true);
+    layouts.delete(strip);
+    if (retiring) return;
     delete strip.dataset.wholePictures;
     delete strip.dataset.pictureSmall;
     for (const tile of strip.children) {
@@ -124,7 +128,6 @@ function wholePictures(strip, withLayout, fillSingleRow = false) {
       tile.removeAttribute('data-picture-loaded');
       paintTallPicture(tile, {});
     }
-    layouts.delete(strip);
   } });
   for (const tile of strip.querySelectorAll(':scope > .card-image')) {
     const image = tile.querySelector('img.image-thumb');
@@ -272,13 +275,16 @@ export function adoptCardImages(card, item, read) {
 // A topic the reader can no longer read keeps none of its pictures (docs/topic-reading.md): its cards' thumbnails
 // go at once, and with their images their bytes (image-pick.mjs lets a picture go when none of its images is in the
 // page). A card painted again paints them again.
-export function dropCardImages(list) {
-  for (const strip of list.querySelectorAll('.card-images')) dropStrip(strip);
-  for (const host of list.querySelectorAll('.fold-picture')) { forget(host); host.remove(); }
+export function dropCardImages(list, { retiring = false } = {}) {
+  for (const strip of list.querySelectorAll('.card-images')) dropStrip(strip, retiring);
+  for (const host of list.querySelectorAll('.fold-picture')) {
+    forget(host);
+    if (!retiring) host.remove();
+  }
 }
 
-function dropStrip(strip) {
-  layouts.get(strip)?.dispose();
+function dropStrip(strip, retiring = false) {
+  layouts.get(strip)?.dispose(retiring);
   for (const host of strip.children) forget(host);
-  strip.remove();
+  if (!retiring) strip.remove();
 }

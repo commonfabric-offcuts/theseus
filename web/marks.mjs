@@ -314,7 +314,11 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
 export function paintNoteCorner(card, item, open, doc = document) {
   let corner = card.querySelector(':scope > .note-corner');
   if (item?.yours?.note !== true) { corner?.remove(); return; }
-  if (corner) { if (card.lastElementChild !== corner) card.append(corner); return; }
+  const reply = card.querySelector(':scope > .card-reply-composer');
+  if (corner) {
+    if (corner.nextElementSibling !== reply) card.insertBefore(corner, reply);
+    return;
+  }
   corner = doc.createElement('span'); corner.className = 'note-corner';
   corner.setAttribute('role', 'button'); corner.tabIndex = 0;
   corner.setAttribute('aria-label', 'Open your private note');
@@ -325,5 +329,5 @@ export function paintNoteCorner(card, item, open, doc = document) {
   corner.onkeydown = event => {
     if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); press(); }
   };
-  card.append(corner);
+  card.insertBefore(corner, reply);
 }

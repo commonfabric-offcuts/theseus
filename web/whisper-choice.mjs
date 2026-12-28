@@ -1,4 +1,5 @@
 import { nameForId } from './actor-names.mjs';
+import { paintAttribute, paintValue } from './repaint.mjs';
 // How a message is sent: Whisper, Tell or Ask (docs/whispers.md), and the
 // line above Send that says in words who will see it.
 import { authorTimeAnchor, detailText } from './card-detail-dom.mjs';
@@ -215,6 +216,15 @@ export function sendWord(state, names) {
   return state.choice === 'whisper' ? 'Whisper' : state.choice === 'ask' ? 'Ask' : names.length ? 'Tell' : 'Send';
 }
 
+function paintClass(element, name, on) {
+  if (element.classList.contains(name) !== on) element.classList.toggle(name, on);
+}
+
+function paintWake(element, projection) {
+  if (projection) paintValue(element.dataset, 'dossierWake', '');
+  else if (element.dataset?.dossierWake !== undefined) delete element.dataset.dossierWake;
+}
+
 // Paints the choice and its line into row, the Send button's word, the who
 // chip's words (chip, when the composer has one) and the writing field's
 // dashed line; returns the choice. The choice is three chips
@@ -260,12 +270,12 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     const why = value === 'whisper' && !canWhisper(names, kindOf) ? (names.length > 1 ? WHISPER_TO_ONE
       : names.length === 1 && state.waitingForRecipient ? CHECKING_WHISPER_RECIPIENT : WHISPER_NEEDS_ONE)
       : value === 'ask' && !names.length ? ASK_NEEDS_SOMEONE : '';
-    chip.setAttribute('aria-pressed', value === state.choice ? 'true' : 'false');
-    chip.disabled = readOnly || Boolean(why);
+    paintAttribute(chip, 'aria-pressed', String(value === state.choice));
+    paintValue(chip, 'disabled', readOnly || Boolean(why));
     // Why a choice is greyed out is part of its name, as words a screen reader says after it.
     const label = value === 'ask' && asker ? `Ask ${asker} back (keeps the question open)` : WORDS[value];
     if (value === 'ask' && chip.textContent !== label) chip.textContent = label;
-    if (why) chip.setAttribute('aria-label', `${label}, ${why}`); else chip.removeAttribute('aria-label');
+    paintAttribute(chip, 'aria-label', why ? `${label}, ${why}` : null);
   }
   const prompt = names.length ? null : recipientPrompt;
   const shownNames = names.map(nameOf), shownEveryone = everyone.map(nameOf);
@@ -274,10 +284,18 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   const audience = { answeringWhisper, place, privateTo, wake: projection };
   const [who, words, more] = audienceWords(state, shownNames, shownEveryone, audience);
   const line = (lineHost ?? row).querySelector('.audience-line');
-  line.classList.toggle('switched', state.switched);
-  line.replaceChildren(node('strong', who), state.switched ? node('span', words, 'switch-words') : words, node('span', more, 'audience-more'));
-  field?.classList.toggle('whispering', state.choice === 'whisper');
-  if (send && state.waitingForRecipient) send.disabled = true;
+  paintClass(line, 'switched', state.switched);
+  // Keep the live announcement intact across keystrokes. Compare each part
+  // separately since the phone hides the last clause.
+  const parts = line.childNodes ?? line.children;
+  if (parts.length !== 3 || parts[0].textContent !== who ||
+      (parts[1].className === 'switch-words') !== state.switched ||
+      (parts[1].textContent ?? parts[1]) !== words || parts[2].textContent !== more) {
+    line.replaceChildren(node('strong', who), state.switched ? node('span', words, 'switch-words') : words,
+      node('span', more, 'audience-more'));
+  }
+  if (field) paintClass(field, 'whispering', state.choice === 'whisper');
+  if (send && state.waitingForRecipient) paintValue(send, 'disabled', true);
   const word = send?.querySelector('.send-word');
   if (word) {
     const label = sendWord(state, names);
@@ -287,16 +305,16 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   if (to) { const words = toWords(shownNames, place);
     const label = projection ? wakeDetail(projection, shownNames) : asker && state.choice === 'tell' ? `Answering ${asker}'s question`
       : asker && state.choice === 'ask' ? `Asking ${asker} back · the question stays open` : words;
-    if (to.firstElementChild?.className !== 'to-note-words' || to.textContent !== label) {
+    const shown = to.firstElementChild;
+    if (shown?.className !== 'to-note-words' || shown.textContent !== label) {
       to.replaceChildren(node('span', label, 'to-note-words'));
     }
-    if (projection) to.dataset.dossierWake = '';
-    else if (to.dataset?.dossierWake !== undefined) delete to.dataset.dossierWake;
+    paintWake(to, projection);
     // The recipient prompt is already on the button that opens the picker.
-    to.hidden = Boolean(prompt) || Boolean(projection) && !label;
+    paintValue(to, 'hidden', Boolean(prompt) || Boolean(projection) && !label);
   }
   if (chip) {
-    chip.classList.toggle('recipient-prompt', Boolean(prompt));
+    paintClass(chip, 'recipient-prompt', Boolean(prompt));
     const parts = prompt ? [prompt, '', ''] : chipParts(state, shownNames, shownEveryone, audience);
     const words = parts.join('');
     const label = chip.firstElementChild;
@@ -307,16 +325,14 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
       });
     } else if (chip.textContent !== words) chip.textContent = words;
     if (chip.title !== words) chip.title = words;
+    paintWake(chip, projection);
     if (projection) {
-      chip.dataset.dossierWake = '';
       const spoken = [words, wakeDetail(projection, shownNames)].filter(Boolean).join(' · ');
-      if (chip.getAttribute('aria-label') !== spoken) chip.setAttribute('aria-label', spoken);
+      paintAttribute(chip, 'aria-label', spoken);
     } else {
-      delete chip.dataset.dossierWake;
-      if (chip.textContent?.trim()) chip.removeAttribute('aria-label');
-      else chip.setAttribute('aria-label', replyDefault ? 'Who sees this reply' : 'Who sees this message');
+      paintAttribute(chip, 'aria-label', chip.textContent?.trim() ? null : replyDefault ? 'Who sees this reply' : 'Who sees this message');
     }
-    chip.classList.toggle('whispering', state.choice === 'whisper');
+    paintClass(chip, 'whispering', state.choice === 'whisper');
   }
   return state;
 }

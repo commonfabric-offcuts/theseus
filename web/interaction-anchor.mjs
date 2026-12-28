@@ -113,11 +113,11 @@ export function captureInteraction(target) {
 
 // A refresh can grow the list above the anchor and remove room below it.
 // Keep just enough padding to hold the anchor until the next refresh or scroll.
-function makeScrollRoom(port, side, amount, wantedEnd = null) {
-  const before = port.style.getPropertyValue(side), priority = port.style.getPropertyPriority(side);
-  const style = port.ownerDocument.defaultView.getComputedStyle(port);
+function makeScrollRoom(port, side, amount, wantedEnd = null, pad = port) {
+  const before = pad.style.getPropertyValue(side), priority = pad.style.getPropertyPriority(side);
+  const style = port.ownerDocument.defaultView.getComputedStyle(pad);
   const padding = parseFloat(style.getPropertyValue(side)) || 0;
-  const set = extra => port.style.setProperty(side, `${padding + Math.ceil(extra)}px`, priority);
+  const set = extra => pad.style.setProperty(side, `${padding + Math.ceil(extra)}px`, priority);
   set(amount);
   if (wantedEnd !== null && port.scrollHeight - port.clientHeight < Math.floor(wantedEnd)) {
     // scrollHeight is at least clientHeight, even when the rows fill only
@@ -126,11 +126,11 @@ function makeScrollRoom(port, side, amount, wantedEnd = null) {
     set(probe);
     set(probe + wantedEnd - (port.scrollHeight - port.clientHeight));
   }
-  const value = port.style.getPropertyValue(side);
+  const value = pad.style.getPropertyValue(side);
   const release = () => {
-    if (port.style.getPropertyValue(side) === value) {
-      if (before) port.style.setProperty(side, before, priority);
-      else port.style.removeProperty(side);
+    if (pad.style.getPropertyValue(side) === value) {
+      if (before) pad.style.setProperty(side, before, priority);
+      else pad.style.removeProperty(side);
     }
     port.removeEventListener('wheel', release);
     port.removeEventListener('touchmove', release);
@@ -146,16 +146,16 @@ function makeScrollRoom(port, side, amount, wantedEnd = null) {
   return room;
 }
 
-export function holdInteraction(port, target = interactionTarget(port)) {
+export function holdInteraction(port, target = interactionTarget(port), endPadding = port) {
   const place = captureInteraction(target);
   if (!place) {
     scrollRoom.get(port)?.release();
     return null;
   }
-  return () => restorePortInteraction(port, place);
+  return () => restorePortInteraction(port, place, endPadding);
 }
 
-function restorePortInteraction(port, place) {
+function restorePortInteraction(port, place, endPadding = port) {
   scrollRoom.get(port)?.release();
   if (!port.contains(place.node) || !place.node.getClientRects().length) return false;
   const delta = place.position() - place.top;
@@ -164,7 +164,7 @@ function restorePortInteraction(port, place) {
   const end = Math.max(0, port.scrollHeight - port.clientHeight);
   let room;
   if (wanted < 0) room = makeScrollRoom(port, 'padding-top', -wanted);
-  else if (wanted > end) room = makeScrollRoom(port, 'padding-bottom', wanted - end, wanted);
+  else if (wanted > end) room = makeScrollRoom(port, 'padding-bottom', wanted - end, wanted, endPadding);
   port.scrollTop += Math.round(place.position() - place.top);
   if (room) room.top = port.scrollTop;
   return true;

@@ -14,6 +14,7 @@ if not boundary or "tell application" in pure or "send " in pure:
     raise RuntimeError("The offline suite only executes pure checks")
 run(["/usr/bin/osascript", "-"], input=pure + Path("tests/GroupOffline.applescript").read_text(), text=True, check=True)
 check_call(python + ["tests/test_group_routes.py"])
+check_call(python + ["tests/test_group_apply.py", tools])
 with TemporaryDirectory(prefix="theseus-offline-") as temp:
     check_call(["/usr/bin/plutil", "-lint", "local.theseus.imessage.plist"])
     check_call(["./build.sh", temp])
