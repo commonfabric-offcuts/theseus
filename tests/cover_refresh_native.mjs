@@ -535,6 +535,16 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
         if (failure === 'unavailable') {
           await write(topic, ids.root, { stands: 'Actual agent takes over' }, 'takeover');
           await until(async () => (await look(p, where)).words.includes('Actual agent takes over'), 'actual new writer reaches the page before a fresh deliberate retry');
+          // The new text can paint one frame before the reply row reflows.
+          // Aim only after that change, so the footer cannot move off hover.
+          await until(() => p.evaluate(`(async()=>{
+            const selector=${JSON.stringify(where + ' ' + CONTROL)};
+            const button=document.querySelector(selector), before=button?.getBoundingClientRect();
+            await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+            const after=button?.getBoundingClientRect();
+            return button && button===document.querySelector(selector) && after.width && after.height
+              && before.x===after.x && before.y===after.y;
+          })()`), 'the new writer’s refresh button holds its position before retry');
         }
         // Read-only storage failure made no envelope. An unconfirmed transport
         // request retains its original operation, authority and revision.
