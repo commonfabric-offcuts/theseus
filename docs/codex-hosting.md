@@ -882,9 +882,25 @@ origin without the full URL or a local command line. Initial provisioning
 requires every connector to be connected. On reattach and recovery, a
 configured HTTP connector can stay unavailable when its one status record
 has the exact configured name and origin and says `authenticationRequired`.
-The host checks every other connector before handing work. All other
-unconfirmed responses leave the thread unavailable with
-`mcp_settings_not_applied`.
+The host checks every other connector before handing work. Refusals
+distinguish malformed status, transport or origin mismatch, RPC error and
+runtime unavailability. Diagnostics include the bounded connector name,
+the recognized status and a numeric RPC code when available. The host
+discards startup error text.
+
+An authorized refresh can reconcile the old thread without checking its
+connectors. This gives no health receipt or permission to dispatch. The
+host still checks the pin, settings, policy and native turn state. It
+checks the replacement's connectors before activating its pin. A shared
+workspace child can rotate only when its other seats are idle. An
+unanswered turn start remains pending until an answer, child exit or an
+exact client and terminal turn match.
+
+Three consecutive settled wake refusals for the same configured server
+and route reporting `failed` or `cancelled` authorize one automatic attempt.
+Other results break an unspent streak. Restarts and pin changes preserve
+a spent attempt until a successful handoff. A lost thread creation reply
+never authorizes a second creation.
 
 The wake names the connectors that still need sign-in. Health gives the owner
 one line per affected seat with its connector names and directions to get the
