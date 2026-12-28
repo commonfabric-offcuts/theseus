@@ -31,7 +31,7 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 import { cardIn, opened } from './fold.mjs';
 import { revealDossierFrame } from './fold-motion.mjs';
 import { afterPaint, onLayout, swipeLanding } from './after-paint.mjs';
-import { archiveOrder, closedStarOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival } from './stack-order.mjs';
+import { archiveOrder, closedStarOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival, staysForReader } from './stack-order.mjs';
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { dossierPreview, foldedMessagePreview } from './message-preview.mjs';
@@ -489,7 +489,7 @@ export function drawn(list, id) {
     writing: each => state.writing?.has(each.id), newReply: each => state.unreadKept.has(each.id),
     reading: readingReply(state, sent, kept), peeked: each => state.peeked.has(each.id),
     revealed: each => !sent && state.revealedFilled.has(each.id),
-    earlier: state.earlier.has(stack.id), held: state.held.get(stack.id) ?? null });
+    earlier: state.earlier.has(stack.id), held: state.held.get(stack.id) ?? null, viewer: state.viewer });
 }
 
 // A closed dossier with its first message and cover has a local Record
@@ -689,7 +689,7 @@ export function reveal(entry, { full = false, open = false, record: showRecord =
     }
     if (state.earlierRows.has(own) && !state.whole.has(own)) { state.whole.add(own); changed = true; }
   } else {
-    if (section && stack && (own !== id || full) && earlierOf(stack, levelOf(state, id), { held: state.held.get(id) ?? null }).some(item => item.id === own)) {
+    if (section && stack && (own !== id || full) && earlierOf(stack, levelOf(state, id), { held: state.held.get(id) ?? null, viewer: state.viewer }).some(item => item.id === own)) {
       if (own !== id && !state.earlier.has(id)) { state.earlier.add(id); changed = true; }
       if (!state.whole.has(own)) { state.whole.add(own); changed = true; }
     }
@@ -2543,12 +2543,13 @@ function paintStack(section, stack, byId, context) {
   if (keepMatters) state.held.delete(stack.id);
   else if (!arrival && !sent && !grouped) {
     if (!drawnOpen) state.held.delete(stack.id);
-    if (drawnOpen) before = earlierOf(stack, level, { held: state.held.get(stack.id) ?? null });
+    if (drawnOpen) before = earlierOf(stack, level, { held: state.held.get(stack.id) ?? null, viewer: state.viewer });
     if (drawnOpen) state.held.set(stack.id, [stack.head, ...stack.replies][before.length].id);
   }
   const earlierOpen = state.earlier.has(stack.id), headBefore = before.includes(stack.head);
   const held = state.held.get(stack.id) ?? null;
-  const open = !single && level === 'open' && (!headBefore || earlierOpen || stack.head.acts?.starred || state.whole.has(stack.id));
+  const open = !single && level === 'open' && (!headBefore || earlierOpen || stack.head.acts?.starred || state.whole.has(stack.id) ||
+    staysForReader(stack.head, state.viewer));
   // Item 550: a stack gathered under a first message the page has not loaded
   // (stack-order.mjs, gather) is headed by one of its replies, a card of its
   // own before 550: folded, it shows whole, as each reply kept in view does,
@@ -2665,7 +2666,7 @@ function paintStack(section, stack, byId, context) {
     writing: item => state.writing.has(item.id), unread, newReply: retainedReply,
     reading: item => reading(item) || folded?.readAfterAsk.has(item.id), revealed: item => !sent && state.revealedFilled.has(item.id),
     peeked: item => state.peeked.has(item.id) || Boolean(byId.get(item.id)?.dataset.windowReference),
-    landed: item => state.landingPeeks.has(item.id), earlier: earlierOpen, held, headWhole: open, record };
+    landed: item => state.landingPeeks.has(item.id), earlier: earlierOpen, held, headWhole: open, record, viewer: state.viewer };
   const withJoin = row => stack.joins.has(row.item.id)
     ? [{ kind: 'join', item: row.item, join: stack.joins.get(row.item.id) }, row] : [row];
   const exchangeRows = grouped?.rows.flatMap(row => {
