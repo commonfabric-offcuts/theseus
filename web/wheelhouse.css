@@ -364,6 +364,34 @@
 
 /* The three-bar Feed owns this slot above private Pins. */
 .feed-summary-space { height: 8rem; margin-bottom: 1rem; }
+/* First visit to a quiet Feed. Match the compact summary's padding, first
+   line, status and single Dossiers control. No content or live controls. */
+.feed-summary-space[data-quiet] {
+  container-type: inline-size;
+  height: auto;
+  padding-block: 1rem;
+  line-height: 1.4;
+}
+.feed-summary-space[data-quiet]::before,
+.feed-summary-space[data-quiet]::after { content: ""; display: block; }
+.feed-summary-space[data-quiet]::before { height: max(28px, 1lh); font-size: .75rem; }
+.feed-summary-space[data-quiet]::after {
+  font-size: 1rem;
+  height: 1lh;
+  margin: 2rem 0 calc(1rem + 44px);
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .feed-summary-space[data-quiet]::before { height: max(44px, 1lh); }
+}
+/* The schedule and depth controls wrap below the first line here. */
+@container (max-width: 450px) {
+  .feed-summary-space[data-quiet]::before { height: calc(1lh + 44px); }
+  /* Start and the cadence picker take a touch row above the depth control. */
+  .feed-summary-space[data-quiet="coordinator"]::before { height: 88px; }
+}
+@container (max-width: 360px) {
+  .feed-summary-space[data-quiet]::before { font-size: .6875rem; }
+}
 /* An unresolved schedule has a hidden section. An empty or failed one
    removes it, so a smaller summary can immediately take its real size. */
 #feed-wheelhouse > .wheelhouse:has(> .wh-upcoming[hidden]) {
