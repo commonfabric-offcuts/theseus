@@ -673,17 +673,27 @@ export class DeckPage {
     const pictures = row ? [...row.querySelectorAll(':scope > .deck-images > .deck-image')] : [];
     const height = Math.max(0, (row?.getBoundingClientRect().height ?? 0) - (row?.querySelector(':scope > .deck-images')?.getBoundingClientRect().height ?? 0));
     const shownAt = new Map(pictures.map(figure => [figure.dataset.cardImage, figure.getBoundingClientRect().height]));
-    // A parent's first title line contains its chevron, taller by touch. Read
-    // that line's actual room before replacing the card. Extra title lines
-    // already wrap in the textarea, so they must not also become top padding.
+    // A paragraph or list starts below the title and its action row.
+    // Keep that gap in the editor, counting wrapped title lines only once.
     const title = row?.querySelector(':scope > .deck-title'), body = row?.querySelector(':scope > .deck-words');
-    let bodyStart = null;
-    if (words && title?.querySelector('.deck-fold') && body) {
-      const range = this.doc.createRange(); range.selectNodeContents(title.lastChild);
-      const lines = [...range.getClientRects()], extra = lines.length ? lines[lines.length - 1].top - lines[0].top : 0;
+    const fold = title?.querySelector('.deck-fold'), first = body?.firstElementChild?.classList;
+    let bodyStart = null, titleFont = null;
+    if (words && title && body && (fold || first?.contains('md-p') || first?.contains('md-list'))) {
+      let extra = 0;
+      if (this.doc.createRange && title.lastChild) {
+        const range = this.doc.createRange(); range.selectNodeContents(title.lastChild);
+        const lines = [...range.getClientRects()];
+        if (lines.length) extra = lines[lines.length - 1].top - lines[0].top;
+      }
       bodyStart = body.getBoundingClientRect().top - title.getBoundingClientRect().top - extra;
+      // A plain title sits at the top of its row. The actions can make that
+      // row taller than the text. Keep the spare room below the title.
+      if (!fold) {
+        const style = this.doc.defaultView?.getComputedStyle?.(title);
+        if (style) titleFont = `${style.fontWeight} ${style.fontSize}/${style.lineHeight} ${style.fontFamily}`;
+      }
     }
-    this.open({ text: cardText(card), shown: cardText({ title: card.title, words }), stacks, images, details, kept: images.join('\n'), shownAt, depth: card.depth, near: this.picked, fresh: false, at, height, bodyStart });
+    this.open({ text: cardText(card), shown: cardText({ title: card.title, words }), stacks, images, details, kept: images.join('\n'), shownAt, depth: card.depth, near: this.picked, fresh: false, at, height, bodyStart, titleFont });
   }
   written(card) {
     const meta = cardDetails(card.words);
@@ -743,8 +753,12 @@ export class DeckPage {
     const field = this.editorField();
     field.rows = 1;
     field.setAttribute('autocomplete', 'off');
-    field.value = editing.shown ?? editing.text;
     if (editing.bodyStart != null) field.style.setProperty('--body-start', `${editing.bodyStart}px`);
+    if (editing.titleFont && field.classList.contains('notebook-rendered')) {
+      field.style.setProperty('--card-title-font', editing.titleFont);
+      field.classList.add('deck-measured-title');
+    }
+    field.value = editing.shown ?? editing.text;
     field.setAttribute('aria-labelledby', this.editorLabel);
     if (editing.revealAboveKeyboard) field.setAttribute('data-notebook-child-editor', '');
     field.addEventListener('input', () => {
@@ -1255,7 +1269,7 @@ export class DeckPage {
       row.style.setProperty('--depth', String(card.depth));
       if (parents[index] >= 0) row.append(this.node('p', 'deck-under muted', cards[parents[index]].title || 'Untitled'));
       const shownWords = formatWords(this.node('div', 'deck-words'), words,
-        { copyFences: true, editableCode: !this.readOnly, interactiveHTML: this.interactiveHTML });
+        { copyFences: true, editableCode: !this.readOnly, interactiveHTML: this.interactiveHTML, preservePlainBreaks: true });
       row.append(title, shownWords, ...(images.length ? [this.pictures(images)] : []), this.bubbles(index, stacks));
       this.disclosure?.attach(row,shownWords,index);
       // A click opens the card in its box with the cursor where it fell. ⌘-click and ⇧-click select, never selecting

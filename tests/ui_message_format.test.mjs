@@ -84,6 +84,50 @@ const render = (text, options = {}) => format.formatWords(new Element('span'), t
 const kinds = text => format.parseBlocks(text).map(block => block.kind);
 const webLinksOf = node => byTag(node, 'a').map(a => a.textContent);
 
+test('1978 the measured title row preserves body offsets, inline marks and the editable newline', () => {
+  for (const separator of ['\n', '\r\n', '\n\n']) {
+    const source = 'Long card' + separator + 'Line 1 **stays**\nLine 2';
+    const field = render(source, {cardTitleLine: true});
+    assert.ok(field.classList.contains('deck-title-line'));
+    const [title, body] = byClass(field, 'md-p');
+    assert.deepEqual(texts([title, body]), ['Long card', 'Line 1 stays\nLine 2']);
+    assert.deepEqual(format.sourceSpan(title), {start: 0, end: 9});
+    assert.equal(format.sourceSpan(body).start, source.indexOf('Line 1'));
+    assert.equal(format.sourcePosition(body.childNodes[0], 0), source.indexOf('Line 1'));
+    assert.equal(format.sourcePosition(byTag(body, 'strong')[0].childNodes[0], 1), source.indexOf('stays') + 1);
+    format.formatWords(field, 'Just one line', {cardTitleLine: true});
+    assert.ok(!field.classList.contains('deck-title-line'));
+  }
+  const across = render('**Long card\nLine 1**', {cardTitleLine: true});
+  assert.ok(!across.classList.contains('deck-title-line'));
+  assert.deepEqual(texts(byTag(across, 'strong')), ['Long card\nLine 1']);
+  assert.deepEqual(texts(byClass(render('Title\nLine 1'), 'md-p')), ['Title\nLine 1']);
+});
+
+test('1978 the measured title keeps the first list marker and body mapped to their source', () => {
+  const source = 'Long card\n- Line 1\n- Line 2';
+  const field = render(source, {cardTitleLine: true});
+  assert.ok(field.classList.contains('deck-title-line'));
+  assert.deepEqual(texts(byClass(field, 'md-p')), ['Long card']);
+  assert.deepEqual(texts(byClass(field, 'md-item-words')), ['Line 1', 'Line 2']);
+  const [marker] = byClass(field, 'md-marker');
+  assert.deepEqual(format.sourceSpan(marker), {start: source.indexOf('-'), end: source.indexOf('Line 1')});
+  for (const line of byClass(field, 'md-item-words')) {
+    assert.equal(format.sourcePosition(line.childNodes[0], 0), source.indexOf(line.textContent));
+  }
+});
+
+test('1978 Notebook card paragraphs keep blank rows, formatting and source positions', () => {
+  const source = 'First line\n\n**Second line**\n\n\nThird line';
+  const words = render(source, { preservePlainBreaks: true });
+  const paragraphs = byClass(words, 'md-p');
+  assert.deepEqual(texts(paragraphs), ['First line', 'Second line', 'Third line']);
+  assert.deepEqual(paragraphs.map(paragraph => paragraph.style.props['margin-block-start']), [undefined, '1lh', '2lh']);
+  assert.deepEqual(texts(byTag(words, 'strong')), ['Second line']);
+  assert.equal(format.sourcePosition(paragraphs[2].childNodes[0], 0), source.indexOf('Third'));
+  assert.ok(byClass(render(source), 'md-p').every(paragraph => !paragraph.style.props['margin-block-start']));
+});
+
 test('designed cards keep multiline Markdown spans around URL-only lines', () => {
   const url = 'https://example.com/story';
   const standalone = 'https://example.org/next';
