@@ -16,8 +16,10 @@ assert.ok(['chromium', 'webkit'].includes(engine) && [390, 1280].includes(width)
 assert.ok(['paper', 'black'].includes(look) && ['light', 'dark'].includes(colorScheme));
 assert.ok(['control', 'verify'].includes(mode));
 assert.ok(['system', 'editorial'].includes(type) && ['quiet', 'agent', 'coordinator'].includes(team));
-assert.ok(action === 'observe' || (phone && ['preview', 'tap', 'deny'].includes(action)));
-const denied = action === 'deny', opens = action === 'preview' || action === 'tap';
+assert.ok(action === 'observe' || (phone && ['preview', 'tap', 'deny', 'fallback', 'refuse', 'cancel', 'chip'].includes(action)));
+const fallback = action === 'fallback' || action === 'refuse', chip = action === 'chip';
+const denied = action === 'deny' || action === 'refuse' || chip;
+const opens = action === 'preview' || action === 'tap' || action === 'fallback';
 const scenario = { engine, width, look, colorScheme, type, team, action };
 const base = mode === 'verify' ? await json(process.stdin) : null;
 if (base) {
@@ -48,6 +50,16 @@ try {
   for (const receipt of created) assert.equal(receipt.status, 'committed');
   const root = created[1].result.message_id;
   assert.ok(root);
+  if (chip) {
+    const text = 'Should we water the garden?';
+    const asked = await control({ method: 'agent_message', operation_id: crypto.randomUUID(),
+      topic_id: other.id, sender: agent, join: true, whole_topic: true, read: true, body: text,
+      post_args: { addressees: [actor], intent: 'ask', go_ahead: true,
+        divergence_reason: 'Decide on watering separately.',
+        ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: actor, text, options: [], default: null, reason: null }] },
+      } });
+    assert.equal(asked.status, 'committed', JSON.stringify(asked));
+  }
   // Match the original departure from a private, expanded designed pin.
   const api = new Api(token, (path, init) => fetch(new URL(path, origin),
     { ...init, headers: { ...init.headers, Origin: origin } }));
@@ -108,6 +120,8 @@ try {
     if (scope === 'destination' && gates.has(name)) {
       await gates.get(name).promise;
       entry.released = performance.now();
+      if (fallback && name === 'topic_opening')
+        return route.fulfill({ status: 400, json: { instance_id, error: { code: 'VIEW_TOO_LARGE', message: 'Use separate reads.' } } });
       if (denied && name === 'memory_items') {
         const response = await route.fetch(), body = await response.json();
         assert.equal(body.reader_may_write, true);
@@ -139,7 +153,7 @@ try {
       const title = find(preview ? '.preview-title' : '#topic-title');
       const tabs = find(preview ? '.topic-preview .topic-header-tabs' : '.topic-header-bar .topic-header-tabs');
       frames.push({ time, preview, scrollY, top: box(find(selector))?.[1] ?? null,
-        chip: box(find('.phone-header-center')), titleBox: box(title), menu: box(find('#topic-menu')),
+        chip: box(find('#phone-for-you')), titleBox: box(title), menu: box(find('#topic-menu')),
         summary: box(find('#feed-wheelhouse')), headline: box(find('.wh-summary .wh-headline')),
         workspace: box(workspace)?.[1], title: box(title)?.[1], tabs: box(tabs)?.[1],
         stack: box(find(selector)?.closest('.reply-stack'))?.[1],
@@ -166,9 +180,11 @@ try {
   await press(link);
   await page.locator('.topic-preview .preview-title').filter({ hasText: other.title }).waitFor();
   await shot('opening');
-  if (base && action === 'preview') await heldTap('.topic-preview .preview-draft');
+  if (base && (action === 'preview' || fallback)) await heldTap('.topic-preview .preview-draft');
   phase = 'first-card';
   gates.get('topic_opening').resolve();
+  // The separate-read fallback needs notebook permission before it mounts.
+  if (fallback) gates.get('memory_items').resolve();
   await page.locator(selector).waitFor();
   await page.locator('.feed-summary-space').waitFor();
   await shot('first-card');
@@ -179,9 +195,17 @@ try {
     assert.ok(performance.now() < deadline, 'missing destination notebook request');
     await page.waitForTimeout(20);
   }
-  if (base && (action === 'tap' || denied)) await heldTap('.phone-header-right > .preview-draft');
+  if (chip) await page.locator('#phone-for-you').waitFor();
+  if (base && !fallback && (action === 'tap' || action === 'cancel' || denied))
+    await heldTap('.phone-header-right > .preview-draft');
+  if (action === 'cancel') {
+    await page.locator('#rail-open').tap();
+    await page.locator('#rail.open').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#rail.open').waitFor({ state: 'detached' });
+  }
   if (phone && action !== 'observe') await page.waitForTimeout(360);
-  assert.deepEqual(await page.evaluate(() => window.noteHits), []);
+  if (!fallback) assert.deepEqual(await page.evaluate(() => window.noteHits), []);
   phase = 'permission';
   gates.get('memory_items').resolve();
   if (phone && !denied) await page.locator('#phone-note:enabled').waitFor();
@@ -194,10 +218,16 @@ try {
   await shot('permission');
   phase = 'settling';
   gates.get('topic_pulse').resolve();
-  await page.locator('#feed-wheelhouse .wh-clear').waitFor();
+  await page.locator(chip ? '#feed-wheelhouse .wh-waits' : '#feed-wheelhouse .wh-clear').waitFor();
   await page.locator('#feed-wheelhouse .wh-more:not(.wh-upcoming-more)').waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  await page.waitForLoadState('networkidle');
+  // In-place switches keep the original document's networkidle event.
+  // Count through the last deferred read, including colors and capabilities.
+  const until = performance.now() + 10000;
+  while (reads.some(r => !r.finished || performance.now() - r.finished < 300)) {
+    assert.ok(performance.now() < until, 'reads did not settle');
+    await page.waitForTimeout(30);
+  }
   await shot('settled');
   frames = await page.evaluate(() => window.finishSwitch());
   assert.deepEqual(faults, []);
@@ -209,20 +239,24 @@ try {
   const opening = frames.findIndex(f => f.preview), first = frames.findIndex(f => f.top !== null);
   const end = frames.at(-1);
   assert.ok(opening >= 0 && first > opening && frames[first].space > 0 && !frames[first].clear);
-  assert.ok(end.clear && end.top !== null && (!phone || (denied ? !end.note : end.enabled)));
+  assert.ok((chip ? end.chip : end.clear) && end.top !== null && (!phone || (denied ? !end.note : end.enabled)));
   if (mode === 'verify') {
     for (const frame of frames.slice(opening)) {
       for (const key of ['workspace', 'title', 'tabs'])
         assert.ok(Math.abs(frame[key] - end[key]) <= 1, key + ' ' + frame.time);
     }
-    for (const frame of frames.slice(first)) {
+    if (!chip) for (const frame of frames.slice(first)) {
       assert.ok(frame.top !== null && Math.abs(frame.top - end.top) <= 1, JSON.stringify(frame));
       assert.ok(Math.abs(frame.stack - end.stack) <= 1, JSON.stringify(frame));
       assert.equal(frame.scrollY, 0);
     }
     if (phone) {
-      assert.ok(frames[first].pending && !end.pending);
-      assert.equal(frames[first].enabled, false);
+      assert.ok(!end.pending);
+      if (!fallback) {
+        assert.ok(frames[first].pending);
+        assert.equal(frames[first].enabled, false);
+      }
+      if (chip) assert.ok(frames.some(f => f.chip && f.pending), 'visible chip before refusal');
       for (const frame of frames.slice(opening)) {
         for (const key of ['rail', 'icon', ...(denied ? [] : ['note', 'draft'])]) {
           assert.ok(end[key] && frame[key]?.every((v, i) => Math.abs(v - end[key][i]) <= 1), key + ' ' + frame.time);
@@ -230,7 +264,7 @@ try {
         if (frame.preview || frame.pending) assert.equal(frame.interactive, false);
         if (denied && !frame.preview && frame.top !== null) {
           for (const key of ['chip', 'titleBox', 'menu']) {
-            if (!frame[key] && !end[key]) continue;
+            if (key === 'chip' && !frame.chip && (!chip || frame.pending)) continue;
             assert.ok(end[key] && frame[key]?.every((v, i) => Math.abs(v - end[key][i]) <= 1), key);
           }
         }

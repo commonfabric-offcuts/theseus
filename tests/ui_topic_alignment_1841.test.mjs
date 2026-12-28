@@ -76,18 +76,20 @@ test('Feed remembers fractional panel heights only at the top and never puts a s
 
 test('1882 a quiet first visit reserves blank space until a measured layout supersedes it', () => {
   const { open, measure, feed } = fixture();
-  open({ quietFeed: true });
+  open({ quietFeed: 'plain' });
   const space = feed.firstElementChild;
-  assert.equal(space.dataset.quiet, '');
+  assert.equal(space.dataset.quiet, 'plain');
   assert.equal(space.getAttribute('aria-hidden'), 'true');
   assert.equal(space.children.length, 0);
+  open({ quietFeed: 'coordinator' });
+  assert.equal(feed.firstElementChild.dataset.quiet, 'coordinator');
   measure(213.5);
-  open({ quietFeed: true });
+  open({ quietFeed: 'coordinator' });
   assert.equal(feed.firstElementChild.dataset.quiet, undefined);
   assert.equal(feed.firstElementChild.style.height, '213.5px');
-  open({ quietFeed: true, top: false });
+  open({ quietFeed: 'coordinator', top: false });
   assert.equal(feed.children.length, 0);
-  open({ quietFeed: true, single: true });
+  open({ quietFeed: 'coordinator', single: true });
   assert.equal(feed.children.length, 0);
   open({}, 'other');
   assert.equal(feed.firstElementChild.dataset.quiet, undefined);
@@ -348,4 +350,28 @@ test('only the matching confirmed outline can name a destination before the work
   marker.pending = false;
   rail.sessionFenced = () => true;
   assert.equal(title(bootstrap), undefined);
+});
+
+test('1882 a fallback grant can arrive before the button mounts, but a later choice cancels the tap', () => {
+  for (const preview of [true, false]) for (const cancel of [true, false]) {
+    const { doc, main, open, panels } = fixture();
+    doc.defaultView.matchMedia = () => ({ matches: true });
+    let gesture = 0, clicks = 0;
+    const button = doc.createElement('button');
+    button.hidden = !preview;
+    button.click = () => ++clicks;
+    button.after = icon => main.append(icon);
+    main.append(button);
+    open({ pendingNote: button, noteIntent: { requested: preview },
+      captureNote: () => { const press = gesture; return () => press === gesture; } });
+    if (!preview) {
+      ++gesture;
+      panels.noteSpace.onclick({ preventDefault() {}, stopPropagation() {} });
+      button.hidden = false;
+    } else assert.equal(panels.noteSpace, null);
+    panels.allowNoteSpace(button, () => true);
+    if (cancel) ++gesture;
+    panels.observer.send([{ target: button }]);
+    assert.equal(clicks, Number(!cancel));
+  }
 });

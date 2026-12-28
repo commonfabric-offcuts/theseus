@@ -6,7 +6,7 @@ const canRead = handles => handles?.current?.() !== false && handles?.readable?.
   handles?.topicReadAllowed?.() !== false && handles?.api?.token && !handles.api.signedOut;
 const key = handles => JSON.stringify(bindingOf(handles.bootstrap));
 const phoneHeader = doc => doc.defaultView.matchMedia?.('(max-width: 760px), (pointer: coarse)').matches;
-function phoneGlyph(doc, name, intent) {
+function phoneGlyph(doc, name, intent, captureNote) {
   const icon = doc.createElement('span');
   icon.className = 'preview-' + name;
   icon.setAttribute('aria-hidden', 'true');
@@ -17,7 +17,10 @@ function phoneGlyph(doc, name, intent) {
   icon.onclick = event => {
     event.preventDefault();
     event.stopPropagation();
-    if (intent && icon.isConnected) intent.requested = true;
+    if (intent && icon.isConnected) {
+      intent.requested = true;
+      intent.current = captureNote?.();
+    }
   };
   return icon;
 }
@@ -56,7 +59,7 @@ export class TopicPanelSpace {
     this.summarySpace = this.pinSpace = this.visit = null;
   }
 
-  open(bootstrap, topicId, { single, top, session, quietFeed, pendingNote, noteIntent }) {
+  open(bootstrap, topicId, { single, top, session, quietFeed, pendingNote, noteIntent, captureNote }) {
     this.close();
     const doc = this.doc, win = doc.defaultView;
     if (!win?.ResizeObserver) return;
@@ -83,7 +86,7 @@ export class TopicPanelSpace {
     if (top && !single) {
       summary.append(this.summarySpace = reserve('feed-summary-space', sizes.summary));
       if (sizes.summary) summary.style.setProperty('--restored-summary-height', sizes.summary + 'px');
-      else if (quietFeed) this.summarySpace.dataset.quiet = '';
+      else if (quietFeed) this.summarySpace.dataset.quiet = quietFeed;
     }
     if (top && sizes.pins) {
       pins.after(this.pinSpace = reserve('topic-pins-space', sizes.pins));
@@ -91,12 +94,15 @@ export class TopicPanelSpace {
     }
     // The composer alone can reveal Note. Keep a blank slot after refusal
     // so the chip and menu do not move. A grant can precede editor mount.
-    if (pendingNote?.hidden && phoneHeader(doc)) {
+    if (pendingNote && (pendingNote.hidden || noteIntent?.requested) && phoneHeader(doc)) {
       this.pendingNote = pendingNote;
       visit.intent = noteIntent || {};
+      // A preview tap transfers to this visit. A later gesture or navigation
+      // takes priority, including when the user changes tabs on this page.
+      if (visit.intent.requested) visit.intent.current = captureNote?.();
       visit.noteHost = pendingNote.closest('.phone-header-right');
       if (visit.noteHost) visit.noteHost.dataset.noteSlot = '';
-      pendingNote.after(this.noteSpace = phoneGlyph(doc, 'draft', visit.intent));
+      if (pendingNote.hidden) pendingNote.after(this.noteSpace = phoneGlyph(doc, 'draft', visit.intent, captureNote));
     }
     this.observer = new win.ResizeObserver(entries => {
       if (visit !== this.visit) return;
@@ -126,13 +132,13 @@ export class TopicPanelSpace {
 
   revealNote(button) {
     const visit = this.visit;
-    const requested = visit.intent.requested && visit.allowed?.() && button.isConnected &&
+    const requested = visit.intent.requested && visit.intent.current?.() !== false && visit.allowed?.() && button.isConnected &&
       !button.hidden && phoneHeader(this.doc) && button.getAttribute('aria-expanded') !== 'true';
     // Permission reveals the button. Composer readiness can change later
     // without resizing it. Observe only this visit's queued tap.
     if (requested && button.disabled) {
       if (!visit.ready) {
-        this.noteSpace.remove();
+        this.noteSpace?.remove();
         this.noteSpace = null;
         visit.ready = new this.doc.defaultView.MutationObserver(() => {
           if (visit === this.visit && button === this.pendingNote) this.revealNote(button);

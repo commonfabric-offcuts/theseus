@@ -386,6 +386,8 @@
 /* The schedule and depth controls wrap below the first line here. */
 @container (max-width: 450px) {
   .feed-summary-space[data-quiet]::before { height: calc(1lh + 44px); }
+  /* Start and the cadence picker take a touch row above the depth control. */
+  .feed-summary-space[data-quiet="coordinator"]::before { height: 88px; }
 }
 @container (max-width: 360px) {
   .feed-summary-space[data-quiet]::before { font-size: .6875rem; }

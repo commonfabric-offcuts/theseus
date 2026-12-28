@@ -648,6 +648,10 @@ export class TopicWheelhouse {
     this.updateMap = null;
   }
 
+  savedDepth() {
+    try { return localStorage.getItem(this.key + '-depth'); } catch { return null; }
+  }
+
   showFeed(host) {
     if (this.visit?.host !== host) this.show(host, host, { feed: true });
   }
@@ -720,10 +724,8 @@ export class TopicWheelhouse {
     let rich = Boolean(this.options.workspaceId);
     const canChangeDepth = feed || !this.options.workspaceId;
     if (canChangeDepth) {
-      try {
-        const depth = localStorage.getItem(this.key + '-depth');
-        if (depth === 'rich' || depth === 'light') rich = depth === 'rich';
-      } catch {}
+      const depth = this.savedDepth();
+      if (depth === 'rich' || depth === 'light') rich = depth === 'rich';
     }
     this.visit = { host, looked, feed, rich, canChangeDepth, opening, showAll: false, disclosures: new Map(), fallback: [...host.childNodes] };
     this.refresh();
