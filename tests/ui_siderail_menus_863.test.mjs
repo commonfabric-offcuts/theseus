@@ -86,9 +86,11 @@ function mouseMenu() {
   const doc = f.list.ownerDocument;
   handlers.set('contextmenu', messageMenuAtPress(f.list, f.make({ window: doc })));
   let selection;
+  const text = { nodeType: 3, length: 8 };
   const select = (...ranges) => {
     selection = { isCollapsed: !ranges.length, rangeCount: ranges.length,
-      getRangeAt: i => ({ intersectsNode: node => node === target, getClientRects: () => ranges[i] }),
+      getRangeAt: i => ({ intersectsNode: node => node === target || node === text,
+        startContainer: text, endContainer: text, startOffset: 0, endOffset: text.length, getClientRects: () => ranges[i] }),
       removeAllRanges: () => select() };
   };
   select();
@@ -99,7 +101,7 @@ function mouseMenu() {
     handlers.get(type)?.(event);
     return !!event.defaultPrevented;
   };
-  return { fire, select, menus: f.menus, selection: () => selection };
+  return { fire, select, menus: f.menus, selection: () => selection, doc };
 }
 
 const inside = { left: 60, right: 90, top: 80, bottom: 98 };
@@ -134,6 +136,32 @@ test('2001 an unrelated selection or the gap between lines leaves the byline men
   assert.equal(f.fire('contextmenu'), true);
   assert.equal(f.selection(), original);
   assert.equal(f.fire('contextmenu'), false, 'the snapshot belongs to one press');
+});
+
+test('2001 blank space in a fully selected paragraph is outside the highlighted text', () => {
+  const f = mouseMenu();
+  f.select([inside]);
+  const range = f.selection().getRangeAt(0);
+  range.startContainer = { length: 6 };
+  range.endContainer = { length: 7 };
+  f.selection().getRangeAt = () => range;
+  f.doc.createTreeWalker = () => {
+    const nodes = [range.startContainer, { length: 8 }, range.endContainer];
+    return { nextNode: () => nodes.shift() };
+  };
+  range.startOffset = 3;
+  range.endOffset = 5;
+  range.intersectsNode = () => true;
+  f.doc.createRange = () => ({
+    setStart(node, offset) { assert.equal(offset, node === range.startContainer ? 3 : 0); },
+    setEnd(node, offset) { assert.equal(offset, node === range.endContainer ? 5 : node.length); },
+    getClientRects: () => [elsewhere],
+  });
+  f.fire('pointerdown');
+  assert.equal(f.fire('contextmenu'), true, 'ignore the full-width paragraph box');
+  assert.equal(f.selection().isCollapsed, false);
+  f.fire('pointerdown', { clientX: 117 });
+  assert.equal(f.fire('contextmenu', { clientX: 117 }), false, 'keep the selected middle word');
 });
 
 test('2001 cancelled, keyboard, touch and unrelated mouse events keep the current selection guard', () => {

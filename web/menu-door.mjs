@@ -13,13 +13,31 @@ function intersectsRow(selection, row) {
   return false;
 }
 
+// A range spanning paragraphs includes whole element boxes, even the
+// empty space after short lines. Measure only selected text at the target.
+function* selectedTextRects(range, target) {
+  if (range.startContainer === range.endContainer && range.startContainer.nodeType === 3) {
+    yield* range.getClientRects();
+    return;
+  }
+  const doc = target.ownerDocument;
+  const walker = doc.createTreeWalker(target, 4 /* SHOW_TEXT */);
+  const part = doc.createRange();
+  for (let text; (text = walker.nextNode());) {
+    if (!range.intersectsNode(text)) continue;
+    part.setStart(text, text === range.startContainer ? range.startOffset : 0);
+    part.setEnd(text, text === range.endContainer ? range.endOffset : text.length);
+    if (!part.collapsed) yield* part.getClientRects();
+  }
+}
+
 // A wrapped selection can leave the point between two highlighted lines.
 function selectedAt(selection, { target, clientX: x, clientY: y }) {
   if (!selection || selection.isCollapsed) return false;
   for (let i = 0; i < selection.rangeCount; ++i) {
     const range = selection.getRangeAt(i);
     if (!range.intersectsNode(target)) continue;
-    for (const rect of range.getClientRects()) {
+    for (const rect of selectedTextRects(range, target)) {
       if (x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom) return true;
     }
   }
