@@ -23,7 +23,7 @@ import { OlderFeed } from './older-feed.mjs';
 import { NOTICE_DOCK_ROOT, OpenDossiers } from './open-dossiers.mjs';
 import { dossierCalendarKey } from './dossier-calendar.mjs';
 import { topicCloseUI } from './topic-close-ui.mjs';
-import { QuestionStates, configureQuestionStates, questionOf, questionPill, Resolutions, terminalQuestion } from './question-state.mjs';
+import { QuestionStates, configureQuestionStates, isDismissOnlyMessage, questionOf, questionPill, Resolutions, terminalQuestion } from './question-state.mjs';
 import { DiscardReview, copyId, readableCopy, pendingReplies, discardCopy, canClear, clearEarlierReply, earlierId, settledReply } from './recovery-discard.mjs';
 import { reviewDifferences } from './review-differences.mjs';
 import { railDensity } from './rail-density.mjs';
@@ -53,7 +53,8 @@ import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
 import { clearAnswerFeedbackReply, hasLocalWaitCountFeedback, topicWaitFeedback, waitingAnswered } from './answer-feedback.mjs';
 import { canSnooze, openSnooze, sendTimer, wakeAsk } from './ask-snooze.mjs';
-import { AskChoices, snoozeOwner, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
+import { AskChoices, snoozeOwner, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices,
+  hasDismissOnlyChat, isDismissOnlyChat } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, dossierCoverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, messageWindowUpdate } from './cover-refresh.mjs';
 import { finishCoverRecovery, focusCoverAction, refreshRunReplies, runServices } from './cover-actions.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
@@ -4071,7 +4072,8 @@ const messageCards = {
       // native button. Return remains the message menu's; Space opens it.
       const card = adoption?.card ?? node('div'); card.tabIndex = 0; card.setAttribute('role', 'button');
       card.onclick = (_event, timing) => run(() => {
-        if (!cardReplies?.shown(item.id)) return replyInCard(item.id, card, timing);
+        if (!cardReplies?.shown(item.id) && !isDismissOnlyMessage(feedMessages().get(item.id) ?? item, bootstrap.actor))
+          return replyInCard(item.id, card, timing);
         timingCall(timing, 'retire', false);
         return openMessageReader(item.id, card);
       });
@@ -7606,6 +7608,7 @@ async function answerFromReader(item, choice) {
 // in the reply, and nothing quoted until the reader selects a passage. Return
 // on a passage lit on its card, or words selected there (chosen), quotes them.
 async function replyMessage(id, card, chosen = null, replyTopicId = null) {
+  if (isDismissOnlyMessage(feedMessages().get(id), bootstrap.actor)) return;
   if (messageWindows?.isMoved(id) && !replyTopicId && !reader.dialog.open) {
     const p = await replyInCard(id, card);
     if (p && chosen?.text && revisionOf(p.source) === chosen.revision &&
@@ -7649,6 +7652,7 @@ async function openMessageReader(id, card) {
   return openSource({ kind: 'message', id }, card, marks.capture(id), 'reply', null, { fromCardReply });
 }
 async function replyInCard(id, card, timing = beginTiming('reply_open'), opener = null) {
+  if (isDismissOnlyMessage(feedMessages().get(id), bootstrap.actor)) { timingCall(timing, 'retire'); return; }
   const center = stackFeed?.singleDossierWorkflow?.view;
   const docked = center?.enabled && center.root === id;
   // Choosing Reply can hide the touch pill or scroll the page on focus.
@@ -8142,6 +8146,7 @@ function messageMenuItems(item, say, anchor = say, first = []) {
   return cardMenuActs(item, [...first.filter(item => !shared.has(item.label)), ...items], anchor);
 }
 async function openDossierReply(item, anchor, presentation = null) {
+  if (isDismissOnlyMessage(item, bootstrap.actor)) return;
   if (presentation) {
     if (!registry.isSourceCurrent(presentation)) return;
     return reader.reply({ kind: 'message', id: item.id });
@@ -8170,9 +8175,11 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
     move.push({ label: 'Move to topic…', glyph: 'movetopic', act: () => moveDossier(item.id, anchor) });
   }
   const items = [];
-  if (available && !ended && !item.removal && !item.withdrawal && !item.withheld && (remote || !topic?.archived)) {
+  const question = item.question && questionOf(item);
+  if (available && !ended && !item.removal && !item.withdrawal && !item.withheld && (remote || !topic?.archived) &&
+      (!question || !hasDismissOnlyChat(question.choice_rows, bootstrap.actor))) {
     items.push(dossierReplyMenuItem(() => run(() => openDossierReply(item, anchor, presentation))));
-    if (item.question && bootstrap.actor_kind === 'human' && canSnooze(questionOf(item), bootstrap.actor) && snoozeOwner() && anchor) {
+    if (question && bootstrap.actor_kind === 'human' && canSnooze(question, bootstrap.actor) && snoozeOwner() && anchor) {
       items.push({ label: 'Snooze', glyph: 'clock', act: () => openSnooze(anchor, item.id, snoozeOwner()) });
     }
   }
@@ -10862,7 +10869,7 @@ function openKeptDossierMenu(item, projection, row, at, moveItems) {
     if (openDossiers === roster && undo) undo.dismissNotice = showOpenDossierUndo(words, undo, title);
   };
   const items = [
-    ...(!item.removal && !item.withdrawal && coverWritingAvailable(topic_id)
+    ...(!item.removal && !item.withdrawal && !isDismissOnlyMessage(item, bootstrap.actor) && coverWritingAvailable(topic_id)
       ? [dossierReplyMenuItem(() => run(() => openDossierReply(item, row)))] : []),
     { label: 'Back to the feed', glyph: 'back', act: () => run(() => landKeptDossier(projection, row)) },
     ...moveItems,
@@ -12210,12 +12217,21 @@ async function initialize() {
     attention = new Attention({ api: { view: (name, args, options) => options.readClass === 'background'
       ? api.view(name, args, options) : displayView(api, name, args, options) }, instanceId: bootstrap.instance_id, after: bootstrap.attention?.after,
       doc: document, open: openSent, nameOf: displayActor, current: () => !retired && !shell.peopleFenced });
+    const chatOwner = new AskChoices({ api, instanceId: bootstrap.instance_id,
+      current: () => !retired && !shell.peopleFenced && !authorityReviewPending(),
+      authority: () => registry?.runtime?.current ?? bootstrap.authority,
+      refresh: () => { forYouWindow?.refresh(0); attention?.refresh(); } });
+    const chats = async () => {
+      const { showGroupChats } = await import('./imessage-chats.mjs');
+      const visible = () => deviceSettings.showing('Group chats');
+      if (visible()) await showGroupChats($('settings-chats'), chatOwner, visible);
+    };
     deviceSettings.connect({
       people: bootstrap.people_admin === true ? routeHref({ kind: 'people' }) : null,
       permission: () => attention.notifications?.permission,
       request: () => run(() => attention.ask()),
       views: {
-        show: (name, person) => name === 'Health' ? showSettingsHealth() : showSettingsPeople(person),
+        show: (name, person) => name === 'Group chats' ? chats() : name === 'Health' ? showSettingsHealth() : showSettingsPeople(person),
         keepOpen: dismissForm => peopleAdminPage?.keepOpen(dismissForm),
         close: closeSettingsPeople,
       },
@@ -13416,7 +13432,8 @@ async function initialize() {
   new DossierSelectionQuote({ host: $('messages'), template: $('quote-selection'),
     entryOf: target => menu?.entryOf(target), selected: entry => menu?.passages.selected(entry),
     eligible: (id, entry) => !retired && !topicUnavailable && !authorityReviewPending() && !registry.disposed &&
-      !freshness?.stopped && views.messages.has(id) && messageEntries.get(id) === entry && drawn($('messages'), id),
+      !freshness?.stopped && views.messages.has(id) && !isDismissOnlyMessage(views.messages.get(id), bootstrap.actor) &&
+      messageEntries.get(id) === entry && drawn($('messages'), id),
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
   menu = new MessageMenu({ host: $('messages'), feedTop: readingFeedTop, nameOf: displayActor, cardLayer: messageWindows?.layer, acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
     pending: id => reactions?.pending.get(id) ?? null,
@@ -17374,7 +17391,7 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
 }
 
 function waitingAskMenu(topicId, id, wait) {
-  const ownerForWait = () => wait?.actor_id === bootstrap.actor && wait.ask_id === id && snoozeOwner();
+  const ownerForWait = () => wait?.actor_id === bootstrap.actor && wait.ask_id === id && !isDismissOnlyChat(wait) && snoozeOwner();
   const available = () => {
     if (topic?.id !== topicId || topic.archived || topic.replaced_by || outcomeReached || topicUnavailable) return false;
     if (topic.kind !== 'topic' && !(topic.kind === 'conversation' && ownerForWait())) return false;

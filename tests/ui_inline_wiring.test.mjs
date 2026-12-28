@@ -55,78 +55,22 @@ import { Api as RealApi, AttemptError, Deadline, notAnswering, unreached } from 
 import * as apiExports from '../web/api.mjs';
 import { showLine, lineText } from '../web/lines.mjs';
 const defer = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
-// The page's own scope. Each name app.mjs imports, and each name the modules loaded here import in turn, that the scope does
-// not already hold (a fake below, a test's override, or a module imported natively above) comes from its module's own source:
-// each module once, its dependencies first, with its imports and exports taken off. A module the page newly imports is wired
-// here as the browser wires it, so the app's wiring stays covered without a line added for it.
-const IMPORTS = /^import (\{[^}]*\}|\* as [\w$]+) from '\.\/([^']+)';$/gm;
+import { loadPageScope } from './fixtures/page_scope.mjs';
 const webSource = file => readFileSync(new URL('../web/' + file, import.meta.url), 'utf8');
-const pageSources = new Map(), pageScripts = new Map();
 
-function fixtureSource(file) {
-  if (!pageSources.has(file)) {
-    const text = webSource(file);
-    pageSources.set(file, {
-      imports: [...text.matchAll(IMPORTS)],
-      body: text.replace(/^import [^;]*;\n/gm, '').replace(/^export (?=(?:const|let|class|(?:async )?function\*?) )/gm, ''),
-      exports: [...text.matchAll(/^export (?:const|let|class|function|async function) ([\w$]+)/gm)].map(match => match[1]),
-    });
-  }
-  return pageSources.get(file);
-}
-
-function fixtureModule(file, imports, source) {
-  const bindings = imports.join('\n');
-  let cached = pageScripts.get(file);
-  if (cached?.bindings !== bindings) {
-    const script = new vm.Script('(() => {\n' + bindings + '\n' + source.body +
-      '\nreturn { ' + source.exports.join(', ') + ' }; })()', { filename: file });
-    // Keep one compiled binding layout per file. Running it still creates
-    // its namespace and mutable module state anew in each fixture context.
-    cached = { bindings, script };
-    pageScripts.set(file, cached);
-  }
-  return cached.script;
-}
-
-function loadPageScope(context, root) {
-  const wanted = new Map(), order = [];
-  const overrides = new Set(Object.keys(context));
-  context.__pageModules = Object.create(null);
-  const want = file => {
-    for (const [, clause, from] of fixtureSource(file).imports) {
-      const entries = clause.startsWith('* as ') ? [['*', clause.slice(5)]]
-        : clause.slice(1, -1).split(',').map(s => s.trim()).filter(Boolean).map(entry => {
-          const [name, alias = name] = entry.split(/\s+as\s+/); return [name, alias];
-        });
-      for (const [name, alias] of entries) {
-        if (alias in context) continue;
-        if (!wanted.has(from)) { wanted.set(from, new Map()); want(from); order.push(from); }
-        wanted.get(from).set(alias, name);
-      }
-    }
+test('1810 page scope preserves local exports of imported bindings across aliases', () => {
+  const modules = {
+    'app.mjs': "import { check as allowed } from './controls.mjs';",
+    'controls.mjs': "import { eligible } from './state.mjs';\nexport { eligible as check };",
+    'state.mjs': 'export const eligible = value => value === 1;',
   };
-  want(root);
-  for (const file of order) {
-    const source = fixtureSource(file);
-    // ES module imports are lexical bindings. Capture them before app.mjs
-    // introduces a same-named local (for example its own paintMarks), so an
-    // imported card renderer still calls topic-navigation's paintMarks.
-    const imports = source.imports.flatMap(([, clause, from]) => {
-      const entries = clause.startsWith('* as ') ? [['*', clause.slice(5)]] : clause.slice(1,-1).split(',').map(s=>s.trim()).filter(Boolean).map(entry=>{const [name,alias=name]=entry.split(/\s+as\s+/);return[name,alias];});
-      return entries.map(([name,alias]) => `const ${alias} = ${overrides.has(alias) ? `globalThis[${JSON.stringify(alias)}]` : `globalThis.__pageModules[${JSON.stringify(from)}]${name==='*'?'':`[${JSON.stringify(name)}]`}`};`);
-    });
-    const namespace = fixtureModule(file, imports, source).runInContext(context);
-    context.__pageModules[file] = namespace;
-    for (const [alias,name] of wanted.get(file)) context[alias] = name==='*' ? Object.freeze(namespace) : namespace[name];
-  }
-  // The app itself is evaluated after imports are stripped. Resolve its names
-  // last, while dependencies retain their own module-specific lexical values.
-  for (const [,clause,from] of fixtureSource(root).imports) {
-    const entries=clause.startsWith('* as ')?[['*',clause.slice(5)]]:clause.slice(1,-1).split(',').map(s=>s.trim()).filter(Boolean).map(entry=>{const[name,alias=name]=entry.split(/\s+as\s+/);return[name,alias];});
-    for(const[name,alias] of entries)if(!overrides.has(alias))context[alias]=name==='*'?context.__pageModules[from]:context.__pageModules[from][name];
-  }
-}
+  const scope = vm.createContext({});
+  loadPageScope(scope, 'app.mjs', file => modules[file]);
+  assert.equal(scope.allowed, scope.__pageModules['state.mjs'].eligible);
+  assert.equal(scope.allowed(1), true);
+  assert.equal(scope.allowed(2), false);
+});
+
 function readReceipt({ instance_id, operation_id, kind, args, target }, acknowledged) {
   return { instance_id, operation_id, kind, recorded: true, status: 'committed',
     result: { ...args, topic_id: target.topic_id, acknowledged } };
@@ -493,7 +437,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     for (const stop of stops) stop();
   });
   const context = vm.createContext(Object.assign(scope, interactionLayout, { AbortController, listen: tasks.listen, setTimeout: () => 0, clearTimeout: () => {} }, overrides));
-  loadPageScope(context, 'app.mjs');
+  loadPageScope(context, 'app.mjs', webSource);
   loadFixtureApp(context);
   const inline = context.wiring.inline({ admits: p => registry.isCurrent(p), status: () => 'Saved', uploads: () => uploads,
     edit: editor => events.push(['inline-edit',editor.key]),

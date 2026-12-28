@@ -1,3 +1,4 @@
+import { isDismissOnlyMessage } from './question-state.mjs';
 import { samePin } from './upload-state.mjs';
 import { finishPaint, timingCall, timingFailure } from './action-timing.mjs';
 import { touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
@@ -2581,7 +2582,7 @@ export class StackFeed {
       moveToTrash: (stack, title) => this.trashStack(stack, title),
       replyItem: this.replyToDossier && ((stack, anchor) => {
         const id = dossierOf(stack), item = this.messages().get(id) ?? stack.head;
-        if (this.canReplyToDossier() && !item.withheld && !item.removal && !item.withdrawal) {
+        if (this.canReplyToDossier() && !item.withheld && !item.removal && !item.withdrawal && !isDismissOnlyMessage(item, this.viewer)) {
           const source = { ...item, id, topic_id: this.archiveTopic, stack_position: positionOf(stack) };
           return dossierReplyMenuItem(() => this.replyToDossier(source, anchor));
         }
