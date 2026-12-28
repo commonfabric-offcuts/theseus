@@ -44,6 +44,13 @@ dialog::backdrop{background:#17252666;backdrop-filter:blur(2px)}
 /* A wide reader's header belongs to the source; writing owns the full column. */
 [data-layout=wide] .reader-main{grid-template-areas:"header divider writing" "reading divider writing";grid-template-columns:minmax(0,var(--reading-share)) 10px minmax(0,var(--writing-share));grid-template-rows:auto minmax(0,1fr)}
 .reading-pane{grid-area:reading}.writing-pane{grid-area:writing}
+/* A group notice has no reply pane. Keep feedback and the source's emoji picker. */
+#reader[data-dismiss-only-chat] .reader-main{grid-template-areas:"header" "reading" "writing";grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
+#reader[data-dismiss-only-chat] #reader-divider,
+#reader[data-dismiss-only-chat] #reader-composer>:not(#reader-notice){display:none!important}
+#reader[data-dismiss-only-chat] #reader-composer{display:contents!important}
+#reader[data-dismiss-only-chat] #reader-notice{grid-area:writing}
+#reader[data-dismiss-only-chat] #reader-emoji{margin-bottom:.6rem}
 #reader-divider{grid-area:divider;cursor:row-resize;touch-action:none;user-select:none;display:flex;align-items:center;justify-content:center;background:var(--paper);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 #reader-divider span{width:2.5rem;height:3px;background:var(--muted);border-radius:3px;pointer-events:none}
 #reader-divider:hover,#reader-divider:focus-visible{background:var(--soft)}
@@ -1713,7 +1720,10 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .deck-disclosure{display:inline-flex;align-items:center;min-height:2rem;margin-top:.4rem;padding:.15rem .65rem;border-radius:999px;font-size:.78rem;font-weight:500}.deck-disclosure[hidden]{display:none}
 @media(pointer:coarse){.deck-disclosure{min-height:44px}}
 .deck-writing{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:color-mix(in srgb,var(--soft) 45%,var(--panel))}.deck-editor{overflow:hidden}
-.deck-fold{min-height:0}.deck-editor{min-height:var(--kept,0px);padding:0;border:0;border-radius:0;background:none;font-size:.92rem;line-height:1.55;scrollbar-gutter:auto}.deck-editor:focus-visible{outline:none}.deck-parent>.deck-editor{text-indent:1.3rem}.deck-writing:not(.deck-worded)>.deck-editor{margin:calc((1.35rem - .92rem * 1.55) / 2) 0}.deck-worded>.deck-editor{padding-top:calc(var(--body-start,1.65rem) - .92rem * 1.55)}.deck-chevron{position:absolute;top:.75rem;left:.95rem}.deck-empty{padding:1rem 0}
+.deck-fold{min-height:0}.deck-editor{min-height:var(--kept,0px);padding:0;border:0;border-radius:0;background:none;font-size:.92rem;line-height:1.55;scrollbar-gutter:auto}.deck-editor:focus-visible{outline:none}.deck-parent>.deck-editor{text-indent:1.3rem}.deck-writing:not(.deck-worded)>.deck-editor{margin:calc((1.35rem - .92rem * 1.55) / 2) 0}.deck-worded>.deck-editor{padding-top:calc(var(--body-start,1.65rem) - .92rem * 1.55)}
+/* Keep the rem fallback above for engines without lh. Use the actual editor line height when available. */
+.deck-writing:not(.deck-worded)>.deck-editor{margin:calc((1.35rem - 1lh) / 2) 0}.deck-worded>.deck-editor{padding-top:max(0px,calc(var(--body-start,1.65rem) - 1lh))}
+.deck-chevron{position:absolute;top:.75rem;left:.95rem}.deck-empty{padding:1rem 0}
 .deck-bar{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}.deck-count{flex:1;color:var(--muted);font-size:.85rem}.deck-keys{margin:0;font-size:.78rem;display:grid}.deck-keys>span{grid-area:1/1}
 .deck-read-only .deck-bar button,.deck-read-only .deck-keys{display:none}
 .deck-card{position:relative;margin-left:calc(var(--depth,0) * 1.6rem)}.deck-card[hidden]{display:none}.deck-card>.deck-title{padding-right:7.3rem}
@@ -1781,6 +1791,10 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
   }
 }
 .notebook-rendered>.md-block~.md-block{text-indent:0}
+/* Retain the same space at a soft wrap as the editable paragraph. */
+.deck-title>.notebook-title-words{white-space:pre-wrap}
+.deck-worded>.deck-editor.deck-title-line{padding-top:0}
+.deck-editor.deck-title-line>.md-p:first-child{font:var(--card-title-font);min-height:calc(var(--body-start) - .3rem);margin-bottom:.3rem}
 .notebook-text.notebook-rendered{
   border:1px solid var(--line);border-radius:.6rem;padding:1rem;background:var(--panel);
   min-height:clamp(11rem,30dvh,21rem);max-height:60dvh;overflow:auto;scrollbar-gutter:stable;resize:none
@@ -1840,7 +1854,7 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .source-attachment{display:inline-flex;flex-wrap:wrap;align-items:center;gap:.35rem;min-width:0;max-width:100%;overflow-wrap:anywhere}
 .attachment-removal{display:block;min-width:0;overflow-wrap:anywhere}
 #source-attachments>.attachment-removal{flex-basis:100%}
-/* NotebookSheet keeps only its title and glyphs fixed (868). The page menu joins that title row (873); the existing scroller holds save status, notices, deck controls and cards. */
+/* The title and actions stay above the page. Save recovery sits below the page scroller. */
 dialog.notebook-sheet-dialog[open]{overflow:hidden;box-shadow:var(--stack-cover-inset);border-radius:var(--stack-r-sheet)}
 dialog.notebook-sheet-dialog:not([open]){display:none}
 dialog.notebook-sheet-dialog[data-notebook-swipe]{translate:var(--notebook-swipe-x,0px) 0}
@@ -1880,6 +1894,7 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
 .notebook-sheet-head .sheet-glyph{flex:none;width:2.5rem;height:2.5rem}
 .notebook-sheet-dock[aria-pressed=true]{background:var(--soft);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
 .notebook-sheet-pages{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--paper);position:relative;overflow:hidden;isolation:isolate}
+.notebook-sheet-pages>.notebook-sheet-status{flex:none;max-block-size:45%;overflow:auto;overscroll-behavior:contain;padding:.35rem 1.1rem .55rem;border-block-start:1px solid var(--line)}
 /* 900: paint the same inset above the opaque page. Its top sits outside this
    clip, so no seam is added under the unchanged header. No hit area or space. */
 .notebook-sheet-pages::after{content:"";position:absolute;inset:-100% 0 0;border-radius:0 0 var(--stack-r-sheet) var(--stack-r-sheet);box-shadow:var(--stack-cover-inset);pointer-events:none;z-index:1}
@@ -1897,6 +1912,7 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
 .notebook-back{max-width:16rem;min-height:2.75rem;padding:.3rem .6rem;overflow:hidden;text-overflow:ellipsis;color:var(--accent);font-size:.88rem;font-weight:600}
 @media(pointer:coarse){.notebook-sheet-status .deck-status>button{min-height:2.75rem}}
 @media(max-width:760px){
+  dialog.notebook-sheet-dialog[open]{top:var(--vv-top,0px);bottom:auto;height:var(--vv-height,100dvh);max-height:var(--vv-height,100dvh)}
   /* Item 652: every pressable in the Notebook editor sheet keeps a 44px floor,
      regardless of pointer media or state-specific sizing (including refusals).
      Only these minima win the cascade; the controls keep their own layout. */
@@ -1909,6 +1925,7 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
   .notebook-sheet a[href]:not(.sheet-glyph,.deck-bubble){display:inline-block}
   /* The fixed row stays single on a phone; the existing 44px control floor remains. */
   .notebook-sheet-status{max-width:none;container-type:inline-size}.notebook-sheet-status .deck-status{justify-content:flex-end}
+  .notebook-sheet-pages>.notebook-sheet-status{padding-inline:.75rem}
   .notebook-sheet-page{padding:0 .75rem .75rem}
   .notebook-sheet-page:has([data-notebook-child-editor]:focus){padding-bottom:calc(.75rem + max(0px,100dvh - var(--vv-height,100dvh)))}
   .notebook-sheet-page>.deck-bar button{flex:none;padding-inline:.9rem}
@@ -2700,6 +2717,7 @@ button.connection-dot[data-state=warn] .connection-core, .connection-state[data-
 /* On phones only the overflow button shares the title's line. */
 @media(max-width:760px){
   .deck-card:has(>.notebook-card-actions)>.deck-title:not(.deck-chevron){grid-column:1/-1;min-height:44px;padding-inline-end:2.75rem}
+  .deck-card:has(>.notebook-card-actions)>.deck-editor.deck-title-line>.md-p:first-child{min-height:44px;padding-inline-end:2.75rem}
   .notebook-card-actions{grid-column:1/-1;grid-row:auto;max-width:none}
   .notebook-card-actions>.deck-menu{position:absolute;inset-block-start:.75rem;inset-inline-end:.95rem}
   .deck-writing:has(>.notebook-card-actions)>.deck-editor{grid-column:1/-1}

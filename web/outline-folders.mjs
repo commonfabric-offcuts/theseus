@@ -1,6 +1,6 @@
-import { validWaitCounts, waitTotal, needsYou } from './dossier-waits.mjs';
+import { validWaitCounts } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
-import { arrange, hasPlacement, paintRailMarks } from './topic-navigation.mjs';
+import { arrange, hasPlacement, landsOnReply, paintRailMarks, railBadges, validRailBadges } from './topic-navigation.mjs';
 
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const id = value => typeof value === 'string' && value.length > 0;
@@ -27,14 +27,15 @@ export function folderCounts(answer, workspaceId, instanceId) {
   const counts = answer.folder_counts?.[workspaceId];
   if (!counts) return null; // This outcome did not fit the response.
   const entries = Object.entries(counts);
-  if (!entries.every(([, row]) => count(row?.unread) && count(row.addressed) && validWaitCounts(row.wait_counts)))
+  if (!entries.every(([, row]) => count(row?.unread) && count(row.addressed) &&
+      validWaitCounts(row.wait_counts) && validRailBadges(row.rail_badges)))
     throw Error('Could not confirm folder counts.');
   return new Map(entries);
 }
 
 export class OutlineFolders {
-  constructor({ host, opened, makeRail, changed, activate, outcomeTitle, dragEnabled, selectFolder }) {
-    Object.assign(this, { host, opened, makeRail, changed, activate, outcomeTitle, dragEnabled, selectFolder });
+  constructor({ host, opened, makeRail, changed, activate, openReply, outcomeTitle, dragEnabled, selectFolder }) {
+    Object.assign(this, { host, opened, makeRail, changed, activate, openReply, outcomeTitle, dragEnabled, selectFolder });
     this.rows = new Map();
     this.levels = new Map();
     this.counts = null;
@@ -51,13 +52,11 @@ export class OutlineFolders {
     const doc = this.host.ownerDocument;
     const box = doc.createElement('div'), button = doc.createElement('button'), body = doc.createElement('div');
     const children = doc.createElement('div'), name = doc.createElement('span'), marks = doc.createElement('span');
-    box.className = 'ol-folder'; box.dataset.folderId = folder.id; box.setAttribute('role', 'none');
+    box.className = 'ol-folder'; box.setAttribute('role', 'none');
     button.className = 'ol-folder-name'; button.type = 'button'; button.tabIndex = -1;
     button.draggable = this.dragEnabled?.() ?? false;
     body.className = 'ol-folder-body'; body.setAttribute('role', 'group');
     children.className = 'topic-list ol-folder-children';
-    body.id = `ol-folder-body-${folder.id}`;
-    button.setAttribute('aria-controls', body.id);
     name.className = 'ol-folder-title'; marks.className = 'ol-folder-marks';
     button.append(name, marks); body.append(children); box.append(button, body);
     const row = { folder, box, button, body, children, name, marks, rail: null };
@@ -68,11 +67,19 @@ export class OutlineFolders {
         if (!selected) toggle();
         return;
       }
+      if (!selected && landsOnReply(event.target) && this.openReply?.(this.counts?.get(folder.id), row.folder.name)) return;
       // A plain click can clear selection without toggling disclosure. It
       // still counts as the first click if the person double-clicks the name.
       this.activate(row, event, selected ? () => {} : toggle);
     };
+    if (folder.id) this.identify(row, folder);
     return row;
+  }
+  identify(row, folder) {
+    row.folder = folder;
+    row.box.dataset.folderId = folder.id;
+    row.body.id = `ol-folder-body-${folder.id}`;
+    row.button.setAttribute('aria-controls', row.body.id);
   }
   project(folders, asked = false) {
     if (this.folders === folders) return false;
@@ -98,6 +105,12 @@ export class OutlineFolders {
       grouped.set(folder.id, []);
     }
     for (const [key, row] of this.rows) if (!keep.has(key)) {
+      // A command receipt can be newer than an already-dispatched root read.
+      if (folders && row.box.hasAttribute('data-folder-draft')) {
+        keep.set(key, row);
+        grouped.set(key, this.levels.get(key) ?? []);
+        continue;
+      }
       row.rail?.invalidate();
       row.rail?.disposeProjection();
       row.box.remove();
@@ -156,21 +169,21 @@ export class OutlineFolders {
     let needsRead = false;
     for (const row of this.rows.values()) {
       const open = this.opened.isOpen(row.folder.id), facts = !open ? this.counts?.get(row.folder.id) : null;
-      const waiting = facts ? waitTotal(facts.wait_counts) : 0;
-      const number = needsYou(facts);
-      const words = JSON.stringify([row.folder.name, open, facts?.unread, facts?.addressed, waiting, number]);
+      const badges = railBadges(facts);
+      const words = JSON.stringify([row.folder.name, open, facts?.unread, facts?.addressed, badges]);
       if (row.said === words) continue;
       row.said = words;
       if (open && row.body.hidden) needsRead = true;
       row.body.hidden = !open;
       row.button.setAttribute('aria-expanded', String(open));
+      row.box.toggleAttribute('data-folder-open', open);
       row.box.toggleAttribute('data-folder-fresh', Boolean(facts?.unread));
-      row.box.toggleAttribute('data-folder-waiting', waiting > 0);
+      row.box.toggleAttribute('data-folder-waiting', badges.asks > 0);
       row.name.textContent = row.folder.name;
       if (row.button.firstElementChild?.matches('.glyph')) row.button.firstElementChild.remove();
       row.button.prepend(glyph(open ? 'dossier-open' : 'dossier-closed', this.host.ownerDocument, 15));
       row.marks.replaceChildren();
-      if (facts) paintRailMarks(row.marks, facts, number);
+      if (facts) paintRailMarks(row.marks, facts, badges);
     }
     this.paintCurrent();
     return needsRead;

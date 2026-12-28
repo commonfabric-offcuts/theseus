@@ -8,6 +8,19 @@
 // nodes do. A handler is set with on(), so the shown node takes the newest one.
 const HANDLERS = new WeakMap();
 
+// Compare with the live control. Another painter, or the person typing,
+// may have changed it since this surface last drew it.
+export function paintValue(node, name, value) {
+  if (node[name] !== value) node[name] = value;
+}
+
+// null means the attribute must be absent, including on a reused control.
+export function paintAttribute(node, name, value) {
+  if (node.getAttribute(name) === value) return;
+  if (value === null) node.removeAttribute(name);
+  else node.setAttribute(name, value);
+}
+
 // node[name] = fn, remembered so that a repaint moves it onto the node already shown.
 export function on(node, name, fn) {
   node[name] = fn;

@@ -222,6 +222,10 @@ class DeployHost938Case(HostCase):
         return json.loads((self.evidence / (name + '.json')).read_text())
 
     def test_held_turn_delivery_retry_and_stop_continue_across_real_compatible_cutover(self):
+        # Keep the hosted agent subscribed without making it coordinator.
+        # A pulse refresh on lease renewal would steer the turn before the retry.
+        self.act('workspace.create', {'id': 'w1', 'title': 'Hosted proof', 'purpose': 'Exercise a hosted agent',
+                                      'team': [AGENT]}, {})
         self.open_topic('Keep this work through the web release')
         first = self.events.event('host_dispatch', outcome='handed', mode='start')
         before = self.turns_rows()[0]
@@ -260,7 +264,8 @@ class DeployHost938Case(HostCase):
         self.assertEqual(len(backups), 1)
         with sqlite3.connect(str(backups[0])) as copied:
             self.assertEqual(copied.execute('PRAGMA integrity_check').fetchall(), [('ok',)])
-            self.assertEqual(copied.execute('SELECT generation FROM drafts WHERE id="held-writing"').fetchall(), [('writing-generation',)])
+            self.assertEqual(copied.execute('SELECT generation FROM drafts WHERE id=?', ('held-writing',)).fetchall(),
+                             [('writing-generation',)])
         request = {'v': 1, 'instance_id': INSTANCE, 'operation_id': 'cutover-retried-command', 'kind': 'message.post',
                    'target': {'topic_id': 't1'}, 'args': {'body': 'One delivery after cutover'},
                    'expected': {'authority': dict(self.pin)}}

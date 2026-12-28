@@ -39,6 +39,16 @@ test('1160 physical Option-Digit keys navigate through the actual current topic 
   assert.equal(f.opened.length,0,'loaded rows keep their existing navigation owner');
 });
 
+test('1733 a gray reply badge does not become part of the saved shortcut title', t => {
+  const f = hotkeyFixture(t);
+  const row = f.rows[0], mark = f.doc.createElement('span');
+  mark.className = 'rail-reply';
+  mark.textContent = '2';
+  row.append(mark);
+  f.hotkeys.assign(row, '1');
+  assert.equal(f.hotkeys.choices.values[0].label, 'Topic 0');
+});
+
 test('1160 reassignment moves a key across item kinds and removes the old keycap',t=>{
   const f=hotkeyFixture(t),health=f.link('?health','Health');
   f.hotkeys.assign(f.rows[0],'1');f.hotkeys.assign(health,'1');

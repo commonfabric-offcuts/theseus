@@ -4,6 +4,7 @@ from __future__ import annotations
 """Deliver queued iMessages in the dedicated Messages user's login session."""
 
 import argparse
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -57,19 +58,68 @@ def approved(state, recipients):
     return [allowed[r.lower()] for r in recipients]
 
 
-def approved_group(state, alias):
+REGISTRY = 'approved-groups.json'
+CHANGE = 'group-change.json'
+GROUP_LIMIT = 65536
+
+
+def _group_file(state, name):
     def unique(pairs):
         result = dict(pairs)
         require(len(result) == len(pairs))
         return result
 
-    encoded = read_file(state / 'approved-groups.json', 65536, private=True)
-    groups = json.loads(encoded.decode('utf-8'), object_pairs_hook=unique)
-    require(isinstance(groups, dict) and alias in groups and all(wire.GROUP.fullmatch(k) for k in groups))
-    pair = groups[alias]
-    wire.check_handles(pair)
-    require(len(pair) == 2)
-    return approved(state, pair)
+    try:
+        encoded = read_file(state / name, GROUP_LIMIT, private=True)
+    except FileNotFoundError:
+        return None
+    value = json.loads(encoded.decode('utf-8'), object_pairs_hook=unique)
+    require(isinstance(value, dict))
+    return value
+
+
+def _checked_pairs(groups):
+    require(isinstance(groups, dict))
+    for key, pair in groups.items():
+        require(wire.GROUP.fullmatch(key))
+        wire.check_handles(pair)
+        require(len(pair) == 2)
+    return groups
+
+
+def group_pairs(state):
+    return _checked_pairs(_group_file(state, REGISTRY) or {})
+
+
+def pending_change(state):
+    marker = _group_file(state, CHANGE)
+    if marker is None:
+        return {}, []
+    require(marker.keys() == {'pairs', 'checks'} and marker['pairs'])
+    checks = marker['checks']
+    require(isinstance(checks, list) and len(checks) == 2
+            and all(isinstance(key, str) and re.fullmatch('[0-9a-f]{64}', key) for key in checks))
+    return _checked_pairs(marker['pairs']), checks
+
+
+def approved_group(state, alias):
+    blocked, _ = pending_change(state)
+    require(alias not in blocked)
+    groups = group_pairs(state)
+    require(alias in groups)
+    return groups[alias]
+
+
+@contextmanager
+def state_lock(state):
+    lock = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(lock)
+        require(info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield lock
+    finally:
+        os.close(lock)
 
 
 def check_outbox(outbox):
@@ -163,12 +213,7 @@ def process(path, state, runner, *, outbox=None):
 
 
 def drain(spool, state, *, runner=subprocess.run, outbox=None):
-    info = state.lstat()
-    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077)
-    # Serialize the private ledger across overlapping helper launches.
-    lock = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with state_lock(state):
         # After an upgrade, still expire old copies without moving or replaying them.
         prune_outbox(state / 'outbox')
         if outbox is not None:
@@ -184,8 +229,6 @@ def drain(spool, state, *, runner=subprocess.run, outbox=None):
                 # A broken queue entry must not stop other requests. Never print
                 # paths, stdout, stderr, arguments or exception details.
                 print('Could not finalize an iMessage request.', file=sys.stderr, flush=True)
-    finally:
-        os.close(lock)
 
 
 def main(argv=None):

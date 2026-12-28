@@ -10,12 +10,12 @@ import hashlib
 import itertools
 import json
 from pathlib import Path
-import sqlite3
 from unittest import mock
 import uuid
 
 from aim_next import Store, initialize
 from aim_next.instance_copy import bind_copied_database
+from aim_next.sqlite_runtime import sqlite3
 from aim_next import store as core
 
 
