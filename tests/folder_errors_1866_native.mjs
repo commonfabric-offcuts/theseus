@@ -1,5 +1,5 @@
 // Real rail gestures and HTTP fixture. Only the reader confirmation and
-// explicit refusal/busy responses are controlled. Each retry reaches Core.
+// explicit refusal/busy responses are controlled. Valid retries reach Core.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -29,16 +29,20 @@ try {
         assert.equal(result.status, 'committed');
         return result.result.folder.id;
       };
-      const dest = await seed('Library');
-      for (const scenario of ['same', 'refused', 'recorded', 'unconfirmed', 'busy', 'exhausted', 'sign-out', 'other-reader']) {
+      const library = await seed('Library');
+      for (const scenario of ['same', 'refused', 'recorded', 'unconfirmed', 'busy', 'exhausted', 'sign-out', 'other-reader', 'removed']) {
         for (const kind of ['folder.create', 'folder.rename', 'folder.move']) {
           const action = kind.slice(7);
           if (filter !== 'all' && !new RegExp(filter).test(scenario + '-' + action)) continue;
           const create = action === 'create', move = action === 'move';
+          const removed = scenario === 'removed';
+          if (removed && !move) continue;
+          const signOut = scenario === 'sign-out' || removed;
+          const dest = removed ? await seed('Archive') : library;
           const title = 'Ideas ' + ++number;
           const id = create ? null : await seed(move ? title : 'Draft ' + number);
           const refusal = scenario === 'refused' || scenario === 'recorded';
-          const returning = ['same', 'sign-out', 'other-reader'].includes(scenario);
+          const returning = signOut || scenario === 'same' || scenario === 'other-reader';
           const held = Promise.withResolvers(), started = Promise.withResolvers();
           release = held.resolve;
           const log = record = { width, scenario, kind, title, writes: [], errors: [], reads: [], checks: [] };
@@ -54,7 +58,7 @@ try {
             if (checking) {
               started.resolve();
               await held.promise;
-              if (scenario === 'sign-out') return route.fulfill({ status: 401, json: {
+              if (signOut) return route.fulfill({ status: 401, json: {
                 error: { code: 'PERSON_SESSION_REQUIRED', message: 'Session ended.' },
               } });
             }
@@ -63,7 +67,7 @@ try {
             if (checking && scenario === 'other-reader') answer.actor = 'another-reader';
             await route.fulfill({ json: answer });
           });
-          if (scenario === 'sign-out') await page.route(origin + '/', route => route.fulfill({
+          if (signOut) await page.route(origin + '/', route => route.fulfill({
             contentType: 'text/html', body: '<meta name="theseus-sign-in" content="required">',
           }));
           await page.route('**/api/view', async route => {
@@ -100,13 +104,13 @@ try {
           });
           const rail = page.locator('#outline .ol-outcome[data-workspace-id="w1"]');
           const press = item => phone ? item.tap() : item.click();
-          const open = async () => {
+          const open = async (folder = dest) => {
             await page.goto(origin + '/?topic=recovery');
             await page.locator('body[data-ready=true]').waitFor();
             if (phone && !await page.locator('#outline').isVisible()) await page.locator('#rail-open').tap();
             const disclosure = rail.locator('.ol-disclosure').first();
             if (await disclosure.getAttribute('aria-expanded') === 'false') await press(disclosure);
-            await rail.locator('[data-folder-id="' + dest + '"]').waitFor();
+            await rail.locator('[data-folder-id="' + folder + '"]').waitFor();
           };
           await open();
           log.openReads = log.reads.slice();
@@ -140,7 +144,7 @@ try {
             await press(page.getByRole('menu', { name: 'This folder', exact: true })
               .getByRole('menuitem', { name: move ? /Move to/ : 'Rename folder' }));
             if (move) await press(page.getByRole('menu', { name: 'Move folder to' })
-              .getByRole('menuitem', { name: 'Library', exact: true }));
+              .getByRole('menuitem', { name: removed ? 'Archive' : 'Library', exact: true }));
           }
           if (!move) {
             await input.fill(title);
@@ -162,7 +166,7 @@ try {
             await screenshot('held');
             release();
           }
-          if (scenario === 'sign-out' || scenario === 'other-reader') {
+          if (signOut || scenario === 'other-reader') {
             await page.locator('#people-signed-out').waitFor();
             assert.equal(await page.locator('#people-signed-out').count(), 1);
             assert.equal(log.writes.length, 0);
@@ -175,8 +179,15 @@ try {
             // The privacy curtain hides the previous reader's entire rail.
             await feedback.waitFor({ state: 'attached' });
             assert.equal(await feedback.getByText(/Sign in with a passkey/).count(), 1);
+            if (removed) {
+              // The destination disappears in Core before the same reader returns.
+              const deletion = await control({ method: 'folder', kind: 'folder.delete', args: {},
+                expected: { folder_revision: 1 }, target: { workspace_id: 'w1', folder_id: dest },
+                operation_id: 'remove-archive' });
+              assert.equal(deletion.status, 'committed');
+            }
             checking = false;
-            await open();
+            await open(library);
           }
           if (scenario === 'unconfirmed') {
             const check = row.locator('button').filter({ hasText: /^Check folder change$/ });
@@ -188,7 +199,7 @@ try {
             retrying = true;
             await press(check);
           }
-          if (refusal || scenario === 'exhausted' || scenario === 'sign-out') {
+          if (refusal || scenario === 'exhausted' || signOut) {
             await retry.waitFor();
             const words = log.refusal = await feedback.getByRole('status').textContent();
             assert.ok(words.includes(title), words);
@@ -198,7 +209,7 @@ try {
             else assert.equal(await row.evaluate(box => box.parentElement.closest('.ol-folder')?.dataset.folderId ?? null), null);
             assert.equal(log.writes.length, refusal ? 1 : scenario === 'exhausted' ? 4 : 0);
             assert.ok(log.writes.every(write => JSON.stringify(write) === JSON.stringify(log.writes[0])));
-            if (phone && scenario === 'sign-out') {
+            if (phone && signOut) {
               // Measure the real drawer opening without scrolling the button into view for the app.
               log.restored = await row.evaluate(async box => {
                 await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -216,6 +227,16 @@ try {
             retrying = true;
             await press(retry);
             await retry.waitFor({ state: 'hidden' });
+          }
+          if (removed) {
+            await feedback.getByText(`Couldn’t move “${title}”. “Archive” was removed. Drop the row somewhere else.`,
+              { exact: true }).waitFor();
+            assert.equal(await feedback.locator('button:visible').count(), 0);
+            assert.deepEqual(log.writes, []);
+            assert.deepEqual(log.errors, []);
+            await screenshot('drop');
+            await page.close();
+            continue;
           }
           const receipt = await (await saved).json();
           assert.equal(receipt.status, 'committed', JSON.stringify(receipt));

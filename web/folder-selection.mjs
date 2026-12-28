@@ -1,5 +1,5 @@
 import { folderRailScroller } from './folder-drag.mjs';
-import { FolderMoveRecovery, currentDropTarget, isMove } from './folder-move-recovery.mjs';
+import { FolderMoveRecovery, dropProblem, isMove } from './folder-move-recovery.mjs';
 import { glyph } from './glyphs.mjs';
 import { holdInteraction } from './interaction-anchor.mjs';
 import { attemptOf, commandConflict } from './api.mjs';
@@ -1121,7 +1121,7 @@ export class FolderSelection {
           now.authority?.authority_epoch !== authority_epoch || this.outline.outcomes.get(workspace_id) !== outcome ||
           checked && (!outcome || api.peopleCheckVersion !== checked.version) ||
           confirmed !== undefined && (confirmed?.authority_id !== authority_id || confirmed?.authority_epoch !== authority_epoch) ||
-          outcome && !currentDropTarget(outcome, envelope) ||
+          outcome && dropProblem(outcome, envelope) ||
           orderScope !== null && (book.isSaving(orderScope) || book.entry(orderScope).revision !== revision) ||
           parents.some(([id, parent]) => checked && parent === undefined ||
             outcome?.folders.rows.get(id)?.folder.parent_id !== parent)) changed();

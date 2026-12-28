@@ -621,3 +621,39 @@ test('retry can still use a current folder neighbour absent from the personal or
   assert.equal(writes.length, 1);
   assert.deepEqual(writes[0].args, action.envelope.args);
 });
+
+for (const makeMove of [moveFolder, move]) {
+  const kind = makeMove().envelope.kind;
+  test(kind + ' with no neighbour cannot retry into a folder deleted during the reader check', async t => {
+    const { api, moves, selection, outcome, writes } = retryScenario(t);
+    const action = makeMove();
+    delete action.envelope.args.before_id;
+    delete action.envelope.args.before;
+    delete action.envelope.expected.order_revision;
+    api.peopleChecking = true;
+    const held = selection.submit({ ...action, outcome });
+    await settled();
+    outcome.folders.rows.delete('dest');
+    api.peopleChecking = false;
+    await held;
+    const [entry] = moves.refused;
+    assert.equal(entry.answer.error.code, 'FOLDER_DESTINATION_CHANGED');
+    assert.deepEqual(writes, []);
+    await moves.retry(entry);
+    await moves.retry(entry);
+    assert.deepEqual(writes, []);
+    assert.equal(entry.reposition, '“Research” was removed. Drop the row somewhere else.');
+  });
+
+  test(kind + ' without a neighbour still retries at the top level', async t => {
+    const { moves, outcome, writes } = retryScenario(t);
+    const action = makeMove();
+    action.envelope.args = kind === 'folder.move' ? { parent_id: null } : { mode: 'move', dest: null, topic_ids: ['one'] };
+    delete action.envelope.expected.order_revision;
+    moves.restoreRefusal({ ...action, outcome }, { error: { code: 'SERVER_BUSY' } });
+    const [entry] = moves.refused;
+    await moves.retry(entry);
+    await moves.retry(entry);
+    assert.deepEqual(writes.map(command => command.args), [action.envelope.args]);
+  });
+}

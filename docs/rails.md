@@ -275,9 +275,11 @@ change** for the original operation. Escape can close the editor without
 removing that check. Signing out stops dispatch. The same reader can retry
 after signing in again. The drawer reveals the recovered name and its
 retry together. Moving the same rows elsewhere retires the earlier offer.
-An explicit retry checks that the original neighbour still belongs in
-the destination even if the saved order is unchanged. If the neighbour
-is gone, the row asks for a fresh drop.
+A move retry first checks that the destination still exists, even when
+the move had no neighbour. If the folder was removed, the row names it
+and asks for a drop somewhere else. If the folder still exists, the
+original neighbour must still belong there, even when the saved order
+is unchanged. A missing neighbour requires a fresh drop too.
 
 The outline uses the highlight color for the current open topic or outcome
 and the matching ink for its text, icons and counts. When the topic's home
