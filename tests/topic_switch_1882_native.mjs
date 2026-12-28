@@ -16,8 +16,8 @@ assert.ok(['chromium', 'webkit'].includes(engine) && [390, 1280].includes(width)
 assert.ok(['paper', 'black'].includes(look) && ['light', 'dark'].includes(colorScheme));
 assert.ok(['control', 'verify'].includes(mode));
 assert.ok(['system', 'editorial'].includes(type) && ['quiet', 'agent', 'coordinator'].includes(team));
-assert.ok(action === 'observe' || (phone && ['preview', 'tap', 'deny', 'fallback', 'refuse', 'cancel', 'chip'].includes(action)));
-const fallback = action === 'fallback' || action === 'refuse', chip = action === 'chip';
+assert.ok(action === 'observe' || (phone && ['preview', 'tap', 'deny', 'fallback', 'refuse', 'cancel', 'withdraw', 'transfer', 'chip'].includes(action)));
+const fallback = ['fallback', 'refuse', 'transfer'].includes(action), chip = action === 'chip';
 const denied = action === 'deny' || action === 'refuse' || chip;
 const opens = action === 'preview' || action === 'tap' || action === 'fallback';
 const scenario = { engine, width, look, colorScheme, type, team, action };
@@ -31,7 +31,7 @@ const here = file => import(pathToFileURL(resolve(file)));
 const { fixtureControl } = await here('tests/fixture_control.mjs');
 const { Api } = await here('web/api.mjs');
 const { pencilBuild, verifyPencilBuild } = await here('tests/pencil_browser_build.mjs');
-const build = pencilBuild(['inline-composer.mjs', 'topic-preview.mjs', 'rail-dense.css', 'wheelhouse.css']);
+const build = pencilBuild(['inline-composer.mjs', 'topic-preview.mjs', 'in-place-navigation.mjs', 'rail-dense.css', 'wheelhouse.mjs', 'wheelhouse.css']);
 const driver = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE)[engine];
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
@@ -50,16 +50,6 @@ try {
   for (const receipt of created) assert.equal(receipt.status, 'committed');
   const root = created[1].result.message_id;
   assert.ok(root);
-  if (chip) {
-    const text = 'Should we water the garden?';
-    const asked = await control({ method: 'agent_message', operation_id: crypto.randomUUID(),
-      topic_id: other.id, sender: agent, join: true, whole_topic: true, read: true, body: text,
-      post_args: { addressees: [actor], intent: 'ask', go_ahead: true,
-        divergence_reason: 'Decide on watering separately.',
-        ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: actor, text, options: [], default: null, reason: null }] },
-      } });
-    assert.equal(asked.status, 'committed', JSON.stringify(asked));
-  }
   // Match the original departure from a private, expanded designed pin.
   const api = new Api(token, (path, init) => fetch(new URL(path, origin),
     { ...init, headers: { ...init.headers, Origin: origin } }));
@@ -142,6 +132,11 @@ try {
       const { x, y, width, height } = node.getBoundingClientRect();
       return width && height ? [x, y, width, height] : null;
     };
+    const paint = node => {
+      if (!box(node)) return null;
+      const { backgroundColor, color, borderRadius } = getComputedStyle(node);
+      return [backgroundColor, color, borderRadius];
+    };
     const frames = [];
     let request;
     const tick = time => {
@@ -158,6 +153,7 @@ try {
         workspace: box(workspace)?.[1], title: box(title)?.[1], tabs: box(tabs)?.[1],
         stack: box(find(selector)?.closest('.reply-stack'))?.[1],
         space: box(find('.feed-summary-space'))?.[3], clear: Boolean(box(find('#feed-wheelhouse .wh-clear'))),
+        notePaint: paint(note), railPaint: paint(rail),
         note: box(note), draft: box(note?.querySelector('svg')), rail: box(rail), icon: box(rail?.querySelector('svg')),
         pending: Boolean(box(pending)), enabled: note?.matches('button:enabled') ?? false,
         interactive: Boolean(box(find('#phone-note:enabled'))) });
@@ -180,10 +176,32 @@ try {
   await press(link);
   await page.locator('.topic-preview .preview-title').filter({ hasText: other.title }).waitFor();
   await shot('opening');
-  if (base && (action === 'preview' || fallback)) await heldTap('.topic-preview .preview-draft');
+  // A question already on the rail chooses a waiting-message landing.
+  // Let it arrive after the ordinary switch starts, before its first read.
+  if (chip) {
+    const text = 'Should we water the garden?';
+    const asked = await control({ method: 'agent_message', operation_id: crypto.randomUUID(),
+      topic_id: other.id, sender: agent, join: true, whole_topic: true, read: true, body: text,
+      post_args: { addressees: [actor], intent: 'ask', go_ahead: true,
+        divergence_reason: 'Decide on watering separately.',
+        ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: actor, text, options: [], default: null, reason: 'The gardener approves the watering schedule.' }] },
+      } });
+    assert.equal(asked.status, 'committed', JSON.stringify(asked));
+  }
+  if (base && (action === 'preview' || fallback || action === 'withdraw')) await heldTap('.topic-preview .preview-draft');
+  if (action === 'withdraw') await page.keyboard.press('Tab');
   phase = 'first-card';
   gates.get('topic_opening').resolve();
   // The separate-read fallback needs notebook permission before it mounts.
+  if (action === 'transfer') {
+    const until = performance.now() + 10000;
+    while (!reads.some(r => r.scope === 'destination' && r.name === 'memory_items')) {
+      assert.ok(performance.now() < until, 'fallback did not request the notebook');
+      await page.waitForTimeout(20);
+    }
+    await page.locator('.topic-preview').waitFor();
+    await page.keyboard.press('Tab');
+  }
   if (fallback) gates.get('memory_items').resolve();
   await page.locator(selector).waitFor();
   await page.locator('.feed-summary-space').waitFor();
@@ -199,8 +217,12 @@ try {
   if (base && !fallback && (action === 'tap' || action === 'cancel' || denied))
     await heldTap('.phone-header-right > .preview-draft');
   if (action === 'cancel') {
+    // Give the destination outline time to mount in both runs before
+    // reopening it. Keep it open through the asynchronous star fetch.
+    await page.waitForTimeout(300);
     await page.locator('#rail-open').tap();
     await page.locator('#rail.open').waitFor();
+    await page.waitForTimeout(300);
     await page.keyboard.press('Escape');
     await page.locator('#rail.open').waitFor({ state: 'detached' });
   }
@@ -241,6 +263,7 @@ try {
   assert.ok(opening >= 0 && first > opening && frames[first].space > 0 && !frames[first].clear);
   assert.ok((chip ? end.chip : end.clear) && end.top !== null && (!phone || (denied ? !end.note : end.enabled)));
   if (mode === 'verify') {
+    if (!chip) assert.ok(Math.abs(end.top - base.frames.at(-1).top) <= 1, 'settled card matches control');
     for (const frame of frames.slice(opening)) {
       for (const key of ['workspace', 'title', 'tabs'])
         assert.ok(Math.abs(frame[key] - end[key]) <= 1, key + ' ' + frame.time);
@@ -260,6 +283,10 @@ try {
       for (const frame of frames.slice(opening)) {
         for (const key of ['rail', 'icon', ...(denied ? [] : ['note', 'draft'])]) {
           assert.ok(end[key] && frame[key]?.every((v, i) => Math.abs(v - end[key][i]) <= 1), key + ' ' + frame.time);
+        }
+        if (action === 'observe') {
+          assert.deepEqual(frame.notePaint, end.notePaint, 'Note colors and shape');
+          assert.deepEqual(frame.railPaint, end.railPaint, 'right rail colors and shape');
         }
         if (frame.preview || frame.pending) assert.equal(frame.interactive, false);
         if (denied && !frame.preview && frame.top !== null) {

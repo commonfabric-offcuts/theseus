@@ -176,8 +176,9 @@ export class TopicPanelSpace {
 // title. Retiring a page discards the feed. A text copy would lose quote
 // context and shift the first dossier when the authorized page arrives.
 export class TopicPreview {
-  constructor(doc) {
+  constructor(doc, listen = (target, ...args) => target.addEventListener?.(...args)) {
     this.doc = doc;
+    this.listen = listen;
   }
   clear() {
     const invalidate = this.onInvalidate;
@@ -186,7 +187,8 @@ export class TopicPreview {
   }
   close() {
     this.onInvalidate = null;
-    this.note = null;
+    this.previewInput?.abort();
+    this.previewInput = this.note = null;
     this.observer?.disconnect();
     this.observer = null;
     if (!this.panel) return;
@@ -221,7 +223,14 @@ export class TopicPreview {
     if (phoneHeader(doc)) {
       const controls = make('div', 'preview-phone-controls');
       controls.setAttribute('aria-hidden', 'true');
-      this.note = { reader, token, intent: {} };
+      // The preview spans both page scopes. Use the shell's listener until
+      // close so a gesture during a fallback read also cancels the tap.
+      const intent = {};
+      this.note = { reader, token, intent };
+      this.previewInput = new AbortController();
+      const cancel = () => { intent.requested = false; };
+      for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart'])
+        this.listen(doc, type, cancel, { capture: true, passive: true, signal: this.previewInput.signal });
       controls.append(phoneGlyph(doc, 'draft', this.note.intent), phoneGlyph(doc, 'right-rail'));
       panel.append(controls);
     }

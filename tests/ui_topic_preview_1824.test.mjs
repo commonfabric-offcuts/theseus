@@ -65,6 +65,8 @@ test('1824 first visit and return show the same opening cue without copying mess
 test('1882 phone opening keeps only decorative glyphs during transfer and removes them with the preview', () => {
   const { preview, handles, row } = fixture();
   const doc = preview.doc;
+  const inputs = new EventTarget();
+  doc.addEventListener = inputs.addEventListener.bind(inputs);
   doc.defaultView.matchMedia = () => ({ matches: true });
   preview.show(handles, row);
   const controls = preview.panel.querySelector('.preview-phone-controls');
@@ -75,14 +77,23 @@ test('1882 phone opening keeps only decorative glyphs during transfer and remove
   const tap = { preventDefault() {}, stopPropagation() {} };
   controls.querySelector('.preview-draft').onclick(tap);
   assert.equal(preview.noteFor(handles.bootstrap, 't', 'here'), null, 'admission is still pending');
+  inputs.dispatchEvent(new Event('pointerdown'));
   doc.body.replaceChildren();
   preview.transfer();
+  assert.equal(preview.noteFor(handles.bootstrap, 't', 'here').requested, false);
+  controls.querySelector('.preview-draft').onclick(tap);
+  inputs.dispatchEvent(new Event('keydown'));
+  assert.equal(preview.noteFor(handles.bootstrap, 't', 'here').requested, false);
+  controls.querySelector('.preview-draft').onclick(tap);
   assert.equal(controls.isConnected, true);
   assert.equal(preview.noteFor(handles.bootstrap, 't', 'here').requested, true);
   assert.equal(preview.noteFor(handles.bootstrap, 'other', 'here'), null);
   assert.equal(preview.noteFor(handles.bootstrap, 't', 'new'), null);
   assert.equal(preview.noteFor({ ...handles.bootstrap, actor: 'other' }, 't', 'here'), null);
+  const transferred = preview.noteFor(handles.bootstrap, 't', 'here');
   preview.close();
+  inputs.dispatchEvent(new Event('keydown'));
+  assert.equal(transferred.requested, true, 'the destination now owns the tap');
   assert.equal(preview.noteFor(handles.bootstrap, 't', 'here'), null);
   assert.equal(controls.isConnected, false);
   doc.defaultView.matchMedia = () => ({ matches: false });
