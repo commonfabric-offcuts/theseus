@@ -489,7 +489,7 @@ export function drawn(list, id) {
     writing: each => state.writing?.has(each.id), newReply: each => state.unreadKept.has(each.id),
     reading: readingReply(state, sent, kept), peeked: each => state.peeked.has(each.id),
     revealed: each => !sent && state.revealedFilled.has(each.id),
-    earlier: state.earlier.has(stack.id), held: state.held.get(stack.id) ?? null, viewer: state.viewer });
+    earlier: state.earlier.has(stack.id), held: state.held.get(stack.id) ?? null });
 }
 
 // A closed dossier with its first message and cover has a local Record
@@ -689,7 +689,7 @@ export function reveal(entry, { full = false, open = false, record: showRecord =
     }
     if (state.earlierRows.has(own) && !state.whole.has(own)) { state.whole.add(own); changed = true; }
   } else {
-    if (section && stack && (own !== id || full) && earlierOf(stack, levelOf(state, id), { held: state.held.get(id) ?? null, viewer: state.viewer }).some(item => item.id === own)) {
+    if (section && stack && (own !== id || full) && earlierOf(stack, levelOf(state, id), { held: state.held.get(id) ?? null }).some(item => item.id === own)) {
       if (own !== id && !state.earlier.has(id)) { state.earlier.add(id); changed = true; }
       if (!state.whole.has(own)) { state.whole.add(own); changed = true; }
     }
@@ -2394,6 +2394,9 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   // Its wait is temporary in either case, independent of the folded rows.
   const waiting = item => item !== stack.head && waitingForReader(item, state.viewer);
   const ids = arrivals && foldReadOnArrival(stack, arrivals, {
+    // Open, a message that names the reader stays out of the Record until the
+    // reader folds it. A closed dossier keeps the ordinary rule.
+    stays: item => level === 'open' && staysForReader(item, state.viewer),
     viewer: state.viewer, waiting, unread: item => state.headerUnread(item) ||
       arrivals.has(item.id) && !item.addressees?.length,
     inUse: item => {
@@ -2401,7 +2404,12 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
       return held(item) || Boolean(entry && (entry.contains(doc.activeElement) || ranges.some(range => range.intersectsNode(entry))));
     },
   });
-  if (ids) {
+  // An arrival that folds nothing in an open dossier leaves it drawn as it was:
+  // its row for earlier replies stays, and with it the way to load them. A
+  // Record that already exists, or one that empties later, is not touched.
+  const nothingFolded = ids && !ids.size && level === 'open' &&
+    !state.arrivalFolds.has(stack.id) && !state.deferredArrivalFolds.has(stack.id);
+  if (ids && !nothingFolded) {
     const fold = { archive: ids, ids: new Set(ids), shown: new Set() };
     for (const item of stack.replies) if (waiting(item)) fold.ids.delete(item.id);
     if (state.deferredArrivalFolds.has(stack.id)) state.deferredArrivalFolds.set(stack.id, fold);
@@ -2421,9 +2429,6 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   });
   // Scroll anchoring and fold motion read the effective ids directly.
   fold.ids = new Set(items.map(item => item.id));
-  // An arrival that folds nothing leaves the dossier drawn as it was. Its row
-  // for earlier replies stays, and with it the way to load them.
-  if (!items.length) return null;
   return { ...fold, items };
 }
 
@@ -2546,13 +2551,12 @@ function paintStack(section, stack, byId, context) {
   if (keepMatters) state.held.delete(stack.id);
   else if (!arrival && !sent && !grouped) {
     if (!drawnOpen) state.held.delete(stack.id);
-    if (drawnOpen) before = earlierOf(stack, level, { held: state.held.get(stack.id) ?? null, viewer: state.viewer });
+    if (drawnOpen) before = earlierOf(stack, level, { held: state.held.get(stack.id) ?? null });
     if (drawnOpen) state.held.set(stack.id, [stack.head, ...stack.replies][before.length].id);
   }
   const earlierOpen = state.earlier.has(stack.id), headBefore = before.includes(stack.head);
   const held = state.held.get(stack.id) ?? null;
-  const open = !single && level === 'open' && (!headBefore || earlierOpen || stack.head.acts?.starred || state.whole.has(stack.id) ||
-    staysForReader(stack.head, state.viewer));
+  const open = !single && level === 'open' && (!headBefore || earlierOpen || stack.head.acts?.starred || state.whole.has(stack.id));
   // Item 550: a stack gathered under a first message the page has not loaded
   // (stack-order.mjs, gather) is headed by one of its replies, a card of its
   // own before 550: folded, it shows whole, as each reply kept in view does,
@@ -2669,7 +2673,7 @@ function paintStack(section, stack, byId, context) {
     writing: item => state.writing.has(item.id), unread, newReply: retainedReply,
     reading: item => reading(item) || folded?.readAfterAsk.has(item.id), revealed: item => !sent && state.revealedFilled.has(item.id),
     peeked: item => state.peeked.has(item.id) || Boolean(byId.get(item.id)?.dataset.windowReference),
-    landed: item => state.landingPeeks.has(item.id), earlier: earlierOpen, held, headWhole: open, record, viewer: state.viewer };
+    landed: item => state.landingPeeks.has(item.id), earlier: earlierOpen, held, headWhole: open, record };
   const withJoin = row => stack.joins.has(row.item.id)
     ? [{ kind: 'join', item: row.item, join: stack.joins.get(row.item.id) }, row] : [row];
   const exchangeRows = grouped?.rows.flatMap(row => {

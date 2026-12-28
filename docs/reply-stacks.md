@@ -432,16 +432,16 @@ expire.
 On a live arrival in a topic dossier, older read cards move into its Record.
 The latest read card from each of up to three recent authors stays visible,
 along with new arrivals and the reader's last message while it is newest or
-a visible answer replies to it. A message whose tells or asks name the reader
-stays whole until the reader folds it: their own fold on it, or Fold through
-over it. Reading, replying, reacting and Mark read do not release it. Until
-then it stays out of the Record and out of the row for earlier messages, and
-it does not count toward the newest seven: it shows between that row and the
-seven, oldest first. A message to everyone keeps the ordinary rules. For
-other cards the existing on-screen receipt makes a card eligible for folding
-on the next arrival. Focus, selection, writing and window references protect
-cards during the fold. An arrival that folds nothing leaves the dossier drawn
-as it was, so its row for earlier replies stays. Opening the Record still
+a visible answer replies to it. In an open dossier a message whose tells or
+asks name the reader stays whole until the reader folds it: their own fold on
+it, or Fold through over it. Reading, replying, reacting and Mark read do not
+release it, and until then it stays out of the Record and out of the open
+dossier's folded runs. A message to everyone, the reader's own messages and a
+closed dossier keep the ordinary rules. For other cards the existing on-screen
+receipt makes a card eligible for folding on the next arrival. Focus,
+selection, writing and window references protect cards during the fold. An
+arrival that folds nothing in an open dossier leaves it drawn as it was, so
+its row for earlier replies stays. Opening the Record still
 groups folded messages by exchange where the dossier has named exchanges.
 In the feed, a fold that would leave blank space above the reader waits until
 the dossier is off screen. New above applies waiting folds and places the

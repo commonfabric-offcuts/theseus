@@ -284,31 +284,32 @@ export const LEVELS = ['folded', 'open'];
 // open (reply-stacks.mjs), so the seven are counted once: a message arriving
 // after that hides nothing (docs/experience-guidelines.md, "Your place holds"),
 // and one loaded from before goes behind the row. Held gone from the dossier,
-// they are counted afresh. A message that stays for the reader (staysForReader)
-// counts toward neither side: the seven are the newest seven other messages.
+// they are counted afresh.
 export const RECENT = 7;
-export function earlierOf(stack, level, { held = null, viewer = null } = {}) {
+export function earlierOf(stack, level, { held = null } = {}) {
   // What Earlier messages filled the stack with shows at its end, never behind the row (gather, filled).
   if (level !== 'open') return [];
   const all = [stack.head, ...stack.replies].filter(item => !stack.filled?.has(item.id));
   const at = held === null ? -1 : all.findIndex(item => item.id === held);
   if (at >= 0) return all.slice(0, at);
-  const counted = all.filter(item => !staysForReader(item, viewer));
-  return counted.length > RECENT ? all.slice(0, all.indexOf(counted[counted.length - RECENT])) : [];
+  return all.length > RECENT ? all.slice(0, all.length - RECENT) : [];
 }
 
 // A message whose tells or asks name the reader stays whole in an open dossier
 // until the reader folds it: their own fold on it, or Fold through over it,
 // which records the same personal fold (1101). Reading, replying, reacting and
 // Mark read never release it. A message to everyone names no one, and the
-// reader's own messages are not addressed to them; both keep the ordinary rules.
+// reader's own messages are not addressed to them; both keep the ordinary
+// rules, and so does a message its author withdrew or that was removed.
 export function staysForReader(item, viewer) {
   return viewer !== null && viewer !== undefined && item.author_id !== viewer &&
-    item.addressees?.includes(viewer) === true && actsOf(item).folded !== true;
+    item.addressees?.includes(viewer) === true && actsOf(item).folded !== true &&
+    !item.withdrawal && !item.removal && !item.withheld;
 }
 
 // Item 556: retain the first message and the useful points in the loaded
 // conversation. An answer whose parent is off the page stands on its own.
+// A message that stays for the reader (staysForReader) is one of those points.
 export function importantOpenMessages(stack, { viewer = null, unread = () => false } = {}) {
   const all = [stack.head, ...stack.replies];
   const loaded = new Set(all.map(item => item.id)), keep = new Set([stack.head.id]);
@@ -331,7 +332,9 @@ export function importantOpenMessages(stack, { viewer = null, unread = () => fal
 
 // An arrival takes one snapshot of the visible conversation. Read receipts
 // between arrivals can release a card for the next snapshot, never this one.
-export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () => false, waiting = () => false }) {
+// stays(item): a card the caller keeps out of the Record whatever its receipt,
+// as an open dossier does for a message that names the reader (staysForReader).
+export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () => false, waiting = () => false, stays = () => false }) {
   const recent = [stack.head, ...stack.replies];
   if (!recent.some(item => arrivals.has(item.id))) return null;
   recent.sort((a, b) => b.seq - a.seq);
@@ -342,10 +345,7 @@ export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () 
     const fresh = unread(item);
     // A pending question is lifted from the archive only while it waits.
     // It still counts as unread when picking the author's newest read row.
-    if (fresh && !waiting(item) || inUse(item)) keep.add(item.id);
-    // A message addressed to the reader stays in view until the reader folds it.
-    // The on-screen receipt alone never moves it into the Record.
-    if (staysForReader(item, viewer)) keep.add(item.id);
+    if (fresh && !waiting(item) || inUse(item) || stays(item)) keep.add(item.id);
     if ((own && item.seq <= own.seq) || item.author_id === viewer) continue;
     if (authors.size < 3) authors.add(item.author_id);
     if (authors.has(item.author_id) && !fresh && !newestRead.has(item.author_id)) {
@@ -378,13 +378,12 @@ export function closedStarOrder(stack, active) {
 function replySelection(stack, options) {
   const { level = 'folded', kept = () => false, writing = () => false, newReply = () => false,
     revealed = () => true, earlier = false, held = null, reading = () => false,
-    record = null, peeked = () => false, landed = () => false, openKeep = null, viewer = null } = options;
+    record = null, peeked = () => false, landed = () => false, openKeep = null } = options;
   const all = stack.replies, latest = newestReply(stack);
-  const earliest = openKeep ? [] : earlierOf(stack, level, { held, viewer }), earlierIds = new Set(earliest.map(item => item.id));
+  const earliest = openKeep ? [] : earlierOf(stack, level, { held }), earlierIds = new Set(earliest.map(item => item.id));
   const selected = new Set(), context = new Set();
   for (const item of all) {
-    const heldReply = actsOf(item).starred === true || writing(item) || item.yours?.note === true ||
-      level === 'open' && staysForReader(item, viewer);
+    const heldReply = actsOf(item).starred === true || writing(item) || item.yours?.note === true;
     const openReply = record !== null
       ? record || newReply(item) || reading(item) || peeked(item)
       : stack.filled?.has(item.id) && revealed(item) ||
@@ -443,13 +442,12 @@ const messages = n => (n === 1 ? 'message' : 'messages');
 // earlier: true } in its place. A first message shown whole by a landing
 // (headWhole, 875) is omitted from that row's count and press target, without
 // moving the held boundary for the newest seven.
-export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, reading = () => false, record = null, landed = () => false, openKeep = null, viewer = null } = {}) {
-  const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, reading, record, peeked, landed, openKeep, viewer });
+export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, reading = () => false, record = null, landed = () => false, openKeep = null } = {}) {
+  const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, reading, record, peeked, landed, openKeep });
   const rows = [], all = stack.replies;
   // Keep the seven-message boundary, but count and focus only what the line hides.
   const hiddenEarlier = earliest.filter(item => actsOf(item).starred !== true &&
-    !writing(item) && item.yours?.note !== true && (!headWhole || item !== stack.head) &&
-    (item === stack.head || !staysForReader(item, viewer)));
+    !writing(item) && item.yours?.note !== true && (!headWhole || item !== stack.head));
   if (hiddenEarlier.length && !earlier) rows.push({ kind: 'earlier', items: hiddenEarlier, words: `${hiddenEarlier.length} earlier ${(headWhole ? replies : messages)(hiddenEarlier.length)}`, fresh: hiddenEarlier.filter(unread).length });
   let run = [], before = true;
   const flush = () => {
