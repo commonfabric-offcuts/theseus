@@ -36,6 +36,11 @@ export async function dossierLevel858Checks(
       await until(async () => await level(p) === 'open', 'ordinary dossier begins expanded');
       const initialPosition = await position();
       const revealMiddle = async () => {
+        // An open stack can be drawn before foreground catch-up replaces its
+        // cards. Aim the single native press at the settled history control.
+        await until(() => p.evaluate(`document.visibilityState === 'visible' && window.fetchesOut === 0 &&
+          document.fonts.status === 'loaded' && document.querySelector(${JSON.stringify(section)})?.dataset.fold === 'open'`),
+          'the open dossier finishes loading in the foreground');
         const disclosed = await visible(p, ids.middle);
         observations.push({ name: `858 ${device} earlier history`, engine, alreadyVisible: disclosed });
         if (disclosed) return;
@@ -43,7 +48,9 @@ export async function dossierLevel858Checks(
         await until(() => p.evaluate('Boolean(document.querySelector(' + JSON.stringify(earlier) + ')?.getClientRects().length)'),
           'the open dossier shows its earlier replies control');
         await centre(p, earlier);
+        const before = await p.evaluate('window.taps');
         await press(p, device, earlier);
+        await until(() => p.evaluate(`window.taps > ${before}`), 'the page receives the earlier replies click');
         await until(() => visible(p, ids.middle), 'the earlier replies control reveals the exact middle reply');
         await until(() => p.evaluate('window.fetchesOut === 0'), 'earlier history disclosure settles');
       };
