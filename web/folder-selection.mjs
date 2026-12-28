@@ -34,6 +34,14 @@ export function placementWords(topics, folders) {
   return [folders && folderWords(folders), topics && topicWords(topics)].filter(Boolean).join(' and ');
 }
 
+const madeFolder = (name, detail = '') => `Made folder “${shortNoticeTitle(name)}”${detail}`;
+
+function creationNotice(change, parentName, placed) {
+  const creationDetail = parentName ? ` inside “${parentName}”` : placed ? ` with ${placed}` : '';
+  const words = parentName ? `Made a folder${creationDetail}` : madeFolder(change.folder.name, creationDetail);
+  return { words, change, creationDetail, expires: Date.now() + UNDO_MS };
+}
+
 const keptKind = mode => mode === 'inside' ? 'folder.create' : kindOf(mode);
 const keptAction = ({ outcome, envelope, mode, name, creationId, anchors, orderScope, folderDraft, queuedName }) => ({
   workspaceId: outcome.id, envelope, mode, name, creationId, anchors, orderScope,
@@ -238,7 +246,8 @@ export class FolderSelection {
         typeof undo.words === 'string' && undo.expires > Date.now()) {
       const change = { outcome: { id: undo.workspaceId }, operationId: undo.operationId,
         orderScope: typeof undo.orderScope === 'string' ? undo.orderScope : undefined };
-      this.undoNotice = { words: undo.words, expires: undo.expires, change };
+      this.undoNotice = { words: undo.words, expires: undo.expires, change,
+        creationDetail: typeof undo.creationDetail === 'string' ? undo.creationDetail : undefined };
     }
   }
 
@@ -252,7 +261,7 @@ export class FolderSelection {
     const renames = this.deferredRenames.map(({ action }) => keptAction(action));
     const undo = notice?.change?.operationId && notice.expires > Date.now() && {
       workspaceId: notice.change.outcome.id, operationId: notice.change.operationId, words: notice.words, expires: notice.expires,
-      orderScope: notice.change.orderScope,
+      orderScope: notice.change.orderScope, creationDetail: notice.creationDetail,
     };
     try {
       if (pending || undo || renames.length || moves.length) storage.setItem(key, JSON.stringify({
@@ -907,9 +916,8 @@ export class FolderSelection {
     this.queueFolderName(draft);
     const change = { outcome, operationId: draft.creationId, folder,
       cancelRename: () => this.removeFolderDraft(draft) };
-    const words = parentId ? `Made a folder inside “${outcome.folders.rows.get(parentId)?.folder.name ?? outcome.item.title}”`
-      : 'Made folder “New folder”';
-    this.undoNotice = { words, change, expires: Date.now() + UNDO_MS };
+    const parentName = parentId && (outcome.folders.rows.get(parentId)?.folder.name ?? outcome.item.title);
+    this.undoNotice = creationNotice(change, parentName);
     this.keep();
     this.presentUndo();
     draft.placement = { change, result: answer.result };
@@ -1150,6 +1158,14 @@ export class FolderSelection {
       return;
     }
     if (mode === 'rename') {
+      // Only the receipt for this creation can relabel its original Undo.
+      // Remounting would reset the tray clock and replace the focused button.
+      const notice = this.undoNotice;
+      if (creationId && notice?.change?.operationId === creationId &&
+          notice.change.outcome.id === outcome.id && notice.expires > Date.now()) {
+        notice.words = madeFolder(result.folder.name, notice.creationDetail);
+        if (notice.status) notice.status.textContent = notice.words;
+      }
       this.keep();
       if (!creationId) {
         const words = `Renamed “${shortNoticeTitle(result.previous_name)}” to “${shortNoticeTitle(result.folder.name)}”`;
@@ -1238,12 +1254,16 @@ export class FolderSelection {
       return;
     }
     const change = { outcome, operationId: result.undo?.operation_id, folder: result.folder, orderScope };
-    const words = mode === 'create' ? `Made folder “${result.folder.name}” with ${placed}`
-      : inside ? `Made a folder inside “${name}”`
-      : !placed ? `Reordered items in ${name}`
-      : mode === 'move' ? `Moved ${placed} to ${name}`
-      : mode === 'unalias' ? `Removed alias from ${name}` : `Aliased ${placed} in ${name}`;
-    this.undoNotice = { words, change, expires: Date.now() + UNDO_MS };
+    if (mode === 'create' || inside) {
+      const parentId = result.folder.parent_id;
+      const parentName = inside && parentId && (outcome.folders?.rows.get(parentId)?.folder.name ?? name);
+      this.undoNotice = creationNotice(change, parentName, placed);
+    } else {
+      const words = !placed ? `Reordered items in ${name}`
+        : mode === 'move' ? `Moved ${placed} to ${name}`
+        : mode === 'unalias' ? `Removed alias from ${name}` : `Aliased ${placed} in ${name}`;
+      this.undoNotice = { words, change, expires: Date.now() + UNDO_MS };
+    }
     this.keep();
     this.presentUndo();
     if (inside && sameRun && handles === this.outline.handles && !this.outline.isOpen(outcome.id)) {
@@ -1286,7 +1306,9 @@ export class FolderSelection {
         this.keep();
       }
     },
-      undefined, 'Undo', { duration, preserveFocus: notice.preserveFocus, onNotice: notice.onNotice });
+      undefined, 'Undo', { duration, preserveFocus: notice.preserveFocus,
+        onNotice: notice.change ? node => { notice.status = node.querySelector('[role=status]'); } : notice.onNotice,
+        removed: () => { notice.status = null; } });
   }
 
   async refresh(outcome, receipt) {
