@@ -1,3 +1,5 @@
+import { railLinkRing } from './pane-keys.mjs';
+
 // An href invites the browser to display its URL over the rail. Keep the
 // destination on the row for menus, keyboard shortcuts and auxiliary clicks.
 // KeyTree owns the role and roving tab stop of the rows inside the outline.
@@ -20,6 +22,12 @@ export function railLinkGestures(doc, listen) {
         event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const row = event.target.closest?.('[data-href]');
     if (!row) return;
+    if (row.matches?.('#rail [data-href]') && !railLinkRing(row, doc)) {
+      // On pages without the feed capture listener, also block the native
+      // Enter click of an unringed People button.
+      if (row.matches('button')) event.preventDefault();
+      return;
+    }
     event.preventDefault();
     row.click();
   });

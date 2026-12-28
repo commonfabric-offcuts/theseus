@@ -64,6 +64,15 @@ function returnShown(el, doc) {
   return right > left && bottom > top;
 }
 
+// The outcome name paints its ring on the enclosing row. A lit card can
+// suppress either outline even while the link still matches :focus-visible.
+export function railLinkRing(link, doc) {
+  if (link !== doc.activeElement || !link.matches(':focus-visible') || !returnShown(link, doc)) return false;
+  const ring = link.matches('.ol-name') && link.parentElement?.matches('.ol-row') ? link.parentElement : link;
+  const style = doc.defaultView.getComputedStyle(ring);
+  return style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+}
+
 // null: leave the key to writing/pop-ups or an actually ringed control;
 // { entry, dossier? }: this message or the dossier's existing Reply owner;
 // {}: this page's pencil sheet.
@@ -94,7 +103,12 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (at?.closest?.('.archive-trash, .archive-shelf-head') && at.matches?.('button')) return null;
   if (at?.matches?.('.archive-shelf-more, .kept-dossier-toast button, .tag-switch, .tag-switch-more, .rail-tag-clear')) return null;
   if (at?.matches?.('.open-dossiers-below, .topic-first-message')) return null;
-  if (at?.matches?.('#rail [data-href], .ol-topic-more, .ol-tile, .ol-for-you, .rail-tile') && returnShown(at, doc)) return null;
+  // Check links first. A People strip button is both a link and a tile.
+  if (at?.matches?.('#rail [data-href]')) {
+    if (controls && railLinkRing(at, doc)) return null;
+    return visibleFeedSelection(doc, host, shown) ?? {};
+  }
+  if (at?.matches?.('.ol-topic-more, .ol-tile, .ol-for-you, .rail-tile') && returnShown(at, doc)) return null;
   if (at?.matches?.('#things button[data-open-dossier]') && !at.closest('[inert], [hidden]') &&
       (doc.documentElement.hasAttribute('data-things-open') || returnShown(at, doc))) return null;
   if (at?.matches?.('[data-card-image-control], .edit-echo-controls button, button[data-react="thumb"], button.ask-choice-close, button.ask-choice-reopen') &&

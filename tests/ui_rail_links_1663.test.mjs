@@ -117,15 +117,58 @@ test('1663 departure waits for a rail name write and leaves ordinary links nativ
   assert.equal(assigned.length, 1);
 });
 
-test('1663 a focused rail link keeps Enter after a pointer gesture, even without a focus ring', async () => {
-  const { returnIntent } = await import('../web/pane-keys.mjs');
-  const target = {
-    isConnected: true, closest: () => null,
-    matches: selector => selector.split(', ').includes('#rail [data-href]'),
-    getClientRects: () => [{}], getBoundingClientRect: () => ({ left: 8, top: 50, right: 230, bottom: 82 }),
-  };
-  const doc = { activeElement: target, querySelector: () => null,
-    defaultView: { innerWidth: 1440, innerHeight: 920, getComputedStyle: () => ({ opacity: '1' }) } };
-  const feed = { contains: () => false, querySelectorAll: () => [] };
-  assert.equal(returnIntent({ key: 'Enter', target }, doc, feed, undefined, false), null);
-});
+// The page resolves Return during capture. The rail handles a surviving
+// key in bubble, including native People buttons with their own click action.
+for (const kind of ['topic', 'person-row', 'ol-tile', 'ol-name']) {
+  test('1922 rail Return requires a painted keyboard ring on ' + kind, async () => {
+    const { returnIntent } = await import('../web/pane-keys.mjs');
+    const { railLinkGestures } = await import('../web/rail-links.mjs');
+    const listeners = {}, lit = [], clicks = [];
+    const button = kind === 'ol-tile' || kind === 'person-row';
+    const box = { left: 8, top: 50, right: 230, bottom: 82 };
+    const visible = { isConnected: true, getClientRects: () => [box], getBoundingClientRect: () => box };
+    const parent = { ...visible, matches: s => s === '.ol-row', closest: () => null };
+    const row = {
+      ...visible, parentElement: parent, dataset: { href: '?topic=one' },
+      closest: s => s === '[data-href]' ? row : null,
+      matches: s => s.split(', ').some(part => part === '#rail [data-href]' || part === '.' + kind ||
+        (part === 'button' && button) || (part === ':focus-visible' && row.keyboard)),
+      click: () => clicks.push(kind),
+    };
+    const ring = kind === 'ol-name' ? parent : row;
+    const doc = { activeElement: row, querySelector: () => null,
+      defaultView: { innerWidth: 1440, innerHeight: 920, getComputedStyle: el => ({
+        opacity: '1', outlineStyle: el.painted ? 'solid' : 'none', outlineWidth: el.painted ? '2px' : '0px',
+      }) } };
+    const feed = { contains: () => false, querySelectorAll: () => lit };
+    railLinkGestures(doc, (_, name, fn) => { listeners[name] = fn; });
+    const key = () => ({ key: 'Enter', target: row, preventDefault() { this.defaultPrevented = true; } });
+    const intent = (controls = true) => returnIntent(key(), doc, feed, undefined, controls);
+
+    ring.painted = true;
+    assert.deepEqual(intent(), {}, 'pointer focus takes no Return');
+    const stale = key();
+    listeners.keydown(stale);
+    assert.equal(Boolean(stale.defaultPrevented), button, 'suppress native button activation');
+    row.keyboard = true;
+    assert.deepEqual(intent(false), {}, 'the first Enter cannot confer keyboard ownership');
+    ring.painted = false;
+    lit.push({ ...visible, matches: () => false, closest: () => null });
+    assert.equal(intent().entry, lit[0], 'the lit card suppressed the ring');
+    listeners.keydown(key());
+    lit.pop();
+    ring.painted = true;
+    box.left = -100; box.right = -1;
+    assert.deepEqual(intent(), {}, 'a clipped rail link takes no Return');
+    listeners.keydown(key());
+    assert.deepEqual(clicks, []);
+    box.left = 8; box.right = 230;
+    for (let pass = 1; pass <= 2; pass++) {
+      assert.equal(intent(), null);
+      const event = key();
+      listeners.keydown(event);
+      assert.ok(event.defaultPrevented);
+      assert.equal(clicks.length, pass);
+    }
+  });
+}
