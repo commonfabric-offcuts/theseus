@@ -33,7 +33,7 @@ import { copyKey, onMac } from './writing-input.mjs';
 import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, ungivenThumb, answerOf, ANSWER_WORDS } from './reactions.mjs';
 import { replyPill, paintReplyPill } from './reply-pill.mjs';
-import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow, preparedDossierOf } from './reply-stacks.mjs';
+import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow, preparedDossierOf, headClick } from './reply-stacks.mjs';
 import { revealSelection } from './reveal.mjs';
 import { showGlyph } from './glyphs.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
@@ -81,6 +81,14 @@ function pressOf(doc) {
 
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 const POP_OUT_TOOL = '[data-card-tool="pop"], .stack-tools > .message-pop-out, .cover-window-tools > .cover-pop-out';
+
+// The author and count share the outer tab. Buttons inside it keep their own press.
+function dossierTab(host, at) {
+  const tab = at.closest?.('.stack-head:not(.stack-tab-details)');
+  if (!tab || !host.contains(at) || at.closest('.only-new')) return null;
+  const control = at.closest('a, button, [role=button], .stack-act, input, textarea, select, [contenteditable]');
+  return tab.contains(control) ? null : tab;
+}
 
 const READING_ACTION_ROW = ':scope > .message-reactions:has(>.message-card-tools)';
 const READING_GAP = 8, READING_FADE = 16;
@@ -237,6 +245,9 @@ export class MessageMenu {
       const pill = event.target.closest?.('[data-reply-pill]');
       this.pillPress = pill && { pill, edit: pill.hasAttribute('data-edit-pill') };
       reverseTab = null; this.touch = event.pointerType === 'touch'; this.before = this.lit;
+      const tab = this.touch && !event.target.closest?.('.stack-name') && dossierTab(host, event.target);
+      this.tabPress = tab && tab.closest('.reply-stack')?.dataset.fold === 'open'
+        ? { tab, selected: doc.activeElement === tab } : null;
       touchPopPress = this.touch && Boolean(event.target.closest?.(POP_OUT_TOOL));
       if (touchPopPress) event.preventDefault();
       cardToolInput(this.touch);
@@ -246,6 +257,12 @@ export class MessageMenu {
       host.toggleAttribute('data-dossier-pointer', true);
       // Every tap starts afresh, including the second tap in the rail drawer.
       pointer = this.touch ? null : { x: event.screenX, y: event.screenY };
+    }, true);
+    // The compatibility mouse press would focus the opening card (and
+    // move the tab) before click. Let claim focus the tab on the click.
+    host.addEventListener('mousedown', event => {
+      if (this.tabPress?.tab.contains(event.target) && !writing(doc.activeElement) &&
+          doc.getSelection?.()?.isCollapsed !== false) event.preventDefault();
     }, true);
     // Hiding the pressed tool can retarget the touch click to its card.
     doc.addEventListener('click', event => {
@@ -262,6 +279,16 @@ export class MessageMenu {
       if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji, .dossier-end-status')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
+      const press = this.tabPress;
+      this.tabPress = null;
+      if (event.detail && press?.tab.contains(event.target) && press.tab.closest('.reply-stack')?.dataset.fold === 'open') {
+        // WebKit can redirect a metadata tap to the title or a nearby
+        // button. Claim the original tab once, before any control acts.
+        event.preventDefault(); event.stopImmediatePropagation();
+        this.claim(press.tab);
+        if (press.selected) headClick(host, entry, { target: press.tab });
+        return;
+      }
       if (event.target.closest?.('.message-changes-toggle, .message-edit-history-button, .designed-card-toggle')) return;
       // A tap on a message is an action for its visit-only arrival mark.
       // Stack controls act on their own target; expanding preserves replies.
@@ -584,10 +611,7 @@ export class MessageMenu {
     const at = target?.nodeType === 1 ? target : target?.parentElement, focused = this.doc.activeElement;
     if (!at || at.closest('.message-changes-toggle, .message-edit-history-button, .message-edit-in-card, .dossier-end-status, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji, .message-card-reply, [data-card-tool]') ||
         writing(at) || writing(focused) || focused?.isContentEditable || this.doc.getSelection?.()?.isCollapsed === false) return;
-    const tab = selectDossier && this.host.contains(at) && !at.closest('.only-new')
-      ? at.closest('.stack-head:not(.stack-tab-details)') : null;
-    const control = tab && at.closest('a, button, [role=button], .stack-act, input, textarea, select, [contenteditable]');
-    const title = tab && !tab.contains(control) ? tab : null;
+    const title = selectDossier ? dossierTab(this.host, at) : null;
     const header = title ?? at.closest('.stack-toggle');
     const entry = header ? null : this.entryOf(at);
     const stop = header ?? (entry && (cardIn(entry).hidden ? entry.querySelector('.fold-line') : cardIn(entry)));
