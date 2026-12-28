@@ -45,7 +45,15 @@
   #outcome-page[data-outcome-wide] #loop-panel{grid-area:loop}
   #outcome-page[data-outcome-wide] #problems-panel{grid-area:problems}
   #outcome-page[data-outcome-wide] #page-here:not([hidden]){grid-column:1/-1;grid-row:3;z-index:1;background:var(--paper)}
-  #outcome-page[data-outcome-wide] :is(#outcome-standing,#also-waiting){display:none!important}
+  /* The owner’s ended line occupies the former Complete / Archive slot.
+     The ended card can also offer a retry if the light could not be read. */
+  #outcome-page[data-outcome-wide] :is(#outcome-standing,#also-waiting){display:none}
+  #outcome-page[data-outcome-wide] .tg-card > #outcome-standing[data-standing-row]:not([hidden]){
+    display:block;margin:.1rem 0 .6rem;padding:0;border:0;border-radius:0;background:none}
+  #outcome-page[data-outcome-wide] #outcome-standing .standing-last.with-end{
+    margin:0;align-items:center;gap:0 .35em;font-size:.85rem;overflow-wrap:anywhere}
+  #outcome-page[data-outcome-wide] #outcome-standing .end-summary::before{content:attr(data-words) ' ·'}
+  #outcome-page[data-outcome-wide] #outcome-standing .end-word{max-width:100%;white-space:normal}
   #outcome-page[data-outcome-wide] :is(#topic-navigation,#outcome-tools,#outcome-agents,#outcome-tags,#outcome-references)>.rail-heading{display:flex;align-items:center;justify-content:space-between;min-height:1.6rem;margin:0 0 .45rem;padding:0 .1rem}
   #outcome-page[data-outcome-wide] :is(#topics-heading,#tools-heading,#outcome-agents-heading,#outcome-tags-heading){margin:0;font-size:.66rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--op-quiet)}
   #outcome-page[data-outcome-wide] .rail-heading .notebook-create:not(.notebook-window-create){width:1.6rem;height:1.6rem;min-height:0;min-width:0;opacity:.7}

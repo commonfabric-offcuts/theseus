@@ -15172,8 +15172,17 @@ async function initializeOutcomePage(route) {
     topicCards.paint(null);
     // Archived, completed or brought back (item 404): the page reads again, and once it is archived or completed the keys
     // go to Bring back on "Where it stands" (back, the target card gives them to the word that ended it).
-    const targets=new OutcomeTargets({hosts:{target:$('target-panel'),loop:$('loop-panel'),problems:$('problems-panel')},workspace:route.id,reader:bootstrap.actor,read:pipelineView,send:pipelineSend,
-      changed:async({state,refused})=>{await reload().catch(()=>{});if(!refused&&state!=='open')$('outcome-standing').querySelector('[data-hold="bring-back"]')?.focus();}});
+    const benchStanding = outcomePageLayout.media?.matches ? $('outcome-standing') : null;
+    const targets=new OutcomeTargets({standing:benchStanding,hosts:{target:$('target-panel'),loop:$('loop-panel'),problems:$('problems-panel')},workspace:route.id,reader:bootstrap.actor,read:pipelineView,send:pipelineSend,
+      changed:async({state,refused})=>{
+        await reload().catch(()=>{});
+        if (refused || state === 'open' || !current()) return;
+        const back = $('outcome-standing').querySelector('[data-hold="bring-back"], [data-hold="retry"]');
+        // The header also offers Archive and Complete from the other phone tabs.
+        if (back && benchStanding && outcomePageLayout.tabs.getClientRects().length &&
+            outcomePageLayout.host.dataset.outcomeTab !== 'topics') outcomePageLayout.choose('topics');
+        back?.focus();
+      }});
     shell.guardBackgroundReload(() => outcomeTitle.hasUnprotectedWriting || purposeLine?.hasUnprotectedWriting ||
       targets.hasUnprotectedWriting);
     // Its skills and tools, and the ones it says it uses (docs/skills-and-tools.md).
@@ -15205,11 +15214,11 @@ async function initializeOutcomePage(route) {
       const serial=++standingSerial,retry=()=>run(reload);
       try {
         const answer=checkedView(await api.view('outcome_light',{workspace_id:route.id},{readClass:'foreground'}),bootstrap.instance_id);
-        if(serial===standingSerial)paintStanding($('outcome-standing'),answer,{retry,outcome:workspace.title,place:'outcome:'+route.id,open:(id,title,message,at)=>openDestination(topicTarget(id,message,at),title),
+        if(serial===standingSerial)paintStanding($('outcome-standing'),answer,{retry,compact:Boolean(benchStanding),bringingBack:targets.ending==='open',outcome:workspace.title,place:'outcome:'+route.id,open:(id,title,message,at)=>openDestination(topicTarget(id,message,at),title),
           bringBack:workspace.owner_id===bootstrap.actor?()=>targets.bringBack():null});
         return true;
       } catch {
-        if(serial===standingSerial)paintStandingFailed($('outcome-standing'),retry);
+        if(serial===standingSerial)paintStandingFailed($('outcome-standing'),retry,Boolean(benchStanding));
         return false;
       }
     };
