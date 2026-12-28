@@ -909,8 +909,8 @@ export class DeckPage {
     const w=this.writing;if(!w)return;
     // flush() joins the current envelope; a later card act needs the next one.
     const running=w.running||w.pending;
-    await w.flush();
-    if(running&&!w.error&&!w.closed&&!w.conflict&&w.dirty)await w.flush();
+    await w.flush({automatic:true});
+    if(running&&!w.error&&!w.closed&&!w.conflict&&w.dirty)await w.flush({automatic:true});
   }
   async savedCardLink(ref) {
       const id=this.ensureCardId(ref);if(!id)throw Error('The card link is not saved yet.');

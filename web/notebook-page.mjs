@@ -642,7 +642,7 @@ export class NotebookPage extends DeckPage {
     this.textImages?.close();
     this.endTextSession();
     this.text.blur();
-    this.writing.flush();
+    this.writing.flush({automatic:true});
   }
   textHistory(direction) {
     if(this.readOnly||!this.writing||!this.textSeen)return;
@@ -724,7 +724,7 @@ export class NotebookPage extends DeckPage {
       this.finish({discard});
       if (discard) this.save();
     }
-    this.writing.flush();
+    this.writing.flush({automatic:true});
   }
   open(editing) {
     this.stopCaret?.(); this.stopCaret = null;
@@ -1055,7 +1055,7 @@ export class NotebookPage extends DeckPage {
         }
         return;
       }
-      if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='s'){event.preventDefault();this.writing?.flush();}
+      if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='s'){event.preventDefault();this.writing?.flush({automatic:true});}
       return;
     }
     if(!this.host.hidden && !event.defaultPrevented && !event.isComposing && event.keyCode!==229 &&
@@ -1246,7 +1246,8 @@ export class NotebookPage extends DeckPage {
       if(save)this.focusAfterRename();else this.more.focus({preventScroll:true});
     }
     if(save){
-      await w.flush();
+      // Blur and window close also finish an unchanged title. Neither is a retry.
+      await w.flush({automatic:true});
       // A completed save may update this page, but never focus a page which
       // the person left or displace a newly opened title input.
       if(this.writing===w&&!w.closed&&!this.detached&&!this.listening.signal.aborted&&!this.renameSeen)this.sync();

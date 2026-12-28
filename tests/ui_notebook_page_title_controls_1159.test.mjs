@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { NotebookWindows } from '../web/notebook-windows.mjs';
 import { titlePage, BODY } from './fixtures/page_title_1159.mjs';
 
 for (const [name, key, extra] of [['Return', 'Enter', {}], ['Command Return', 'Enter', { metaKey: true }]]) {
@@ -124,6 +125,51 @@ test('1159 title save failure retains the exact journal and retry operation', as
   assert.deepEqual(tried[1], tried[0]); assert.equal(w.base.content.title, 'Renamed page');
   assert.equal(w.pending, null); assert.equal(calls.length, 1);
 });
+for (const status of ['unknown','rejected']) for (const gesture of ['title blur','window close','Text Done','Cards Done','Save shortcut','Card link save']) {
+  test(`1989 ${gesture} without edits leaves Try again in control after ${status}`, async t => {
+    const {p,w,api,open,complete,activate,calls} = await titlePage(t,{mode:gesture==='Cards Done'?'cards':'text'});
+    const command=api.command, sent=[];
+    api.command=async envelope=>{
+      sent.push(structuredClone(envelope));
+      if(sent.length===1)throw Error('Lost answer');
+      return command(envelope);
+    };
+    open();await complete();assert.equal(w.checkRequired,true);
+    api.view=async(name,args)=>{
+      assert.equal(name,'operation');assert.equal(args.operation_id,sent[0].operation_id);
+      return {instance_id:sent[0].instance_id,...args,status,recorded:status==='rejected',
+        ...(status==='rejected'?{kind:'memory.revise',error:{code:'INVALID_ARGUMENT',message:'Refused'}}:{})};
+    };
+    await w.flush();assert.equal(sent.length,1);assert.ok(w.error&&!w.checkRequired);
+    const error=w.error;
+    if(gesture==='Text Done'){
+      p.text.blur=()=>p.text.listeners.blur({target:p.text});
+      p.finishText(false);
+    }
+    else if(gesture==='Save shortcut')p.key({target:p.text,metaKey:true,key:'s',preventDefault(){}});
+    else if(gesture==='Card link save')await p.saveCardChange();
+    else if(gesture==='Cards Done')p.finishCard(false);
+    else {
+      activate('click');assert.equal(p.doc.activeElement,p.titleBox);assert.equal(p.hasPendingRename,false);
+      if(gesture==='title blur')p.titleBox.listeners.blur({target:p.titleBox});
+      else {
+        p.store={close(){}};
+        const windows={current:()=>true,geometry:new Map(),windows:new Map(),leaving:new Map(),changed(){}};
+        const entry={id:'page',page:p,frame:{state:{},panel:{remove(){}}}};
+        await NotebookWindows.prototype.close.call(windows,entry);
+        await windows.leaving.get(entry.id).settle;await p.storeClosed;
+        assert.equal(w.closed,true);
+      }
+    }
+    await w.serial;if(w.running)await w.running;await w.serial;
+    assert.equal(sent.length,1);assert.equal(calls.length,0);assert.equal(w.error,error);
+    if(!w.closed){
+      await w.flush();
+      assert.equal(calls.length,1);assert.equal(sent.length,2);
+      assert.equal(sent[1].operation_id===sent[0].operation_id,status==='unknown');
+    }
+  });
+}
 test('1159 permission loss during title editing retains its visible draft without a false save', async t => {
   const { p, w, calls, open, complete } = await titlePage(t);
   const field = open(); w.readOnly = true; await complete();
