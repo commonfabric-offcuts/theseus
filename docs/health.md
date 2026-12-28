@@ -681,6 +681,20 @@ tagging the URL. A tab joining the read sees the whole transport duration,
 even when the request started before that tab's action. The 4 KiB and
 32-phase bounds still apply.
 
+For Send, match `response_decoded` to the `message.send` dispatch by request ID.
+The final decoded response can instead belong to a fallback read. The browser
+times receipt persistence (`send_persist`) and any center opening
+(`send_center`). The promotion span starts after message admission and ends
+when the entry is drawn. Its name records the path, `send_projected` for a
+one-message receipt, `send_page` for a bounded read or `send_resident` for a
+message already present. An optional `send_fold` covers the final placement
+callback. `send_canonical_dom` stays after that callback. Each card's
+`frame1` and `frame2` name its DOM endpoint in `request`. These browser
+callbacks cannot establish when pixels appeared. Where long tasks are
+observable, `send_pending_busy` reports only the observed overlap between
+pending insertion and its first frame callback. A missing span or frame
+is unknown. Whole-action long tasks do not establish when the work occurred.
+
 Star covers adding or removing a message or dossier star. Choose covers
 pressing an Ask option. A pending highlight cannot complete either sample.
 The tab checks the committed operation and its result before timing the
