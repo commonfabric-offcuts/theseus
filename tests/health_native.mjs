@@ -32,9 +32,15 @@ export async function healthChecks({ check, page, until, control, view, facts, s
   const line = (shown, key) => shown.lines.find(item => item.key === key);
   const helperLead = answer => answer.passkey_helper && answer.passkey_helper.status !== 'ready'
     ? ["The passkey helper isn't working, so no one can sign in or make a passkey from another device."] : [];
+  // A read refused in the last minute has its own line, even after a wake gets through.
+  const busyNotice = answer => {
+    const n = answer.server?.read_contention?.lane_refusals;
+    return n > 0 ? [`The database was briefly busy: ${n.toLocaleString('en-US')} ${n === 1 ? 'read' : 'reads'} turned away.`] : [];
+  };
   const quietLead = answer => {
     const helper = helperLead(answer);
-    return helper.length ? helper : ['Everything is working: the agent runner is sending wakes and they are getting through.'];
+    const lead = helper.length ? helper : ['Everything is working: the agent runner is sending wakes and they are getting through.'];
+    return [...lead, ...busyNotice(answer)];
   };
   const failingWhy = "the helper that puts a wake in the Codex app's queue failed (it exited with an error)";
 
@@ -230,7 +236,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
       return s.bad && s.top?.[0]?.startsWith(`${agent} can't be woken:`) && s;
     }, 'the Health page says the wake failed');
     assert.equal(await p.evaluate('(window.documentOrigin??=performance.timeOrigin)'), loaded, 'the Health page was not reloaded');
-    assert.deepEqual(shown.top.slice(1), helperLead(facts));
+    assert.deepEqual(shown.top.slice(1), [...helperLead(facts), ...busyNotice(facts)]);
     assert.match(shown.top[0], new RegExp(`^${agent} can't be woken: every wake since \\d+:\\d\\d [AP]M failed \\(3 times\\)\\. Why: the helper that puts a wake in the Codex app's queue failed \\(it exited with an error\\)\\. 1 message is waiting for ${agent}\\. Its wakes go through the Codex app's queue, so look there first: is the ChatGPT app open\\?$`));
     const mine = line(shown, `agent:${agent}`);
     assert.equal(mine.bad, true);
