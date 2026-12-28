@@ -41,6 +41,7 @@ from .team_outputs import TeamOutputs
 from .topic_preview import OPENING_CHARS, opening
 from .whispers import VISIBLE as WHISPER_VISIBLE
 from .work import work_by_topic
+from .workspace_waits import WorkspaceWaits
 
 
 SETUP_OUTCOMES = (" FROM workspace_members m JOIN workspaces w ON w.id=m.workspace_id "
@@ -905,7 +906,10 @@ class Team(TeamOutputs):
         # A cursor fixes the order for the rest of the walk. A wake can appear
         # or disappear between requests, including the Ask that ended a page.
         by_arrival = (releases or bool(woken)) if cursor is None else isinstance(cursor, list)
-        dossiers = () if release_only else self._waiting_dossiers(db, actor, snoozed=sleeping)
+        # Counts outside the selected outcomes still matter. Batch all visible
+        # Ask and cover sources once, then apply scope and dismissal as before.
+        dossiers = () if release_only else self._waiting_dossiers(
+            db, actor, snoozed=sleeping, batch=WorkspaceWaits(db, actor, None, sleeping))
         for dossier, source, confirmation in self._for_you_sources(
                 db, actor, routes, dossiers, workspaces, excluded_workspace,
                 checking if answer_cursor is None else None, woken):

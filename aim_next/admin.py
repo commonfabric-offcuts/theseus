@@ -11,7 +11,7 @@ from time import monotonic, sleep
 
 from .authority import AuthorityError
 from .contract import Refusal, StoreError, _identifier
-from . import media_removal
+from . import journal, media_removal
 from .instance_copy import create_dev_copy
 from .migrations import migrate
 from .profile import ProfileError, load_profile, read_binding, validated_store
@@ -41,7 +41,9 @@ def _parser():
     upgrade.add_argument("--db", required=True)
     upgrade.add_argument("--instance", required=True)
     upgrade.add_argument("--binding", required=True)
-    upgrade.add_argument("--to")
+    direction = upgrade.add_mutually_exclusive_group()
+    direction.add_argument("--to")
+    direction.add_argument("--journal-mode", choices=("wal", "delete"))
     actor = verbs.add_parser("add-actor", add_help=False)
     actor.add_argument("--profile", required=True)
     actor.add_argument("--id", required=True)
@@ -166,7 +168,10 @@ def _run(options, release_stats):
         profile = read_binding(options.binding)
         if profile.db_path != Path(options.db).resolve() or profile.instance_id != options.instance:
             raise Refusal("BINDING_MISMATCH", "The profile binds another database or instance")
-        return migrate(profile.db_path, options.instance, profile.binding, options.to)
+        result = migrate(profile.db_path, options.instance, profile.binding, options.to, journal_mode=options.journal_mode)
+        if options.to is None and not options.journal_mode:
+            result['journal_mode'] = journal.preferred()
+        return result
     if options.verb in ("record-release", "record-release-disk"):
         disk = options.verb == "record-release-disk"
         if not disk:
@@ -216,7 +221,7 @@ def main(argv=None, *, stdout=None, stderr=None):
     except ValueError:
         stderr.write("usage: aim-next-admin bootstrap --roster /abs/team.json --destination /abs/new-instance --origin HTTPS_ORIGIN [--codex-executable /abs/codex --template NAME=/abs/home]\n"
                      "       aim-next-admin first-start --instance-dir /abs/new-instance --rules /abs/rules.md\n"
-                     "       aim-next-admin migrate --db /abs/db --instance ID --binding /abs/profile.json [--to VERSION]\n"
+                     "       aim-next-admin migrate --db /abs/db --instance ID --binding /abs/profile.json [--to VERSION | --journal-mode wal|delete]\n"
                      "       aim-next-admin add-actor --profile /abs/profile.json --id ID --kind human|agent --name NAME\n"
                      "       aim-next-admin passkey-setup-link --profile /abs/profile.json --person ID --origin HTTPS_ORIGIN\n"
                      "       aim-next-admin passkey-list --profile /abs/profile.json --person ID\n"

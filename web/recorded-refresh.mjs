@@ -23,7 +23,7 @@ export function recordedInvalidation(windows, markedHere) {
   for (const { scope, items } of windows) for (const { resource_kind: kind } of items) {
     if (scope.kind === 'actor') {
       if (['workspace', 'participation'].includes(kind)) return all();
-      if (['moved_marks', 'actors', 'draft', 'submission', 'note', 'edit_session', 'yours', 'media', 'opening', 'color', 'assessment', 'rail_dimming', 'reaction', 'edit', 'message_design'].includes(kind)) continue;
+      if (['moved_marks', 'actors', 'draft', 'dossier_draft', 'submission', 'note', 'edit_session', 'yours', 'media', 'opening', 'color', 'assessment', 'rail_dimming', 'reaction', 'edit', 'message_design'].includes(kind)) continue;
       if (kind === 'memory_read') add('read', 'shown');
       else if (['image_star', 'memory_star', 'outcome_order', 'outcome_color', 'unfollowed_outcomes'].includes(kind)) continue; // Shell owns these projections.
       else if (kind === 'topic_order') add('topics');

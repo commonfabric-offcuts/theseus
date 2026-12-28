@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from aim_next import journal
 from aim_next import Store, StoreError, initialize
 from aim_next.store import StoreOpenError
 
@@ -75,7 +76,7 @@ class StoreCase(unittest.TestCase):
         self.assertEqual(facts["limits"]["body_utf8_bytes"], 1048576)
         self.assertEqual(facts["limits"]["recipients"], 32)
         self.assertEqual(facts["limits"]["page_max"], 100)
-        self.assertEqual(facts["runtime"]["journal_mode"], "delete")
+        self.assertEqual(facts["runtime"]["journal_mode"], journal.preferred())
         self.assertEqual(facts["runtime"]["synchronous"], 3)
         self.assertEqual(facts["runtime"]["fullfsync"], 1)
         self.assertEqual(facts["runtime"]["foreign_keys"], 1)

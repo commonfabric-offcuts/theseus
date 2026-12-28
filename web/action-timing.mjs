@@ -3,12 +3,16 @@ const copy = value => structuredClone(value);
 const realTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
 const finite = value => Number.isFinite(value) && value >= 0 ? Math.min(value, 3600000) : 0;
 const reportMs = value => Math.round(value * 1000) / 1000;
-const terminalSamples = new Set(['agents_open', 'wiki_open', 'fold']);
+const terminalSamples = new Set(['agents_open', 'wiki_open', 'fold', 'star', 'choose']);
+// Only recorder-generated request IDs correlate these phases. The command
+// operation, submission and message identifiers stay off the timing record.
+const privateCommand = kind => kind === 'star' || kind === 'choose';
 const burdenKeys = ['loaded_messages', 'retained_messages', 'rendered_cards', 'window_limit'];
 const id = () => crypto.randomUUID();
 const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
 const admissionPriority = 5;
 const requestPriority = 6;
+const callIdentifier = /^[a-z][a-z0-9_.-]{0,63}$/;
 
 // Journal and queue detail can fill a trace before its final request starts.
 // Keep request milestones and paint while either limit still has room for them.
@@ -62,6 +66,11 @@ function compactRequestOperations(row) {
   return { ...row, phases };
 }
 
+// Use the same notTaken kind as the card, without reporting its error text.
+export function timingFailure(kind) {
+  return kind === 'unconfirmed' ? 'unknown' : kind === 'unreached' ? 'transport' : 'refused';
+}
+
 export function timingCall(timing, method, ...args) {
   try { return timing?.[method]?.(...args); } catch { return undefined; }
 }
@@ -87,8 +96,19 @@ export function loadTimedModule(timing, load) {
 export class SharedReadTiming {
   constructor() { this.phases = []; this.counts = new Map(); }
 
+  requestId() { return id(); }
+  wantsResourceTag() { return false; }
+
   mark(name, fields) {
-    if (this.phases.length < 32) this.phases.push({ name, fields, at: performance.now() });
+    if (this.phases.length >= 32) return;
+    const at = performance.now();
+    if (name === 'response_headers' && fields?.request) {
+      // A later reader can join after dispatch. Keep the transport's full duration
+      // even when that reader's action-relative offsets begin at zero.
+      const dispatch = this.phases.find(phase => phase.name === 'fetch_dispatch' && phase.fields.request === fields.request);
+      if (dispatch) fields = { ...fields, duration_ms: at - dispatch.at };
+    }
+    this.phases.push({ name, fields, at });
   }
 
   count(name) { this.counts.set(name, (this.counts.get(name) ?? 0) + 1); }
@@ -111,6 +131,11 @@ export function actionReporter({ instanceId, send, authority }) {
     }
     return send(copy(saved));
   };
+}
+
+function confirmedActionReport(answer, instanceId, operation) {
+  return answer?.instance_id === instanceId && answer.operation_id === operation && answer.kind === 'performance.record' &&
+    answer.recorded === true && answer.status === 'committed';
 }
 
 export class ActionTimings {
@@ -183,8 +208,7 @@ export class ActionTimings {
     const work = async () => {
       try {
         const answer = await this.report(copy(batch.records), batch.id);
-        if (answer?.instance_id !== this.instanceId || answer.operation_id !== batch.id || answer.kind !== 'performance.record' ||
-            answer.recorded !== true || answer.status !== 'committed') throw Error('Observation not confirmed');
+        if (!confirmedActionReport(answer, this.instanceId, batch.id)) throw Error('Observation not confirmed');
         for (const row of batch.records) {
           if (this.records.get(row.id)?.row.sequence === row.sequence) this.dirty.delete(row.id);
           if ((this.pendingActions.get(row.id) ?? Infinity) <= row.sequence) this.pendingActions.delete(row.id);
@@ -197,6 +221,16 @@ export class ActionTimings {
     };
     this.reporting = Promise.resolve().then(work);
     return this.reporting;
+  }
+
+  async reportOpening(row, send) {
+    try {
+      if (confirmedActionReport(await send(row), this.instanceId, row.id)) return true;
+    } catch {
+      // Transport retries are complete by the time the upload rejects.
+    }
+    this.failedReports++;
+    return false;
   }
 
   observe() {
@@ -252,7 +286,7 @@ class ActionTrace {
     try { work(); this.row.sequence++; this.row.elapsed_ms = finite((this.terminalAt ?? this.owner.now()) - this.start); this.owner.dirty.add(this.row.id); this.owner.schedule(); }
     finally { this.row.overhead_ms = finite(this.row.overhead_ms + finite(this.owner.now() - began)); }
   }
-  mark(name, { at_ms = finite(this.owner.now() - this.start), duration_ms = null, request = null, operation = null, clock = 'browser' } = {}) {
+  mark(name, { at_ms = finite(this.owner.now() - this.start), duration_ms = null, request = null, operation = null, clock = 'browser', call } = {}) {
     if (this.terminalAt !== undefined) return;
     this.change(() => {
       if (this.row.phases.length >= 32) {
@@ -261,7 +295,10 @@ class ActionTrace {
         if (index < 0) return;
         this.row.phases.splice(index, 1);
       }
-      this.row.phases.push({ name, at_ms: finite(at_ms), duration_ms: duration_ms === null ? null : finite(duration_ms), request, operation, clock });
+      if (privateCommand(this.row.kind)) operation = null;
+      const phase = { name, at_ms: finite(at_ms), duration_ms: duration_ms === null ? null : finite(duration_ms), request, operation, clock };
+      if (name === 'fetch_dispatch' && request && typeof call === 'string' && callIdentifier.test(call)) phase.call = call;
+      this.row.phases.push(phase);
     });
   }
   span(name, fields = {}) {
@@ -269,7 +306,7 @@ class ActionTrace {
     return () => { if (!ended) { ended = true; this.mark(name, { ...fields, at_ms, duration_ms: finite(this.owner.now() - start) }); } };
   }
   link(operation, submission = null) {
-    if (this.terminalAt !== undefined) return;
+    if (this.terminalAt !== undefined || privateCommand(this.row.kind)) return;
     this.change(() => {
       if (operation && !this.row.operations.includes(operation) && this.row.operations.length < 8) this.row.operations.push(operation);
       if (submission) this.row.submission = submission;
@@ -407,6 +444,50 @@ function taskTime(start, end, Observer, later) {
   });
 }
 
+class OpeningReadTransport {
+  constructor(clock) {
+    this.clock = clock;
+    this.row = {
+      tries: 0, aim_admission_ms: null, admission_samples: 0, aim_store_ms: null, store_samples: 0,
+      busy: {}, busy_waits: 0, busy_wait_ms: 0, refused: 0, failed: 0,
+    };
+  }
+
+  dispatch() { this.row.tries++; }
+
+  server(metric, ms) {
+    const samples = metric === 'aim_admission' ? 'admission_samples' : 'store_samples';
+    const duration = metric + '_ms';
+    this.row[samples]++;
+    this.row[duration] = reportMs(finite((this.row[duration] ?? 0) + ms));
+  }
+
+  busy(code) { this.row.busy[code] = (this.row.busy[code] ?? 0) + 1; }
+
+  failure(kind) { this.row[kind]++; }
+
+  wait() {
+    const start = this.clock();
+    this.row.busy_waits++;
+    return () => {
+      this.row.busy_wait_ms = reportMs(finite(this.row.busy_wait_ms + this.clock() - start));
+    };
+  }
+}
+
+function documentPhases(nav, elapsed) {
+  const span = (start, end) => Number.isFinite(start) && Number.isFinite(end) &&
+    start >= 0 && end >= start && end - start <= elapsed ? end - start : null;
+  return {
+    document_dns_ms: span(nav?.domainLookupStart, nav?.domainLookupEnd),
+    document_connect_ms: span(nav?.connectStart, nav?.connectEnd),
+    document_tls_ms: nav?.secureConnectionStart > 0 ? span(nav.secureConnectionStart, nav.connectEnd) : null,
+    document_request_start_ms: span(nav?.startTime, nav?.requestStart),
+    document_response_start_ms: span(nav?.startTime, nav?.responseStart),
+    document_response_end_ms: span(nav?.startTime, nav?.responseEnd),
+  };
+}
+
 export class TopicOpeningTiming {
   constructor(kind, { clock = openingNow, started = null, paint = openingFrame, later = callback => setTimeout(callback, 0),
     perf = globalThis.performance, Observer = globalThis.PerformanceObserver, agent = globalThis.navigator?.userAgent ?? '' } = {}) {
@@ -417,6 +498,7 @@ export class TopicOpeningTiming {
     this.pending = 0;
     this.dropped = 0;
     this.starReads = 0;
+    this.busyFallbacks = 0;
     this.pendingStars = 0;
   }
 
@@ -467,17 +549,50 @@ export class TopicOpeningTiming {
     });
   }
 
-  read(view, trigger = 'initial') {
+  read(view, trigger = 'initial', transport, started = this.clock()) {
     if (this.finished) return;
     if (this.reads.length >= openingReadLimit) { this.dropped++; return; }
-    const row = { view, trigger, start_ms: this.clock() - this.start, end_ms: null };
-    this.reads.push(row);
+    const row = { view, trigger, start_ms: started - this.start, end_ms: null,
+      ...(transport && { transport }) };
+    if (this.reads.at(-1)?.start_ms > row.start_ms) {
+      const before = this.reads.findLastIndex(each => each.start_ms <= row.start_ms);
+      this.reads.splice(before + 1, 0, row);
+    } else this.reads.push(row);
     this.pending++;
-    return () => {
-      row.end_ms = this.clock() - this.start;
+    return (ended = this.clock()) => {
+      row.end_ms = ended - this.start;
       if (--this.pending === 0) this.drained?.();
     };
   }
+
+  transportRead(view, trigger, foreground, openingRetry) {
+    if (this.finished) return;
+    const started = this.clock();
+    const transport = new OpeningReadTransport(this.clock);
+    let end, ended, captured = false;
+    const capture = () => {
+      if (captured) return;
+      captured = true;
+      end = this.read(view, trigger, transport.row, started);
+      if (ended !== undefined) end?.(ended);
+    };
+    transport.observeRetry = retry => {
+      if (!retry || this.finished) return;
+      const ms = retry(this);
+      if (ms === undefined || transport.row.display_retry_ms !== undefined) return;
+      transport.row.display_retry_ms = reportMs(finite(ms));
+      capture();
+    };
+    transport.end = () => {
+      ended = this.clock();
+      end?.(ended);
+    };
+    if (foreground) capture();
+    transport.observeRetry(openingRetry);
+    return captured && !end ? undefined : transport;
+  }
+
+  busyFallback() { if (!this.finished) this.busyFallbacks++; }
 
   modulesRan(scriptUrl, at = this.clock()) {
     this.scriptTime = at;
@@ -500,14 +615,15 @@ export class TopicOpeningTiming {
     };
   }
 
-  finish({ topicId, messageCount, build, send, current, starsStarted, starsCurrent = current }) {
+  finish({ topicId, messageCount, build, serverBuild, confirmedBuild, send, actions, current,
+    starsStarted, starsCurrent = current, outcome }) {
     if (this.finished) return;
     this.finished = true;
     const ready = this.clock();
     const stars = starsStarted ? this.settleStars(starsStarted, starsCurrent) : null;
     const publish = async () => {
       if (!current()) return;
-      const firstCard = this.firstCard ? await this.firstCard : null;
+      const firstCard = !outcome && this.firstCard ? await this.firstCard : null;
       if (!current()) return;
       const end = Math.max(ready, firstCard ?? ready);
       const elapsed = time => time == null ? null : Math.max(0, Math.min(end, time) - this.start);
@@ -519,18 +635,27 @@ export class TopicOpeningTiming {
       }) : null;
       const [tasks, starReads] = await Promise.all([taskTime(this.start, end, this.Observer, this.later), stars, drained]);
       if (!current()) return;
-      await send({
-        v: 1, kind: 'topic_open', opening: this.kind, id: crypto.randomUUID(), topic_id: topicId,
-        messages: messageCount, build, browser: browserKind(this.agent), device: deviceKind(this.agent),
+      const row = {
+        v: 1, kind: 'topic_open', opening: this.kind, id: crypto.randomUUID(),
+        ...(outcome && { outcome }), topic_id: outcome ? null : topicId,
+        messages: outcome ? 0 : messageCount, build, browser: browserKind(this.agent), device: deviceKind(this.agent),
         started_ms: Math.round((this.perf?.timeOrigin ?? Date.now() - this.clock()) + this.start),
-        elapsed_ms: elapsed(end), document_ms: elapsed(nav?.responseEnd || null),
+        elapsed_ms: elapsed(end), document_ms: elapsed(nav?.responseEnd),
         script_loaded_ms: script?.responseEnd >= this.start ? elapsed(script.responseEnd) : null,
         script_ran_ms: elapsed(this.scriptTime), first_card_ms: elapsed(firstCard),
-        burst_ms: elapsed(this.burstTime), ready_ms: elapsed(ready),
-        reads: this.reads.map(row => ({ ...row })), dropped_reads: this.dropped, tasks, waits_ms: { ...this.waits },
-        star_reads: starReads,
-      });
+        burst_ms: outcome ? null : elapsed(this.burstTime), ready_ms: outcome ? null : elapsed(ready),
+        reads: copy(this.reads), dropped_reads: this.dropped, tasks, waits_ms: { ...this.waits },
+        star_reads: starReads, busy_fallbacks: this.busyFallbacks,
+      };
+      // Renewal can report a rollback while paint, reads or stars are pending.
+      // Older Core rejects the whole report if any new keys are present.
+      if (this.kind === 'cold' && build && build !== 'unversioned' &&
+          build === serverBuild && build === confirmedBuild?.()) {
+        Object.assign(row, documentPhases(nav, row.elapsed_ms));
+      }
+      if (actions) await actions.reportOpening(row, send);
+      else await send(row);
     };
-    this.later(() => { void publish().catch(() => {}); });
+    this.later(() => publish().catch(() => {}));
   }
 }

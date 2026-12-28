@@ -80,6 +80,36 @@ test('item 785 real source observers reject unrelated layout, accept deliberate 
  // All event callbacks are capture-owned; invoking here is a model control, never native proof.
  for(const callback of m.listeners)callback({});assert.ok(m.frames.size);m.api.stop();assert.ok(m.observers.every(o=>o.disconnected));assert.equal(m.frames.size,0);assert.equal(m.listeners.size,standing);
 });
+test('1864 a focused device warning adds room outside resize notification and never after retirement', () => {
+  const m = model(), field = m.node('writing', 400);
+  const status = { id: 'inline-save-state', dataset: { save: 'device' } }, lookup = m.context.$;
+  m.context.$ = id => id === 'inline-save-state' ? status : lookup(id);
+  m.context.inline = { field, root: { contains: node => node === field } };
+  m.document.activeElement = field;
+  let settlements = 0;
+  m.context.trackInteractionLayout = () => ({ rebase() {}, settle() { ++settlements; }, stop() {} });
+  m.api.watchListAnchor();
+  const resize = () => m.observers[0].cb();
+  m.api.settle([{ attributeName: 'data-save', target: status }]);
+  assert.equal(settlements, 1, 'compensate before the taller status first paints');
+  settlements = 0;
+  resize(); resize();
+  assert.equal(settlements, 0);
+  m.flush();
+  assert.equal(settlements, 1);
+  resize();
+  status.dataset.save = 'saved';
+  resize();
+  assert.equal(settlements, 2, 'ordinary resizing stays synchronous');
+  m.flush();
+  assert.equal(settlements, 2, 'an immediate adjustment consumes the queued one');
+  status.dataset.save = 'device';
+  resize();
+  m.api.stop();
+  m.flush();
+  assert.equal(settlements, 2);
+});
+
 test('907 Agents coalesces placement work triggered by hidden-feed observers', () => {
   const model907 = model();
   model907.context.topicAgents = {};

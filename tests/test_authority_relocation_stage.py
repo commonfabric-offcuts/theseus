@@ -70,15 +70,15 @@ class StageCase(unittest.TestCase):
     def source_bytes(self):
         return {name: self.bytes(self.root/name) for name in ('original', 'control', 'bundle', 'staging', 'intents', 'operator')}
 
-    def tables(self, path):
-        with io.connection(path) as db:
+    def tables(self, path, *, policy):
+        with io.connection(path, policy=policy) as db:
             names = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall()
             return {name: sorted((row for row in db.execute('SELECT * FROM "'+name.replace('"', '""')+'"')
                                  if not (name == 'metadata' and row[0] in ('authority_path', 'authority_epoch'))), key=repr)
                     for name, in names}
 
     def test_reachable_stage_preserves_records_media_and_three_actual_identities(self):
-        original = self.tables(self.db)
+        original = self.tables(self.db, policy='live')
         result = staging.stage_relocation(self.request)
         self.assertEqual(result['status'], 'staged')
         self.assertTrue(result['inactive'] and result['durability_confirmed'])
@@ -86,7 +86,7 @@ class StageCase(unittest.TestCase):
         record = result['stage']; db, anchor, media = self.targets()
         self.assertFalse(anchor.exists())
         self.assertEqual(record['whitelist'], ['authority_epoch', 'authority_path'])
-        self.assertEqual(self.tables(db), original)
+        self.assertEqual(self.tables(db, policy='immutable'), original)
         self.assertEqual(self.bytes(media), self.bytes(Path(str(self.db)+'.media')))
         self.assertEqual(self.source_bytes(), self.preserved)
         self.assertNotEqual(io.identity(db.stat()), io.identity(self.db.stat()))
@@ -312,7 +312,7 @@ class StageCase(unittest.TestCase):
         with sqlite3.connect(str(self.db)) as db: db.execute("UPDATE metadata SET value='999' WHERE key='commit_seq'")
         result = staging.stage_relocation(self.request)
         self.assertEqual(result['stage']['metadata']['commit_seq'], self.preparation['commit']['seq'])
-        self.assertNotEqual(result['stage']['metadata']['commit_seq'], io.read_metadata(self.db)['commit_seq'])
+        self.assertNotEqual(result['stage']['metadata']['commit_seq'], io.read_metadata(self.db, policy='live')['commit_seq'])
 
 
 if __name__ == '__main__':

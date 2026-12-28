@@ -157,3 +157,27 @@ for (const loaded of [false, true]) test(`695 consecutive presses cycle starred 
   assert.equal(f.reply.acts.starred, true);
   assert.equal(f.messages.has('first'), loaded);
 });
+
+for (const retired of [false, true]) {
+  test('1830 header Star begins before the preview and transfers one timer only to a live write, retired=' + retired, async () => {
+    const events = [], wait = gate(), f = fixture({ read: () => wait.promise });
+    const timing = { finish: (...args) => events.push(args) };
+    f.feed.beginTiming = kind => { events.push(kind); return timing; };
+    f.feed.dossierName = () => 'Dossier';
+    f.feed.previewStar = () => { events.push('preview'); return reason => events.push(['clear', reason]); };
+    let write;
+    f.feed.toggleStar = (item, starred, stack, options) => { write = options; events.push('write'); };
+    const pending = f.feed.starDossier(f.stack);
+    await f.feed.starDossier(f.stack);
+    assert.deepEqual(events, ['star', 'preview']);
+    f.feed.gone = retired;
+    wait.resolve({ instance_id: 'instance', items: [f.first] });
+    await pending;
+    assert.deepEqual(events, ['star', 'preview', retired ? ['incomplete', 'retired'] : 'write', ['clear', null]]);
+    if (retired) assert.equal(write, undefined);
+    else {
+      assert.equal(write.starTiming, timing);
+      assert.equal(write.starAnchor, f.reply.id);
+    }
+  });
+}

@@ -58,12 +58,23 @@ _MET_OWNER_KEY = "cover_waiting_met_owner:"
 _MET_COUNTS_READY = "cover_waiting_met_counts_v1"
 # Use the global expression index only when its useful range is small. The
 # capped probe bounds the cost even if other owners have many old revisions.
-_GLOBAL_PAYLOAD_LIMIT = 1024
+_GLOBAL_PAYLOAD_LIMIT = 8192
 _TOPIC_PAYLOAD_LIMIT = 32
 _INDEXED_PAYLOAD = "a.kind='cover' AND json_extract(a.value,'$.payload.message_id') > ''"
 
 _CURRENT_COVER_ACT = ("(SELECT b.id FROM message_acts b WHERE b.message_id=m.id "
                       "AND b.kind='cover' AND b.owner='' ORDER BY b.revision DESC LIMIT 1)")
+
+
+# Within active owned topics each indexed step jumps past all revisions
+# for the last message. Only the owner can accept a payload.
+_OWNED_ACTS = (
+    "WITH RECURSIVE owned_acts(topic_id,seq) AS ("
+    "SELECT t.id,(SELECT min(k.seq) FROM message_acts k INDEXED BY topic_acts WHERE k.topic_id=t.id) "
+    "FROM workspaces w CROSS JOIN topics t INDEXED BY workspace_topic_order ON t.workspace_id=w.id "
+    "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL UNION ALL "
+    "SELECT c.topic_id,(SELECT min(k.seq) FROM message_acts k INDEXED BY topic_acts "
+    "WHERE k.topic_id=c.topic_id AND k.seq>c.seq) FROM owned_acts c WHERE c.seq IS NOT NULL) ")
 
 
 def _met_candidates(waiting):
@@ -289,7 +300,7 @@ class Covers(VisualParts, CoverRuns):
                           "AND " + VISIBLE + " AND " + ACTIVE + " AND " + READABLE,
                           params)
         roots = roots if roots is not None else StackRoots(db, actor)
-        if workspace_id is not None and topics is None:
+        if topics is None:
             rows = rows.fetchall()
             roots.prefetch((row["message_id"] for row in rows), minimum=1)
         for row in rows:
@@ -404,57 +415,53 @@ class Covers(VisualParts, CoverRuns):
             if pending_preview(payload) and preview_answers(db, reader, requested, decision_id=decision_id):
                 snoozes.clear(db, reader, payload["message_id"])
 
-    def _pending_payload_covers(self, db, actor, workspace_id, topics, *, roots=None):
-        # An unaccepted payload is actionable even on a cover with no explicit waiting row.
-        prefix = ""
-        # A Conversation can have thousands of starred messages and no
-        # payloads. Keep the index probe small for a scoped rail request.
+    def _payload_candidates(self, db, actor, workspaces, topics):
+        """Public payloads on current covers, before checking each dossier's root."""
+        if workspaces == [] or topics == []:
+            return ()
+        # For a sparse inbox, bound the work by the reader's distinct acted-on
+        # messages even if someone else has a large history of payloads.
+        owned = None
+        if workspaces is None and topics is None:
+            if not db.execute("SELECT 1 FROM message_acts a INDEXED BY cover_payloads WHERE " +
+                              _INDEXED_PAYLOAD + " LIMIT 1").fetchone():
+                return ()
+            owned = [seq for seq, in db.execute(
+                _OWNED_ACTS + "SELECT seq FROM owned_acts WHERE seq IS NOT NULL LIMIT :limit",
+                {"actor": actor, "limit": _TOPIC_PAYLOAD_LIMIT + 1})]
+            if not owned:
+                return ()
+
+        prefix = scope = ""
+        if workspaces is not None:
+            scope += "AND t.workspace_id IN (SELECT value FROM json_each(:workspaces)) "
+        if topics is not None:
+            scope += "AND t.id IN (SELECT value FROM json_each(:topics)) "
         limit = _GLOBAL_PAYLOAD_LIMIT if topics is None else _TOPIC_PAYLOAD_LIMIT
-        if workspace_id is None and db.execute(
-            "SELECT 1 FROM message_acts a INDEXED BY cover_payloads WHERE " + _INDEXED_PAYLOAD
-            + " LIMIT 1 OFFSET ?", (limit,),
-        ).fetchone() is None:
-            # Cover writers have always required a nonempty message ID, even
-            # before newer payload fields existed. Seek those indexed entries.
-            candidates = ("message_acts a INDEXED BY cover_payloads "
-                          "CROSS JOIN messages m ON m.id=a.message_id AND m.seq=a.seq "
-                          "CROSS JOIN topics t ON t.id=a.topic_id JOIN workspaces w ON w.id=t.workspace_id ")
-            scope = ("AND " + _INDEXED_PAYLOAD + " "
-                     "AND a.id=" + _CURRENT_COVER_ACT + " ")
-            if topics is not None:
-                scope += "AND a.topic_id IN (SELECT value FROM json_each(:topics)) "
-        elif workspace_id is None and topics is None:
-            # The owner alone can accept a payload. Within their active topics,
-            # each indexed step jumps past all revisions for the last message.
-            prefix = (
-                "WITH RECURSIVE owned_acts(topic_id,seq) AS ("
-                "SELECT t.id,(SELECT min(k.seq) FROM message_acts k INDEXED BY topic_acts WHERE k.topic_id=t.id) "
-                "FROM workspaces w CROSS JOIN topics t INDEXED BY workspace_topic_order ON t.workspace_id=w.id "
-                "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL UNION ALL "
-                "SELECT c.topic_id,(SELECT min(k.seq) FROM message_acts k INDEXED BY topic_acts "
-                "WHERE k.topic_id=c.topic_id AND k.seq>c.seq) FROM owned_acts c WHERE c.seq IS NOT NULL) ")
-            candidates = ("owned_acts c CROSS JOIN messages m ON m.seq=c.seq "
-                          "CROSS JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=t.workspace_id "
+        if owned is not None and len(owned) <= _TOPIC_PAYLOAD_LIMIT:
+            candidates = ("json_each(:owned) k CROSS JOIN messages m ON m.seq=k.value "
                           "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " ")
-            scope = ""
-        elif workspace_id is None:
-            # Every authored payload has a cover_writers key, including
-            # migrated covers. Automatic settlement leaves that key in place,
-            # so always read the latest act rather than the writer's revision.
-            if db.execute("SELECT 1 FROM cover_writers LIMIT 1 OFFSET ?", (limit,)).fetchone() is None:
-                # A handful of covers can account for thousands of revisions.
-                # Start with those keys even in a very long Conversation.
+        elif db.execute("SELECT 1 FROM message_acts a INDEXED BY cover_payloads WHERE " +
+                        _INDEXED_PAYLOAD + " LIMIT 1 OFFSET ?", (limit,)).fetchone() is None:
+            candidates = ("message_acts a INDEXED BY cover_payloads "
+                          "CROSS JOIN messages m ON m.id=a.message_id AND m.seq=a.seq ")
+            scope += "AND " + _INDEXED_PAYLOAD + " AND a.id=" + _CURRENT_COVER_ACT + " "
+        else:
+            # A handful of covers can have many revisions in a long topic.
+            # Retain the small topic-only shortcut for that case.
+            if topics is not None and workspaces is None and db.execute(
+                    "SELECT 1 FROM cover_writers LIMIT 1 OFFSET ?", (limit,)).fetchone() is None:
                 keys = "cover_writers c "
-                scope = "AND m.topic_id IN (SELECT value FROM json_each(:topics)) "
             else:
-                # Intersect scoped openings with indexed cover keys. Personal
-                # acts never pick candidates. Include joined replies since a
-                # move and split can leave a reply heading its own dossier.
+                # Seek one authored key per owned opening or join. A reply
+                # split after a move can itself be a root. Automatic settlement
+                # changes the latest act but leaves the writer key in place.
+                places = ("json_each(:topics) requested CROSS JOIN topics t ON t.id=requested.value "
+                          "CROSS JOIN workspaces w ON w.id=t.workspace_id " if topics is not None else
+                          "workspaces w CROSS JOIN topics t INDEXED BY workspace_topic_order ON t.workspace_id=w.id ")
                 prefix = (
-                    "WITH owned_topics(id) AS ("
-                    "SELECT t.id FROM json_each(:topics) requested CROSS JOIN topics t ON t.id=requested.value "
-                    "CROSS JOIN workspaces w ON w.id=t.workspace_id "
-                    "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL), "
+                    "WITH owned_topics(id) AS (SELECT t.id FROM " + places +
+                    "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL " + scope + "), "
                     "cover_candidates(message_id) AS ("
                     "SELECT k.message_id FROM owned_topics s CROSS JOIN messages r INDEXED BY stack_replies "
                     "ON r.reply_to IS NULL AND r.topic_id=s.id "
@@ -463,35 +470,28 @@ class Covers(VisualParts, CoverRuns):
                     "ON j.topic_id=s.id AND j.kind='join' "
                     "CROSS JOIN cover_writers k ON k.message_id=j.message_id) ")
                 keys = "cover_candidates c "
-                scope = ""
             candidates = (keys + "CROSS JOIN messages m ON m.id=c.message_id "
-                          "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " "
-                          "CROSS JOIN topics t ON t.id=m.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id ")
-        else:
-            if topics is not None:
-                candidates = ("json_each(:topics) requested "
-                              "CROSS JOIN topics t INDEXED BY sqlite_autoindex_topics_1 ON t.id=requested.value "
-                              "CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1 ON w.id=t.workspace_id ")
-                scope = "AND t.workspace_id=:workspace "
-            else:
-                candidates = "topics t JOIN workspaces w ON w.id=t.workspace_id "
-                scope = "AND t.workspace_id=:workspace "
-            candidates += ("CROSS JOIN message_acts a INDEXED BY topic_acts JOIN messages m ON m.id=a.message_id "
-                           "AND a.revision=(SELECT max(b.revision) FROM message_acts b "
-                           "WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='') ")
-        rows = db.execute(prefix +
-                          "SELECT a.message_id,a.topic_id,t.workspace_id,m.seq,m.private_to,a.value,a.actor_id AS cover_by,w.owner_id,"
-                          "EXISTS(SELECT 1 FROM metadata met WHERE met.key=:met_key||a.message_id AND met.value=w.owner_id) AS met "
-                          "FROM " + candidates
-                          + "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL AND a.topic_id=t.id " + scope +
-                          "AND m.private_to IS NULL AND a.kind='cover' AND a.owner='' "
-                          "AND json_type(a.value,'$.payload')='object' "
-                          "AND json_extract(a.value,'$.payload.kind') IS NOT 'release' "
-                          "AND json_extract(a.value,'$.payload.done') IS NULL AND " + ACTIVE,
-                          {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY})
+                          "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " ")
+        return db.execute(
+            prefix + "SELECT a.message_id,a.topic_id,t.workspace_id,m.seq,m.private_to,a.value,a.actor_id AS cover_by,w.owner_id,"
+            "EXISTS(SELECT 1 FROM metadata met WHERE met.key=:met_key||a.message_id AND met.value=w.owner_id) AS met "
+            "FROM " + candidates + "CROSS JOIN topics t ON t.id=a.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id "
+            "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL " + scope +
+            "AND m.private_to IS NULL AND a.kind='cover' AND a.owner='' "
+            "AND json_type(a.value,'$.payload')='object' "
+            "AND json_extract(a.value,'$.payload.kind') IS NOT 'release' "
+            "AND json_extract(a.value,'$.payload.done') IS NULL AND " + ACTIVE,
+            {"actor": actor, "workspaces": json.dumps(workspaces), "topics": json.dumps(topics),
+             "owned": json.dumps(owned), "met_key": _MET_OWNER_KEY})
+
+    def _pending_payload_covers(self, db, actor, workspace_id, topics, *, roots=None, candidates=None):
+        # An unaccepted payload is actionable even without an explicit wait.
+        if candidates is None:
+            workspaces = [workspace_id] if workspace_id is not None else None
+            candidates = self._payload_candidates(db, actor, workspaces, topics)
+        rows = list(candidates) if topics is None else candidates
         roots = roots if roots is not None else StackRoots(db, actor)
-        if workspace_id is not None and topics is None:
-            rows = rows.fetchall()
+        if topics is None:
             roots.prefetch((row["message_id"] for row in rows), minimum=1)
         for row in rows:
             if not withheld(row["message_id"]) and roots.root(row["message_id"]) == row["message_id"]:
@@ -514,7 +514,8 @@ class Covers(VisualParts, CoverRuns):
             db, actor, workspace_id=workspace_id, topics=topics, roots=ancestry, asks_only=asks_only)}
         wait_roots = set(rows) if batch else set()
         if not asks_only:
-            for row in self._pending_payload_covers(db, actor, workspace_id, topics, roots=ancestry):
+            candidates = batch.payloads if batch else None
+            for row in self._pending_payload_covers(db, actor, workspace_id, topics, roots=ancestry, candidates=candidates):
                 rows.setdefault(row["message_id"], row)
         if batch:
             visibility.prefetch(rows)

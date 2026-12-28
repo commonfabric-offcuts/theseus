@@ -1,5 +1,5 @@
 import { dismissMenuUndos } from './toast-tray.mjs';
-import { swipeLanding } from './after-paint.mjs';
+import { onLayout, swipeLanding } from './after-paint.mjs';
 import { menuColorSwatches } from './color-picker.mjs';
 import { keepWindowOverlayScroll } from './window-scroll.mjs';
 import { feedFence } from './feed-fence-copy.mjs';
@@ -37,7 +37,8 @@ import { revealSelection } from './reveal.mjs';
 import { showGlyph } from './glyphs.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
 import { FeedPassages } from './feed-passages.mjs';
-import { drawnRevision, needsSourceCopy } from './message-format.mjs';
+import { drawnRevision, hasTextDisplayRules, selectsSourceLabel } from './message-format.mjs';
+import { selectionHTML } from './clipboard-selection.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { noteAt } from './press-note.mjs';
 import { reach } from './arrow-reach.mjs';
@@ -424,7 +425,7 @@ export class MessageMenu {
     let toolFrame = null, resizeTools = false;
     const paintTools = () => {
       const landing = swipeLanding(doc.defaultView);
-      if (landing) { landing.then(paintTools); return; }
+      if (landing) { landing.then(() => onLayout(doc.defaultView, paintTools)); return; }
       toolFrame = null;
       const changed = resizeTools ? this.cardEntries() : [...toolEntries];
       toolEntries.clear();
@@ -440,15 +441,18 @@ export class MessageMenu {
         if (entry === this.lit && state.full !== this.barActions?.full) clippingChanged = true;
         tools.push([card, state]);
       }
-      for (const [card, state] of tools) this.paintCardTools(card, state);
-      if (clippingChanged) this.paintBar();
-      else this.place();
+      return () => {
+        for (const [card, state] of tools) this.paintCardTools(card, state);
+        if (clippingChanged) this.paintBar();
+        else this.place();
+      };
     };
     const refreshTools = entry => {
       if (entry) toolEntries.add(entry);
       else resizeTools = true;
-      toolFrame ??= doc.defaultView.requestAnimationFrame(paintTools);
+      toolFrame ??= onLayout(doc.defaultView, paintTools);
     };
+    this.refreshTools = refreshTools;
     doc.defaultView.addEventListener('resize', () => refreshTools());
     doc.fonts?.addEventListener('loadingdone', () => refreshTools());
     doc.addEventListener('load', event => {
@@ -848,7 +852,7 @@ export class MessageMenu {
     return [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]:not(.fold-ghost)') ?? [])];
   }
   // A repaint: each loaded card's reaction line, and the bar as it now stands.
-  paint(affected = this.cardEntries()) {
+  paint(affected = this.cardEntries(), { openingFeed = false } = {}) {
     const cards = [];
     for (const entry of affected) {
       if (entry.dataset.windowReference) continue;
@@ -858,6 +862,9 @@ export class MessageMenu {
       this.paintCardReactions(card, item);
       cards.push([card, item]);
     }
+    // Opening cards have no previous geometry. Read their clips from
+    // native layout, still in time for the first paint.
+    if (openingFeed && !this.lit) { this.refreshTools(); return; }
     // Read clipping for every card before writes to the tool rows change layout.
     const tools = cards.map(([card, item]) => [card, this.cardToolState(card, item)]);
     for (const [card, state] of tools) this.paintCardTools(card, state);
@@ -1184,12 +1191,19 @@ export class MessageMenu {
         writing(this.doc.activeElement) || this.doc.activeElement?.isContentEditable) return;
     const selection = this.doc.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed) return;
-    const start = selection.getRangeAt(0).startContainer;
+    const range = selection.getRangeAt(0), start = range.startContainer;
     const entry = this.entryOf(start.nodeType === 1 ? start : start.parentElement);
     const words = entry && cardIn(entry)?.querySelector(':scope > .message-preview');
-    if (!words || !needsSourceCopy(words, selection.getRangeAt(0))) return;
+    if (!words) return;
+    const named = selectsSourceLabel(words, range);
+    if (!named && !hasTextDisplayRules(words)) return;
     const selected = this.passages.selected(entry, { copy: true });
-    if (selected && !copySelectedText(event, selected.text)) noteAt(words, SELECTION_COPY_REFUSED, this.doc);
+    if (!selected) return;
+    if (!copySelectedText(event, selected.text)) noteAt(words, SELECTION_COPY_REFUSED, this.doc);
+    else if (named && selected.text) {
+      try { event.clipboardData.setData('text/html', selectionHTML(range, words, this.doc, selected.text)); }
+      catch { /* Keep the plain source when rich copy is unavailable. */ }
+    }
   }
   // ⌘C (Ctrl-C off a Mac) with no words selected copies the lit message's
   // words as written, as the Reader's ⇧⌘C copies the message it shows: the

@@ -340,13 +340,13 @@ class NestedRunners(unittest.TestCase):
 
 
 class RetainedMeasurements(unittest.TestCase):
-    def test_checked_in_table_matches_measured_and_scaled_inputs(self):
+    def test_checked_in_table_matches_measured_and_split_inputs(self):
         config = json.loads((ROOT / '.github/check-weights.json').read_text())['units']
         source = config['python_source']
-        self.assertEqual(source['run_id'], 51871374803)
+        self.assertEqual(source['run_id'], 51882811236)
         self.assertEqual(config['python_unmeasured'], {})
         minutes = config['python_minutes'].copy()
-        self.assertEqual(len(minutes), 621)
+        self.assertEqual(len(minutes), 624)
         self.assertEqual(source['no_tests'], ['tests/test_cover_783_builds.py', 'tests/test_posting_fixtures.py'])
         for name in source['no_tests']:
             self.assertEqual(minutes.pop(name), 0)
@@ -357,17 +357,37 @@ class RetainedMeasurements(unittest.TestCase):
             nanos = {name: round(value * 1e9) for name, value in seconds.items()}
             return hashlib.sha256(json.dumps(nanos, sort_keys=True).encode()).hexdigest()
 
-        scaled = source['scaled']
-        self.assertEqual((scaled['run_id'], scaled['factor']), (51813154878, 2))
-        self.assertEqual(fingerprint(scaled['hosted_seconds']),
-                         '3105037faab4067d827da7743cdc4d7566183e9a7188f17dd5f8f9b20562e55c')
-        self.assertEqual(scaled['local_seconds'], {'tests/test_for_you_live_1795.py': 0.9224967499999996})
-        for group in ('hosted_seconds', 'local_seconds'):
-            for name, seconds in scaled[group].items():
-                self.assertAlmostEqual(minutes.pop(name), seconds * scaled['factor'] / 60, msg=name)
-        self.assertEqual(len(minutes), 528)
-        self.assertEqual(fingerprint({name: value * 60 for name, value in minutes.items()}),
-                         '0572f358d774b43b1ec61747d1ff2fcc85796d1ab4157e91a8decd5452f3a44e')
+        split = source['split']
+        self.assertEqual(split['file'], 'tests/test_tools_start_line.py')
+        estimates = split['estimated_seconds']
+        self.assertEqual(fingerprint(estimates),
+                         '5f06076538aebe97f847f9971d63aa0724f610ccf70e252f369fc5091e49f97b')
+        self.assertAlmostEqual(sum(estimates.values()), split['seconds'])
+        for name, seconds in estimates.items():
+            self.assertLess(seconds, 9 * 60, msg=name)
+            self.assertAlmostEqual(minutes.pop(name), seconds / 60, msg=name)
+
+        # Reassemble the unsplit source before checking all 619 measured files.
+        seconds = {name: value * 60 for name, value in minutes.items()}
+        seconds[split['file']] = split['seconds']
+        self.assertEqual(fingerprint(seconds),
+                         '0db3019c1db34c0f1194b30a89a6bb300b25422fa552b064faa97d907d3b133f')
+
+    def test_start_line_skill_and_whole_file_shards_discover_the_same_suite_once(self):
+        def discover(pattern):
+            loader = sh.FileLoader(ROOT)
+            suite = loader.discover(str(ROOT / 'tests'), pattern=pattern)
+            self.assertEqual(loader.errors, [])
+            return [(loader.owners[id(test)], test.id()) for test in sh.leaves(suite)]
+
+        sharded = discover('test_tools_start_line*.py')
+        skill = discover('test_tools_start_line.py')
+        self.assertEqual(len({name.split('.', 1)[1] for _, name in sharded}), 33)
+        self.assertEqual(len(sharded), 33)
+        self.assertCountEqual([name for _, name in sharded], [name for _, name in skill])
+        self.assertEqual(len(set(path for path, _ in sharded)), 4)
+        for path, name in sharded:
+            self.assertEqual(Path(path).stem, name.split('.')[0])
 
     def test_fallback_and_retained_hosted_timings_balance_the_current_inventory(self):
         sample = json.loads((ROOT / 'tests/fixtures/python-times-1067.json').read_text())

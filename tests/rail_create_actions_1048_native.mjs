@@ -427,8 +427,8 @@ try {
       await activate(disclosure);
       await folderName.waitFor({ state: 'hidden' });
       const outcomeMenu = await menu(outcomeName, 'This outcome');
-      await checkMenu(outcomeMenu, 5, [
-        [phone ? 'Open in new tab' : 'Open in new tab⌘-click', 'openpage'], ...outcomeMenuOrder,
+      await checkMenu(outcomeMenu, 6, [
+        [phone ? 'Open in new tab' : 'Open in new tab⌘-click', 'openpage'], ['Expand', 'unfold'], ...outcomeMenuOrder,
       ]);
       await shot('outcome-menu');
       await rename(await command('folder.create',

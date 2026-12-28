@@ -10,6 +10,8 @@ import signal
 import stat
 import sys
 
+from . import journal
+
 
 # Darwin's SDK value; Python 3.9 does not export this open(2) flag.
 O_EVTONLY = 0x00008000
@@ -26,6 +28,8 @@ class WatchStopped(Exception):
 class NativeWatch:
     """One database descriptor and one wait for vnode and stop signals.
 
+    In WAL mode the parent directory reports journal creation. The WAL
+    vnode is transient, unlike the database and the authority anchor.
     Companion files (such as the authority anchor) are watched too: any event
     on one is reported as dirty, so the caller reads and checks its binding,
     and a companion that is replaced or removed sets companion_moved.
@@ -38,6 +42,8 @@ class NativeWatch:
         self.path = Path(path)
         self.fd = None
         self.queue = None
+        self.directory_fd = None
+        self.wal_fd = None
         self.stopped = False
         # Stop signals seen; a hosting runner escalates its children's stop on the second and third.
         self.stop_count = 0
@@ -66,18 +72,51 @@ class NativeWatch:
                 if not Path(companion).is_absolute():
                     raise WatchError('watch_unavailable')
                 self.companion_fds.append(os.open(str(companion), O_EVTONLY | os.O_NOFOLLOW | os.O_CLOEXEC))
+            if journal.preferred() == 'wal':
+                self.directory_fd = os.open(self.path.parent, O_EVTONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
             self.queue = select.kqueue()
             self.queue.control([
                 *[select.kevent(fd, filter=select.KQ_FILTER_VNODE,
                     flags=select.KQ_EV_ADD | select.KQ_EV_ENABLE | select.KQ_EV_CLEAR,
                     fflags=select.KQ_NOTE_WRITE | select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME | select.KQ_NOTE_REVOKE)
-                  for fd in [self.fd] + self.companion_fds],
+                  for fd in [self.fd, self.directory_fd] + self.companion_fds if fd is not None],
                 *[select.kevent(number, filter=select.KQ_FILTER_SIGNAL,
                     flags=select.KQ_EV_ADD | select.KQ_EV_ENABLE | select.KQ_EV_CLEAR)
                   for number in self.original_signals]], 0, 0)
+            if self.directory_fd is not None:
+                self._follow_wal()
         except (OSError, ValueError, AttributeError, WatchError) as error:
             self.close()
             raise WatchError('watch_unavailable') from error
+
+    def _follow_wal(self):
+        # The directory filter is already armed. Another create/delete while
+        # attaching will wake the next wait. Never open the shared-memory
+        # file, which carries SQLite's process-wide POSIX locks.
+        name = self.path.name + '-wal'
+        if self.wal_fd is not None:
+            previous = os.fstat(self.wal_fd)
+            try:
+                current = os.stat(name, dir_fd=self.directory_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                current = None
+            if current is not None and os.path.samestat(previous, current):
+                return False
+            old, self.wal_fd = self.wal_fd, None
+            os.close(old)
+        try:
+            self.wal_fd = os.open(name, O_EVTONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=self.directory_fd)
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISREG(os.fstat(self.wal_fd).st_mode):
+            raise WatchError('watch_unavailable')
+        self.queue.control([select.kevent(self.wal_fd, filter=select.KQ_FILTER_VNODE,
+            flags=select.KQ_EV_ADD | select.KQ_EV_ENABLE | select.KQ_EV_CLEAR,
+            fflags=select.KQ_NOTE_WRITE | select.KQ_NOTE_ATTRIB | select.KQ_NOTE_DELETE |
+                   select.KQ_NOTE_RENAME | select.KQ_NOTE_REVOKE)], 0, 0)
+        # A read can itself create an empty WAL. Only a nonempty file could
+        # contain a commit from before registration.
+        return os.fstat(self.wal_fd).st_size > 0
 
     def _stop_signal(self, number, frame):
         self.stopped = True
@@ -159,7 +198,7 @@ class NativeWatch:
             events = []
         except OSError as error:
             raise WatchError('watch_wait_failed') from error
-        dirty = False
+        dirty = refresh = False
         readable, writable, exited = [], [], []
         for event in events:
             if event.flags & select.KQ_EV_ERROR:
@@ -175,15 +214,30 @@ class NativeWatch:
                 if event.fflags & select.KQ_NOTE_EXIT:
                     self.processes.discard(event.ident)
                     exited.append(event.ident)
-            if event.filter == select.KQ_FILTER_VNODE and event.ident in self.companion_fds:
+            if event.filter != select.KQ_FILTER_VNODE:
+                continue
+            moved = event.fflags & (select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME | select.KQ_NOTE_REVOKE)
+            if event.ident == self.directory_fd:
+                if moved:
+                    raise WatchError('watch_identity_changed')
+                refresh = True
+            elif event.ident == self.wal_fd:
+                refresh = refresh or bool(moved)
                 dirty = True
-                if event.fflags & (select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME | select.KQ_NOTE_REVOKE):
+            elif event.ident in self.companion_fds:
+                dirty = True
+                if moved:
                     self.companion_moved = True
-            elif event.filter == select.KQ_FILTER_VNODE:
-                if event.fflags & (select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME | select.KQ_NOTE_REVOKE):
+            else:
+                if moved:
                     raise WatchError('watch_identity_changed')
                 dirty = dirty or bool(event.fflags & select.KQ_NOTE_WRITE)
         self.verify()
+        if refresh:
+            try:
+                dirty = self._follow_wal() or dirty
+            except OSError as error:
+                raise WatchError('watch_wait_failed') from error
         return dict(dirty=dirty, stop=self.stopped, readable=readable, writable=writable, exited=exited)
 
     def close(self):
@@ -194,14 +248,14 @@ class NativeWatch:
             except OSError as caught:
                 error = caught
             self.queue = None
-        for fd in [self.fd] + self.companion_fds:
+        for fd in [self.fd, self.directory_fd, self.wal_fd] + self.companion_fds:
             if fd is None:
                 continue
             try:
                 os.close(fd)
             except OSError as caught:
                 error = error or caught
-        self.fd = None
+        self.fd = self.directory_fd = self.wal_fd = None
         self.companion_fds = []
         for number, original in self.original_signals.items():
             signal.signal(number, original)

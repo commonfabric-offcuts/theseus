@@ -13,7 +13,7 @@ function positionTray(tray, doc, host) {
   const writing = local && host !== sheet ? host.querySelector('#reader-composer') : sheet;
   const feed = sheet?.parentElement;
   const positionProperties = ['--toast-right', '--toast-bottom', '--toast-width'];
-  let panel, frame, reservation, directComposer;
+  let panel, frame, reservation, directComposer, warningPage;
   const schedule = () => { frame ??= win.requestAnimationFrame(place); };
   const sizes = new win.ResizeObserver(schedule);
   const moves = new win.MutationObserver(schedule);
@@ -67,6 +67,15 @@ function positionTray(tray, doc, host) {
     // A page notice can outlive the action. Keep the whole composer clear,
     // including its first row above Send, as the feed moves underneath.
     const pageNotice = tray.querySelector('.page-toast');
+    // A late topic summary can move the whole feed under a phone warning
+    // without resizing the sheet or Send. Stop watching when it goes away.
+    const page = !local && phone.matches && tray.querySelector('.draft-save-warning')
+      ? doc.getElementById('main') : null;
+    if (page !== warningPage) {
+      if (warningPage) sizes.unobserve(warningPage);
+      warningPage = page;
+      if (page) sizes.observe(page);
+    }
     // A body tray can predate the DM view or outlive its composer.
     const pill = pageNotice && phone.matches && !local
       ? doc.querySelector('#messages[data-direct] #inline-composer') : null;
