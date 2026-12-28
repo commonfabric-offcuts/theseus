@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import sqlite3
 import threading
 import time
 import unittest
@@ -13,6 +12,7 @@ from unittest.mock import patch
 
 from aim_next import Store, journal, read_connections, request_trace, store
 from aim_next.contract import StoreError
+import sqlite3  # Load the managed binding through aim_next first.
 import reader_fixture
 import test_http_store
 import test_recovery_activation
