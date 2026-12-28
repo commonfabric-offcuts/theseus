@@ -583,28 +583,51 @@ export class MessageEditWriting {
 // another device is fenced by the base revision and the session's holder.
 const keepingImageEdits = new Map();
 const editDatabase = 'theseus-message-edit-v1';
+// A synchronous hint can withhold one stale preview while IndexedDB opens.
+// It holds only the base revision. Only the journal can supply words or a Save.
+const previewPrefix = ({ instance_id, actor_id }) => 'theseus-message-edit-pending:' + JSON.stringify([instance_id, actor_id]) + ':';
+const previewKey = binding => previewPrefix(binding) + binding.message_id;
+export function pendingEditAt(binding, revision, win = globalThis) {
+  try { return win.localStorage.getItem(previewKey(binding)) === String(revision); }
+  catch { return false; }
+}
 
-function openMessageEditDB(win, create) {
+// Reconcile while the cursor still owns the read transaction, so a newer
+// write cannot land between checking the journal and clearing an orphan.
+// A pre-upgrade Save may have no hint until this read.
+function reconcilePreviews(win, binding, rows) {
+  try {
+    const storage = win.localStorage, prefix = previewPrefix(binding);
+    for (let i = storage.length - 1; i >= 0; i--) {
+      const key = storage.key(i);
+      if (key?.startsWith(prefix) && !rows.has(key.slice(prefix.length))) storage.removeItem(key);
+    }
+    for (const [id, row] of rows) storage.setItem(prefix + id, String(row.baseRevision));
+  } catch { /* Unavailable or full storage never prevents recovery. */ }
+}
+
+function openMessageEditDB(win, create, missing) {
   return new Promise((resolve, reject) => {
     const request = win.indexedDB.open(editDatabase, 1);
     request.onupgradeneeded = () => {
       if (create) request.result.createObjectStore('writing');
-      else request.transaction.abort();
+      else { missing(); request.transaction.abort(); }
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
 }
 
-// Discover only this actor's edit rows after the opening paint. Image
+// Discover only this actor's edit rows as the topic opens. Image
 // descriptors and bytes have a different prefix and are never scanned here.
 export async function pendingMessageEdits({ instance_id, actor: actor_id }, win = globalThis) {
   const pending = new Map();
-  if (!win.navigator?.locks || !win.indexedDB || !win.IDBKeyRange) return pending;
   const prefix = JSON.stringify({ instance_id, actor_id }).slice(0, -1) + ',';
   let db;
   try {
-    db = await openMessageEditDB(win, false);
+    if (!win.navigator?.locks || !win.indexedDB || !win.IDBKeyRange) return pending;
+    const reconcile = () => reconcilePreviews(win, { instance_id, actor_id }, pending);
+    db = await openMessageEditDB(win, false, reconcile);
     await new Promise((resolve, reject) => {
       const tx = db.transaction('writing', 'readonly');
       tx.oncomplete = resolve;
@@ -612,7 +635,7 @@ export async function pendingMessageEdits({ instance_id, actor: actor_id }, win 
       const request = tx.objectStore('writing').openCursor(win.IDBKeyRange.bound(prefix, prefix + '\uffff'));
       request.onsuccess = () => {
         const cursor = request.result;
-        if (!cursor) return;
+        if (!cursor) return reconcile();
         const { v, binding, pending: sent } = cursor.value ?? {};
         const id = binding?.message_id;
         if (v === 1 && typeof id === 'string' && cursor.key === JSON.stringify({ instance_id, actor_id, message_id: id }) &&
@@ -661,11 +684,25 @@ export async function messageEditStore(binding, win = globalThis) {
     tx.oncomplete = () => resolve(typeof result === 'function' ? result() : result);
     tx.onerror = tx.onabort = () => reject(tx.error ?? Error('Device storage failed.'));
   });
+  // Update under this message's Web Lock, only after a successful write.
+  // Never let unavailable or full local storage interfere with a Save.
+  let lastRevision;
+  const written = async (row, write) => {
+    await write;
+    const revision = row?.pending?.expected?.message_revision ?? null;
+    if (revision === lastRevision) return;
+    try {
+      if (integer(revision)) win.localStorage.setItem(previewKey(binding), String(revision));
+      else win.localStorage.removeItem(previewKey(binding));
+      lastRevision = revision;
+    } catch { /* Only the preview hint is optional. */ }
+  };
+  const images = editImageStorage(key, transaction);
   return {
     get: () => transaction('readonly', writing => { const request = writing.get(key); return () => request.result ?? null; }),
-    put: value => transaction('readwrite', writing => { writing.put(value, key); }),
-    delete: () => transaction('readwrite', writing => { writing.delete(key); }),
-    images: editImageStorage(key, transaction),
+    put: value => written(value, transaction('readwrite', writing => { writing.put(value, key); })),
+    delete: () => written(null, transaction('readwrite', writing => { writing.delete(key); })),
+    images: { ...images, end: row => written(row, images.end(row)) },
     close: kept => {
       const close = () => { db.close(); release(); return unlocked; };
       if (!kept) return close();

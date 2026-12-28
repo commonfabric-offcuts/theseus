@@ -128,7 +128,7 @@ import { Marks, paintMarkButton, paintAuthor, marksWords, carriesOf, paintNoteCo
 import { paintReplyLine } from './replies.mjs';
 import { placeNewLine } from './unanswered.mjs';
 import { betweenOthers, foldCard, cardIn, foldedWordsRevision, paintFold, paintFoldWords, paintOwnNoteFold, opened } from './fold.mjs';
-import { MessageEditWriting, messageEditStore, pendingMessageEdits, mayEdit, revisionOf, wasEdited } from './message-edit-writing.mjs';
+import { MessageEditWriting, messageEditStore, pendingEditAt, pendingMessageEdits, mayEdit, revisionOf, wasEdited } from './message-edit-writing.mjs';
 import { MessageEditRecovery } from './message-edit-recovery.mjs';
 import { MessageEdit, focusMessageEdit, messageEditPoint, messageEditSurface, paintEditRecovery } from './message-edit.mjs';
 import { ownWithdrawnQuestion, withdrawalItem, paintWithdrawal, Withdrawals, learnWithdrawal } from './question-withdrawal.mjs';
@@ -322,6 +322,7 @@ let menu = null, reactions = null, cardScroll = null, withdrawals = null, remova
 let outcomeReached = false;
 // The Reader's edit of one of the person's messages, while it is open (editMessage).
 let messageEdit = null, messageEditRecovery = null;
+let checkingEditPreviews = null;
 // What the person does to reply stacks: star, rename, move, join, fold (stack-feed.mjs).
 let stackFeed = null, dossierHeads = null, visitNew = null, messageWindows = null;
 let arrivalsForFeed = null;
@@ -4556,6 +4557,7 @@ function wikiDiscussionControls(current) {
 
 function paintMessageEntry(entry, item, messages, pinCurrent) {
   const card = cardIn(entry);
+  if (checkingEditPreviews) checkEditPreview(card, item.id, item);
   if (messageEditRecovery?.has(item.id)) {
     if (card.isConnected) paintCardEditRecovery(card, item, { pinCurrent });
     else queueMicrotask(() => {
@@ -9164,12 +9166,41 @@ const editableReaderSource = source => source?.source_ref?.kind === 'message' &&
   mayEdit({ ...source, author_id: source.author }, editRights());
 const editDeviceBinding = id => ({ instance_id: bootstrap.instance_id, actor_id: bootstrap.actor, message_id: id });
 
-async function discoverMessageEditRecovery() {
+// Look up this actor's journal alongside the opening reads. Never hold up
+// the page or replay before it opens. Release unaffected previews as soon
+// as the lookup finishes, even if the first paint is still ahead of us.
+async function checkOpeningEdits() {
+  const check = checkingEditPreviews = { hosts: new Map(), rows: null };
+  const rows = check.rows = await pendingMessageEdits(bootstrap);
+  for (const [host, { id, revision }] of check.hosts) {
+    host.toggleAttribute('data-checking-edit', rows.get(id)?.baseRevision >= revision);
+  }
+  if (!rows.size) checkingEditPreviews = null;
+  return rows;
+}
+
+// A reused card or Reader may now show a different message.
+function checkEditPreview(host, id, item) {
+  const { hosts, rows } = checkingEditPreviews, revision = revisionOf(item);
+  if (id && mayEdit(item, editRights())) {
+    const wait = rows ? rows.get(id)?.baseRevision >= revision : pendingEditAt(editDeviceBinding(id), revision);
+    host.toggleAttribute('data-checking-edit', wait);
+    hosts.set(host, { id, revision });
+  } else if (hosts.delete(host)) host.removeAttribute('data-checking-edit');
+}
+
+function releaseEditPreviews() {
+  if (!checkingEditPreviews) return;
+  for (const host of checkingEditPreviews.hosts.keys()) host.removeAttribute('data-checking-edit');
+  checkingEditPreviews = null;
+}
+
+async function discoverMessageEditRecovery(openingEdits) {
   const binding = bootstrap, access = listAccessEpoch, runtime = registry?.runtime;
   const current = () => !retired && !topicUnavailable && !api.signedOut && !shell.peopleFenced &&
     !authorityReviewPending() && binding === bootstrap && access === listAccessEpoch && runtime === registry?.runtime && !registry.disposed;
   if (!runtime || !current() || messageEditRecovery) return;
-  const rows = await pendingMessageEdits(binding);
+  const rows = await openingEdits;
   if (!rows.size || !current() || messageEditRecovery) return;
   const recovery = messageEditRecovery = new MessageEditRecovery({
     authority: () => runtime.current, current, repaint: repaintMessageEditRecovery,
@@ -12718,6 +12749,7 @@ async function initialize() {
     shell.failed(thisRun);
     return;
   }
+  const openingEdits = bootstrap.actor_kind === 'human' ? checkOpeningEdits() : null;
   // A message's link names the message to open once the page is up (docs/links.md).
   const anchored = route.kind === 'topic' && route.act !== 'discussion-answer' ? route.message ?? null : null;
   const anchoredLand = route.land, anchoredDossier = anchoredLand === 'dossier';
@@ -13337,6 +13369,8 @@ async function initialize() {
     paintEditRecovery: () => { if (messageEditRecovery?.size) paintReaderEditRecovery(); },
     paintReceipt: (body, source) => {
       paintDataSubjectLinks(body, source, { inReader: true });
+      if (checkingEditPreviews) checkEditPreview(body, source?.source_ref?.kind === 'message' && source.source_ref.id,
+        source && { ...source, author_id: source.author });
       if (!source) {
         paintEditRecovery(body, null);
         retireConfirmedMessageEdit(reader?.source?.source_ref?.id);
@@ -14282,7 +14316,9 @@ async function initialize() {
   if (!linkedWriting) await initialWriting;
   if (retired) return;
   document.body.dataset.ready = 'true';
-  if (bootstrap.actor_kind === 'human') afterPaint(window, () => () => { void discoverMessageEditRecovery(); });
+  if (openingEdits) afterPaint(window, () => () => {
+    void discoverMessageEditRecovery(openingEdits).finally(releaseEditPreviews);
+  });
   draftWarnings?.paint();
   if (!views.directMessages && bootstrap.actor_kind === 'human' && (topic.kind === 'topic' || topic.kind === 'conversation')) {
     const readerTopic = topic.id, pinEpoch = listAccessEpoch;
@@ -17192,9 +17228,10 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         },
         editDrawn: (id, card) => timingCall(pendingEditDraws.get(id), 'drawn', card),
         editMounted: card => {
-          if (!messageEditRecovery?.has(card.dataset.id)) return;
+          if (!checkingEditPreviews && !messageEditRecovery?.has(card.dataset.id)) return;
           const surface = day.openingReplySurface(card);
-          if (surface) paintCardEditRecovery(card, surface.item, { surface });
+          if (surface && checkingEditPreviews) checkEditPreview(card, surface.item.id, surface.item);
+          if (surface && messageEditRecovery?.has(card.dataset.id)) paintCardEditRecovery(card, surface.item, { surface });
         },
         retire: (id, card) => {
           if (messageEdit?.surface?.card === card) leaveEdit(messageEdit, { closing: true });

@@ -1031,6 +1031,54 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     await p.close();
   });
 
+  for (const device of ['phone', 'laptop']) await check('reading edit hold first paint of a recovered Save on ' + device, async () => {
+    const topic = 'paint-' + device, ids = await seed(topic, [
+      ['theirs', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'An agent wrote this.', divergence_reason: 'Agent control.' }],
+      ['other', { sender: 'person', body: 'Another message of mine.', divergence_reason: 'Same author control.' }],
+      ['mine', { sender: 'person', body: 'My own words, as I sent them.', divergence_reason: 'Interrupted Save.' }],
+    ]);
+    const other = await open(topic + '-other', device, topic, ids.theirs);
+    let p = await open(topic, device, topic, ids.mine, EDIT_FAULTS);
+    await editInReader(p, device, ids.mine);
+    await editing(p, device, 'My own words, as I sent them.');
+    await replaceWords(p, 'Saved across a reload.');
+    await p.evaluate('window.holdEdit = true');
+    await p.key('Enter', 4);
+    await until(async () => (await kindsOf(p)).includes('edit'), 'the journal has kept the Save');
+    const save = (await sessionOf(p)).find(([kind]) => kind === 'edit');
+    await p.close();
+
+    // Keep discovery behind an actual device transaction through the first
+    // paint. The rest of the page must open without waiting for that read.
+    await holdKept(other);
+    const visible = selector => p.evaluate(`document.querySelector(${JSON.stringify(selector)})?.checkVisibility({ visibilityProperty: true })`);
+    let exposed;
+    try {
+      p = await open(topic + '-reload', device, topic, ids.mine, EDIT_FAULTS + ';window.holdEdit = true');
+      await until(() => visible(words(ids.theirs)), 'the unaffected card is readable');
+      assert.equal(await visible(words(ids.other)), true, 'an unaffected message of mine is also readable');
+      await shot(p, topic + '-checking');
+      exposed = await visible(words(ids.mine));
+    } finally {
+      await other.evaluate('window.keptHeld = false');
+      await other.close();
+    }
+    await until(() => visible(card(ids.mine) + ' .message-edit-saving-words'), 'pending words replace the original');
+    assert.equal(await p.evaluate(`document.querySelector('${card(ids.mine)} .message-edit-saving-words').textContent`), 'Saved across a reload.');
+    assert.equal(await visible(words(ids.mine)), false);
+    await shot(p, topic + '-saving');
+    await until(() => p.evaluate('Boolean(window.letEdit)'), 'the original Save is being retried');
+    await p.evaluate('window.letEdit()');
+    await until(async () => await visible(words(ids.mine)) &&
+      await p.evaluate(`document.querySelector('${words(ids.mine)}').textContent.includes('Saved across a reload.')`),
+    'the confirmed words replace Saving');
+    await shot(p, topic + '-confirmed');
+    assert.deepEqual(await sessionOf(p), [save]);
+    assert.deepEqual(p.errors, []);
+    await p.close();
+    assert.equal(exposed, false, 'the first paint must not expose the original words while checking the held Save');
+  });
+
   await check('reading edit hold resumed Save: a reload while saving replays the Save as it was made, then closes once; Core holds revision 2 and an agent reads it', async () => {
     const topic = 'edit-replay-laptop', ids = await edited(topic);
     let p = await open(topic, 'laptop', topic, ids.mine, EDIT_FAULTS);

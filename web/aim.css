@@ -2065,6 +2065,13 @@ textarea.message-edit-field:focus-visible{outline:none}
   font:.75rem/1.4 ui-monospace,SFMono-Regular,Menlo,monospace
 }
 .message-edit-recovery{margin-block:.35rem}
+.message-card[data-checking-edit]>.message-preview,
+#source-body[data-checking-edit]{visibility:hidden;position:relative}
+.message-card[data-checking-edit]>.message-preview::before,
+#source-body[data-checking-edit]::before{
+  content:"";visibility:visible;position:absolute;inset:.45em auto auto 0;
+  width:min(9em,70%);height:.65em;border-radius:.25em;background:currentColor;opacity:.16;pointer-events:none
+}
 .message-card[data-edit-recovery-saving]>.message-preview,
 #source-body[data-edit-recovery-saving]{display:none}
 .message-edit-feedback{display:flex;flex:1 1 100%;flex-wrap:wrap;align-items:baseline;gap:0 .4rem;min-width:0}
