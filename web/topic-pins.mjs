@@ -93,6 +93,7 @@ export class TopicPins {
     const win = this.doc.defaultView;
     if (win?.IntersectionObserver) {
       this.visible = new win.IntersectionObserver(entries => {
+        if (this.abort.signal.aborted) return;
         for (const entry of entries) if (entry.isIntersecting) {
           this.visible.unobserve(entry.target);
           entry.target.loadThumbnail?.();
@@ -134,19 +135,30 @@ export class TopicPins {
     return this.refresh();
   }
 
-  dispose() {
+  dispose({ retiring = false } = {}) {
     this.closeMenu();
     this.abort.abort();
     for (const dismiss of this.pinNotices.values()) dismiss();
+    this.pinNotices.clear();
     this.visible?.disconnect();
     clearTimeout(this.timer);
-    this.host.hidden = true;
-    this.host.replaceChildren();
-    for (const row of this.rows.values()) this.replaceCards(row);
+    this.timer = null;
+    if (retiring) {
+      // The shell discards the host. Each painted copy still owns its resources.
+      for (const row of this.rows.values()) {
+        row.open?.fade?.cancel();
+        for (const entry of row.nodes.values()) entry.release?.({ retiring });
+        row.nodes.clear();
+      }
+    } else {
+      this.host.hidden = true;
+      this.host.replaceChildren();
+      for (const row of this.rows.values()) this.replaceCards(row);
+    }
     this.rows.clear();
     this.workspacePages.clear();
     this.wikiPages.clear();
-    this.pinsChanged?.();
+    if (!retiring) this.pinsChanged?.();
   }
 
   schedule(force = false) {
@@ -233,7 +245,8 @@ export class TopicPins {
     if (!this.current() || !this.started || this.abort.signal.aborted) return;
     if (this.loading) { this.readAgain = true; return this.loading; }
     this.loading = this.view('topic_pins', {}, 'background').then(answer => {
-      if (!answer) return false;
+      // A move can retire the page after view resolves but before this turn.
+      if (!answer || this.abort.signal.aborted || !this.current()) return false;
       if (!Array.isArray(answer.pins)) throw Error('Pins could not be read.');
       this.hasTrashedPins = answer.has_trashed_pins === true;
       const focus = this.doc.activeElement;
@@ -263,6 +276,7 @@ export class TopicPins {
       }
       return true;
     }).catch(error => {
+      if (this.abort.signal.aborted || !this.current()) return false;
       if (['forbidden', 'authority', 'resync'].includes(readFailure(error).kind)) this.dispose();
       return false;
     }).finally(() => {
@@ -493,8 +507,8 @@ export class TopicPins {
     }
     if (!key || !show || !this.thumbnail || thumb.loadThumbnail) return;
     thumb.loadThumbnail = () => {
-      if (!this.current() || row.thumbKey !== key || !thumb.isConnected) return;
-      paintThumb(thumb, key, () => this.current() && this.thumbnail(pin), image => {
+      if (this.abort.signal.aborted || !this.current() || row.thumbKey !== key || !thumb.isConnected) return;
+      paintThumb(thumb, key, () => !this.abort.signal.aborted && this.current() && this.thumbnail(pin), image => {
         // Keep the fallback visible until this exact copy has decoded.
         image.onload = async () => {
           const source = image.src;
@@ -789,7 +803,7 @@ export class TopicPins {
   // Restoration never takes the reader to another dossier or steals focus.
   async openPanel(row, readClass) {
     const request = row.open = {};
-    const current = () => this.current() && row.open === request && !row.host.hidden && row.host.isConnected;
+    const current = () => !this.abort.signal.aborted && this.current() && row.open === request && !row.host.hidden && row.host.isConnected;
     row.panel.hidden = false;
     row.button.setAttribute('aria-expanded', 'true');
     const foreground = readClass === 'foreground';
@@ -812,12 +826,13 @@ export class TopicPins {
   }
 
   async load(row, cursor, still, pageCount = 1, readClass = 'foreground') {
+    if (this.abort.signal.aborted) return;
     const { pin } = row;
     if (!row.head.contains(row.heading)) {
       for (const part of row.details) row.head.insertBefore(part, row.fold);
     }
     const request = ++row.read;
-    const current = () => still() && row.read === request;
+    const current = () => !this.abort.signal.aborted && still() && row.read === request;
     try {
       if (pin.kind === 'picture') return this.paintPicture(row, current);
       if (pin.kind === 'wiki_page' || pin.kind === 'page') return await this.loadPage(row, current, readClass);
@@ -830,7 +845,7 @@ export class TopicPins {
           dossier_id: pin.root_id, limit: 20, ...(next !== null && { cursor: next }),
         };
         const page = await this.view('topic_messages', { ...args, window_snapshot: true, read_marks: true }, readClass, current);
-        if (!page) return;
+        if (!page || !current()) return;
         for (const item of page.items) if (item.topic_id === this.topicId && item.stack_position?.root_id === pin.root_id &&
             (!singleId || item.id === singleId) && !item.withheld && item.removal?.kind !== 'unsent') items.set(item.id, item);
         if (next !== null && page.next_cursor !== null && page.next_cursor >= next) throw Error('The reply page did not advance.');
@@ -841,7 +856,7 @@ export class TopicPins {
       row.items = items;
       if (this.menuState?.row === row && !this.menuState.current()) this.closeMenu(row);
       this.hold(() => this.paintPanel(row, next, still));
-      this.doc.defaultView?.requestAnimationFrame(() => this.readShown());
+      this.doc.defaultView?.requestAnimationFrame(() => { if (current()) this.readShown(); });
     } catch (error) {
       if (current()) this.hold(() => this.panelBody(row,
         this.node('p', 'muted', error.message || 'This pin could not be opened.')));

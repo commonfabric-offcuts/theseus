@@ -23,6 +23,7 @@ PERSON_PENDING = "owner_signal.person_pending."
 ACTIVE = "owner_signal.active."
 SENT = "owner_signal.sent."
 MACHINE_ID_PREFIX = "machine:"
+WAKE_CURRENT = "owner_signal.wake_current."
 WAIT_SOURCE = "owner_signal.wait_source."
 PERSON_WAIT_SOURCE = "owner_signal.person_wait_source."
 
@@ -74,6 +75,49 @@ def record_machine_alerts(db, alerts, now, *, db_path, instance_id, sender_revis
     for condition, words in alerts.items():
         _enqueue(db, dict(id=f"{MACHINE_ID_PREFIX}{condition}:{now}", recipient=RECIPIENT,
                           queued_ms=now, machine_alert=words))
+
+
+def advance_wake(db, agent, notice_id):
+    # Fence even while a channel is down. Never rewrite a sending or unknown batch.
+    _write(db, WAKE_CURRENT + agent, notice_id)
+
+
+def current_wake(db, agent, notice_id):
+    return db.execute("SELECT 1 FROM metadata WHERE key=? AND value=?",
+                      (WAKE_CURRENT + agent, _json(notice_id))).fetchone() is not None
+
+
+def _unsent_alert(db, notice_id, recipient, cutoff):
+    """Only an unclaimed or definitively refused alert may accompany recovery."""
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (NOTICE + notice_id,)).fetchone()
+    notice = json.loads(row[0]) if row else {}
+    if notice.get("recipient") != recipient or notice.get("queued_ms", -1) < cutoff:
+        return None
+    if db.execute("SELECT 1 FROM metadata WHERE key=?", (_pending_key(notice),)).fetchone():
+        return notice["wake_alert"]
+    if db.execute("SELECT 1 FROM metadata b CROSS JOIN json_each(b.value,'$.notice_ids') i "
+                  "WHERE b.key>=? AND b.key<? AND json_extract(b.value,'$.state')='retry' "
+                  "AND i.value=? LIMIT 1", (*_range(ACTIVE), notice_id)).fetchone():
+        return notice["wake_alert"]
+    return None
+
+
+def record_wake_alert(db, notice_id, words, agent, recipient, now, *, db_path, instance_id, prior=None):
+    """Only the configured sender for this recipient may drain the intent."""
+    if not enabled_recipient(db, recipient):
+        return False
+    sender = active_sender(db_path, instance_id, recipient=recipient)
+    if not sender:
+        return False
+    if prior:
+        alert = _unsent_alert(db, prior, recipient, notice_cutoff(sender, now))
+        # Keep the complete Health link even with the longest allowed sender origin.
+        if alert:
+            combined = alert + "\n" + words
+            if len(combined) + 160 + len("\n/?health=") <= SIGNAL_LIMIT:
+                words = combined
+    _enqueue(db, dict(id=notice_id, recipient=recipient, queued_ms=now, wake_alert=words, agent=agent))
+    return True
 
 
 def record_connector_alert(db, notice_id, words, agent, recipient, now):
@@ -224,9 +268,10 @@ def format_batch(notices, origin, *, ask_text=True):
     separator = " | "
     connector_link = ""
     for notice in notices:
-        connector = "connector_alert" in notice
+        # Keep these short operational notices whole with a shared Health link.
+        connector = "connector_alert" in notice or "wake_alert" in notice
         if "machine_alert" in notice or connector:
-            first = notice["connector_alert"] if connector else notice["machine_alert"]
+            first = next(notice[key] for key in ("wake_alert", "connector_alert", "machine_alert") if key in notice)
             prefix = "" if connector else "Health: "
             link = f"{origin.rstrip('/')}/?health="
         else:
@@ -330,7 +375,8 @@ def _visible_notices(db, ids, is_actionable, cutoff, recipient=RECIPIENT):
              "unfollowed": row["workspace_id"] in routes.quiet}, row)
     ]
     alert_ids = [notice_id for notice_id in ids
-                 if notice_id.startswith("connector:") or recipient == RECIPIENT and notice_id.startswith(MACHINE_ID_PREFIX)]
+                 if notice_id.startswith(("connector:", "hosted-wake:"))
+                 or recipient == RECIPIENT and notice_id.startswith(MACHINE_ID_PREFIX)]
     if not alert_ids:
         return visible
     rows = db.execute(
@@ -338,7 +384,8 @@ def _visible_notices(db, ids, is_actionable, cutoff, recipient=RECIPIENT):
         "LEFT JOIN actors a ON a.id=json_extract(n.value,'$.agent') "
         "WHERE json_extract(n.value,'$.recipient')=? AND json_extract(n.value,'$.queued_ms')>=? "
         "AND ((i.value LIKE 'machine:%' AND json_type(n.value,'$.machine_alert')='text') "
-        "OR (i.value LIKE 'connector:%' AND json_type(n.value,'$.connector_alert')='text' "
+        "OR (((i.value LIKE 'connector:%' AND json_type(n.value,'$.connector_alert')='text') "
+        "OR (i.value LIKE 'hosted-wake:%' AND json_type(n.value,'$.wake_alert')='text')) "
         "AND a.kind='agent' AND a.enabled=1 AND NOT "
         + ACTOR_SEAT_ENDED + "))",
         (_json(alert_ids), NOTICE, recipient, cutoff),
@@ -346,8 +393,24 @@ def _visible_notices(db, ids, is_actionable, cutoff, recipient=RECIPIENT):
     by_id = {notice["id"]: notice for notice in visible}
     for row in rows:
         notice = json.loads(row[0])
+        if "wake_alert" in notice and (not current_wake(db, notice["agent"], notice["id"])
+                                      or not _still_owner(db, notice["agent"], recipient)):
+            continue
         by_id[notice["id"]] = notice
     return [by_id[notice_id] for notice_id in ids if notice_id in by_id]
+
+
+def _still_owner(db, agent, recipient):
+    from .hosted_control import PREFIX
+
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (PREFIX + agent,)).fetchone()
+    if row is None:
+        return recipient == RECIPIENT
+    try:
+        control = json.loads(row[0])
+    except (TypeError, ValueError, RecursionError):
+        return False
+    return isinstance(control, dict) and control.get("owner_id") == recipient
 
 
 def _current_body(db, batch, sender, is_actionable, cutoff):

@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 from . import broker_routes, codex_quota, hosted_notice
 from .hosted_cli import HostedCLI
 from .hosted_tool_usage import ToolUsage
-from .hosted_recovery import REASON as RECOVERY_REASON
+from .hosted_recovery import MCP_RETRYABLE_STATES, REASON as RECOVERY_REASON
 from .hosted_connector_health import connector_label
 from .hosted_permissions import (permission_profile, validate_workspace, startup_overrides,
                                  proxy_configuration, proxy_probe, proxy_result)
@@ -558,27 +558,36 @@ def mcp_status_checks(thread_id, servers):
         yield {'threadId': thread_id, 'serverName': name, 'detail': 'toolsAndAuthOnly'}, settings
 
 
-def _matching_mcp_status(result, params, settings):
+def _classify_mcp_status(result, params, settings):
     if type(result) is not dict or result.get('nextCursor') is not None:
-        return None
+        return None, 'mcp_status_invalid'
     data = result.get('data')
     if type(data) is not list or len(data) != 1 or type(data[0]) is not dict:
-        return None
+        return None, 'mcp_status_invalid'
     server = data[0]
     if server.get('name') != params['serverName']:
-        return None
+        return None, 'mcp_status_invalid'
     origin = server.get('httpOrigin', '')
     if 'url' not in settings:
-        return server.get('runtimeStatus') if origin is None else None
-    try:
-        if broker_routes.mcp_http_origin(origin) != broker_routes.mcp_http_origin(settings['url']):
-            return None
-    except ValueError:
-        return None
+        if origin is not None:
+            return None, 'mcp_origin_mismatch'
+    else:
+        try:
+            if broker_routes.mcp_http_origin(origin) != broker_routes.mcp_http_origin(settings['url']):
+                return None, 'mcp_origin_mismatch'
+        except ValueError:
+            return None, 'mcp_origin_mismatch'
     status = server.get('runtimeStatus')
-    if status == 'authenticationRequired' and (urlsplit(origin).path not in ('', '/') or '?' in origin):
-        return None
-    return status
+    if type(status) is not str or status not in MCP_RETRYABLE_STATES | {
+            'connected', 'authenticationRequired', 'starting', 'notStarted'}:
+        return None, 'mcp_status_invalid'
+    if 'url' in settings and (urlsplit(origin).path not in ('', '/') or '?' in origin):
+        return None, 'mcp_origin_mismatch'
+    return status, None
+
+
+def _matching_mcp_status(result, params, settings):
+    return _classify_mcp_status(result, params, settings)[0]
 
 
 def mcp_settings_applied(result, params, settings):
@@ -600,6 +609,9 @@ class HostedThread:
         self.waiters = []
         self.status = None
         self.active_turn = None
+        # A missing turn/start reply can outlive its lease. Associate only
+        # this request's user message with a native turn, never a nearby idle.
+        self.pending_starts = {}
         self.orphaned_history_turn = None
         self.uncertain = False
         self.usage, self.cli_calls, self.tool_usage = {}, {}, {}
@@ -625,6 +637,8 @@ class Dispatch:
         self.client_id = CLIENT_PREFIX + claim["attempt_id"]
         self.prompt_child = None
         self.refused_steer = None
+        self.reconciled_recovery = None
+        self.connector_failure = None
 
 
 class Host:
@@ -869,7 +883,8 @@ class Host:
             return
         running = steered if reason == "not_steerable" else work.thread.active_turn if reason in PROCESS_ENDED else None
         # Logged once Core holds the settlement, so the log never runs ahead of the record.
-        self.settle(outcome, turn, reason, None if running is None else {"thread_id": work.thread.id, "turn_id": running})
+        failure = {'connector_failure': work.connector_failure} if work.connector_failure is not None else {}
+        self.settle(outcome, turn, reason, None if running is None else {"thread_id": work.thread.id, "turn_id": running}, **failure)
         identity = ({"actor_id": work.thread.actor, "thread": turn["thread_id"], "turn": turn["turn_id"]}
                     if outcome == "handed" and turn is not None else {})
         self.log.write("dispatch", attempt=work.claim["attempt_id"], outcome=outcome, reason=reason,
@@ -883,9 +898,11 @@ class Host:
         child = self.children.get(work.thread.home)
         if child is None:
             return self._settle(work, "unavailable", None, "child_exited")
+        if method == "turn/start":
+            work.thread.pending_starts[work.client_id] = None
         child.request(method, params, handler)
 
-    def _verify_mcp(self, request, thread_id, servers, ready, failed):
+    def _verify_mcp(self, request, thread_id, servers, ready, failed, *, refused=None):
         checks = iter(mcp_status_checks(thread_id, servers))
         missing = []
 
@@ -898,21 +915,47 @@ class Host:
             def checked(result, error):
                 if error is GONE:
                     return failed('child_exited')
-                status = _matching_mcp_status(result, params, settings) if error is None else None
-                if status == 'authenticationRequired' and 'url' in settings:
-                    missing.append(params['serverName'])
-                elif status != 'connected':
-                    return failed('mcp_settings_not_applied')
-                advance()
+                if error is None:
+                    status, reason = _classify_mcp_status(result, params, settings)
+                    if status == 'authenticationRequired' and 'url' in settings:
+                        missing.append(params['serverName'])
+                        return advance()
+                    if status == 'connected':
+                        return advance()
+                else:
+                    status, reason = None, 'mcp_status_rpc_error'
+                reason = reason or 'mcp_runtime_unavailable'
+                rpc_code = error.get('code') if type(error) is dict else None
+                if type(rpc_code) is not int or not -(2 ** 31) <= rpc_code < 2 ** 31:
+                    rpc_code = None
+                if refused is not None:
+                    refused(params['serverName'], reason, status, rpc_code)
+                return failed(reason)
 
             request('mcpServerStatus/list', params, checked)
 
         advance()
 
+    def _read_recovery(self, thread):
+        return self.core('hosted_recovery', thread.actor, thread.config.destination, 'read', {},
+                         recovery_fingerprint(thread.config)).get('intent')
+
     def _prepare(self, work):
+        if work.abandoned:
+            return self._settle(work, 'unavailable', None, 'abandoned')
         thread = work.thread
-        recovery = self.core('hosted_recovery', thread.actor, thread.config.destination, 'read', {}, recovery_fingerprint(thread.config)).get('intent')
-        if recovery is not None:
+        recovery = self._read_recovery(thread)
+        if work.reconciled_recovery is not None:
+            if recovery is None or recovery['id'] != work.reconciled_recovery or recovery['phase'] == 'cancelled':
+                return self._settle(work, 'unavailable', None, 'recovery_cancelled')
+            if thread.status != 'idle' or thread.active_turn is not None:
+                return self._settle(work, 'unavailable', None, 'refresh_turn_open')
+            work.reconciled_recovery = None
+        if recovery is not None and recovery['phase'] != 'cancelled':
+            if thread.uncertain or thread.status not in ('idle', 'active'):
+                thread.attached = False
+                return self.ensure_thread(thread, lambda: self._prepare(work),
+                                          lambda reason: self._settle(work, 'unavailable', None, reason))
             return self._recover_thread(work, recovery)
         if thread.status in ("systemError", "notLoaded") and not work.resumed:
             # One resume may recover the thread; a second failure is unavailable.
@@ -941,7 +984,21 @@ class Host:
             return self._request(work, "thread/turns/list", dict(LAST_TURN, threadId=thread.id), learned)
         self._send(work)
 
-    def _last_turn(self, thread, result):
+    @staticmethod
+    def _observe_start(thread, turn_id, items, *, terminal=False):
+        if not thread.pending_starts or not isinstance(turn_id, str) or not turn_id:
+            return
+        for item in items if isinstance(items, list) else ():
+            if type(item) is dict and item.get('type') == 'userMessage':
+                client = item.get('clientId')
+                if isinstance(client, str) and client in thread.pending_starts:
+                    thread.pending_starts[client] = turn_id
+        if terminal:
+            for client, native in list(thread.pending_starts.items()):
+                if native == turn_id:
+                    del thread.pending_starts[client]
+
+    def _read_last_turn(self, thread, result):
         if type(result) is not dict or type(result.get("data")) is not list:
             raise ProtocolError("invalid_turns")
         last = result["data"][0] if result["data"] else None
@@ -950,6 +1007,11 @@ class Host:
             raise ProtocolError("invalid_turn")
         if last is not None:
             _string(last.get("id"))
+            self._observe_start(thread, last['id'], last.get('items'), terminal=last['status'] in TURN_END)
+        return last
+
+    def _last_turn(self, thread, result):
+        last = self._read_last_turn(thread, result)
         if last is not None and last["status"] == "inProgress":
             # Idle resume can leave an orphan marked in progress in history.
             # Keep its ID and items for reconciliation without reviving it.
@@ -1130,14 +1192,31 @@ class Host:
         def unavailable(reason):
             self.log.write('recovery_waits', actor=thread.actor, intent=intent['id'], reason=reason)
             return self._settle(work, 'unavailable', None, reason)
-        if intent.get('trigger', {}).get('kind') == 'seat_refresh' and thread.active_turn is not None:
+        def idle():
+            return thread.status == 'idle' and thread.active_turn is None and not thread.uncertain and not thread.pending_starts
+        def home_busy():
+            if config.permission_mode == 'full':
+                return False
+            peers = [other for other in self.threads.values() if other is not thread and other.home == thread.home]
+            if any(other.pending_starts or other.uncertain or other.status == 'active'
+                   or self._control_busy(other) for other in peers):
+                return True
+            # A peer can resume idle but fail its connector check before
+            # reconciling an earlier hand. Child exit would mark it lost.
+            if peers:
+                rows = self.core('open_hosted_turns', sorted(other.id for other in peers))
+                return rows.get('turns') != []
+            return False
+        if not idle():
             return unavailable('refresh_turn_open')
         def activate():
             if work.abandoned:
                 return unavailable('abandoned')
-            if config.permission_mode != 'full' and any(
-                    other is not thread and other.home == thread.home and self._control_busy(other)
-                    for other in self.threads.values()):
+            # The old thread can receive a native start while the candidate's
+            # settings and connectors are being checked.
+            if not idle():
+                return unavailable('refresh_turn_open')
+            if home_busy():
                 return unavailable('recovery_home_busy')
             committed = record('activate')
             if committed is None or committed['phase'] != 'committed':
@@ -1166,13 +1245,24 @@ class Host:
             def persisted(result, error):
                 if error is not None or result != {}:
                     return unavailable('recovery_persistence_unconfirmed')
-                record('persisted')
+                if work.abandoned:
+                    return unavailable('abandoned')
+                saved = record('persisted')
+                if saved is None or saved['id'] != intent['id'] or saved['phase'] != 'prepared':
+                    return unavailable('recovery_cancelled')
                 verify_connectors(activate)
             self._request(work, 'thread/inject_items', {'threadId':intent['new']['thread_id'], 'items':[{
                 'type':'message', 'role':'developer', 'content':[{'type':'input_text', 'text':reason}]}]}, persisted)
         def verify_connectors(ready):
+            candidate = intent['new']['thread_id']
+            def refused(server, reason, status, rpc_code):
+                self.log.write('mcp_status_refused', actor=thread.actor, thread=candidate, connector=connector_label(server),
+                               phase='replacement', reason=reason, runtime_status=status, rpc_code=rpc_code)
+                if (intent.get('trigger', {}).get('kind') == 'connector_refusal'
+                        and status not in ('starting', 'notStarted') and not work.abandoned):
+                    record('connector_exhausted')
             self._verify_mcp(lambda method, params, handler: self._request(work, method, params, handler),
-                             intent['new']['thread_id'], servers, lambda _missing: ready(), unavailable)
+                             candidate, servers, lambda _missing: ready(), unavailable, refused=refused)
 
         def resume_candidate(ready):
             params = dict(thread_settings(config, thread.bridge.path if thread.bridge else None),
@@ -1189,6 +1279,8 @@ class Host:
         reason = ('Theseus replaced the prior thread. ' + intent.get('reason', RECOVERY_REASON) + ' '
                   'The actor and instructions are unchanged; the prior thread is retained. Recovery ' + intent['id'] + '.')
         if intent['phase'] == 'committed':
+            if home_busy():
+                return unavailable('recovery_home_busy')
             return adopt(intent)
         if intent['phase'] == 'cancelled':
             return unavailable('recovery_cancelled')
@@ -1270,6 +1362,8 @@ class Host:
             self._end_turn(thread, turn_id, ended[1], ended[2])
 
     def _started(self, work, result, error):
+        completed = work.client_id not in work.thread.pending_starts
+        work.thread.pending_starts.pop(work.client_id, None)
         if error is GONE:
             return self._settle(work, "unavailable", None, "child_exited")
         if error is not None:
@@ -1281,7 +1375,7 @@ class Host:
             raise ProtocolError("invalid_start")
         turn_id = _string(result["turn"].get("id"))
         thread = work.thread
-        if turn_id not in thread.early_ends:
+        if not completed and turn_id not in thread.early_ends:
             # The turn is running from this answer on, whatever order its
             # turn/started notification arrives in, unless it already ended.
             thread.active_turn, thread.status = turn_id, "active"
@@ -1511,52 +1605,86 @@ class Host:
             # Never a replacement thread: the pin names exactly one.
             self.log.write("resume_refused", thread=thread.id)
             raise HostFault("route_binding_changed")
+        # A peer may rotate this workspace child after a failed attach.
+        # Preserve its native activity even when connector validation fails,
+        # and never overwrite a newer turn/started in an asynchronous callback.
+        thread.status = _thread_status(result["thread"].get("status"))
         if not settings_applied(result, config.cwd, config.writable_roots, config.permission_mode,
                                 config.model, config.reasoning_effort, permissions, verified):
             # A thread whose sandbox or policy is not what was sent is never used.
             self.log.write("resume_settings_refused", thread=thread.id)
             return self._attach_failed(thread, "settings_not_applied")
-        def ready(missing):
+        work = self.current
+        if work is not None and (work.thread is not thread or work.abandoned or work.settled):
+            work = None
+
+        def ready(missing, recovery_id=None):
             if thread.config != config or thread.bridge is not bridge:
                 return self._attach_failed(thread, 'route_configuration_changed')
             thread.applied_mode, thread.applied_permissions = config.permission_mode, permissions
             thread.proxy_verified = verified
-            thread.status = _thread_status(result["thread"].get("status"))
-            thread.active_turn = None
             def reconciled(value, problem):
                 if problem is not GONE:
                     if thread.config != config or thread.bridge is not bridge:
                         return self._attach_failed(thread, 'route_configuration_changed')
-                    if not thread.ending:
-                        receipt = self.core('record_hosted_connector_health', child.child_id, thread.actor,
-                                            config.destination, missing)
-                        if receipt['status'] == 'stale':
-                            return self._attach_failed(thread, 'route_configuration_changed')
-                    thread.connectors_needing_sign_in = missing
-                self._reconciled(child, thread, value, problem)
+                    if recovery_id is None:
+                        if not thread.ending:
+                            receipt = self.core('record_hosted_connector_health', child.child_id, thread.actor,
+                                                config.destination, missing)
+                            if receipt['status'] == 'stale':
+                                return self._attach_failed(thread, 'route_configuration_changed')
+                        thread.connectors_needing_sign_in = missing
+                    elif self.current is not work or work.abandoned or work.settled:
+                        return self._attach_failed(thread, 'abandoned')
+                self._reconciled(child, thread, value, problem, recovery_id=recovery_id)
 
             child.request("thread/turns/list", dict(LAST_TURN, threadId=thread.id), reconciled)
 
+        # Confirm the native old session but reserve an unchecked attach for
+        # the one dispatch with the guarded intent. No ordinary send may use it.
+        if work is not None and not thread.ending:
+            intent = self._read_recovery(thread)
+            if intent is not None and intent['phase'] != 'cancelled':
+                return ready((), intent['id'])
+
+        def refused(server, reason, status, rpc_code):
+            self.log.write('mcp_status_refused', actor=thread.actor, thread=thread.id, connector=connector_label(server),
+                           phase='attach', reason=reason, runtime_status=status, rpc_code=rpc_code)
+            current = self.current
+            if (current is not None and current.thread is thread and not current.abandoned and not current.settled
+                    and not thread.ending and not thread.control_stopped
+                    and thread.config == config and thread.bridge is bridge and status in MCP_RETRYABLE_STATES):
+                current.connector_failure = dict(destination=config.destination, child_id=child.child_id,
+                                                 fingerprint=recovery_fingerprint(config), status=status,
+                                                 server_sha256=hashlib.sha256(server.encode()).hexdigest())
+
         def connectors_failed(reason):
-            if thread.ending and reason == 'mcp_settings_not_applied':
+            # End may have arrived while a previously issued status read was in flight.
+            if thread.ending and reason != 'child_exited':
                 return ready(())
-            self._attach_failed(thread, reason)
+            return self._attach_failed(thread, reason)
 
         # End only reconciles native turn state. An unavailable connector must
         # not stop the operator from retiring a thread that can still resume.
         servers = None if thread.ending else config.mcp_servers
-        self._verify_mcp(child.request, thread.id, servers, ready, connectors_failed)
+        self._verify_mcp(child.request, thread.id, servers, ready, connectors_failed, refused=refused)
 
-    def _reconciled(self, child, thread, result, error):
+    def _reconciled(self, child, thread, result, error, *, recovery_id=None):
         """Settle the rows a previous run left open from the thread's last turn (design §6.4)."""
         if error is GONE:
             return self._attach_failed(thread, "child_exited")
         resumed = thread.status
-        last = self._last_turn(thread, result) if error is None else None
-        if thread.ending and (error is not None or resumed not in ('idle', 'active')
-                or resumed == 'active' and (last is None or last['status'] != 'inProgress')):
-            return self._attach_failed(thread, 'end_native_unconfirmed')
-        # An in-progress last turn is live only if the resumed thread says it is active.
+        last = self._read_last_turn(thread, result) if error is None else None
+        if thread.active_turn is not None and (last is None or last['id'] != thread.active_turn):
+            return self._attach_failed(thread, 'end_native_unconfirmed' if thread.ending else 'refresh_turn_open')
+        if ((thread.ending or recovery_id is not None) and (error is not None or resumed not in ('idle', 'active')
+                or resumed == 'active' and (last is None or last['status'] != 'inProgress'))):
+            reason = 'end_native_unconfirmed' if thread.ending else 'recovery_native_unconfirmed'
+            return self._attach_failed(thread, reason)
+        # A native turn/started or start answer may precede a stale idle
+        # resume reply. Only history without such evidence can be orphaned.
+        if thread.active_turn is not None and last['status'] == 'inProgress':
+            resumed = 'active'
         live = last is not None and last["status"] == "inProgress" and resumed == "active"
         thread.orphaned_history_turn = (last["id"] if resumed == "idle" and last is not None
                                        and last["status"] == "inProgress" else None)
@@ -1567,7 +1695,9 @@ class Host:
                 self._end_turn(thread, turn_id, last["status"], error_code(last.get("error")) if last["status"] != "completed" else None, observed=False)
             elif not (live and last["id"] == turn_id):
                 self._end_turn(thread, turn_id, ORPHANED_IN_PROGRESS, None, observed=False)
-        thread.attached, thread.attaching, thread.uncertain = True, False, False
+        thread.attached, thread.attaching, thread.uncertain = recovery_id is None, False, False
+        if recovery_id is not None:
+            self.current.reconciled_recovery = recovery_id
         self._lifecycle_changed()
         self.log.write("resume", thread=thread.id, status=thread.status)
         waiters, thread.waiters = thread.waiters, []
@@ -1780,6 +1910,7 @@ class Host:
                 code = error_code(turn.get("error")) if turn["status"] != "completed" else None
                 if turn["status"] == "interrupted" and self.stopping and turn_id in thread.interrupted:
                     code = RUNNER_SHUTDOWN
+                self._observe_start(thread, turn_id, turn.get('items'), terminal=True)
                 thread.last_end = (turn_id, turn["status"], code)
                 thread.context_failures = thread.context_failures + 1 if code == "contextWindowExceeded" else 0
                 self._end_turn(thread, turn_id, turn["status"], code)
@@ -1792,6 +1923,7 @@ class Host:
         elif method == "item/completed" and type(params.get("item")) is dict:
             item = params["item"]
             if item.get("type") == "userMessage" and isinstance(item.get("clientId"), str) and item["clientId"].startswith(CLIENT_PREFIX):
+                self._observe_start(thread, params.get('turnId'), [item])
                 seen = self.core("hosted_turn_seen", item["clientId"])
                 if seen.get("status") == "unknown":
                     thread.early_seen.add(item["clientId"])

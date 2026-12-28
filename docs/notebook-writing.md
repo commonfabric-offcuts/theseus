@@ -76,6 +76,23 @@ an explicit choice. Focusing an unchanged field never creates a conflict or
 allows stale words to overwrite a newer revision. Choosing the saved version
 ends card writing and its image picker cleanly.
 
+The writer checks a lost reply beside the writing, without adding a notice
+above the Outcomes list. **Check again** reads the original operation. If
+Core has no record of that operation, **Try again** sends the exact retained
+request. Reloading checks the receipt and leaves an absent save for the
+writer to retry. Closing the sheet keeps the journal and removes the
+visible recovery controls with the page. Refreshing or closing may check
+the receipt without retrying a failed save. Leaving a title unchanged or
+finishing an edit without changing the words cannot retry it either.
+In the Note composer, **Retry adding card** can check and retry its own
+missing save even when the Notebook sheet is closed. If Core refused the
+save, the journal keeps its operation ID with the reason. After closing
+the destination window, the same Note can make a fresh attempt. A different
+Note or an older journal without that ID needs the page’s **Try again**.
+An unresolved local conflict waits for that receipt before offering the
+latest saved version. A receipt that belongs to another operation or fails
+to identify this revision leaves the save unconfirmed.
+
 A definite rejected save drops its request, whether Core recorded the refusal
 or not, and retains the writing. Only an uncertain transport/receipt or a
 retryable response retains the exact request. Permission and authority refusals
