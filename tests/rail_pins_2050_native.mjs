@@ -95,6 +95,12 @@ try {
         // KeyTree exposes every control in the open rail as a tree item.
         await section.getByRole('treeitem', { name: 'Show all 9', exact: true }).waitFor();
       };
+      const focusedCard = (topic, id, highlight = false) => page.waitForFunction(({ topic, id, highlight }) => {
+        const card = document.activeElement?.closest('.message-card');
+        return new URL(location.href).searchParams.get('topic') === topic &&
+          !document.querySelector('#reader[open]') && card?.dataset.id === id && card.getClientRects().length > 0 &&
+          (!highlight || card.classList.contains('waiting-landing'));
+      }, { topic, id, highlight });
       for (let visit = 0; visit < 2; visit++) {
         await open();
         assert.equal(await page.evaluate(() => document.documentElement.dataset.look), look);
@@ -131,11 +137,7 @@ try {
         }
         const target = expected.oldest_unread?.id ?? root;
         await press(buttons.nth(1));
-        await page.waitForFunction(id => {
-          const card = document.activeElement?.closest('.message-card');
-          return new URL(location.href).searchParams.get('topic') === 'harbor' &&
-            card?.dataset.id === id && card.getClientRects().length > 0;
-        }, target);
+        await focusedCard('harbor', target);
         await open();
         // Once the topic is known, the shell drops the message from the URL.
         // Verify both the Reader's source request and its rendered reply.
@@ -153,16 +155,16 @@ try {
         assert.match(await reader.locator('#source-body').textContent(), /Meet by the plum trees\.\s*$/);
         await press(reader.locator('#reader-close'));
         await page.locator('#reader[open]').waitFor({ state: 'hidden' });
-        // A cross-topic link replaces the old rail. Reader's opener belongs
-        // to the destination topic, with main as fallback for an absent card.
-        const focus = await page.evaluate(() => {
-          const el = document.activeElement;
-          return { pin: el.dataset.railPin ?? null, card: el.closest('.message-card')?.dataset.id ?? null,
-            main: el.id === 'main', visible: el.getClientRects().length > 0 };
-        });
-        report.visits.push({ target, message, focus });
-        assert.ok(focus.visible && (focus.card === message || focus.main ||
-          focus.pin === JSON.stringify(['garden', 'message', message])), JSON.stringify(focus));
+        await focusedCard('garden', message);
+        // In the current topic the pin jumps directly to the loaded card.
+        // Move focus off that card first so an ignored press cannot pass.
+        await open();
+        assert.equal((await ids())[0], message);
+        await buttons.first().focus();
+        assert.ok(await buttons.first().evaluate(el => el === document.activeElement));
+        await press(buttons.first());
+        await focusedCard('garden', message, true);
+        report.visits.push({ target, message, closeFocus: message, sameTopicFocus: message, highlighted: true });
       }
       // Core caps names at 200. Keep the separate 300-character layout stress
       // capture out of the real-data screenshots and navigation assertions.
