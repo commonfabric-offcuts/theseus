@@ -2421,6 +2421,9 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   });
   // Scroll anchoring and fold motion read the effective ids directly.
   fold.ids = new Set(items.map(item => item.id));
+  // An arrival that folds nothing leaves the dossier drawn as it was. Its row
+  // for earlier replies stays, and with it the way to load them.
+  if (!items.length) return null;
   return { ...fold, items };
 }
 

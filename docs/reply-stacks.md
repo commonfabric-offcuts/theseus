@@ -440,7 +440,8 @@ it does not count toward the newest seven: it shows between that row and the
 seven, oldest first. A message to everyone keeps the ordinary rules. For
 other cards the existing on-screen receipt makes a card eligible for folding
 on the next arrival. Focus, selection, writing and window references protect
-cards during the fold. Opening the Record still
+cards during the fold. An arrival that folds nothing leaves the dossier drawn
+as it was, so its row for earlier replies stays. Opening the Record still
 groups folded messages by exchange where the dossier has named exchanges.
 In the feed, a fold that would leave blank space above the reader waits until
 the dossier is off screen. New above applies waiting folds and places the
