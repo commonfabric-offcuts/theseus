@@ -295,7 +295,7 @@ function freshnessFixture(t, sourceRead, { denyTopic = false } = {}) {
   const env = { ...base.env, api, topic: { id: 'topic' }, freshness: null, openDossiers: null, singleDossier: null,
     topicSharedLinks: null, topicKnowledge: null, wikiFiling: null,
     Freshness: class extends Freshness { constructor(options) { super({ ...options, timers: clock, random: () => 0, yieldRead: async () => {} }); f = this; } },
-    checkedView, bindingOf, readRemoval, updateStatus: state => states.push(state), live: null,
+    checkedView, bindingOf, readRemoval, updateStatus: state => states.push(state), refreshArchiveCounts() {}, live: null,
     document: Object.assign(doc, { visibilityState: 'hidden', addEventListener() {} }), window: { addEventListener() {} },
     listAccessEpoch: 1, shell: { topicChanged() {}, fileChangesGap() { fileGaps++; } }, drawFeed() {}, dropCardImages() {}, settings: null,
     closeTopicAgents(restore) { assert.equal(restore, false); agentsClosed++; }, closeWindowAgentCard() {},

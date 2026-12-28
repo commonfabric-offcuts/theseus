@@ -95,14 +95,25 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     ['last', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The latest reply remains fully readable.' }],
     ['single', { sender: other, addressees: [facts.actor], body: 'A single message stays a normal card.', read: readAll }],
   ]);
+  const dossierControl = root => `#messages .reply-stack[data-stack="${root}"] > .stack-toggle`;
+  const dossierLevel = (p, root) => p.evaluate(`document.querySelector(${JSON.stringify(dossierControl(root))})?.dataset.state`);
   const dossierToggle = async (p, device, root) => {
-    const toggle = `#messages .reply-stack[data-stack="${root}"] > .stack-toggle`;
+    const toggle = dossierControl(root);
     await centre(p, toggle); await press(p, device, toggle);
     return toggle;
   };
   const dossierOpen = async (p, device, root) => {
+    // A fresh dossier can already be open without an explicit choice. A quiet
+    // title can open directly or show the folded view on its first press.
+    let level = await dossierLevel(p, root);
+    if (level === 'head') {
+      await dossierToggle(p, device, root);
+      await until(async () => (level = await dossierLevel(p, root)) !== 'head', 'the dossier leaves its title row');
+    }
+    if (level === 'open') return dossierControl(root);
+    assert.equal(level, 'folded', `expected a folded dossier before opening ${root}`);
     const toggle = await dossierToggle(p, device, root);
-    await until(() => p.evaluate(`document.querySelector(${JSON.stringify(toggle)}).dataset.state === 'open'`), 'the dossier opens through its native control');
+    await until(async () => (await dossierLevel(p, root)) === 'open', 'the dossier opens through its native control');
     return toggle;
   };
   const dossierTheme = (p, theme) => p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
@@ -3924,9 +3935,20 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.b3))}))`), 'the returning reply is drawn');
         await becomes(order, [ids.b, ids.c, ids.a], 'reawakened B returns to the top');
         await showBeforeReply(p, ids.a);
+        const opening = () => p.evaluate(`document.querySelector('#messages > .reply-stack[data-stack="${ids.a}"]').getBoundingClientRect().top`);
+        const before = device === 'phone-320' && route === 'topic' ? await opening() : null;
         await post('a2', 'a');
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.a2))}))`), 'the reply to A is drawn');
         assert.deepEqual(await order(), [ids.b, ids.c, ids.a], 'A stays where it was visible');
+        if (before !== null) {
+          // Order alone can pass while the fold scrolls the opening away.
+          const draw = await opening();
+          await until(() => p.evaluate("!document.querySelector('#messages .record-fold-space')"), 'the reply fold settles');
+          const settled = await opening();
+          assert.ok(Math.abs(draw - before) <= 2 && Math.abs(settled - before) <= 2,
+            'the phone keeps the dossier opening at the same height ' + JSON.stringify({ before, draw, settled }));
+          assert.deepEqual(await order(), [ids.b, ids.c, ids.a], 'the visible order survives the fold');
+        }
         await post('b4', 'b');
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.b4))}))`), 'a second reply is drawn');
         await p.close(); p = await open(key + '-returned-order', device, topic, ids.b, '', query);
@@ -8084,7 +8106,6 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const tabSeed = (topic, n) => seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Tab root.' }],
       ...Array.from({ length: n - 1 }, (_, k) => [`r${k + 1}`, { sender: other, reply_to: 'root', addressees: [facts.actor], body: `Tab reply ${k + 1}.`, read: true }])]);
     const topics = { 'stack-tab-7': await tabSeed('stack-tab-7', 7), 'stack-tab-15': await tabSeed('stack-tab-15', 15) };
-    const levelOf = (p, id) => p.evaluate(`import('/reply-stacks.mjs').then(m=>m.stackState(document.getElementById('messages')).levels.get(${JSON.stringify(id)})??null)`);
     for (const width of [390, 375, 320]) for (const [state, topic, face] of [['seven', 'stack-tab-7', 'root:card'], ['closed', 'stack-tab-15', 'root:tab'], ['opened', 'stack-tab-15', 'root:row']]) {
       const ids = topics[topic], at = `${width}px, ${state}`;
       const p = await open(`stack-tab-${state}-${width}`, 'phone', topic, ids.root);
@@ -8096,7 +8117,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const who = `${card(ids.root)} > .stack-head .stack-who`;
       await centre(p, who); await tap(p, who);
       await until(async () => (await lit(p)).includes(ids.root), `${at}: the first tap on the tab lights the dossier`);
-      assert.equal(await levelOf(p, ids.root), 'open', `${at}: the first tap folds nothing`);
+      assert.equal(await dossierLevel(p, ids.root), 'open', `${at}: the first tap folds nothing`);
       assert.deepEqual((await earlierLook(p, ids)).messages[0], face, `${at}: and changes nothing it shows`);
       await tap(p, who);
       await becomes(async () => (await earlierLook(p, ids)).fold, 'folded', `${at}: the next tap folds it to latest and unread`);
@@ -8284,6 +8305,16 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const unfolded = fresh(look, before, `${device} ${key} unfolded`);
       assert.ok(unfolded.includes(media[key]) && pictured(look, key), `${device}: unfolded, ${key}'s picture is read, and shows`);
       shown(look, `${device} ${key} unfolded`);
+      // Exercise a real opening even when this dossier started open. Account
+      // for reads made while folding before measuring what opening adds.
+      if (await dossierLevel(p, ids.root) === 'open') {
+        before = look.reads;
+        await dossierToggle(p, device, ids.root);
+        await until(async () => (await dossierLevel(p, ids.root)) === 'folded', 'the thumbnail dossier folds');
+        look = await settle(p, `${device} dossier folded`);
+        fresh(look, before, `${device} dossier folded`);
+      }
+      assert.equal(await dossierLevel(p, ids.root), 'folded', 'opening thumbnails starts folded');
       // The dossier opened: its newest seven are cards, read as they come near; the earlier ones behind their row are not.
       before = look.reads;
       await dossierOpen(p, device, ids.root);
