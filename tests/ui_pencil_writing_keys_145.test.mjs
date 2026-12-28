@@ -68,3 +68,17 @@ test('145 Up reaches the selected tab only at the collapsed start of the draft',
   f.field.selectionStart = f.field.selectionEnd = 3;
   assert.equal(f.press('ArrowUp').used, false);
 });
+
+test('2003 Tab reaches Show while the receipt is present and cycles modes again on expiry', () => {
+  const f = fixture(), focus = [];
+  const button = { isConnected: true, focus: options => focus.push(options) };
+  f.composer.dossierReceipt = { button };
+  assert.equal(f.press('Tab', { isComposing: true }).used, false);
+  assert.equal(f.press('Tab', { defaultPrevented: true }).used, false);
+  assert.equal(f.press('Tab').event.defaultPrevented, true);
+  assert.deepEqual(focus, [{ preventScroll: true }]);
+  assert.deepEqual(f.choices, []);
+  button.isConnected = false;
+  f.press('Tab');
+  assert.deepEqual(f.choices, ['note-card']);
+});

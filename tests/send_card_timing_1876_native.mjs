@@ -1,4 +1,4 @@
-// From either full checkout run node PATH/TO/send_card_timing_1876_native.mjs OUT.json 390|1280 paper|black [COUNT] [--frames] [--observe] [--earlier] [--rapid].
+// From either full checkout run node PATH/TO/send_card_timing_1876_native.mjs OUT.json 390|1280 paper|black [COUNT] [--frames] [--observe] [--earlier] [--rapid] [--composer].
 // Keep the extra per-frame geometry diagnostics separate from the timing comparison.
 // No board, service profile, production origin, existing browser, or database path is accepted.
 import assert from 'node:assert/strict';
@@ -10,8 +10,9 @@ import { createRequire } from 'node:module';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const frames = process.argv.includes('--frames'), observe = process.argv.includes('--observe');
-const earlier = process.argv.includes('--earlier'), rapid = process.argv.includes('--rapid');
-const [out, w, look, n = '2'] = process.argv.slice(2).filter(arg => !['--frames','--observe','--earlier','--rapid'].includes(arg));
+const composer = process.argv.includes('--composer');
+const earlier = composer || process.argv.includes('--earlier'), rapid = process.argv.includes('--rapid');
+const [out, w, look, n = '2'] = process.argv.slice(2).filter(arg => !['--frames','--observe','--earlier','--rapid','--composer'].includes(arg));
 const width = Number(w), count = Number(n);
 const { AIM_BROWSER: engine = 'chromium', AIM_PLAYWRIGHT_CORE: core, AIM_CHROME_FOR_TESTING: chrome,
   AIM_WEBKIT: webkit, AIM_TOPIC_OPENING_SEED: seed } = process.env;
@@ -21,10 +22,10 @@ assert(core && seed && process.env.AIM_TEST_PASSKEY_PYTHON && ['chromium','webki
 const executablePath = engine === 'chromium' ? chrome : webkit;
 if (engine === 'chromium') assert(executablePath);
 const api = createRequire(import.meta.url)(core);
-const build = pencilBuild(['action-timing.mjs', 'pending-sends.mjs', 'stack-feed.mjs', 'session.mjs', 'card-reading.mjs']);
+const build = pencilBuild(['action-timing.mjs', 'pending-sends.mjs', 'stack-feed.mjs', 'session.mjs', 'card-reading.mjs', 'inline-composer.mjs', 'pencil-keys.mjs']);
 assert(Object.keys(build).some(path => path.endsWith('/startup-app.mjs')), 'Rebuild the startup archive for this source.');
 const evidence = { head: execFileSync('git', ['rev-parse','HEAD'], { encoding:'utf8' }).trim(),
-  engine, width, look, frames, observe, earlier, rapid, build, runs: [], pageErrors: 0, fixture: 'people_passkeys_358 on the disposable scale seed' };
+  engine, width, look, frames, observe, earlier, rapid, composer, build, runs: [], pageErrors: 0, fixture: 'people_passkeys_358 on the disposable scale seed' };
 const browser = await api[engine].launch({ executablePath });
 evidence.version = browser.version();
 // Use the scale fixture and signed-in reader without its topic-opening probes.
@@ -70,7 +71,7 @@ try {
   assert(/^https:\/\/people\.localhost:\d+$/.test(origin));
   assert.equal(topics.target.messages, 6235);
   fixture.stdin.write(JSON.stringify({ operation:'return_session', person:viewer }) + '\n');
-  const context = await browser.newContext({ ignoreHTTPSErrors:true, viewport:{ width, height: width === 390 ? 844 : 850 } });
+  const context = await browser.newContext({ ignoreHTTPSErrors:true, hasTouch:composer && width === 390, viewport:{ width, height: width === 390 ? 844 : 850 } });
   await context.addCookies([{ url:origin, name:'__Host-theseus-session', value:(await receive()).value,
     secure:true, httpOnly:true, sameSite:'Lax' }]);
   const page = await context.newPage();
@@ -88,6 +89,102 @@ try {
     await page.locator('[data-window-gap="dossiers"]').click();
     await cards.nth(before).waitFor({ state:'attached' });
   }
+  if (composer) await checkComposer(page);
+  else await measure(page);
+} finally {
+  fixture.stdin.end();
+  await browser.close();
+  const [code] = await exited;
+  assert.equal(code, 0);
+}
+
+async function checkComposer(page) {
+  const field = page.locator('#inline-writing-body'), show = page.locator('#inline-sent-dossier button');
+  const operations = [], ids = [];
+  page.on('request', req => {
+    const c = command(req);
+    if (c?.kind === 'message.send') operations.push(c.operation_id);
+  });
+  const frame = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  const snapshot = () => field.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return { top: box.top, bottom: box.bottom, active: document.activeElement === el,
+      empty: !el.value, visible: box.top >= 0 && box.bottom <= innerHeight, scroll: scrollY,
+      width: document.documentElement.scrollWidth, height: innerHeight, focused: document.activeElement.id };
+  });
+  await field.click();
+  try {
+    for (const words of ['First field observation.', 'Second field observation.']) {
+      // No locator.fill, click, focus or scroll between the two keyboard sends.
+      await page.keyboard.type(words);
+      assert.equal(await field.inputValue(), words);
+      const before = await snapshot();
+      assert(before.active && before.visible);
+      await field.evaluate(el => {
+        window.samples = [];
+        document.addEventListener('keydown', function start(event) {
+          if (!event.isTrusted || event.key !== 'Enter' || !event.metaKey) return;
+          document.removeEventListener('keydown', start, true);
+          const samples = window.samples;
+          function sample() {
+            if (window.samples !== samples) return;
+            const { top, bottom } = el.getBoundingClientRect();
+            samples.push({ top, bottom, active: document.activeElement === el, empty: !el.value });
+            requestAnimationFrame(sample);
+          }
+          requestAnimationFrame(sample);
+        }, true);
+      });
+      const [response] = await Promise.all([
+        page.waitForResponse(r => command(r.request())?.kind === 'message.send'),
+        page.keyboard.press('Meta+Enter'),
+      ]);
+      const receipt = await response.json();
+      assert.equal(receipt.status, 'committed');
+      ids.unshift(receipt.result.message_id);
+      const card = page.locator('#messages .message-card[data-id="' + ids[0] + '"]');
+      await card.waitFor();
+      await frame();
+      const after = await snapshot();
+      const samples = await page.evaluate(() => { const list = window.samples; window.samples = null; return list; });
+      const row = { before, after, samples, order: await page.locator('#messages .message-card[data-id]').evaluateAll(
+        (cards, ids) => cards.filter(c => ids.includes(c.dataset.id)).map(c => c.dataset.id), ids),
+        read: await card.evaluate(c => c.hasAttribute('data-read') && !c.querySelector('.unread-mark')),
+        receipt: await show.isVisible(), writes: operations.slice() };
+      evidence.runs.push(row);
+      assert(after.active && after.empty && after.visible && after.width <= width, JSON.stringify(row));
+      assert(samples.length && samples.every(s => s.active && s.empty && s.top >= 0 && s.bottom <= after.height), JSON.stringify(row));
+      assert(samples.every(s => Math.abs(s.top - before.top) < 1), JSON.stringify(row));
+      assert.equal(row.read, true);
+      assert.deepEqual(row.order, ids);
+      assert.equal(operations.length, ids.length);
+      assert.equal(new Set(operations).size, ids.length);
+      assert.equal(await show.innerText(), 'Sent · Show');
+    }
+    await page.screenshot({ path: out + '.sent.png' });
+    const newest = page.locator('#messages .message-card[data-id="' + ids[0] + '"]');
+    assert((await newest.boundingBox()).y < 0);
+    if (width === 390) await show.tap();
+    else {
+      await page.keyboard.press('Tab');
+      assert(await show.evaluate(el => document.activeElement === el));
+      await page.keyboard.press('Enter');
+    }
+    await page.waitForFunction(id => {
+      const card = document.querySelector('#messages .message-card[data-id="' + id + '"]');
+      const rect = card?.getBoundingClientRect();
+      return card?.contains(document.activeElement) && rect.bottom > 48 && rect.top < innerHeight;
+    }, ids[0]);
+    evidence.shown = ids[0];
+    assert.equal(operations.length, 2);
+    assert.equal(evidence.pageErrors, 0);
+  } finally {
+    await page.screenshot({ path: out + '.end.png' });
+    await writeFile(out, JSON.stringify(evidence, null, 2) + '\n');
+  }
+}
+
+async function measure(page) {
   // An older recorder drops the decode under pressure. In an explicitly
   // observed comparison, capture its timestamp before trimming on BOTH sides.
   // Preserve the uploaded interval separately, including any missing value.
@@ -126,6 +223,7 @@ try {
       const box = field.getBoundingClientRect();
       if (document.activeElement !== field || box.top < 0 || box.bottom > innerHeight)
         throw new Error('Composer not in view before Send');
+      const docked = !document.querySelector('#new-message-sheet').open, fieldTop = box.top;
       window.observed = {};
       document.addEventListener('keydown', function capture(e) {
         if (!e.isTrusted || e.key !== 'Enter' || !e.metaKey) return;
@@ -134,7 +232,7 @@ try {
           const pressToFrameMs = performance.now() - e.timeStamp;
           const card = [...document.querySelectorAll('[data-pending-send]')].find(node => node.textContent.includes(words));
           const box = card?.getBoundingClientRect();
-          const observed = window.observed = { card, pressToFrameMs, top:box?.top, firstVisible:!!box && box.height > 0 &&
+          const observed = window.observed = { card, docked, fieldTop, pressToFrameMs, top:box?.top, firstVisible:!!box && box.height > 0 &&
             getComputedStyle(card).visibility === 'visible' && Number(getComputedStyle(card).opacity) > 0 &&
             box.width > 0 && box.top < innerHeight && box.bottom > 0 && box.left < innerWidth && box.right > 0,
             cleared: field.value === '', sheetClosed: !document.querySelector('#new-message-sheet').open,
@@ -150,7 +248,10 @@ try {
             const rect = card.getBoundingClientRect(), style = getComputedStyle(card);
             const pending = card.hasAttribute('data-pending-send');
             if (!pending && card.dataset.id) observed.pressToSentFrameMs ??= elapsed;
+            const composer = field.getBoundingClientRect();
             samples.push({ pending,
+              stableComposer:document.activeElement === field && composer.top >= 0 && composer.bottom <= innerHeight &&
+                Math.abs(composer.top - fieldTop) < 1,
               visible:card.isConnected && card.textContent.includes(words) && style.visibility === 'visible' &&
                 Number(style.opacity) > 0 && rect.height > 0 && rect.width > 0 && rect.bottom > 0 && rect.top < innerHeight,
               movement:Math.max(...['top','left','height','width'].map(key => Math.abs(rect[key] - box[key]))),
@@ -180,7 +281,9 @@ try {
     const presentation = await card.evaluate(node => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => {
       const { card, top, ...frame } = window.observed;
       window.observed.stop = true;
-      done({ ...frame, sameNode:card === node, displacement:top == null ? null : node.getBoundingClientRect().top - top });
+      const field = document.querySelector('#inline-writing-body');
+      done({ ...frame, sameNode:card === node, fieldFocused:document.activeElement === field,
+        fieldDisplacement:field.getBoundingClientRect().top - frame.fieldTop, displacement:top == null ? null : node.getBoundingClientRect().top - top });
     }))));
     page.off('request', track);
     pendingReports.push({ report, operation, sends, card, presentation });
@@ -219,10 +322,15 @@ try {
       assert(result.samples[0].pending && !result.samples.at(-1).pending);
       assert(result.pressToSentFrameMs >= result.pressToFrameMs);
       for (const frame of result.samples) {
-        assert(frame.visible && frame.movement < 1 && frame.below.every(delta => delta !== null && delta < 1));
+        // A docked root leaves the pending position for its normal feed
+        // order on confirmation. The next draft must never follow it.
+        if (result.docked) assert(frame.stableComposer);
+        if (frame.pending || !result.docked) assert(frame.visible && frame.movement < 1);
+        assert(frame.below.every(delta => delta !== null && delta < 1));
       }
     }
-    assert(result.displacement != null && Math.abs(result.displacement) < 1);
+    if (result.docked) assert(result.fieldFocused && Math.abs(result.fieldDisplacement) < 1);
+    else assert(result.displacement != null && Math.abs(result.displacement) < 1);
   }
   // Keep the full series even when an older recorder dropped a milestone.
   for (const run of evidence.runs) {
@@ -230,9 +338,4 @@ try {
     assert(result.decodeToDOMMs != null && result.decodeToDOMMs >= 0 && result.decodeToFrameMs != null &&
       result.decodeToFrameMs >= result.decodeToDOMMs && result.decodeToSecondMs != null && result.decodeToSecondMs >= result.decodeToFrameMs);
   }
-} finally {
-  fixture.stdin.end();
-  await browser.close();
-  const [code] = await exited;
-  assert.equal(code, 0);
 }

@@ -455,6 +455,7 @@ export class InlineComposer {
   $(name) { return this.root.querySelector(`#${this.prefix ?? 'inline-'}${name}`); }
   get editor() { return this.presentation?.editors.reply; }
   dispose() {
+    this.clearDossierReceipt();
     this.clearRoutedReceipt();
     this.dismissMove?.();
     this.clearAgentSendReceipt?.();
@@ -664,6 +665,32 @@ export class InlineComposer {
     if (!this.destinationMode()) return null;
     if (conversation?.pending) return conversation.pending.target ?? null;
     return this.editor?.draft.pencil_destination ?? this.defaultDestination;
+  }
+  clearDossierReceipt() {
+    const receipt = this.dossierReceipt;
+    if (!receipt) return;
+    clearTimeout(receipt.timer);
+    receipt.button.remove();
+    this.dossierReceipt = null;
+  }
+  showDossierReceipt(id) {
+    this.clearDossierReceipt();
+    const host = this.$('sent-dossier');
+    const button = host.ownerDocument.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Sent · Show';
+    button.setAttribute('aria-label', 'Sent · Show sent dossier');
+    const receipt = this.dossierReceipt = { button };
+    button.onclick = () => {
+      if (this.dossierReceipt === receipt && this.admits()) this.callbacks.showSentDossier(id);
+    };
+    host.append(button);
+    receipt.timer = setTimeout(() => {
+      if (this.dossierReceipt !== receipt) return;
+      if (button === host.ownerDocument.activeElement)
+        button.addEventListener('blur', () => { if (this.dossierReceipt === receipt) this.clearDossierReceipt(); }, { once: true });
+      else this.clearDossierReceipt();
+    }, 10_000);
   }
   clearRoutedReceipt() {
     if (!this.routedReceipt) return;
@@ -1540,7 +1567,10 @@ export class InlineComposer {
     return editor === this.editor;
   }
   show(p, { keepOpen = false } = {}) {
-    if (this.presentation !== p) this.clearRoutedReceipt();
+    if (this.presentation !== p) {
+      this.clearRoutedReceipt();
+      this.clearDossierReceipt();
+    }
     if (this.presentation !== p && !keepOpen) {
       this.discardEmptyWikiMessage();
       this.mode = this.defaultKind();
@@ -1568,6 +1598,7 @@ export class InlineComposer {
   }
   // The composer could not load: it says why until Retry composer loads it.
   fail(error) {
+    this.clearDossierReceipt();
     this.clearRoutedReceipt();
     this.clearAgentSendReceipt?.();
     this.root.hidden = false;
@@ -1874,6 +1905,7 @@ export class InlineComposer {
       return;
     }
     const state = this.state(), editor = this.editor, active = this.admits();
+    if (!active || this.sheet?.open || this.agentDay || this.mode !== 'message') this.clearDossierReceipt();
     if (editor.restoredVersion === editor.localVersion && this.field.value !== writingWords(editor)) this.drawEditor();
     paintValue(this.root, 'inert', !active);
     paintValue(this.field, 'readOnly', state.readOnly);
@@ -2171,6 +2203,10 @@ export class InlineComposer {
       editor.edit(choice);
       const draft = editor.draft;
       const history = coverHistory ?? (historyScope ? { scope: historyScope } : null);
+      // Inserting the local card above the dock and clearing a multiline
+      // draft can both move the field before the first paint.
+      const dock = !this.cardReply && !this.direct && !this.sheet?.open && !agentDay && !openSent;
+      const before = dock && this.field.getBoundingClientRect();
       const sent = this.callbacks.send(editor, p, archive, design, agentPageAddressee, choice.whisper ? names[0] : null, history);
       if (this.admits(p, editor) && editor.draft !== draft) {
         this.drawEditor(); this.paintRecipients(); this.paintStatus({ choiceLast: true });
@@ -2184,11 +2220,21 @@ export class InlineComposer {
         item: editor.submissions?.find(item => item.status === 'preparing' && !item.detached) };
       this.sendOpening = completion;
       if (captureSend && completion.item) captureSend(completion.item);
-      // The visible pending card owns this send while the journal and Core
-      // catch up. A docked DM keeps focus for the next message.
-      if (!openSent && completion.item && this.callbacks.pending?.(p, editor, completion.item, pencilCurrent) === true) {
+      // The pending card takes focus unless the dock keeps it for the next
+      // message (a direct message or a new dossier in the feed).
+      const pending = !openSent && completion.item && this.callbacks.pending?.(p, editor, completion.item, pencilCurrent);
+      if (pending === true || pending === 'composer') {
         completion.leftPending = true;
-        if (!this.direct) {
+        if (pending === 'composer') {
+          completion.docked = true;
+          this.clearDossierReceipt();
+          this.bar.close();
+          const doc = this.field.ownerDocument, win = doc.defaultView;
+          if (before && before.bottom > 0 && before.top < win.innerHeight && doc.activeElement === this.field) {
+            const delta = this.field.getBoundingClientRect().top - Math.max(0, before.top);
+            if (delta) win.scrollBy({ top: delta, behavior: 'instant' });
+          }
+        } else if (!this.direct) {
           this.bar.fold();
           if (this.sheet?.open) { this.sentClosing = completion; this.sheet.close(); }
           if (this.cardReply && pencilCurrent?.()) this.replyPencil.sheet.close();
@@ -2329,8 +2375,13 @@ export class InlineComposer {
   async finishSend(completion, result) {
     if (completion.finished || result?.status !== 'confirmed' || result.detached || completion.editor.authorityRecovery) return;
     completion.finished = true;
-    if (this.sendOpening === completion) this.sendOpening = null;
+    const latest = this.sendOpening === completion;
+    if (latest) this.sendOpening = null;
     const day = completion.agentDay, receipt = result.receipt?.result;
+    if (completion.docked && latest && receipt?.message_id && this.admits(completion.p, completion.editor) &&
+        this.opening === completion.opening && !this.sheet?.open && !this.agentDay && this.mode === 'message') {
+      this.showDossierReceipt(receipt.message_id);
+    }
     if (day && day === this.agentDay && day.current() && receipt?.message_id) {
       day.receive?.(completion.p.topic, receipt, result.snapshot?.body ?? '');
     }

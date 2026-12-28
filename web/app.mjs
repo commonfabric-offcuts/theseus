@@ -13035,6 +13035,10 @@ async function initialize() {
         return Boolean(pendingSendCard(item.id)?.getClientRects().length);
       }
       const single = stackFeed?.singleDossierWorkflow?.view;
+      // In the feed the next draft owns the keyboard. Only the explicit
+      // receipt may follow this root as it moves to its canonical position.
+      if (_p === registry.inline && !single?.enabled && !inline.sheet?.open && !inline.agentDay &&
+          item.sourceRef?.kind === 'topic' && !pendingSendReplyTo(item)) return 'composer';
       if (!single?.enabled && !pendingSendCard(item.id)?.getClientRects().length) return false;
       if (item.sourceRef?.kind === 'topic' && single?.enabled) {
         dossierSends.set(item, { openCenter: captureCenterPost(item.topicId) });
@@ -13053,6 +13057,7 @@ async function initialize() {
     },
     settled: (editor, item) => timingCall(item && registry.sessions.get(editor.key)?.timingFor?.(item), 'endpoint', 'composer_settled'),
     pendingFocus: focusPendingSend,
+    showSentDossier: id => run(() => landOnMessage(id)),
     sent: (_p, result, current) => focusPendingSend(result, current),
     review: (editor, p, opener) => run(() => showVersions(editor, opener, p)),
     renderPending: () => paintSubmittedWriting(),
