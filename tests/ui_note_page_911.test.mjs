@@ -166,3 +166,85 @@ test('911 rail destination read refuses an answer for a topic left behind',async
   const reading=rail.notebookPages('t');rail.handles={topic:{id:'other'}};release({items:[{id:'p',title:'Old topic'}],next_cursor:null});
   await assert.rejects(reading,/no longer available/);
 });
+
+for (const state of ['running','lost','refused']) test('1989 a Note cannot claim a title save that raced its refresh: '+state,async t=>{
+  let releaseSave;
+  const held=new Promise(resolve=>{releaseSave=resolve;});
+  const f=await fixture(t,async (request,n)=>{
+    if (n>1) return;
+    if (state==='running') return held;
+    if (state==='lost') throw Error('Lost answer');
+    return refusal(request);
+  }),add=job();
+  await f.sheet.open('p');
+  const page=f.sheet.current,w=page.writing,view=w.api.view;
+  assert.equal(w.edit({title:'Separate title edit'},w.capture()),true);
+  let ready,release;
+  const reading=new Promise(resolve=>{ready=resolve;});
+  const paused=new Promise(resolve=>{release=resolve;});
+  w.api.view=async (name,...args)=>{
+    if (name==='memory_current') {ready();await paused;}
+    return view(name,...args);
+  };
+  const adding=page.appendNote(add);
+  await reading;
+  const saving=w.flush();
+  if (state!=='running') await saving;
+  release();
+  try {
+    await assert.rejects(adding);
+    assert.equal(add.applied,undefined);assert.equal(add.saveOperation,undefined);
+    assert.doesNotMatch(w.value.body,/New card/);
+    await assert.rejects(page.appendNote(add));
+  } finally {releaseSave();await saving;}
+  assert.equal(f.sent.length,1);assert.equal(f.sent[0].args.title,'Separate title edit');
+  assert.doesNotMatch(f.sent[0].args.body,/New card/);
+  assert.deepEqual(f.checks,[]);
+});
+function refusal(request) {
+  return {instance_id:'i',operation_id:request.operation_id,kind:request.kind,status:'rejected',
+    recorded:true,error:{code:'INVALID_ARGUMENT',message:'Refused this edit'}};
+}
+test('1989 Retry adding card after rejection owns the fresh operation even if that reply is lost',async t=>{
+  const f=await fixture(t,(request,n)=>{
+    if(n===1)return refusal(request);
+    if(n===2)throw Error('Lost answer');
+  }),add=job();
+  await assert.rejects(f.sheet.appendNote('p',add),/Refused this edit/);
+  assert.equal(add.saveOperation,f.sent[0].operation_id);
+  await assert.rejects(f.sheet.appendNote('p',add),/Lost answer/);
+  assert.equal(add.saveOperation,f.sent[1].operation_id);
+  assert.notEqual(f.sent[1].operation_id,f.sent[0].operation_id);
+  await f.sheet.appendNote('p',add);
+  assert.deepEqual(f.checks,[f.sent[1].operation_id]);assert.deepEqual(f.sent[2],f.sent[1]);
+  assert.equal(parseDeck(f.source.body).cards.filter(c=>c.title==='New card').length,1);
+});
+test('1989 a completed Note cannot retry a later refused title edit',async t=>{
+  const f=await fixture(t,(request,n)=>n===2?refusal(request):null),add=job();
+  await f.sheet.open('p');const page=f.sheet.current,w=page.writing;
+  await page.appendNote(add);
+  w.edit({title:'Later title edit'},w.capture());await w.flush();
+  await assert.rejects(page.appendNote(add),/Refused this edit/);
+  assert.equal(f.sent.length,2);assert.notEqual(f.sent[1].operation_id,add.saveOperation);
+  assert.equal(f.source.title,'Existing title');
+});
+test('1989 a new title refusal during the Note retry read still needs its own retry',async t=>{
+  const f=await fixture(t,request=>refusal(request)),add=job();
+  await f.sheet.open('p');
+  const page=f.sheet.current,w=page.writing,view=w.api.view;
+  await assert.rejects(page.appendNote(add),/Refused this edit/);
+  let ready,release;
+  const reading=new Promise(resolve=>{ready=resolve;});
+  const paused=new Promise(resolve=>{release=resolve;});
+  w.api.view=async (name,...args)=>{
+    if (name==='memory_current') {ready();await paused;}
+    return view(name,...args);
+  };
+  const retrying=page.appendNote(add);
+  await reading;
+  w.edit({title:'Separate edit'},w.capture());await w.flush();
+  release();
+  await assert.rejects(retrying,/Refused this edit/);
+  assert.equal(f.sent.length,2);assert.equal(add.saveOperation,f.sent[0].operation_id);
+  assert.equal(f.sent[1].args.title,'Separate edit');
+});

@@ -1,7 +1,7 @@
 import { keepOnEscape } from './keep-on-escape.mjs';
 import { revealSelection } from './reveal.mjs';
 import { CardTextProjection, cardTextValue } from './notebook-card-text.mjs';
-import { stripDetails } from './card-details.mjs';
+import { cardDetails, stripDetails } from './card-details.mjs';
 import { pageLink } from './links.mjs';
 import { copyText, openMessageMenu, sayOn, unsay } from './message-menu.mjs';
 import { showGlyph } from './glyphs.mjs';
@@ -798,8 +798,21 @@ export class NotebookPage extends DeckPage {
   // holds the envelope, including when the sheet is hidden behind the composer.
   async appendNote(job) {
     const w = this.writing;
+    const hasCard = body => job.card && body && parseDeck(body).cards.some(card => cardDetails(card.words).id === job.card);
+    const saveNote = () => {
+      if (w.running || w.pending || !hasCard(w.value.body)) return;
+      // flush freezes the envelope synchronously. Never adopt whichever
+      // operation happens to be pending after waiting for the network.
+      const saving = w.flush();
+      if (hasCard(w.pending?.args.body)) job.saveOperation = w.pending.operation_id;
+      return saving;
+    };
     if (!job.applied) {
       if (!w || this.unavailable || !await w.refresh()) throw Error(this.unavailable || w?.error || 'This Notebook page is no longer available.');
+      // The destination read can finish after another editor starts saving.
+      if (w.running || w.pending || w.actionRunning || w.actionPending || w.error || w.conflict || w.closed) {
+        throw Error(w.error || 'Finish saving the page before adding a Note.');
+      }
       const scope = w.pageState?.owner_scope ?? w.base?.source.owner_scope;
       if (!this.cardWritable() || scope?.kind !== job.scope.kind || scope?.id !== job.scope.id) throw Error('This Notebook page is no longer available for writing.');
       if (this.asking?.sending) throw Error('Finish sending the card’s question before adding a Note.');
@@ -811,12 +824,10 @@ export class NotebookPage extends DeckPage {
       if (!this.act({ kind: 'add', after: last < 0 ? null : cardText(this.deck.cards[last]), text: job.cardWords, depth: 0, near: last })) throw Error('The card could not be added. Your writing is kept.');
       job.applied = true;
       job.card = this.ensureCardId(this.cardRef(this.picked));
-      await this.saveCardChange();
-      job.saveOperation = w.pending?.operation_id;
-    } else if (w.refusalCode && !w.pending) {
-      await w.retry();
-      job.saveOperation = w.pending?.operation_id;
-    } else if (job.saveOperation && job.saveOperation === w.pending?.operation_id) {
+      await saveNote();
+    } else if (job.saveOperation && job.saveOperation === w.refusalOperation && w.refusalCode) {
+      await w.retry(saveNote);
+    } else if (job.saveOperation && job.saveOperation === w.pending?.operation_id && hasCard(w.pending.args.body)) {
       // Retry adding card is explicit. An open page may still need the
       // receipt lookup that a hidden sheet performed during load().
       if (w.checkRequired) await w.flush();
@@ -825,7 +836,7 @@ export class NotebookPage extends DeckPage {
     } else {
       await this.saveCardChange();
     }
-    if (!job.card || w.pending || w.dirty || w.conflict || w.error || w.journalError || w.deleted || w.closed) throw Error(w.error || w.journalError || 'The added card is not confirmed yet. Your writing is kept.');
+    if (!hasCard(w.base?.content.body) || w.pending || w.dirty || w.conflict || w.error || w.journalError || w.deleted || w.closed) throw Error(w.error || w.journalError || 'The added card is not confirmed yet. Your writing is kept.');
   }
   undo() {
     if (refuseUnavailableWriting(this)) return;

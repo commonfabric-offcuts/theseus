@@ -196,7 +196,7 @@ export class NotebookWriting {
     // conflict must not block that lookup or its exact, explicit retry.
     if (this.closed || this.deleted || this.actionPending || this.actionRunning || this.readOnly || !this.base ||
         (!this.pending && (this.conflict || !this.dirty))) return Promise.resolve(null);
-    this.error = this.saveRefusal = null;
+    this.error = this.saveRefusal = this.refusalOperation = null;
     this.running = this.send().finally(() => { this.running = null; this.notify(); if (!this.error) this.schedule(); });
     this.notify(); return this.running;
   }
@@ -270,6 +270,7 @@ export class NotebookWriting {
       if (receipt.error?.code === 'REVISION_CONFLICT') this.takeLatest(await this.read());
       else {
         this.refusalCode = receipt.error?.code;
+        this.refusalOperation = sent.operation_id;
         this.readOnly = readOnly.has(this.refusalCode);
         this.error = receipt.error?.message ?? 'Theseus did not save the page.';
         if (!this.readOnly) this.saveRefusal = this.error;
@@ -407,11 +408,13 @@ export class NotebookWriting {
     this.error = this.saveRefusal = null; this.localVersion++;
     await this.persist(); this.notify(); this.schedule();
   }
-  async retry() {
+  async retry(startSave = () => this.flush()) {
     if(this.closed || this.pending || this.running) return;
     if(this.refusalCode === 'AUTHORITY_CHANGED') { this.error='Reload this page to read the current authority before writing again.'; this.notify(); return; }
+    const refused = this.refusalOperation;
     this.readOnly=false; this.refusalCode=null; this.error=null;
-    if(await this.refresh()) await this.flush();
+    // A new save may have started or been refused during the read.
+    if(await this.refresh() && !this.running && !this.pending && this.refusalOperation === refused) await startSave();
   }
   async discard() {
     if(this.closed || this.pending || this.running) return false;
