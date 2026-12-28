@@ -152,6 +152,16 @@ function withFixtureResources(run) {
   };
 }
 
+// The test runner can retain a finished after hook. Drop the callback and
+// its fixture as soon as the hook runs, including when it fails.
+function afterFixture(t, release) {
+  t.after(() => {
+    const run = release;
+    release = null;
+    return run();
+  });
+}
+
 function fixtureTasks() {
   const scheduled = new Set(), listeners = [];
   let closed = false;
@@ -467,11 +477,21 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   };
   // Every fixture shares the one api.mjs loaded by this file. Its module-level listener sets (heard,
   // observeProblems) would otherwise keep each fixture's context alive to the end of the file.
-  const apiStops = [];
+  let apiStops = [];
   for (const name of ['heard', 'observeProblems']) {
-    scope[name] = listener => { const stop = apiExports[name](listener); apiStops.push(stop); return stop; };
+    scope[name] = listener => {
+      // Deferred work can try to subscribe after this page has closed.
+      if (!apiStops) return () => {};
+      const stop = apiExports[name](listener);
+      apiStops.push(stop);
+      return stop;
+    };
   }
-  fixtureResources.getStore().push(() => { for (const stop of apiStops.splice(0)) stop(); });
+  fixtureResources.getStore().push(() => {
+    const stops = apiStops;
+    apiStops = null;
+    for (const stop of stops) stop();
+  });
   const context = vm.createContext(Object.assign(scope, interactionLayout, { AbortController, listen: tasks.listen, setTimeout: () => 0, clearTimeout: () => {} }, overrides));
   loadPageScope(context, 'app.mjs');
   loadFixtureApp(context);
@@ -2911,13 +2931,13 @@ test('the page watches the viewer\'s day once, and at a new day repaints every s
   f.paintViews('messages');
   const time = entryIn(f, 'm1').querySelector(':scope > .message-author > .message-header-tail > .message-time > time');
   assert.equal(time.textContent, '5:44 AM');
-  const query = f.document.querySelectorAll;
+  const query = f.document.querySelectorAll, now = times.clock.now;
   f.document.querySelectorAll = selector => selector === 'time[data-ms]' ? [time] : query(selector);
   try {
     times.clock.now = () => new Date(2026, 10, 6, 0, 0).getTime();
     repaint();
     assert.equal(time.textContent, 'Yesterday 5:44 AM', 'a card painted yesterday says so');
-  } finally { times.clock.now = () => TODAY; f.document.querySelectorAll = query; }
+  } finally { times.clock.now = now; f.document.querySelectorAll = query; }
 });
 
 test('a reply card says quietly which message it answers, and a message answering none says nothing', async () => {
@@ -5898,7 +5918,7 @@ function startup880(t, { answers = {}, journalError = null, prerequisites = fals
   const started = f.initialize().then(() => { settled = true; return { ok: true }; }, error => { settled = true; return { ok: false, error }; });
   const release = name => gates.get(name).resolve();
   const releaseAll = () => names.forEach(release);
-  t.after(async () => { releaseAll(); await started; await drain(); });
+  afterFixture(t, async () => { releaseAll(); await started; await drain(); });
   const unpublished = () => {
     assert.equal(f.events.filter(e => e[0] === 'registry').length, 0, 'no editor registry before the startup join');
     assert.equal(f.get('messages').querySelector('[data-id]'), null, 'no clickable message source');
@@ -6134,7 +6154,7 @@ test('886 Landing-shaped opening counts actual full-feed arrangements and identi
   };
   let imageReads = 0, imageURL;
   s.f.api.media = async () => { imageReads++; await imageGate.promise; return { blob: new Blob(['in-memory image bytes'], { type: 'image/png' }) }; };
-  t.after(() => { headGate.resolve(); markGate.resolve(); imageGate.resolve(); if (imageURL) URL.revokeObjectURL(imageURL); });
+  afterFixture(t, () => { headGate.resolve(); markGate.resolve(); imageGate.resolve(); if (imageURL) URL.revokeObjectURL(imageURL); });
   s.releaseAll(); assert.equal((await s.started).ok, true); await drain();
   const arrangements = () => Array.from(trace.events).filter(event => event.owner === 'StackFeed.arrange');
   const count = phase => arrangements().filter(event => event.phase === phase).length;
