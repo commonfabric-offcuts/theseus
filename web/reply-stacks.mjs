@@ -2681,7 +2681,10 @@ function paintStack(section, stack, byId, context) {
     const displayed = row.items.some(item => item.id === state.heldReply ||
       state.writing.has(item.id) || item.yours?.note === true || item.yours?.reply === true);
     if (displayed) { grouped.view.open.add(row.id); row.open = true; }
-    const members = row.items.map(item => ({ kind: 'reply', item, exchange: row.id, exchangeHidden: !row.open && !item.acts?.starred }));
+    // A settled exchange keeps a star in view, and in an open dossier a message that names the
+    // reader too: its author settling the exchange is not the reader folding the message.
+    const members = row.items.map(item => ({ kind: 'reply', item, exchange: row.id,
+      exchangeHidden: !row.open && !item.acts?.starred && !(drawnOpen && staysForReader(item, state.viewer)) }));
     return [{ kind: 'exchange', row }, ...(row.open ? editMarkerRows(members.flatMap(withJoin), { ...stack, replies: row.items }, null) : members)];
   });
   const exchangeHeading = grouped && paintExchangeHeading(section, grouped, context);

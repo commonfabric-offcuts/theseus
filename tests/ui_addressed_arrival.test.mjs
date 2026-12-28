@@ -1,7 +1,7 @@
 // The page's use of the rule in tests/ui_addressed_stay_open.test.mjs, drawn by the real dossier code
 // (web/reply-stacks.mjs) on the small DOM: an open dossier keeps a read message that names the reader
-// whole through an arrival, a closed dossier is drawn as it was before the rule, and an arrival that
-// folds nothing in an open dossier leaves its row for earlier replies in place.
+// whole through an arrival and inside a settled exchange, a closed dossier is drawn as it was before
+// the rule, and an arrival that folds nothing in an open dossier leaves its row for earlier replies in place.
 import { withReaderArchive } from './fixtures/reader_archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -116,4 +116,31 @@ test('closed: an arrival that folds nothing is drawn as it was before this chang
   page.arrive('agent-d');
   assert.equal(page.state.arrivalFolds.has('m1'), true, 'the closed level keeps its empty Record, as on Release 1229');
   assert.equal(page.shown('m3'), true, 'the card that was showing still shows: ' + page.look());
+});
+
+// A dossier with named exchanges is drawn by exchange: a settled one shows as one row and hides its messages, a star excepted.
+const exchange = (id, state, first, last) => ({ id, labelled: true, state, label: 'Exchange ' + id, first_seq: first, last_seq: last });
+const byExchange = (level, over = {}) => dossier(6, level, {
+  2: { exchange: 'Access', dossier_exchange: exchange('m2', 'settled', 2, 3), ...over[2] },
+  3: { dossier_exchange: exchange('m2', 'settled', 2, 3) },
+  4: { exchange: 'Supplies', dossier_exchange: exchange('m4', 'settled', 4, 4) },
+  5: { exchange: 'Schedule', dossier_exchange: exchange('m5', 'open', 5, 6) },
+  6: { dossier_exchange: exchange('m5', 'open', 5, 6) },
+});
+test('open: inside a settled exchange a message that names the reader stays shown, and its neighbour does not', () => {
+  const page = byExchange('open', { 2: toReader });
+  assert.equal(page.rows('.stack-exchange-toggle').length, 3, 'the dossier is drawn by its three exchanges');
+  assert.equal(page.shown('m2'), true, page.look());
+  assert.equal(page.shown('m3'), false, 'an ordinary message in the settled exchange stays put away');
+  assert.equal(page.shown('m4'), false);
+  assert.equal(page.shown('m5'), true, 'control: the open exchange shows its messages');
+});
+test('open, controls: to everyone, or folded by the reader, it is put away with its settled exchange', () => {
+  assert.equal(byExchange('open').shown('m2'), false);
+  assert.equal(byExchange('open', { 2: { addressees: ['agent-b'] } }).shown('m2'), false);
+  assert.equal(byExchange('open', { 2: { ...toReader, acts: { folded: true } } }).shown('m2'), false);
+  assert.equal(byExchange('open', { 2: { acts: { starred: true } } }).shown('m2'), true, 'a star stays, as before');
+});
+test('closed: a dossier with exchanges is drawn the same with and without a message that names the reader', () => {
+  assert.equal(byExchange('folded', { 2: toReader }).look(), byExchange('folded').look());
 });
