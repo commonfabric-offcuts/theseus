@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { detailLines } from '../web/card-details.mjs';
-import { text867, card, details, hidden, A, B, C, metaOf, parseDeck, cardDetails, stripDetails, CardTextProjection, writingPort, documentPort, NotebookPage, deckBody } from './fixtures/card_text_867.mjs';
+import { checkMissingSave867, text867, card, details, hidden, A, B, C, metaOf, parseDeck, cardDetails, stripDetails, CardTextProjection, writingPort, documentPort, NotebookPage, deckBody } from './fixtures/card_text_867.mjs';
 const show = rows => rows.map(r => `${r.title}:${r.id ? r.id.slice(2, 3) : '-'}/${r.aliases.map(a => a.slice(2, 3)).join('')}/${r.color ?? '-'}`).join('  ');
 const typeAt = (h, at, s) => { let rows; for (let i = 0; i < s.length; i++) rows = h.input(at + i, at + i, s[i]); return rows; };
 const backspace = (h, end, n) => { let rows; for (let i = 0; i < n; i++) rows = h.input(end - i - 1, end - i, '', 'deleteContentBackward'); return rows; };
@@ -102,6 +102,7 @@ for (const where of ['elsewhere', 'same card']) test('R4-O1 offline Set color, s
   const rows = h.input(at, at, '!');
   console.log('R4-O1 ' + where + ' after keystroke', show(rows));
   assert.deepEqual(rows.map(r => [r.id, r.color]), [[A, 'blue'], [minted.id, 'green']], 'the offline color and its id survive a Text keystroke ' + where);
+  await checkMissingSave867(h);
   h.api.command = send; await h.w.flush(); await h.w.flush();
   assert.deepEqual(metaOf(h.w.base.content.body).map(r => [r.id, r.color]), [[A, 'blue'], [minted.id, 'green']]);
 });
@@ -122,6 +123,7 @@ for (const where of ['elsewhere', 'restored card']) test('R4-O2 confirmed Cards 
   const rows = h.input(at, at, '!');
   console.log('R4-O2 ' + where + ' after keystroke', show(rows));
   assert.deepEqual(rows.map(r => [r.id, r.color]), [[A, 'blue'], [B, 'rose']], 'the restored card keeps its id and color through a Text keystroke ' + where);
+  await checkMissingSave867(h);
   h.api.command = send; await h.w.flush(); await h.w.flush();
   assert.deepEqual(metaOf(h.w.base.content.body).map(r => [r.id, r.color]), [[A, 'blue'], [B, 'rose']]);
 });
@@ -137,6 +139,7 @@ test('R4-O3 offline Set color on an id-less card, then Text rename of that card'
   const rows = h.input(s, s + 6, '## Deux');
   console.log('R4-O3 rename', show(rows));
   assert.deepEqual(rows.map(r => [r.id, r.color]), [[A, 'blue'], [minted.id, 'green']]);
+  await checkMissingSave867(h);
   h.api.command = send; await h.w.flush(); await h.w.flush();
   assert.deepEqual(metaOf(h.w.base.content.body).map(r => [r.id, r.color]), [[A, 'blue'], [minted.id, 'green']]);
 });

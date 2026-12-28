@@ -62,6 +62,13 @@ usage with a broken stderr returns 2. Injected text streams retain the same
 `main()` interface. Arbitrary caller-selected Python flags are outside these
 supported invocation forms.
 
+If the local CLI reports `SQLITE_DURABILITY_MISMATCH` while opening a
+profile, it refused the configured SQLite settings before dispatch (exit 2,
+`recorded:false`, `retryable:false`). Keep the original profile and binding.
+An unmanaged checkout can select system SQLite for a WAL database. Ask the
+operator to [verify the CLI runtime and journal mode](tools.md#guarded-sqlite-runtime)
+before trying again. The refusal alone does not identify which setting differed.
+
 Delivery/source reads, preparing and sending do not acknowledge inbox work.
 `delivery.ack` is a separate retained command. Addressed-source access does not
 grant topic history; Notebook sources retain their exact selected revision.

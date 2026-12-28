@@ -3326,6 +3326,20 @@ def _selected_profile(options):
     return profile
 
 
+def _open_refusal(error):
+    if error.code == "SCHEMA_MISMATCH":
+        return error.code, str(error)
+    # validated_store wraps this uncoded Store refusal in ProfileError. Allow
+    # only the fixed diagnostic, never arbitrary exception or profile text.
+    durability = "The selected durability settings are not active"
+    if (isinstance(error, ProfileError) and error.code is None
+            and isinstance(error.__cause__, StoreError) and error.args == (durability,)):
+        return "SQLITE_DURABILITY_MISMATCH", (
+            durability + ". Check the CLI SQLite runtime and the database journal mode. Keep the original binding.")
+    return error.code or "PROFILE_UNAVAILABLE", (
+        "The explicit profile or authority is unavailable; preserve the original binding.")
+
+
 def _agent_verb(options, stdin, stdout, stderr):
     lines = Lines(stdout, stderr, options.json or options.json_after)
     agent = None
@@ -3369,8 +3383,7 @@ def _agent_verb(options, stdin, stdout, stderr):
         except InvalidRequest:
             return attempt("INVALID_REQUEST", "Use bounded UTF-8 text, or a saved request with an exact binding.")
         except (ProfileError, AuthorityError, StoreOpenError) as error:
-            code = error.code or "PROFILE_UNAVAILABLE"
-            message = str(error) if code == "SCHEMA_MISMATCH" else "The explicit profile or authority is unavailable; preserve the original binding."
+            code, message = _open_refusal(error)
             return attempt(code, message, error.retryable)
     except Failed as failed:
         return failed.code
@@ -3434,8 +3447,7 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None):
             return 1
         return _output(stdout, stderr, _attempt(error.code, error.message, error.retryable), error.exit_code)
     except (ProfileError, AuthorityError, StoreOpenError) as error:
-        code = error.code or "PROFILE_UNAVAILABLE"
-        message = str(error) if code == "SCHEMA_MISMATCH" else "The explicit profile or authority is unavailable; preserve the original binding."
+        code, message = _open_refusal(error)
         return _output(stdout, stderr, _attempt(code, message, error.retryable),
                        75 if error.retryable else 2)
     except (StoreError, OSError):

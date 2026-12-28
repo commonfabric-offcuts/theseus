@@ -296,7 +296,10 @@ export class DeckPage {
     if (state) span.dataset.save = state;
     this.status.replaceChildren(...(words ? [span] : []));
     if (state === 'saved') { const time = timeNode(Date.now(), this.doc); time.classList.add('save-time'); this.status.append(time); }
-    if (again) { const retry = this.node('button', 'deck-again', 'Try again'); retry.type = 'button'; retry.onclick = again; this.status.append(retry); }
+    if (again) {
+      const retry = this.node('button', 'deck-again', again.label ?? 'Try again');
+      retry.type = 'button'; retry.onclick = again.act ?? again; this.status.append(retry);
+    }
   }
 
   // An act on the deck: made at once, then saved.
@@ -906,8 +909,8 @@ export class DeckPage {
     const w=this.writing;if(!w)return;
     // flush() joins the current envelope; a later card act needs the next one.
     const running=w.running||w.pending;
-    await w.flush();
-    if(running&&!w.error&&!w.closed&&!w.conflict&&w.dirty)await w.flush();
+    await w.flush({automatic:true});
+    if(running&&!w.error&&!w.closed&&!w.conflict&&w.dirty)await w.flush({automatic:true});
   }
   async savedCardLink(ref) {
       const id=this.ensureCardId(ref);if(!id)throw Error('The card link is not saved yet.');
