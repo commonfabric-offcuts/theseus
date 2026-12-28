@@ -70,7 +70,7 @@ Object.assign(expressions785,{
  })()`,
  visible:selector=>`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`,
  reveal:selector=>`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center',behavior:'instant'})`,
- lit:id=>`Boolean(document.querySelector(${JSON.stringify(card785(id))})?.classList.contains('lit')&&document.querySelector('.message-bar [data-act=more]')?.getClientRects().length)`,
+ headerBottom:`document.querySelector('.topic-header-bar[data-pinned]')?.getBoundingClientRect().bottom??0`,
  readerWords:`document.querySelector('#reader[open] #source-body')?.textContent??null`,
  // WebKit has no lexical debugger. Observe the actual page requests on both
  // engines, without changing their answers or approximating a cursor from DOM.

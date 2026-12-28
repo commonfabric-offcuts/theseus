@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { held785, solid785, capture785, read785, pill785, rect785, frames785, allExpressions785, expressions785, staleInit785 } from './reading_785_oracle.mjs';
-import { reading785Checks, names785, withRestored785, moreLanding785, dossierOrder785, withDiagnostics785 } from './reading_785_native.mjs';
+import { reading785Checks, names785, withRestored785, sendCursor785, runtimeSolid785, moreLanding785, dossierOrder785, withDiagnostics785 } from './reading_785_native.mjs';
 import { seedMessage } from './posting_seed.mjs';
 import { readingChecks } from './topic_reading_native.mjs';
 import { traceInit785, sourceProbes785, installTrace785, traceBegin785, traceMark785, traceReceipt785, traceRead785, frontier785, landing785, settlement785, TRACE_LIMIT785, SETTLEMENT_FRAMES785, wheelSettlement785 } from './reading_785_trace.mjs';
@@ -279,6 +279,23 @@ test('item 785 identifies active paging actions and rejects retry, busy and iner
  controls.get(dossiers).textContent='Retry finding missing dossiers';assert.equal(pick(),gap);
  controls.get(gap).disabled=true;assert.equal(pick(),line);
  controls.get(line).inert=true;assert.equal(pick(),null);
+});
+
+test('item 785 requires a real opening cursor even when neither engine exposes lexical state',()=>{
+ const dossier={roots:['a'],next:[62,61,61]};
+ sendCursor785(dossier,null,null);
+ for(const next of [null,62,[1,2],[1,2,null]])assert.throws(()=>sendCursor785({...dossier,next},null,null),/dossier cursor/);
+ sendCursor785({next:31},null,{olderCursor:31});
+ assert.throws(()=>sendCursor785({next:null},null,null),/message cursor/);
+ assert.throws(()=>sendCursor785({next:31},{olderCursor:31},{olderCursor:30}),/retains original/);
+});
+
+test('item 785 measures the same 12px New above gap with and without a pinned topic bar',()=>{
+ const pill=vm.runInContext(pill785,pillContext785('rgb(4, 5, 6)'));
+ for(const headerBottom of [0,48]){
+  runtimeSolid785({...pill,headerBottom,top:headerBottom+12});
+  for(const gap of [0,10,14])assert.throws(()=>runtimeSolid785({...pill,headerBottom,top:headerBottom+gap}),/pill top/);
+ }
 });
 
 test('item 785 earlier dossiers insert before independently addressed oldest unread',()=>{

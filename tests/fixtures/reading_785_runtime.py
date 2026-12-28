@@ -14,7 +14,8 @@ ABOVE = (".new-above{position:fixed;top:12px;z-index:20;display:inline-flex;alig
 MUTATIONS = {
     "no-hold": ("app.mjs", RESTORE, RESTORE + " return;"),
     "wrong-anchor": ("app.mjs", FIRST, FIRST.replace("reading ?? firstInView()", "entries(list).at(-1)")),
-    "pill-top": ("aim.css", ".new-above{position:fixed;top:12px;", ".new-above{position:fixed;top:0px;"),
+    # Exercise the offset even when the pinned topic header overrides it.
+    "pill-top": ("aim.css", ".new-above{position:fixed;top:12px;", ".new-above{position:fixed;top:0px!important;"),
     "pill-centre": ("aim.css", "left:anchor(--message-column center)!important;", "left:calc(anchor(--message-column center) + 40px)!important;"),
     "pill-surface": ("aim.css", ABOVE, ABOVE.replace("background:var(--highlight)", "background:transparent!important")),
     "pill-shadow": ("aim.css", ABOVE, ABOVE.replace("box-shadow:0 4px 16px rgb(0 0 0 / .18)", "box-shadow:none")),

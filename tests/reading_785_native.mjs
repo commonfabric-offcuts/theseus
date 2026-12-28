@@ -172,7 +172,7 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
    await settle(p);
    const sentFrontier=await p.evaluate(frontier785),sentLoaded=await p.evaluate(E.loaded);
    history('frontier after own send',{topic,state:sentFrontier,sentLoaded,trace:await p.evaluate(traceRead785)});
-   if(engine==='chrome')assert.equal(sentFrontier.frontier.olderCursor,initialFrontier.frontier.olderCursor,'own send retains original older cursor');
+   sendCursor785(opening,initialFrontier.frontier,sentFrontier.frontier);
    assert.ok(initialLoaded.every(key=>sentLoaded.includes(key))&&sentLoaded.includes(id),'own send preserves the actual working set');
    const ownRect=await p.evaluate(rect785(card)),landing=await p.evaluate(landing785(id));
    history('own send native landing',{device,theme,before,after:await p.evaluate(E.y),ownRect,receipt,landing});
@@ -180,14 +180,13 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
    assert.ok(landing.accepts&&landing.arrival.connected&&landing.active.message===id&&ownRect.bottom>0,'confirmed card retains visible focus');
    assert.equal(await p.evaluate(pill785),null,'own send makes no New above offer');
 
-   // A press on our own words can edit them. Use this card's message menu.
-   const author=card+' > .message-author',item='.message-menu-list [data-menu-key=open-reader]';
-   await p.evaluate(E.reveal(author));
-   if(device==='phone'){
-    if(!await p.evaluate(E.lit(id)))await press(author+' .message-time time');
-   }else await p.point(author,'move');
-   await until(()=>p.evaluate(E.lit(id)),'confirmed card owns the action bar');
-   await press('.message-bar [data-act=more]');
+   // On an unframed root the action bar belongs to the dossier. A native
+   // context press on the words opens the message menu on either layout.
+   const words=card+' > .message-preview',item='.message-menu-list [data-menu-key=open-reader]';
+   await p.evaluate(E.reveal(words));
+   const box=await p.evaluate(rect785(words)),x=(box.left+box.right)/2,y=(box.top+box.bottom)/2;
+   for(const type of ['mousePressed','mouseReleased'])
+    await p.send('Input.dispatchMouseEvent',{type,x,y,button:'right',clickCount:1});
    await until(()=>visible(item),'Open in Reader is offered');
    await p.evaluate(E.reveal(item));await press(item);
    await until(async()=>await p.evaluate(E.readerWords)===body,'Reader shows the exact committed words');
@@ -224,7 +223,6 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
    assert.ok(loadedBefore.every(key=>loadedAfter.includes(key)),'More retains the actual loaded frontier');
    if(dossiers){
     assert.equal(read.name,'topic_dossiers');
-    assert.ok(Array.isArray(opening.next)&&opening.next.length===3,'opening has a dossier cursor');
     assert.deepEqual(read.cursor,opening.next,'own send and Reader return preserve the actual next cursor');
     assert.ok(read.next===null||Array.isArray(read.next)&&read.next.length===3&&read.next.every(Number.isFinite));
     const part=read.next?.findIndex((v,i)=>v!==read.cursor[i]);
@@ -260,24 +258,44 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
  });
  await check(names785.at(-1),async()=>{
   // Every mutant runs on an immutable copied Build, each page closes before restoration.
+  // One opening page holds these seven roots plus the real arrival, so
+  // m3 is drawn between the reading card and the deliberately wrong tail.
+  const runtimePill=async p=>{
+   const pill=await p.evaluate(pill785);
+   assert.ok(pill,'New above is offered');
+   return {...pill,headerBottom:await p.evaluate(E.headerBottom)};
+  };
+  const startReading=async(p,ids,receipt,theme)=>{
+   await p.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]});
+   await bind(p,receipt);
+   await until(()=>p.evaluate(E.ready),'runtime initial reads settle');
+   await position(p,ids.m4,-90);
+   const before=await p.evaluate(capture785),drawn=await p.evaluate(E.drawnIds);
+   assert.equal(before.id,ids.m4);
+   assert.ok(drawn.indexOf(ids.m3)>drawn.indexOf(ids.m4)&&drawn.at(-1)===ids.m0,
+     'the height change falls between the reading card and the last drawn card');
+   return before;
+  };
   const variants=['no-hold','wrong-anchor','pill-top','pill-centre','pill-surface','pill-shadow'].map(phase=>({phase,device:'laptop',theme:'light'})).concat(['laptop','phone'].flatMap(device=>['light','dark'].map(theme=>({phase:'fallback',device,theme}))));
   for(const {phase,device,theme} of variants) {
    const receipt=await control({method:'reading_785_runtime',phase});history('runtime mutation applied',{phase,receipt});let p;
    await withRestored785(async()=>{
    try {
-    const topic='reading785-mutant-'+phase+'-'+device+'-'+theme,ids=await seedTopic(topic);p=await open(topic,device,topic,ids.m13);await p.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]});await bind(p,receipt);
-    await until(()=>p.evaluate(E.ready),'mutant initial reads settle');await position(p,ids.m7,-90);
-    const before=await p.evaluate(capture785),id=await arrival(p,topic,topic+'-arrival');await settle(p);const after=await p.evaluate(read785);
+    const topic='reading785-mutant-'+phase+'-'+device+'-'+theme,ids=await seedTopic(topic,7);
+    p=await open(topic,device,topic,ids.m6);
+    const before=await startReading(p,ids,receipt,theme),id=await arrival(p,topic,topic+'-arrival');
+    await settle(p);
+    const after=await p.evaluate(read785);
     if(phase==='no-hold') {assert.ok(Math.abs(after.top-before.top)>40,'applied no-hold source moves actual geometry by >40px');rejected(()=>held785(before,after),/reading anchor drift/,phase);}
     else if(phase==='wrong-anchor') {
-     // Change height above the true reading character but below the wrong last-card anchor.
+     // Change the space between the reading card and the wrong last-card anchor.
      await resizeAbove(p,ids.m3,140);const wrong=await p.evaluate(read785);history('wrong anchor geometry',{before,wrong});
      assert.ok(Math.abs(wrong.top-before.top)>40,'wrong-anchor source moves actual geometry by >40px');rejected(()=>held785(before,wrong),/reading anchor drift/,phase);
     } else {
-     held785(before,after);const pill=await p.evaluate(pill785);history('mutated pill geometry',{phase,pill});await shot(p,'reading785-'+phase);
-     if(phase==='fallback') {history('source-controlled fallback layout',{actualEngineSupports:pill?.supports});solid785(pill,{fallback:true});await activate(p,device,id);}
+     held785(before,after);const pill=await runtimePill(p);history('mutated pill geometry',{phase,pill});await shot(p,'reading785-'+phase);
+     if(phase==='fallback') {history('source-controlled fallback layout',{actualEngineSupports:pill?.supports});runtimeSolid785(pill,{fallback:true});await activate(p,device,id);}
      else if(phase==='pill-centre'&&!pill.supports)history('centre mutant unrun',{reason:'engine does not support anchor syntax; actual fallback measured separately'});
-     else rejected(()=>solid785(pill),phase==='pill-top'?/pill top/:phase==='pill-centre'?/pill centred/:phase==='pill-shadow'?/pill has shadow/:/pill surface is opaque/,phase);
+     else rejected(()=>runtimeSolid785(pill),phase==='pill-top'?/pill top/:phase==='pill-centre'?/pill centred/:phase==='pill-shadow'?/pill has shadow/:/pill surface is opaque/,phase);
     }
     history('runtime mutant caught or fallback verified',{phase,before,after});assert.deepEqual(p.errors,[]);
    } catch(error){throw await withDiagnostics785(error,async()=>{if(p)await failureImage(p,'reading785-mutant-'+phase+'-failure');history('runtime failure',{phase,error:error.stack});});} finally {
@@ -286,7 +304,17 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
    },async()=>{
     const restored=await control({method:'reading_785_runtime',phase:'restored'});assert.equal(restored.restored,true);assert.deepEqual(restored.hashes,receipt.candidate_hashes);history('runtime byte restored',{receipt:restored});
     let restoredPage;
-    try {const key='reading785-restored-'+phase+'-'+device+'-'+theme,ids=await seedTopic(key);restoredPage=await open(key,'laptop',key,ids.m13);await bind(restoredPage,restored);await until(()=>restoredPage.evaluate(E.ready),'restored candidate initial reads settle');await position(restoredPage,ids.m7,-90);const before=await restoredPage.evaluate(capture785);await arrival(restoredPage,key,key+'-new');await snapshot(restoredPage,'restored native control '+phase,before);const pill=await restoredPage.evaluate(pill785);history('restored native pill control',{phase,pill});solid785(pill);assert.deepEqual(restoredPage.errors,[]);}
+    try {
+     const key='reading785-restored-'+phase+'-'+device+'-'+theme,ids=await seedTopic(key,7);
+     restoredPage=await open(key,device,key,ids.m6);
+     const before=await startReading(restoredPage,ids,restored,theme);
+     await arrival(restoredPage,key,key+'-new');
+     await snapshot(restoredPage,'restored native control '+phase,before);
+     const pill=await runtimePill(restoredPage);
+     history('restored native pill control',{phase,pill});
+     runtimeSolid785(pill);
+     assert.deepEqual(restoredPage.errors,[]);
+    }
     catch(error){throw await withDiagnostics785(error,async()=>{if(restoredPage)await failureImage(restoredPage,'reading785-restored-'+phase+'-failure');history('restored control failure',{phase,error:error.stack});});}
     finally {if(restoredPage){await restoredPage.close();history('restored page closed',{phase});}}
    });
@@ -301,6 +329,26 @@ export async function withRestored785(mutant, restored) {
  try {await restored();} catch(error){errors.push(error);}
  if(errors.length===1)throw errors[0];
  if(errors.length>1)throw new AggregateError(errors,'item 785 mutant and restored control failed');
+}
+
+// The fixed topic header owns the top of the viewport while pinned.
+// Keep the 12px gap and the same 1px limit from its actual drawn edge.
+export function runtimeSolid785(pill,options) {
+ assert.ok(pill&&Number.isFinite(pill.top)&&Number.isFinite(pill.headerBottom),'drawn New above and viewport edge');
+ solid785({...pill,top:pill.top-pill.headerBottom},options);
+}
+
+// A dossier opening pages by a tuple, independently of the numeric
+// message cursor. The native press below must actually send this cursor.
+export function sendCursor785(opening,before,after) {
+ if(opening.roots){
+  assert.ok(opening.roots.length&&Array.isArray(opening.next)&&opening.next.length===3&&
+    opening.next.every(Number.isSafeInteger),'opening has a dossier cursor');
+ }else{
+  assert.ok(Number.isSafeInteger(opening.next),'opening has a message cursor');
+  for(const probe of [before,after])if(probe)assert.equal(probe.olderCursor,opening.next,'own send retains original older cursor');
+ }
+ if(before&&after)assert.equal(after.olderCursor,before.olderCursor,'own send retains original older cursor');
 }
 
 export function moreLanding785(state) {
