@@ -148,9 +148,12 @@ class ReadLeases(reader_fixture.ReaderCase):
         replacement = self.path.with_suffix('.replacement')
         with closing(sqlite3.connect(self.path, isolation_level=None)) as source:
             self.assertEqual(source.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0], 0)
+        # copyfile would otherwise create a group-readable database under umask 022.
+        replacement.touch(mode=0o600, exist_ok=False)
         shutil.copyfile(self.path, replacement)
         replacement.replace(self.path)
         self.assertNotEqual(record['db_inode'], self.path.stat().st_ino)
+        self.assertEqual(self.store.view('owner', 'actors', {})['error']['code'], 'AUTHORITY_CHANGED')
         record['db_inode'] = self.path.stat().st_ino
         anchor.write_text(json.dumps(record))
         third = self.read()
