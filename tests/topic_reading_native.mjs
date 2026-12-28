@@ -693,13 +693,23 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           await control({method:'private_writing', operation_id:topic+'-draft-'+key, topic_id:topic, message_id:ids[key], kind:'draft', body:drafts[key]});
         }
         const p = await open(topic,size,topic,ids.root,noteFaults,undefined,q=>q.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme',value:theme}]}));
-        const section = `#messages .reply-stack[data-stack="${ids.root}"] > .stack-toggle`;
-        assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.root))}).closest('.reply-stack').dataset.headOpen`),'false','root starts collapsed');
-        assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.root)+' > .note-corner')}).getClientRects().length`),0,'collapsed root exposes no corner');
-        assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(section)}).dataset.state`),'folded','fixture: native chevron starts at latest/unread');
-        await centre(p,section); await press(p,device,section);
-        await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(card(ids.root))}).closest('.reply-stack').dataset.headOpen==='true'`),'product: native chevron opens root');
-        observations.push({name:'reading '+name+' fixture reached native open dossier',branch,gesture:'chevron press',headOpen:true});
+        // A viewer's own note keeps its message whole even when the dossier is folded.
+        const section = `#messages .reply-stack[data-stack="${ids.root}"]`;
+        const selectors = ['root', 'covered', 'last'].map(key => card(ids[key]));
+        const noteFaces = () => p.evaluate(`(() => {
+          const stack = document.querySelector(${JSON.stringify(section)});
+          const whole = ${JSON.stringify(selectors)}.map(selector => {
+            const face = document.querySelector(selector);
+            const corner = face?.querySelector(':scope > .note-corner');
+            return Boolean(face && face.closest('.reply-stack') === stack && face.dataset.folded !== 'true' &&
+              face.dataset.earlier !== 'true' && corner?.getClientRects().length &&
+              getComputedStyle(corner).visibility === 'visible');
+          });
+          return {headOpen: stack?.dataset.headOpen === 'true', whole};
+        })()`);
+        const ready = {headOpen: true, whole: [true, true, true]};
+        await becomes(noteFaces, ready, 'fixture: the three noted cards are whole on opening the topic');
+        observations.push({name: 'reading ' + name + ' fixture opened with its note corners', branch, ...ready});
         const key = shape === 'B1-root' ? 'root' : 'covered';
         return {p,topic,ids,key,notes,drafts,corner:card(ids[key])+' > .note-corner'};
       };
