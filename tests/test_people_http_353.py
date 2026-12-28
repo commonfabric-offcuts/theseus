@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import hashlib
 import http.client
 import json
@@ -13,8 +14,11 @@ from urllib.parse import urlencode
 
 from aim_next import Store, passkey_helper
 from aim_next import store as store_module
+from aim_next.contract import Refusal, StoreError
+from aim_next.passkey_sign_in import HOUR
 from aim_next.people_http import COOKIE_NAME, bearer
 from aim_next.passkey_setup import encoded
+import sqlite3  # Load the managed binding through aim_next first.
 import test_people_http_352 as fixtures
 import test_store as storage_fixtures
 
@@ -103,20 +107,97 @@ class PeopleIdentityCase(unittest.TestCase):
         self.assertEqual(identity(first), identity(first))
         self.assertNotEqual(identity(first), identity(second))
 
-    def test_people_read_uses_one_session_connection_and_one_view_connection(self):
-        alice = self.signed('alice', 10)
+    def test_people_reads_use_separate_session_and_view_transactions_on_one_warm_handle(self):
+        alice, bob = self.signed('alice', 10), self.signed('bob', 20)
         view = {'name': 'capabilities', 'args': {}}
-        for path, payload in (('/api/bootstrap', None), ('/api/view', view)):
-            with self.subTest(path=path), \
-                    patch.object(store_module, '_connect', wraps=store_module._connect) as connections, \
-                    patch.object(store_module, '_read_connect', wraps=store_module._read_connect) as views:
-                status, _, raw = self.call(path, payload=payload, **alice)
-                self.assertEqual(status, 200, raw)
-                # Each request opens a private session connection and checks out
-                # one view. Only the first checkout needs a new SQLite handle.
-                views.assert_called_once()
-                self.assertEqual([call.kwargs.get('pooled', False) for call in connections.call_args_list],
-                                 [False, True] if path == '/api/bootstrap' else [False])
+        checkout = store_module._read_connect
+        leases = []
+
+        def observe(*args, **kwargs):
+            db, runtime = checkout(*args, **kwargs)
+            leases.append((db, db.in_transaction))
+            return db, runtime
+
+        with patch.object(store_module, '_read_connect', observe), \
+                patch.object(sqlite3, 'connect', wraps=sqlite3.connect) as opens:
+            for name, session in (('alice', alice), ('bob', bob)):
+                for path, payload in (('/api/bootstrap', None), ('/api/view', view)):
+                    with self.subTest(actor=name, path=path):
+                        leases.clear()
+                        status, _, raw = self.call(path, payload=payload, **session)
+                        self.assertEqual(status, 200, raw)
+                        if payload is None:
+                            self.assertEqual(json.loads(raw)['actor'], name)
+                        # Session validation must release its snapshot before the view.
+                        self.assertEqual(len(leases), 2)
+                        self.assertEqual(leases, [(leases[0][0], False)] * 2)
+                        opens.assert_called_once()
+
+        warm = leases[0][0]
+        self.store.sign_out_person(alice['cookie'])  # a separate writer
+        leases.clear()
+        with patch.object(store_module, '_read_connect', observe):
+            self.assertEqual(self.call('/api/bootstrap', **alice)[0], 401)
+        self.assertEqual(leases, [(warm, False)])
+        with self.assertRaises(sqlite3.ProgrammingError):
+            warm.execute('SELECT 1')
+        self.assertEqual(self.call('/api/bootstrap', **bob)[0], 200)
+
+    def test_people_pool_retains_four_session_and_two_view_handles_but_no_extras(self):
+        # Hold each lease until the whole wave has checked out. No timing
+        # assumptions about which request reaches a sign-in or view slot first.
+        self.assertIs(self.local.read_pool, self.people.read_pool)
+        with self.people.read_pool.serving(), self.store._authority.shared() as fence, \
+                patch.object(sqlite3, 'connect', wraps=sqlite3.connect) as opens:
+            for width, total in ((7, 7), (6, 7), (7, 8)):
+                with ExitStack() as leases:
+                    for _ in range(width):
+                        db, _ = store_module._read_connect(self.path, fence=fence)
+                        leases.callback(store_module.read_connections.finish, db, True)
+                self.assertEqual(opens.call_count, total)
+
+    def test_passkey_read_releases_its_snapshot_and_discards_failed_reads(self):
+        def inspect(db):
+            self.assertTrue(db.in_transaction)
+            cursor = db.execute('SELECT id FROM actors')
+            self.assertIsNotNone(cursor.fetchone())
+            return db, cursor
+
+        def write(db):
+            self.assertIs(db, warm)
+            db.execute('UPDATE person_sessions SET ended_ms=NULL WHERE 0')
+
+        with self.people.read_pool.serving():
+            warm, cursor = self.store._passkey_read(inspect)
+            self.assertFalse(warm.in_transaction)
+            with self.assertRaises(sqlite3.ProgrammingError):
+                cursor.fetchone()
+            # The next view may need to promote its transaction to a writer.
+            self.assertEqual(warm.execute('PRAGMA query_only').fetchone()[0], 0)
+            with self.assertRaises(StoreError) as refused:
+                self.store._passkey_read(write)
+            self.assertIn('readonly', str(refused.exception.__cause__))
+            with self.assertRaises(sqlite3.ProgrammingError):
+                warm.execute('SELECT 1')
+
+    def test_warm_session_touch_and_expiry_still_use_a_separate_writer(self):
+        token = self.seed_session('alice', 10)
+        issued = self.sql('SELECT created_ms FROM person_sessions')[0][0]
+        self.sql('UPDATE person_sessions SET expires_ms=?', (issued + 2 * HOUR,))
+        with self.people.read_pool.serving(), patch('aim_next.passkey_sign_in._now_ms') as now, \
+                patch.object(self.store, '_operator_write', wraps=self.store._operator_write) as writes:
+            now.return_value = issued + HOUR
+            self.assertEqual(self.store.read_person_session(token, touch=False)['last_used_ms'], issued)
+            writes.assert_not_called()
+            for _ in range(2):
+                self.assertEqual(self.store.read_person_session(token)['last_used_ms'], issued + HOUR)
+            writes.assert_called_once()
+            now.return_value = issued + 2 * HOUR
+            with self.assertRaises(Refusal) as expired:
+                self.store.read_person_session(token)
+            self.assertEqual(expired.exception.code, 'PERSON_SESSION_REQUIRED')
+            self.assertEqual(writes.call_count, 2)
+        self.assertEqual(self.sql('SELECT last_used_ms,end_reason FROM person_sessions'), [(issued + HOUR, 'expired')])
 
     def test_people_read_refuses_a_session_ended_after_arrival_in_the_view_transaction(self):
         alice = self.signed('alice', 10)

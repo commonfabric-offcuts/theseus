@@ -504,6 +504,14 @@ class OpeningReadTransport {
 
   dispatch() { this.row.tries++; }
 
+  openingCache(header) {
+    if (typeof header !== 'string' || header.length > 27) return;
+    const pairs = header.split(' ').map(value => value.split('/'));
+    if (pairs.length > 2 || !pairs.every(pair => pair.length === 2 &&
+        ['hit', 'miss', 'bypass'].includes(pair[0]) && ['hit', 'miss', 'mixed', 'bypass'].includes(pair[1]))) return;
+    this.cachePasses = pairs.map(([front, exchange]) => ({ front, exchange }));
+  }
+
   server(metric, ms) {
     const samples = metric === 'aim_admission' ? 'admission_samples' : 'store_samples';
     const duration = metric + '_ms';
@@ -634,6 +642,10 @@ export class TopicOpeningTiming {
     };
     transport.end = () => {
       ended = this.clock();
+      if (view === 'topic_opening' && transport.cachePasses &&
+          transport.row.tries === 1 && transport.row.store_samples === 1) {
+        transport.row.cache_passes = transport.cachePasses;
+      }
       end?.(ended);
     };
     if (foreground) capture();
@@ -698,8 +710,14 @@ export class TopicOpeningTiming {
       };
       // Renewal can report a rollback while paint, reads or stars are pending.
       // Older Core rejects the whole report if any new keys are present.
-      if (this.kind === 'cold' && build && build !== 'unversioned' &&
-          build === serverBuild && build === confirmedBuild?.()) {
+      const cacheReads = row.reads.filter(read => read.transport?.cache_passes);
+      const sameBuild = (this.kind === 'cold' || cacheReads.length) && build && build !== 'unversioned' &&
+        build === serverBuild && build === confirmedBuild?.();
+      // Reserve space for document phases and number formatting under Core's 48 KiB limit.
+      if (cacheReads.length && (outcome || !sameBuild || JSON.stringify(row).length > 47 * 1024)) {
+        for (const read of cacheReads) delete read.transport.cache_passes;
+      }
+      if (this.kind === 'cold' && sameBuild) {
         Object.assign(row, documentPhases(nav, row.elapsed_ms));
       }
       if (actions) await actions.reportOpening(row, send);

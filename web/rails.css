@@ -1055,12 +1055,40 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
    baseline so the topics and folders above and below it stay put. */
 #outline .ol-topics { position:relative }
 #outline :is(.ol-topics,.ol-folder)>.ol-rail-rename {
-  position:absolute;z-index:3;margin:0;transform:translateY(-50%);gap:0
+  position:absolute;z-index:var(--rail-rename-z-index,3);margin:0;transform:translateY(-50%);gap:0
 }
 #outline .ol-rail-rename[hidden] { display:none }
 #outline .ol-rail-rename input {
   box-sizing:border-box;min-height:0;height:var(--rail-rename-height,1.5rem);
   min-width:0;max-width:none;padding:0 0 0 1px;line-height:normal;font:inherit;border-radius:.35rem
+}
+#outline .ol-folder-draft-status {
+  position:absolute;inset-block-start:0;inset-inline-end:.15rem;z-index:var(--rail-rename-feedback-z-index,4);
+  padding:0 .25rem;border:0;background:transparent;opacity:.6
+}
+#outline .ol-folder-draft-error:not([hidden]) {
+  display:flex;align-items:center;margin:.15rem .15rem .2rem .5rem;
+  color:var(--alert);font-size:.75rem
+}
+#outline .ol-folder-draft-retry { padding-inline:.35rem;white-space:nowrap }
+#outline .ol-folder-draft-retry:hover { color:var(--ink) }
+/* At deep levels the error row can use some of its indent for the name.
+   The retry sits below the input, in the row's layout before its children. */
+#outline .ol-folder[data-folder-draft][data-folder-draft-error] {
+  margin-inline-start:min(0px, calc(100% - 10.5rem))
+}
+/* A wide root row can keep the retry beside the name without moving another draft. */
+@container (min-width:14rem) {
+  #outline .ol-folder:not(.ol-folder-body .ol-folder) > .ol-folder-draft-error:not([hidden]) {
+    position:absolute;inset-block-start:0;block-size:var(--folder-header-height);inset-inline-end:.15rem;
+    z-index:var(--rail-rename-feedback-z-index,4);margin:0
+  }
+  #outline .ol-folder[data-folder-open]:not(.ol-folder-body .ol-folder) > .ol-folder-draft-error > .ol-folder-draft-retry {
+    height:var(--folder-header-height);min-height:0;padding-block:0
+  }
+  #outline .ol-folder:not(.ol-folder-body .ol-folder)[data-folder-draft][data-folder-draft-error] > .ol-rail-rename {
+    max-width:calc(100% - 6.5rem)
+  }
 }
 #outline [data-rail-renaming] > :is(.ol-folder-title,.topic-rail-title) { visibility:hidden }
 #outline .ol-folder:has(>.ol-folder-name[data-rail-renaming])>.ol-folder-actions { visibility:hidden }
@@ -1184,6 +1212,7 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 /* The phone drawer scrolls as one tree. Keep the rail-wide wait button
    above both columns and below the fixed Close control. */
 @media(max-width:760px),(pointer:coarse){
+  #rail{--rail-rename-z-index:1;--rail-rename-feedback-z-index:2}
   #rail:not(.open) .ol-for-you{display:none}
   #rail.open:has(.ol-for-you){scroll-padding-top:calc(var(--drawer-top,.8rem) + var(--ol-for-you-height,60px) + .25rem)}
   #rail .ol-for-you{
