@@ -48,7 +48,9 @@ const MEASURE = W => `(W=>{
 // Only measure that invitation. Never use textarea contents to name a box.
 function measureCreation(scope, width) {
   const root = document.querySelector(scope);
-  const shown = e => e.getClientRects().length && getComputedStyle(e).visibility === 'visible';
+  // Contents of closed Advanced details can have layout boxes beneath
+  // the footer. Measure only painted elements, including the summary.
+  const shown = e => e.checkVisibility({ visibilityProperty: true }) && e.getClientRects().length;
   const boxes = selector => [...root.querySelectorAll(selector)].filter(shown).map(e => {
     const { x, y, width: w, height: h, right, bottom } = e.getBoundingClientRect();
     return { name: e.id || e.className || e.tagName, x, y, w, h, right, bottom };
@@ -251,12 +253,19 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     assert.ok(last.operation_id);
     return last;
   };
-  const registered = async (workspace, id, name) => {
+  const registered = async (p, workspace, id, name) => {
     const agents = (await view('actors', { kind: 'agent' })).items;
     const members = (await view('workspace_members', { workspace_id: workspace })).items;
     assert.deepEqual(agents.filter(a => a.id === id || a.name === name).map(a => [a.id, a.name]), [[id, name]]);
     assert.deepEqual(members.filter(a => a.actor_id === id || a.name === name).map(a => [a.actor_id, a.name, a.kind]),
       [[id, name, 'agent']], 'one team membership');
+    // The temporary setup card has a plain label. Wait for the actual
+    // roster card with its interactive name, including after a lost reply.
+    await until(() => p.evaluate(`(()=>{
+      const cards=document.querySelectorAll(${JSON.stringify(`.team-card[data-team-actor="${id}"]`)});
+      const title=cards[0]?.querySelector('.agent-card-header button.pill-name');
+      return cards.length===1 && title?.checkVisibility({visibilityProperty:true}) && title.textContent===${JSON.stringify(name)};
+    })()`), 'the team shows one roster card for the invited agent');
   };
   const promptReady = async (p, workspace, id, name) => {
     const prompt = footer(id) + ' ' + signIn;
@@ -267,7 +276,7 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
       field.value.includes(${JSON.stringify('Your Theseus ID is ' + id + ';')}) &&
       field.value.includes(${JSON.stringify('/' + id + '.profile.json. It is private:')}))(document.querySelector(${JSON.stringify(prompt)}))`),
       true, 'read-only prompt identifies this agent, harness and private profile');
-    await registered(workspace, id, name);
+    await registered(p, workspace, id, name);
     assert.deepEqual((await files()).filter(f => f.actor === id || f.name === id + '.profile.json'),
       [{ actor: id, name: id + '.profile.json', mode: '0o600', regular: true, mine: true }]);
     return prompt;
@@ -442,7 +451,7 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     await p.fail(p.held.splice(0, 1)[0]);
     const recovery = await checkRetry(p, id, 'The agent was added. Retry the saved request to write its sign-in file.');
     assert.ok(p.calls.some(({ payload }) => payload?.name === 'operation' && payload.args?.operation_id === first.operation_id));
-    await registered(workspace, id, name);
+    await registered(p, workspace, id, name);
     assert.deepEqual((await files()).filter(f => f.actor === id).map(f => f.mode), ['0o600']);
     await fits(p, 'a lost answer', recovery);
     assert.deepEqual(invitation(p, workspace, name), first, 'no automatic second invitation');
@@ -469,9 +478,8 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
       const first = invitation(p, workspace, name);
       const prior = await view('operation', { operation_id: first.operation_id });
       assert.deepEqual([prior.status, prior.recorded, prior.result.agent.id], ['committed', true, id]);
-      await registered(workspace, id, name);
+      await registered(p, workspace, id, name);
       assert.equal(await p.evaluate(`document.activeElement.matches(${JSON.stringify(setup(id))})`), true, 'focus follows the confirmed agent');
-      assert.ok((await text(p, setup(id))).includes(name));
       assert.deepEqual(await files(), before, 'no file was written');
       await fits(p, 'not written, Try again', recovery);
       await control({ method: 'sign_in_folder', writable: true });
