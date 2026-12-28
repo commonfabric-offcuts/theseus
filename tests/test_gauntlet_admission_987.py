@@ -112,6 +112,26 @@ else:
                 self.assertEqual(cursors.read_text().splitlines(), ['0', '100'])
                 cursors.unlink()
 
+    def test_2019_revision_change_cannot_mask_a_malformed_page(self):
+        moved = self.page()
+        moved['relevant_versions']['pipeline'] = 2
+        incomplete = moved.copy()
+        del incomplete['pieces']
+        for bad, reason in [(incomplete, 'answer is incomplete'),
+                            (dict(moved, pieces=[{}]), 'malformed piece'),
+                            (dict(moved, next_cursor=100), 'did not complete its pages'),
+                            (dict(moved, release_piece={}), 'unaccounted open release'),
+                            (dict(moved, facts={}), 'omitted its approved/unshipped facts')]:
+            with self.subTest(reason=reason), mock.patch('time.sleep') as sleep:
+                # A third read would erroneously authorize the candidate.
+                cursors = self.root/'cursors'
+                cursors.unlink(missing_ok=True)
+                self.pages([self.page(cursor=100), bad, self.page()])
+                with self.assertRaisesRegex(deploy.gauntlet_admission.Refused, reason):
+                    deploy.gauntlet_admission.approved(self.config, deploy.run)
+                sleep.assert_not_called()
+                self.assertEqual(cursors.read_text().splitlines(), ['0', '100'])
+
     def test_2019_preflight_retries_fresh_pages_and_reports_the_new_blocker(self):
         candidate = self.proposed_merge(self.base, self.head, 987)
         moved = self.page()

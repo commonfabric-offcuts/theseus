@@ -79,8 +79,11 @@ def _approved_pages(run, argv, binding, instance, outcome):
         versions = page.get('relevant_versions')
         version = versions.get('pipeline') if isinstance(versions, dict) else None
         require(type(version) is int and version > 0, _PIPELINE_CHANGED)
-        if expected is not None and version != expected:
-            return None
+        changed = expected is not None and version != expected
+        if changed:
+            # Validate this page in isolation before retrying. Its approvals,
+            # release and pieces need not agree with a different revision.
+            waiting, open_release, pieces = None, unseen, {}
         expected = version
         facts = page.get('facts') or {}
         numbers = facts.get('approved_waiting')
@@ -128,13 +131,16 @@ def _approved_pages(run, argv, binding, instance, outcome):
         else:
             require(page.get('release_piece') is None, 'The admission pipeline has an unaccounted open release')
         next_cursor = page['next_cursor']
+        if next_cursor is not None:
+            require(type(next_cursor) is int and next_cursor > cursor and next_cursor not in seen,
+                    'The admission pipeline did not complete its pages')
+        if changed:
+            return None
         if next_cursor is None:
             pending = waiting | (set(open_release['items']) if open_release else set())
             require(pending <= {n for p in pieces.values() for n in p['items']},
                     'The admission pipeline omitted an approved piece')
             return list(pieces.values()), pending, expected
-        require(type(next_cursor) is int and next_cursor > cursor and next_cursor not in seen,
-                'The admission pipeline did not complete its pages')
         seen.add(cursor); cursor = next_cursor
     raise Refused('The admission pipeline exceeded its bounded read; no judged work is authorized')
 
