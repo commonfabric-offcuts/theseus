@@ -5,6 +5,28 @@ const titleOf = row => row?.querySelector?.('.topic-rail-title')?.firstChild?.no
 const canRead = handles => handles?.current?.() !== false && handles?.readable?.() !== false &&
   handles?.topicReadAllowed?.() !== false && handles?.api?.token && !handles.api.signedOut;
 const key = handles => JSON.stringify(bindingOf(handles.bootstrap));
+const phoneHeader = doc => doc.defaultView.matchMedia?.('(max-width: 760px), (pointer: coarse)').matches;
+function phoneGlyph(doc, name, intent, captureNote) {
+  const icon = doc.createElement('span');
+  icon.className = 'preview-' + name;
+  icon.setAttribute('aria-hidden', 'true');
+  icon.append(glyph(name, doc, 22));
+  // The opening panel moves between page listener scopes. Keep the handler
+  // on the glyph itself and carry just one bit, never a link to the old page.
+  icon.onpointerdown = event => event.stopPropagation();
+  // Keep Tab from starting after the temporary panel at the end of the
+  // document. Cancelling pointerdown itself also cancels taps in WebKit.
+  icon.onmousedown = event => event.preventDefault();
+  icon.onclick = event => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (intent && icon.isConnected) {
+      intent.requested = true;
+      intent.current = captureNote?.();
+    }
+  };
+  return icon;
+}
 // A fast response can replace “Opening…” before the old tile finishes
 // fading. Until it is hidden, both the tile and its panel take up space.
 const pinsPending = pins => pins.querySelector(
@@ -21,6 +43,7 @@ export class TopicPanelSpace {
   close() {
     this.observer?.disconnect();
     this.observer = null;
+    this.visit?.ready?.disconnect();
     if (this.visit) {
       // A partial paint is not the height to reuse. An empty schedule can
       // settle without another resize, so check its state on departure.
@@ -33,10 +56,13 @@ export class TopicPanelSpace {
     }
     this.summarySpace?.remove();
     this.pinSpace?.remove();
+    if (this.visit?.noteHost) delete this.visit.noteHost.dataset.noteSlot;
+    this.noteSpace?.remove();
+    this.noteSpace = this.pendingNote = null;
     this.summarySpace = this.pinSpace = this.visit = null;
   }
 
-  open(bootstrap, topicId, { single, top, session }) {
+  open(bootstrap, topicId, { single, top, session, quietFeed, pendingNote, noteIntent, captureNote }) {
     this.close();
     const doc = this.doc, win = doc.defaultView;
     if (!win?.ResizeObserver) return;
@@ -63,14 +89,33 @@ export class TopicPanelSpace {
     if (top && !single) {
       summary.append(this.summarySpace = reserve('feed-summary-space', sizes.summary));
       if (sizes.summary) summary.style.setProperty('--restored-summary-height', sizes.summary + 'px');
+      else if (quietFeed) this.summarySpace.dataset.quiet = quietFeed;
     }
     if (top && sizes.pins) {
       pins.after(this.pinSpace = reserve('topic-pins-space', sizes.pins));
       pins.style.setProperty('--restored-pin-height', sizes.pins + 'px');
     }
+    // The composer alone can reveal Note. Keep a blank slot after refusal
+    // so the chip and menu do not move. A grant can precede editor mount.
+    if (pendingNote && (pendingNote.hidden || noteIntent?.requested) && phoneHeader(doc)) {
+      this.pendingNote = pendingNote;
+      visit.intent = noteIntent || {};
+      // A preview tap transfers to this visit. A later gesture or navigation
+      // takes priority, including when the user changes tabs on this page.
+      if (visit.intent.requested) visit.intent.current = captureNote?.();
+      visit.noteHost = pendingNote.closest('.phone-header-right');
+      if (visit.noteHost) visit.noteHost.dataset.noteSlot = '';
+      if (pendingNote.hidden) pendingNote.after(this.noteSpace = phoneGlyph(doc, 'draft', visit.intent, captureNote));
+    }
     this.observer = new win.ResizeObserver(entries => {
-      if (visit !== this.visit || id !== layout()) return;
+      if (visit !== this.visit) return;
+      const sameLayout = id === layout();
       for (const { target, borderBoxSize } of entries) {
+        if (target === pendingNote) {
+          if (!target.hidden && target === this.pendingNote) this.revealNote(target);
+          continue;
+        }
+        if (!sameLayout) continue;
         const height = borderBoxSize?.[0]?.blockSize;
         if (!(height > 0)) continue;
         // The tile can disappear between this observation and departure.
@@ -81,6 +126,41 @@ export class TopicPanelSpace {
     });
     this.observer.observe(pins);
     this.observer.observe(summary);
+    if (this.pendingNote) this.observer.observe(this.pendingNote);
+  }
+
+  allowNoteSpace(button, allowed) {
+    if (button && this.pendingNote === button) this.visit.allowed = allowed;
+  }
+
+  revealNote(button) {
+    const visit = this.visit;
+    const requested = visit.intent.requested && visit.intent.current?.() !== false && visit.allowed?.() && button.isConnected &&
+      !button.hidden && phoneHeader(this.doc) && button.getAttribute('aria-expanded') !== 'true';
+    // Permission reveals the button. Composer readiness can change later
+    // without resizing it. Observe only this visit's queued tap.
+    if (requested && button.disabled) {
+      if (!visit.ready) {
+        this.noteSpace?.remove();
+        this.noteSpace = null;
+        visit.ready = new this.doc.defaultView.MutationObserver(() => {
+          if (visit === this.visit && button === this.pendingNote) this.revealNote(button);
+        });
+        visit.ready.observe(button, { attributeFilter: ['disabled', 'hidden', 'aria-expanded'] });
+      }
+      return;
+    }
+    this.clearNoteSpace(button);
+    if (requested) button.click();
+  }
+
+  clearNoteSpace(button) {
+    if (!button || this.pendingNote !== button) return;
+    this.observer.unobserve?.(button);
+    this.visit.ready?.disconnect();
+    this.visit.ready = this.visit.intent = this.visit.allowed = null;
+    this.noteSpace?.remove();
+    this.noteSpace = this.pendingNote = null;
   }
 
   pinsReady(confirmed) {
@@ -99,8 +179,9 @@ export class TopicPanelSpace {
 // title. Retiring a page discards the feed. A text copy would lose quote
 // context and shift the first dossier when the authorized page arrives.
 export class TopicPreview {
-  constructor(doc) {
+  constructor(doc, listen = (target, ...args) => target.addEventListener?.(...args)) {
     this.doc = doc;
+    this.listen = listen;
   }
   clear() {
     const invalidate = this.onInvalidate;
@@ -109,6 +190,8 @@ export class TopicPreview {
   }
   close() {
     this.onInvalidate = null;
+    this.previewInput?.abort();
+    this.previewInput = this.note = null;
     this.observer?.disconnect();
     this.observer = null;
     if (!this.panel) return;
@@ -117,6 +200,11 @@ export class TopicPreview {
     this.panel.remove();
     this.panel = null;
     this.doc.documentElement.removeAttribute('data-topic-preview');
+  }
+  noteFor(bootstrap, id, token) {
+    if (this.arriving && this.panel?.dataset.previewTopic === id && this.note?.token === token &&
+        this.note?.reader === key({ bootstrap })) return this.note.intent;
+    return null;
   }
   show(handles, row, onInvalidate) {
     this.close();
@@ -133,6 +221,22 @@ export class TopicPreview {
     const panel = this.panel = make('section', 'topic-preview');
     panel.dataset.previewTopic = id;
     panel.setAttribute('role', 'status');
+    // The incoming header is rebuilt during transfer. Keep the phone glyphs
+    // in the preview itself, with no source actions or destination authority.
+    if (phoneHeader(doc)) {
+      const controls = make('div', 'preview-phone-controls');
+      controls.setAttribute('aria-hidden', 'true');
+      // The preview spans both page scopes. Use the shell's listener until
+      // close so a gesture during a fallback read also cancels the tap.
+      const intent = {};
+      this.note = { reader, token, intent };
+      this.previewInput = new AbortController();
+      const cancel = () => { intent.requested = false; };
+      for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart'])
+        this.listen(doc, type, cancel, { capture: true, passive: true, signal: this.previewInput.signal });
+      controls.append(phoneGlyph(doc, 'draft', this.note.intent), phoneGlyph(doc, 'right-rail'));
+      panel.append(controls);
+    }
     const crumb = row.closest('.ol-outcome')?.querySelector('.ol-title')?.textContent;
     const tabs = make('div', 'topic-header-tabs');
     for (const label of ['Feed', 'Agents', 'Knowledge']) {

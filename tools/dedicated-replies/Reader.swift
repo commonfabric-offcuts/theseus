@@ -108,6 +108,8 @@ final class Reader {
         var savedFault: SavedFault?
         var ledger: Ledger?
         var shared: Directory?
+        var pending: Spool?
+        var candidates: Directory?
         var generation: Int64 = 0
         let now = clock()
         let deadline = now + leaseMS
@@ -143,8 +145,9 @@ final class Reader {
             }
             try validateGroup()
             let spool = try Spool(paths, store, replies: replies, expired: expired)
+            pending = spool
             let (policy, raw) = try Policy.load(dir, paths.host)
-            let fingerprint = digest(raw)
+            let fingerprint = try policy.consentFingerprint()
             generation = max(generation, policy.generation)
             let existing = try spool.replies.read("status.json", limit: 256)
             let prior = try existing.map(Lease.parse)
@@ -158,6 +161,7 @@ final class Reader {
                 try store.save(stopped)
                 previous = stopped
             }
+            candidates = try paths.candidatesDirectory(required: policy.enabled && policy.groups != nil)
             guard policy.enabled else {
                 try lease(spool.replies, false, generation, now)
                 let first = previous?.generation == generation ? previous?.first_fault : nil
@@ -165,6 +169,7 @@ final class Reader {
                                                 first: first ?? FirstFault(code: .paused, at_ms: now))
                 try store.save(paused)
                 try spool.sweep(discard: true)
+                if let candidates { try Candidate.sync(candidates, [:]) }
                 try health(dir, .paused, now, expired: expired, diagnostic: paused.diagnostic)
                 return .paused
             }
@@ -175,13 +180,21 @@ final class Reader {
                 try dir.recheck()
                 try spool.replies.recheck()
                 try spool.acks.recheck()
+                try candidates?.recheck()
                 try messages.recheck()
-                try require(try Policy.load(dir, paths.host).1 == raw, .changedIdentity)
+                try require(try Policy.read(dir) == raw, .changedIdentity)
                 if let expectedLease {
                     try require(try replies.read("status.json", limit: 256) == expectedLease, .staleConsent)
                 }
                 let current = clock()
                 try require(current >= now && current < deadline, .staleConsent)
+            }
+
+            func discover(_ messages: Messages) throws {
+                guard let candidates else { return }
+                let current = try messages.discover(policy, now: now)
+                try verify(messages)
+                try Candidate.sync(candidates, current)
             }
 
             try require(policy.generation == generation, .staleConsent)
@@ -190,12 +203,15 @@ final class Reader {
                 // only once a read-only snapshot can establish its boundary.
                 if let prior { try lease(spool.replies, false, prior.generation, now) }
                 try spool.sweep(discard: true)
+                if let candidates { try Candidate.sync(candidates, [:]) }
                 let messages = try Messages(paths)
+                try discover(messages)
                 try verify(messages)
                 let activation = clock()
-                let state = Checkpoint(generation: generation, policy: fingerprint, store: messages.identity,
+                var state = Checkpoint(generation: generation, policy: fingerprint, store: messages.identity,
                                        activation: activation, boundary: messages.high, checked: now,
                                        cursor: messages.high, high: messages.high, active: true)
+                state.reconcileGroups(policy)
                 try store.save(state)
                 #if OFFLINE
                 interruptFixture("after_activation_save")
@@ -226,7 +242,9 @@ final class Reader {
             let lapsed = now >= prior.expires_ms
             let skip = lapsed && policy.lapse == .skip
             try verify(messages)
-            try spool.sweep(discard: skip)
+            let continuing = state.reconcileGroups(policy)
+            try spool.sweep(discard: skip, continuing: continuing)
+            try discover(messages)
             if skip {
                 state.activation = snapshotTime
                 state.boundary = messages.high
@@ -283,7 +301,7 @@ final class Reader {
         } catch {
             let failure = error as? Fault ?? .database
             if failure == .busy, let dir = locked, let retryPolicy,
-               (try? Policy.load(dir, paths.host).1) == retryPolicy {
+               (try? Policy.read(dir)) == retryPolicy {
                 // An expired grant remains expired while the snapshot is busy.
                 // The regular timer can try recovery even after fast retries end.
                 busyUntil = publicExpiry
@@ -327,6 +345,10 @@ final class Reader {
             }
             if let replies {
                 _ = try? lease(replies, false, max(1, generation), now)
+            }
+            if failure == .changedIdentity {
+                try? pending?.sweep(discard: true)
+                if let candidates { try? Candidate.sync(candidates, [:]) }
             }
             blockedGeneration = max(blockedGeneration, generation)
             return failure
