@@ -62,6 +62,35 @@ test('1824 first visit and return show the same opening cue without copying mess
   assert.equal(preview.panel, null);
 });
 
+test('1882 phone opening keeps only decorative glyphs during transfer and removes them with the preview', () => {
+  const { preview, handles, row } = fixture();
+  const doc = preview.doc;
+  doc.defaultView.matchMedia = () => ({ matches: true });
+  preview.show(handles, row);
+  const controls = preview.panel.querySelector('.preview-phone-controls');
+  assert.equal(controls.getAttribute('aria-hidden'), 'true');
+  assert.ok(controls.querySelector('.preview-draft').querySelector('svg'));
+  assert.ok(controls.querySelector('.preview-right-rail').querySelector('svg'));
+  assert.equal(controls.querySelector('button, a, [tabindex], [id]'), null);
+  const tap = { preventDefault() {}, stopPropagation() {} };
+  controls.querySelector('.preview-draft').onclick(tap);
+  assert.equal(preview.noteFor(handles.bootstrap, 't', 'here'), null, 'admission is still pending');
+  doc.body.replaceChildren();
+  preview.transfer();
+  assert.equal(controls.isConnected, true);
+  assert.equal(preview.noteFor(handles.bootstrap, 't', 'here').requested, true);
+  assert.equal(preview.noteFor(handles.bootstrap, 'other', 'here'), null);
+  assert.equal(preview.noteFor(handles.bootstrap, 't', 'new'), null);
+  assert.equal(preview.noteFor({ ...handles.bootstrap, actor: 'other' }, 't', 'here'), null);
+  preview.close();
+  assert.equal(preview.noteFor(handles.bootstrap, 't', 'here'), null);
+  assert.equal(controls.isConnected, false);
+  doc.defaultView.matchMedia = () => ({ matches: false });
+  preview.show(handles, row);
+  assert.equal(preview.panel.querySelector('.preview-phone-controls'), null);
+  preview.close();
+});
+
 test('1824 changing token, reader or authority while opening withdraws the provisional title', () => {
   for (const change of [h => h.api.token = 'elsewhere', h => h.bootstrap.actor = 'other',
     h => h.bootstrap.authority.authority_epoch++]) {

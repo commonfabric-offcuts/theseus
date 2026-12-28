@@ -13715,7 +13715,16 @@ async function initialize() {
     // previous unscrolled selection returns to the top of the page.
     const top = !anchored && !pageAnchor && !route.act && !atUnread && !atLatest && !atWaiting &&
       !hasSavedPlace && (single ? place?.single && place.atTop : place?.atTop || !messageAnswer.oldest_unread);
-    shell.topicPanels?.open(bootstrap, topic.id, { single, top, session: shell.peopleMoveEpoch });
+    // The opening counts can predict the compact, caught-up Feed before
+    // the deferred headline, Dock and schedule arrive. A measured visit wins.
+    const counts = messageAnswer.counts;
+    const quietFeed = shell.inPlaceRun && topic.kind === 'topic' &&
+      !topic.archived && !topic.replaced_by && !outcomeReached && !messageAnswer.oldest_unread &&
+      counts?.open > 0 && counts.wait_counts?.questions === 0 && counts.wait_counts.to_accept === 0;
+    // Only the deferred notebook response grants writing.
+    const pendingNote = shell.inPlaceRun && opening && !partner && !outcomeReached ? headerNote : null;
+    shell.topicPanels?.open(bootstrap, topic.id, { single, top, session: shell.peopleMoveEpoch, quietFeed, pendingNote,
+      noteIntent: pendingNote && shell.topicPreview?.noteFor?.(bootstrap, topic.id, api.token) });
   }
   if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
   else views.messagesPage(messageAnswer, { initial: true });
@@ -13793,7 +13802,7 @@ async function initialize() {
   const firstReading = Promise.allSettled([run(loadMarks), run(initialLanding)]).then(() => { laidOut = true; noteRead(); });
   let openingNotebook = memoryAnswer ? Promise.resolve(memoryAnswer) : null;
   if (opening) {
-    const cancel = new AbortController(), access = listAccessEpoch;
+    const cancel = new AbortController(), access = listAccessEpoch, noteToken = api.token;
     const current = () => !cancel.signal.aborted && !retired && !registry.disposed && !topicUnavailable &&
       !authorityReviewPending() && listAccessEpoch === access;
     window.addEventListener('pagehide', () => cancel.abort(), { once: true });
@@ -13807,9 +13816,14 @@ async function initialize() {
     const openingMembers = run(() => refreshMembers(optional));
     run(async () => {
       const memory = await openingNotebook;
+      if (!current() || memory?.reader_may_write !== true) shell.topicPanels?.clearNoteSpace(headerNote);
       if (!current()) return;
       if (memory) {
         inline.callbacks.notebook.mayWrite = memory.reader_may_write === true;
+        if (inline.callbacks.notebook.mayWrite) shell.topicPanels?.allowNoteSpace(headerNote, () =>
+          current() && shell.page === thisRun && !shell.owed && !shell.leaving && !shell.peopleFenced &&
+          !shell.topicPreview?.panel && !api.signedOut && api.token === noteToken && !freshness?.stopped &&
+          !inline.sheet?.open && inline.callbacks.notebook.mayWrite === true);
         if (!views.memoryTail) keepListAnchor(() => views.memoryPage(memory, { initial: true }));
         inline.paintStatus();
       }
