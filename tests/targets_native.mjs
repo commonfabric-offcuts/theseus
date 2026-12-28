@@ -493,32 +493,64 @@ export async function targetsChecks({ check, page, until, control, view, facts, 
     const mine = (await control({ method: 'agent_message', operation_id: `targets-quill-${++serial}`, topic_id: 'tg-quill-notes', source: 'topic',
       sender: 'person', body: 'Trimmed the goose feathers.' })).result.message_id;
     const words = `#messages .message-card[data-id="${mine}"] > .message-preview`;
-    // The ⋯ of the person's own message, from the bar its words light under the pointer: its items' words.
-    const menu = async p => {
+    // The bar belongs to the lit card. Edit and Copy Link are glyphs in its palette.
+    const menu = async (p, editable) => {
+      const more = '.message-bar:not([hidden]) [data-act=more]';
+      const lit = `#messages .message-card.lit[data-id="${mine}"]`;
       await p.evaluate(`document.querySelector(${JSON.stringify(words)}).scrollIntoView({block:'center'})`);
+      // Opening can move the message after the first layout. Let the words
+      // hold the native hover point across paints before moving the pointer.
+      await until(() => p.evaluate(`(async () => {
+        const preview = document.querySelector(${JSON.stringify(words)});
+        if (!preview || document.fonts.status === 'loading') return false;
+        const before = preview.getBoundingClientRect();
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const box = preview.getBoundingClientRect();
+        return ['x', 'y', 'width', 'height'].every(k => before[k] === box[k]) &&
+          preview.contains(document.elementFromPoint(box.x + Math.min(12, box.width / 2), box.y + Math.min(12, box.height / 2)));
+      })()`), 'the seeded words hold their place under the pointer');
       await p.point(words, 'move');
-      await until(() => p.evaluate(`[...document.querySelectorAll('#messages .lit[data-id]')].some(e=>e.dataset.id===${JSON.stringify(mine)})
-        && Boolean(document.querySelector('.message-bar:not([hidden]) [data-act=more]')?.getClientRects().length)`), 'the message lights with its bar');
-      await p.point('.message-bar [data-act=more]');
-      await until(() => p.evaluate(`Boolean(document.querySelector('.message-menu-list'))`), 'its ⋯ opens');
-      const items = await p.evaluate(`[...document.querySelectorAll('.message-menu-list button')].map(b=>b.firstChild.textContent)`);
+      await until(() => p.evaluate(`document.querySelector('${lit}')?.getClientRects().length &&
+        document.querySelectorAll('${more}').length === 1 && document.querySelector('${more}').getClientRects().length`),
+      'the seeded message lights with its bar');
+      await p.point(more);
+      const items = await until(() => p.evaluate(`(() => {
+        const card = document.querySelector('${lit}');
+        const stack = card?.closest('.reply-stack[data-unframed=true]');
+        const byline = stack?.querySelector(':scope > .stack-tools');
+        if (!card || (byline && stack.dataset.dossier !== card.dataset.id)) return null;
+        const menus = [...document.querySelectorAll('body > .message-menu-list[role=menu]')].filter(m => m.getClientRects().length);
+        if (document.querySelector('${more}')?.getAttribute('aria-expanded') !== 'true' || menus.length !== 1
+            || !menus[0].classList.contains('menu-palette')
+            || menus[0].getAttribute('aria-label') !== (byline ? 'This dossier' : 'This message')) return null;
+        const buttons = [...menus[0].querySelectorAll('button')];
+        const live = b => !b.matches(':disabled,[aria-disabled=true]') && !b.closest('[inert],[aria-hidden=true]')
+          && b.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+          && [...b.getClientRects()].some(r => r.width > 0 && r.height > 0);
+        return {
+          edit: buttons.filter(b => b.dataset.menuLabel === 'Edit' || b.dataset.menuKey === 'Edit'
+            || b.getAttribute('aria-label') === 'Edit' || b.textContent.trim() === 'Edit').map(b =>
+              b.dataset.menuLabel === 'Edit' && b.getAttribute('aria-label') === 'Edit' && live(b)),
+          copy: buttons.some(b => b.dataset.menuLabel === 'Copy Link' && live(b))
+        };
+      })()`), 'the seeded message opens its own menu');
+      assert.deepEqual(items.edit, editable ? [true] : [], editable
+        ? 'one labelled, enabled Edit is visible on the open outcome' : 'an ended outcome offers no Edit, even disabled');
+      if (!editable) assert.ok(items.copy, 'the ended message still offers Copy Link');
       await p.key('Escape');
       await until(() => p.evaluate(`!document.querySelector('.message-menu-list')`), 'Escape closes it');
-      return items;
     };
     const kept = p => until(() => p.evaluate(`(h=>h&&!h.hidden&&h.getClientRects().length?h.textContent:null)(document.getElementById('outcome-kept'))`), 'the topic says it is kept to read');
     const first = await open('targets-edit-open', '/?topic=tg-quill-notes');
     await ready(first);
-    assert.ok((await menu(first)).includes('Edit'), 'open, the person\'s own message offers Edit');
+    await menu(first, true);
     for (const [state, theme] of [['archived', 'light'], ['completed', 'dark']]) {
       await act('outcome.end_set', { state }, { workspace_id: 'tg-quill' });
       const p = await open(`targets-edit-${state}`, '/?topic=tg-quill-notes', 'laptop', theme);
       await ready(p);
       // The line shows once the page has read the outcome's light, which is also what tells the page it is kept to read.
       assert.match(await kept(p), state === 'archived' ? /^This outcome is archived; its topics are kept to read/ : /^This outcome was completed/);
-      const items = await menu(p);
-      assert.ok(items.includes('Copy Link'), `${state}: the ⋯ opens with its other items: ${items.join(', ')}`);
-      assert.equal(items.includes('Edit'), false, `${state}: the person\'s own message offers no Edit: ${items.join(', ')}`);
+      await menu(p, false);
       await shot(p, `targets-edit-${state}-laptop-${theme}`);
       assert.deepEqual(p.errors, []);
       await act('outcome.end_set', { state: 'open' }, { workspace_id: 'tg-quill' });
