@@ -158,11 +158,19 @@ class PeopleLiveCase(unittest.TestCase):
             feed._wake_all()
         self.assert_closed(client)
 
+    def open_before_exclusive_writer(self, session, *, first_snapshot=True):
+        # SQLite exclusive locking mode requires even idle WAL handles to
+        # close. Restore normal pooling before taking the real writer lock.
+        with patch.object(self.people.read_pool, 'idle_limit', 0):
+            status, client = self.open(session)
+            self.assertEqual(status, 101)
+            if first_snapshot:
+                self.line(client)
+            return client
+
     def test_busy_session_check_waits_without_dropping_a_healthy_stream(self):
         alice = self.signed('alice', 10)
-        status, client = self.open(alice)
-        self.assertEqual(status, 101)
-        self.line(client)
+        client = self.open_before_exclusive_writer(alice)
         busy = Event()
         actual = server.person_snapshot
 
@@ -188,9 +196,7 @@ class PeopleLiveCase(unittest.TestCase):
 
     def test_a_client_can_close_while_its_session_check_is_busy(self):
         alice = self.signed('alice', 10)
-        status, client = self.open(alice)
-        self.assertEqual(status, 101)
-        self.line(client)
+        client = self.open_before_exclusive_writer(alice)
         busy, released = Event(), Event()
         feed = self.people.live_feed
         check, unsubscribe = server.person_snapshot, feed.unsubscribe
@@ -232,8 +238,7 @@ class PeopleLiveCase(unittest.TestCase):
                 raise
 
         with patch.object(server, 'SESSION_MAX_IDLE', 1000), patch.object(server, 'person_snapshot', side_effect=initial):
-            status, client = self.open(alice)
-            self.assertEqual(status, 101)
+            client = self.open_before_exclusive_writer(alice, first_snapshot=False)
             with closing(sqlite3.connect(self.path)) as writer:
                 writer.execute('PRAGMA locking_mode=EXCLUSIVE')
                 writer.execute('BEGIN EXCLUSIVE')
