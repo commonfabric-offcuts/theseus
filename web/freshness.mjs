@@ -94,6 +94,57 @@ export function scopedChangesPage(answer, bootstrap, scope, input = null) {
 }
 export const changesPage = (answer, bootstrap, topicId, input = null) => scopedChangesPage(answer, bootstrap, { kind: 'topic', id: topicId }, input);
 
+// Collect the first pages owed by listeners in this turn. The batch is closed
+// before the request starts. A subsequent invalidation always gets a new read.
+// Each listener still owns its own continuation, checkpoint and dirty state.
+export function changeWindows(live, bootstrap, read, defer = f => setTimeout(f, 0)) {
+  let collecting;
+  async function dispatch(batch) {
+    if (collecting === batch) collecting = null;
+    const windows = [...batch.windows.values()];
+    if (!live.connected || live.opened !== batch.opened || !windows.length || windows.length > 100) return null;
+    let answer;
+    try {
+      answer = checkedView(await read({ windows, limit: 50 }), bootstrap.instance_id);
+    } catch (error) {
+      // A stale or denied auxiliary scope must not retire a different topic.
+      // Older servers can also refuse the optional per-window fields.
+      const code = readFailure(error).code;
+      if (['INVALID_ARGUMENT', 'RESYNC_REQUIRED', 'FORBIDDEN', 'NOT_FOUND', 'VIEW_TOO_LARGE'].includes(code)) return null;
+      throw error;
+    }
+    if (!live.connected || live.opened !== batch.opened) return null;
+    if (!Array.isArray(answer.windows) || answer.windows.length !== windows.length)
+      throw diagnostic('The server returned an incomplete set of change windows.');
+    const pages = new Map();
+    for (const [i, { scope, cursor }] of windows.entries()) {
+      const page = scopedChangesPage(answer.windows[i], bootstrap, scope, cursor);
+      pages.set(JSON.stringify(cursor), page);
+    }
+    return cursor => pages.get(JSON.stringify(cursor));
+  }
+  return requests => {
+    if (!live.connected || !requests.length) return null;
+    if (!collecting || collecting.seq !== live.seq || collecting.opened !== live.opened) {
+      const batch = collecting = { seq: live.seq, opened: live.opened, windows: new Map() };
+      batch.answer = new Promise(resolve => defer(() => resolve(dispatch(batch))));
+    }
+    for (const { scope, cursor, topic_knowledge } of requests) {
+      if (!cursor || cursor.kind !== 'checkpoint' || !equal(cursor.scope, scope)) continue;
+      const key = JSON.stringify(scope);
+      let window = collecting.windows.get(key);
+      // Never synthesize a new cursor or borrow one from a different reader.
+      // A listener behind or ahead of the group reads its own original window.
+      if (!window) {
+        window = { scope, cursor, ...(scope.kind === 'actor' && { delivery_topics: true }) };
+        collecting.windows.set(key, window);
+      }
+      if (topic_knowledge && equal(window.cursor, cursor)) window.topic_knowledge = true;
+    }
+    return collecting.answer;
+  };
+}
+
 export async function initialViews({ api, bootstrap, topicId, load }) {
   let checkpoint = null;
   if (supportsAdmission(bootstrap)) {
@@ -250,11 +301,11 @@ export class Freshness {
   // stands at the newest commit anywhere when it was read, so while the
   // topic's is no further on than the reader's own, nothing can have been
   // whispered since, and an idle page reads one scope a pass, as before.
-  async readWhispers(read, current) {
+  async readWhispers(read, current, pages) {
     let input = this.actorCheckpoint;
     if (!input || this.continuation || Math.max(this.checkpoint.after_seq, this.actorTarget) <= input.after_seq) return;
     while (input && current()) {
-      const answer = actorPage(await read('changes', { scope: actorScope(this.bootstrap), limit: 50, cursor: input }), this.bootstrap, input);
+      const answer = actorPage(pages?.(input) ?? await read('changes', { scope: actorScope(this.bootstrap), limit: 50, cursor: input }), this.bootstrap, input);
       if (!current()) return;
       this.actorChanges(answer.items);
       const files = new Map(), fileWorkspaces = new Map(), taggedTopics = new Set(), taggedWorkspaces = new Set();
@@ -385,14 +436,17 @@ export class Freshness {
           const input = this.continuation ?? this.checkpoint;
           const args = { scope: { kind: 'topic', id: this.topicId }, limit: 50, cursor: input };
           if (this.topicKnowledge) args.topic_knowledge = true;
-          const answer = changesPage(await read('changes', args), this.bootstrap, this.topicId, input);
+          const pages = !this.continuation && this.live?.changePages
+            ? await this.live.changePages([args, { scope: actorScope(this.bootstrap), cursor: this.actorCheckpoint }]) : null;
+          if (!current()) return;
+          const answer = changesPage(pages?.(input) ?? await read('changes', args), this.bootstrap, this.topicId, input);
           for (const item of answer.items) for (const entry of this.keys(item)) this.invalidate(entry.key, entry.version);
           // Recording every invalidation precedes checkpoint progress; resource
           // success is independent and failures remain in the dirty map.
           if (answer.has_more) this.continuation = copy(answer.continuation);
           else { this.checkpoint = copy(answer.checkpoint); this.continuation = null; }
           readingActor = true;
-          await this.readWhispers(read, current);
+          await this.readWhispers(read, current, pages);
           readingActor = false;
           if (!this.continuation && current() && this.actorCheckpoint?.after_seq >= this.checkpoint.after_seq) {
             this.classifiedContent = this.classifyingContent;

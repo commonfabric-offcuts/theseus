@@ -492,7 +492,7 @@ export class OutlineRail {
     }
     this.unlisten?.();
     const run = this.run, current = () => this.handles === handles && this.run === run;
-    this.sidebarChanges = new SidebarChanges({ bootstrap, current, invalidatePreview: handles.invalidatePreview,
+    this.sidebarChanges = new SidebarChanges({ live: handles.live, bootstrap, current, invalidatePreview: handles.invalidatePreview,
       read: (name, args, readClass) => handles.view(name, args, readClass), context: () => this.changeContext(),
       outcomesKey: this.outcomesKey, actorCheckpoint: handles.outlineActorCheckpoint,
       workspaceCheckpoint: handles.outlineWorkspaceCheckpoint, onMemoryStars: handles.onMemoryStars });
@@ -1065,7 +1065,7 @@ export class OutlineRail {
       }
       this.failed = error; this.listRead = true; this.paint(); this.restoreSnapshotScroll(true); return false;
     }
-    if (wants('people') || wants('outcomes') || wants('counts') || wants('following')) this.peopleRail?.refresh(handles);
+    if (wants('people') || wants('outcomes') || (wants('counts') && !dirty?.agentPostsOnly) || wants('following')) this.peopleRail?.refresh(handles);
     this.listRead = true;
     this.restored = false;
     this.paint();

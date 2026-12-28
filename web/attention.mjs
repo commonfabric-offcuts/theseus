@@ -28,6 +28,7 @@ export class Attention {
     this.baseTitle = doc.title; this.after = Number.isSafeInteger(after) ? after : null; this.last = null; this.here = null;
     // lastHere: the outcome the last answer was read about, null when none.
     this.lastHere = null;
+    this.hiddenTimer = null;
     this.reads = new ChangeRefresh((trigger, signal) => this.load(trigger, signal), current, clock);
     this.unread = 0; this.addressed = 0; this.listeners = new Set();
   }
@@ -48,6 +49,15 @@ export class Attention {
       // its failure until a view succeeds, even if the initial hint matches.
       if (!this.retryHint && (previous === key || event.initial && !refreshesContent(event) && !refreshesReading(event))) return;
       if (Number.isSafeInteger(this.last?.commit_seq) && this.last.commit_seq >= event.seq) return;
+      // While hidden, coalesce title updates but never delay actual system
+      // notifications. A foreground refresh consumes the pending timer.
+      if (this.doc.hidden && this.notifications?.permission !== 'granted') {
+        this.hiddenTimer ??= this.reads.timers.setTimeout(() => {
+          this.hiddenTimer = null;
+          if (this.current()) this.refresh('commit');
+        }, 5000);
+        return;
+      }
       return this.refresh(refreshesReading(event) && !refreshesContent(event) ? 'reading' : 'commit');
     }
     // Unsupported or malformed hints leave the old invalidation path intact.
@@ -55,7 +65,11 @@ export class Attention {
     if (refreshesReading(event)) return this.refresh('reading');
   }
   get running() { return this.reads.running; }
-  refresh(trigger = 'initial') { return this.reads.request(trigger); }
+  refresh(trigger = 'initial') {
+    if (this.hiddenTimer !== null) this.reads.timers.clearTimeout(this.hiddenTimer);
+    this.hiddenTimer = null;
+    return this.reads.request(trigger);
+  }
   async load(openingTrigger, signal) {
     let answer;
     const options = signal ? { readClass: 'background', retryBusy: false, signal, openingTrigger }

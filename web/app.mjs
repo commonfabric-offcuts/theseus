@@ -75,7 +75,7 @@ import { currentImages, samePin, uploadWork, refusedCopyAtDraft, refusedAtDraft 
 import { typingField } from './writing-input.mjs';
 import { captureInteraction, interactionTarget, observeFlowChildren, trackInteractionLayout, watchReadingIntent } from './interaction-anchor.mjs';
 import { continuingWheelSwipe } from './message-fold-swipe.mjs';
-import { Freshness, initialViews, actorBaseline, readFailure, checkedView, bindingOf, changesPage } from './freshness.mjs';
+import { Freshness, changeWindows, initialViews, actorBaseline, readFailure, checkedView, bindingOf, changesPage } from './freshness.mjs';
 import { OutcomeChanges, outcomeReads } from './outcome-refresh.mjs';
 import { OutlineReturn } from './outline-return.mjs';
 import { recordedActionRefresh } from './recorded-refresh.mjs';
@@ -11513,7 +11513,8 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       messageWindows?.cross?.changed(items);
       const discussions = topicKnowledge?.activeDiscussions;
       const discussionChange = items.some(item =>
-        ['delivery', 'whisper', 'withdrawal', 'removal'].includes(item.resource_kind));
+        item.resource_kind === 'delivery' ? !item.plain_agent_post || !item.topic_id || item.topic_id === topic?.id
+          : ['whisper', 'withdrawal', 'removal'].includes(item.resource_kind));
       if (discussionChange || items.some(item => discussions?.affects(item))) {
         if (topicKnowledge) freshness.invalidate('wiki_discussions', 0, true);
       }
@@ -12227,6 +12228,12 @@ async function initialize() {
     };
     live = new Live({ token, initialSeq: bootstrap.transport.live.seq, renewing: () => renewal?.running });
     api.live = live;
+    const stream = live;
+    live.changePages = changeWindows(live, bootstrap, args => {
+      if (live !== stream) throw Object.assign(Error('Live connection replaced'), { code: 'READ_SUPERSEDED' });
+      const read = options => api.view('changes', args, { ...options, readClass: 'background' });
+      return registry?.cleanup && !registry.disposed ? registry.cleanup.read(read) : read();
+    });
     live.listen(event => {
       if (refreshesContent(event) || refreshesReading(event)) api.invalidateViews?.();
       if (event.kind === 'refused') {
@@ -12270,7 +12277,16 @@ async function initialize() {
     });
     live?.listen(event => attention.heard(event));
     attention.listen(answer => { if (waitingHost) paintWaiting(waitingHost, answer, (id, title) => openDestination({ kind: 'topic', id }, title), displayActor); });
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') attention.refresh('visibility'); });
+    const resumeAttention = () => {
+      if (document.visibilityState === 'visible') attention.refresh('visibility');
+    };
+    document.addEventListener('visibilitychange', resumeAttention);
+    window.addEventListener('focus', () => {
+      if (document.visibilityState !== 'visible') return;
+      if (attention.hiddenTimer !== null) resumeAttention();
+      if (freshness?.visible === false) freshness.setVisible(true);
+      shell.outline?.resumeOutline?.();
+    });
     // The outcome opens its scoped attention once it knows where the reader is.
     if (asked.kind !== 'workspace' && !(asked.kind === 'topic' && asked.message && !asked.land && !asked.act)) attention.refresh();
   }
@@ -13671,7 +13687,7 @@ async function initialize() {
   // where it stands, so the Reader offers a revision made since.
   const recordedCurrent = () => !retired && shell.page === thisRun && !registry.disposed && !authorityReviewPending();
   let arrivingMessage = openingMessageLink;
-  commitReload = recordedActionRefresh({ follow: followCommits, bootstrap, workspaceId: topic.workspace_id, topicId: topic.id,
+  commitReload = recordedActionRefresh({ follow: followCommits, live, bootstrap, workspaceId: topic.workspace_id, topicId: topic.id,
     onMemoryStars: typeof observeOpenNotebookStars === 'function' ? observeOpenNotebookStars : null,
     checkpoints: checkpoint && actorCheckpoint ? { topic: checkpoint, actor: actorCheckpoint } : undefined,
     // A reserved foreground slot during link arrival does not invalidate a
@@ -14581,7 +14597,7 @@ async function refreshDirectory(fresh = false) {
 function followCommits(load, changes = null, before = Promise.resolve(), outline = false, initiallyFull = true) {
   let owed = false, full = initiallyFull, scoped = false, reading = false, trigger = 'initial';
   let reconnectAt = null;
-  const returns = outline && changes.enabled && live && 'seq' in live
+  const returns = (outline || changes?.live?.changePages) && changes.enabled && live && 'seq' in live
     ? new OutlineReturn(live, document.visibilityState === 'visible') : null;
   const pass = reloader(async () => {
     // The first pass can consume a snapshot already in flight. A hidden
@@ -14647,10 +14663,14 @@ function followCommits(load, changes = null, before = Promise.resolve(), outline
         }
       }
     });
-    document.addEventListener('visibilitychange', () => {
+    const resume = () => {
       const visible = document.visibilityState === 'visible';
       const refresh = returns ? returns.visibility(visible) : visible ? 'full' : null;
       if (refresh || visible && changes?.outlineReturn) run(() => reload(refresh === 'full', 'visibility'));
+    };
+    document.addEventListener('visibilitychange', resume);
+    if (returns) globalThis.addEventListener?.('focus', () => {
+      if (returns.hidden && document.visibilityState === 'visible') resume();
     });
   }
   return reload;

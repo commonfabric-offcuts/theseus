@@ -165,6 +165,48 @@ class Changes:
             consumed = row["seq"]
         return response(items, consumed if len(rows) > limit else None)
 
+    def _delivery_topics(self, db, actor, items):
+        """Only describe this reader's new deliveries with current topic access."""
+        from .whispers import VISIBLE
+        allowed, roots = {}, set()
+        for item in items:
+            if item['resource_kind'] != 'delivery' or item['version'] != 1:
+                continue
+            row = db.execute(
+                "SELECT d.topic_id, m.id, a.kind='agent' AND m.reply_to IS NULL AND m.private_to IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM message_data_subjects s WHERE s.message_id=m.id) "
+                "FROM deliveries d JOIN messages m ON m.id=d.message_id AND m.topic_id=d.topic_id "
+                "JOIN actors a ON a.id=m.author_id WHERE d.recipient_id=:actor AND d.id=:delivery "
+                f"AND d.state='pending' AND {VISIBLE}",
+                dict(actor=actor, delivery=item['resource_id'])).fetchone()
+            if not row:
+                continue
+            topic, message, plain = row
+            if topic not in allowed:
+                try:
+                    self._topic(db, actor, topic)
+                except Refusal:
+                    allowed[topic] = False
+                else:
+                    allowed[topic] = True
+            if allowed[topic]:
+                item['topic_id'] = topic
+                if plain:
+                    item['plain_agent_post'] = True
+                    roots.add((topic, message))
+        # A new root may carry an automatic fold, name or cover. Only skip
+        # discovery of new stars for this precise act, never the entire topic.
+        if roots:
+            for item in items:
+                if item['resource_kind'] != 'acts':
+                    continue
+                act = db.execute(
+                    "SELECT topic_id,message_id FROM message_acts WHERE id=? AND topic_id=? "
+                    "AND owner IN ('',?) AND kind IN ('fold','name','cover') AND revision=1",
+                    (item['version'], item['resource_id'], actor)).fetchone()
+                if act and tuple(act) in roots:
+                    item['new_post_act'] = True
+
     def _page_change_windows(self, db, actor, args):
         """One snapshot of explicitly named canonical scopes, with changed rail rows.
 
@@ -178,15 +220,25 @@ class Changes:
             raise Refusal('INVALID_ARGUMENT', 'Name one bounded set of change windows')
         seen = set()
         for window in windows:
-            if type(window) is not dict or set(window) not in ({'scope'}, {'scope','cursor'}):
+            if type(window) is not dict or set(window) - {'scope', 'cursor', 'topic_knowledge', 'delivery_topics'}:
                 raise Refusal('INVALID_ARGUMENT', 'Use an exact scope and its original cursor')
-            scope = _scope(window['scope'])
+            scope = _scope(window.get('scope'))
+            for option, kind in (('topic_knowledge', 'topic'), ('delivery_topics', 'actor')):
+                if option in window and (scope['kind'] != kind or type(window[option]) is not bool):
+                    raise Refusal('INVALID_ARGUMENT', 'Use a boolean change option on its own scope')
             key = (scope['kind'], scope['id'])
             if key in seen:
                 raise Refusal('INVALID_ARGUMENT', 'Name each change scope once')
             seen.add(key)
         limit = min(_page_size(args), max(1, LIMITS['page_max'] // len(windows)))
-        pages = [self._view_changes(db, actor, dict(window, limit=limit)) for window in windows]
+        pages = []
+        for window in windows:
+            query = dict(window, limit=limit)
+            hints = query.pop('delivery_topics', False)
+            page = self._view_changes(db, actor, query)
+            if hints:
+                self._delivery_topics(db, actor, page['items'])
+            pages.append(page)
         answer = dict(instance_id=self.instance_id, windows=pages, topics=[], counts=[], affected_topics=[], attention_changed=False)
         if args.get('project'):
             personal = [item for page in pages if page['scope']['kind']=='actor' for item in page['items']]

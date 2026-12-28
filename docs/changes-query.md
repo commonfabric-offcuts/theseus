@@ -83,3 +83,23 @@ topic/workspace key. Consumers invalidate affected lists/items and compare their
 existing `relevant_versions`; they retain the current message/Notebook revision,
 selection, quote and writing, offering a newer Notebook revision explicitly.
 No UI freshness or background scheduling claim follows from this query alone.
+
+## Sharing a live read
+
+For multiple scopes, send `windows` in place of a single scope. Each window
+names one unique scope and optionally its own original cursor. The response
+contains a page for each window in request order. The sum of page limits is
+bounded by the server page maximum. A refusal in any scope rejects the whole
+request. Each consumer still validates and accepts its own checkpoint only
+after recording the changes that affect its views.
+
+A topic window may set `topic_knowledge: true` for the same membership-checked
+signals as a separate topic read. An actor window may set
+`delivery_topics: true`. On a new delivery, Core can then include a
+`topic_id` if the reader still has topic access. For an ordinary top-level
+agent post without a discussion subject, `plain_agent_post: true` means the
+post cannot extend a parent discussion or change a human author's count.
+An accompanying first fold, name or cover on this exact new message can carry
+`new_post_act: true`. Other acts still trigger discovery of newly starred rows.
+Unknown, moved or unavailable deliveries keep the conservative refresh path.
+No single-scope read needs either hint to remain correct.
