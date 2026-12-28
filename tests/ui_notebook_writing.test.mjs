@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { NotebookWriting, mergeCardContent, sameContent, rebaseCardActs } from '../web/notebook-writing.mjs';
 
+import { NotebookPage } from '../web/notebook-page.mjs';
+
 const copy = structuredClone;
 function fixture(t) {
   const bootstrap = { instance_id: 'i1', actor: 'owner', authority: { authority_id: 'a1', authority_epoch: 'e1' } };
@@ -10,7 +12,9 @@ function fixture(t) {
   let held = null, failStorage = false;
   const store = { get: async () => copy(held), put: async snapshot => { if (failStorage) throw Error('Disk full'); held = copy(snapshot); } };
   const calls = [], receipts = new Map(), clients = [];
-  const api = { view: async () => copy(source), command: async envelope => {
+  const api = { view: async (name,args) => name === 'operation'
+    ? copy(receipts.get(args.operation_id) ?? {instance_id:'i1',operation_id:args.operation_id,status:'unknown',recorded:false})
+    : copy(source), command: async envelope => {
     assert.deepEqual(held.pending, envelope, 'complete request is journaled before transport');
     calls.push(copy(envelope));
     if (receipts.has(envelope.operation_id)) return copy(receipts.get(envelope.operation_id));
@@ -41,16 +45,137 @@ test('a late save keeps later writing and the next save uses its confirmed revis
   assert.notEqual(f.calls[0].operation_id,f.calls[1].operation_id); assert.equal(c.dirty,false);
 });
 
-test('a lost answer reloads and retries the exact full request once, retaining newer local words', async t => {
+for (const landed of [true,false]) test(landed
+  ? '1989 a lost answer reloads and checks the exact receipt once, retaining newer local words'
+  : 'a lost answer reloads and retries the exact full request once, retaining newer local words', async t => {
   const f=fixture(t), c=await f.make(), command=f.api.command;
-  f.api.command=async e=>{await command(e);throw Error('Connection lost');};
+  f.api.command=async e=>{
+    if (landed) await command(e);
+    else f.calls.push(copy(e)); // Lost before reaching Core.
+    throw Error('Connection lost');
+  };
   c.edit({body:'Sent first',title:'New title',attachments:[{id:'image1'},{id:'image2'}]},c.capture()); await c.flush();
   const request=copy(c.pending); c.edit({body:'Typed after the loss'},c.capture()); await c.serial; c.close();
-  f.api.command=command; const next=await f.make();
-  assert.deepEqual(f.calls[1],request); assert.equal(f.source().source_ref.revision,2,'retry creates no extra revision');
+  f.api.command=command; const view=f.api.view, checks=[];
+  f.api.view=(name,args)=>{if(name==='operation')checks.push(args);return view(name,args);};
+  const next=await f.make();
+  assert.deepEqual(checks,[{operation_id:request.operation_id}]);
+  assert.deepEqual(f.calls,[request],'reopening only checks the receipt');
+  if (!landed) {await next.flush();assert.deepEqual(f.calls,[request,request]);}
+  assert.equal(f.source().source_ref.revision,2,'retry creates no extra revision');
   assert.equal(next.value.body,'Typed after the loss'); await next.flush();
   assert.equal(f.source().body,'Typed after the loss'); assert.deepEqual(f.source().references,[{kind:'message',id:'evidence1'}]);
   assert.equal(f.source().source_ref.revision,3);
+});
+
+test('1989 an unavailable or mismatched check never resends or releases the original writing', async t => {
+  const f=fixture(t), c=await f.make(), command=f.api.command, view=f.api.view;
+  f.api.command=async e=>{await command(e);throw Error('Reply lost');};
+  c.edit({body:'First'},c.capture());await c.flush();
+  const sent=copy(c.pending);
+  c.edit({body:'Second'},c.capture());await c.serial;
+  assert.ok(c.error);assert.equal(c.checkRequired,true);
+  f.api.command=command;
+  for(const answer of [null,{status:'unknown',recorded:false,instance_id:'i1',operation_id:'other'},
+    {status:'unknown',recorded:false,instance_id:'i1',operation_id:sent.operation_id,extra:true},
+    {...sent,recorded:false,status:'rejected',error:{code:'FORBIDDEN'}},
+    {...sent,recorded:true,status:'retryable',error:{code:'BUSY'}},
+    {...sent,recorded:true,status:'rejected',error:{code:'FORBIDDEN'},result:{revision:2}},
+    {...sent,recorded:true,status:'rejected',error:{code:'REQUEST_UNCONFIRMED'}}]) {
+    f.api.view=async()=>{if(!answer)throw Error('Unavailable');return answer;};
+    await c.flush();
+    assert.deepEqual(c.pending,sent);assert.equal(c.checkRequired,true);
+    assert.deepEqual(f.calls,[sent]);assert.equal(c.value.body,'Second');
+  }
+  f.api.view=view;
+  const first=c.flush();assert.equal(c.flush(),first);await first;
+  assert.equal(c.pending,null);assert.equal(c.base.content.body,'First');assert.equal(c.error,null);
+  assert.deepEqual(f.calls,[sent]);await c.flush();
+  assert.equal(f.source().body,'Second');assert.equal(f.calls[1].expected.item_revision,2);
+});
+
+test('1989 a late recorded refusal keeps newer words and permits a fresh save only after the check', async t => {
+  const f=fixture(t), c=await f.make(), command=f.api.command;
+  f.api.command=async e=>{f.calls.push(copy(e));throw Error('Reply lost');};
+  c.edit({body:'Before refusal'},c.capture());await c.flush();
+  const sent=copy(c.pending);
+  c.edit({body:'Newer words'},c.capture());
+  f.api.command=command;
+  f.api.view=async(name,args)=>{
+    assert.equal(name,'operation');assert.equal(args.operation_id,sent.operation_id);
+    return {instance_id:'i1',operation_id:sent.operation_id,kind:sent.kind,status:'rejected',recorded:true,
+      error:{code:'INVALID_ARGUMENT',message:'Change refused'}};
+  };
+  await c.flush();
+  assert.equal(c.error,'Change refused');assert.equal(c.checkRequired,false);assert.equal(c.pending,null);
+  assert.deepEqual(f.calls,[sent]);assert.equal(f.held().value.body,'Newer words');
+  await c.flush();assert.notEqual(f.calls[1].operation_id,sent.operation_id);
+  assert.equal(f.source().body,'Newer words');assert.equal(f.held(),null);
+});
+
+test('1989 reopening a recorded refusal holds the words for Try again without scheduling a fresh operation', async t => {
+  const f=fixture(t), w=await f.make(), send=f.api.command, view=f.api.view;
+  f.api.command=async e=>{f.calls.push(copy(e));throw Error('Reply lost');};
+  w.edit({body:'Still here'},w.capture());await w.flush();w.close();
+  f.api.view=async(name,args)=>name==='operation'
+    ? {instance_id:'i1',operation_id:args.operation_id,kind:'memory.revise',recorded:true,status:'rejected',
+      error:{code:'INVALID_ARGUMENT',message:'Refused'}} : view(name,args);
+  f.api.command=send;
+  const next=await f.make();
+  assert.equal(next.timer,null);assert.equal(next.error,'Refused');assert.equal(next.pending,null);
+  await next.flush({automatic:true});assert.equal(f.calls.length,1);
+  next.close();const again=await f.make();
+  assert.equal(again.timer,null);assert.equal(again.error,'Refused');
+  await again.flush();assert.equal(f.source().body,'Still here');assert.notEqual(f.calls[0].operation_id,f.calls[1].operation_id);
+});
+
+test('1989 a conflict waits for the pending receipt before choosing the newest saved version', async t => {
+  const f=fixture(t), w=await f.make(), send=f.api.command;
+  f.api.command=async e=>{await send(e);throw Error('Reply lost');};
+  w.edit({body:'Sent'},w.capture());await w.flush();
+  w.edit({body:'Later'},w.capture(),'text-conflict');await w.serial;
+  assert.ok(w.conflict && w.pending);await w.flush();
+  assert.equal(f.calls.length,1);assert.equal(w.pending,null);
+  assert.equal(w.value.body,'Later');assert.equal(w.conflict.content.body,'Sent');
+  assert.equal(w.conflict.revision,2);
+  await w.resolve(false);assert.equal(w.conflict,null);assert.equal(w.value.body,'Sent');
+  assert.equal(w.base.revision,2);assert.equal(f.calls.length,1);
+});
+
+test('1989 a refresh queued behind Check again leaves a scoped absence for an explicit retry', async t => {
+  const f=fixture(t), w=await f.make(), send=f.api.command, view=f.api.view;
+  f.api.command=async e=>{f.calls.push(copy(e));throw Error('Not delivered');};
+  w.edit({body:'Mine'},w.capture());await w.flush();
+  let release, reading, refreshed;
+  const started=new Promise(resolve=>{reading=resolve;});
+  f.api.command=send;
+  f.api.view=async(name,args)=>{
+    if(name==='operation'){reading();await new Promise(resolve=>{release=resolve;});}
+    return view(name,args);
+  };
+  const page={writing:w,notebook:1,inNotebookSheet:true,ownerScope:()=>w.base.source.owner_scope,
+    read:async()=>({relevant_versions:{notebook:1}}),sync(){},syncRoomScope(){},async loadTalks(){},writingChanged(){},
+    images:{},headerOutdated:()=>false,needsRoom:()=>false};
+  page.load=()=>refreshed=NotebookPage.prototype.loadPage.call(page,false);
+  const check=w.flush();await Promise.race([started,check]);
+  assert.equal(typeof release,'function','a receipt read started');
+  await NotebookPage.prototype.loadPage.call(page,false);
+  release();await check;await refreshed;
+  assert.ok(refreshed);assert.equal(f.calls.length,1);assert.equal(w.checkRequired,false);
+  assert.deepEqual(w.pending,f.calls[0]);await w.flush();assert.deepEqual(f.calls[1],f.calls[0]);
+});
+
+test('1989 reopening an interrupted save checks once and waits for Try again before replay', async t => {
+  const f=fixture(t), c=await f.make(), command=f.api.command, view=f.api.view, calls=[];
+  f.api.command=async()=>{throw Error('Not delivered');};
+  c.edit({body:'Waiting'},c.capture());await c.flush();const sent=copy(c.pending);c.close();
+  f.api.view=(name,args)=>{calls.push(name);return view(name,args);};
+  f.api.command=e=>{calls.push('send');return command(e);};
+  const next=await f.make();
+  assert.deepEqual(calls,['operation']);assert.deepEqual(f.calls,[]);assert.equal(next.checkRequired,false);
+  await next.flush({automatic:true});assert.deepEqual(f.calls,[]);
+  await next.flush();assert.deepEqual(calls,['operation','send']);assert.deepEqual(f.calls,[sent]);
+  assert.equal(next.base.content.body,'Waiting');assert.equal(next.pending,null);
 });
 
 test('a competing revision keeps both versions until the writer chooses, never replacing either silently', async t=>{

@@ -131,9 +131,14 @@ test('564 a later send replaces the receipt and its removal releases the trial f
   page.messages.get('r3').author_id = 'reader';
   page.draw();
   assert.equal(page.state.sentRows.get('root'), 'r2', 'reading a newer own reply does not replace this receipt');
+  const holds = [];
   const feed = { state: page.state, stackFor: () => page.state.stacks[0], entryFor: id => page.cards.get(id),
-    doc: page.doc, arrange: page.draw };
+    doc: page.doc, arrange: page.draw, hold: (paint, act, options) => { holds.push([act, options]); paint(); } };
+  for (const id of ['other', 'r1', 'r2']) StackFeed.prototype.replaceDossierReceipt.call(feed, id);
+  assert.deepEqual(holds, []);
   StackFeed.prototype.replaceDossierReceipt.call(feed, 'r3');
+  StackFeed.prototype.replaceDossierReceipt.call(feed, 'r3');
+  assert.deepEqual(holds, [[null, { incoming: true }]]);
   assert.equal(page.state.sentRows.get('root'), 'r3');
   assert.equal(levelOf(page.state, 'root'), 'folded');
 
