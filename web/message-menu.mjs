@@ -301,6 +301,7 @@ export class MessageMenu {
           && !event.target.closest?.('.message-preview-cue, [data-designed-words], .inline-code-click, .inline-code-editable')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
           && !event.target.closest?.('button.wiki-done')
+          && !event.target.closest?.('button.message-edit-retry')
           && !event.target.closest?.('[data-open-agent]')
           && cardIn(entry).dataset.folded !== 'true') {
         this.light(entry);

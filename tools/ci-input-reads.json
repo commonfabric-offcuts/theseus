@@ -75,6 +75,12 @@
       "scope": "generated/system/product"
     }
   },
+  "tests/css_selector_nesting_1885.test.mjs": {
+    "c6537820b2d43465ab27440b1bd03fb15648df1439c0def9033fb4088f07cbb9": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    }
+  },
   "tests/fixtures/fake_codex_app_server.py": {
     "32955feaced7c71e4f9cf661e84c3da37562f82c05865c24fdf19e0fc70be4a5": {
       "inputs": [],

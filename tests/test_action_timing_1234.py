@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import test_store as fixtures
 from aim_next import cli, topic_open_timing
+from aim_next.health import HANDOVER_MS
 from aim_next.profile import write_profile
 
 
@@ -86,10 +87,10 @@ class ActionTimingCase(fixtures.StoreCase):
             receipt = self.command("performance.record", {"records": [reading("bad", kind=kind, phases=phases)]})
             self.assertEqual(receipt.get("error", {}).get("code"), "INVALID_ARGUMENT", receipt)
         self.assertEqual(self.performance()["by_kind"], dict.fromkeys(samples, 1) |
-                         {"idle": 1, "reply_open": 0, "send": 0, "thumb": 0})
+                         {"idle": 1, "reply_open": 0, "send": 0, "thumb": 0, "edit_open": 0, "edit_save": 0})
 
-    def test_star_and_choice_never_accept_command_or_submission_identifiers(self):
-        for kind in ("star", "choose"):
+    def test_private_actions_never_accept_command_or_submission_identifiers(self):
+        for kind in ("star", "choose", "edit_open", "edit_save"):
             row = reading(kind, kind=kind, operations=[], submission=None, phases=[])
             for leak in ({"operations": ["private-operation"]}, {"submission": "private-submission"},
                          {"phases": [dict(name="fetch_dispatch", at_ms=2, duration_ms=None,
@@ -98,6 +99,124 @@ class ActionTimingCase(fixtures.StoreCase):
                 with self.subTest(kind=kind, fields=leak.keys()):
                     receipt = self.command("performance.record", {"records": [dict(row, **leak)]})
                     self.assertEqual(receipt.get("error", {}).get("code"), "INVALID_ARGUMENT", receipt)
+
+    def light(self):
+        return json.loads(self.sql("SELECT value FROM metadata WHERE key='health_light'")[0][0])
+
+    def test_private_uploads_preserve_content_with_independent_health_advancement(self):
+        self.create_topic()
+        for kind in ("send", "thumb", "reply_open", "idle", "edit_open", "edit_save"):
+            for extra in ((), ("idle",), ("fold",), ("fold", "idle")):
+                with self.subTest(kind=kind, extra=extra):
+                    before = self.light()
+                    batch = [reading(f"{self.serial}-{n}", kind=value, operations=[], submission=None, phases=[])
+                             for n, value in enumerate((kind, *extra))]
+                    receipt = self.record(batch)
+                    self.assertEqual(receipt["result"]["accepted"], len(batch))
+                    after = self.light()
+                    self.assertEqual(after["browser_content"], before["browser_content"])
+                    self.assertEqual(after["browser_for_you"], before["browser_for_you"])
+                    self.assertEqual(after["seq"], before["seq"] + int("fold" not in extra))
+                    self.assertEqual(self.performance()["retained"], receipt["result"]["retained"])
+        before = self.light()
+        self.record([opening(7), reading("legacy-send")])
+        self.assertEqual(self.light()["browser_content"], before["browser_content"])
+        self.assertGreater(self.light()["seq"], before["seq"])
+
+    def test_first_display_survives_a_quiet_batch_with_send_and_topic_opening(self):
+        self.create_topic()
+        before = self.light()
+        shown = dict(name="edit_shown", at_ms=6, duration_ms=None, clock="browser", request=None, operation=None)
+        edit = reading("edit", kind="edit_save", submission=None, operations=[],
+                       phases=[shown, dict(shown, name="edit_confirmed", at_ms=12),
+                               dict(shown, name="edit_card_dom", at_ms=20)])
+        receipt = self.record([reading("send"), opening(7), edit])
+        self.assertEqual(receipt["result"]["accepted"], 3)
+        after = self.light()
+        self.assertEqual(after["browser_content"], before["browser_content"])
+        self.assertEqual(after["seq"], before["seq"] + 1)
+        health = self.performance()
+        self.assertEqual(health["latest_sends"][0]["id"], "send")
+        self.assertEqual(health["latest_edits"][0]["phases"], edit["phases"])
+        self.assertEqual(self.store.view("owner", "topic_open_timings", {})["items"][0]["id"], "open-7")
+        for invalid in (dict(edit, kind="edit_open"), dict(edit, phases=[shown, shown]),
+                        dict(edit, phases=[dict(shown, clock="server")]), dict(edit, phases=[dict(shown, request="text")]),
+                        dict(edit, phases=[dict(shown, name="unknown_phase")])):
+            rejected = self.command("performance.record", {"records": [reading("other"), opening(8), invalid]})
+            self.assertEqual(rejected["error"]["code"], "INVALID_ARGUMENT")
+        self.assertEqual(self.performance()["retained"], 2)
+        self.assertEqual(len(self.store.view("owner", "topic_open_timings", {})["items"]), 1)
+
+    def test_agent_sample_does_not_get_the_private_browser_exemption(self):
+        self.create_topic()
+        before = self.light()
+        self.record([reading("agent-sample")], actor="agent-a")
+        after = self.light()
+        self.assertEqual(after["seq"], before["seq"] + 1)
+        self.assertEqual(after["browser_content"], after["seq"])
+        self.assertEqual(self.performance()["latest_sends"], [])
+        self.assertEqual(self.performance("agent-a")["latest_sends"][0]["id"], "agent-sample")
+
+    def test_private_upload_does_not_mask_an_unclassified_commit(self):
+        self.create_topic()
+        self.record([opening(3)])
+        light = self.light()
+        self.assertLess(light["browser_content"], light["seq"])
+        self.sql("UPDATE metadata SET value=? WHERE key='health_light'", (json.dumps(dict(light, seq=light["seq"] - 1)),))
+        self.record([reading("after-gap")])
+        self.assertEqual(self.light()["browser_content"], light["seq"])
+
+    def test_upload_at_runner_handover_publishes_a_real_notice_in_the_same_commit(self):
+        self.create_topic()
+        home = self.path.parent.resolve() / "fixture-agent"
+        home.mkdir()
+        with self.store.runner_guard("timing-fixture") as guard:
+            route = self.store.provision_route_pin(guard, "agent-a", {
+                "kind": "codex-queue-stdio", "protocol_version": 1, "codex_home": str(home),
+                "thread_id": "12345678-1234-4234-8234-123456789abc"})
+            self.assertEqual(route["status"], "provisioned")
+            lease = self.store.acquire_runner(guard)
+            self.assertEqual(lease["status"], "acquired")
+            notice = "SELECT body FROM messages WHERE author_id='theseus' AND body LIKE 'Health: %'"
+            self.assertEqual(self.sql(notice), [])
+            before = self.light()
+            with patch("aim_next.delivery._now_ms", return_value=lease["lease_until_ms"] + HANDOVER_MS):
+                records = [reading("notice-control")]
+                receipt = self.record(records, op="due")
+                self.assertEqual(self.performance()["latest_sends"][0]["id"], "notice-control")
+                after = self.light()
+                self.assertEqual(after["seq"], before["seq"] + 1)
+                self.assertEqual(after["browser_content"], after["seq"])
+                self.assertEqual(after["browser_for_you"], after["seq"])
+                self.assertEqual(self.record(records, op="due"), receipt)
+                self.assertEqual(self.light(), after)
+                [(body,)] = self.sql(notice)
+                self.assertIn("agent runner stopped answering", body)
+
+    def test_latest_edits_are_private_complete_and_independent_of_the_slowest_five(self):
+        self.create_topic()
+        def edit(key, kind, names, **changes):
+            phases = [dict(name=name, at_ms=i, duration_ms=None, request=None, operation=None, clock="browser")
+                      for i, name in enumerate(names)]
+            return reading(key, kind=kind, operations=[], submission=None, phases=phases, **changes)
+        opened = edit("focused", "edit_open", ["edit_focused"])
+        saved = edit("saved", "edit_save", ["edit_prior_draft", "edit_draft_wait", "edit_confirmed",
+                                            "edit_closed", "edit_read", "edit_card_dom"])
+        reader = edit("reader", "edit_save", ["edit_confirmed", "edit_closed", "edit_reader_dom"], build="older")
+        interrupted = edit("hidden", "edit_save", ["edit_confirmed"], outcome="incomplete", started_ms=1000100)
+        self.record([reading(str(n), elapsed_ms=999) for n in range(5)] + [opened, saved, reader, interrupted])
+        value = self.performance()
+        self.assertTrue(all(row["kind"] == "send" for row in value["slowest"]))
+        self.assertEqual({r["id"] for r in value["latest_edits"]}, {"focused", "saved", "reader"})
+        self.assertEqual(value["unfinished"][0]["id"], "hidden")
+        self.assertEqual(self.performance("agent-a")["latest_edits"], [])
+        wrong_call = edit("wrong_call", "edit_save", ["fetch_dispatch"])
+        wrong_call["phases"][0].update(request="trace", call="private.message")
+        self.assertEqual(self.command("performance.record", {"records": [wrong_call]})["error"]["code"], "INVALID_ARGUMENT")
+        bad = edit("bad", "edit_save", ["unrecognized_phase"])
+        rejected = self.command("performance.record", {"records": [reading("not-written"), bad]})
+        self.assertEqual(rejected["error"]["code"], "INVALID_ARGUMENT")
+        self.assertEqual(self.performance()["retained"], value["retained"])
 
     def test_document_phases_round_trip_alongside_older_openings(self):
         self.create_topic()

@@ -54,6 +54,19 @@ import { Api as RealApi, AttemptError, Deadline, notAnswering, unreached } from 
 import * as apiExports from '../web/api.mjs';
 import { showLine, lineText } from '../web/lines.mjs';
 const defer = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+function fixtureExports(source) {
+  const exports = [...source.matchAll(/^export (?:const|let|class|function|async function) ([\w$]+)/gm)].map(match => match[1]);
+  const body = source.replace(/^import [^;]*;\n/gm, '').replace(/^export (?=(?:const|let|class|(?:async )?function\*?) )/gm, '')
+    .replace(/^export \{([^}\n]+)\};$/gm, (_, names) => {
+      for (const entry of names.split(',').map(s => s.trim()).filter(Boolean)) {
+        const [local, alias = local] = entry.split(/\s+as\s+/);
+        exports.push(alias + ': ' + local);
+      }
+      return '';
+    });
+  return { body, exports };
+}
+
 // The page's own scope. Each name app.mjs imports, and each name the modules loaded here import in turn, that the scope does
 // not already hold (a fake below, a test's override, or a module imported natively above) comes from its module's own source:
 // each module once, its dependencies first, with its imports and exports taken off. A module the page newly imports is wired
@@ -87,10 +100,9 @@ function loadPageScope(context, root) {
       const entries = clause.startsWith('* as ') ? [['*', clause.slice(5)]] : clause.slice(1,-1).split(',').map(s=>s.trim()).filter(Boolean).map(entry=>{const [name,alias=name]=entry.split(/\s+as\s+/);return[name,alias];});
       return entries.map(([name,alias]) => `const ${alias} = ${overrides.has(alias) ? `globalThis[${JSON.stringify(alias)}]` : `globalThis.__pageModules[${JSON.stringify(from)}]${name==='*'?'':`[${JSON.stringify(name)}]`}`};`);
     });
-    const body = imports.join('\n') + '\n'
-      + source.replace(/^import [^;]*;\n/gm, '').replace(/^export (?=(?:const|let|class|(?:async )?function\*?) )/gm, '');
-    const exports = [...webSource(file).matchAll(/^export (?:const|let|class|function|async function) ([\w$]+)/gm)].map(match => match[1]);
-    const namespace = vm.runInContext('(() => {\n' + body + '\nreturn { ' + exports.join(', ') + ' }; })()', context, { filename: file });
+    const { body, exports } = fixtureExports(source);
+    const namespace = vm.runInContext('(() => {\n' + imports.join('\n') + '\n' + body +
+      '\nreturn { ' + exports.join(', ') + ' }; })()', context, { filename: file });
     context.__pageModules[file] = namespace;
     for (const [alias,name] of wanted.get(file)) context[alias] = name==='*' ? Object.freeze(namespace) : namespace[name];
   }
@@ -456,6 +468,10 @@ test('the inline fixture reveals an offscreen card through real window and scrol
   const geometryTolerance = .5;
   for (const scroller of [false, true]) {
     const f = fixture(), host = f.get('messages'), card = f.document.createElement('article');
+    const panes = f.runObservation("__pageModules['pane-keys.mjs']");
+    assert.equal(typeof panes.visibleInViewport, 'function');
+    assert.equal(f.runObservation('visibleInViewport'), panes.visibleInViewport);
+    assert.equal(Object.hasOwn(panes, 'returnShown'), false);
     host.append(card); card.box = { top: 950, bottom: 990, height: 40 };
     host.box = { top: 0, bottom: 600, height: 600 };
     const area = scroller ? host : f.document.documentElement;
@@ -6662,13 +6678,16 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('890 Build2
       await f.runObservation("choices890.find(item => item.label === 'Edit').act()");
       await settle();
       const session = f.runObservation('messageEdit'); assert.ok(session, entry + ' starts a real edit');
-      const host = f.get('message-edit'), field = host.children[0];
+      const host = f.get('message-edit'), field = host.querySelector(':scope > textarea.message-edit-field');
+      assert.ok(field, entry + ' has a Reader edit field');
       assert.equal(f.document.activeElement === field, true); assert.equal(f.reader.dialog.dataset.editing, 'true');
       field.value = 'Exact revised words'; field.handlers.input();
       if (ending === 'Use saved') {
+        const conflict = host.querySelector(':scope > .message-edit-conflict');
+        assert.equal(conflict.hidden, true);
         x.conflict(); await host.querySelector('[data-act="save"]').onclick(); await settle();
-        assert.equal(session.writing.state, 'conflict'); assert.equal(host.querySelector('.message-edit-conflict').hidden, false);
-        await host.querySelector('[data-act="saved"]').onclick();
+        assert.equal(session.writing.state, 'conflict'); assert.equal(conflict.hidden, false);
+        await conflict.querySelector('[data-act="saved"]').onclick();
       } else if (ending === 'Save') await host.querySelector('[data-act="save"]').onclick();
       else if (ending === 'Cancel') await host.querySelector('[data-act="cancel"]').onclick();
       else f.reader.escape();
@@ -9420,13 +9439,16 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('909 ' + en
       await openReader909(x); readerText909(x).emit('click');
       await settle();
       const session = f.runObservation('messageEdit'); assert.ok(session, entry + ' starts a real edit');
-      const host = f.get('message-edit'), field = host.children[0];
+      const host = f.get('message-edit'), field = host.querySelector(':scope > textarea.message-edit-field');
+      assert.ok(field, entry + ' has a Reader edit field');
       assert.equal(f.document.activeElement === field, true); assert.equal(f.reader.dialog.dataset.editing, 'true');
       field.value = 'Exact revised words'; field.handlers.input();
       if (ending === 'Use saved') {
+        const conflict = host.querySelector(':scope > .message-edit-conflict');
+        assert.equal(conflict.hidden, true);
         x.conflict(); await host.querySelector('[data-act="save"]').onclick(); await settle();
-        assert.equal(session.writing.state, 'conflict'); assert.equal(host.querySelector('.message-edit-conflict').hidden, false);
-        await host.querySelector('[data-act="saved"]').onclick();
+        assert.equal(session.writing.state, 'conflict'); assert.equal(conflict.hidden, false);
+        await conflict.querySelector('[data-act="saved"]').onclick();
       } else if (ending === 'Save') await host.querySelector('[data-act="save"]').onclick();
       else if (ending === 'Cancel') await host.querySelector('[data-act="cancel"]').onclick();
       else f.reader.escape();

@@ -189,6 +189,7 @@ export class TopicViews {
     // edits: each edited message as read since, loaded or not (takeEdits); quoted:
     // the latest revision read of each edited message only a loaded reply's line shows.
     this.revised = new Set(); this.edits = new Map(); this.quoted = new Map();
+    this.receiptEdits = new WeakSet();
     // yours: the messages whose card's marks of the person's own note and saved reply changed (item 127).
     this.yours = new Set();
     // Item 803: discovery is by canonical dossier id, never by star count.
@@ -320,7 +321,11 @@ export class TopicViews {
   // the edit, at a lower revision, changes nothing. True when one was taken.
   learnRevision(item, known = this.messages.get(item.id)) {
     if (this.removals.get(item.id)?.kind === 'unsent') return false;
-    if (!known || revisionOf(item) <= revisionOf(known)) return false;
+    // A canonical read may fill in the fields missing from a same-revision receipt.
+    const promotingReceipt = this.receiptEdits.has(known) && revisionOf(item) === revisionOf(known);
+    if (!promotingReceipt) {
+      if (!known || revisionOf(item) <= revisionOf(known)) return false;
+    }
     item.withdrawal = known.withdrawal ?? item.withdrawal;
     item.removal = this.removals.get(item.id) ?? known.removal ?? item.removal;
     terminalFields(item);
@@ -328,8 +333,28 @@ export class TopicViews {
     item.yours = this.laterYours(known, item);
     item.stack_position = this.visiblePosition(known.stack_position, item.stack_position);
     if (item.stack_position?.root_id === item.id) takeDesign(item, known);
-    this.messages.set(item.id, item); this.revised.add(item.id);
-    this.requote(item);
+    this.messages.set(item.id, item);
+    if (promotingReceipt && item.body === known.body) {
+      // Promote the receipt to the canonical projection without changing
+      // reply excerpts. Repaint only when the view adds or changes a field.
+      this.edits.set(item.id, item);
+      const keys = new Set([...Object.keys(item), ...Object.keys(known)]);
+      if ([...keys].every(key => {
+        // Ordinary topic reads omit the empty added-ask list carried by the receipt.
+        const before = key === 'added_edit_asks' ? known[key] ?? [] : known[key];
+        const after = key === 'added_edit_asks' ? item[key] ?? [] : item[key];
+        return before === after || JSON.stringify(before) === JSON.stringify(after);
+      })) return false;
+    } else this.requote(item);
+    this.revised.add(item.id);
+    return true;
+  }
+  learnEditReceipt(id, fields) {
+    const known = this.messages.get(id);
+    if (!known || known.removal || known.withdrawal || revisionOf(known) >= fields.revision) return false;
+    const item = { ...known, ...fields };
+    if (!this.learnRevision(item, known)) return false;
+    this.receiptEdits.add(item);
     return true;
   }
   // An edited message no loaded page holds: the lines that show it read its words, unless a later revision was read.
@@ -423,7 +448,7 @@ export class TopicViews {
       // What makes a message itself never changes. Its words change only by
       // an edit, which a later revision carries (docs/message-edit.md).
       if (known && (known.seq !== item.seq || known.author_id !== item.author_id ||
-          revisionOf(known) === revisionOf(item) && known.body !== item.body)) throw invalid('An immutable message changed.');
+          !this.receiptEdits.has(known) && revisionOf(known) === revisionOf(item) && known.body !== item.body)) throw invalid('An immutable message changed.');
     }
     // A page is contiguous in the topic. It extends the run it continues (the
     // newest message for a live page, the oldest for an older page) and joins
@@ -503,7 +528,7 @@ export class TopicViews {
       item.withdrawal = known?.withdrawal ?? item.withdrawal;
       item.removal = this.removals.get(item.id) ?? known?.removal ?? item.removal;
       if (item.removal) { this.removals.set(item.id, item.removal); terminalFields(item); }
-      if (known && revisionOf(item) !== revisionOf(known)) {
+      if (known && (revisionOf(item) !== revisionOf(known) || this.receiptEdits.has(known))) {
         if (!this.learnRevision(item, known)) {
           if (known.acts || item.acts) known.acts = laterActs(known.acts, item.acts);
           known.withdrawal ??= item.withdrawal;

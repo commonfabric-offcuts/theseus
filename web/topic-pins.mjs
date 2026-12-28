@@ -962,11 +962,25 @@ export class TopicPins {
     return null;
   }
 
-  forEachCard(visit) {
-    for (const row of this.rows.values()) for (const [id, { card }] of row.nodes) {
-      const item = row.items.get(id);
-      if (item && !item.removal && !item.withdrawal) visit(card, item);
+  forEachCard(visit, messageId = null) {
+    for (const row of this.rows.values()) {
+      const cards = messageId === null ? row.nodes : [[messageId, row.nodes.get(messageId)]];
+      for (const [id, entry] of cards) {
+        const item = row.items.get(id);
+        if (entry && item && !item.removal && !item.withdrawal) visit(entry.card, item, entry.current);
+      }
     }
+  }
+
+  refreshMessageCards(id, revision) {
+    let refresh = false;
+    for (const row of this.rows.values()) {
+      const item = row.items.get(id);
+      if (!item || revisionOf(item) >= revision || !row.nodes.get(id)?.current()) continue;
+      row.refreshPanel = true;
+      refresh = true;
+    }
+    if (refresh) this.schedule();
   }
 
   // Each copy owns its downloads and image observers independently of the feed.
@@ -1019,16 +1033,17 @@ export class TopicPins {
       card.dataset.pinMessage = item.id;
       const byline = this.node('header', 'message-author');
       card.append(byline);
+      const currentCard = () => current() && row.nodes.get(item.id)?.card === card && row.panel.contains(card);
       let release;
       if (item.removal || item.withdrawal) {
         paintByline(byline, item, this.nameOf);
         card.append(this.node('p', 'muted', item.removal ? 'Retracted message' : 'Withdrawn message'));
       } else {
-        release = this.paintCard(card, item, () => current() && row.nodes.get(item.id)?.card === card && row.panel.contains(card));
+        release = this.paintCard(card, item, currentCard);
       }
       // A later card may throw. Keep completed copies reachable for panelBody's cleanup.
       old?.release?.();
-      const entry = { card, signature, release };
+      const entry = { card, signature, release, current: currentCard };
       row.nodes.set(item.id, entry);
       if (pin.kind === 'dossier' && (item.preview || item.attachments?.length)) {
         card.append(this.sourceLink(item.id, 'Open message in topic ›', current, this.openPreview));

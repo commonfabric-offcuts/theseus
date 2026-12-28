@@ -163,6 +163,7 @@ export class AgentDayReplies {
       source.href = routeHref(topicTarget(item.topic_id, item.id));
     } else source?.remove();
     day.inside.paintThumb(thumbs, item);
+    day.inside.editDrawn?.(item.id, card);
   }
 
   paint(items) {
@@ -172,10 +173,11 @@ export class AgentDayReplies {
     for (const item of items.sort((a, b) => a.seq - b.seq)) {
       if (this.rows.has(item.id) || !insideMessageAvailable(item)) continue;
       const row = previous.get(item.id) ?? this.add(item);
-      row.item = item;
+      if (item.removal || item.withheld || revisionOf(item) >= revisionOf(row.item)) row.item = item;
       this.rows.set(item.id, row);
       row.paint();
       if (row.card !== next) this.stream.insertBefore(row.card, next);
+      this.day.inside.editMounted?.(row.card);
       next = row.card.nextElementSibling;
     }
     for (const [id, row] of previous) if (!this.rows.has(id)) {
