@@ -335,6 +335,10 @@ export class NotebookPage extends DeckPage {
       let preparing = Boolean(prepared), reused = false;
       this.writing=new NotebookWriting({item:this.item,bootstrap:this.bootstrap,api:this.api,store:this.store,changed:()=>{
         if(!this.detached && !preparing)this.writingChanged();
+        // A direct link can prepare a source while the journal recovers.
+        // Show progress without painting that possibly stale source.
+        else if(!this.detached && this.writing.pending && this.writing.running && !this.writing.error)
+          this.say('Saving…','saving');
         this.deleteUI?.changed(this.writing);
       },
         reconcile:(base,mine,theirs)=>this.mergeIncoming(base,mine,theirs),localActive:()=>Boolean(this.editing&&this.boxChanged(this.editing))});
@@ -363,7 +367,9 @@ export class NotebookPage extends DeckPage {
       // Preparing the writer can wait for a device copy or persistence. Drain
       // changes heard during these waits before publishing the first revision.
       let readAt = Math.max(this.writing.readCommit ?? 0, reused ? prepared.confirmedThrough : 0);
-      while (prepared && (reused && !prepared.currentAt(readAt) || prepared.currentCommit() > readAt)) {
+      // A pending request fences refresh. Show its retained words and
+      // recovery button instead of trying to replace them with a read.
+      while (prepared && !this.writing.pending && (reused && !prepared.currentAt(readAt) || prepared.currentCommit() > readAt)) {
         reused = false;
         const beforeRead = prepared.currentCommit();
         const current = await this.writing.refresh();

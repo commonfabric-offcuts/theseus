@@ -125,7 +125,12 @@ export class NotebookWriting {
     if (await beforeRetry(this) === false) return;
     if (this.actionPending) await this.retryAction();
     if (this.deleteUndo?.undoRequested) await this.finishDeleteUndo();
-    if (this.pending) { this.checkRequired = true; await this.flush({ reopening: true }); }
+    if (this.pending) {
+      // A delayed receipt can arrive on a later refresh, after open returns.
+      this.reopenedOperation = this.pending.operation_id;
+      this.checkRequired = true;
+      await this.flush({ reopening: true });
+    }
     const source = preparedSource?.();
     const reuse = source && mayReuse && source.source_ref.revision >= (this.pageState?.source_ref.revision ?? 0);
     await this.refresh(reuse ? source : null);
@@ -240,7 +245,7 @@ export class NotebookWriting {
       if (this.closed) throw Error('Theseus has no record of this save.');
     }
     try {
-      const receipt = await this.api.command(sent, { notebookSave: true });
+      const receipt = await this.api.command(sent, { notebookSave: reopening ? 'reload' : true });
       // A malformed receipt cannot authorize a retry.
       this.checkRequired = true;
       return receipt;
@@ -291,11 +296,15 @@ export class NotebookWriting {
       }
       this.checkRequired = false; this.pending = null;
       if (receipt.error?.code === 'REVISION_CONFLICT') {
-        this.takeLatest(await this.read());
-        // A merge can leave a dirty page. Do not turn a rejected recovery
-        // into an automatic save with a new operation ID.
-        if (reopening && this.dirty && !this.conflict)
+        // A clean merge may still leave unsaved words. Keep the refusal
+        // before the read, even if only a later refresh can reach Core.
+        if (this.reopenedOperation === sent.operation_id) {
+          this.refusalOperation = sent.operation_id;
           this.error = this.saveRefusal = 'Not saved yet: This page changed elsewhere.';
+          await this.persist();
+        }
+        this.takeLatest(await this.read());
+        if (!this.dirty && !this.conflict) this.error = this.saveRefusal = this.refusalOperation = null;
       }
       else {
         this.refusalCode = receipt.error?.code;

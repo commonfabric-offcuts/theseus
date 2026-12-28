@@ -228,6 +228,29 @@ test('a reused Notebook source catches up to commits received before its first p
   assert.equal(deckBody(page.deck), f.source.body);
 });
 
+test('2032 a prepared link shows saving during recovery and retains a failed save despite a newer commit', async t => {
+  const f = await fixture(t), w = f.owner.writing;
+  w.edit({body:'## First\n\nRetained words\n'},w.capture());
+  await w.flush();
+  f.owner.close();await f.disk.lifetimes[0];
+  const page = f.create('cards'), api = page.api;
+  let saving;
+  page.api = { ...api, view: async (name,args) => name === 'operation'
+    ? { instance_id:f.source.instance_id, operation_id:args.operation_id, recorded:false, status:'unknown' }
+    : api.view(name,args),
+    command: async envelope => {
+      saving = page.status.children[0]?.dataset.save;
+      f.commands.push(envelope);
+      throw Object.assign(Error('Busy'),{checkedUnknown:true});
+    } };
+  const loaded = await page.load({ source:structuredClone(f.source), currentCommit:()=>11,
+    currentAt:()=>false, confirmedThrough:10 });
+  assert.equal(loaded,true);assert.equal(saving,'saving');
+  assert.deepEqual(f.commands,[w.pending,w.pending]);
+  assert.equal(deckBody(page.deck),w.value.body);
+  assert.equal(page.status.querySelector('button').textContent,'Try again');
+});
+
 test('returning to a Notebook sheet during its first open uses the same writer',async t=>{
   const f=await fixture(t);
   f.owner.close();await f.disk.lifetimes[0];

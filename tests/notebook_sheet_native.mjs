@@ -1369,6 +1369,104 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await p.close();
   });
 
+  // Keep the original reload case above unchanged. Inject only the delivery
+  // faults here. A successful resend must reach the real Core exactly once.
+  function interceptReload2032(id, outcome) {
+    const send = fetch.bind(globalThis);
+    // Session storage survives the reload. Record each actual command at fetch,
+    // including any transparent retry inside the API client.
+    const writes = JSON.parse(sessionStorage.getItem(id) ?? '[]');
+    const original = writes[0];
+    globalThis.probe2032 = { writes, checked: false };
+    const response = receipt => new Response(JSON.stringify(receipt), { headers: { 'Content-Type': 'application/json' } });
+    globalThis.fetch = async (...args) => {
+      let e;
+      try { e = JSON.parse(args[1]?.body); } catch {}
+      if (original && e?.name === 'operation' && e.args.operation_id === original.operation_id) {
+        probe2032.checked = true;
+        if (outcome === 'refused') return response({ instance_id: original.instance_id, operation_id: original.operation_id,
+          kind: original.kind, recorded: true, status: 'rejected', error: { code: 'INVALID_ARGUMENT', message: 'Change refused.' } });
+      }
+      if (e?.kind === 'memory.revise' && e.target.item_id === id) {
+        writes.push(e);
+        sessionStorage.setItem(id, JSON.stringify(writes));
+        if (!original) return new Promise(() => {}); // Lost before reaching Core.
+        if (outcome === 'busy') return response({ instance_id: e.instance_id, operation_id: e.operation_id, kind: e.kind,
+          recorded: false, status: 'retryable', error: { code: 'DATABASE_BUSY', message: 'Busy.', retryable: true } });
+        if (outcome === 'saved' && writes.length === 2) await new Promise(resolve => { probe2032.release = resolve; });
+      }
+      return send(...args);
+    };
+  }
+  for (const width of [390, 1280]) for (const outcome of ['saved', 'busy', 'refused']) {
+    await check(`notebook item 2032 reload of a pending card at ${width} · ${outcome}`, async () => {
+      const id = await outcomePage(`notebook-2032-${width}-${outcome}`, 'Reload writing', cardsBody);
+      const entry = await postPageLink(id);
+      const p = await page(id, null, true, { beforeNavigate: async q => {
+        if (width === 390) await phone.beforeNavigate(q);
+        else await q.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+        await q.send('Page.addScriptToEvaluateOnNewDocument', {
+          source: `(${interceptReload2032.toString()})(${JSON.stringify(id)},${JSON.stringify(outcome)})`
+        });
+      } });
+      const launch = async () => {
+        await prepareLink(p, entry);
+        if (width === 390) await tap(p, entry);
+        else await p.point(entry);
+      };
+      const reopen = async () => {
+        await p.evaluate('globalThis.leaving2032 = true');
+        await p.send('Page.reload', {});
+        await until(async () => {
+          try { return await p.evaluate("!globalThis.leaving2032 && document.body?.dataset.ready==='true'"); }
+          catch { return false; }
+        }, 'the next document is ready');
+        await launch();
+        await until(() => p.evaluate('probe2032.checked'), 'the original receipt was checked');
+      };
+      const manual = async () => {
+        await until(async () => (await sign642(p)).recovery.some(([label]) => label === 'Try again'), 'Try again shows');
+        await until(async () => (await state(p)).box?.words.includes('Kept words.'), 'the local writing is still in the card');
+        await settle(p);
+        assert.deepEqual((await sign642(p)).recovery, [['Try again', false]]);
+      };
+      try {
+        await launch();
+        await opened(p, 'Reload writing', ['Plan', 'Steps', 'Notes']);
+        assert.equal(await p.evaluate('innerWidth'), width);
+        if (width === 390) {
+          await chooseSheetAction(p, until, 'edit', selector => tap(p, selector));
+          await waitFor(p, s => s.box?.focused, { box: { focused: true } }, 'a card opens for writing');
+          await p.send('Input.insertText', { text: ' Kept words.' });
+        } else await writeIn(p, 'Notes', ' Kept words.');
+        await until(() => p.evaluate('probe2032.writes.length===1'), 'the first save was held');
+        const first = await p.evaluate('probe2032.writes[0]');
+        assert.equal((await view('memory_current', { item_id: id })).source_ref.revision, 1);
+        await reopen();
+        if (outcome === 'saved') {
+          await until(() => p.evaluate('Boolean(probe2032.release)'), 'the automatic resend reached fetch');
+          await until(async () => (await sign642(p)).mark === 'saving', 'the sheet shows Saving');
+          await shot(p, id + '-saving');
+          await p.evaluate('probe2032.release(),true');
+          await until(async () => (await sign642(p)).mark === 'saved', 'the confirmed save shows');
+          const receipt = await view('operation', { operation_id: first.operation_id });
+          assert.equal(receipt.status, 'committed');
+          assert.equal(receipt.result.item_id, id);
+          assert.equal(receipt.result.revision, 2);
+        } else {
+          await manual();
+          if (outcome === 'busy') { await reopen(); await manual(); }
+        }
+        await shot(p, id);
+        assert.deepEqual(await p.evaluate('probe2032.writes'), outcome === 'refused' ? [first] : [first, first]);
+        const latest = await view('memory_current', { item_id: id });
+        assert.equal(latest.source_ref.revision, outcome === 'saved' ? 2 : 1);
+        assert.equal(latest.body, outcome === 'saved' ? first.args.body : cardsBody);
+        assert.deepEqual(p.errors, []);
+      } finally { await p.close(); }
+    });
+  }
+
   // Item 422: the page read again after a save of its own (the commit followed while the sheet shows) is taken
   // between one listener of a key's input and the next, before the box's own listener gives the words to the
   // writing. Held in the page, so this order comes every time: the read's answer waits for the box's next input.

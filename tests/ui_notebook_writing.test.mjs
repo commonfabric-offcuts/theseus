@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Api } from '../web/api.mjs';
 import { NotebookWriting, mergeCardContent, sameContent, rebaseCardActs } from '../web/notebook-writing.mjs';
 
 import { NotebookPage } from '../web/notebook-page.mjs';
@@ -225,21 +226,50 @@ test('2032 a failed journal write after the receipt check prevents automatic dis
   assert.equal(w.value.body,'Waiting');assert.equal(w.timer,null);
 });
 
-test('2032 a recorded conflict on reopen cannot autosave a merge under a fresh ID', async t => {
-  const {f,sent}=await interruptedSave(t), view=f.api.view;
+for (const scenario of ['recorded conflict','retry conflict','late conflict','failed conflict read'])
+test('2032 no automatic save of a merge after a ' + scenario, async t => {
+  const {f,sent,send}=await interruptedSave(t), view=f.api.view;
   f.revise({title:'Changed elsewhere'});
-  f.api.view=(name,args)=>name==='operation'
-    ? {instance_id:'i1',operation_id:sent.operation_id,kind:sent.kind,status:'rejected',recorded:true,
-      error:{code:'REVISION_CONFLICT',message:'Changed elsewhere'}} : view(name,args);
+  const late=scenario==='late conflict', retry=late || scenario==='retry conflict';
+  let checks=0, reads=0;
+  f.api.view=async(name,args)=>{
+    if(name==='operation' && (++checks>1 || !retry))
+      return {instance_id:'i1',operation_id:sent.operation_id,kind:sent.kind,status:'rejected',recorded:true,
+        error:{code:'REVISION_CONFLICT',message:'Changed elsewhere'}};
+    if(name==='memory_current' && ++reads===1 && scenario==='failed conflict read') throw Error('Offline');
+    return view(name,args);
+  };
+  if(late) f.api.command=async e=>{f.calls.push(copy(e));throw Error('Lost reply');};
   const w=new NotebookWriting({item:'page',bootstrap:f.bootstrap,api:f.api,store:f.store,reconcile:mergeCardContent});
   t.after(()=>w.close());await w.open();
+  f.api.command=send;
+  if(late) { assert.ok(w.checkRequired);await w.flush({automatic:true}); }
   assert.equal(w.value.title,'Changed elsewhere');assert.equal(w.value.body,'Waiting');
   assert.equal(w.pending,null);assert.equal(w.timer,null);assert.match(w.error,/Not saved yet/);
+  assert.equal(w.refusalOperation,sent.operation_id);
   await w.flush({automatic:true});w.close();
   const again=await f.make();
-  assert.equal(again.timer,null);assert.deepEqual(f.calls,[sent]);
-  await again.flush();assert.equal(f.calls[1].expected.item_revision,2);
-  assert.notEqual(f.calls[1].operation_id,sent.operation_id);
+  assert.equal(again.timer,null);assert.equal(again.refusalOperation,sent.operation_id);
+  await again.flush({automatic:true});assert.deepEqual(f.calls,retry ? [sent,sent] : [sent]);
+  await again.flush();assert.equal(f.calls.at(-1).expected.item_revision,2);
+  assert.notEqual(f.calls.at(-1).operation_id,sent.operation_id);
+});
+
+for (const status of [200,503])
+test('2032 one POST on reload when Core reports busy with HTTP ' + status, async t => {
+  const {f,sent}=await interruptedSave(t), posts=[], waits=[];
+  const api=new Api('scratch',async(path,options)=>{
+    posts.push([path,JSON.parse(options.body)]);
+    return {ok:status===200,status,json:async()=>({instance_id:sent.instance_id,kind:sent.kind,
+      operation_id:sent.operation_id,recorded:false,status:'retryable',error:{code:'DATABASE_BUSY',retryable:true}})};
+  },async ms=>waits.push(ms));
+  f.api.command=api.command.bind(api);
+  const w=await f.make();
+  assert.match(w.error,/Not saved yet/);w.close();
+  const again=await f.make();
+  assert.deepEqual(posts,[['/api/command',sent]]);assert.deepEqual(waits,[]);
+  await again.flush(); // Explicit retry keeps the ordinary busy policy.
+  assert.equal(posts.length,5);assert.deepEqual(waits,[250,750,1500]);
 });
 
 test('2032 incomplete or differently scoped saves and mismatched absence replies never dispatch on reload', async t => {
