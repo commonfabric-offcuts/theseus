@@ -11,8 +11,8 @@ const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAY
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--live', '--freshness', '--agent-colors']);
 const { control, exit } = fixtureControl(fixture);
 
-async function check(page, { origin, actor }, engine, width) {
-  const topic = `focus-${engine}-${width}`, other = 'aim-core', errors = [];
+async function check(page, { origin, actor }, engine, width, select = false) {
+  const topic = `focus-${engine}-${width}${select ? '-selection' : ''}`, other = 'aim-core', errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(10000);
   const ids = await readingSeed(control)(topic, [
@@ -75,15 +75,36 @@ async function check(page, { origin, actor }, engine, width) {
     assert.equal(await record.count(), count === 7 ? 0 : 1);
     if (count === 7) assert.ok(await card('root').locator(':scope > .message-preview').isVisible());
     else assert.equal(await record.getAttribute('aria-label'), '7 earlier messages');
-    await card(key).evaluate(node => node.blur());
+    if (select) {
+      // The two read replies were both eligible for the saved fold. A
+      // gesture after arrival must not hide either end of the live range.
+      await page.keyboard.press('Shift');
+      const selected = await stack.evaluate((section, ids) => {
+        const body = id => section.querySelector(`[data-id="${id}"] > .message-preview`);
+        document.activeElement.blur();
+        const range = document.createRange();
+        range.setStart(body(ids.r2), 0);
+        range.setEndAfter(body(ids.r3));
+        const selection = document.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        return selection.toString();
+      }, ids);
+      assert.match(selected, /Arrival reply 2\.[\s\S]+Arrival reply 3\./);
+      await page.waitForTimeout(600);
+      assert.equal(await record.count(), 0, 'selecting text holds the expanded run');
+      for (const item of ['r2', 'r3']) assert.ok(await card(item).isVisible());
+      assert.equal(await page.evaluate(() => document.getSelection().toString()), selected);
+      await page.evaluate(() => document.getSelection().removeAllRanges());
+    } else await card(key).evaluate(node => node.blur());
     await stack.locator(`:scope > .stack-record-toggle[aria-label="${count} earlier messages"][aria-expanded=false]`).waitFor();
     assert.equal(await card('root').locator(':scope > .message-preview').isVisible(), false);
     assert.ok(await face.isVisible());
     const released = await snapshot(key);
-    assert.ok(Math.abs(released.rows.at(-1)[1] - before.rows.at(-1)[1]) <= 1, 'release holds the reading position');
+    if (!select) assert.ok(Math.abs(released.rows.at(-1)[1] - before.rows.at(-1)[1]) <= 1, 'release holds the reading position');
   };
   await receive('r1', 'n1', 7);
-  await receive('r9', 'n2', 8);
+  if (!select) await receive('r9', 'n2', 8);
   assert.deepEqual(errors, []);
 }
 
@@ -93,10 +114,10 @@ try {
   for (const [engine, driver] of Object.entries({ webkit, chromium })) {
     const browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
     try {
-      for (const width of [1280, 390]) {
+      for (const [width, select] of [[1280, false], [390, false], [1280, true]]) {
         const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 },
           hasTouch: width === 390, isMobile: width === 390 });
-        try { await check(page, facts, engine, width); }
+        try { await check(page, facts, engine, width, select); }
         catch (error) { failures.push(error); console.error(engine, width, error.message); }
         finally { await page.close(); }
       }

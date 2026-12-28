@@ -2412,6 +2412,12 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
       const focused = stack.replies.find(item => byId.get(item.id)?.contains(doc.activeElement));
       if (focused && inViewport(byId.get(focused.id), doc)) fold.focusId = focused.id;
     }
+    // A second arrival can beat the idle release while the reader selects
+    // text elsewhere in the run. Keep the new snapshot waiting too.
+    if (pending?.focusId && !fold.focusId && ranges.length) {
+      const section = state.sections.get(stack.id);
+      if (section && ranges.some(range => range.intersectsNode(section))) fold.focusId = pending.focusId;
+    }
     if (fold.focusId || pending && !pending.focusId) state.deferredArrivalFolds.set(stack.id, fold);
     else {
       // Focus can leave just before a second arrival, ahead of the idle

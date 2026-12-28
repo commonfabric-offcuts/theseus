@@ -593,10 +593,24 @@ for (const focus of ['visible', 'offscreen', 'opening']) {
     }
     if (focus === 'visible') {
       f.doc.activeElement = null;
+      const selected = new Set([section, f.cards.get('m3'), f.cards.get('m4')]);
+      f.doc.getSelection = () => ({ isCollapsed: false, rangeCount: 1, containsNode: node => selected.has(node),
+        getRangeAt: () => ({ intersectsNode: node => selected.has(node) }) });
       f.add(message(13, 'm1'));
       arrivals.clear();
       arrivals.add('m13');
       fresh.add('m13');
+      f.draw();
+      const pending = f.state.deferredArrivalFolds.get('m1');
+      assert.equal(pending?.focusId, 'm2', 'a new arrival preserves the run while a selection replaces focus');
+      assert.ok(pending.ids.has('m2') && !pending.ids.has('m3') && !pending.ids.has('m4'));
+      assert.equal(section.querySelector('.stack-run'), run);
+      assert.equal(f.state.arrivalFolds.size, 0);
+      f.doc.getSelection = () => null;
+      f.add(message(14, 'm1'));
+      arrivals.clear();
+      arrivals.add('m14');
+      fresh.add('m14');
       f.draw();
       assert.equal(f.state.deferredArrivalFolds.size, 0, 'a reply arriving just after blur supersedes the idle release');
       assert.ok(f.state.arrivalFolds.get('m1').ids.has('m2'));

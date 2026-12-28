@@ -438,8 +438,9 @@ window references protect cards during the fold. In an open feed dossier,
 a visible focused reply keeps the opening, earlier-replies control and
 cards above it in place until focus leaves the reply, the reader makes a
 reading gesture, the dossier leaves the screen or the reader chooses New
-above. Opening the Record still groups folded messages by exchange where
-the dossier has named exchanges.
+above. If the reader starts selecting text in that dossier, the automatic
+fold waits for the selection to clear. Opening the Record still groups
+folded messages by exchange where the dossier has named exchanges.
 In the feed, a fold that would leave blank space above the reader waits until
 the dossier is off screen. New above applies waiting folds and places the
 first new message below the header if the top of the feed would hide it.
