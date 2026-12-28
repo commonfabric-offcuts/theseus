@@ -685,7 +685,7 @@ export class DeckPage {
       bodyStart = body.getBoundingClientRect().top - title.getBoundingClientRect().top - extra;
       // A plain title sits at the top of its row. The actions can make that
       // row taller than the text. Keep the spare room below the title.
-      if (!extra && !title.querySelector('.deck-fold')) {
+      if (!title.querySelector('.deck-fold')) {
         const style = this.doc.defaultView?.getComputedStyle?.(title);
         if (style) titleFont = `${style.fontWeight} ${style.fontSize}/${style.lineHeight} ${style.fontFamily}`;
       }

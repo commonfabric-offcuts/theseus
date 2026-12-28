@@ -24,7 +24,7 @@ export function* cardTypeCases(full = false) {
 
 // Serialized into the native browser. Use the text's own Range, not the
 // containing card. The same words may span text nodes and wrap into two lines.
-export function startCardTypeProbe(selector) {
+export function startCardTypeProbe(selector, inserted = 'Kept words') {
   const sheet = document.querySelector(selector);
   const samples = [];
   function read() {
@@ -43,7 +43,6 @@ export function startCardTypeProbe(selector) {
         text += node.data;
       }
     }
-    const inserted = 'Kept words';
     const original = text.replace(inserted, '');
     const at = text.indexOf(inserted);
     let visible = true;
@@ -62,8 +61,10 @@ export function startCardTypeProbe(selector) {
       r.setStart(a.node, first - a.start);
       r.setEnd(b.node, last - b.start);
       const boxes = [...r.getClientRects()].filter(box => box.width && box.height);
-      if (words === inserted) visible = boxes.every(box =>
-        body.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)));
+      if (words === inserted) {
+        const region = field || a.node.parentElement.closest('.deck-title, .deck-words');
+        visible = boxes.every(box => region?.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)));
+      }
       return boxes.map(box => [box.left, box.top, box.right, box.bottom]);
     };
     return {editing: Boolean(field), fontFamily, fontSize, lineHeight,

@@ -3587,7 +3587,7 @@
     ],
     [
      "web/aim.css",
-     ".deck-editor.deck-title-line>.md-p:first-child{font:var(--card-title-font);min-height:var(--body-start)}",
+     ".deck-editor.deck-title-line>.md-p:first-child{font:var(--card-title-font);min-height:calc(var(--body-start) - .3rem);margin-bottom:.3rem}",
      ".deck-editor.deck-title-line>.md-p:first-child{font:var(--card-title-font)}"
     ]
    ],

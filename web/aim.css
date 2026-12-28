@@ -1784,8 +1784,10 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
   }
 }
 .notebook-rendered>.md-block~.md-block{text-indent:0}
+/* Retain the same space at a soft wrap as the editable paragraph. */
+.deck-title>.notebook-title-words{white-space:pre-wrap}
 .deck-worded>.deck-editor.deck-title-line{padding-top:0}
-.deck-editor.deck-title-line>.md-p:first-child{font:var(--card-title-font);min-height:var(--body-start)}
+.deck-editor.deck-title-line>.md-p:first-child{font:var(--card-title-font);min-height:calc(var(--body-start) - .3rem);margin-bottom:.3rem}
 .notebook-text.notebook-rendered{
   border:1px solid var(--line);border-radius:.6rem;padding:1rem;background:var(--panel);
   min-height:clamp(11rem,30dvh,21rem);max-height:60dvh;overflow:auto;scrollbar-gutter:stable;resize:none
@@ -2708,6 +2710,7 @@ button.connection-dot[data-state=warn] .connection-core, .connection-state[data-
 /* On phones only the overflow button shares the title's line. */
 @media(max-width:760px){
   .deck-card:has(>.notebook-card-actions)>.deck-title:not(.deck-chevron){grid-column:1/-1;min-height:44px;padding-inline-end:2.75rem}
+  .deck-card:has(>.notebook-card-actions)>.deck-editor.deck-title-line>.md-p:first-child{min-height:44px;padding-inline-end:2.75rem}
   .notebook-card-actions{grid-column:1/-1;grid-row:auto;max-width:none}
   .notebook-card-actions>.deck-menu{position:absolute;inset-block-start:.75rem;inset-inline-end:.95rem}
   .deck-writing:has(>.notebook-card-actions)>.deck-editor{grid-column:1/-1}
