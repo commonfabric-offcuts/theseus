@@ -350,7 +350,7 @@ in the words' own colour, on their middle, and is silent to a screen reader,
 which hears the item's words; the item's words, order, keys and acts are as
 they were. One meaning keeps one glyph in every menu (`web/glyphs.mjs`): an item
 that does what a button on the page does takes that button's own drawing, so
-Move below More shows the Reader's archive tray, and Edit, Edit page and Rename
+Archive shows the Reader's archive tray, and Edit, Edit page and Rename
 the pencil of the topic's New message, Open its record the box with an
 arrow of the Notebook sheet's Open as a full page. Reply appears first in the
 dossier menu and uses the title bar's Reply glyph. The rest are drawn once, in

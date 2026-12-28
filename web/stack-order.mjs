@@ -560,7 +560,7 @@ export function shownOrder(stacks, view) {
 // message of it is drawn where it sits for this view. here(item): the place
 // (placeOf) Core held for the dossier when a link, search or Starred drew item
 // where it sits, or nothing. That holds only while Core still holds the
-// dossier at that place: a later Move below More or Bring back, from any
+// dossier at that place: a later Archive or Bring back, from any
 // device, is another place, and the dossier is drawn as Core now holds it.
 export function drawnBelow(stack, here = () => null) {
   const position = positionOf(stack);

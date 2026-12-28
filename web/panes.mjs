@@ -132,7 +132,7 @@ export const inMessages = (at, doc) => Boolean(doc.getElementById('messages')?.c
   doc.getElementById('message-windows')?.contains(at)) && !at.closest('#new-message-sheet');
 // Whether ← and → from `at` are the messages' own: everywhere among them but on a dossier's title bar glyphs (item 473),
 // which stand in a row with the dossier's chevron, as a message's bar's buttons do with each other. There ← and → go
-// along that row to the nearest control that way (arrow-reach.mjs): from ⋯ to Move below More, Reply and the chevron;
+// along that row to the nearest control that way (arrow-reach.mjs): from ⋯ to Archive, Reply and the chevron;
 // past its end, on to the pane beside, as from the messages.
 export const onTitleBar = at => Boolean(at?.closest?.('.reply-stack > .stack-tools'));
 export const onStackControls = at => Boolean(at?.closest?.('.stack-controls'));
