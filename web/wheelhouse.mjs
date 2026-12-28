@@ -932,10 +932,7 @@ export class TopicWheelhouse {
         if (!data.messages?.has(id) || !visit.askIds.has(id)) visit.disclosures.delete(id);
       }
       this.menu?.close();
-      const { card, updateMap } = cardFor(doc, data, context);
-      this.menu = context.menu;
-      this.observer?.disconnect();
-      visit.failedOpening = false;
+      let card, updateMap;
       const paint = () => {
         // WebKit can scroll by the sticky header height when the focused
         // switch is removed. Restore only the movement inside this paint,
@@ -945,6 +942,12 @@ export class TopicWheelhouse {
         // Revealing the caught-up questions above the rich card changes
         // its offset. Hold the depth control if the reader is still on it.
         const anchor = view && !feed && keepDepth && switching.getBoundingClientRect();
+        // Building the new summary moves the Dock opener out of the old one.
+        // Let the feed measure its anchor while that row is still in place.
+        ({ card, updateMap } = cardFor(doc, data, context));
+        this.menu = context.menu;
+        this.observer?.disconnect();
+        visit.failedOpening = false;
         place(card);
         if (view && view.scrollY !== top) view.scrollTo({ top, behavior: 'instant' });
         if (anchor) {
