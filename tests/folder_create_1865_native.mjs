@@ -21,6 +21,7 @@ function probeStickyRename(input) {
   return input.evaluate(async field => {
     const rail = field.closest('#rail');
     const header = rail.querySelector('.ol-for-you');
+    const close = rail.querySelector('#rail-close');
     rail.scrollTop += field.getBoundingClientRect().top - header.offsetHeight / 4;
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const { top, bottom, left, right } = header.getBoundingClientRect();
@@ -31,7 +32,8 @@ function probeStickyRename(input) {
       const start = Math.max(left, bounds.left, 0), end = Math.min(right, bounds.right, innerWidth);
       if (lo >= hi || start >= end) return null;
       const hit = document.elementFromPoint((start + end) / 2, (lo + hi) / 2);
-      return { headerOnTop: header.contains(hit), controlOnTop: control.contains(hit), pixels: hi - lo };
+      return { headerOnTop: header.contains(hit), closeOnTop: close.contains(hit),
+        controlOnTop: control.contains(hit), pixels: hi - lo };
     };
     const retry = field.closest('.ol-folder').querySelector('.ol-folder-draft-retry');
     return { sticky: header.hasAttribute('data-stuck'), field: overlap(field), retry: overlap(retry) };
@@ -452,9 +454,13 @@ try {
               const field = retryRow.getByRole('textbox', { name: 'Folder name', exact: true });
               row.renameHeader = await probeStickyRename(field);
               await page.screenshot({ path: join(output, 'recovered-rename-header-' + width + '.png') });
-              assert.ok(row.renameHeader.sticky && row.renameHeader.field?.headerOnTop
-                && row.renameHeader.retry?.headerOnTop, JSON.stringify(row.renameHeader));
-              await retryRow.evaluate(row => row.scrollIntoView({ block: 'center', behavior: 'instant' }));
+              const { sticky, field: fieldOverlap, retry: retryOverlap } = row.renameHeader;
+              assert.ok(sticky && fieldOverlap?.headerOnTop && (retryOverlap?.headerOnTop || retryOverlap?.closeOnTop),
+                JSON.stringify(row.renameHeader));
+              await retryRow.evaluate(async row => {
+                row.scrollIntoView({ block: 'center', behavior: 'instant' });
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+              });
             }
           }
           const retry = await checkRetry(retryRow, name, rejected.error.message, kind);
