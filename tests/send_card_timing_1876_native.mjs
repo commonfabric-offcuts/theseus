@@ -1,4 +1,4 @@
-// From either full checkout run node PATH/TO/send_card_timing_1876_native.mjs OUT.json 390|1280 paper|black [COUNT] [--frames] [--observe] [--earlier] [--rapid] [--composer].
+// From either full checkout run node PATH/TO/send_card_timing_1876_native.mjs OUT.json 320|390|1280 paper|black [COUNT] [--frames] [--observe] [--earlier] [--rapid] [--composer] [--dark].
 // Keep the extra per-frame geometry diagnostics separate from the timing comparison.
 // No board, service profile, production origin, existing browser, or database path is accepted.
 import assert from 'node:assert/strict';
@@ -10,13 +10,13 @@ import { createRequire } from 'node:module';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const frames = process.argv.includes('--frames'), observe = process.argv.includes('--observe');
-const composer = process.argv.includes('--composer');
+const composer = process.argv.includes('--composer'), colorScheme = process.argv.includes('--dark') ? 'dark' : 'light';
 const earlier = composer || process.argv.includes('--earlier'), rapid = process.argv.includes('--rapid');
-const [out, w, look, n = '2'] = process.argv.slice(2).filter(arg => !['--frames','--observe','--earlier','--rapid','--composer'].includes(arg));
+const [out, w, look, n = '2'] = process.argv.slice(2).filter(arg => !['--frames','--observe','--earlier','--rapid','--composer','--dark'].includes(arg));
 const width = Number(w), count = Number(n);
 const { AIM_BROWSER: engine = 'chromium', AIM_PLAYWRIGHT_CORE: core, AIM_CHROME_FOR_TESTING: chrome,
   AIM_WEBKIT: webkit, AIM_TOPIC_OPENING_SEED: seed } = process.env;
-assert(out && [390,1280].includes(width) && ['paper','black'].includes(look));
+assert(out && (composer && width === 320 || [390,1280].includes(width)) && ['paper','black'].includes(look));
 assert(Number.isSafeInteger(count) && count >= 2 && count <= 20);
 assert(core && seed && process.env.AIM_TEST_PASSKEY_PYTHON && ['chromium','webkit'].includes(engine));
 const executablePath = engine === 'chromium' ? chrome : webkit;
@@ -25,7 +25,7 @@ const api = createRequire(import.meta.url)(core);
 const build = pencilBuild(['action-timing.mjs', 'pending-sends.mjs', 'stack-feed.mjs', 'session.mjs', 'card-reading.mjs', 'inline-composer.mjs', 'pencil-keys.mjs']);
 assert(Object.keys(build).some(path => path.endsWith('/startup-app.mjs')), 'Rebuild the startup archive for this source.');
 const evidence = { head: execFileSync('git', ['rev-parse','HEAD'], { encoding:'utf8' }).trim(),
-  engine, width, look, frames, observe, earlier, rapid, composer, build, runs: [], pageErrors: 0, fixture: 'people_passkeys_358 on the disposable scale seed' };
+  engine, width, look, colorScheme, frames, observe, earlier, rapid, composer, build, runs: [], pageErrors: 0, fixture: 'people_passkeys_358 on the disposable scale seed' };
 const browser = await api[engine].launch({ executablePath });
 evidence.version = browser.version();
 // Use the scale fixture and signed-in reader without its topic-opening probes.
@@ -71,7 +71,7 @@ try {
   assert(/^https:\/\/people\.localhost:\d+$/.test(origin));
   assert.equal(topics.target.messages, 6235);
   fixture.stdin.write(JSON.stringify({ operation:'return_session', person:viewer }) + '\n');
-  const context = await browser.newContext({ ignoreHTTPSErrors:true, hasTouch:composer && width === 390, viewport:{ width, height: width === 390 ? 844 : 850 } });
+  const context = await browser.newContext({ ignoreHTTPSErrors:true, colorScheme, hasTouch:composer && width <= 390, viewport:{ width, height: width <= 390 ? 844 : 850 } });
   await context.addCookies([{ url:origin, name:'__Host-theseus-session', value:(await receive()).value,
     secure:true, httpOnly:true, sameSite:'Lax' }]);
   const page = await context.newPage();
@@ -161,21 +161,51 @@ async function checkComposer(page) {
       assert.equal(new Set(operations).size, ids.length);
       assert.equal(await show.innerText(), 'Sent · Show');
     }
+    evidence.receipt = await show.evaluate(el => {
+      const rect = el.getBoundingClientRect(), tabs = document.querySelector('#inline-kind').getBoundingClientRect();
+      const foreground = getComputedStyle(el).color, background = getComputedStyle(el.closest('#inline-composer')).backgroundColor;
+      const luminance = rgb => rgb.match(/\d+/g).slice(0, 3).reduce((sum, value, i) => {
+        const c = Number(value) / 255;
+        return sum + [0.2126, 0.7152, 0.0722][i] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      }, 0);
+      const [low, high] = [luminance(foreground), luminance(background)].sort((a, b) => a - b);
+      return { foreground, background, contrast: (high + 0.05) / (low + 0.05), touch: navigator.maxTouchPoints,
+        onRow: rect.left >= tabs.right && rect.top < tabs.bottom && rect.bottom > tabs.top && rect.right <= innerWidth,
+        width: rect.width, height: rect.height, dark: matchMedia('(prefers-color-scheme: dark)').matches };
+    });
     await page.screenshot({ path: out + '.sent.png' });
+    assert(evidence.receipt.onRow && evidence.receipt.contrast >= 4.5);
+    assert.equal(evidence.receipt.dark, colorScheme === 'dark');
+    if (width <= 390) assert(evidence.receipt.touch > 0 && evidence.receipt.width >= 44 && evidence.receipt.height >= 44);
     const newest = page.locator('#messages .message-card[data-id="' + ids[0] + '"]');
     assert((await newest.boundingBox()).y < 0);
-    if (width === 390) await show.tap();
+    if (width === 320) {
+      // Let the real receipt expire while writing. The larger sizes take
+      // the explicit jump instead, by touch on phone and keyboard on laptop.
+      const text = 'Next draft';
+      await page.keyboard.type(text);
+      const during = await snapshot();
+      assert(await show.isVisible(), 'Typing the next draft dismissed Sent · Show before expiry');
+      await show.waitFor({ state: 'detached' });
+      await frame();
+      const after = await snapshot();
+      evidence.expiry = { during, after };
+      assert(during.active && during.visible && after.active && after.visible && Math.abs(during.top - after.top) < 1);
+      assert.equal(await field.inputValue(), text);
+    } else if (width === 390) await show.tap();
     else {
       await page.keyboard.press('Tab');
       assert(await show.evaluate(el => document.activeElement === el));
       await page.keyboard.press('Enter');
     }
-    await page.waitForFunction(id => {
-      const card = document.querySelector('#messages .message-card[data-id="' + id + '"]');
-      const rect = card?.getBoundingClientRect();
-      return card?.contains(document.activeElement) && rect.bottom > 48 && rect.top < innerHeight;
-    }, ids[0]);
-    evidence.shown = ids[0];
+    if (width !== 320) {
+      await page.waitForFunction(id => {
+        const card = document.querySelector('#messages .message-card[data-id="' + id + '"]');
+        const rect = card?.getBoundingClientRect();
+        return card?.contains(document.activeElement) && rect.bottom > 48 && rect.top < innerHeight;
+      }, ids[0]);
+      evidence.shown = ids[0];
+    }
     assert.equal(operations.length, 2);
     assert.equal(evidence.pageErrors, 0);
   } finally {

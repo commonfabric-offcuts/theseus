@@ -106,7 +106,7 @@ export function pencilWritingKey(event, composer) {
   if (event.target !== field) return false;
   if (event.key === 'Tab') {
     // While the receipt is present, expose its one action before cycling modes.
-    const link = composer.routedReceipt?.link ?? composer.dossierReceipt?.button;
+    const link = composer.routedReceipt?.link ?? (event.shiftKey ? null : composer.dossierReceipt?.button);
     if (!link?.isConnected || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         event.metaKey || event.ctrlKey || event.altKey) return pencilModeTab(event, composer);
     event.preventDefault();

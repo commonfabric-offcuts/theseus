@@ -82,3 +82,15 @@ test('2003 Tab reaches Show while the receipt is present and cycles modes again 
   f.press('Tab');
   assert.deepEqual(f.choices, ['note-card']);
 });
+
+test('2003 Shift-Tab still cycles backwards with Show available and keeps routed receipt behavior', () => {
+  const f = fixture(), focus = [];
+  const button = { isConnected: true, focus: () => focus.push('dossier') };
+  f.composer.dossierReceipt = { button };
+  assert.equal(f.press('Tab', { shiftKey: true }).event.defaultPrevented, true);
+  assert.deepEqual(f.choices, ['search']);
+  assert.deepEqual(focus, []);
+  f.composer.routedReceipt = { link: { isConnected: true, focus: () => focus.push('routed') } };
+  f.press('Tab', { shiftKey: true });
+  assert.deepEqual(focus, ['routed']);
+});

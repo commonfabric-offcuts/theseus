@@ -2205,7 +2205,7 @@ export class InlineComposer {
       const history = coverHistory ?? (historyScope ? { scope: historyScope } : null);
       // Inserting the local card above the dock and clearing a multiline
       // draft can both move the field before the first paint.
-      const dock = !this.cardReply && !this.direct && !this.sheet?.open && !agentDay && !openSent;
+      const dock = this.callbacks.pending && !this.cardReply && !this.direct && !this.sheet?.open && !agentDay && !openSent;
       const before = dock && this.field.getBoundingClientRect();
       const sent = this.callbacks.send(editor, p, archive, design, agentPageAddressee, choice.whisper ? names[0] : null, history);
       if (this.admits(p, editor) && editor.draft !== draft) {
