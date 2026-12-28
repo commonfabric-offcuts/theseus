@@ -30,11 +30,12 @@ class BrowserShards(unittest.TestCase):
         self.workflow = WORKFLOW.read_text()
         receipt = json.loads((ROOT / 'tests/fixtures/browser-step-minutes.json').read_text())
         self.samples = receipt['runs']
+        self.weights = json.loads((ROOT / '.github/check-weights.json').read_text())
 
     def plan(self, native=None, weights=None, count=None):
         count = count or re.search(r'^  BROWSER_SHARDS: (\d+)$', self.workflow, re.M).group(1)
         self.assertIn('python3 -I tools/unit_shards.py --plan --github-output', self.workflow)
-        measured = json.loads((ROOT / '.github/check-weights.json').read_text())
+        measured = self.weights.copy()
         if weights is not None:
             measured['minutes'] = weights
         with mock.patch.object(release_check, 'NATIVE_STEPS', release_check.NATIVE_STEPS if native is None else native):
@@ -43,7 +44,7 @@ class BrowserShards(unittest.TestCase):
     def test_full_plan_deals_whole_modes_and_each_browser_part_with_configured_python_jobs(self):
         plan = self.plan()
         ordinary = [n for shard in plan if not shard.get('python_shard') for n in shard['steps'].split(',')]
-        python_jobs = json.loads((ROOT / '.github/check-weights.json').read_text())['units']['python_shards']
+        python_jobs = self.weights['units']['python_shards']
         self.assertEqual(sum(bool(shard.get('python_shard')) for shard in plan), python_jobs)
         self.assertEqual(len(plan), 16 + python_jobs + 3)  # Browser, Python, Node, deploy refusals and replay.
         self.assertEqual(sorted(['python-units'] + ordinary), sorted([
@@ -68,7 +69,7 @@ class BrowserShards(unittest.TestCase):
         self.assertEqual(sum(job['steps'] == 'native-rail' for job in plan), 1)
 
     def browser_loads(self, shards):
-        weights = json.loads((ROOT / '.github/check-weights.json').read_text())
+        weights = self.weights
 
         def minutes(name, part):
             if not isinstance(part, dict):
@@ -97,7 +98,7 @@ class BrowserShards(unittest.TestCase):
                 check_plan.balanced_parts(groups, n)
 
     def test_another_registered_mode_can_change_part_count_without_changing_the_planner(self):
-        weights = json.loads((ROOT / '.github/check-weights.json').read_text())
+        weights = self.weights
         mode = 'native-colors'
         starts = ('colors second', 'colors third', 'colors fourth', 'colors fifth')
         config = weights['browser_groups'][mode] = {
@@ -191,13 +192,13 @@ class BrowserShards(unittest.TestCase):
         self.assertEqual([s['timeout_minutes'] for s in browser], [math.ceil(longest * 1.5)] * len(browser))
         self.assertIn("timeout-minutes: ${{ startsWith(matrix.name, 'browser ') && 100 || matrix.timeout_minutes }}",
                       self.workflow)
-        weights = json.loads((ROOT / '.github/check-weights.json').read_text())
+        weights = self.weights
         actual = {s['name']: s['timeout_minutes'] for s in plan}
         self.assertTrue(all(actual[j['name']] == j['timeout'] for j in check_plan.jobs(ROOT, weights)))
         self.assertEqual(actual['wake replay'], 45)
 
     def test_weights_keep_each_measured_maximum_with_its_source(self):
-        weights = json.loads((ROOT / '.github/check-weights.json').read_text())
+        weights = self.weights
         whole_modes = {name for run in self.samples.values() for name in run['mode_seconds']}
         part_names = {f'{name}/{part}' for name in browser_parts.MODES for part in (1, 2)}
         self.assertEqual(set(weights['sources']), whole_modes | part_names)
@@ -217,14 +218,15 @@ class BrowserShards(unittest.TestCase):
                 samples = []
                 for run, receipt in sorted(self.samples.items()):
                     measured = receipt.get('parts', {}).get(key)
-                    if measured:
+                    # A later N-way run's first two parts are not halves.
+                    if measured and f'{name}/3' not in receipt['parts']:
                         samples.append({'run': run, 'source_step': name, **measured,
                                         'minutes': math.ceil(measured['seconds'] / 6) / 10})
                 self.assertEqual(weights['sources'][key], samples)
                 self.assertEqual(weights['minutes'][key], max(row['minutes'] for row in samples) + 0.5)
 
     def test_measured_groups_match_each_hosted_inventory(self):
-        weights = json.loads((ROOT / '.github/check-weights.json').read_text())
+        weights = self.weights
         for mode, config in weights['browser_groups'].items():
             run = self.samples[config['run']]
             groups = config['groups']
