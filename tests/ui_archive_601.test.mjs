@@ -20,6 +20,35 @@ function page(below = false) {
   return { ...r, state, tools, doc: r.list.ownerDocument };
 }
 
+test('a touch keeps the same dossier header focused until its tool can receive the click', () => {
+  const { doc, tools } = page(true);
+  let touch = false;
+  doc.documentElement = { hasAttribute: name => name === 'data-touch-card-tools' && touch };
+  const section = tools.parentElement, header = section.querySelector('.stack-head');
+  const archive = tools.querySelector('[data-tool=archive]'), menu = tools.querySelector('[data-tool=menu]');
+  const press = (target, button = 0) => {
+    let prevented = false;
+    tools.listeners.mousedown({ target, button, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  header.focus();
+  assert.equal(press(menu), false, 'mouse follows normal focus rules');
+  touch = true;
+  assert.equal(press(menu, 2), false, 'a secondary press leaves focus alone');
+  assert.equal(press(menu), true);
+  assert.equal(press(archive.firstElementChild), true, 'the Bring back glyph is inside the button');
+  menu.focus();
+  assert.equal(press(archive), true, 'toolbar focus alone also reveals the controls');
+  const editor = doc.createElement('textarea');
+  section.append(editor);
+  editor.focus();
+  assert.equal(press(archive), false, 'an ordinary editor can still blur');
+  const elsewhere = doc.createElement('span');
+  elsewhere.className = 'stack-head';
+  elsewhere.focus();
+  assert.equal(press(menu), false, 'a different dossier does not hold focus');
+});
+
 test('854 the last dossier title tool closes the whole dossier into the Dock', () => {
   for (const below of [false, true]) {
     const f = page(below), actions = [];

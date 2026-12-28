@@ -1226,6 +1226,11 @@ The dossier's title bar puts its tools beside the tab, in this order:
   for the dossier.
 - ⋯ opens the first message's menu. Close (✕) puts the dossier in the Dock.
 
+On a phone, tapping the byline reveals the tools even when no card is lit.
+Keep the focused header or toolbar in place through the tap so the same
+button receives the click. Only the click acts. Scrolling over a tool
+does not activate it.
+
 Pop out beside the title opens a covered dossier in its cover window.
 A coverless dossier offers Pop out when all its messages are loaded. Its
 window puts the first message above the Record and new replies, including
