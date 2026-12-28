@@ -383,7 +383,7 @@ export class NotebookPage extends DeckPage {
         if(!this.refreshOwed){this.refreshOwed=true;this.writing.running.finally(()=>{this.refreshOwed=false;if(!this.writing.closed)this.load().catch(error=>{this.writing.error=error.message;this.writingChanged();});});}
         return true;
       }
-      if(this.writing.pending&&!this.writing.running)await this.writing.flush();
+      if(this.writing.pending&&!this.writing.running)await this.writing.flush({automatic:true});
       const ownNotebook=this.writing.base?.own?this.writing.pageState?.relevant_versions?.notebook:null;
       if(Number.isSafeInteger(ownNotebook)&&(this.notebook===null||ownNotebook>this.notebook))this.notebook=ownNotebook;
       if(!this.writing.base){
@@ -1115,7 +1115,7 @@ export class NotebookPage extends DeckPage {
     this.textTools?.paint();this.editing?.tools?.paint();
     this.host.classList.toggle('deck-read-only',this.readOnly);
     this.paintDraft();
-    const changed=w.conflict;
+    const changed=w.pending ? null : w.conflict;
     this.conflictPanel.hidden=!changed;
     if(changed && this.conflictRevision!==changed.revision) {
       this.conflictRevision=changed.revision;
@@ -1140,7 +1140,7 @@ export class NotebookPage extends DeckPage {
     else if(w.readOnly)this.say(w.error??'Writing is paused. Your words are kept on this device.','attention',()=>w.retry());
     else if(w.error && w.checkRequired)this.say('Save unconfirmed. Your writing is kept on this device.',
       'attention',{label:'Check again',act:()=>w.flush()});
-    else if(w.error)this.say(w.error,'attention',()=>w.flush());
+    else if(w.error && !changed)this.say(w.error,'attention',()=>w.flush());
     else if(changed)this.say('Your writing is kept on this device. Review the changed page.','attention');
     else if(w.images.some(i=>!i.removed&&i.error))this.say('An image needs attention. Your words are kept.','attention');
     else if(w.images.some(i=>!i.removed&&!i.associated))this.say('Uploading image…','saving');

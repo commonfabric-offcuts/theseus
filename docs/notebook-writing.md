@@ -81,8 +81,11 @@ above the Outcomes list. **Check again** reads the original operation. If
 Core has no record of that operation, **Try again** sends the exact retained
 request. On reload, the journal checks first and resumes delivery only after
 that same answer. Closing the sheet keeps the journal and removes the
-visible recovery controls with the page. A receipt that belongs to another
-operation or fails to identify this revision leaves the save unconfirmed.
+visible recovery controls with the page. Refreshing or closing may check
+the receipt without retrying a failed save. An unresolved local conflict
+waits for that receipt before offering the latest saved version. A receipt
+that belongs to another operation or fails to identify this revision leaves
+the save unconfirmed.
 
 A definite rejected save drops its request, whether Core recorded the refusal
 or not, and retains the writing. Only an uncertain transport/receipt or a

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { NotebookWriting, mergeCardContent, sameContent, rebaseCardActs } from '../web/notebook-writing.mjs';
 
+import { NotebookPage } from '../web/notebook-page.mjs';
+
 const copy = structuredClone;
 function fixture(t) {
   const bootstrap = { instance_id: 'i1', actor: 'owner', authority: { authority_id: 'a1', authority_epoch: 'e1' } };
@@ -108,6 +110,56 @@ test('1989 a late recorded refusal keeps newer words and permits a fresh save on
   assert.deepEqual(f.calls,[sent]);assert.equal(f.held().value.body,'Newer words');
   await c.flush();assert.notEqual(f.calls[1].operation_id,sent.operation_id);
   assert.equal(f.source().body,'Newer words');assert.equal(f.held(),null);
+});
+
+test('1989 reopening a recorded refusal holds the words for Try again without scheduling a fresh operation', async t => {
+  const f=fixture(t), w=await f.make(), send=f.api.command, view=f.api.view;
+  f.api.command=async e=>{f.calls.push(copy(e));throw Error('Reply lost');};
+  w.edit({body:'Still here'},w.capture());await w.flush();w.close();
+  f.api.view=async(name,args)=>name==='operation'
+    ? {instance_id:'i1',operation_id:args.operation_id,kind:'memory.revise',recorded:true,status:'rejected',
+      error:{code:'INVALID_ARGUMENT',message:'Refused'}} : view(name,args);
+  f.api.command=send;
+  const next=await f.make();
+  assert.equal(next.timer,null);assert.equal(next.error,'Refused');assert.equal(next.pending,null);
+  await next.flush({automatic:true});assert.equal(f.calls.length,1);
+  await next.flush();assert.equal(f.source().body,'Still here');assert.notEqual(f.calls[0].operation_id,f.calls[1].operation_id);
+});
+
+test('1989 a conflict waits for the pending receipt before choosing the newest saved version', async t => {
+  const f=fixture(t), w=await f.make(), send=f.api.command;
+  f.api.command=async e=>{await send(e);throw Error('Reply lost');};
+  w.edit({body:'Sent'},w.capture());await w.flush();
+  w.edit({body:'Later'},w.capture(),'text-conflict');await w.serial;
+  assert.ok(w.conflict && w.pending);await w.flush();
+  assert.equal(f.calls.length,1);assert.equal(w.pending,null);
+  assert.equal(w.value.body,'Later');assert.equal(w.conflict.content.body,'Sent');
+  assert.equal(w.conflict.revision,2);
+  await w.resolve(false);assert.equal(w.conflict,null);assert.equal(w.value.body,'Sent');
+  assert.equal(w.base.revision,2);assert.equal(f.calls.length,1);
+});
+
+test('1989 a refresh queued behind Check again leaves a scoped absence for an explicit retry', async t => {
+  const f=fixture(t), w=await f.make(), send=f.api.command, view=f.api.view;
+  f.api.command=async e=>{f.calls.push(copy(e));throw Error('Not delivered');};
+  w.edit({body:'Mine'},w.capture());await w.flush();
+  let release, reading, refreshed;
+  const started=new Promise(resolve=>{reading=resolve;});
+  f.api.command=send;
+  f.api.view=async(name,args)=>{
+    if(name==='operation'){reading();await new Promise(resolve=>{release=resolve;});}
+    return view(name,args);
+  };
+  const page={writing:w,notebook:1,inNotebookSheet:true,ownerScope:()=>w.base.source.owner_scope,
+    read:async()=>({relevant_versions:{notebook:1}}),sync(){},syncRoomScope(){},async loadTalks(){},writingChanged(){},
+    images:{},headerOutdated:()=>false,needsRoom:()=>false};
+  page.load=()=>refreshed=NotebookPage.prototype.loadPage.call(page,false);
+  const check=w.flush();await Promise.race([started,check]);
+  assert.equal(typeof release,'function','a receipt read started');
+  await NotebookPage.prototype.loadPage.call(page,false);
+  release();await check;await refreshed;
+  assert.ok(refreshed);assert.equal(f.calls.length,1);assert.equal(w.checkRequired,false);
+  assert.deepEqual(w.pending,f.calls[0]);await w.flush();assert.deepEqual(f.calls[1],f.calls[0]);
 });
 
 test('1989 reopening an interrupted save checks first and only replays the frozen unknown operation', async t => {

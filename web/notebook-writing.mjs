@@ -150,7 +150,7 @@ export class NotebookWriting {
   schedule() {
     clearTimeout(this.timer);
     if (!this.dirty) this.dirtySince=null;
-    if (!this.dirty || this.pending || this.conflict || this.readOnly || this.closed) return;
+    if (!this.dirty || this.pending || this.conflict || this.readOnly || this.closed || this.error) return;
     this.dirtySince ??= Date.now();
     this.timer = setTimeout(() => { this.timer = null; this.flush(); }, Math.max(0,Math.min(this.delay,3000-(Date.now()-this.dirtySince))));
   }
@@ -185,10 +185,15 @@ export class NotebookWriting {
     return { v: 1, instance_id: this.bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'memory.revise',
       target: { item_id: this.item }, expected: { authority: authority(this.bootstrap), item_revision: this.base.revision }, args: copy(this.value) };
   }
-  flush({ reopening = false } = {}) {
+  flush({ reopening = false, automatic = false } = {}) {
     clearTimeout(this.timer); this.timer = null;
     if (this.running) return this.running;
-    if (this.closed || this.deleted || this.actionPending || this.actionRunning || this.readOnly || this.conflict || !this.base || (!this.pending && !this.dirty)) return Promise.resolve(null);
+    // A refresh or close may check a receipt, but cannot press Try again.
+    if (automatic && this.error && !this.checkRequired) return Promise.resolve(null);
+    // Resolve needs the revision of the outstanding save first. A local
+    // conflict must not block that lookup or its exact, explicit retry.
+    if (this.closed || this.deleted || this.actionPending || this.actionRunning || this.readOnly || !this.base ||
+        (!this.pending && (this.conflict || !this.dirty))) return Promise.resolve(null);
     this.error = null;
     this.running = this.send(reopening).finally(() => { this.running = null; this.notify(); if (!this.error) this.schedule(); });
     this.notify(); return this.running;
@@ -207,7 +212,7 @@ export class NotebookWriting {
         return answer;
       }
       this.checkRequired = false;
-      if (!reopening || this.closed) throw Error('Theseus has no record of this save.');
+      if (!reopening || this.closed || this.conflict) throw Error('Theseus has no record of this save.');
     }
     try {
       const receipt = await this.api.command(sent, { notebookSave: true });
@@ -254,6 +259,7 @@ export class NotebookWriting {
         }
         this.observe(source);
         this.base = { revision: receipt.result.revision, content: copy(sent.args), source, own: true };
+        if (this.conflict) this.conflict = this.base;
         this.pending = null; this.error = null; this.dirtySince=null;
         await this.persist(); this.notify();
         return receipt;
@@ -274,7 +280,7 @@ export class NotebookWriting {
   async action(kind, args, undo = null) {
     if (this.closed || this.actionRunning || this.actionPending || !this.pageState) return null;
     if (kind === 'memory.delete' && args.deleted || transferring(kind)) {
-      await this.flush();
+      await this.flush({automatic:true});
       if (this.dirty || this.pending || this.running || this.conflict || this.error || this.journalError ||
           this.images.some(i=>!i.removed&&!i.associated)) {
         this.actionError='Your writing is kept. Finish saving it before changing this page.'; this.notify(); return null;
