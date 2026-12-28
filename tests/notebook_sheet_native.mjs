@@ -1384,6 +1384,10 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
       try { e = JSON.parse(args[1]?.body); } catch {}
       if (original && e?.name === 'operation' && e.args.operation_id === original.operation_id) {
         probe2032.checked = true;
+        // Live also reads the receipt. Compare the laptop hints at this
+        // shared point, before a retry can change the page.
+        if (outcome === 'saved' && innerWidth === 1280 && !probe2032.continueRead)
+          await new Promise(resolve => { probe2032.continueRead = resolve; });
         if (outcome === 'refused') return response({ instance_id: original.instance_id, operation_id: original.operation_id,
           kind: original.kind, recorded: true, status: 'rejected', error: { code: 'INVALID_ARGUMENT', message: 'Change refused.' } });
       }
@@ -1393,7 +1397,10 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
         if (!original) return new Promise(() => {}); // Lost before reaching Core.
         if (outcome === 'busy') return response({ instance_id: e.instance_id, operation_id: e.operation_id, kind: e.kind,
           recorded: false, status: 'retryable', error: { code: 'DATABASE_BUSY', message: 'Busy.', retryable: true } });
-        if (outcome === 'saved' && writes.length === 2) await new Promise(resolve => { probe2032.release = resolve; });
+        if (outcome === 'saved' && writes.length === 2) await new Promise(resolve => {
+          probe2032.heldAt = performance.now();
+          probe2032.release = resolve;
+        });
       }
       return send(...args);
     };
@@ -1429,7 +1436,24 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
         await until(async () => (await state(p)).box?.words.includes('Kept words.'), 'the local writing is still in the card');
         await settle(p);
         assert.deepEqual((await sign642(p)).recovery, [['Try again', false]]);
+        if (outcome === 'busy') assert.equal((await sign642(p)).words, 'Not saved yet: Theseus is busy.');
       };
+      const preview = () => p.evaluate(`(() => {
+        const pg = document.querySelector('#notebook-sheet-dialog[open] .notebook-sheet-page:not([hidden])');
+        const visible = selector => [...(pg?.querySelectorAll(selector) ?? [])].filter(e => {
+          const r = e.getBoundingClientRect();
+          return e.checkVisibility({visibilityProperty:true,opacityProperty:true}) && r.width && r.height &&
+            r.top < innerHeight && r.bottom > 0 && r.left < innerWidth && r.right > 0;
+        });
+        return { hints: visible('.deck-keys > span').map(e => e.textContent),
+          kept: visible('.deck-card').some(e => e.innerText.includes('Kept words.')) };
+      })()`);
+      const checkPreview = frame => {
+        assert.ok(frame.hints.length <= 1, JSON.stringify(frame));
+        assert.equal(frame.kept, true, 'the card still shows the latest local words');
+      };
+      const heldUntil = ms => p.evaluate(`new Promise(resolve => setTimeout(() => resolve(true),
+        Math.max(0, ${ms} - (performance.now() - probe2032.heldAt))))`);
       try {
         await launch();
         await opened(p, 'Reload writing', ['Plan', 'Steps', 'Notes']);
@@ -1444,9 +1468,22 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
         assert.equal((await view('memory_current', { item_id: id })).source_ref.revision, 1);
         await reopen();
         if (outcome === 'saved') {
+          if (width === 1280) {
+            await settle(p);
+            const checking = await preview();
+            await shot(p, id + '-checking');
+            await p.evaluate('probe2032.continueRead(),true');
+            checkPreview(checking);
+          }
           await until(() => p.evaluate('Boolean(probe2032.release)'), 'the automatic resend reached fetch');
           await until(async () => (await sign642(p)).mark === 'saving', 'the sheet shows Saving');
+          checkPreview(await preview());
+          await heldUntil(1000);
           await shot(p, id + '-saving');
+          checkPreview(await preview());
+          assert.equal((await sign642(p)).mark, 'saving');
+          await heldUntil(2000);
+          checkPreview(await preview());
           await p.evaluate('probe2032.release(),true');
           await until(async () => (await sign642(p)).mark === 'saved', 'the confirmed save shows');
           const receipt = await view('operation', { operation_id: first.operation_id });

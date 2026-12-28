@@ -1,5 +1,5 @@
 import { parseDeck, deckBody, cardText, applyAct, findCard } from './deck.mjs';
-import { Deadline, unconfirmed } from './api.mjs';
+import { Deadline, isBusy, unconfirmed } from './api.mjs';
 const copy = structuredClone;
 const same = (a, b) => a === b || Boolean(a && b && typeof a === 'object' && typeof b === 'object' &&
   Array.isArray(a) === Array.isArray(b) && Object.keys(a).length === Object.keys(b).length &&
@@ -38,6 +38,7 @@ export class NotebookWriting {
     Object.assign(this, { item, bootstrap, api, store, changed, reconcile, localActive, delay });
     this.base = null; this.value = null; this.pending = null; this.conflict = null;
     this.reloadAttempt = null;
+    this.reloadBusy = null;
     this.checkRequired = false; this.error = null; this.readOnly = false; this.running = null; this.timer = null;
     this.active = false; this.closed = false; this.serial = Promise.resolve(); this.localVersion = 0; this.images = [];
     // described: each attachment as Core last described it this visit, so one taken off the page and put back on it
@@ -60,6 +61,7 @@ export class NotebookWriting {
     const images = this.images.map(({bytes, ...image}) => ({...copy(image), bytes}));
     return { ...copy({ v: 1, binding: this.binding, base: this.base, value: this.value, pending: this.pending,
       ...(this.pending && this.reloadAttempt === this.pending.operation_id ? { reloadAttempt: this.reloadAttempt } : {}),
+      ...(this.pending && this.reloadBusy === this.pending.operation_id ? { reloadBusy: this.reloadBusy } : {}),
       conflict: this.conflict, ...(this.saveRefusal ? { saveRefusal: this.saveRefusal, refusalOperation: this.refusalOperation } : {}),
       actionPending: this.actionPending, deleteUndo: this.deleteUndo, actionError:this.actionError, pageState:this.pageState, localVersion: this.localVersion }), images };
   }
@@ -107,6 +109,7 @@ export class NotebookWriting {
       if (held.v !== 1 || !same(held.binding, this.binding)) throw Error('The saved writing belongs to a different Notebook page.');
       Object.assign(this, copy({ base: held.base, value: held.value, pending: held.pending,
         reloadAttempt: held.reloadAttempt ?? null,
+        reloadBusy: held.reloadBusy ?? null,
         conflict: held.conflict, actionPending: held.actionPending ?? null, deleteUndo: held.deleteUndo ?? null, actionError:held.actionError??null, localVersion: held.localVersion, images: held.images ?? [] }));
       if(held.pageState??held.base?.source)this.observe(held.pageState??held.base.source);
       // A Note can outlive its window. Only the job that owned this refusal
@@ -228,6 +231,12 @@ export class NotebookWriting {
       Array.isArray(sent.args.attachments) && Array.isArray(sent.args.references) &&
       (!Object.hasOwn(sent.args, 'draft') || typeof sent.args.draft === 'boolean');
   }
+  async rememberReloadBusy(sent) {
+    // The attempt marker alone cannot tell a busy answer from a lost reply.
+    this.reloadBusy = sent.operation_id;
+    await this.persist();
+    throw Error('Theseus is busy.');
+  }
   async saveReceipt(sent, reopening) {
     if (this.checkRequired) {
       const deadline = new Deadline(4000, 'Theseus couldn’t check yet.');
@@ -243,6 +252,8 @@ export class NotebookWriting {
       this.checkRequired = false;
       // Check again, refresh and close only read. On reopen, spend the one
       // retry durably before dispatch, even if the next reload interrupts it.
+      if (this.reloadAttempt === sent.operation_id && this.reloadBusy === sent.operation_id)
+        throw Error('Theseus is busy.');
       if (!reopening || this.reloadAttempt === sent.operation_id || this.conflict || this.closed)
         throw Error('Theseus has no record of this save.');
       // A Note can reopen the destination as part of a single retry click.
@@ -260,12 +271,15 @@ export class NotebookWriting {
     } catch (error) {
       this.checkRequired = !error.beforeDispatch && !error.checkedUnknown && unconfirmed(error);
       if (error.checkedUnknown) throw Error('Theseus has no record of this save.', { cause: error });
+      if (reopening && !this.checkRequired && isBusy(error)) return this.rememberReloadBusy(sent);
       throw error;
     }
   }
   async send(reopening) {
     try {
       this.pending ??= this.envelope();
+      // A new explicit dispatch supersedes the last answer, even if lost.
+      if (!this.checkRequired) this.reloadBusy = null;
       // The full frozen envelope is durable before any request leaves.
       await this.persist();
       const sent = copy(this.pending), receipt = await this.saveReceipt(sent, reopening);
@@ -278,6 +292,7 @@ export class NotebookWriting {
       if (receipt.status === 'retryable') {
         if (receipt.recorded) throw Error('Save confirmation is uncertain.');
         this.checkRequired = false;
+        if (reopening && isBusy(receipt)) await this.rememberReloadBusy(sent);
         throw Error(receipt.error?.message ?? 'Theseus is busy.');
       }
       if (receipt.status === 'committed') {

@@ -335,15 +335,21 @@ export class NotebookPage extends DeckPage {
       let preparing = Boolean(prepared), reused = false;
       this.writing=new NotebookWriting({item:this.item,bootstrap:this.bootstrap,api:this.api,store:this.store,changed:()=>{
         if(!this.detached && !preparing)this.writingChanged();
-        // A direct link can prepare a source while the journal recovers.
-        // Show progress without painting that possibly stale source.
+        // A direct link may have prepared an older source. Keep the local
+        // preview in place until the writer has reconciled the save.
         else if(!this.detached && this.writing.pending && this.writing.running && !this.writing.error)
           this.say('Saving…','saving');
         this.deleteUI?.changed(this.writing);
       },
         reconcile:(base,mine,theirs)=>this.mergeIncoming(base,mine,theirs),localActive:()=>Boolean(this.editing&&this.boxChanged(this.editing))});
       if(this.unavailable)this.writing.readOnly=true;
-      await this.writing.open(undefined, prepared && (() => {
+      await this.writing.open(w => {
+        if(this.detached || !w.pending || !w.base || !w.value || w.deleted || w.actionPending || w.deleteUndo?.undoRequested)return;
+        // The most recent writing can be newer than the frozen request.
+        // Draw both views before the receipt read, without enabling edits.
+        this.recoveryPreview=true;
+        this.sync(true);
+      }, prepared && (() => {
         reused = prepared.currentAt(prepared.confirmedThrough);
         return reused ? prepared.source : null;
       }));
@@ -383,6 +389,7 @@ export class NotebookPage extends DeckPage {
         readAt = this.writing.readCommit ?? beforeRead;
       }
       preparing = false;
+      this.recoveryPreview=false;
       if (prepared && !this.writing.base) this.writingChanged();
     } else {
       if(this.writing.running){
@@ -572,7 +579,7 @@ export class NotebookPage extends DeckPage {
     // taken between one input listener and the next, and the page drawn from the writing then keeps them.
     if(this.editing)this.save();
     this.textEdited();
-    this.source=w.base.source; this.base={revision:w.base.revision,body:w.base.content.body}; this.readOnly=w.readOnly||w.reading||w.deleted||Boolean(w.actionPending||w.actionRunning);
+    this.source=w.base.source; this.base={revision:w.base.revision,body:w.base.content.body}; this.readOnly=w.readOnly||w.reading||w.deleted||Boolean(this.recoveryPreview||w.actionPending||w.actionRunning);
     if(this.titleControl)this.paintTitle();else if(!this.renameSeen)this.header.title.textContent=w.value.title;
     const drawKept=force || !this.cardsSeen || !this.textSeen;
     if((!w.conflict || drawKept) && (drawKept || deckBody(this.deck)!==w.value.body)) {
@@ -1135,7 +1142,7 @@ export class NotebookPage extends DeckPage {
     if (this.editing && !this.readOnly && (w.readOnly || w.reading) && !this.host.closest('dialog[open]')) this.host.style.minHeight = `${this.host.getBoundingClientRect().height}px`;
     if (!w.readOnly && !w.reading) this.host.style.removeProperty('min-height');
     // A person Core does not let write the page reads it: no writing controls, and nothing to pause.
-    this.readOnly=w.readOnly||w.reading||w.deleted||Boolean(w.actionPending||w.actionRunning);
+    this.readOnly=w.readOnly||w.reading||w.deleted||Boolean(this.recoveryPreview||w.actionPending||w.actionRunning);
     this.text.readOnly=this.readOnly||!this.textSeen;
     if(this.titleControl)this.paintTitle();
     this.paintPageState();

@@ -85,7 +85,11 @@ retry of an intact save with the same page, authority and revision. The
 writer commits the attempted operation ID to the journal before sending.
 If that write fails, nothing is sent. The retry makes one network attempt,
 even if Core is busy or the connection drops. Further reloads can check the
-receipt but leave an absent save for **Try again**. A refusal or a conflict
+receipt but leave an absent save for **Try again**. During the check and retry,
+Cards and Text show the latest local writing, including edits made after the
+original save started. Editing resumes after recovery. A busy answer stays
+with that operation across a reload until the next explicit attempt. A lost
+reply alone never counts as a busy answer. A refusal or a conflict
 also requires the writer’s attention, even if a later read can merge the
 words without a conflict. Closing the sheet keeps the journal and removes the
 visible recovery controls with the page. Refreshing or closing may check

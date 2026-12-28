@@ -228,24 +228,31 @@ test('a reused Notebook source catches up to commits received before its first p
   assert.equal(deckBody(page.deck), f.source.body);
 });
 
-test('2032 a prepared link shows saving during recovery and retains a failed save despite a newer commit', async t => {
+for(const prepared of [true,false])
+test('2032 recovery draws later local typing before the first read and throughout saving, prepared link: '+prepared, async t => {
   const f = await fixture(t), w = f.owner.writing;
   w.edit({body:'## First\n\nRetained words\n'},w.capture());
   await w.flush();
+  w.edit({body:'## First\n\nLater typing\n'},w.capture());await w.serial;
   f.owner.close();await f.disk.lifetimes[0];
-  const page = f.create('cards'), api = page.api;
-  let saving;
+  const page = f.create(prepared?'cards':'text'), api = page.api;
+  let saving, checking, sending;
+  const visible=()=>[deckBody(page.deck),page.text.value.includes('Later typing'),page.readOnly,page.text.readOnly];
   page.api = { ...api, view: async (name,args) => name === 'operation'
-    ? { instance_id:f.source.instance_id, operation_id:args.operation_id, recorded:false, status:'unknown' }
+    ? (checking=visible(), { instance_id:f.source.instance_id, operation_id:args.operation_id, recorded:false, status:'unknown' })
     : api.view(name,args),
     command: async envelope => {
       saving = page.status.children[0]?.dataset.save;
+      sending=visible();
       f.commands.push(envelope);
       throw Object.assign(Error('Busy'),{checkedUnknown:true});
     } };
-  const loaded = await page.load({ source:structuredClone(f.source), currentCommit:()=>11,
-    currentAt:()=>false, confirmedThrough:10 });
+  const loaded = await page.load(prepared ? { source:structuredClone(f.source), currentCommit:()=>11,
+    currentAt:()=>false, confirmedThrough:10 } : undefined);
   assert.equal(loaded,true);assert.equal(saving,'saving');
+  assert.deepEqual(checking,[w.value.body,true,true,true]);assert.deepEqual(sending,checking);
+  assert.equal(page.readOnly,false);assert.equal(page.text.readOnly,false);
+  assert.notEqual(w.pending.args.body,w.value.body);
   assert.deepEqual(f.commands,[w.pending,w.pending]);
   assert.equal(deckBody(page.deck),w.value.body);
   assert.equal(page.status.querySelector('button').textContent,'Try again');

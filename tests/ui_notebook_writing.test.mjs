@@ -192,12 +192,14 @@ test('2032 after a failed reload retry, more reloads hold the request for Try ag
   const {f,sent,send}=await interruptedSave(t);
   f.api.command=async e=>{f.calls.push(copy(e));throw Object.assign(Error('Not delivered'),{checkedUnknown:true});};
   let w=await f.make();
+  assert.doesNotMatch(w.error,/busy/i);
   assert.deepEqual(f.calls,[sent,sent]);
   w.edit({body:'Later typing'},w.capture());await w.serial;
   f.api.command=send;
   for(let i=0;i<2;i++) {
     w.close();w=await f.make();
     assert.equal(w.value.body,'Later typing');assert.deepEqual(w.pending,sent);
+    assert.doesNotMatch(w.error,/busy/i);
     assert.match(w.error,/Not saved yet/);assert.equal(w.checkRequired,false);
     assert.equal(w.timer,null);await w.flush({automatic:true});assert.equal(f.calls.length,2);
   }
@@ -265,11 +267,25 @@ test('2032 one POST on reload when Core reports busy with HTTP ' + status, async
   },async ms=>waits.push(ms));
   f.api.command=api.command.bind(api);
   const w=await f.make();
-  assert.match(w.error,/Not saved yet/);w.close();
+  assert.equal(w.error,'Not saved yet: Theseus is busy.');w.close();
   const again=await f.make();
+  assert.equal(again.error,'Not saved yet: Theseus is busy.');
   assert.deepEqual(posts,[['/api/command',sent]]);assert.deepEqual(waits,[]);
   await again.flush(); // Explicit retry keeps the ordinary busy policy.
   assert.equal(posts.length,5);assert.deepEqual(waits,[250,750,1500]);
+  assert.equal(f.held().reloadBusy,undefined);
+});
+
+test('2032 a lost manual retry supersedes the busy answer for the same request', async t => {
+  const {f,sent}=await interruptedSave(t);
+  f.api.command=async()=>({...sent,status:'retryable',recorded:false,error:{code:'SERVER_BUSY'}});
+  const w=await f.make();
+  assert.equal(w.error,'Not saved yet: Theseus is busy.');
+  f.api.command=async()=>{throw Object.assign(Error('Lost answer'),{checkedUnknown:true});};
+  await w.flush();w.close();
+  const again=await f.make();
+  assert.equal(again.error,'Not saved yet: Theseus has no record of this save.');
+  assert.deepEqual(again.pending,sent);
 });
 
 test('2032 incomplete or differently scoped saves and mismatched absence replies never dispatch on reload', async t => {

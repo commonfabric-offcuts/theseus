@@ -327,7 +327,7 @@ test('2032 Retry adding card stops after one unsuccessful save during reopening:
   await closeDestination(f,page);
   assert.equal(f.sent.length,1);
   const first=f.sent[0];
-  await assert.rejects(f.sheet.appendNote('p',add),/Busy|Refused this edit|Lost answer/);
+  await assert.rejects(f.sheet.appendNote('p',add),/Theseus is busy\.|Refused this edit|Lost answer/);
   assert.deepEqual(f.sent,[first,first]);
   assert.equal(add.saveOperation,first.operation_id);
   assert.equal(f.source.source_ref.revision,1);
