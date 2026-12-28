@@ -416,7 +416,26 @@ export async function healthChecks({ check, page, until, control, view, facts, s
       return fetch(input,init).then(async response=>{if(!window.failLight)return response;await response.arrayBuffer().catch(()=>{});throw refused();});};})()`;
   // The live feed's messages lose what is red while window.stripHealth is set, as an older server's carry none.
   const stripping = `(()=>{const Real=window.WebSocket;window.stripHealth=true;
+    // A transport error can itself start a reconnect. Answer the read with an HTTP error instead.
+    const fetch=window.fetch.bind(window);
+    window.failLight=true;window.healthRefusals=0;window.healthGaps=0;window.healthFrames=0;window.healthCloses=0;
+    new MutationObserver(changes=>{window.healthGaps+=changes.length}).observe(document,
+      {subtree:true,attributes:true,attributeFilter:['data-reconnecting']});
+    window.fetch=async(input,init)=>{
+      if(!String(init?.body??'').includes('"health_light"'))return fetch(input,init);
+      if(!window.failLight){
+        const response=await fetch(input,init);
+        if(!window.failLight)return response;
+        await response.arrayBuffer().catch(()=>{});
+      }
+      window.healthRefusals++;
+      return new Response(JSON.stringify({error:{code:'READ_FAILED',message:'Health is unavailable'}}),
+        {status:500,headers:{'Content-Type':'application/json'}});
+    };
     const Socket=function(url,protocols){const socket=new Real(url,protocols);let handler=null;
+      window.healthSocket=socket;
+      socket.addEventListener('close',()=>window.healthCloses++);
+      socket.addEventListener('message',()=>window.healthFrames++);
       Object.defineProperty(socket,'onmessage',{configurable:true,get(){return handler},set(f){handler=f}});
       socket.addEventListener('message',e=>{if(!handler)return;let data=e.data;if(window.stripHealth){try{const m=JSON.parse(data);delete m.health;data=JSON.stringify(m)}catch{}}handler({data})});
       return socket;};
@@ -443,23 +462,30 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     // reads can fill the lane, and a refused read leaves the link saying it could not check until the
     // next commit (docs/health.md), which this check would wait for in vain.
     const p = await page('health-unread', null, true, { url: facts.origin + '/?health', beforeNavigate: async q => {
-      await q.send('Page.addScriptToEvaluateOnNewDocument', { source: failing });
       await q.send('Page.addScriptToEvaluateOnNewDocument', { source: stripping });
     } });
     await ready(p);
+    const liveAlert = () => p.evaluate(`window.healthSocket?.readyState === WebSocket.OPEN &&
+      window.healthFrames > 0 && window.healthRefusals > 0 && window.healthGaps === 0 && window.healthCloses === 0 &&
+      !document.documentElement.hasAttribute('data-reconnecting')`);
+    await until(liveAlert, 'the live feed delivered a frame and the Health read was refused without a disconnect');
     const unread = await until(async () => { const l = await readLink(p); return l.text !== 'Health · checking' && l; }, 'the first read of the light settles');
     assert.deepEqual([unread.text, unread.red, unread.label], ["Health · couldn't check", true, 'Health: it could not be checked, so something may need attention']);
     assert.equal(unread.color, unread.alert, 'in the alert colour: something may be red that it cannot see');
+    assert.equal(await liveAlert(), true, 'the failed read lit the link without a gap');
     await p.evaluate('window.failLight = false');
     await control({ method: 'health', action: 'renew' });
     await until(async () => (await readLink(p)).text === 'Health · needs attention', 'a read that answers says what Core says is red');
     await control({ method: 'health', action: 'through' });
     await until(async () => (await readLink(p)).text === 'Health', 'and quiet once a read says nothing is red');
     assert.deepEqual((await view('health_light', {})).red, []);
+    const refused = await p.evaluate('window.healthRefusals');
     await p.evaluate('window.failLight = true');
     await control({ method: 'health', action: 'renew' });
     const again = await until(async () => { const l = await readLink(p); return l.text !== 'Health' && l; }, 'a failed read after a quiet one');
     assert.deepEqual([again.text, again.red], ["Health · couldn't check", true], 'a quiet link whose next read fails does not stay quiet');
+    assert.ok(await p.evaluate('window.healthRefusals') > refused, 'a new Health read was refused');
+    assert.equal(await liveAlert(), true, 'the alert after a quiet read also occurred without a gap');
     await shot(p, 'health-link-unread');
     assert.deepEqual(p.errors, []);
     await p.close();
@@ -492,30 +518,48 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     await p.close();
   });
 
-  await check('health while the live feed is down the link says it could not check, as the page says at its top, and once it is back says what is red at once, never its answer from before', async () => {
-    // The page's live socket can be closed, and new ones refused, as when the server cannot be reached.
+  await check('health holds the last light while reconnecting and shows the latest failed wakes on return', async () => {
+    // A successful HTTP response can also end a gap. Hold page responses while the socket is blocked.
     const sockets = `(()=>{const Real=window.WebSocket;window.liveSockets=[];window.liveBlocked=false;
+      const fetch=window.fetch.bind(window);
+      window.fetch=async(...args)=>{const response=await fetch(...args);if(window.liveBlocked)await window.resumeReads;return response};
       const Socket=function(url,protocols){if(window.liveBlocked)throw new Error('unreachable');const socket=new Real(url,protocols);window.liveSockets.push(socket);return socket;};
       Socket.prototype=Real.prototype;Object.assign(Socket,{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3});window.WebSocket=Socket;})()`;
     const p = await healthPage('health-feed-down', { beforeNavigate: q => q.send('Page.addScriptToEvaluateOnNewDocument', { source: sockets }) });
     assert.deepEqual((await view('health_light', {})).red, []);
-    await until(async () => (await readLink(p)).text === 'Health', 'the link is quiet while the feed is up');
-    await p.evaluate('(()=>{window.liveBlocked=true;for(const socket of window.liveSockets)socket.close();return true})()');
-    const down = await until(async () => { const l = await readLink(p); return l.text !== 'Health' && l; }, 'the link says it when the feed drops');
-    assert.deepEqual([down.text, down.red, down.label], ["Health · couldn't check", true, 'Health: it could not be checked, so something may need attention']);
-    assert.equal(down.color, down.alert, 'in the alert colour');
+    const connected = () => p.evaluate(`!document.documentElement.hasAttribute('data-reconnecting') &&
+      window.liveSockets.some(s=>s.readyState===WebSocket.OPEN) && Boolean(document.querySelector('button.connection-dot[data-state=good]'))`);
+    await until(connected, 'the page has a live connection');
+    const before = await until(async () => { const l = await readLink(p); return l.text === 'Health' && !l.red && l; }, 'the link is quiet');
+    const light = l => [l.text, l.red, l.label, l.color];
+    await p.evaluate(`(()=>{
+      const a=document.getElementById('health-link');
+      window.linkSaid=[];
+      new MutationObserver(()=>window.linkSaid.push(a.textContent)).observe(a,{childList:true,characterData:true,subtree:true});
+      window.resumeReads=new Promise(resolve=>{window.resume=resolve});
+      window.liveBlocked=true;
+      for(const socket of window.liveSockets)socket.close();
+      return true;
+    })()`);
+    await until(() => p.evaluate(`document.documentElement.hasAttribute('data-reconnecting') &&
+      Boolean(document.querySelector('button.connection-dot[data-state=warn]'))`), 'the connection dot warns during the gap');
+    assert.deepEqual(light(await readLink(p)), light(before), 'the light keeps its text, status and colour');
     const shown = await readPage(p);
     assert.equal(shown.top[0], 'This page has lost its live connection to the server, so what it shows may be out of date.', 'the page says the same at its top');
     assert.equal(line(shown, 'server').bad, true);
     await shot(p, 'health-feed-down');
-    // While it is down, wakes fail: the link must never show its quiet answer from before the drop as current.
+    // Keep the page disconnected while a different client changes the real health state.
     await control({ method: 'health', action: 'fail', count: 3, reason: 'deadline' });
-    await p.evaluate(`(()=>{const a=document.getElementById('health-link');window.linkSaid=[a.textContent];
-      new MutationObserver(()=>window.linkSaid.push(a.textContent)).observe(a,{childList:true,characterData:true,subtree:true});return true})()`);
-    await p.evaluate('window.liveBlocked = false');
-    await until(async () => (await readLink(p)).text === 'Health · needs attention', 'lit once the feed is back, from its first number');
+    assert.deepEqual((await view('health_light', {})).red, [`failing:${agent}`]);
+    assert.equal(await p.evaluate(`document.documentElement.hasAttribute('data-reconnecting')`), true);
+    assert.deepEqual(light(await readLink(p)), light(before));
+    assert.deepEqual(await p.evaluate('window.linkSaid'), [], 'no temporary alert or repaint during the gap');
+    await p.evaluate('(()=>{window.liveBlocked=false;window.resume();return true})()');
+    await until(connected, 'the socket and connection dot recover');
+    const lit = await until(async () => { const l = await readLink(p); return l.text === 'Health · needs attention' && l; }, 'the first fresh reading shows the failure');
+    assert.deepEqual([lit.red, lit.label, lit.color], [true, 'Health: something needs attention', lit.alert]);
     const said = await p.evaluate('window.linkSaid');
-    assert.ok(!said.includes('Health'), `never quiet between the drop and the read after it: ${JSON.stringify(said)}`);
+    assert.ok(said.length && said.every(text => text === lit.text), `no stale or failed reading on recovery: ${JSON.stringify(said)}`);
     await until(async () => { const s = await readPage(p); return s.bad && s.top.some(words => words.includes("can't be woken")) && s; }, 'the page says it');
     await control({ method: 'health', action: 'through' });
     await until(async () => (await readLink(p)).text === 'Health', 'quiet again once a wake gets through');
