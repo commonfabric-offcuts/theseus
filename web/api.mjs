@@ -158,6 +158,9 @@ export const sessionRefused = error => error instanceof AttemptError && error.st
   ['SESSION_REQUIRED', 'PERSON_SESSION_REQUIRED'].includes(error.details?.error?.code);
 const signInNeeded = (peopleCheck = null) => Object.assign(new AttemptError('Sign in with a passkey.', 401,
   { recorded: false, error: { code: 'PERSON_SESSION_REQUIRED' } }), { beforeDispatch: true, peopleCheck });
+// A command owner can reject a stale target before sending the saved operation.
+export const commandConflict = (code, message) => Object.assign(new AttemptError(message, 409,
+  { recorded: false, error: { code, message } }), { beforeDispatch: true });
 // Theseus was not reached: the attempt got no answer of Theseus's own (nothing
 // answered, only something in front of it did, or the page stopped waiting:
 // Deadline), or the server refused this page's session. A failure a caller put into words of its own carries the

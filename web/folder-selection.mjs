@@ -2,7 +2,7 @@ import { folderRailScroller } from './folder-drag.mjs';
 import { FolderMoveRecovery, isMove } from './folder-move-recovery.mjs';
 import { glyph } from './glyphs.mjs';
 import { holdInteraction } from './interaction-anchor.mjs';
-import { AttemptError, attemptOf } from './api.mjs';
+import { attemptOf, commandConflict } from './api.mjs';
 import { folderChangeDot, folderChangeFeedback, folderChangeReason } from './folder-change-feedback.mjs';
 import { shortNoticeTitle, showDossierUndo, wrapRailArchive } from './dossier-undo-notice.mjs';
 import { hasPlacement } from './topic-navigation.mjs';
@@ -1110,10 +1110,8 @@ export class FolderSelection {
     const orderScope = revision === undefined ? null : levelScope(workspace_id, args.dest ?? null);
     let checked;
     const changed = () => {
-      const message = 'The folder or reader changed. Review the destination before trying again.';
-      throw Object.assign(new AttemptError(message, 409, {
-        recorded: false, error: { code: 'FOLDER_DESTINATION_CHANGED', message },
-      }), { beforeDispatch: true });
+      throw commandConflict('FOLDER_DESTINATION_CHANGED',
+        'The folder or reader changed. Review the destination before trying again.');
     };
     const beforeCommand = () => {
       const now = handles.bootstrap;
