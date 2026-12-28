@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-// One separately selected Chromium cell. This owns no browser/fixture lifecycle;
+// One separately selected reading case. This owns no browser/fixture lifecycle;
 // the reading harness retains its isolated context and verified teardown.
 export async function messageChanges1169({ check, until, control, shot }, helpers) {
   const { seed, open, centre, press, lit, light, readerOn, closeReader, card, words } = helpers;
@@ -17,7 +17,10 @@ export async function messageChanges1169({ check, until, control, shot }, helper
       const root = card(ids.root), preview = words(ids.root), byline = root + ' > .message-author';
       const dossier = `#messages .reply-stack[data-stack="${ids.root}"][data-dossier="${ids.root}"]`;
       const toggle = byline + ' .message-changes-toggle[role="button"]';
-      const shown = selector => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`);
+      const shown = selector => p.evaluate(`(e => Boolean(e &&
+        e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
+        [...e.getClientRects()].some(r => r.width > 0 && r.height > 0)
+      ))(document.querySelector(${JSON.stringify(selector)}))`);
       const expectToggle = (selector, accepted) => until(() => shown(selector +
         `[aria-pressed="${accepted}"][aria-label="${accepted ? 'Show changes' : 'Accept changes'}"]`), '1169 visible toggle for this revision');
       const expose = async accepted => {
@@ -82,7 +85,20 @@ export async function messageChanges1169({ check, until, control, shot }, helper
       assert.equal(await p.evaluate(`document.activeElement === document.querySelector('#reader-origin .message-changes-toggle')`), true);
       await expectToggle('#reader-origin .message-changes-toggle', true);
       await closeReader(p, 'phone');
-      await p.send('Page.reload'); await expose(true);
+      // Page.reload can return while the old page still shows the accepted edit.
+      // Cache the first reading per window since WebKit's timeOrigin can drift.
+      const origin = await p.evaluate('(window.documentOrigin ??= performance.timeOrigin)');
+      await p.send('Page.reload');
+      await until(async () => {
+        try {
+          return await p.evaluate(`(window.documentOrigin ??= performance.timeOrigin) !== ${origin} &&
+            document.body?.dataset.ready === 'true'`);
+        } catch (error) {
+          if (/Inspected target navigated or closed|Execution context was destroyed|Cannot find context/.test(error.message)) return false;
+          throw error;
+        }
+      }, '1169 new document after reload');
+      await expose(true);
       assert.deepEqual(await marks(preview), { added: [], removed: [] }, 'device-local hide survives reload');
       const next = await control({ method: 'agent_edit', operation_id: topic + '-edit-3', sender: 'aim-core', message_id: ids.root, revision: 2, body: 'The rate is 0.2%, ready today.' });
       assert.deepEqual([next.status, next.result?.message_id, next.result?.revision], ['committed', ids.root, 3]);
