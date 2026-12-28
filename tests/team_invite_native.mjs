@@ -332,7 +332,18 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
       } });
     })()`);
     try {
-      await press(p, copy);
+      // The footer moves onto the roster card. Wait for the native click
+      // point to be reachable after paint, then make exactly one attempt.
+      await until(async () => {
+        await p.evaluate(`document.querySelector(${JSON.stringify(copy)})?.scrollIntoView({block:'center',behavior:'instant'})`);
+        await painted(p);
+        return p.evaluate(`(button => {
+          if (!button) return false;
+          const r = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(r.x + Math.min(12, r.width / 2), r.y + Math.min(12, r.height / 2)));
+        })(document.querySelector(${JSON.stringify(copy)}))`);
+      }, 'Copy is reachable on the confirmed card');
+      await p.point(copy);
       await until(async () => await text(p, note) === refusal, 'the refusal in plain words');
       assert.deepEqual(await p.evaluate('window.inviteCopyAttempts'), [true], 'one attempt with this prompt');
     } finally {
