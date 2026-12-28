@@ -6,6 +6,7 @@ import { checkedView } from '../web/freshness.mjs';
 import { displayRead, displayView, LiveReads, ReadNotices } from '../web/read-notices.mjs';
 import { oneAtATime, Shell } from '../web/in-place-navigation.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
+import { TopicSharedLinks } from '../web/topic-shared-links.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -163,6 +164,22 @@ const start = app.indexOf('view: async (name, args, readClass', app.indexOf('fun
 const readyView = new Function('api', 'bootstrap', 'checkedView',
   'return ({' + app.slice(start, app.indexOf('    open: (target, title, from)', start)) + '}).view;');
 
+test('1822 the actual rail adapter labels sidebar checks independently of scope', async () => {
+  const calls = [];
+  const api = new Api('test', async (url, { headers }) => {
+    calls.push([headers['X-AIM-Read-Class'], headers['X-AIM-Read-Cause']]);
+    return Response.json({ instance_id: 'i' });
+  });
+  const view = readyView(api, { instance_id: 'i' }, checkedView);
+  for (const kind of ['actor', 'workspace', 'topic'])
+    await view('changes', { scope: { kind, id: 'private' } });
+  await view('workspace_counts', {});
+  assert.deepEqual(calls, [
+    ['background', 'sidebar_check'], ['background', 'sidebar_check'], ['background', 'sidebar_check'],
+    ['background', 'rail_view'],
+  ]);
+});
+
 test('1486 a scoped rail read keeps its trigger and busy owner, and retirement aborts the pipeline fetch', async t => {
   const { notices, doc, host } = fixture(t);
   const requests = [], options = [], timers = [];
@@ -301,4 +318,141 @@ test('1486 retiring a scoped rail while queued drops the attempt before transpor
   held.resolve();
   await blocker;
   await assert.rejects(queued, { name: 'Superseded' });
+});
+
+test('1822 topic link refreshes through the page adapter keep their own cause', async () => {
+  const calls = [];
+  const api = new Api('test', async (url, { body, headers }) => {
+    const { name, args } = JSON.parse(body);
+    calls.push([name, headers['X-AIM-Read-Class'], headers['X-AIM-Read-Cause']]);
+    return Response.json({ instance_id: 'i', topic_id: args.topic_id, items: [], next_cursor: null });
+  });
+  const begin = app.indexOf('read: async (args, current)', app.indexOf('new TopicSharedLinks('));
+  const read = new Function('api', 'bootstrap', 'checkedView', 'displayView',
+    'return ({' + app.slice(begin, app.indexOf('    changed: options =>', begin)) + '}).read;');
+  const links = new TopicSharedLinks({ topicId: 't-private', limit: 5, current: () => true,
+    changed: () => {}, read: read(api, { instance_id: 'i' }, checkedView, displayView) });
+  await links.start();
+  await links.refresh();
+  assert.deepEqual(calls, [['topic_links', 'background', 'topic_links'], ['topic_links', 'background', 'topic_links']]);
+});
+
+function deferredReaders() {
+  const calls = [];
+  const api = new Api('test', async (url, { body, headers }) => {
+    const { name, args } = JSON.parse(body);
+    calls.push([name, headers['X-AIM-Read-Class'], headers['X-AIM-Read-Cause']]);
+    return Response.json({ instance_id: 'i', ...args, key: 'tag', pulse: null,
+      items: [], next_cursor: null, commit_seq: 3 });
+  });
+  const code = (from, to) => app.slice(app.indexOf(from), app.indexOf(to, app.indexOf(from)));
+  const reader = (from, to) => {
+    const start = app.indexOf('read: ', app.indexOf(from));
+    return app.slice(start + 'read: '.length, app.indexOf(to, start));
+  };
+  const registry = { cleanup: { list: read => read({ readClass: 'background' }) } };
+  const build = new Function('api', 'registry', 'checkedView', `
+    const bootstrap = { instance_id: 'i' }, topic = { id: 't-private' }, stackFeed = null;
+    const views = {}, listAccessEpoch = 1, openDossierPage = () => true, pressHold = { over() {} };
+    const validDossierCounts = () => {}, dossierCursor = value => value === null;
+    ${code('async function readRecordCover(', 'function feedOf()')}
+    ${code('async function readOpenDossiers(', 'function leaveDockNotices()')}
+    ${code('const pipelineView = async', '// The pipeline page names')}
+    return { readOpenDossiers, readRecordCover,
+      topicReader: ${reader('const wheelOptions = {', ', nameOf: displayActor')},
+      outcomeReader: ${reader('outcomeWheelhouse = new TopicWheelhouse(', ', openComingUp')} };
+  `);
+  return { ...build(api, registry, checkedView), calls };
+}
+
+test('1822 deferred wheelhouse reads retain their cause without labelling cover revisions', async () => {
+  const { readWheelhouse } = await import('../web/wheelhouse.mjs');
+  const { calls, topicReader, outcomeReader, readRecordCover } = deferredReaders();
+  for (const options of [{ topicId: 't-private', read: topicReader }, { workspaceId: 'w-private', read: outcomeReader }]) {
+    await readWheelhouse({ ...options, current: () => true });
+  }
+  await readRecordCover('dossier_cover_revisions', { message_id: 'm-private' });
+  assert.deepEqual(calls, [['topic_pulse', 'background', 'wheelhouse'], ['outcome_pulse', 'foreground', 'wheelhouse'],
+    ['dossier_cover_revisions', 'background', 'other']]);
+});
+
+test('1822 both open dossier rail readers keep the fixed cause after invalidation', async () => {
+  const { calls, readOpenDossiers } = deferredReaders();
+  const current = () => true;
+  for (const tag of [null, { key: 'tag', name: 'private filter' }]) {
+    await readOpenDossiers({ limit: 20 }, current, tag, { whileBusy: current });
+  }
+  assert.deepEqual(calls, [['topic_open_dossiers', 'background', 'open_dossiers'],
+    ['topic_open_dossiers_by_tag', 'background', 'open_dossiers']]);
+});
+
+test('1819 folder clicks pass held syncs one at a time and drop obsolete requests', async () => {
+  const busy = [], calls = [], sync = Promise.withResolvers(), click = Promise.withResolvers();
+  const shell = new Shell({ doc: { documentElement: { toggleAttribute: (_, value) => busy.push(value) } } });
+  shell.handles = {};
+  shell.read = async (name, args, readClass) => {
+    calls.push([args.folder_id, readClass]);
+    if (args.folder_id === 'a') await sync.promise;
+    if (args.folder_id === 'b') await click.promise;
+    return args.folder_id;
+  };
+  const view = (folder_id, readClass = 'foreground', current) =>
+    shell.view('workspace_topics', { workspace_id: 'w', folder_id }, readClass, current);
+  const background = Array.from({ length: 4 }, () => view('a', 'background'));
+  await turn();
+  let current = true;
+  const late = view('b', 'foreground', () => current);
+  const stale = view('c', 'foreground', () => current);
+  const fresh = view('d');
+  await turn();
+  assert.deepEqual(calls, [['a', 'background'], ['b', 'foreground']]);
+  current = false;
+  click.resolve();
+  await Promise.all([assert.rejects(late, { name: 'Superseded' }), assert.rejects(stale, { name: 'Superseded' })]);
+  assert.equal(await fresh, 'd');
+  assert.deepEqual(calls.slice(2), [['d', 'foreground']]);
+  assert.equal(busy.at(-1), true, 'the background turn is still held');
+  sync.resolve();
+  await Promise.all(background);
+  assert.deepEqual(calls.slice(3), Array(3).fill(['a', 'background']));
+  assert.equal(busy.at(-1), false);
+});
+
+test('1819 a busy folder click yields to the next folder and retries through the real API', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const order = [];
+  const api = new Api('test', async (url, init) => {
+    order.push(JSON.parse(init.body).args.folder_id);
+    if (order.length === 1) return new Response(JSON.stringify({ error: { code: 'SERVER_BUSY' } }), { status: 503 });
+    return new Response(JSON.stringify({ instance_id: 'i' }));
+  });
+  const shell = new Shell();
+  shell.handles = {};
+  shell.read = readyView(api, { instance_id: 'i' }, checkedView);
+  const view = folder_id => shell.view('workspace_topics', { workspace_id: 'w', folder_id }, 'foreground');
+  const first = view('a'), second = view('b');
+  await turn();
+  assert.deepEqual(order, ['a', 'b']);
+  shell.handles = {}; // The outline still owns the read while the page changes during backoff.
+  t.mock.timers.tick(500);
+  await Promise.all([first, second]);
+  assert.deepEqual(order, ['a', 'b', 'a']);
+});
+
+test('1819 current folder reads survive a page change and queued clicks use the new page', async () => {
+  const shell = Object.assign(new Shell(), { page: {}, route: () => null });
+  const held = Promise.withResolvers(), sent = [];
+  const ready = (page, result) => shell.ready({ view: async (name, args) => {
+    sent.push([page, args.folder_id]);
+    return result;
+  } }, { deferNavigation: true });
+  ready('first', held.promise);
+  const open = folder_id => shell.view('workspace_topics', { workspace_id: 'w', folder_id }, 'foreground', () => true);
+  const reading = open('a'), queued = open('b');
+  await turn();
+  assert.deepEqual(sent, [['first', 'a']]);
+  ready('second', 'new rows');
+  held.resolve('first rows');
+  assert.deepEqual(await Promise.all([reading, queued]), ['first rows', 'new rows']);
+  assert.deepEqual(sent, [['first', 'a'], ['second', 'b']]);
 });

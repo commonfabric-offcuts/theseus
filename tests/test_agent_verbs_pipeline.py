@@ -11,11 +11,13 @@ from unittest import mock
 
 from aim_next import Store
 from aim_next.profile import write_profile
+from test_posting_fixtures import create_piece_topic
 from test_agent_verbs import AgentVerbCase
 
 
 class PipelineVerbCase(AgentVerbCase):
     # w1 is owner's outcome; agent-a is its coordinator and agent-b a member.
+    create_topic = create_piece_topic
 
     def setUp(self):
         super().setUp()
@@ -30,12 +32,9 @@ class PipelineVerbCase(AgentVerbCase):
 
     def open_topics(self, *topics):
         # More topics in w1, so each piece of work has its own (a topic holds one piece under way).
+        from test_build_topics import BuildTopicsCase
         for topic in topics:
-            source = {"kind": "new_topic", "id": "opening-" + topic, "workspace_id": "w1"}
-            self.committed(self.save_draft("draft-" + topic, source, topic, "Opening " + topic,
-                                           opening={"workspace_id": "w1", "title": "Topic " + topic, "participants": ["agent-a"]}))
-            self.committed(self.prepare("draft-" + topic, topic, submission="sub-" + topic, send_op="open-" + topic))
-            self.committed(self.command("topic.create_and_send", {"submission_id": "sub-" + topic}, target={"topic_id": topic}, op="open-" + topic))
+            BuildTopicsCase.topic(self, topic, "Topic " + topic)
 
     def test_the_coordinator_turns_it_on_adds_and_moves_and_the_listing_reads_it_back(self):
         self.assertEqual(self.ok("pipeline-on", "w1"), "pipeline w1 on\n")
@@ -81,7 +80,7 @@ class PipelineVerbCase(AgentVerbCase):
         err = refused("move", "w1", "2", "--to", "later")
         self.assertIn("OWNER_PLACED", err)
         self.assertIn("Once owner says go ahead, move it with that message as because.", err)
-        ok("post", "t1", "--asks", "owner", "Shall I move 2 to Later?")
+        ok("post", "t1", "--divergence-reason", "Change the queue order", "--asks", "owner", "--go-ahead", "Shall I move 2 to Later?")
         ask = latest()
         # Its own proposal is not the owner's word.
         err = refused("move", "w1", "2", "--to", "later", "--because", ask)
@@ -122,12 +121,13 @@ class PipelineVerbCase(AgentVerbCase):
     def test_a_post_names_what_it_is_about_and_an_ask_about_an_item_waits_on_the_one_asked(self):
         self.ok("pipeline-on", "w1")
         self.ok("add", "w1", "--title", "Decide me", "--section", "next", "--note", "n", "-")
-        self.ok("post", "t1", "--asks", "owner", "--subject", "item:1", "Which way for 1?")
+        self.ok("post", "t1", "--divergence-reason", "Choose the first item", "--asks", "owner",
+                "--option", "Now", "--option", "Later", "--default", "Later", "--subject", "item:1", "Which way for 1?")
         self.assertEqual(self.sql("SELECT kind,ref FROM message_subjects"), [("item", "1")])
         self.assertIn("[next · waiting on you]", self.ok("pipeline", "w1", "--section", "next", actor="owner"))
         self.assertIn("     agent-a asked you ", self.ok("pipeline", "w1", "--section", "next", actor="owner"))
         self.assertIn("[next · next]", self.ok("pipeline", "w1", "--section", "next"))
-        code, out, err = self.run_cli("post", "t1", "--subject", "item:9", "About nothing")
+        code, out, err = self.run_cli("post", "t1", "--divergence-reason", "Check a separate item", "--subject", "item:9", "About nothing")
         self.assertEqual(code, 2)
         self.assertIn("NOT_FOUND", err)
 
@@ -141,15 +141,20 @@ class PipelineVerbCase(AgentVerbCase):
         piece = self.ok("piece", "w1", "1", "--topic", "t1", "--stage", "build").split()[2]
         before = self.sql("SELECT count(*) FROM messages")[0][0]
         for argv, code in ((("--tells", "owner", "--blocks", "piece:" + piece), "BLOCKS_NEEDS_ASK"),
-                           (("--asks", "owner", "--blocks", "piece:p-nothing"), "BLOCKS_UNKNOWN"),
-                           (("--asks", "owner", "--blocks", "release:44"), "BLOCKS_UNKNOWN")):
-            status, out, err = self.run_cli("post", "t1", *argv, "Please restart fseventsd.")
+                           (("--asks", "owner", "--go-ahead", "--blocks", "piece:p-nothing"), "BLOCKS_UNKNOWN"),
+                           (("--asks", "owner", "--go-ahead", "--blocks", "release:44"), "BLOCKS_UNKNOWN")):
+            status, out, err = self.run_cli("post", "t1", "--divergence-reason", "Resolve the restart",
+                                            *argv, "Please restart fseventsd.")
             self.assertEqual((status, out), (2, ""), argv)
             self.assertIn(code, err)
         self.assertEqual(self.sql("SELECT count(*) FROM messages")[0][0], before, "a refused post sends nothing")
-        out = self.ok("post", "t1", "--asks", "owner", "--blocks", "piece:" + piece, "Please restart fseventsd.\nIt stopped at 9.")
+        out = self.ok("post", "t1", "--divergence-reason", "Resolve a separate blocker", "--asks", "owner",
+                      "--option", "Proceed", "--option", "Wait", "--default", "Wait",
+                      "--blocks", "piece:" + piece, "Please restart fseventsd.\nIt stopped at 9.")
         message = out.split()[1]
-        self.assertRegex(out, r"^posted m-\S+ in t1 \(\d+ deliveries queued\); it holds piece %s until it is answered\n$" % piece)
+        self.assertRegex(out, r"^posted (m-\S+) in t1 \(\d+ deliveries queued\); it holds piece %s until it is answered\n"
+                              r"Cover next · Please restart fseventsd\. · updated \d+s ago\n"
+                              r"to add or correct: aim-next edit \1 --expected 1 -\n$" % piece)
         self.assertIn("  (holds piece %s until it is answered)\n" % piece, self.ok("read", "t1"))
         held = "     held: waiting on owner — Please restart fseventsd. (%s)\n" % message
         self.assertIn(held, self.ok("pipeline", "w1", "--section", "now"))
@@ -157,11 +162,12 @@ class PipelineVerbCase(AgentVerbCase):
         line = "w1  Isolated test  (owner owner, to keep)  %s\n"
         self.assertEqual(self.ok("outcomes", actor="owner"), line % "blocking a piece: waiting on you · 1 question")
         self.assertNotIn("waiting on you", self.ok("outcomes"))
-        self.ok("post", "t1", "Restarted.", actor="owner")
+        self.ok("post", "t1", "--reply-to", message, "Restarted.", actor="owner")
         self.assertNotIn("held:", self.ok("pipeline", "w1", "--section", "now"))
         self.assertNotIn("waiting on you", self.ok("outcomes", actor="owner"))
         # A plain ask leaves the listing as it was, and the outcomes line counts it without saying it blocks.
-        self.ok("post", "t1", "--asks", "owner", "Anything else?")
+        self.ok("post", "t1", "--divergence-reason", "Check for other work", "--asks", "owner",
+                "--option", "Yes", "--option", "No", "--default", "No", "Anything else?")
         self.assertNotIn("held:", self.ok("pipeline", "w1", "--section", "now"))
         self.assertEqual(self.ok("outcomes", actor="owner"), line % "waiting on you · 1 question")
 
@@ -174,8 +180,9 @@ class PipelineVerbCase(AgentVerbCase):
         self.ok("add", "w1", "--title", "Build me", "--section", "now", "--size", "medium", "--note", "n", "-")
         piece = self.ok("piece", "w1", "1", "--topic", "t1", "--stage", "build").split()[2]
         # The ask about the item first: it is the one t1 waits on agent-a for.
-        about = self.ok("post", "t1", "--asks", "agent-a", "--subject", "item:1", "Which way for 1?", actor="owner").split()[1]
-        holds = self.ok("post", "t1", "--asks", "agent-a", "--blocks", "piece:" + piece, "Please restart fseventsd.", actor="owner").split()[1]
+        about = self.ok("post", "t1", "--asks", "agent-a", "--no-go-ahead", "--subject", "item:1", "Which way for 1?", actor="owner").split()[1]
+        holds = self.ok("post", "t1", "--asks", "agent-a", "--no-go-ahead", "--blocks", "piece:" + piece,
+                        "Please restart fseventsd.", actor="owner").split()[1]
         for message in (holds, about):
             self.committed(self.command("message.edit_open", {"holder": "h-laptop"}, target={"message_id": message}))
         for out in (self.ok("pipeline", "w1", "--section", "now"), self.ok("item", "w1", "1")):
@@ -207,7 +214,9 @@ class PipelineVerbCase(AgentVerbCase):
         messages = []
         for words in ("Please restart fseventsd.", "May I rebase it?"):
             clock[0] += 1000
-            messages.append(self.ok("post", "t1", "--asks", "owner", "--blocks", "piece:" + piece, words).split()[1])
+            messages.append(self.ok("post", "t1", "--divergence-reason", "Resolve a separate blocker", "--asks", "owner",
+                                    "--option", "Proceed", "--option", "Wait", "--default", "Wait",
+                                    "--blocks", "piece:" + piece, words).split()[1])
         held = [line for line in self.ok("pipeline", "w1", "--section", "now").splitlines() if line.startswith("     held:")]
         self.assertEqual(held, ["     held: waiting on owner — May I rebase it? (%s)" % messages[1],
                                 "     held: waiting on owner — Please restart fseventsd. (%s)" % messages[0]])
@@ -367,7 +376,7 @@ class PipelineVerbCase(AgentVerbCase):
         code, out, err = self.run_cli("combine", "w1", "--pieces", piece, "--topic", "t1")
         self.assertEqual(code, 2)
         self.assertIn("ASK_REQUIRED", err)
-        self.ok("post", "t1", "--asks", "owner", "May release 23 go out?")
+        self.ok("post", "t1", "--divergence-reason", "Request release approval", "--asks", "owner", "--go-ahead", "May release 23 go out?")
         ask = self.sql("SELECT id FROM messages WHERE intent='ask' ORDER BY seq DESC LIMIT 1")[0][0]
         self.assertRegex(self.ok("combine", "w1", "--release", "23", "--pieces", piece, "--topic", "t1", "--ask", ask),
                          r"^release 23 combined as p-\w+ with 1\n$")

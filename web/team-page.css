@@ -1607,8 +1607,14 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .topic-header[data-topic-header-layout="phone"] .title-row { gap: 4px; align-items: flex-start; }
 .topic-header[data-topic-header-layout="phone"] #topic-title {
   max-inline-size: calc(100% - var(--topic-title-pencil-space));
-  font-size: 24px;
-  font-weight: 800;
+}
+/* Match TopicHeaderBar's phone query before the new header is mounted.
+   Both titles must override Editorial together, keeping its serif face. */
+@media (max-width: 760px), (pointer: coarse) {
+  :is(.topic-header[data-topic-header-layout="phone"] #topic-title, .topic-preview .preview-title) {
+    font-size: 24px;
+    font-weight: 800;
+  }
 }
 @media (hover: hover) {
   .topic-header[data-topic-header-layout="phone"] .topic-title-area:has(> .topic-title-pencil:not([hidden])) {
@@ -1626,46 +1632,57 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   column-gap: 12px;
   block-size: 52px;
   container-type: inline-size;
+}
+.topic-header {
   --phone-control-fill: var(--soft);
   --phone-control-pressed: color-mix(in srgb, var(--soft), var(--accent) 13%);
 }
 @media (prefers-color-scheme: dark) {
-  .phone-header-controls { --phone-control-fill: #2b3538; --phone-control-pressed: #36423f; }
+  .topic-header { --phone-control-fill: #2b3538; --phone-control-pressed: #36423f; }
 }
-:root[data-look=black] .phone-header-controls {
+:root[data-look=black] .topic-header {
   --phone-control-fill: #1b1b1b;
   --phone-control-pressed: #262626;
 }
 .phone-header-right { display: flex; align-items: center; gap: 8px; }
-[data-rails] #main .phone-header-controls :is(#rail-open, #phone-note, #things-open) {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  inline-size: 44px;
-  block-size: 44px;
-  padding: 0;
-  margin: 0;
-  border: 0;
-  border-radius: 50%;
-  color: var(--ink);
-  background: var(--phone-control-fill);
-  -webkit-tap-highlight-color: transparent;
+/* In-place moves restore the drawer in the eyebrow before the phone row
+   mounts. The preview exposes this one control throughout the switch. */
+@media (max-width: 760px), (pointer: coarse) {
+  [data-rails][data-topic-preview] #main .phone-header-controls[hidden] + .eyebrow-row {
+    display: flex;
+    align-items: center;
+    block-size: 52px;
+  }
+  [data-rails][data-topic-preview] #main .eyebrow-row #rail-open,
+  [data-rails] #main .phone-header-controls :is(#rail-open, #phone-note, #things-open) {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    inline-size: 44px;
+    block-size: 44px;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 50%;
+    color: var(--ink);
+    background: var(--phone-control-fill);
+    -webkit-tap-highlight-color: transparent;
+    &:is(:active, [aria-expanded="true"]) { background: var(--phone-control-pressed); }
+    .rail-open-label { display: none; }
+    .rail-open-glyph { font-size: 22px; line-height: 1; }
+  }
 }
 [data-rails] body[data-topic-knowledge] #main .phone-header-controls #things-open { display: none; }
-[data-rails] #main .phone-header-controls :is(#rail-open, #phone-note, #things-open):is(:active, [aria-expanded="true"]) {
-  background: var(--phone-control-pressed);
-}
 .phone-header-controls button:active { scale: .94; }
 .phone-header-controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.phone-header-controls :is(.rail-open-label, .things-open-label) { display: none; }
+.phone-header-controls .things-open-label { display: none; }
 .things-open-glyph { display: none; }
 .phone-header-controls svg.things-open-glyph { display: block; }
 [data-rails] #main .phone-header-controls :is(#rail-open, #phone-note, #things-open) svg {
   inline-size: 22px;
   block-size: 22px;
 }
-.phone-header-controls .rail-open-glyph { font-size: 22px; line-height: 1; }
 [data-rails] #main .phone-header-controls .unread-count {
   position: absolute;
   inset: -3px -3px auto auto;
@@ -2349,7 +2366,7 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
 :root .knowledge-materials-head .shelf-view:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .topic-knowledge .knowledge-add {
   border: 0; border-radius: 50%; background: transparent; color: var(--knowledge-muted); padding: 0;
-  width: 1.5rem; height: 1.5rem; min-height: 0; font-size: 1.125rem; line-height: 1;
+  min-width: 44px; height: 44px; font-size: 1.125rem; line-height: 1;
 }
 .topic-knowledge .knowledge-add:is(:hover,[aria-expanded=true]) { color: var(--knowledge-ink); background: var(--row-hover); }
 .knowledge-shelf { padding: .7rem .85rem .6rem; --lead: 0px; }
@@ -2413,7 +2430,6 @@ body > .message-menu-list:is([aria-label="This page"],[aria-label="Link"],[aria-
 }
 @media (max-width: 760px), (pointer: coarse), (hover: none) {
   :root .knowledge-materials-head .shelf-views .shelf-view { min-width: 44px; height: 44px; padding: 0 .8rem; font-size: .8rem; }
-  .topic-knowledge .knowledge-add { min-width: 44px; height: 44px; }
   .message-menu-list[aria-label="Add to notes, files and links"] button, .knowledge-resources .knowledge-link { min-height: 44px; }
   .knowledge-resource-group .knowledge-add-tile { opacity: 1; }
   .knowledge-grid .knowledge-add-tile .topic-pin-icon {

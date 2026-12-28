@@ -209,7 +209,8 @@ the composer.
 Core: `tests/test_memory_reads.py` and the 19→20 step in
 `tests/test_migrations.py`. Page: `tests/ui_outcome_references.test.mjs`,
 `ui_page_reads`, `ui_page_changes`, `ui_page_here`, `ui_reader_changes`,
-`ui_topic_notebook_light` and the wiring cases in `ui_inline_wiring`. In the browser: the `notebook` mode of
+`ui_topic_notebook_light` and the wiring cases in `ui_inline_wiring_topics` and
+`ui_inline_wiring_session`. In the browser: the `notebook` mode of
 `tests/reader_persistence_native.mjs` (`tests/notebook_pages_native.mjs`):
 the light coming on live and going out on opening, on the right rail and in
 the topic's own Notebook, the changes in the composer and none of them on the

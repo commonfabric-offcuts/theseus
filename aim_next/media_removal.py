@@ -152,7 +152,7 @@ def plan(store, actor, record):
         raise Refusal("INVALID_ARGUMENT", "The proposed list must contain only media_ids")
     ids = _ids(record["media_ids"], "attachment IDs")
     with store._authority.shared() as fence:
-        db, _ = _connect(store.path)
+        db, _ = _connect(store.path, fence=fence)
         try:
             db.execute("BEGIN")
             fence.verify()

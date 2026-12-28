@@ -9,7 +9,6 @@ from pathlib import Path
 import shlex
 import shutil
 import signal
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -458,7 +457,9 @@ class Landing(Seat):
         git(live, 'add', '.')
         git(live, 'commit', '-qm', 'Base')
         base = git(live, 'rev-parse', 'HEAD')
-        candidate = self.root / 'candidate'
+        # Keep the runtime isolated without registering a judged carry.
+        candidate = self.root / 'rehearsal' / 'candidate'
+        candidate.parent.mkdir()
         git(live, 'worktree', 'add', '-q', '--detach', str(candidate))
         (candidate / 'schema.txt').write_text('75\n')
         git(candidate, 'add', 'schema.txt')
@@ -608,6 +609,16 @@ class Landing(Seat):
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn('landing profile does not bind to the selected instance', blocked.stderr)
         linked_database.unlink()
+        # A misprovisioned worktree must stop preflight before admission
+        # or backup even when the kit, guard and live checkout agree.
+        partial = candidate.parent / '.theseus-sqlite'
+        partial.mkdir(mode=0o700)
+        blocked = self.run_kit('land.py', folder, '--preflight')
+        partial.rmdir()
+        self.assertNotEqual(blocked.returncode, 0, blocked.stdout)
+        self.assertIn('.theseus-sqlite', blocked.stdout + blocked.stderr)
+        self.assertFalse((folder / 'fixture-admission-called').exists())
+        self.assertFalse((folder / 'BACKUP-VERIFIED.json').exists())
         (folder / 'BACKUP-VERIFIED.json').write_text(json.dumps({'verified': True, 'bundle_path': str(self.root / 'backup')}))
         (self.kit / 'realdata_proof.py').write_text(
             "import json, os, subprocess, sys\nfrom pathlib import Path\n"
@@ -1841,8 +1852,15 @@ class BackupAndRehearsal(Seat):
     def backed_up_board(self, *, with_media=False, unreadable_newer=False, with_people=False, backup_root=None):
         from aim_next import Store, initialize
         from aim_next.profile import write_profile
+        from aim_next.sqlite_runtime import BINARY, DIRECTORY, sqlite3
+        from tools import sqlite_build
 
         live = Path(self.settings['live'])
+        if BINARY is not None:
+            # Live and the kit share a private parent. Managed rehearsals verify Live
+            # and publish the same binding beside the disposable readiness clone.
+            sqlite_build.publish(self.root, DIRECTORY, output=BINARY.parent)
+            shutil.copy2(ROOT / 'tools' / 'sqlite_build.py', self.kit.parent / 'sqlite_build.py')
         for part in ('aim_next', 'bin', 'web'):
             shutil.copytree(ROOT / part, live / part, ignore=shutil.ignore_patterns('__pycache__'), dirs_exist_ok=True)
         (live / 'tools').mkdir()
@@ -1929,6 +1947,7 @@ class BackupAndRehearsal(Seat):
 
     def test_premerge_and_predeploy_write_verified_bundles_to_the_configured_root(self):
         from aim_next import backup
+        from aim_next.sqlite_runtime import sqlite3
         from tools import deploy
         from tools.ci_known_reds import read_json
 

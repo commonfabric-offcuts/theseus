@@ -1,3 +1,5 @@
+import { hasDismissOnlyChat, isDismissOnlyChat } from './question-state.mjs';
+import { finishPaint, timingCall, timingFailure } from './action-timing.mjs';
 import { attemptOf, notTaken, NOT_TAKEN, unconfirmed } from './api.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { clock, spokenNode, timeNode } from './times.mjs';
@@ -44,6 +46,7 @@ export function snoozeOwner(owner = runtime?.()) {
 }
 export const configureAskChoices = provide => { runtime = provide; };
 export const removeChoiceReply = id => runtime?.()?.removeReply(id);
+export { hasDismissOnlyChat, isDismissOnlyChat };
 export const hasChoiceOptions = row => Boolean(row?.ask_id && Array.isArray(row.options) &&
   (row.can_close_stale || row.answer?.kind === 'stale' || row.options.length &&
     (typeof row.can_choose === 'boolean' || row.answer?.kind === 'choice')));
@@ -55,9 +58,9 @@ const choiceSurface = group => group.closest(choiceSurfaces.join(', '));
 // One press and one saved operation belong to the Ask and addressed person,
 // whether they press in a cover or in the Reader.
 export class AskChoices {
-  constructor({ api, instanceId, authority, human = true, current = () => true, removed = () => false, refresh = () => {},
+  constructor({ api, instanceId, authority, beginTiming, human = true, current = () => true, removed = () => false, refresh = () => {},
     other = () => {}, prepareArchive = () => null, doneFiling, choiceFollowUp }) {
-    Object.assign(this, { api, instanceId, authority, human, current, removed, refresh, other, prepareArchive, doneFiling, choiceFollowUp });
+    Object.assign(this, { api, instanceId, authority, beginTiming, human, current, removed, refresh, other, prepareArchive, doneFiling, choiceFollowUp });
     this.states = new Map();
     this.staleStates = new Map();
     this.reviewActs = new Map();
@@ -82,6 +85,7 @@ export class AskChoices {
       if (receipt.recorded || receipt.status === 'committed') this.reviewActs.delete(key);
       if (receipt.status !== 'committed') {
         const error = Error(receipt.error?.message ?? 'Could not update the Ask.');
+        error.code = receipt.error?.code;
         error.recorded = receipt.recorded === true;
         throw error;
       }
@@ -135,12 +139,14 @@ export class AskChoices {
       if (this.current()) state.changed();
     }
   }
-  async readChoiceReceipt(request) {
+  async readChoiceReceipt(request, timing) {
+    // A tagged view would bypass sharing with the existing operation check.
+    const end = timingCall(timing, 'span', 'followup_read');
     try {
       return await this.api.view('operation', { operation_id: request.operation_id }, { readClass: 'foreground' });
     } catch {
       return null;
-    }
+    } finally { timingCall(end, 'call'); }
   }
   recordedFact(doc, receipt, request, current) {
     const batch = receipt.result.wiki_record;
@@ -177,7 +183,7 @@ export class AskChoices {
     const previous = this.state(row) ?? shared?.recovery;
     if (row.can_choose !== true || this.staleState(row)?.request || previous?.busy || previous?.reply ||
         !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= row.options.length) return;
-    const redraw = () => { if (this.current()) changed(); };
+    const redraw = () => { if (this.current()) return changed(); };
     const uncertain = previous?.request ?? (shared?.phase === 'uncertain' ? shared.request : null);
     let request = retry ?? uncertain;
     if (!request && previous?.retry?.args.ordinal === ordinal && previous.revision === row.revision &&
@@ -212,8 +218,9 @@ export class AskChoices {
 
     // Dispatch before any redraw, archive preparation, Reader close or read.
     // The command belongs to the authority that saw the Ask, not the surface.
+    const timing = timingCall(this, 'beginTiming', 'choose');
     let sent, receipt, failure;
-    try { sent = this.api.command(request); }
+    try { sent = this.api.command(request, timing ? { timing } : undefined); }
     catch (error) { failure = error; }
     const archive = pending.archive = closing
       ? previous?.archive ?? shared?.archive ?? this.prepareArchive(row, group, current) : null;
@@ -235,10 +242,11 @@ export class AskChoices {
     const definite = rejected(receipt) && receipt.recorded || !uncertain && missed &&
       ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind) && (!failure || !unconfirmed(failure));
     if (current() && !definite && !savedChoice(receipt, request, row)) {
-      const saved = await this.readChoiceReceipt(request);
+      const saved = await this.readChoiceReceipt(request, timing);
       if (savedChoice(saved, request, row) || rejected(saved) && saved.recorded) receipt = saved;
     }
     if (!current() || rejected(receipt) && ['AUTHORITY_CHANGED', 'AUTHORITY_MISMATCH'].includes(receipt.error?.code)) {
+      timingCall(timing, 'finish', 'incomplete', 'retired');
       toast?.cancel();
       if (this.state(row) === pending) this.states.delete(key);
       finishAnswerFeedback(feedback, 'clear');
@@ -257,9 +265,16 @@ export class AskChoices {
         if (saved.result.wiki_record) this.recordedFact(doc, saved, request, current);
       }
       if (note) await note.committed();
-      if (!current() || this.removed(reply)) return;
+      if (!current() || this.removed(reply)) {
+        timingCall(timing, 'finish', 'incomplete', 'retired');
+        return;
+      }
       if (this.current()) committed?.(saved);
-      redraw();
+      const drawnReply = redraw();
+      // The sending state already highlights the choice. Only the saved
+      // reply painted by a live copy can end this press's observation.
+      if (drawnReply === reply && current() && this.current()) finishPaint(timing, 'choose_confirmed_dom');
+      else timingCall(timing, 'finish', 'incomplete', 'retired');
       this.refresh(row.ask_id);
       const follow = await followUp?.(saved);
       if (!current() || this.removed(reply)) return;
@@ -280,6 +295,9 @@ export class AskChoices {
       return confirm(receipt, reply);
     }
     const refused = definite || rejected(receipt) && receipt.recorded;
+    if (!this.current() || reply || pending.edited) timingCall(timing, 'finish', 'incomplete', 'retired');
+    else timingCall(timing, 'finish', 'failed', refused ? 'refused' : timingFailure(
+      missed?.kind === 'unreached' ? 'unreached' : 'unconfirmed'));
     if (!pending.confirmedReply || refused || reply) {
       toast?.cancel();
       if (!toast?.pressed) toast = null;
@@ -576,7 +594,12 @@ function showUpdate(doc, key) {
   const preferred = copies.find(group => paintRow.get(group).anchor() === group);
   const active = preferred ?? copies.find(group => group.contains(focus)) ??
     copies.find(group => surface?.contains(group)) ?? copies[0];
-  for (const group of groups) paintRow.get(group).paint(group === active);
+  let drawnReply;
+  for (const group of groups) {
+    const reply = paintRow.get(group).paint(group === active);
+    if (reply && (!reader || reader.contains(group)) && !group.closest('[hidden], [inert]')) drawnReply = reply;
+  }
+  return drawnReply;
 }
 
 export function repaintChoiceNotices(doc) {
@@ -764,7 +787,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
   const doc = host.ownerDocument;
   const panels = [];
   const owner = !context.readOnly && snoozeOwner(context.choices);
-  const eligible = Boolean(owner && canSnooze(ask?.question, context.viewer));
+  const eligible = Boolean(owner && canSnooze(ask?.question, context.viewer) && !hasDismissOnlyChat(rows, context.viewer));
   panels.push(...snoozeLines(doc, ask?.question?.snoozed, context));
   let offered = false;
   const reviews = new Map(checks.map(check => [check.reader_id, askReview(doc, { ask, check, now }, context)]));
@@ -824,7 +847,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
 }
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
-  current = () => true, replyAfterEdit = false, answering, committing, otherReply, withCoverNote, withCoverReply, review, snooze = false,
+  current = () => true, replyAfterEdit = false, answering, committing, otherReply, withCoverNote, withCoverReply, review, chatCard, snooze = false,
   inlineClose = false, leadingControls = [], otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true, optionsOnly = false } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
@@ -850,7 +873,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     const done = ordinal === row.closes;
     const selected = answer?.ordinal === ordinal;
     const choiceWords = done ? option.replace(/\s*·[\s\u00a0]*Mark done$/iu, '') || option : option;
-    const words = selected ? '✓ ' + option : option;
+    const words = selected ? '✓ ' + (answer.option ?? option) : option;
     const label = text(doc, done ? choiceWords : words, 'ask-choice-label');
     chip.dataset.option = option;
     if (done) {
@@ -881,7 +904,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     lines.append(chip);
     return { chip, suffix };
   });
-  if (otherActionable && !optionsOnly) {
+  const dismissOnly = isDismissOnlyChat(row);
+  if (otherActionable && !optionsOnly && !dismissOnly) {
     other = doc.createElement('button');
     other.type = 'button'; other.className = 'ask-choice-chip ask-choice-other';
     other.textContent = otherLabel;
@@ -897,7 +921,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     };
     controls.push(other); lines.append(other);
   }
-  if (snooze && (otherActionable || (inlineClose && canClose))) {
+  if (snooze && !dismissOnly && (otherActionable || (inlineClose && canClose))) {
     timer = snoozeChip(doc, row.ask_id, owner, current);
     controls.push(timer);
     lines.append(timer);
@@ -915,7 +939,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       lines.append(close);
     }
   }
-  if (review?.button) {
+  if (!dismissOnly && review?.button) {
     lines.append(review.button);
     controls.push(review.button);
     group.append(review.status);
@@ -955,6 +979,18 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     if (detail.length) group.append(text(doc, detail.join(' · '), 'ask-choice-detail'));
   }
   const layout = watchChoiceShape(group, buttons.map(({ chip }) => chip));
+  if (actionable && row.group_chat) {
+    const chips = buttons.map(({ chip }) => chip);
+    for (const chip of chips) {
+      chip.disabled = true;
+      chip.onclick = null;
+    }
+    import('./imessage-chats.mjs').then(({ bindChatAsk }) =>
+      bindChatAsk(group, row, owner, current, chips, chatCard)).catch(() => {
+      group.append(text(doc, 'Open Group chats in Settings to review this chat.', 'ask-choice-status'));
+    });
+    return group;
+  }
   if (otherActionable || canClose || canReopen) {
     const status = text(doc, '', 'ask-choice-status'); status.setAttribute('role', 'status'); group.append(status);
     const feedback = () => answerFeedback(doc, row.ask_id, viewer, row.revision);
@@ -1017,6 +1053,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       group.toggleAttribute('data-choice-answered', Boolean(inCover));
       paintAnswerStatus(status, inCover ? 'chosen' : phase, notice);
       layout();
+      if (actionable && saved && !busy && group.isConnected && current() &&
+          buttons[selected]?.chip.dataset.result === 'chosen') return local?.replyId ?? state?.reply;
     };
     group.dataset.choiceKey = key;
     group.dataset.waitingChoice = String(!answer && row.actor_id === viewer && (actionable || canClose));

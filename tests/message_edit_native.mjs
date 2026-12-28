@@ -314,7 +314,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
 
   await check('reading edit mode is offered on a person\'s dossier reply and in its Reader', async () => {
     const topic = 'edit-dossier-laptop', ids = await seed(topic, [
-      ['root', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Which room should we use?', divergence_reason: 'A separate room-planning dossier.' }],
+      ['root', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'We still need a room.', divergence_reason: 'A separate room-planning dossier.' }],
       ['middle', { sender: 'aim-ux', join: true, reply_to: 'root', addressees: [facts.actor], body: 'The small room is free.', reply_without_quote: 'The fixture answers the root as a whole.' }],
       ['mine', { sender: 'person', reply_to: 'root', body: 'My reply in the stack.', reply_without_quote: 'The fixture answers the root as a whole.' }],
     ]);
@@ -711,7 +711,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
 
   await check('reading edit save elsewhere changes the right rail\'s pull request and preview links without a reload', async () => {
     const topic = 'edit-rail-laptop', ids = await seed(topic, [
-      ['theirs', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Where is the fix?', divergence_reason: 'A separate fixture message for the rail.' }],
+      ['theirs', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'The fix needs a link.', divergence_reason: 'A separate fixture message for the rail.' }],
       ['mine', { sender: 'person', body: 'The fix is [First try](https://github.com/acme/field/pull/1); see http://bench.example.ts.net:5192/preview/one.', divergence_reason: 'A separate fixture message with links.' }],
     ]);
     const p = await open(topic, 'laptop', topic, ids.mine, EDIT_FAULTS);

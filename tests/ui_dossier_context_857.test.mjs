@@ -446,6 +446,22 @@ for (const covered of [false, true]) {
   });
 }
 
+test('1761 folding the last active reply keeps its row ahead of older stars', () => {
+  const items = [message(1), message(2, 'm1', { acts: { starred: true, folded: true } }),
+    message(3, 'm1', { acts: { folded: true } }), message(4, 'm1')];
+  const f = fixture(items, [], {}, { headerUnread: item => item.id === 'm3' });
+  f.state.levels.set('m1', 'folded');
+  f.draw();
+  const rows = f.state.sections.get('m1').querySelector('.stack-replies');
+  const visibleIds = () => rows.children.filter(row => row.dataset.id && !row.hidden).map(row => row.dataset.id);
+  assert.deepEqual(visibleIds(), ['m3', 'm2', 'm4']);
+  f.state.explicitReplyFolds.set('m3', {});
+  f.draw();
+  assert.equal(f.cards.get('m3').dataset.folded, 'true');
+  assert.notEqual(f.cards.get('m2').dataset.folded, 'true');
+  assert.deepEqual(visibleIds(), ['m3', 'm2', 'm4']);
+});
+
 test('1757 an older peeked reply can fold in place under a closed Record', () => {
   const items = [message(1, null, { acts: { cover: { stands: 'Survey in progress.' } } }),
     message(2, 'm1', { acts: { folded: true } }), message(3, 'm1')];

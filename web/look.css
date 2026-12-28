@@ -13,6 +13,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 @media all{
   /* ---------- Bookends ---------- */
   :root:not([data-look=paper]){
+    --main-block-margin:.6rem;
     --look-black:#000;
     --look-bench:#1d2629; --look-bench-top:#232d30;
     :is(body){background:var(--look-black)}
@@ -30,7 +31,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     #things{border-left-color:transparent}
     /* The bench. */
     main#main{background:linear-gradient(180deg,var(--look-bench-top),var(--look-bench) 22rem);border-radius:1.1rem;
-      margin-block:.6rem;min-height:calc(100dvh - 1.2rem);box-shadow:inset 0 1px 0 rgb(255 255 255/.06),0 0 0 1px rgb(255 255 255/.04)}
+      margin-block:var(--main-block-margin);min-height:calc(100dvh - 1.2rem);box-shadow:inset 0 1px 0 rgb(255 255 255/.06),0 0 0 1px rgb(255 255 255/.04)}
     &{--stack-ring-gap:var(--look-bench);}
     &{--stack-folder:#2a3538;--stack-lift:0 1px 0 rgb(255 255 255/.05) inset,0 14px 26px -16px rgb(0 0 0/.9),0 2px 4px -2px rgb(0 0 0/.5);}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .notebook-sheet-pages{background:#000}
@@ -47,6 +48,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 
   /* ---------- Paper ---------- */
   :root[data-look=paper]{
+    --main-block-margin:.5rem;
     --look-deep:#0c1011;--look-floor:#161d20;
     --notebook-paper-ink:#f2eee5;
     --look-book:"Iowan Old Style","Charter","Palatino Linotype",Georgia,serif;
@@ -55,7 +57,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     /* Keep dimmed titles legible without changing the outcome heading. */
     #outline :is(.ol-topics,.ol-adopted){--dim-ink:color-mix(in srgb,var(--ink) 56%,var(--paper))}
     .things-sec[data-key=notebook]{--focus:#56534d;--row-hover:#ece9e2;--tile-hover-ring:#7a7468}
-    main#main{background:var(--look-floor);border-radius:1.1rem;margin-block:.5rem;min-height:calc(100dvh - 1rem)}
+    main#main{background:var(--look-floor);border-radius:1.1rem;margin-block:var(--main-block-margin);min-height:calc(100dvh - 1rem)}
     &{--stack-ring-gap:var(--look-floor);}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor){--paper:#f2eee5;--panel:#f2eee5;--ink:#27241f;--muted:#7a7468;--line:#e0dacd;--soft:#e8e2d4;
       --highlight-text:var(--highlight-text-light);--highlight-soft:var(--highlight-soft-light);
@@ -64,7 +66,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       box-shadow:0 34px 70px -24px rgb(0 0 0/.85),0 2px 0 #d6cfc0}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .notebook-sheet-head{border-bottom-color:#e2dccf}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .notebook-sheet-title{font-family:var(--look-book);font-weight:700;font-size:1.25rem;letter-spacing:0}
-    :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) :is(.deck-opening,.deck-words){font-family:var(--look-book);font-size:1.04rem}
+    :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) :is(.deck-opening,.deck-words,.deck-editor){font-family:var(--look-book);font-size:1.04rem}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .deck-opening{font-size:1.12rem}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .deck-card:not(.deck-tinted) .deck-words{color:#4a463e}
   }
@@ -553,8 +555,8 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   font-weight: 400;
 }
 
-:root[data-type=editorial] :is(.notebook-reading-words, .deck-opening, .deck-words, .deck-title,
-  .notebook-sheet-title, dialog.notebook-sheet-dialog :is(.deck-opening, .deck-words, .notebook-sheet-title)) {
+:root[data-type=editorial] :is(.notebook-reading-words, .deck-opening, .deck-words, .deck-editor, .deck-title,
+  .notebook-sheet-title, dialog.notebook-sheet-dialog :is(.deck-opening, .deck-words, .deck-editor, .notebook-sheet-title)) {
   font-family: var(--editorial-type);
   font-size: 16px;
 }
@@ -564,13 +566,13 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   line-height: 1.45;
 }
 
-:root[data-type=editorial] :is(#topic-title, .stack-name, .notebook-sheet-title, [data-cover-stands-title]) {
+:root[data-type=editorial] :is(#topic-title, .topic-preview .preview-title, .stack-name, .notebook-sheet-title, [data-cover-stands-title]) {
   font-family: var(--editorial-type);
   font-weight: 500;
   letter-spacing: normal;
 }
 
-:root[data-type=editorial] #topic-title {
+:root[data-type=editorial] :is(#topic-title, .topic-preview .preview-title) {
   font-size: 26px;
 }
 
@@ -689,6 +691,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       padding: .1rem var(--shelf-wall) .3rem;
       border-radius: .9rem;
       background: var(--dock-shelf);
+      --dossier-calendar-surface: var(--dock-shelf);
       box-shadow: var(--dock-inset);
     }
     /* Paper's light Notebook pages keep their own ink inside the shelf.
@@ -701,12 +704,12 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 }
 
 /* Use the reading surface's own ink and accent, including tinted cards. */
-:root :is(.notebook-rendered, .deck-opening, .deck-words, .page-here-body,
+:root :is(.notebook-rendered, .deck-opening, .deck-words, .deck-editor, .page-here-body,
   .message-preview, :where(#source-body:not([data-designed]:not([data-designed-plain]))),
   .cover-stands, .cover-section-body, .wiki-prose-paragraph,
   .ask-choice-question, .cover-wait-question, .cover-wait-lead, .cover-payload-text,
   :where(.cover-wait:not([data-wait-met=true]), .cover-payload) .cover-words,
-  :where(.agent-card-wait-row:not([data-release-item] *, .for-you-deadline *)) :is(.agent-card-wait-source, .for-you-context),
+  :where(.agent-card-wait-row:not([data-release-item] *, .for-you-deadline *)) :is(.agent-card-wait-source, .for-you-context, .ask-opening),
   .agent-card-ask-words, .for-you-answer-body, .for-you-answer-words, .for-you-answer-question,
   :where(.wheelhouse .wh-wait) :is(.wh-question, .wh-explanation)) {
   --reading-code: color-mix(in srgb, var(--accent) 40%, var(--ink));
@@ -714,7 +717,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   line-height: var(--reading-leading);
 
   /* Keep Ask titles compact. The answer excerpt is strong body text. */
-  &:is(.ask-choice-question, .cover-wait-question, .cover-payload-text, .agent-card-wait-source,
+  &:is(.ask-opening, .ask-choice-question, .cover-wait-question, .cover-payload-text, .agent-card-wait-source,
     .agent-card-ask-words, .for-you-answer-question, .wh-question, .for-you-answer-words) {
     --terminal-weight: 600;
     font-weight: 600;
@@ -722,7 +725,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     &:not(.for-you-answer-words) { --reading-leading: 1.45; }
   }
 
-  &:not(.deck-opening) { color: color-mix(in srgb, var(--ink) 90%, transparent); }
+  &:not(.deck-opening, .deck-editor) { color: color-mix(in srgb, var(--ink) 90%, transparent); }
 
   :root[data-look=black] & {
     --reading-code: color-mix(in srgb, var(--ink) 76%, transparent);
