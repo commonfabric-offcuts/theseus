@@ -890,7 +890,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.equal(first.open, false, 'an outcome not being read starts folded');
     assert.deepEqual(first.name, quiet);
     const order = await outcomeOrder(p);
-    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-count-1', sender: 'fixture-notebook-agent', topic_id: tid, body: 'A new line in the counting topic' });
+    const arrival = await seedMessage(control, { method: 'agent_message', operation_id: 'rail-count-1', topic_id: tid,
+      whole_topic: true, post_args: { intent: 'tell', addressees: [facts.actor] }, body: 'A new line in the counting topic' });
+    assert.equal(arrival.status, 'committed');
     const added = await core();
     assert.deepEqual(added, { count: 1, total: baseline.total + 1 }, 'one new message in Core');
     const raised = await until(async () => { const row = await marks(); return row?.total === added.total && row.name?.visible && row; }, 'both unread signals arrive live');
@@ -1289,8 +1291,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const chipAsk = await seedAsk(control, { operation_id: 'rail-chip-ask', body: 'Which one?', topic_id: 'rail-chip-ask-t' }, facts.actor, ['First', 'Second']);
     await control({ method: 'light_outcome', outcome: 'rail-chip-quiet', title: 'No questions', topic: { id: 'rail-chip-quiet-t', title: 'No messages' } });
     await control({ method: 'light_outcome', outcome: 'rail-chip-fresh', title: 'Unread only', topic: { id: 'rail-chip-fresh-t', title: 'News' } });
-    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-chip-news', sender: 'fixture-notebook-agent',
-      topic_id: 'rail-chip-fresh-t', body: 'News without a question' });
+    const news = await seedMessage(control, { method: 'agent_message', operation_id: 'rail-chip-news', topic_id: 'rail-chip-fresh-t',
+      whole_topic: true, post_args: { intent: 'tell', addressees: [facts.actor] }, body: 'News without a question' });
+    assert.equal(news.status, 'committed');
     const p = await open('rail-chips', '/?topic=t1');
     await settled(p, 'the topic is up');
     const initial = await loaded(p);
@@ -3011,8 +3014,10 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const landed = async (p, q, phone) => {
       const surface = await until(() => p.evaluate(`(() => {
         const url = new URL(location.href);
-        if (url.searchParams.get('topic') !== ${JSON.stringify(q.topic)} || document.getElementById('rail').classList.contains('open')) return false;
+        if (url.searchParams.get('topic') !== ${JSON.stringify(q.topic)}) return false;
         const reader = document.querySelector('#reader[open] #source-body');
+        // On the current topic the Reader can open above the still-open drawer.
+        if (!reader && document.getElementById('rail').classList.contains('open')) return false;
         const target = reader || document.querySelector(
           '#messages .waiting-landing:is(.message-card[data-id="${q.id}"], [data-question-source="${q.id}"])');
         const words = ${JSON.stringify(q.body)};
@@ -3043,27 +3048,41 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         else await p.key('Escape');
         await until(() => p.evaluate("!document.querySelector('#reader[open]')"), 'the Reader closes');
       }
-      await settled(p, q.body + ' is up');
+      // The phone's closed Things drawer defers its own reads.
+      if (phone) await outlineAtRest(p, q.body + ' is up');
+      else await settled(p, q.body + ' is up');
     };
     // Start on the outcome page. Its old standing panel is hidden. The drawer
     // owns the outcome cycle, and the Conversation has its own topic card.
     const home = '/?workspace=' + oid;
     const conversationCard = `#outcome-page a.outcome-topic-card[data-topic-id="${c}"]`;
+    // Regular and Compact hide the phone cycle. Use the saved Roomy setting
+    // for this page, then restore the shared profile before opening desktop.
     const phone = await open(oid + '-outline', home, 'phone');
-    await until(() => phone.evaluate(`document.body.dataset.ready === 'true' &&
-      document.querySelector(${JSON.stringify(conversationCard)})?.checkVisibility()`), 'the phone outcome page is up');
-    for (const q of [first, second, third, fourth, first]) {
-      await reach(phone, '#rail-open');
-      await tap(phone, '#rail-open');
-      await until(async () => (await drawer(phone)).open, 'the drawer opens');
-      await reach(phone, cycle);
-      assert.equal(await phone.evaluate(`document.querySelector(${JSON.stringify(cycle)}).textContent.trim()`), 'Waiting on you · 4 questions');
-      await tap(phone, cycle);
-      await landed(phone, q, true);
-      assert.equal(await phone.evaluate(`JSON.parse(sessionStorage.getItem('waiting-question:outcome:${oid}'))?.message_id`), q.id,
-        'the drawer advanced to this exact question');
+    const spacing = await phone.evaluate("localStorage.getItem('theseus-rail-spacing')");
+    try {
+      await phone.evaluate("localStorage.setItem('theseus-rail-spacing', 'roomy')");
+      await phone.send('Page.reload');
+      await until(() => phone.evaluate(`document.documentElement.hasAttribute('data-rail-roomy') && document.body.dataset.ready === 'true' &&
+        document.querySelector(${JSON.stringify(conversationCard)})?.checkVisibility()`).catch(() => false), 'the phone outcome page is up');
+      for (const q of [first, second, third, fourth, first]) {
+        if (!(await drawer(phone)).open) {
+          await reach(phone, '#rail-open');
+          await tap(phone, '#rail-open');
+          await until(async () => (await drawer(phone)).open, 'the drawer opens');
+        }
+        await reach(phone, cycle);
+        assert.equal(await phone.evaluate(`document.querySelector(${JSON.stringify(cycle)}).textContent.trim()`), 'Waiting on you · 4 questions');
+        await tap(phone, cycle);
+        await landed(phone, q, true);
+        assert.equal(await phone.evaluate(`JSON.parse(sessionStorage.getItem('waiting-question:outcome:${oid}'))?.message_id`), q.id,
+          'the drawer advanced to this exact question');
+      }
+      await shot(phone, 'waiting-oldest-first');
+    } finally {
+      await phone.evaluate(spacing == null ? "localStorage.removeItem('theseus-rail-spacing')" :
+        `localStorage.setItem('theseus-rail-spacing', ${JSON.stringify(spacing)})`);
     }
-    await shot(phone, 'waiting-oldest-first');
     assert.deepEqual(phone.errors, []); await phone.close();
 
     // The balloon gives unread messages priority. Clear only those deliveries,
