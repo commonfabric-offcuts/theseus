@@ -66,7 +66,8 @@ function observe(field, words) {
     if (!event.isTrusted || !event.metaKey || event.key !== 'Enter') return;
     document.removeEventListener('keydown', start, true);
     const run = window.sendProbe = { before: view(), frames: [], rows: [] };
-    let card, previous;
+    let card, previous, confirm;
+    run.confirmed = new Promise(resolve => { confirm = resolve; });
     function sample() {
       if (run.done) return;
       if (!card) {
@@ -80,6 +81,7 @@ function observe(field, words) {
         run.neighbors = [...list.querySelectorAll('.message-card[data-id]')].filter(el => el !== card && box(el).visible);
         run.rows.push(run.neighbors.map(el => el.dataset.id));
         previous = pending;
+        if (!pending) confirm();
       }
       const style = getComputedStyle(card), rect = box(card);
       const frame = { ms: Math.round(performance.now() - event.timeStamp), pending, ...view(), ...rect,
@@ -142,12 +144,18 @@ try {
     if (shotFlag) await shot('sending');
     const sent = page.locator('#messages .message-card[data-id]:not([data-pending-send])').filter({ hasText: words });
     await sent.waitFor();
-    // Poll from Node. WebKit can reject waitForFunction's generated
-    // expression under the application's content security policy.
-    const deadline = performance.now() + 20000;
-    while (!await page.evaluate(() => window.sendProbe?.frames?.at(-1)?.pending === false)) {
-      if (performance.now() >= deadline) assert.fail('No confirmed card frame');
-      await page.waitForTimeout(16);
+    // WebKit can reject waitForFunction under the page security policy.
+    // Observe the first confirmed paint directly, with a deadline outside the page.
+    let timer;
+    try {
+      await Promise.race([
+        page.evaluate(() => window.sendProbe.confirmed),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(Error('No confirmed card frame')), 20000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
     }
     if (pace === 'paused' || index === 3 || shotFlag) await page.waitForTimeout(950);
     if (shotFlag) await shot('settled');
