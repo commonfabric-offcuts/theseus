@@ -219,6 +219,7 @@ test('a positioned write or Undo owns the destination order until its receipt is
   const outline = { sender: {}, handles: {}, tree: { say: words => messages.push(words) } };
   const selection = outline.folderSelection = Object.assign(Object.create(FolderSelection.prototype), {
     outcome, outline, doc: { activeElement: null }, admits: () => true, say: () => {}, keep: () => {}, refresh: async () => {},
+    deferredRenames: [],
     envelope: (_handles, kind, target, args, expected) => ({ kind, target, args, expected }),
     submit(action) { this.pending = action; },
   });

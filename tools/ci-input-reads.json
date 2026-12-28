@@ -1470,6 +1470,32 @@
       "scope": "generated/system/product"
     }
   },
+  "tests/test_fixture_sqlite_order_1892.py": {
+    "63fe43050051667c49d206143d97b76530b5974d51896df65f41123d024cbae2": {
+      "inputs": [
+        "tests/fixtures/card_preview_552.py",
+        "tests/fixtures/conversation_835.py",
+        "tests/fixtures/gauntlet_994_records.py",
+        "tests/fixtures/knowledge_home.py",
+        "tests/fixtures/outcome_balloon_1239.py",
+        "tests/fixtures/people_passkeys_358.py",
+        "tests/fixtures/refresh_829_schema55.py",
+        "tests/fixtures/removal_151_schema56.py",
+        "tests/fixtures/removal_151_schema58.py",
+        "tests/fixtures/runner_faults_1038.py",
+        "tests/fixtures/scale_1250.py",
+        "tests/fixtures/scale_history.py",
+        "tests/fixtures/ui_http.py",
+        "tests/fixtures/ui_store.py",
+        "tests/fixtures/wiki_fields_1114.py",
+        "tests/fixtures/withdrawal_366_schema54.py",
+        "tests/item799_lineage.py",
+        "tests/run_starred_unread_1163.py",
+        "tests/ui_split_sources_1268.test.mjs"
+      ],
+      "scope": "repository"
+    }
+  },
   "tests/test_health.py": {
     "3602512a069859f8ff11662efaf890ef270efeeb1e4e8764c872077bd6e2ef3c": {
       "inputs": [],

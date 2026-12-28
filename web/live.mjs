@@ -227,3 +227,18 @@ export function reloader(load) {
     return running;
   };
 }
+
+// Some browsers deliver focus first, with visibilityState already changed.
+// A second foreground read would queue behind the first one. Only consume
+// the transition once, without suppressing any subsequent commit.
+export function watchVisibility(doc, win, changed) {
+  let visible = doc.visibilityState === 'visible';
+  const update = () => {
+    const next = doc.visibilityState === 'visible';
+    if (next === visible) return;
+    visible = next;
+    changed(visible);
+  };
+  doc.addEventListener('visibilitychange', update);
+  win.addEventListener('focus', update);
+}
