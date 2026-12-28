@@ -1,3 +1,4 @@
+import { isDismissOnlyMessage } from './question-state.mjs';
 import { dismissMenuUndos } from './toast-tray.mjs';
 import { onLayout, swipeLanding } from './after-paint.mjs';
 import { menuColorSwatches } from './color-picker.mjs';
@@ -901,6 +902,7 @@ export class MessageMenu {
     if (!line) return;
     const footer = new CardFooter(line);
     const author = this.nameOf?.(item.author_id) ?? item.author_id;
+    if (isDismissOnlyMessage(item, this.viewer)) return footer.paintArrow(this.doc, author, false);
     if (!feedPill) return footer.paintArrow(this.doc, author, mayReact(item, this.viewer));
     footer.paintPill(this.doc, author);
     paintReplyPill(card, Boolean(card.closest('[data-center-dossier]') && this.editChoice?.(item, card)));
@@ -994,6 +996,7 @@ export class MessageMenu {
       return;
     }
     const card = cardIn(entry);
+    if ((name === 'reply' || name === 'edit-pill') && isDismissOnlyMessage(item, this.viewer)) return;
     if (name === 'keep') {
       const keep = this.host.contains(card) && this.keepChoice?.(item);
       if (keep?.head) return keep.act();
@@ -1079,7 +1082,7 @@ export class MessageMenu {
     // Its title-bar Reply owns a compact dossier's target (907: newest loaded
     // message). Activate that existing owner rather than infer a new target.
     else if (intent.dossier) intent.dossier.querySelector('.stack-tools [data-tool="reply"]')?.click();
-    else if (item) {
+    else if (item && !isDismissOnlyMessage(item, this.viewer)) {
       this.acted(item.id);
       const card = cardIn(entry), chosen = this.passages.chosen(entry);
       if (chosen) this.quote(item.id, card, chosen);

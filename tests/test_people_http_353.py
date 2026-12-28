@@ -107,10 +107,16 @@ class PeopleIdentityCase(unittest.TestCase):
         alice = self.signed('alice', 10)
         view = {'name': 'capabilities', 'args': {}}
         for path, payload in (('/api/bootstrap', None), ('/api/view', view)):
-            with self.subTest(path=path), patch.object(store_module, '_connect', wraps=store_module._connect) as connections:
+            with self.subTest(path=path), \
+                    patch.object(store_module, '_connect', wraps=store_module._connect) as connections, \
+                    patch.object(store_module, '_read_connect', wraps=store_module._read_connect) as views:
                 status, _, raw = self.call(path, payload=payload, **alice)
                 self.assertEqual(status, 200, raw)
-                self.assertEqual(connections.call_count, 2)
+                # Each request opens a private session connection and checks out
+                # one view. Only the first checkout needs a new SQLite handle.
+                views.assert_called_once()
+                self.assertEqual([call.kwargs.get('pooled', False) for call in connections.call_args_list],
+                                 [False, True] if path == '/api/bootstrap' else [False])
 
     def test_people_read_refuses_a_session_ended_after_arrival_in_the_view_transaction(self):
         alice = self.signed('alice', 10)

@@ -59,6 +59,19 @@ class ActionTimingCase(fixtures.StoreCase):
         self.assertEqual(self.performance("agent-a")["counts"], dict(complete=0, failed=0, incomplete=0, running=0))
         self.assertEqual(self.performance("agent-a")["slowest"], [])
 
+    def test_send_placement_and_pending_busy_spans_round_trip_with_older_rows(self):
+        rows = [reading()]
+        for path in ("send_projected", "send_page", "send_resident"):
+            row = reading(path, build=path)
+            row["support"]["long_tasks"] = True
+            names = ("send_pending_busy", "send_persist", "send_center", path, "send_fold")
+            row["phases"] = [dict(row["phases"][0], name=name, at_ms=i, duration_ms=1)
+                             for i, name in enumerate(names)] + row["phases"]
+            rows.append(row)
+        self.record(rows)
+        sends = {sample["id"]: sample["phases"] for sample in self.performance()["latest_sends"]}
+        self.assertEqual(sends, {row["id"]: row["phases"] for row in rows})
+
     def test_completion_samples_keep_server_and_paint_phases_without_waking_live_views(self):
         self.create_topic()
         before = self.sql("SELECT value FROM metadata WHERE key='commit_seq'")

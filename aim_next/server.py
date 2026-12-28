@@ -27,7 +27,7 @@ from .store import Store
 from .contract import LIMITS, Refusal, StoreError
 from .database_contention import ReadWaits, WINDOW_SECONDS, publish_read_refusals, refresh_after_ms
 from .effects_watch import WatchError
-from . import invite, request_trace, topic_open_timing
+from . import invite, read_connections, request_trace, topic_open_timing
 from .live import LiveFeed, person_snapshot
 from .live_attention import LiveAttention
 from .media import INLINE_TYPES, PDF_TYPE
@@ -369,6 +369,7 @@ class AIMHTTPServer(ThreadingHTTPServer):
     outside_listener = None
     passkey_health = None
     owns_passkey_health = False
+    owns_read_pool = False
     daemon_threads = False
     block_on_close = True
     allow_reuse_address = True
@@ -413,7 +414,8 @@ class AIMHTTPServer(ThreadingHTTPServer):
         # Thread-local ownership lets every exit release only what it owns.
         self.connection_owner.held = True
         try:
-            super().process_request_thread(request, client_address)
+            with self.read_pool.serving():
+                super().process_request_thread(request, client_address)
         finally:
             self.release_connection_slot()
             del self.connection_owner.held
@@ -445,6 +447,8 @@ class AIMHTTPServer(ThreadingHTTPServer):
         if self.owns_passkey_health:
             self.passkey_health.stop()
         super().server_close()
+        if self.owns_read_pool:
+            self.read_pool.close()
 
 
 class ProfileStores:
@@ -1463,6 +1467,8 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     if max_reads < 1 or max_json_bytes < 1:
         raise ValueError("Positive request bounds are required")
     server = AIMHTTPServer((host, port), Handler)
+    server.read_pool = read_connections.Pool()
+    server.owns_read_pool = True
     server.started_ms = int(time.time() * 1000)
     server.busy_answers = BusyAnswers()
     server.store_factory = store_factory
@@ -1665,7 +1671,7 @@ def create_people_listener(local, people_port, origin):
     people.ceremony_slot = threading.BoundedSemaphore(1)
     people.session_read_slots = threading.BoundedSemaphore(4)
     people.shared_reads = SharedReads()
-    for name in ("started_ms", "busy_answers", "store_factory", "instance_id", "build", "csp", "max_json_bytes",
+    for name in ("started_ms", "busy_answers", "read_pool", "store_factory", "instance_id", "build", "csp", "max_json_bytes",
                  "request_timeout", "read_slots", "read_admission", "command_slots", "read_through_slots",
                  "timing_upload_slots", "upload_slots",
                  "media_read_slots", "connection_slots", "connection_owner", "idle_connection_slots", "keep_alive_timeout"):

@@ -679,10 +679,12 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       const name = `item 649 ${size} ${theme} ${shape}`;
       const setup = async branch => {
         const topic = `note-649-${size}-${theme}-${shape}-${branch}`;
+        // A reply to the immediately previous card keeps the two faces adjacent.
+        const lastReplySource = shape === 'B2-covered' ? 'covered' : 'root';
         const ids = await seed(topic, [
           ['root', {sender:'aim-core', join:true, addressees:[facts.actor], body:'Root words belong to this first card.'}],
           ['covered', {sender:'aim-core', reply_to:'root', addressees:[facts.actor], body:'Earlier reply words stay readable and selectable.'}],
-          ['last', {sender:'aim-core', reply_to:'root', addressees:[facts.actor], body:'Last reply has its own different private writing.'}],
+          ['last', {sender:'aim-core', reply_to:lastReplySource, addressees:[facts.actor], body:'Last reply has its own different private writing.'}],
           ['absent', {sender:'aim-core', addressees:[facts.actor], body:'No note was saved on this separate card.'}]
         ]);
         const notes = {root:'Root private words — exactly.\nTwo  spaces.', covered:'Earlier reply private words — distinct.\nKeep  this.', last:'Last reply private words — different.\nOnly  here.'};
@@ -693,13 +695,27 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           await control({method:'private_writing', operation_id:topic+'-draft-'+key, topic_id:topic, message_id:ids[key], kind:'draft', body:drafts[key]});
         }
         const p = await open(topic,size,topic,ids.root,noteFaults,undefined,q=>q.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme',value:theme}]}));
-        const section = `#messages .reply-stack[data-stack="${ids.root}"] > .stack-toggle`;
-        assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.root))}).closest('.reply-stack').dataset.headOpen`),'false','root starts collapsed');
-        assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.root)+' > .note-corner')}).getClientRects().length`),0,'collapsed root exposes no corner');
-        assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(section)}).dataset.state`),'folded','fixture: native chevron starts at latest/unread');
-        await centre(p,section); await press(p,device,section);
-        await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(card(ids.root))}).closest('.reply-stack').dataset.headOpen==='true'`),'product: native chevron opens root');
-        observations.push({name:'reading '+name+' fixture reached native open dossier',branch,gesture:'chevron press',headOpen:true});
+        // A viewer's own note keeps its message whole even when the dossier is folded.
+        const section = `#messages .reply-stack[data-stack="${ids.root}"]`;
+        const selectors = ['root', 'covered', 'last'].map(key => card(ids[key]));
+        const noteFaces = () => p.evaluate(`(() => {
+          const stack = document.querySelector(${JSON.stringify(section)});
+          const faces = ${JSON.stringify(selectors)}.map(selector => document.querySelector(selector));
+          const whole = faces.map(face => Boolean(face && face.closest('.reply-stack') === stack &&
+            face.dataset.folded !== 'true' && face.dataset.earlier !== 'true' &&
+            face.querySelector(':scope > .note-corner')
+              ?.checkVisibility({ opacityProperty: true, visibilityProperty: true })));
+          const earlier = faces[1]?.getBoundingClientRect();
+          const following = faces[2]?.getBoundingClientRect();
+          const overlap = Boolean(earlier && following &&
+            Math.min(earlier.right, following.right) > Math.max(earlier.left, following.left) &&
+            Math.min(earlier.bottom, following.bottom) > Math.max(earlier.top, following.top));
+          return {headOpen: stack?.dataset.headOpen === 'true', whole,
+            requiredOverlapPresent: ${shape !== 'B2-covered'} || overlap};
+        })()`);
+        const ready = {headOpen: true, whole: [true, true, true], requiredOverlapPresent: true};
+        await becomes(noteFaces, ready, 'fixture: the three noted cards are whole on opening the topic');
+        observations.push({name: 'reading ' + name + ' fixture opened with its note corners', branch, ...ready});
         const key = shape === 'B1-root' ? 'root' : 'covered';
         return {p,topic,ids,key,notes,drafts,corner:card(ids[key])+' > .note-corner'};
       };

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from aim_next import cli
 from aim_next import store as core
+from aim_next.contract import LIMITS
 from aim_next.profile import write_profile
 from reader_fixture import ReaderCase
 
@@ -434,6 +435,45 @@ class DataSubjectCase(ReaderCase):
         self.committed(self.command("stack.join", {"into": None},
                                     {"message_id": joined}, {"join_revision": 1}))
         self.assertEqual([item["message_id"] for item in self.about(subject)["items"]], [root])
+
+    def subject_read_across_hold_deadline(self, *, backward):
+        subject = {"kind": "fact", "ref": self.add_fact()}
+        root = self.committed(self.post([subject]))["message_id"]
+        reply = self.committed(self.post(parent=root))["message_id"]
+        self.committed(self.command("message.edit_open", {"holder": "clock-test"}, {"message_id": reply}))
+        renewed, = self.sql("SELECT renewed_ms FROM message_edit_sessions WHERE message_id=?", (reply,))[0]
+        deadline = renewed + LIMITS["edit_hold_ms"]
+        now = deadline if backward else deadline - 1
+        before = self.sql("SELECT value FROM metadata WHERE key='commit_seq'")
+        seen = []
+        read_subject = self.store._view_knowledge_subject_messages
+
+        def read(db, actor, args):
+            answer = read_subject(db, actor, args)
+            seen.append([row["message_id"] for row in answer["items"]])
+            return answer
+
+        def move_clock():
+            nonlocal now
+            self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='commit_seq'"), before)
+            now += -1 if backward else 1
+
+        with (patch("aim_next.delivery._now_ms", side_effect=lambda: now),
+              patch.object(self.store, "_view_knowledge_subject_messages", side_effect=read)):
+            answer = self.store._view("agent-a", "knowledge_subject_messages",
+                                      dict(subject, topic_id="t1", limit=1), between=move_clock)
+        self.assertNotIn("error", answer, answer)
+        first, final = (reply, root) if backward else (root, reply)
+        self.assertEqual(seen, [[first], [final]])
+        self.assertEqual([row["message_id"] for row in answer["items"]], [final])
+        self.assertEqual(self.sql("SELECT message_id FROM message_exposures WHERE actor_id='agent-a' "
+                                  "AND message_id IN (?,?)", (root, reply)), [(final,)])
+
+    def test_lapsed_hold_adds_an_omitted_subject_message_before_exposure(self):
+        self.subject_read_across_hold_deadline(backward=False)
+
+    def test_backward_clock_step_omits_a_held_subject_message_before_exposure(self):
+        self.subject_read_across_hold_deadline(backward=True)
 
     def test_keeper_reads_the_page_and_wiki_names_and_ids_in_the_cli(self):
         wiki = self.committed(self.command("wiki.create", {
