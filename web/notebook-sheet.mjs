@@ -299,7 +299,7 @@ export class NotebookSheet {
     }
     if (this.current === page && this.showing) return page.load();
     const writing = page.writing;
-    if (writing && !writing.closed && !writing.running && (writing.pending || writing.dirty)) await writing.flush();
+    if (writing && !writing.closed && !writing.running && (writing.pending || writing.dirty)) await writing.flush({automatic:true});
     return true;
   }
 
@@ -492,7 +492,7 @@ export class NotebookSheet {
     try {
       await page.openingLoad;
       page.save(); page.textEdited();
-      await page.writing?.flush();
+      await page.writing?.flush({automatic:true});
     } finally { page.close(); }
     await page.writing?.serial;
   }
@@ -635,8 +635,8 @@ export class NotebookSheet {
     page.host.hidden = true; page.host.remove(); page.leaving = true;
     this.leaving.set(page.item, page);
     const saved=page.openingLoad
-      ? page.openingLoad.then(()=>{if(page.leaving)return page.writing?.flush();})
-      : page.writing?.flush();
+      ? page.openingLoad.then(()=>{if(page.leaving)return page.writing?.flush({automatic:true});})
+      : page.writing?.flush({automatic:true});
     Promise.resolve(saved).catch(() => {}).finally(() => {
       if (!page.leaving || this.leaving.get(page.item)!==page) return;
       this.leaving.delete(page.item); page.close?.();

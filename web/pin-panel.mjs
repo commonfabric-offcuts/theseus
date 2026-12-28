@@ -1,3 +1,4 @@
+import { stripDetails } from './card-details.mjs';
 import { formatWords } from './message-format.mjs';
 import { glyph } from './glyphs.mjs';
 import { shownTime } from './times.mjs';
@@ -15,22 +16,31 @@ export function pinPanel(owner, symbol) {
   return { panel, head, headIcon, heading };
 }
 
+// A Knowledge tile has a bounded Notebook prefix. Project that prefix first
+// and leave the existing title on its own if there are no words to show.
+export function pinSheetExcerpt(item) {
+  const visible = stripDetails(item.body ?? '', { partial: item.preview === true });
+  return Array.from(visible).slice(0, 160).join('');
+}
+
 export function pinPagePreview(owner, page, edited) {
   const node = owner.node.bind(owner);
   const preview = node('div', 'topic-pin-preview');
   // Clip the rendered preview too. Even a single line may be very long.
-  const text = page.body.slice(0, 4096).split(/\r?\n/, 16).join('\n');
+  const body = page.body.includes('<!-- theseus-card: ') ? stripDetails(page.body) : page.body;
+  const prefix = body.slice(0, 4096).split('\n', 16).join('\n');
+  const text = prefix.replace(/\r\n/g, '\n');
   formatWords(preview, text);
   // A clipped action must not take focus. Keep the excerpt itself readable.
   for (const link of preview.querySelectorAll('a')) link.replaceWith(...link.childNodes);
   for (const button of preview.querySelectorAll('button')) button.remove();
-  let lines = page.body ? 1 : 0;
-  for (let i = page.body.indexOf('\n'); i >= 0; i = page.body.indexOf('\n', i + 1)) lines++;
+  let lines = body ? 1 : 0;
+  for (let i = body.indexOf('\n'); i >= 0; i = body.indexOf('\n', i + 1)) lines++;
   const words = lines + (lines === 1 ? ' line' : ' lines') +
     (Number.isFinite(edited) ? ' · edited ' + shownTime(edited) : '');
   const foot = node('div', 'topic-pin-page-foot');
   foot.append(node('span', 'muted', words));
-  const fade = () => preview.toggleAttribute('data-fade', preview.scrollHeight > preview.clientHeight || text.length < page.body.length);
+  const fade = () => preview.toggleAttribute('data-fade', preview.scrollHeight > preview.clientHeight || prefix.length < body.length);
   return { preview, foot, fade };
 }
 

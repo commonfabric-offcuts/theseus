@@ -113,6 +113,22 @@ test('live counts, labels, colour and ordering update in place and do not move t
   assert.equal(strip.id, 'c');
 });
 
+test('1733 a folded outcome tile shows replies in gray and gives an Ask precedence', () => {
+  const { outline, items, strip } = fixture();
+  const item = items[1], tile = strip.tiles.get(item.id), opened = [];
+  outline.openRailReply = (...args) => { opened.push(args); return true; };
+  strip.counts(item, 2, 0, 2);
+  const reply = tile.querySelector('.rail-reply');
+  assert.equal(reply.textContent, '2');
+  assert.equal(tile.firstChild.dataset.needs, undefined);
+  assert.equal(tile.getAttribute('aria-label'), 'Blue sky · 2 new · 2 replies to you');
+  tile.onclick({ target: reply });
+  assert.deepEqual(opened, [[item, item.title]]);
+  strip.counts(item, 2, 1, 2);
+  assert.equal(tile.firstChild.dataset.needs, '1');
+  assert.equal(tile.querySelector('.rail-reply'), null);
+});
+
 test('New outcome follows the initials on desktop and phone and stays outside selection and ordering', () => {
   const { strip, outline, items } = fixture();
   let presses = 0;

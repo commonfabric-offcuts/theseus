@@ -407,10 +407,11 @@ class EffectsLoop:
             if due is not None:
                 self.reconcile_at = min(self.reconcile_at, self.clock.monotonic() + max(0, due - wall) / 1000)
 
-    def _finish(self, claim, outcome, turn=None, reason=None, from_turn=None):
+    def _finish(self, claim, outcome, turn=None, reason=None, from_turn=None, *, connector_failure=None):
         try:
             result = self._response(self._storage(lambda:self.store.finish_wake(
-                self.guard,self.token,claim['claim_token'],outcome,turn=turn,reason=reason,from_turn=from_turn),
+                self.guard,self.token,claim['claim_token'],outcome,turn=turn,reason=reason,from_turn=from_turn,
+                **({'connector_failure': connector_failure} if connector_failure is not None else {})),
                 retry_while_leased=True))
         except LoopFault:
             raise
@@ -439,9 +440,9 @@ class EffectsLoop:
                                 item=wake["item"], release=wake["release"], source=wake["source"],
                                 attempt=claim["attempt_id"])
 
-    def _hosted_settled(self, outcome, turn, reason, from_turn=None):
+    def _hosted_settled(self, outcome, turn, reason, from_turn=None, *, connector_failure=None):
         if self.outstanding is not None:
-            self._finish(self.outstanding,outcome,turn,reason,from_turn)
+            self._finish(self.outstanding,outcome,turn,reason,from_turn,connector_failure=connector_failure)
 
     def _pending(self, config):
         """The recipient's pending deliveries through its own binding, which acknowledges nothing."""

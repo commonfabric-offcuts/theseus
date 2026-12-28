@@ -15,6 +15,14 @@ const cardsOf = host => { if (!retained.has(host)) retained.set(host, new Map())
 export const hasPendingSendCards = host => Boolean(retained.get(host)?.size);
 export const pendingSendOf = (host, id) => retained.get(host)?.get(id) ?? null;
 
+// After adoption the feed and the receipt owner can both settle the same
+// send. Skip scanning the feed for anchors only when no card can change.
+// Retained cards still need removal, even after navigation or detachment.
+export function needsPendingPaint(host, editors, topicId) {
+  return hasPendingSendCards(host) || editors.some(editor => editor.submissions?.some(item =>
+    item.topicId === topicId && item.presentPending && !item.detached && !adopted.has(item)));
+}
+
 // Existing list holds protect reading/writing elsewhere. When focus is on
 // this local card, hold that one card through its canonical stack placement.
 export function keepPendingSendPlace(host, paint, { current = () => true,

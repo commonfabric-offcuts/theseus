@@ -44,6 +44,13 @@ dialog::backdrop{background:#17252666;backdrop-filter:blur(2px)}
 /* A wide reader's header belongs to the source; writing owns the full column. */
 [data-layout=wide] .reader-main{grid-template-areas:"header divider writing" "reading divider writing";grid-template-columns:minmax(0,var(--reading-share)) 10px minmax(0,var(--writing-share));grid-template-rows:auto minmax(0,1fr)}
 .reading-pane{grid-area:reading}.writing-pane{grid-area:writing}
+/* A group notice has no reply pane. Keep feedback and the source's emoji picker. */
+#reader[data-dismiss-only-chat] .reader-main{grid-template-areas:"header" "reading" "writing";grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
+#reader[data-dismiss-only-chat] #reader-divider,
+#reader[data-dismiss-only-chat] #reader-composer>:not(#reader-notice){display:none!important}
+#reader[data-dismiss-only-chat] #reader-composer{display:contents!important}
+#reader[data-dismiss-only-chat] #reader-notice{grid-area:writing}
+#reader[data-dismiss-only-chat] #reader-emoji{margin-bottom:.6rem}
 #reader-divider{grid-area:divider;cursor:row-resize;touch-action:none;user-select:none;display:flex;align-items:center;justify-content:center;background:var(--paper);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 #reader-divider span{width:2.5rem;height:3px;background:var(--muted);border-radius:3px;pointer-events:none}
 #reader-divider:hover,#reader-divider:focus-visible{background:var(--soft)}

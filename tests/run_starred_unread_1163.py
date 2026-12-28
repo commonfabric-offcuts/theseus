@@ -38,6 +38,7 @@ OLD = [
 if __name__ == "__main__":
     if sys.argv[1:] not in (["old_red"], ["fixed_green"]):
         raise SystemExit("Name exactly old_red or fixed_green")
+    import aim_next  # Select the binding before loading the named unit cases.
     names = ["test_starred_unread_1163.StarredUnread1163." + name for name in NEW]
     names = names[:1] if sys.argv[1] == "old_red" else names + OLD
     suite = unittest.defaultTestLoader.loadTestsFromNames(names)

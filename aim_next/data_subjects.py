@@ -517,7 +517,7 @@ def discussion_answers(db, actor, *, workspaces_json=None, excluded_workspace=No
 
 def _held_after():
     reading = message_edit.reading.get()
-    return reading.now - LIMITS["edit_hold_ms"] if reading is not None and reading.agent else None
+    return reading.held_after if reading is not None and reading.agent else None
 
 
 def fact_thread_counts(db, actor, workspace, facts):
