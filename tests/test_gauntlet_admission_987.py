@@ -142,8 +142,8 @@ else:
         piece = self.piece(42)
         piece['freeze']['head_commit'] = 'bad'
         first = self.page(approved=[42], cursor=100)
-        second = self.page(approved=[42], relevant_versions={'pipeline': 2})
-        fresh = self.page(relevant_versions={'pipeline': 3})
+        second = dict(self.page(approved=[42]), relevant_versions={'pipeline': 2})
+        fresh = dict(self.page(), relevant_versions={'pipeline': 3})
         for pages, reads in [
                 ([dict(first, pieces=[piece]), second, fresh], ['0']),
                 ([first, dict(second, pieces=[piece]), fresh], ['0', '100']),
@@ -162,9 +162,9 @@ else:
         release = dict(self.piece(42, True), id='release-42', kind='release', release_number=7)
         release['freeze'].update(source_piece_id=source['id'], source_piece_version=4)
         owner = {'release': 7, 'piece_id': release['id'], 'items': [42], 'stage': release['stage']}
-        moved = self.page(relevant_versions={'pipeline': 2})
+        moved = dict(self.page(), relevant_versions={'pipeline': 2})
         moved['facts']['next_release'] = owner
-        fresh = self.page(relevant_versions={'pipeline': 3})
+        fresh = dict(self.page(), relevant_versions={'pipeline': 3})
         for sources, reason in [
                 ([{}], 'malformed source identities'),
                 ([dict(source, freeze=None)], 'every approved judged freeze'),
