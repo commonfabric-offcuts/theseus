@@ -142,7 +142,13 @@ try {
     if (shotFlag) await shot('sending');
     const sent = page.locator('#messages .message-card[data-id]:not([data-pending-send])').filter({ hasText: words });
     await sent.waitFor();
-    await page.waitForFunction(() => window.sendProbe?.frames?.at(-1)?.pending === false);
+    // Poll from Node. WebKit can reject waitForFunction's generated
+    // expression under the application's content security policy.
+    const deadline = performance.now() + 20000;
+    while (!await page.evaluate(() => window.sendProbe?.frames?.at(-1)?.pending === false)) {
+      if (performance.now() >= deadline) assert.fail('No confirmed card frame');
+      await page.waitForTimeout(16);
+    }
     if (pace === 'paused' || index === 3 || shotFlag) await page.waitForTimeout(950);
     if (shotFlag) await shot('settled');
     const run = await sent.evaluate(node => {
