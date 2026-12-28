@@ -6,7 +6,7 @@ from contextlib import closing
 import sqlite3
 from unittest.mock import patch
 
-from aim_next import dossier_feed, outcome_rules
+from aim_next import dossier_feed, outcome_rules, stacks as positions
 from aim_next.store import _connect
 from test_posting_fixtures import choices
 import test_stacks as stacks
@@ -84,6 +84,29 @@ class OpeningChecks(targets.TargetCase):
 
 
 class OpeningArchives(stacks.StackCase):
+    def test_recent_archive_proves_position_without_a_count_or_an_extra_walk(self):
+        root = self.post("Dossier")
+        reply = self.post("Second message", reply_to=root)
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (reply,))[0][0]
+        self.committed(self.command("stack.aside", {"through": through}, {"message_id": root},
+                                    {"aside_revision": 0}, actor="owner"))
+        with closing(_connect(self.path)[0]) as db:
+            for recent in (True, False):
+                with self.subTest(recent=recent), \
+                        patch.object(dossier_feed, "_dossier_totals", wraps=dossier_feed._dossier_totals) as walk, \
+                        patch.object(positions, "_dossier_totals", side_effect=AssertionError("second walk")):
+                    context = {} if recent else {"archive_window": None}
+                    self.assertTrue(dossier_feed._archived(db, "owner", "t1", root, through, context))
+                    item = {"id": reply, "topic_id": "t1"}
+                    placed = positions.stack_positions(db, "owner", [item], context=context)[reply]
+                    self.assertTrue(placed["below"])
+                    if recent:
+                        walk.assert_not_called()
+                        self.assertNotIn("member_count", placed)
+                    else:
+                        walk.assert_called_once()
+                        self.assertEqual(placed["member_count"], 2)
+
     def test_old_archives_use_a_shared_member_walk_with_individual_boundaries(self):
         roots = []
         for n in range(18):
