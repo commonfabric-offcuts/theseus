@@ -293,7 +293,8 @@ class SourceFixtureControls(ImagesFixtureControls):
         self.assertEqual(state["destination"], {"topic_id": "t1"})
 
     def test_the_agent_starts_from_a_message_naming_what_it_has_seen(self):
-        message = self.control("agent_message", operation_id="controls-question", body="Which name?")["result"]["message_id"]
+        message = self.control("agent_message", operation_id="controls-question", body="Which name?",
+                               reply_without_quote="The whole opening needs a name.")["result"]["message_id"]
         first = self.control("source_start", operation_id="controls-a", message_id=message, title="Naming", body="First")
         second = self.control("source_start", operation_id="controls-b", message_id=message, title="Naming again", body="Second")
         self.assertEqual([first["result"]["topic"]["id"], second["result"]["topic"]["id"]], ["controls-a-topic", "controls-b-topic"])

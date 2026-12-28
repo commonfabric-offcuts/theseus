@@ -9,13 +9,14 @@ import uuid
 from . import action_schedules, codex_quota, day_cover_history, delivery, hosted_connector_health, machine_health, owner_signal, pulse_cadence, queue_wake, wiki_cadence
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
-from . import request_trace
+from . import journal, request_trace
 from .database_contention import WriteHold, read_refusals
 from . import work
 from .wake_health import ANSWERING
 from .health import REASON
+from .hosted_recovery import MCP_RETRYABLE_STATES
 from . import builder_wake, checks_watch
-from . import runner_faults
+from . import route_pins, runner_faults
 from . import wake_diagnostics
 
 
@@ -189,7 +190,7 @@ class Runner:
             prepared = prepare() if prepare is not None else None
             try:
                 operation = 'runner/' + action.__qualname__.partition('.<locals>.')[0]
-                db, _ = request_trace.connect(_connect, operation, self.path, write=True)
+                db, _ = request_trace.connect(_connect, operation, self.path, write=True, fence=guard)
             except (OSError, KeyboardInterrupt) as error:
                 # _connect explicitly chains a failed setup close. It still
                 # owns that unreturned handle; an ordinary interruption keeps
@@ -207,7 +208,7 @@ class Runner:
                 self._health_commit(db, now, content_unchanged=content_unchanged)
                 guard.verify()
                 commit_started = True
-                db.commit()
+                journal.commit(db, self.path)
                 hold.released()
             return dict(result, instance_id=self.instance_id)
         except sqlite3.Error as error:
@@ -428,6 +429,7 @@ class Runner:
                     expired = db.execute("SELECT id FROM wake_attempts WHERE claim_token=?", (row["claim_token"],)).fetchone()[0]
                     db.execute("INSERT INTO wake_results VALUES (?,'expired',?)", (expired, now))
                     self._claim_settled(db, expired, "expired", now, "expired")
+                    self._clear_connector_recovery(db, row["recipient_id"])
                 attempt, claim = "a-" + uuid.uuid4().hex, "c-" + uuid.uuid4().hex
                 db.execute("INSERT INTO wake_attempts(id,claim_token,runner_token,recipient_id,wake_generation,captured_seq,started_ms,lease_until_ms,handed_seq) "
                            "VALUES (?,?,?,?,?,?,?,?,?)", (attempt, claim, runner_token, row["recipient_id"], row["wake_generation"], row["last_seq"], now, until, row["handed_seq"]))
@@ -470,7 +472,8 @@ class Runner:
             return {'status': 'observed', 'observation': recorded}, True
         return self._effect(guard, action)
 
-    def finish_wake(self, guard, runner_token, claim_token, outcome, turn=None, reason=None, from_turn=None):
+    def finish_wake(self, guard, runner_token, claim_token, outcome, turn=None, reason=None, from_turn=None,
+                    *, connector_failure=None):
         """Settle a claimed wake. reason is the runner's fixed code for how it went
         ("broker_exit", "deadline", ...), never local text; Core keeps it for a
         wake that did not get through, so the Health page can say why. A hosted
@@ -490,6 +493,22 @@ class Runner:
                                       or set(from_turn) != {"thread_id", "turn_id"}):
             raise RunnerError("INVALID_ARGUMENT", "Only a wake that failed names the running turn it came from, by its thread and turn")
         from_turn = dict(thread_id=_thread(from_turn["thread_id"]), turn_id=_text(from_turn["turn_id"], "turn_id")) if from_turn else None
+        if connector_failure is not None:
+            if (outcome != 'unavailable' or reason != 'mcp_runtime_unavailable' or from_turn is not None
+                    or type(connector_failure) is not dict
+                    or set(connector_failure) != {'destination', 'child_id', 'fingerprint', 'status', 'server_sha256'}
+                    or type(connector_failure['status']) is not str or connector_failure['status'] not in MCP_RETRYABLE_STATES
+                    or any(type(connector_failure[k]) is not str or re.fullmatch(r'[0-9a-f]{64}', connector_failure[k]) is None
+                           for k in ('fingerprint', 'server_sha256'))):
+                raise RunnerError('INVALID_ARGUMENT', 'Use a confirmed hosted connector refusal')
+            _text(connector_failure['child_id'], 'child_id')
+            try:
+                destination = route_pins._destination(connector_failure['destination'], resolve_root=False)
+                if destination['kind'] != route_pins.HOSTED_KIND:
+                    raise ValueError('expected a hosted pin')
+            except (ValueError, TypeError, AttributeError) as error:
+                raise RunnerError('INVALID_ARGUMENT', 'Use the pinned hosted destination') from error
+            connector_failure = dict(connector_failure, destination=destination)
         def action(db, now):
             state = self._runner_state(db)
             attempt = db.execute("SELECT * FROM wake_attempts WHERE claim_token=?", (claim_token,)).fetchone()
@@ -521,6 +540,10 @@ class Runner:
             # One attempt to reach the agent (health.py): an accepted notice with work waiting stays unanswered until it acts.
             if not (reconciled or superseded):
                 self._claim_settled(db, attempt["id"], outcome, now, reason, work=row["pending_count"], from_turn=from_turn)
+            if connector_failure is not None:
+                self._record_connector_refusal(db, attempt, connector_failure, now)
+            else:
+                self._clear_connector_recovery(db, attempt['recipient_id'])
             db.execute("UPDATE recipient_schedule SET claim_token=NULL,claim_until_ms=NULL,next_due_ms=?,retry_count=? WHERE recipient_id=?", (due, retry, row["recipient_id"]))
             if outcome == "accepted" and row["pending_count"]:
                 # The notice reached the agent's chat; it stays unanswered until the agent acts.
@@ -598,6 +621,7 @@ class Runner:
         self._insert_hosted_hand(db, now, attempt, turn, ended)
         builder_wake.record_hand(db, attempt["recipient_id"], attempt["claim_token"])
         self._recovery_handed(db, attempt, turn)
+        self._clear_connector_recovery(db, attempt['recipient_id'], handed=not ended and not stale_start)
         self._record_hosted_prompt_hand(db, attempt['recipient_id'], turn)
         if not ended:
             # The turn and every hand it takes are one attempt to reach the agent, settled when it ends
@@ -900,7 +924,7 @@ class Runner:
         from .store import _connect
         try:
             with self._authority.shared() as fence:
-                db, _ = request_trace.connect(_connect, 'runner/record_exit', self.path, write=True)
+                db, _ = request_trace.connect(_connect, 'runner/record_exit', self.path, write=True, fence=fence)
                 try:
                     db.execute("BEGIN IMMEDIATE")
                     fence.verify()
@@ -913,7 +937,7 @@ class Runner:
                                (reason, now, now))
                     self._health_commit(db, now)
                     try:
-                        db.commit()
+                        journal.commit(db, self.path)
                     except sqlite3.Error as error:
                         if not db.in_transaction:
                             raise RunnerError("RUNNER_STORAGE_ERROR", "The runner's exit commit could not be confirmed") from error
@@ -951,7 +975,7 @@ class Runner:
         hold = WriteHold()
         try:
             with self._authority.shared() as fence:
-                db, _ = request_trace.connect(_connect, 'runner/settle_health_due', self.path, write=True)
+                db, _ = request_trace.connect(_connect, 'runner/settle_health_due', self.path, write=True, fence=fence)
                 try:
                     now = delivery._now_ms()
                     notice = self._read_owner_wait_notices(db, fence, now) if wiki_offer is None and due_ms <= now else None
@@ -979,7 +1003,7 @@ class Runner:
                                 and self._health_commit(db, now, always=advanced_notice or consumed,
                                                         content_unchanged=consumed and not wiki_posted,
                                                         notice_posted=posted_notice or wiki_posted)):
-                            db.commit()
+                            journal.commit(db, self.path)
                             hold.released()
                             status = "settled"
                         else:
@@ -1071,7 +1095,7 @@ class Runner:
         routed = _routed(recipients)
         try:
             with self._authority.shared() as fence:
-                db, _ = request_trace.connect(_connect, 'runner/schedule', self.path)
+                db, _ = request_trace.connect(_connect, 'runner/schedule', self.path, fence=fence)
                 try:
                     db.execute("BEGIN")
                     fence.verify()
@@ -1179,7 +1203,7 @@ class Runner:
         """Authorize and fence a local detached attempt in one database snapshot."""
         from .store import _connect
         with self._authority.shared() as authority:
-            db, _ = request_trace.connect(_connect, 'runner/authorize_owner_signal_start', self.path, write=True)
+            db, _ = request_trace.connect(_connect, 'runner/authorize_owner_signal_start', self.path, write=True, fence=authority)
             try:
                 # Reserve the writer slot through the filesystem fence. No
                 # revoke, edit or answer can commit between the check and start.
@@ -1213,7 +1237,7 @@ class Runner:
     def runner_status(self):
         from .store import _connect
         with self._authority.shared() as fence:
-            db, _ = request_trace.connect(_connect, 'runner/status', self.path)
+            db, _ = request_trace.connect(_connect, 'runner/status', self.path, fence=fence)
             try:
                 db.execute("BEGIN")
                 fence.verify()

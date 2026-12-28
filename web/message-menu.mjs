@@ -1,5 +1,6 @@
+import { isDismissOnlyMessage } from './question-state.mjs';
 import { dismissMenuUndos } from './toast-tray.mjs';
-import { swipeLanding } from './after-paint.mjs';
+import { onLayout, swipeLanding } from './after-paint.mjs';
 import { menuColorSwatches } from './color-picker.mjs';
 import { keepWindowOverlayScroll } from './window-scroll.mjs';
 import { feedFence } from './feed-fence-copy.mjs';
@@ -37,13 +38,14 @@ import { revealSelection } from './reveal.mjs';
 import { showGlyph } from './glyphs.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
 import { FeedPassages } from './feed-passages.mjs';
-import { drawnRevision, needsSourceCopy } from './message-format.mjs';
+import { drawnRevision, hasTextDisplayRules, selectsSourceLabel } from './message-format.mjs';
+import { selectionHTML } from './clipboard-selection.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { noteAt } from './press-note.mjs';
 import { reach } from './arrow-reach.mjs';
 import { glyph } from './glyphs.mjs';
 import {renderMessagePalette} from './message-palette.mjs';
-import { ARCHIVE_KEYS, CLOSE_IN_DOCK, FILE_TO_WIKI_KEYS, PUT_AWAY } from './stack-menu-items.mjs';
+import { ARCHIVE_KEYS, CLOSE_IN_DOCK, bringBackLabel, FILE_TO_WIKI_KEYS, PUT_AWAY } from './stack-menu-items.mjs';
 import { listen, shell } from './in-place-navigation.mjs';
 import { panes } from './panes.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
@@ -154,7 +156,7 @@ class CardFooter {
 }
 
 export class MessageMenu {
-  // host: #messages. item(id): its loaded topic_messages item. viewer, kind:
+  // host: #messages. messages(): current feed including dossier heads. viewer, kind:
   // who reads. reply(id, card): the Reader on it, the cursor in the reply.
   // inlineReply(id, card): the card's Reply in that source card.
   // thumb(item, on) and answer(item, yes|no): the person's acts.
@@ -170,9 +172,9 @@ export class MessageMenu {
   // Show full message does. The card's bottom row also offers a desktop pop-out.
   // navigate(): materialize waiting arrivals at a confirmed feed-key destination.
   // feedTop(): the top edge available below pinned topic controls.
-  constructor({ host, cardLayer = null, feedTop = () => 0, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, updateChoice = () => null, pinChoices, expand = () => {}, copy = () => {},
+  constructor({ host, cardLayer = null, feedTop = () => 0, messages, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, updateChoice = () => null, pinChoices, expand = () => {}, copy = () => {},
     clipped = () => false, showFull = async () => {}, keepChoice, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, emoji = null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
-    Object.assign(this, { host, cardLayer, feedTop, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, updateChoice, pinChoices, expand, copy, clipped, showFull, keepChoice, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
+    Object.assign(this, { host, cardLayer, feedTop, messages, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, updateChoice, pinChoices, expand, copy, clipped, showFull, keepChoice, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
     this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     this.bar = this.buildBar();
     keepWindowOverlayScroll(this.bar, true);
@@ -424,31 +426,35 @@ export class MessageMenu {
     let toolFrame = null, resizeTools = false;
     const paintTools = () => {
       const landing = swipeLanding(doc.defaultView);
-      if (landing) { landing.then(paintTools); return; }
+      if (landing) { landing.then(() => onLayout(doc.defaultView, paintTools)); return; }
       toolFrame = null;
       const changed = resizeTools ? this.cardEntries() : [...toolEntries];
       toolEntries.clear();
       resizeTools = false;
       const tools = [];
-      let clippingChanged = false;
+      // Layout can run after removals or new arrivals. Read the feed afresh.
+      let messages, clippingChanged = false;
       for (const entry of changed) {
         if (!entry.isConnected || entry.dataset.windowReference) continue;
-        const item = this.item(entry.dataset.id);
+        const item = (messages ??= this.messages()).get(entry.dataset.id);
         if (!item) continue;
         const card = cardIn(entry);
         const state = this.cardToolState(card, item);
         if (entry === this.lit && state.full !== this.barActions?.full) clippingChanged = true;
         tools.push([card, state]);
       }
-      for (const [card, state] of tools) this.paintCardTools(card, state);
-      if (clippingChanged) this.paintBar();
-      else this.place();
+      return () => {
+        for (const [card, state] of tools) this.paintCardTools(card, state);
+        if (clippingChanged) this.paintBar();
+        else this.place();
+      };
     };
     const refreshTools = entry => {
       if (entry) toolEntries.add(entry);
       else resizeTools = true;
-      toolFrame ??= doc.defaultView.requestAnimationFrame(paintTools);
+      toolFrame ??= onLayout(doc.defaultView, paintTools);
     };
+    this.refreshTools = refreshTools;
     doc.defaultView.addEventListener('resize', () => refreshTools());
     doc.fonts?.addEventListener('loadingdone', () => refreshTools());
     doc.addEventListener('load', event => {
@@ -844,20 +850,26 @@ export class MessageMenu {
       this.buttons.more.focus({ preventScroll: true });
     return width;
   }
+  item(id) { return this.messages().get(id); }
   cardEntries() {
     return [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]:not(.fold-ghost)') ?? [])];
   }
   // A repaint: each loaded card's reaction line, and the bar as it now stands.
-  paint(affected = this.cardEntries()) {
+  paint(affected = this.cardEntries(), { openingFeed = false } = {}) {
     const cards = [];
+    // Build the combined map once, only if a card needs it in this pass.
+    let messages;
     for (const entry of affected) {
       if (entry.dataset.windowReference) continue;
-      const item = this.item(entry.dataset.id);
+      const item = (messages ??= this.messages()).get(entry.dataset.id);
       if (!item) continue;
       const card = cardIn(entry);
       this.paintCardReactions(card, item);
       cards.push([card, item]);
     }
+    // Opening cards have no previous geometry. Read their clips from
+    // native layout, still in time for the first paint.
+    if (openingFeed && !this.lit) { this.refreshTools(); return; }
     // Read clipping for every card before writes to the tool rows change layout.
     const tools = cards.map(([card, item]) => [card, this.cardToolState(card, item)]);
     for (const [card, state] of tools) this.paintCardTools(card, state);
@@ -894,6 +906,7 @@ export class MessageMenu {
     if (!line) return;
     const footer = new CardFooter(line);
     const author = this.nameOf?.(item.author_id) ?? item.author_id;
+    if (isDismissOnlyMessage(item, this.viewer)) return footer.paintArrow(this.doc, author, false);
     if (!feedPill) return footer.paintArrow(this.doc, author, mayReact(item, this.viewer));
     footer.paintPill(this.doc, author);
     paintReplyPill(card, Boolean(card.closest('[data-center-dossier]') && this.editChoice?.(item, card)));
@@ -987,6 +1000,7 @@ export class MessageMenu {
       return;
     }
     const card = cardIn(entry);
+    if ((name === 'reply' || name === 'edit-pill') && isDismissOnlyMessage(item, this.viewer)) return;
     if (name === 'keep') {
       const keep = this.host.contains(card) && this.keepChoice?.(item);
       if (keep?.head) return keep.act();
@@ -1072,7 +1086,7 @@ export class MessageMenu {
     // Its title-bar Reply owns a compact dossier's target (907: newest loaded
     // message). Activate that existing owner rather than infer a new target.
     else if (intent.dossier) intent.dossier.querySelector('.stack-tools [data-tool="reply"]')?.click();
-    else if (item) {
+    else if (item && !isDismissOnlyMessage(item, this.viewer)) {
       this.acted(item.id);
       const card = cardIn(entry), chosen = this.passages.chosen(entry);
       if (chosen) this.quote(item.id, card, chosen);
@@ -1184,12 +1198,19 @@ export class MessageMenu {
         writing(this.doc.activeElement) || this.doc.activeElement?.isContentEditable) return;
     const selection = this.doc.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed) return;
-    const start = selection.getRangeAt(0).startContainer;
+    const range = selection.getRangeAt(0), start = range.startContainer;
     const entry = this.entryOf(start.nodeType === 1 ? start : start.parentElement);
     const words = entry && cardIn(entry)?.querySelector(':scope > .message-preview');
-    if (!words || !needsSourceCopy(words, selection.getRangeAt(0))) return;
+    if (!words) return;
+    const named = selectsSourceLabel(words, range);
+    if (!named && !hasTextDisplayRules(words)) return;
     const selected = this.passages.selected(entry, { copy: true });
-    if (selected && !copySelectedText(event, selected.text)) noteAt(words, SELECTION_COPY_REFUSED, this.doc);
+    if (!selected) return;
+    if (!copySelectedText(event, selected.text)) noteAt(words, SELECTION_COPY_REFUSED, this.doc);
+    else if (named && selected.text) {
+      try { event.clipboardData.setData('text/html', selectionHTML(range, words, this.doc, selected.text)); }
+      catch { /* Keep the plain source when rich copy is unavailable. */ }
+    }
   }
   // ⌘C (Ctrl-C off a Mac) with no words selected copies the lit message's
   // words as written, as the Reader's ⇧⌘C copies the message it shows: the
@@ -1279,6 +1300,10 @@ export function messageMenuContains(host, target) {
   return Boolean(open?.root.contains(target) && host.contains(open.anchor));
 }
 
+export function refreshOpenBringBackLabel(press) {
+  open?.refreshBringBackLabel(press);
+}
+
 export function dismissMenuIn(host) {
   if (!open?.root.isConnected || open.rail !== host && !host.contains(open.anchor)) return false;
   open.close(true);
@@ -1327,6 +1352,8 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   const railSelection = sheet && phoneRailSelection(anchor);
   const select = selectRow && railSelection && railSelection.phoneItem(anchor);
   if (select) items = [...items, select];
+  const countedBringBack = items.find(item => item.bringBackCountCurrent);
+  let bringBackWords, bringBackDeferred = false;
   // Every item's glyph is drawn before anything changes on the page: an item that names none, or one nobody draws, opens nothing.
   const glyphs = items.map(item => item.swatches ? null : glyph(item.glyph, doc));
   open?.close(false);
@@ -1350,6 +1377,11 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   };
   const makeButton = (item, index) => {
     const button = element(doc, 'button', { type: 'button', textContent: item.label });
+    if (item === countedBringBack) {
+      button.textContent = '';
+      bringBackWords = doc.createTextNode(item.label);
+      button.append(bringBackWords);
+    }
     if (item.key) button.dataset.menuKey = item.key;
     button.disabled = Boolean(item.disabled);
     if (item.awaiting) button.setAttribute('aria-disabled', 'true');
@@ -1483,7 +1515,22 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   root.addEventListener('click', event => event.stopPropagation());
   doc.addEventListener('scroll', scrolled, true);
   let noticeWatch;
-  const menu = { anchor, root, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons.find(button => button.dataset.menuKey === select.key), settle(confirmed, words = '') {
+  function refreshBringBackLabel(press) {
+    if (open !== menu || !bringBackWords || bringBackDeferred || countedBringBack.bringBackCountCurrent()) return;
+    const button = buttons.find(button => button.dataset.menuKey === 'aside');
+    const label = bringBackLabel();
+    if (!button || button.dataset.menuLabel === label) return;
+    // Keep the existing button and its action through a press and click.
+    if (press.within(button)) {
+      bringBackDeferred = true;
+      void press.over().then(() => { bringBackDeferred = false; refreshBringBackLabel(press); });
+      return;
+    }
+    bringBackWords.textContent = label;
+    button.dataset.menuLabel = label;
+    button.setAttribute('aria-label', label);
+  }
+  const menu = { anchor, root, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons.find(button => button.dataset.menuKey === select.key), refreshBringBackLabel, settle(confirmed, words = '') {
     if (open !== menu || !foot) return;
     if (confirmed) {
       const byKey = new Map(confirmed.map(item => [item.key, item]));

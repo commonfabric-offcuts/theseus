@@ -194,10 +194,18 @@ Each section of the page (Now, Next, Later, Candidates) opens with one line,
 "Add an item…": a title and Return adds the item there, last in the section.
 Words (a sentence or two) and the size (three chips, S, M and L) are optional
 and set on the item afterwards, in place, through `item_edit`; tapping the
-chosen size again clears it. A message in the Reader offers Add to pipeline
-while its outcome's pipeline is on: the same line, its title the message's first
-line, adds the item to Candidates with the message as its source, so Core
-records the message's author as who raised it.
+chosen size again clears it.
+
+When the outcome’s pipeline is on, right-click a starred dossier in the left
+outline and choose Add to pipeline. The Reader opens with a title suggested
+from the opening message. Review or edit the title before pressing Return or
+Escape. Either key adds the item to Candidates, links the opening message
+as its source and credits its author with raising the item. To cancel, close
+the Reader with the × button.
+
+You can use your own whisper this way. The title you submit is visible to
+the outcome, so check it before sharing. An agent’s whisper cannot start an
+item.
 
 ## Now's order
 
@@ -887,6 +895,18 @@ Views:
   unshipped items in open pieces with readable Ask waits as `waiting_now`. A waiting
   item names its recipients in `waiting_for` and pairs each recipient with
   their Ask in `waiting_asks`.
+- `pipeline_similar {workspace_id, text}` returns `{instance_id, workspace_id,
+  items}` for a reader of the enabled pipeline. Each match gives `number`,
+  `title`, `section` (including `shipped`) and a whole-number `score` out of
+  100. Up to five close matches appear in descending order. Exact titles
+  come first. The search uses up to 24 distinct meaningful words from up
+  to 16,384 UTF-8 bytes of text. Only the outcome’s indexed item titles and
+  descriptions supply word frequencies. Rare words carry more weight, and a
+  longer query can match all the words of a shorter title. No searchable
+  words yield an empty list.
+  Open items and items completed in the last 30 days qualify. Dropped items
+  and undated historical completions do not. Source messages and notes are
+  neither searched nor returned.
 - `pipeline_item {workspace_id, number}`: one item with every source, piece and
   event. Each release piece includes `source_piece_ids` from its own combine
   fact. Each completed Build entry on a source piece includes

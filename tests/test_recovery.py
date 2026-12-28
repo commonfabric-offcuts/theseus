@@ -130,8 +130,8 @@ class RecoveryCase(StoreCase):
         traced = []
         original_connect = store_module._connect
 
-        def traced_connect(path):
-            db, runtime = original_connect(path)
+        def traced_connect(path, **kwargs):
+            db, runtime = original_connect(path, **kwargs)
             db.set_trace_callback(traced.append)
             return db, runtime
 

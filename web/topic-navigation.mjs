@@ -1,5 +1,6 @@
 import { linkHref, railLink } from './rail-links.mjs';
-import { waitTotal, validWaitCounts, needsYou, needWords } from './dossier-waits.mjs';
+import { appendRailClock, clockLines } from './coming-up-clock.mjs';
+import { waitTotal, validWaitCounts, needsYou, waitWords } from './dossier-waits.mjs';
 import { closingTopics, projectClosingTopics } from './topic-close-projection.mjs';
 import { validCardId } from './card-details.mjs';
 import { currentImages, imageBarrier, uploadWork } from './upload-state.mjs';
@@ -44,7 +45,7 @@ export function routeKey(route) {
   const fields = {root:[],health:[],people:[],person:['id'],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
   const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
   const validField = key => {
-    if (key === 'land') return [true, 'dossier', 'waiting', 'question', 'cover'].includes(route[key]);
+    if (key === 'land') return [true, 'dossier', 'waiting', 'question', 'cover', 'preview'].includes(route[key]);
     if (key === 'wikiSection') {
       const section = route[key];
       return typeof section === 'string' && section.trim().length > 0 && [...section].length <= 500;
@@ -117,7 +118,7 @@ export function parseRoute(url) {
   else if (keys.length===1 && p.get('work-through')==='') route={kind:'work-through'};
   else if (keys.length===1 && p.has('topic')) route={kind:'topic',id:p.get('topic')};
   else if (keys.length===2 && p.has('topic') && p.has('message')) route={kind:'topic',id:p.get('topic'),message:p.get('message')};
-  else if (keys.length===3 && p.has('topic') && p.has('message') && ['only', 'dossier', 'waiting', 'question', 'cover'].includes(p.get('land')))
+  else if (keys.length===3 && p.has('topic') && p.has('message') && ['only', 'dossier', 'waiting', 'question', 'cover', 'preview'].includes(p.get('land')))
     route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:p.get('land') === 'only' ? true : p.get('land')};
   // A topic opened at its oldest unread message: what its unread count leads to (item 613).
   else if (keys.length===2 && p.has('topic') && p.has('at')) route={kind:'topic',id:p.get('topic'),at:p.get('at')};
@@ -254,10 +255,14 @@ function topicListTitle(title, limit) {
 // The open topic owns the title and placement. Only a strictly newer
 // attention update can supersede the list's reader-specific fields.
 const readerFields = ['wait_counts', 'waiting_roots', 'waiting_on', 'asks', 'cover_waiting',
-  'unread', 'addressed', 'needs_you'];
+  'unread', 'addressed', 'needs_you', 'rail_badges'];
 function currentRow(retained, current) {
   const row = { ...retained, ...current };
+  // Only the topic list projects clocks. A retained navigation snapshot
+  // must not mask a new list answer, even when its wait counts are newer.
   if (!retained) return row;
+  if (retained.coming_up) row.coming_up = retained.coming_up;
+  else delete row.coming_up;
   if (!(current.wait_counts_at > (retained.read_ms ?? 0))) {
     for (const key of readerFields) {
       if (Object.hasOwn(retained, key)) row[key] = retained[key];
@@ -330,6 +335,7 @@ export class TopicPages {
     for (const item of answer.items) {
       if (!item || typeof item.id !== 'string' || !item.id || ids.has(item.id) || item.workspace_id !== this.workspaceId ||
           typeof item.title !== 'string' || !Number.isSafeInteger(item.list_position) || item.list_position < 0 || listOf(item, this.apart) !== this.list ||
+          !validRailBadges(item.rail_badges) ||
           previous !== null && compare(previous, listKey(item)) >= 0) fail();
       previous = listKey(item); ids.add(item.id);
     }
@@ -446,8 +452,19 @@ export async function reread(pages, read, pageMax = PAGE) {
   takePages(pages, fresh);
 }
 
-// The departure guard. A move waits for a send under way and for writing and
-// images not yet safe on this device or in Theseus. A reply in doubt holds
+// Back may restore the card along with its save receipts. Only a confirmed
+// save of this editor's draft can be treated as history when leaving again.
+function confirmedCardSave(editor, { ticket, envelope, receipt, detached, error, dispatched }) {
+  const result = receipt?.result, draft = editor.draft;
+  return !detached && !error && dispatched === true && ticket?.key === editor.key && ticket.operationId &&
+    envelope?.kind === 'draft.save' && envelope.operation_id === ticket.operationId &&
+    editor.matches(receipt, ticket.operationId, 'draft.save') && receipt.status === 'committed' &&
+    result?.draft_id === draft.id && result.generation === draft.generation &&
+    Number.isSafeInteger(result.draft_revision) && result.draft_revision > 0 && result.draft_revision <= draft.revision;
+}
+
+// A topic switch can take a locally durable editor and its send identities
+// back up on return. Other routes still require a confirmed private save. A reply in doubt holds
 // nothing (docs/replies-in-doubt.md, item 547): it is kept, in Core and on this
 // device, and its Review button is there when the reader comes back.
 // Back can restore a saved card reply while confirmation is pending. It
@@ -459,7 +476,7 @@ function recoveredCard({ editor, attempts }) {
     equalWritingValue(writingValue(saved), writingValue(draft));
   return editor.context.sourceRef?.kind === 'message' && editor.context.kind === 'reply' &&
     editor.localVersion === 0 && !editor.dirty && (matchesSaved || !holdsWriting(draft)) &&
-    !editor.submissions.length && !attempts?.length &&
+    !editor.submissions.length && (!attempts?.length || matchesSaved && attempts.every(entry => confirmedCardSave(editor, entry))) &&
     !editor.unavailable && !editor.conflict && !editor.authorityRecovery && !editor.journalError &&
     !uploadWork(editor) && !currentImages(editor).length && !imageBarrier(editor);
 }
@@ -497,8 +514,11 @@ export class TopicNavigation {
       const moved = navigate(() => request === this.serial && !writing()?.hasUnprotectedWriting && !this.sending?.());
       return noteOpening?.confirm ? (await moved) !== false : true;
     }
+    const local = this.current.kind === 'topic' && destination.kind === 'topic' &&
+      typeof registry.journal?.keepForTopicSwitch === 'function';
     const inline = registry.inline, current = registry.current;
     const snapshots = [...registry.sessions.values()].map(owner => ({ owner, editor: owner.editor, version: owner.editor.localVersion,
+      savedCard: local && owner.attempts?.length && recoveredCard(owner),
       sendIds: JSON.stringify(owner.editor.submissions.map(item => item.id)), needsSave: owner.editor.dirty }));
     const editors = snapshots.map(s => s.editor);
     const originalOwners = new Set(snapshots.map(snapshot => snapshot.owner));
@@ -506,18 +526,29 @@ export class TopicNavigation {
       (registry.sessions.size === snapshots.length || noteOpening?.confirm &&
         [...registry.sessions.values()].every(owner => originalOwners.has(owner) || recoveredCard(owner))) &&
       snapshots.every(s => registry.sessions.get(s.editor.key) === s.owner && s.owner?.editor === s.editor && s.editor.localVersion === s.version &&
-        JSON.stringify(s.editor.submissions.map(item => item.id)) === s.sendIds);
+        (!s.savedCard || recoveredCard(s.owner)) && JSON.stringify(s.editor.submissions.map(item => item.id)) === s.sendIds);
+    // An act still validating a correction has no frozen submission yet.
+    // Only a send kept with its original topic and operation IDs can move.
+    const protectedSends = () => local && snapshots.every(({ owner, editor }) =>
+      [...owner.sends.keys()].every(id => editor.submissions.some(item =>
+        item.id === id && !item.detached && item.topicId === editor.context.topicId &&
+        item.prepareOperationId && item.sendOperationId)));
     const sendGuard = () => {
-      if (registry.hasInFlightSend || this.sending?.()) throw Error('Wait for the send to finish before changing topics.');
+      if ((registry.hasInFlightSend && !protectedSends()) || this.sending?.())
+        throw Object.assign(Error('Wait for the send to finish before changing topics.'), { pendingSend: true });
     };
     const imagesAttached = () => writingImagesAttached(editors);
+    const localFailure = cause => Error('Keep this page open because some writing or image bytes could not be saved on this device. Free space and try again.', { cause });
     try {
       sendGuard();
       if (!imagesAttached()) throw Error('Stayed here: finish, retry, or remove the selected image before changing topics.');
-      const results = await Promise.allSettled(snapshots.map(s => s.needsSave ? registry.flush(s.editor) : null));
+      const saves = Promise.allSettled(snapshots.map(s => s.needsSave ? registry.flush(s.editor, { switching: local }) : null));
+      // A pending save or send already has its own journaled operation.
+      // Keep the current text and image bytes outside that network queue.
+      const results = local ? null : await saves;
       if (request !== this.serial) return false;
       if (!same()) throw Error('Writing changed while saving. Stayed here; choose the topic again when ready.');
-      for (let n = 0; n < snapshots.length; ++n) {
+      for (let n = 0; results && n < snapshots.length; ++n) {
         const { editor, needsSave, version } = snapshots[n], result = results[n];
         if (result.status === 'rejected' || needsSave && (editor.unavailable || editor.authorityRecovery || editor.conflict ||
             editor.dirty || editor.ackVersion < version || result.value && (result.value.recorded !== true || result.value.status !== 'committed'))) {
@@ -525,17 +556,29 @@ export class TopicNavigation {
           throw Error('Your writing is not confirmed saved to Theseus. Stayed here; check the saved-writing status and retry the topic when it is saved.', { cause: result.reason });
         }
       }
-      await registry.keepEditorsLocal(editors);
+      // Rewriting a restored save takes a storage transaction before the
+      // destination can start reading. Keep checking that card in same().
+      try { await registry.keepEditorsLocal(snapshots.filter(s => !s.savedCard).map(s => s.editor)); }
+      catch (cause) { throw localFailure(cause); }
+      if (request !== this.serial) return false;
+      if (local && snapshots.some(s => s.needsSave || s.editor.submissions.some(item =>
+          !item.detached && item.status !== 'confirmed'))) {
+        try { registry.journal.keepForTopicSwitch(); }
+        catch (cause) { throw Error('Keep this topic open. Allow storage for this site, then try switching again.', { cause }); }
+      }
       // The guard's last look: false once a newer choice has taken this one's place; it throws why the page stays
       // when what it cleared has changed. The move asks it again where it is made, since the person may write on
       // while a move waits (in-place-navigation.mjs reads the build the server serves first).
       const still = () => {
         if (request !== this.serial) return false;
         sendGuard();
-        if (!same() || !imagesAttached() || registry.hasUnprotectedWriting) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the topic again.');
+        const blocked = local ? registry.hasUnprotectedLocalWriting || editors.some(editor =>
+          editor.dirty && (editor.unavailable || editor.conflict || editor.authorityRecovery)) : registry.hasUnprotectedWriting;
+        if (!same() || !imagesAttached() || blocked) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the topic again.');
         return true;
       };
       if (!still()) return false;
+      if (local) registry.localDeparture = still;
       if (noteOpening?.confirm) return (await navigate(still)) !== false;
       navigate(still); return true;
     } catch (error) {
@@ -544,7 +587,7 @@ export class TopicNavigation {
       if (request !== this.serial) return false;
       // What failed is keeping them on this device, which reaching Theseus does not mend.
       const unkept = kept.find(r => r.status === 'rejected');
-      if (unkept) throw Error('Keep this page open: some writing or image bytes could not be saved on this device.', { cause: unkept.reason });
+      if (unkept) throw localFailure(unkept.reason);
       throw error;
     }
   }
@@ -626,8 +669,8 @@ export function topicFoldIndex(rows) {
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, foldButton = null, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, activateTopic = null, compose = null, canCompose = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
-    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, activateTopic, compose, canCompose, levelOrder, foldersAtLevel });
+  constructor({ pages, host, more, foldButton = null, retry, message, loadingRow = null, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, activateTopic = null, compose = null, canCompose = null, orderHost = host, levelOrder = false, foldersAtLevel = null, placeLocalFolders = null }) {
+    Object.assign(this, { pages, host, more, retry, message, loadingRow, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, activateTopic, compose, canCompose, levelOrder, foldersAtLevel, placeLocalFolders });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
@@ -816,22 +859,24 @@ export class TopicRail {
     const showWaitBadge = hasReaderWait(item, this.reader);
     const waiting = validWaitCounts(item.wait_counts) ? waitTotal(item.wait_counts) : item.cover_waiting;
     const fallback = Number.isSafeInteger(waiting) && waiting > 0 ? waiting : Number(showWaitBadge);
-    const need = needsYou(item, fallback);
+    const badges = this.outline ? railBadges(item, fallback) : null;
     // The outline does not draw work or state descriptions. A newer version
     // of those facts must not replace its title or badges.
-    const labels = [alias, aliasesTruncated, item.title, item.unread ?? 0, item.addressed ?? 0];
-    const shows = JSON.stringify(this.outline ? [...labels, need, showWaitBadge] : [
+    const upcoming = clockLines(item.coming_up);
+    const labels = [upcoming, alias, aliasesTruncated, item.title, item.unread ?? 0, item.addressed ?? 0];
+    const shows = JSON.stringify(this.outline ? [...labels, badges, showWaitBadge] : [
       ...labels, item.needs_you, waiting, item.state, item.waiting_on, item.asks, item.state_note, item.work, item.wait_counts,
       waitsOn(item).length || item.asks?.length ? stateTitle(item, this.reader, this.nameOf) : null,
       item.work?.by ? this.nameOf?.(item.work.by) : null,
     ]);
     if (drawn.get(link) !== shows) {
       drawn.set(link, shows);
-      if (this.outline || showWaitBadge || alias || aliasesTruncated) {
+      if (upcoming || this.outline || showWaitBadge || alias || aliasesTruncated) {
         const title = document.createElement('span');
         title.className = 'topic-rail-title';
         title.textContent = item.title;
         link.replaceChildren(title);
+        if (upcoming) appendRailClock(link, upcoming);
         if (alias) {
           const mark = document.createElement('span');
           mark.className = 'ol-alias-arrow'; mark.setAttribute('aria-hidden', 'true'); mark.textContent = ' ↗';
@@ -843,7 +888,7 @@ export class TopicRail {
           title.append(more);
         }
       } else link.textContent = item.title;
-      if (this.outline) paintRailMarks(link, item, need, showWaitBadge);
+      if (this.outline) paintRailMarks(link, item, badges, showWaitBadge);
       else paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
       if (alias) link.setAttribute('data-folder-alias', '');
       else if (this.aliasOf) link.removeAttribute('data-folder-alias');
@@ -887,8 +932,10 @@ export class TopicRail {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const badge = landsOnWaiting(event.target), unread = landsOnUnread(event.target, event);
+    const reply = landsOnReply(event.target);
     const open = () => {
       const now = this.rowItems.get(link);
+      if (reply && now?.rail_badges?.oldest_reply_id) return this.open(id, this.title(id), now.rail_badges.oldest_reply_id);
       if (!badge && (hasUnread(now) || unread)) return this.open(id, this.title(id), null, 'unread');
       const message = this.question(id, true);
       if (badge || message || hasReaderWait(now, this.reader)) return this.open(id, this.title(id), message, 'waiting');
@@ -1029,6 +1076,7 @@ export class TopicRail {
         }
         // The outline's star rows belong to their topic. Keep their elements
         // in place when the refreshed topic page confirms the same parent.
+        if (!index && !this.denied && this.placeLocalFolders) nodes = this.placeLocalFolders(nodes);
         const children = nodes.flatMap(node => {
           const group = [node];
           if (!node.dataset.topicId) return group;
@@ -1044,7 +1092,8 @@ export class TopicRail {
           children.splice(topicFoldIndex(children), 0, list.foldButton);
         }
         const focusedStars = focused?.closest?.('.ol-dossiers');
-        const fixedFolder = focused && folders.find(({ box }) => box.contains(focused))?.box;
+        const localFolder = !index && this.placeLocalFolders && focused?.closest?.('[data-folder-draft]');
+        const fixedFolder = focused && (folders.find(({ box }) => box.contains(focused))?.box || localFolder);
         let fixed = focusedStars && children.includes(focusedStars) ? focusedStars : focused;
         if (fixedFolder) fixed = fixedFolder;
         arrange(list.host, children, fixed);
@@ -1104,10 +1153,11 @@ export class TopicRail {
       if (target && (!first || target.reading)) return this.loading;
       // The read made after it shows at once if any that wait on it was asked for.
       this.queuedAsked ||= asked;
-      this.queuedTrigger = openingTrigger;
+      // A sync can share a queued folder open, but must not demote it.
+      if (!this.queued || openingTrigger !== 'folder-sync') this.queuedTrigger = openingTrigger;
       this.queued ??= this.loading.then(() => {
         const again = this.queuedAsked, trigger = this.queuedTrigger;
-        this.queued = null; this.queuedAsked = false;
+        this.queued = null; this.queuedAsked = false; this.queuedTrigger = null;
         return this.load(false, again, trigger);
       });
       return this.queued;
@@ -1163,6 +1213,7 @@ export class TopicRail {
       }
       return Promise.all(lists.map(read));
     };
+    if (this.loadingRow) this.loadingRow.hidden = this.pages.started || this.pages.items.length > 0;
     this.loading = readLists()
       .then(() => {
         if (!current()) return true;
@@ -1208,6 +1259,7 @@ export class TopicRail {
         return false;
       }).finally(() => {
         this.loading = null;
+        if (this.loadingRow) this.loadingRow.hidden = true;
         for (const list of lists) list.reading = false;
         for (const control of [this.retry, ...this.lists.map(list => list.more)]) control.removeAttribute('aria-disabled');
         if (owner?.() !== false) {
@@ -1274,10 +1326,25 @@ export const landsOnUnread = (target, event = null) => Boolean(
   event?.detail === 0 && target?.querySelector?.('.rail-pip[data-lands]') ||
   event?.detail === 0 && target?.querySelector?.('.unread-count[data-lands]'));
 export const landsOnWaiting = target => Boolean(target?.closest?.('.rail-need[data-lands]') || target?.closest?.('.topic-state[data-lands]'));
+export const landsOnReply = target => Boolean(target?.closest?.('.rail-reply[data-lands]'));
 export const hasReaderWait = (item, reader) => validWaitCounts(item?.wait_counts)
   ? waitTotal(item.wait_counts) > 0 : waitsOn(item).includes(reader);
-// Only the left outline uses the three states. Keep the unread destination
-// separate from the question destination, even when they share one row.
+export function validRailBadges(badges) {
+  if (badges === undefined) return true; // Retained pages can predate the split.
+  if (!badges || ![badges.asks, badges.replies].every(n => Number.isSafeInteger(n) && n >= 0)) return false;
+  const destination = [badges.oldest_reply_id, badges.oldest_reply_topic_id];
+  return badges.replies ? destination.every(id => typeof id === 'string' && id.length > 0)
+    : destination.every(id => id === null);
+}
+
+export function railBadges(item, fallback = 0) {
+  // A fresh wait count can arrive before the corresponding topic list.
+  const known = validRailBadges(item?.rail_badges) ? item?.rail_badges : null;
+  return { ...known, asks: validWaitCounts(item?.wait_counts) ? waitTotal(item.wait_counts) : known?.asks ?? fallback,
+    replies: known?.replies ?? 0 };
+}
+
+// Keep the unread, direct reply and question destinations independent.
 export function paintRailPip(host, item) {
   const doc = host.ownerDocument, pip = doc.createElement('span');
   pip.className = 'rail-pip';
@@ -1292,21 +1359,29 @@ export function paintRailPip(host, item) {
   }
 }
 
-export function paintRailMarks(host, item, number, waiting = false) {
-  if (number || hasUnread(item)) paintRailPip(host, item);
+export function paintRailMarks(host, item, badges = railBadges(item), waiting = false) {
+  const { asks, replies } = badges;
+  if (asks || replies || hasUnread(item)) paintRailPip(host, item);
   if (hasUnread(item) && host.tagName === 'A') {
     const keys = host.ownerDocument.createElement('span');
     keys.className = 'sr-only';
     keys.textContent = '. Return shows the oldest unread message';
     host.append(keys);
   }
-  if (!number) return;
+  if (!asks && !replies) return;
   const badge = host.ownerDocument.createElement('span');
-  badge.className = 'rail-need';
-  badge.textContent = String(number);
+  badge.className = asks ? 'rail-need' : 'rail-reply';
+  badge.textContent = String(asks || replies);
   badge.setAttribute('role', 'img');
-  badge.setAttribute('aria-label', needWords(number));
-  if (waiting) badge.dataset.lands = 'waiting';
+  const questions = asks && (waitTotal(item.wait_counts) === asks ? waitWords(item.wait_counts)
+    : `${asks} question${asks === 1 ? '' : 's'}`);
+  const replyWords = replies && `${replies} ${replies === 1 ? 'reply' : 'replies'} to you`;
+  badge.setAttribute('aria-label', [questions, replyWords].filter(Boolean).join(' · '));
+  if (asks && waiting) badge.dataset.lands = 'waiting';
+  else if (!asks && badges.oldest_reply_id) {
+    badge.dataset.lands = 'reply';
+    badge.title = 'Show the oldest unread reply to you';
+  }
   host.append(badge);
 }
 

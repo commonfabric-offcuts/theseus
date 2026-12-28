@@ -1418,3 +1418,100 @@ for (const path of ['Show', 'Show more']) {
     });
   }
 }
+
+for (const contentChanged of [false, true]) {
+  test('a linked Tell leaves For you on another device’s read' + (contentChanged ? ' coalesced with a star' : ''), async () => {
+    let notify;
+    const item = { ...sampleItems()[0], wait: { kind: 'message', message_id: 'm1', revision: 1,
+      author_id: 'agent-a', sent_ms: 1000, text: 'Read the update' } };
+    const { fy, timers, setAnswer } = makeEnv([item], { listen(fn) { notify = fn; } });
+    try {
+      await fy.refreshNow();
+      assert.equal(fy.count, 1);
+      assert.ok(!fy.answerCount && !fy.hasActionNotices);
+      notify({ kind: 'commit', contentChanged: true, readingChanged: false, forYouChanged: false });
+      assert.equal(fy.refreshTimer, null, 'the star alone does not change the wait');
+      setAnswer({ count: 0, next_cursor: null, items: [] });
+      notify({ kind: 'commit', contentChanged, readingChanged: true, forYouChanged: false });
+      assert.ok(timers.has(fy.refreshTimer), 'the read can settle the only wait');
+      await timers.get(fy.refreshTimer).fn();
+      assert.equal(fy.count, 0);
+      assert.equal(fy.rows.size, 0);
+    } finally {
+      fy.dispose();
+    }
+  });
+}
+
+test('a read rechecks waits outside the selected outcome and leaves a known empty window alone', async () => {
+  let notify;
+  const { fy, timers, setAnswer } = makeEnv([], { listen(fn) { notify = fn; } });
+  const read = () => notify({ kind: 'commit', contentChanged: false, readingChanged: true, forYouChanged: false });
+  try {
+    setAnswer({ count: 0, elsewhere: 1, next_cursor: null, items: [] });
+    await fy.refreshNow();
+    assert.equal(fy.elsewhere, 1);
+    setAnswer({ count: 0, elsewhere: 0, next_cursor: null, items: [] });
+    read();
+    await timers.get(fy.refreshTimer).fn();
+    assert.equal(fy.elsewhere, 0);
+    read();
+    assert.equal(fy.refreshTimer, null);
+  } finally {
+    fy.dispose();
+  }
+});
+
+test('a stamped cold read absorbs unrelated commits and retries a failed read', async () => {
+  let notify;
+  const live = { forYouVersion: {}, listen(fn) { notify = fn; } };
+  const { fy, timers, setRead } = makeEnv([], live);
+  const answer = { items: [], count: 0, next_cursor: null };
+  try {
+    for (const success of [false, true]) {
+      let finish;
+      setRead(() => new Promise(resolve => { finish = resolve; }));
+      const request = fy.refreshNow();
+      for (let i = 0; i < 8; i++) notify({ kind: 'commit', contentChanged: true, forYouChanged: false });
+      assert.equal(fy.refreshTimer, null);
+      finish(success ? answer : {});
+      await request;
+      assert.equal(timers.has(fy.refreshTimer), !success);
+    }
+    assert.ok(fy.loaded);
+    assert.ok(!fy.readFailed);
+  } finally { fy.dispose(); }
+});
+
+test('a real change during a read keeps the first deadline and fetches the newest data once', async () => {
+  let notify, finish, reads = 0;
+  const live = { forYouVersion: {}, listen(fn) { notify = fn; } };
+  const { fy, timers, setRead } = makeEnv([], live);
+  const item = sampleItems()[0];
+  const change = () => {
+    live.forYouVersion = {};
+    notify({ kind: 'commit', contentChanged: true, forYouChanged: true });
+  };
+  try {
+    setRead(async () => ++reads === 1 ? new Promise(resolve => { finish = resolve; })
+      : { items: [item], count: 1, next_cursor: null });
+    const request = fy.refreshNow();
+    change();
+    const timer = fy.refreshTimer;
+    assert.equal(timers.get(timer).ms, 180);
+    for (let i = 0; i < 5; ++i) change();
+    assert.equal(fy.refreshTimer, timer);
+    const queued = timers.get(timer).fn();
+    change();
+    assert.equal(fy.refreshTimer, null);
+    finish({ items: [], count: 0, next_cursor: null });
+    await Promise.all([request, queued]);
+    assert.equal(reads, 2);
+    assert.equal(fy.count, 1);
+    fy.refresh(0);
+    change();
+    assert.equal(timers.get(fy.refreshTimer).ms, 0, 'a live frame cannot delay a local change');
+    await timers.get(fy.refreshTimer).fn();
+    assert.equal(reads, 3);
+  } finally { fy.dispose(); }
+});

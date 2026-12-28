@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 from aim_next import outcome_rules
+from test_posting_fixtures import create_piece_topic
 from test_pipeline_steering import PipelineCase
 
 MIN = 60000
@@ -43,6 +44,7 @@ class NowOrderRuleCase(unittest.TestCase):
 
 class NowOrderCase(PipelineCase):
     """Pieces started in the order Build, Waits to combine, Review, Review, through Core's commands at a held clock."""
+    create_topic = create_piece_topic
 
     def setUp(self):
         super().setUp()
@@ -53,7 +55,7 @@ class NowOrderCase(PipelineCase):
         self.committed(self.on())
         self.stages(*STAGES)
         for topic in ("t2", "t3", "t4"):
-            self.topic(topic)
+            self.build_topic(topic, "Topic " + topic)
         # Now: 1 to 4 will each be a piece, 5 sits between them and is never started.
         for title in ("Built first", "Waits", "Reviewed third", "Not started", "Reviewed fourth"):
             self.add(title, section="now", size="small")
@@ -63,13 +65,6 @@ class NowOrderCase(PipelineCase):
             self.add(title, section="later")
         self.committed(self.move(8, above=6))
         self.committed(self.move(10, above=9))
-
-    def topic(self, topic_id):
-        source = {"kind": "new_topic", "id": "opening-" + topic_id, "workspace_id": "w1"}
-        self.committed(self.save_draft("draft-" + topic_id, source, topic_id, "Opening " + topic_id,
-                                       opening={"workspace_id": "w1", "title": "Topic " + topic_id, "participants": ["agent-a"]}))
-        self.committed(self.prepare("draft-" + topic_id, topic_id, submission="sub-" + topic_id, send_op="open-" + topic_id))
-        self.committed(self.command("topic.create_and_send", {"submission_id": "sub-" + topic_id}, target={"topic_id": topic_id}, op="open-" + topic_id))
 
     def at(self, minute, receipt_of):
         self.clock[0] = 1_800_000_000_000 + minute * MIN

@@ -250,7 +250,7 @@ export function installCoverQuote({ host, floatingHost, readerHost, agentDayHost
   doc.addEventListener('focusin', clear);
   doc.addEventListener('scroll', clear, { capture: true, passive: true });
   doc.addEventListener('visibilitychange', clear);
-  doc.addEventListener('selectionchange', () => { if (doc.getSelection()?.isCollapsed === false) clear(); });
+  doc.addEventListener('selectionchange', () => { if (lit && doc.getSelection()?.isCollapsed === false) clear(); });
   win.addEventListener('blur', clear);
   win.addEventListener('resize', paintBand);
 

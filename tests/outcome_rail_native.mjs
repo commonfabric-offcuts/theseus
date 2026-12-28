@@ -1,3 +1,4 @@
+import { seedMessage, seedAsk, pieceTopic } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { pointTopicSettings, topicSettingsChoice } from './topic-settings-native.mjs';
 import { desktopOutcomeDisclosure944Checks } from './desktop_outcome_disclosure_944_native.mjs';
@@ -75,18 +76,57 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
     await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   };
-  // The outline at rest, as a person sees it before pressing in it: the rails have no read out (data-rails-reading,
-  // in-place-navigation.mjs), the outline holds the page's own topic list in a live list (outline-rail.mjs, place),
-  // which it takes in only once its first read of the outcomes has landed (a list a run that went left behind is
-  // inert), and that list has no read out either (topic-navigation.mjs marks its Retry aria-disabled meanwhile): a
-  // commit reorders its rows when it lands. Earlier cases leave many outcomes to read, and something new or waiting
-  // in them, so those reads can land late: until they do, a row in the outline can move under a press, and on a phone
-  // the line under the header saying what is new elsewhere comes in and pushes the messages down under a finger.
-  const OUTLINE_AT_REST = `!document.documentElement.hasAttribute('data-rails-reading') && Boolean(document.querySelector('#outline #topic-navigation:not([inert])')) && !document.querySelector('#retry-topics[aria-disabled]')`;
-  const outlineAtRest = (p, what) => until(() => p.evaluate(OUTLINE_AT_REST).catch(() => false), `${what}: the outline is at rest`);
-  // Up, with nothing more on its way: the page, the right rail's sections, and the outline at rest.
-  const settled = (p, what) => until(() => p.evaluate(`document.body?.dataset.ready==='true'
-    && document.querySelector('#things .things-sections')?.getAttribute('aria-busy')!=='true' && ${OUTLINE_AT_REST}`).catch(() => false), what);
+  // The shell owns one list per outcome. Its selected link can be in a closed
+  // group or a phone drawer, so check identity and read state, not geometry.
+  const outlineState = () => {
+    const route = new URLSearchParams(location.search);
+    const topic = route.get('topic'), conversation = route.get('conversation');
+    const outline = document.getElementById('outline');
+    const header = document.getElementById('topic-menu')?.dataset.topicId;
+    // Legacy Conversation links resolve to ?topic=ID. The balloon stores that
+    // destination in data-href, even while the outcome's own topics are folded.
+    const inConversation = document.body?.hasAttribute('data-outcome-conversation');
+    const balloon = outline?.querySelector('.ol-conversation-control[aria-current=page]');
+    const target = new URLSearchParams(balloon?.dataset.href).get('topic');
+    const owner = document.querySelector('#workspace-name a.workspace-eyebrow-link');
+    const workspace = inConversation ? conversation || balloon?.closest('.ol-outcome')?.dataset.workspaceId
+      : owner && new URL(owner.href).searchParams.get('conversation');
+    const outcome = [...(outline?.querySelectorAll('.ol-outcome') ?? [])].find(row => row.dataset.workspaceId === workspace);
+    const topics = outcome?.querySelector('.ol-topics');
+    const current = topics?.querySelector('a[data-topic-id][aria-current=page]');
+    // Active Build topics live in the pipeline on the right, outside the topic lists.
+    const build = document.querySelector('#things [data-key=pipeline] a.row[aria-current=page]');
+    const selected = inConversation ? target && target === header && outcome?.contains(balloon) && balloon
+      : current?.dataset.topicId === topic ? current
+      : build && new URL(build.href).searchParams.get('topic') === topic && build;
+    const blocked = [];
+    if (!outline || outline.hidden || !topics || topics.closest('[inert]')) blocked.push('outline');
+    if (!selected || selected.hidden || selected.closest('[inert]') || (topic ? header !== topic : !conversation || !inConversation))
+      blocked.push('selection');
+    if (document.documentElement.matches('[data-rails-reading], [data-topic-switch-pending]')) blocked.push('rail reads');
+    if (outline?.querySelector(':scope > .notice:not([hidden]) + button:not([hidden])')) blocked.push('retry outcomes');
+    if (topics?.querySelector('.rail-topic-pending, .ol-folder-loading:not([hidden])')) blocked.push('loading topics');
+    for (const retry of topics?.querySelectorAll('.ol-core-more + button, .ol-folder-more + button') ?? []) {
+      if (!retry.hidden || retry.hasAttribute('aria-disabled')) blocked.push('retry topics');
+    }
+    return { url: location.href, workspace, header, current: current?.dataset.topicId, conversation: balloon?.dataset.href,
+      build: build?.href, blocked, ready: document.body?.dataset.ready === 'true',
+      busy: document.querySelector('#things .things-sections')?.getAttribute('aria-busy') === 'true' };
+  };
+  const waitForOutline = async (p, what, pageReady) => {
+    let last;
+    try {
+      await until(async () => {
+        last = await p.evaluate(`(${outlineState})()`);
+        return !last.blocked.length && (!pageReady || (last.ready && !last.busy));
+      }, what);
+    } catch (error) {
+      error.message += ' ' + JSON.stringify(last);
+      throw error;
+    }
+  };
+  const outlineAtRest = (p, what) => waitForOutline(p, `${what}: the outline is at rest`, false);
+  const settled = (p, what) => waitForOutline(p, what, true);
   const drawer = p => p.evaluate(`(()=>{const control=document.getElementById('rail-open');return {open:document.getElementById('rail').classList.contains('open'),
     backdrop:!!document.getElementById('rail-backdrop').getClientRects().length,inert:document.getElementById('main').inert,expanded:control.getAttribute('aria-expanded'),
     focus:document.activeElement===control?'control':document.activeElement?.dataset?.topicId??document.activeElement?.id??null}})()`);
@@ -438,7 +478,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const waitingBefore = parseInt((await outline(p)).waiting.text, 10);
     const before = await loaded(p);
     // An agent on its team asks the reader there, through its CLI.
-    await control({ method: 'agent_message', operation_id: 'rail-ask', body: 'Which deck do we send?', topic_id: 'rail-ask-t', addressees: [facts.actor], intent: 'ask' });
+    const deckAsk = await seedAsk(control, { operation_id: 'rail-ask', body: 'Which deck do we send?', topic_id: 'rail-ask-t' }, facts.actor, ['Short deck', 'Full deck']);
     const lit = await until(async () => { const seen = await outline(p); return seen.outcomes['rail-ask-o'].lit && seen; }, 'the ask lights that outcome\'s row, live');
     assert.match(lit.outcomes['rail-ask-o'].standing, /Waiting on you/, 'its standing line says it waits on the reader');
     assert.equal(parseInt(lit.waiting.text, 10), waitingBefore + 1, 'and the waiting total counts it: ' + lit.waiting.text);
@@ -448,13 +488,18 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     // An ask in an outcome the reader is not on the team of cannot be listed:
     // the outcome page's ← Outcomes says it in words.
     const asked = await control({ method: 'elsewhere_ask', operation_id: 'rail-ask-elsewhere', body: 'And the cover?' });
+    // Read the opening Ask from the new topic returned by elsewhere_ask.
+    const coverAsk = (await view('topic', { topic_id: asked.topic_id })).topic.asks.find(ask => ask.actor_id === facts.actor);
+    assert.ok(coverAsk?.message_id, 'the other outcome has an Ask for this reader');
     const o = await open('rail-light-outcome', '/?workspace=w1');
     const there = await until(async () => { const h = await home(o); return h.lit && h.words && h; }, 'the outcome page lights ← Outcomes, with its words');
     assert.match(there.words, /^\d+ other outcomes? (is|are) waiting on you$/);
     await shot(o, 'rail-light-outcome');
     // The reader answers both: the lights go, live.
-    await control({ method: 'agent_message', operation_id: 'rail-answer', sender: 'person', topic_id: 'rail-ask-t', whole_topic: true, body: 'The short one.' });
-    await control({ method: 'agent_message', operation_id: 'rail-answer-elsewhere', sender: 'person', topic_id: asked.topic_id, whole_topic: true, body: 'The blue one.' });
+    await control({ method: 'agent_message', operation_id: 'rail-answer', sender: 'person', topic_id: 'rail-ask-t', whole_topic: true,
+      post_args: { reply_to: deckAsk.result.message_id }, body: 'The short one.' });
+    await control({ method: 'agent_message', operation_id: 'rail-answer-elsewhere', sender: 'person', topic_id: asked.topic_id, whole_topic: true,
+      post_args: { reply_to: coverAsk.message_id }, body: 'The blue one.' });
     await until(async () => (await home(o)).lit === false, 'answered, ← Outcomes goes dark on the outcome page');
     await p.send('Page.bringToFront');
     await until(async () => !(await outline(p)).outcomes['rail-ask-o'].lit, 'and the row goes dark on the topic page');
@@ -464,7 +509,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail on a phone, waited on only in the outcome being read, the line under the header never says so; a wait in another outcome shows there', async () => {
     // An agent asks the reader in t1, in this outcome w1: only this outcome waits.
-    await control({ method: 'agent_message', operation_id: 'rail-here-ask', body: 'Is the outline right?', topic_id: 't1', addressees: [facts.actor], intent: 'ask' });
+    const hereAsk = await seedAsk(control, { operation_id: 'rail-here-ask', body: 'Is the outline right?', topic_id: 't1' }, facts.actor, ['Yes', 'No']);
     // Every state the line under the header is drawn in, from the page's first script on.
     const watch = `(()=>{window.lineSeen=[];const seen=()=>{const l=document.getElementById('outline-elsewhere');
       const now=l?{shown:!l.hidden,words:l.textContent}:null,last=lineSeen.at(-1);
@@ -477,7 +522,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await until(async () => (await outline(p)).outcomes.w1?.lit, 'the outline has read that this outcome waits');
     const loading = await p.evaluate('lineSeen.length');
     await control({ method: 'light_outcome', outcome: 'rail-here-o', title: 'Waiting elsewhere', topic: { id: 'rail-here-t', title: 'Elsewhere topic' } });
-    await control({ method: 'agent_message', operation_id: 'rail-here-elsewhere', body: 'And the cover?', topic_id: 'rail-here-t', addressees: [facts.actor], intent: 'ask' });
+    const elsewhereAsk = await seedAsk(control, { operation_id: 'rail-here-elsewhere', body: 'And the cover?', topic_id: 'rail-here-t' }, facts.actor, ['Yes', 'No']);
     const line = await until(async () => { const seen = await p.evaluate('lineSeen.at(-1)'); return seen?.shown && /waiting on you/.test(seen.words) && seen; }, 'the wait elsewhere shows under the header, live');
     assert.match(line.words, /^\d+ new in \d+ other outcomes? · \d+ waiting on you›$/, 'how much is new elsewhere and what waits there: ' + line.words);
     const seen = await p.evaluate('lineSeen');
@@ -486,8 +531,10 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await tap(p, '#outline-elsewhere');
     await until(async () => (await drawer(p)).open, 'the line opens the outline over the topic');
     // Both answered, so the checks after this one start with nothing waiting.
-    await control({ method: 'agent_message', operation_id: 'rail-here-answer', sender: 'person', topic_id: 't1', whole_topic: true, body: 'Yes.' });
-    await control({ method: 'agent_message', operation_id: 'rail-here-elsewhere-answer', sender: 'person', topic_id: 'rail-here-t', whole_topic: true, body: 'The blue one.' });
+    await control({ method: 'agent_message', operation_id: 'rail-here-answer', sender: 'person', topic_id: 't1', whole_topic: true,
+      post_args: { reply_to: hereAsk.result.message_id }, body: 'Yes.' });
+    await control({ method: 'agent_message', operation_id: 'rail-here-elsewhere-answer', sender: 'person', topic_id: 'rail-here-t', whole_topic: true,
+      post_args: { reply_to: elsewhereAsk.result.message_id }, body: 'The blue one.' });
     await until(async () => !(await outline(p)).outcomes['rail-here-o'].lit && !(await outline(p)).outcomes.w1.lit, 'answered, the lights go');
     assert.deepEqual(p.errors, []); await p.close();
   });
@@ -637,7 +684,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const p = await open('rail-writes', '/?topic=t1');
     const before = await loaded(p);
     const text = 'Written by an agent through its CLI while the page is open';
-    await control({ method: 'agent_message', operation_id: 'rail-write', body: text, topic_id: 't1' });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-write', body: text, topic_id: 't1' });
     await until(() => p.evaluate(`document.querySelector('#messages').textContent.includes(${JSON.stringify(text)})`), 'the write shows');
     assert.equal(await loaded(p), before, 'with no reload');
     // A state change whose answer is lost: Core took it, the page was not told.
@@ -810,35 +857,76 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual(p.errors, []); await p.close();
   });
 
-  await check('rail a new message raises a folded outcome\'s count and the new total live; expanded, the outcome has no badge; reading the topic lowers its count and the total', async () => {
-    await control({ method: 'light_outcome', outcome: 'rail-count-o', title: 'Counting outcome', topic: { id: 'rail-count-t', title: 'Counting topic' } });
+  await check('rail a new message raises a folded outcome\'s unread count and the new total live, expansion moves the count to its topic and reading clears it', async () => {
+    const oid = 'rail-count-o', tid = 'rail-count-t';
+    await control({ method: 'light_outcome', outcome: oid, title: 'Counting outcome', topic: { id: tid, title: 'Counting topic' } });
     const p = await open('rail-count', '/?topic=t1');
     await settled(p, 'the topic is up');
-    const first = await until(async () => { const seen = await outline(p); return seen.outcomes['rail-count-o'] && seen; }, 'the outline lists the outcome');
-    assert.equal(first.outcomes['rail-count-o'].open, false, 'an outcome not being read starts folded');
-    const before = await loaded(p), count = first.outcomes['rail-count-o'].count, total = parseInt(first.fresh.text, 10);
-    await control({ method: 'agent_message', operation_id: 'rail-count-1', sender: 'fixture-notebook-agent', topic_id: 'rail-count-t', body: 'A new line in the counting topic' });
-    const raised = await until(async () => { const seen = await outline(p); return seen.outcomes['rail-count-o'].count === count + 1 && seen; }, 'the folded outcome counts the new message, live');
-    assert.equal(parseInt(raised.fresh.text, 10), total + 1, 'and so does the new total');
-    assert.deepEqual(Object.keys(raised.outcomes), Object.keys(first.outcomes), 'nothing moved: the outcomes keep their order');
+    const before = await loaded(p);
+    const core = async () => {
+      const { items } = await view('workspaces', { limit: 100 });
+      return { count: items.find(item => item.id === oid).unread, total: items.reduce((sum, item) => sum + item.unread, 0) };
+    };
+    // A pip can signal activity without being an unread destination. Check
+    // its paint, action and spoken count independently, on the exact row.
+    const marks = () => p.evaluate(`(() => {
+      const group = document.querySelector('#outline .ol-outcome[data-workspace-id="rail-count-o"]');
+      if (!group) return null;
+      const mark = row => {
+        if (!row?.getClientRects().length) return null;
+        const pip = row.querySelector('.rail-pip');
+        const spoken = row.querySelector('.rail-pip + .sr-only');
+        const visible = el => el?.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        // The pip is decorative. Only its sibling supplies the spoken count.
+        const box = pip?.getBoundingClientRect();
+        return { visible: !!(box?.width && box.height && visible(pip)), lands: pip?.dataset.lands ?? null,
+          words: visible(spoken) && !spoken.closest('[hidden], [inert], [aria-hidden="true" i]') ? spoken.textContent : '' };
+      };
+      const topic = group.querySelector('.ol-topics a[data-topic-id="rail-count-t"]');
+      return { open: group.hasAttribute('data-open'), name: mark(group.querySelector('.ol-name')),
+        topic: mark(topic), current: topic?.getAttribute('aria-current'),
+        total: Number.parseInt(document.getElementById('outline-only-new').textContent, 10) };
+    })()`);
+    const baseline = await core();
+    assert.equal(baseline.count, 0, 'the new outcome starts with no unread messages');
+    const quiet = { visible: false, lands: null, words: '' };
+    const first = await until(async () => { const row = await marks(); return row?.total === baseline.total && row; }, 'the rail matches Core');
+    assert.equal(first.open, false, 'an outcome not being read starts folded');
+    assert.deepEqual(first.name, quiet);
+    const order = await outcomeOrder(p);
+    const arrival = await seedMessage(control, { method: 'agent_message', operation_id: 'rail-count-1', topic_id: tid,
+      whole_topic: true, post_args: { intent: 'tell', addressees: [facts.actor] }, body: 'A new line in the counting topic' });
+    assert.equal(arrival.status, 'committed');
+    const added = await core();
+    assert.deepEqual(added, { count: 1, total: baseline.total + 1 }, 'one new message in Core');
+    const raised = await until(async () => { const row = await marks(); return row?.total === added.total && row.name?.visible && row; }, 'both unread signals arrive live');
+    assert.equal(raised.open, false);
+    assert.equal(raised.name.lands, 'unread');
+    assert.match(raised.name.words, /^, 1 unread(?:, |$)/);
+    assert.deepEqual(await outcomeOrder(p), order, 'the arrival keeps outcome order');
     assert.equal(await loaded(p), before, 'with no reload');
-    // Opened from the keys (⌘→), the outcome has no badge; the topic row counts the topic.
-    await keysTo(p, 'name:rail-count-o');
+    await keysTo(p, 'name:' + oid);
     await p.key('ArrowRight', 4);
-    const opened = await until(async () => { const seen = await outline(p); const row = seen.outcomes['rail-count-o']; return row.topics.some(topic => topic.id === 'rail-count-t' && topic.unread === count + 1) && seen; }, 'open, the topic row counts its unread');
-    assert.equal(opened.outcomes['rail-count-o'].count, 0, '1164: the expanded outcome has no unread count');
-    // Reading the topic lowers its count and the aggregate total.
+    const opened = await until(async () => { const row = await marks(); return row?.open && row.topic?.visible && row; }, 'opening shows the topic pip');
+    assert.deepEqual(opened.name, { visible: true, lands: null, words: '' }, 'the open outcome still signals activity without a second unread destination');
+    assert.deepEqual(opened.topic, raised.name, 'the topic owns the unread count and action');
+    assert.equal(opened.total, added.total);
     await outlineAtRest(p, 'the outcome opened');
     await p.point('#outline a[data-topic-id="rail-count-t"]');
-    await arrived(p, '?topic=rail-count-t', 'Counting topic', 'the topic opens in place');
-    const read = await until(async () => { const seen = await outline(p); const row = seen.outcomes['rail-count-o'].topics.find(topic => topic.id === 'rail-count-t'); return row && row.unread === 0 && parseInt(seen.fresh.text, 10) <= total - count && seen; }, 'read, its count goes, and the total drops by it');
-    assert.equal(read.outcomes['rail-count-o'].topics.find(topic => topic.id === 'rail-count-t').current, 'page');
+    await until(async () => {
+      const at = await placeOf(p);
+      return at.ready && at.title === 'Counting topic' && new URLSearchParams(at.search).get('topic') === tid;
+    }, 'the topic opens in place');
+    const read = await until(async () => { const row = await marks(); return row?.current === 'page' && row.total === baseline.total && row; }, 'reading restores the original total');
+    assert.deepEqual(await core(), baseline, 'Core cleared the same message');
+    assert.deepEqual([read.name, read.topic], [quiet, quiet], 'both unread marks clear');
+    assert.deepEqual(await outcomeOrder(p), order);
     assert.equal(await loaded(p), before, 'still with no reload');
     assert.deepEqual(p.errors, []); await p.close();
   });
 
   await check('rail the right rail shows the topic\'s things on a topic, the whole outcome one tap away, and the outcome\'s on its Conversation; an empty section says so or hides', async () => {
-    await control({ method: 'agent_message', operation_id: 'rail-things-links', sender: 'fixture-notebook-agent', topic_id: 't1',
+    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-things-links', sender: 'fixture-notebook-agent', topic_id: 't1',
       body: 'The fix is [Sort species by common name](https://github.com/acme/field/pull/12); try it at http://bench.example.ts.net:5192/preview/species.' });
     const p = await open('rail-things', '/?topic=t1');
     const things = () => p.evaluate(`(()=>{const t=document.getElementById('things'),shown=e=>Boolean(e)&&e.getClientRects().length>0;
@@ -1007,7 +1095,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         await shot(p, tag + '-before-activity');
         const target = a;
         const unread = (await outline(p)).outcomes[oid].topics.find(row => row.id === target).unread;
-        const sent = await control({ method: 'agent_message', operation_id: tag + '-news', topic_id: target, join: true, addressees: [], body: 'Another person’s new message leaves topic positions alone.' });
+        const sent = await seedMessage(control, { method: 'agent_message', operation_id: tag + '-news', topic_id: target, join: true, addressees: [], body: 'Another person’s new message leaves topic positions alone.' });
         assert.equal(sent.status, 'committed', 'the message actually committed');
         await until(async () => (await outline(p)).outcomes[oid]?.topics.find(row => row.id === target)?.unread > unread, tag + ': the message updates the row');
         // Move the pointer out so the hover protection cannot mask a recency reorder.
@@ -1202,53 +1290,100 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual(p.errors, []); await p.close();
   });
 
-  await check('rail the chips show only the outcomes with something new or waiting on the reader, ⇧⌘→ and ⇧⌘← open and fold every outcome until the next place tidies them, and the pencil beside another outcome starts a topic there', async () => {
+  await check('rail the chips show only new outcomes or dim rows without waits, ⇧⌘→ and ⇧⌘← save the folds, and the pencil starts a topic in another outcome', async () => {
     await control({ method: 'light_outcome', outcome: 'rail-chip-ask', title: 'Asking for the chips', topic: { id: 'rail-chip-ask-t', title: 'Chip ask topic' } });
-    await control({ method: 'agent_message', operation_id: 'rail-chip-ask', body: 'Which one?', topic_id: 'rail-chip-ask-t', addressees: [facts.actor], intent: 'ask' });
-    const p = await page('rail-chips', null, true, { url: facts.origin + '/?topic=t1', beforeNavigate: async q => { await q.send('Emulation.setDeviceMetricsOverride', SIZES.laptop); } });
+    const chipAsk = await seedAsk(control, { operation_id: 'rail-chip-ask', body: 'Which one?', topic_id: 'rail-chip-ask-t' }, facts.actor, ['First', 'Second']);
+    await control({ method: 'light_outcome', outcome: 'rail-chip-quiet', title: 'No questions', topic: { id: 'rail-chip-quiet-t', title: 'No messages' } });
+    await control({ method: 'light_outcome', outcome: 'rail-chip-fresh', title: 'Unread only', topic: { id: 'rail-chip-fresh-t', title: 'News' } });
+    const news = await seedMessage(control, { method: 'agent_message', operation_id: 'rail-chip-news', topic_id: 'rail-chip-fresh-t',
+      whole_topic: true, post_args: { intent: 'tell', addressees: [facts.actor] }, body: 'News without a question' });
+    assert.equal(news.status, 'committed');
+    const p = await open('rail-chips', '/?topic=t1');
     await settled(p, 'the topic is up');
-    // What Core says each outcome holds as the outline is read, and what the outline shows.
-    const asking = item => item.light?.light === 'waiting' && item.light.short?.kind === 'asks' && item.light.short.count > 0;
-    const holding = async which => (await view('workspaces', { limit: 100 })).items.filter(which).map(item => item.id).sort();
-    const shownIds = async () => Object.keys((await outline(p)).outcomes).sort();
-    const everyId = await holding(() => true);
-    await until(async () => JSON.stringify(await shownIds()) === JSON.stringify(everyId), 'every outcome is listed');
-    // Only those that hold it show, each open: and some do not hold it.
-    const only = async (chip, key, which, what) => {
-      await press(p, chip);
-      const seen = await until(async () => { const now = await outline(p), ids = await holding(which);
-        return now[key].pressed === 'true' && JSON.stringify(Object.keys(now.outcomes).sort()) === JSON.stringify(ids) && { now, ids }; }, what + ': pressed, only the outcomes that hold it show');
-      assert.ok(seen.ids.length > 0 && seen.ids.length < everyId.length, what + ': some outcomes hold it and some do not: ' + seen.ids.join(' '));
-      assert.ok(Object.values(seen.now.outcomes).every(row => row.open), what + ': each open, to show it');
-      await shot(p, 'rail-chip-' + key);
-      await press(p, chip);
-      await until(async () => { const now = await outline(p); return now[key].pressed === 'false' && JSON.stringify(Object.keys(now.outcomes).sort()) === JSON.stringify(everyId); }, what + ': pressed again, every outcome shows');
+    const initial = await loaded(p);
+    const items = (await view('workspaces', { limit: 100 })).items;
+    const everyId = items.map(item => item.id).sort();
+    const fresh = items.filter(item => item.unread > 0).map(item => item.id).sort();
+    const waiting = new Set(items.filter(({ wait_counts: counts }) => counts.questions + counts.to_accept > 0).map(item => item.id));
+    assert.ok(fresh.includes('rail-chip-ask') && !fresh.includes('rail-chip-quiet'), 'Core has both new and quiet rows');
+    assert.ok(waiting.has('rail-chip-ask') && !waiting.has('rail-chip-quiet'), 'Core has both waiting and quiet rows');
+    const visible = () => p.evaluate(`[...document.querySelectorAll('#outline .ol-outcome')].filter(li => li.getClientRects().length)
+      .map(li => ({ id: li.dataset.workspaceId, open: li.hasAttribute('data-open'), waiting: li.hasAttribute('data-waiting'), dim: li.dataset.dimmed }))`);
+    const rows = async (ids, what) => until(async () => {
+      const now = await visible();
+      return JSON.stringify(now.map(row => row.id).sort()) === JSON.stringify(ids) && now;
+    }, what);
+    assert.ok(fresh.includes('rail-chip-fresh') && !waiting.has('rail-chip-fresh'), 'one outcome qualifies for New alone');
+    const listed = await rows(everyId, 'every outcome is listed');
+    const quietGroup = '#outline .ol-outcome[data-workspace-id="rail-chip-quiet"]';
+    const quietColor = () => p.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(quietGroup + ' .ol-title')})).color`);
+    if (!listed.find(row => row.id === 'rail-chip-quiet').open) await press(p, quietGroup + ' > .ol-row > .ol-disclosure');
+    const start = await until(async () => {
+      const now = await visible();
+      return now.find(row => row.id === 'rail-chip-quiet')?.open && now;
+    }, 'a quiet outcome starts open');
+    assert.ok(start.some(row => !row.open), 'the chips start from mixed folds');
+    const ordered = start.map(row => row.id);
+    assert.ok(start.every(row => row.dim === 'false'), 'no stored dim choices in the fresh page');
+    const toggle = async (key, on) => {
+      await press(p, key === 'fresh' ? '#outline-only-new' : '#outline-only-waiting');
+      await until(async () => (await outline(p))[key].pressed === String(on), key + ' pressed ' + on);
     };
-    await only('#outline-only-new', 'fresh', item => item.unread > 0, '"N new"');
-    await only('#outline-only-waiting', 'waiting', asking, '"N waiting on you"');
-    // ⇧⌘→ opens every outcome, and ⇧⌘← folds every one, from anywhere in the outline: here, its chip "N waiting on you".
-    const opens = async () => Object.values((await outline(p)).outcomes).map(row => row.open);
-    assert.deepEqual((await opens()).filter(open => open).length, 1, 'only the outcome being read is open');
-    await tabToOutline(p);
+    await toggle('fresh', true);
+    const matching = await rows(fresh, 'New filters to exactly the outcomes with new messages');
+    assert.ok(matching.every(row => row.open), 'each matching outcome opens');
+    assert.deepEqual(matching.map(row => row.id), ordered.filter(id => fresh.includes(id)), 'New keeps rail order');
+    await shot(p, 'rail-chip-fresh');
+    await toggle('fresh', false);
+    assert.deepEqual(await rows(everyId, 'New cleared'), start, 'New restores all earlier folds');
+
+    const normal = await quietColor();
+    await toggle('waiting', true);
+    const dimmed = await rows(everyId, 'Waiting keeps all rows in place');
+    assert.deepEqual(dimmed, start.map(row => ({ ...row, waiting: waiting.has(row.id), dim: String(!waiting.has(row.id)) })),
+      'Waiting dims exactly the outcomes without a wait and preserves the order and folds');
+    await until(async () => await quietColor() !== normal, 'Waiting changes the quiet title’s painted color');
+    await shot(p, 'rail-chip-waiting');
+    await toggle('waiting', false);
+    assert.deepEqual(await visible(), start, 'clearing Waiting restores each row');
+    await until(async () => await quietColor() === normal, 'clearing Waiting restores the title color');
+    assert.equal(await loaded(p), initial, 'the chips did not reload the page');
+
+    // Disclosures are independent Tab stops. Reach the chip through the actual
+    // tab order, then check the return step from its immediate successor.
+    await fromLogo(p);
+    const chip = 'outline:outline-only-waiting';
+    const stops = await p.evaluate(`[...document.querySelectorAll('#rail :is(a[href],button,input,summary,[tabindex])')]
+      .filter(el => el.tabIndex >= 0 && !el.disabled && el.checkVisibility()).length`);
+    for (let i = 0; i < stops && await keyedAt(p) !== chip; ++i) await p.key('Tab');
+    assert.equal(await keyedAt(p), chip);
+    await p.key('Tab');
+    assert.notEqual(await keyedAt(p), chip);
     await p.key('Tab', 8);
-    assert.equal(await keyedAt(p), 'outline:outline-only-waiting', 'Shift-Tab from the outline is its chip "N waiting on you"');
+    assert.equal(await keyedAt(p), chip, 'Shift-Tab returns to Waiting');
+    const all = async open => {
+      const current = await visible();
+      return current.length === everyId.length && current.every(row => row.open === open);
+    };
     await p.key('ArrowRight', 12);
-    await until(async () => (await opens()).every(open => open), '⇧⌘→ opens every outcome');
-    assert.equal(await keyedAt(p), 'outline:outline-only-waiting', 'the keys stay where they were');
+    await until(() => all(true), '⇧⌘→ opens every outcome');
+    assert.equal(await keyedAt(p), chip, 'the keys stay on Waiting');
     await p.key('ArrowLeft', 12);
-    await until(async () => (await opens()).every(open => !open), '⇧⌘← folds every outcome, the one being read too');
-    // From a row: open every one, then fold every one with the keys on a topic: they go to its outcome.
+    await until(() => all(false), '⇧⌘← folds every outcome, the one being read too');
     await tabToOutline(p);
+    assert.match(await keyedAt(p), /^name:/, 'the keys enter a folded outcome row');
     await p.key('ArrowRight', 12);
-    await until(async () => (await opens()).every(open => open) && (await outline(p)).outcomes['rail-chip-ask'].topics.length > 0, 'opened again from a row, each with its topics');
+    await until(async () => await all(true) && (await outline(p)).outcomes['rail-chip-ask'].topics.some(row => row.id === 'rail-chip-ask-t'),
+      'opened again from a row, with the seeded topic visible');
+    await reloaded(p, 'reload after opening every outcome');
+    await until(() => all(true), 'the saved open-all choice survives reload');
     await keysTo(p, 'topic:rail-chip-ask-t');
     await p.key('ArrowLeft', 12);
-    await until(async () => (await opens()).every(open => !open), 'folded again from a topic');
+    await until(() => all(false), 'folded again from a topic');
     assert.equal(await keyedAt(p), 'name:rail-chip-ask', 'and the keys go to its outcome');
-    // Nothing of it is kept: a reload starts tidy, the outcome being read open, every other folded.
     await reloaded(p, 'the page loads again');
-    await until(async () => { const rows = Object.values((await outline(p)).outcomes); return rows.length === everyId.length && rows.filter(row => row.open).length === 1 && (await outline(p)).outcomes.w1.open; }, 'after a reload only the outcome being read is open');
-    // The pencil beside another outcome, while reading this one: ⌘→ opens it from the keys; the topic starts there and opens in place.
+    await until(() => all(false), 'the saved fold-all choice survives reload');
+    assert.deepEqual(await outcomeOrder(p), ordered);
     const before = await placeOf(p);
     await keysTo(p, 'name:rail-chip-ask');
     await p.key('ArrowRight', 4);
@@ -1262,9 +1397,11 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const id = new URLSearchParams(opened.search).get('topic');
     assert.equal((await view('topic', { topic_id: id })).topic.workspace_id, 'rail-chip-ask', 'the topic is in the outcome whose pencil was pressed');
     await settled(p, 'up');
-    const seen = await rails(p);
-    assert.deepEqual([seen.holder, seen.currentTopics], ['rail-chip-ask', ['rail-chip-ask/' + id]], 'and the outline shows it under that outcome, marked as the page');
-    await control({ method: 'agent_message', operation_id: 'rail-chip-answer', sender: 'person', topic_id: 'rail-chip-ask-t', whole_topic: true, body: 'This one.' });
+    const current = await p.evaluate(`[...document.querySelectorAll('#outline .ol-topics a[data-topic-id][aria-current=page]')]
+      .filter(link => link.checkVisibility()).map(link => [link.closest('.ol-outcome').dataset.workspaceId, link.dataset.topicId])`);
+    assert.deepEqual(current, [['rail-chip-ask', id]], 'only the new topic is marked as the page, under the right outcome');
+    await control({ method: 'agent_message', operation_id: 'rail-chip-answer', sender: 'person', topic_id: 'rail-chip-ask-t', whole_topic: true,
+      post_args: { reply_to: chipAsk.result.message_id }, body: 'This one.' });
     assert.deepEqual(p.errors, []); await p.close();
   });
 
@@ -1303,7 +1440,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   let pics = null;
   const pictured = () => pics ??= (async () => {
     await control({ method: 'light_outcome', outcome: 'rail-pics-o', title: 'Pictures outcome', topic: { id: 'rail-pics-t', title: 'Pictures topic' } });
-    await control({ method: 'agent_message', operation_id: 'rail-pics', topic_id: 'rail-pics-t', source: 'topic', body: 'Five pictures',
+    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-pics', topic_id: 'rail-pics-t', source: 'topic', body: 'Five pictures',
       attachments: PICTURES.map((image, n) => ({ name: `picture-${n}${image.slice(image.lastIndexOf('.'))}`, image })) });
   })();
   // Each picture the right rail lists, as drawn: shown (its image drawn) or blank.
@@ -1402,7 +1539,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     // The right rail's next reads are held, so only what the page does at the refusal itself can hide the pictures.
     p.intercept(thingsRead);
     await control({ method: 'read_fault', name: 'changes', status: 200, body: { instance_id: facts.instance_id, error: { code: 'FORBIDDEN', message: 'Fixture FORBIDDEN', retryable: false } }, count: 1 });
-    await control({ method: 'agent_message', operation_id: 'rail-denied-news', topic_id: 'rail-pics-t', source: 'topic', body: 'News the reader may no longer read' });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-denied-news', topic_id: 'rail-pics-t', source: 'topic', body: 'News the reader may no longer read' });
     await until(() => p.evaluate("document.getElementById('topic-title').textContent==='Topic unavailable'"), 'the page says the topic is unavailable');
     assert.deepEqual(await p.evaluate("({pictures:document.querySelectorAll('#things img.image-thumb').length,bytes:railBlobs.size})"), { pictures: 0, bytes: 0 },
       'the right rail shows none of its pictures and holds none of their bytes, with its reads still held');
@@ -1413,7 +1550,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail a back the page refuses while the Reader is open says why in the Reader, where the person is looking', async () => {
     await control({ method: 'navigation_topics', topics: [{ id: 'rail-stay-a', title: 'Staying topic A' }, { id: 'rail-stay-b', title: 'Staying topic B' }] });
-    const asked = await control({ method: 'agent_message', operation_id: 'rail-stay-ask', topic_id: 'rail-stay-b', join: true, source: 'topic', addressees: [facts.actor], body: 'A question answered while the page tries to go back.' });
+    const asked = await seedMessage(control, { method: 'agent_message', operation_id: 'rail-stay-ask', topic_id: 'rail-stay-b', join: true, source: 'topic', addressees: [facts.actor], body: 'A question answered while the page tries to go back.' });
     const words = `#messages .message-card[data-id="${asked.result.message_id}"] > .message-preview`;
     const p = await open('rail-stay', '/?topic=rail-stay-a');
     await until(() => p.evaluate('document.querySelector("#outline a[data-topic-id=rail-stay-b]")?.getClientRects().length>0'), 'the outline is ready');
@@ -1445,7 +1582,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   // 390×464, which the browser reports as a visual viewport resize.
   await check('rail at 390 after a move in place the keyboard leaves the Reader\'s reply and Send in view, as on a fresh load', async () => {
     await control({ method: 'light_outcome', outcome: 'rail-keys-o', title: 'Keyboard outcome', topic: { id: 'rail-keys-t', title: 'Keyboard topic' } });
-    const asked = await control({ method: 'agent_message', operation_id: 'rail-keys-ask', topic_id: 'rail-keys-t', source: 'topic', addressees: [facts.actor], body: 'A question to answer on a phone.' });
+    const asked = await seedMessage(control, { method: 'agent_message', operation_id: 'rail-keys-ask', topic_id: 'rail-keys-t', source: 'topic', addressees: [facts.actor], body: 'A question to answer on a phone.' });
     const card = `#messages .message-card[data-id="${asked.result.message_id}"]`, words = card + ' > .message-preview', KEYBOARD = 380;
     const ready = p => until(() => p.evaluate("document.body?.dataset.ready==='true'").catch(() => false), 'the page is up');
     for (const moved of [false, true]) {
@@ -1490,7 +1627,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail after moves in place the window and the document hear what a fresh load of the same place hears, after the same acts', async () => {
     await control({ method: 'light_outcome', outcome: 'rail-heard-o', title: 'Hearing outcome', topic: { id: 'rail-heard-t', title: 'Hearing topic' } });
-    const asked = await control({ method: 'agent_message', operation_id: 'rail-heard-ask', topic_id: 'rail-heard-t', source: 'topic', addressees: [facts.actor], body: 'A question to reply to.' });
+    const asked = await seedMessage(control, { method: 'agent_message', operation_id: 'rail-heard-ask', topic_id: 'rail-heard-t', source: 'topic', addressees: [facts.actor], body: 'A question to reply to.' });
     await control({ method: 'agent_message', operation_id: 'rail-heard-reply', sender: 'person', topic_id: 'rail-heard-t', reply_to: asked.result.message_id, addressees: ['fixture-notebook-agent'], body: 'My reply to it.' });
     const laptop = async q => { await q.send('Emulation.setDeviceMetricsOverride', SIZES.laptop); };
     // Every listener on the window and the document, by its type, its options and its function.
@@ -2221,7 +2358,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   await check('rail a press on a right-rail row that moves in place puts the focus on the page reached, with no ring, so Space rings nothing; Return on the row keeps the keys on it, with its ring', async () => {
     // A piece being built on another topic of w1: the Conversation's right rail lists it under Pipeline, Now.
     const pipeline = (operation, kind, target, args) => control({ method: 'pipeline', kind, operation_id: 'rail-things-press-' + operation, target, args });
-    await control({ method: 'navigation_topics', topics: [{ id: 'rv-pipe-t', title: 'Piece topic' }] });
+    await pieceTopic(control, facts, 'rv-pipe-t', 'Piece topic');
     await pipeline('on', 'pipeline.configure', { workspace_id: 'w1' }, { enabled: true });
     try {
       await pipeline('stages', 'pipeline.stages_set', { workspace_id: 'w1' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
@@ -2587,7 +2724,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail in the right rail → and ← open and fold a section without ⌘: → opens a folded one and goes to its first row, ← goes from a row to its section, folds it, and from a folded section goes back to the messages', async () => {
     const pipeline = (operation, kind, target, args) => control({ method: 'pipeline', kind, operation_id: 'rail-things-arrows-' + operation, target, args });
-    await control({ method: 'navigation_topics', topics: [{ id: 'rail-arrows-t', title: 'Arrows piece topic' }] });
+    await pieceTopic(control, facts, 'rail-arrows-t', 'Arrows piece topic');
     await pipeline('on', 'pipeline.configure', { workspace_id: 'w1' }, { enabled: true });
     try {
       await pipeline('stages', 'pipeline.stages_set', { workspace_id: 'w1' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
@@ -2716,7 +2853,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail a press on a row whose move the page refuses keeps the keys on the row pressed, without a ring: the page says why it stayed and moves nothing, ↑ and ↓ go on from the row and → into the messages', async () => {
     await control({ method: 'navigation_topics', topics: [{ id: 'rail-refused-a', title: 'Refusing topic A' }, { id: 'rail-refused-b', title: 'Refusing topic B' }] });
-    const asked = await control({ method: 'agent_message', operation_id: 'rail-refused-ask', topic_id: 'rail-refused-a', join: true, source: 'topic', addressees: [facts.actor], body: 'A question answered while the page is offline.' });
+    const asked = await seedMessage(control, { method: 'agent_message', operation_id: 'rail-refused-ask', topic_id: 'rail-refused-a', join: true, source: 'topic', addressees: [facts.actor], body: 'A question answered while the page is offline.' });
     const words = `#messages .message-card[data-id="${asked.result.message_id}"] > .message-preview`, row = '#outline a[data-topic-id="rail-refused-b"]';
     const p = await open('rail-refused', '/?topic=rail-refused-a');
     await settled(p, 'the topic is up');
@@ -2847,73 +2984,144 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     }
   });
 
-  // Item 148: Waiting on you takes the reader to the question, the oldest first
-  // and each press after it the next, from the outline's outcome row, a topic
-  // row, the outcome light on its page and its Conversation row.
-  await check('rail Waiting on you opens the oldest question first, each press the next, from the outline, a topic row, the outcome light and the Conversation row', async () => {
+  // Item 148: only the phone drawer cycles through the whole outcome. Desktop
+  // opens a specific topic or the Conversation, even from a different outcome.
+  await check('rail Waiting on you opens the oldest question first and wraps in the phone drawer, and opens desktop topic and Conversation waits', async () => {
     const oid = 'rail-148', a = oid + '-a', b = oid + '-b';
     await control({ method: 'light_outcome', outcome: oid, title: 'Oldest first', topic: { id: a, title: 'Topic A older ask' } });
     await control({ method: 'light_outcome', outcome: oid, exists: true, topic: { id: b, title: 'Topic B newer ask' } });
-    await control({ method: 'agent_message', operation_id: oid + '-ask-a', body: 'OLDEST question in A', topic_id: a, addressees: [facts.actor], intent: 'ask' });
-    await control({ method: 'agent_message', operation_id: oid + '-ask-b', body: 'NEWER question in B', topic_id: b, addressees: [facts.actor], intent: 'ask' });
-    const asks = (await view('outcome_light', { workspace_id: oid })).facts.filter(fact => fact.kind === 'ask');
-    assert.deepEqual(asks.map(fact => fact.topic_id), [b, a], 'the server lists the asks newest first, so the order is the page\'s to choose');
-    const p = await open(oid + '-outline', '/?topic=' + a);
-    await settled(p, 'the topic is up');
-    const reader = () => p.evaluate(`(r=>({open:r.open,text:r.textContent,topic:new URL(location.href).searchParams.get('topic')}))(document.querySelector('#reader'))`);
-    // A press, then what the Reader shows; Escape puts it away before the next press.
-    const pressed = async (selector, words) => {
-      await outlineAtRest(p, words);
-      await p.point(selector);
-      const shown = await until(async () => { const seen = await reader(); return seen.open && /question in [AB]/.test(seen.text) && seen; }, words + ': a question opens in the Reader');
-      await p.key('Escape');
-      await until(async () => !(await reader()).open, words + ': Escape closes the Reader');
-      return [shown.text.match(/(OLDEST|NEWER) question in [AB]/)?.[0] ?? null, shown.topic];
+    const c = (await view('conversation', { workspace_id: oid })).conversation.topic_id;
+    const ask = async (key, topic, body) => {
+      const sent = await seedAsk(control, { operation_id: oid + '-ask-' + key, body, topic_id: topic }, facts.actor, ['First', 'Second']);
+      assert.equal(sent.status, 'committed');
+      return { topic, body, id: sent.result.message_id, seq: sent.result.seq };
     };
-    const waiting = `#outline .ol-outcome[data-workspace-id="${oid}"] .ol-waiting`;
-    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(waiting)})?.getClientRects().length)`), 'the outline shows Waiting on you');
-    assert.equal(await pressed(waiting, 'first press').then(seen => seen.join(' @ ')), `OLDEST question in A @ ${a}`, 'the first press opens the oldest question, on its own page');
-    assert.equal(await pressed(waiting, 'second press').then(seen => seen.join(' @ ')), `NEWER question in B @ ${b}`, 'the second press opens the next one');
-    assert.equal(await pressed(waiting, 'third press').then(seen => seen.join(' @ ')), `OLDEST question in A @ ${a}`, 'after the newest, round to the oldest');
-    // A topic row waiting on the reader opens its question, on the page of that topic or of another.
-    for (const [topic, words] of [[a, 'OLDEST question in A'], [b, 'NEWER question in B']]) {
-      assert.equal(await pressed(`#outline a[data-topic-id="${topic}"]`, topic + ' row').then(seen => seen.join(' @ ')), `${words} @ ${topic}`, 'a topic row opens its question');
+    const first = await ask('a', a, 'OLDEST question in A');
+    const second = await ask('b', b, 'NEWER question in B');
+    const third = await ask('c1', c, 'OLDEST question in C');
+    const fourth = await ask('c2', c, 'NEWER question in C');
+    const asks = (await view('outcome_light', { workspace_id: oid })).facts.filter(fact => fact.kind === 'ask');
+    assert.deepEqual(asks.map(fact => fact.message_id), [fourth.id, third.id, second.id, first.id],
+      'Core lists newest first, so the drawer must choose the oldest itself');
+
+    const group = `#outline .ol-outcome[data-workspace-id="${oid}"]`;
+    const cycle = group + ' > .ol-row > .ol-waiting';
+    const reach = (p, selector) => until(() => p.evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el?.checkVisibility()) return false;
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    })()`), selector + ' is visible and uncovered');
+    // An exact message can open in the Reader or light its card in the feed.
+    // Seeing the words somewhere else in the same Conversation is insufficient.
+    const landed = async (p, q, phone) => {
+      const surface = await until(() => p.evaluate(`(() => {
+        const url = new URL(location.href);
+        if (url.searchParams.get('topic') !== ${JSON.stringify(q.topic)}) return false;
+        const reader = document.querySelector('#reader[open] #source-body');
+        // On the current topic the Reader can open above the still-open drawer.
+        if (!reader && document.getElementById('rail').classList.contains('open')) return false;
+        const target = reader || document.querySelector(
+          '#messages .waiting-landing:is(.message-card[data-id="${q.id}"], [data-question-source="${q.id}"])');
+        const words = ${JSON.stringify(q.body)};
+        const visible = el => el?.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        if (!visible(target) || !target.textContent.includes(words)) return false;
+        // Check the actual question where the app left it. A lit card's padding
+        // can be visible while its words are clipped or behind a sticky bar.
+        const text = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+        for (let node; (node = text.nextNode());) {
+          const at = node.data.indexOf(words);
+          if (at < 0 || node.parentElement.closest('[hidden], .sr-only') || !visible(node.parentElement)) continue;
+          const range = new Range();
+          range.setStart(node, at);
+          range.setEnd(node, at + words.length);
+          const lines = [...range.getClientRects()];
+          if (lines.length && lines.every(r => {
+            if (!r.width || !r.height || r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight) return false;
+            return [0.1, 0.5, 0.9].every(f => {
+              const hit = document.elementFromPoint(r.left + f * r.width, r.top + r.height / 2);
+              return target.contains(hit) && hit.contains(node);
+            });
+          })) return reader ? 'reader' : 'feed';
+        }
+        return false;
+      })()`).catch(() => false), 'land on ' + q.body + ' in ' + q.topic);
+      if (surface === 'reader') {
+        if (phone) await tap(p, '#reader-close');
+        else await p.key('Escape');
+        await until(() => p.evaluate("!document.querySelector('#reader[open]')"), 'the Reader closes');
+      }
+      // The phone's closed Things drawer defers its own reads.
+      if (phone) await outlineAtRest(p, q.body + ' is up');
+      else await settled(p, q.body + ' is up');
+    };
+    // Start on the outcome page. Its old standing panel is hidden. The drawer
+    // owns the outcome cycle, and the Conversation has its own topic card.
+    const home = '/?workspace=' + oid;
+    const conversationCard = `#outcome-page a.outcome-topic-card[data-topic-id="${c}"]`;
+    // Regular and Compact hide the phone cycle. Use the saved Roomy setting
+    // for this page, then restore the shared profile before opening desktop.
+    const phone = await open(oid + '-outline', home, 'phone');
+    const spacing = await phone.evaluate("localStorage.getItem('theseus-rail-spacing')");
+    try {
+      await phone.evaluate("localStorage.setItem('theseus-rail-spacing', 'roomy')");
+      await phone.send('Page.reload');
+      await until(() => phone.evaluate(`document.documentElement.hasAttribute('data-rail-roomy') && document.body.dataset.ready === 'true' &&
+        document.querySelector(${JSON.stringify(conversationCard)})?.checkVisibility()`).catch(() => false), 'the phone outcome page is up');
+      for (const q of [first, second, third, fourth, first]) {
+        if (!(await drawer(phone)).open) {
+          await reach(phone, '#rail-open');
+          await tap(phone, '#rail-open');
+          await until(async () => (await drawer(phone)).open, 'the drawer opens');
+        }
+        await reach(phone, cycle);
+        assert.equal(await phone.evaluate(`document.querySelector(${JSON.stringify(cycle)}).textContent.trim()`), 'Waiting on you · 4 questions');
+        await tap(phone, cycle);
+        await landed(phone, q, true);
+        assert.equal(await phone.evaluate(`JSON.parse(sessionStorage.getItem('waiting-question:outcome:${oid}'))?.message_id`), q.id,
+          'the drawer advanced to this exact question');
+      }
+      await shot(phone, 'waiting-oldest-first');
+    } finally {
+      await phone.evaluate(spacing == null ? "localStorage.removeItem('theseus-rail-spacing')" :
+        `localStorage.setItem('theseus-rail-spacing', ${JSON.stringify(spacing)})`);
     }
-    await shot(p, 'waiting-oldest-first');
-    assert.deepEqual(p.errors, []); await p.close();
-    // The same from another outcome's page, where the outline draws this outcome's topics itself.
-    const away = await open(oid + '-away', '/?topic=t1');
-    await settled(away, 'the topic is up');
-    const awayRow = `#outline .ol-outcome[data-workspace-id="${oid}"] a[data-topic-id="${b}"]`;
-    await until(() => away.evaluate(`!document.getElementById('outline-only-waiting').disabled`), 'something waits on the reader');
-    await away.point('#outline-only-waiting');
-    await until(() => away.evaluate(`Boolean(document.querySelector(${JSON.stringify(awayRow)})?.getClientRects().length)`), 'the outline shows the other outcome\'s topics');
-    await away.evaluate(`document.querySelector(${JSON.stringify(awayRow)}).scrollIntoView({block:'center'})`);
-    await away.point(awayRow);
-    const there = await until(async () => { const seen = await away.evaluate(`(r=>r.open&&new URL(location.href).searchParams.get('topic')+' '+r.textContent)(document.querySelector('#reader'))`); return seen && /question in B/.test(seen) && seen; }, 'the other outcome\'s topic row opens its question');
-    assert.match(there, new RegExp('^' + b + ' [\\s\\S]*NEWER question in B'));
-    assert.deepEqual(away.errors, []); await away.close();
-    // The Conversation's own questions come after the topics'.
-    const conversation = (await view('conversation', { workspace_id: oid })).conversation;
-    await control({ method: 'agent_message', operation_id: oid + '-ask-c1', body: 'OLDEST question in C', topic_id: conversation.topic_id, addressees: [facts.actor], intent: 'ask' });
-    await control({ method: 'agent_message', operation_id: oid + '-ask-c2', body: 'NEWER question in C', topic_id: conversation.topic_id, addressees: [facts.actor], intent: 'ask' });
-    const o = await open(oid + '-page', '/?workspace=' + oid);
-    const words = `#outcome-standing .state-line button`;
-    await until(() => o.evaluate(`document.querySelector(${JSON.stringify(words)})?.textContent==='Waiting on you · 3 questions'`), 'the outcome light says three questions, and is a control');
-    await shot(o, 'waiting-outcome-light');
-    await o.point(words);
-    const first = await until(async () => { const seen = await o.evaluate(`(r=>r.open&&r.textContent)(document.querySelector('#reader'))`); return seen && /question in A/.test(seen) && seen; }, 'the outcome light opens the oldest question');
-    assert.match(first, /OLDEST question in A/);
-    assert.deepEqual(o.errors, []); await o.close();
-    const c = await open(oid + '-conversation-row', '/?workspace=' + oid);
-    const row = '#conversation-row a';
-    await until(() => c.evaluate(`Boolean(document.querySelector(${JSON.stringify(row)})?.querySelector('.topic-state'))`), 'the Conversation row says Waiting on you');
-    await c.evaluate(`document.querySelector(${JSON.stringify(row)}).scrollIntoView({block:'center'})`);
-    await c.point(row);
-    const asked = await until(async () => { const seen = await c.evaluate(`(r=>r.open&&r.textContent)(document.querySelector('#reader'))`); return seen && /question in C/.test(seen) && seen; }, 'the Conversation row opens its question');
-    assert.match(asked, /OLDEST question in C/, 'the Conversation\'s oldest question, not the outcome\'s');
-    assert.equal(await c.evaluate(`new URL(location.href).searchParams.get('conversation')`), oid, 'in the Conversation');
-    assert.deepEqual(c.errors, []); await c.close();
+    assert.deepEqual(phone.errors, []); await phone.close();
+
+    // The balloon gives unread messages priority. Clear only those deliveries,
+    // leaving both questions open so the first Conversation wait is unambiguous.
+    const { fixtureCommand } = await import('./posting_seed.mjs');
+    await fixtureCommand(facts, oid + '-seen-c', 'topic.read_through', { topic_id: c }, { seq: fourth.seq });
+    assert.equal((await view('topic_unread', { topic_id: c })).oldest_unread, null);
+    const outcome = await open(oid + '-conversation-card', home);
+    await reach(outcome, conversationCard);
+    const link = new URL(await outcome.evaluate(`document.querySelector(${JSON.stringify(conversationCard)}).href`));
+    assert.equal(link.searchParams.get('topic'), c);
+    assert.equal(link.searchParams.get('message'), third.id, 'the card targets the oldest Conversation question');
+    assert.equal(link.searchParams.get('land'), 'waiting');
+    await outcome.point(conversationCard);
+    await landed(outcome, third, false);
+    assert.deepEqual(outcome.errors, []); await outcome.close();
+
+    for (const [start, questions] of [[a, [first, second, third]], ['t1', [second]]]) {
+      const desktop = await open(oid + '-from-' + start, '/?topic=' + start);
+      await settled(desktop, 'the desktop topic is up');
+      const origin = await loaded(desktop);
+      assert.equal(await desktop.evaluate(`document.querySelector(${JSON.stringify(cycle)}) === null`), true, 'no desktop cycle control');
+      await press(desktop, '#outline-only-waiting');
+      await until(async () => (await outline(desktop)).waiting.pressed === 'true', 'Waiting is on');
+      if (!(await outline(desktop)).outcomes[oid].open) await press(desktop, group + ' > .ol-row > .ol-disclosure');
+      for (const q of questions) {
+        const selector = group + (q.topic === c ? ' .ol-conversation-control' :
+          ` .ol-topics a[data-topic-id="${q.topic}"] .rail-need[data-lands="waiting"]`);
+        await reach(desktop, selector);
+        await desktop.point(selector);
+        await landed(desktop, q, false);
+        assert.equal(await loaded(desktop), origin, 'desktop waiting navigation stays in place');
+      }
+      assert.deepEqual(desktop.errors, []); await desktop.close();
+    }
   });
 
   // Item 148, from the outcome's page: each press there loads the topic, and
@@ -2923,11 +3131,11 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const oid = 'rail-148-back', a = oid + '-a', b = oid + '-b';
     await control({ method: 'light_outcome', outcome: oid, title: 'Press, back, press', topic: { id: a, title: 'Back topic A' } });
     await control({ method: 'light_outcome', outcome: oid, exists: true, topic: { id: b, title: 'Back topic B' } });
-    await control({ method: 'agent_message', operation_id: oid + '-ask-a', body: 'OLDEST question in A', topic_id: a, addressees: [facts.actor], intent: 'ask' });
-    await control({ method: 'agent_message', operation_id: oid + '-ask-b', body: 'NEWER question in B', topic_id: b, addressees: [facts.actor], intent: 'ask' });
+    await seedAsk(control, { operation_id: oid + '-ask-a', body: 'OLDEST question in A', topic_id: a }, facts.actor, ['First', 'Second']);
+    await seedAsk(control, { operation_id: oid + '-ask-b', body: 'NEWER question in B', topic_id: b }, facts.actor, ['First', 'Second']);
     const conversation = (await view('conversation', { workspace_id: oid })).conversation;
-    await control({ method: 'agent_message', operation_id: oid + '-ask-c1', body: 'OLDEST question in C', topic_id: conversation.topic_id, addressees: [facts.actor], intent: 'ask' });
-    await control({ method: 'agent_message', operation_id: oid + '-ask-c2', body: 'NEWER question in C', topic_id: conversation.topic_id, addressees: [facts.actor], intent: 'ask' });
+    await seedAsk(control, { operation_id: oid + '-ask-c1', body: 'OLDEST question in C', topic_id: conversation.topic_id }, facts.actor, ['First', 'Second']);
+    await seedAsk(control, { operation_id: oid + '-ask-c2', body: 'NEWER question in C', topic_id: conversation.topic_id }, facts.actor, ['First', 'Second']);
     const shown = p => p.evaluate(`(r=>({open:Boolean(r?.open),text:r?.textContent??'',origin:(window.documentOrigin??=performance.timeOrigin)}))(document.querySelector('#reader'))`).catch(() => null);
     // A press, the question the Reader shows (on a page loaded since the press, when it says so), then Escape.
     const asked = async (p, selector, words, { loads = true } = {}) => {
@@ -3189,8 +3397,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       post_args: { intent: 'ask', addressees: [facts.actor], go_ahead: false,
         divergence_reason: 'Separate fixture question for measuring the header.',
         ask_wait: { root_id: null, cover_revision: 0, questions: [{
-          actor_id: facts.actor, text: words, options: [], default: null,
-          reason: 'The fixture measures a wait for a written reply.'
+          actor_id: facts.actor, text: words, options: ['Yes', 'No'], default: 'No', reason: null
         }] }
       }
     });
@@ -3502,7 +3709,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   const buildOutcome = () => (buildMade ??= (async () => {
     await control({ method: 'navigation_workspaces', workspaces: [{ id: 'rail-build-o', title: 'Build topics', team: [BUILD_AGENT] }] });
     await control({ method: 'navigation_topics', topics: [['rb-plain', 'Plain talk'], ['rb-now', 'Built now'], ['rb-review', 'Built and live'], ['rb-wait', 'Built, asking you']]
-      .map(([id, title]) => ({ id, title, workspace_id: 'rail-build-o' })) });
+      .map(([id, title]) => ({ id, title, workspace_id: 'rail-build-o', sender: BUILD_AGENT, participants: [facts.actor] })) });
     await buildPipe('on', 'pipeline.configure', { workspace_id: 'rail-build-o' }, { enabled: true });
     await buildPipe('stages', 'pipeline.stages_set', { workspace_id: 'rail-build-o' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
     const pieces = {};
@@ -3513,9 +3720,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     for (const topic of ['rb-review', 'rb-wait']) await buildPipe('finish-' + topic, 'pipeline.piece_finish', { piece_id: pieces[topic] }, {});
     await control({ method: 'topic_state', operation_id: 'rail-build-review', topic_id: 'rb-review', args: { state: 'review', note: 'Live in release 5' } });
     await control({ method: 'topic_state', operation_id: 'rail-build-wait-active', topic_id: 'rb-wait', args: { state: 'active', note: '' } });
-    await control({ method: 'agent_message', operation_id: 'rail-build-new-1', sender: BUILD_AGENT, topic_id: 'rb-now', whole_topic: true, body: 'Built the first part' });
-    await control({ method: 'agent_message', operation_id: 'rail-build-new-2', sender: BUILD_AGENT, topic_id: 'rb-now', whole_topic: true, body: 'This one is for you', post_args: { addressees: [facts.actor], intent: 'tell' } });
-    await control({ method: 'agent_message', operation_id: 'rail-build-ask', sender: BUILD_AGENT, topic_id: 'rb-wait', whole_topic: true, body: 'Which one should ship first?', post_args: { addressees: [facts.actor], intent: 'ask' } });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-build-new-1', sender: BUILD_AGENT, topic_id: 'rb-now', whole_topic: true, body: 'Built the first part' });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-build-new-2', sender: BUILD_AGENT, topic_id: 'rb-now', whole_topic: true, body: 'This one is for you', post_args: { addressees: [facts.actor], intent: 'tell' } });
+    await seedAsk(control, { operation_id: 'rail-build-ask', sender: BUILD_AGENT, topic_id: 'rb-wait', body: 'Which one should ship first?' }, facts.actor, ['First', 'Second']);
   })());
   // The right rail's Build topics as drawn, each with its group, its marks, the
   // line under it and its size; and the outline's topic rows of the outcome,
@@ -3657,7 +3864,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   // Build count to the sheet; each topic there keeps its own count.
   // Each count is read from Core as it stands when the case runs.
   const buildNews = async (operation, n) => {
-    for (let at = 0; at < n; ++at) await control({ method: 'agent_message', operation_id: `rail-build-news-${operation}-${at}`, sender: BUILD_AGENT, topic_id: 'rb-now', whole_topic: true, body: `News ${operation} ${at}` });
+    for (let at = 0; at < n; ++at) await seedMessage(control, { method: 'agent_message', operation_id: `rail-build-news-${operation}-${at}`, sender: BUILD_AGENT, topic_id: 'rb-now', whole_topic: true, body: `News ${operation} ${at}` });
   };
   // Core's counts: what is new in an outcome's open Build topics, summed from their own rows, and in its Conversation.
   const buildCounts = async id => {
@@ -3754,7 +3961,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   const manyOutcome = () => (manyMade ??= (async () => {
     const pipe = (operation, kind, target, args) => control({ method: 'pipeline', kind, operation_id: 'rail-many-' + operation, target, workspace_id: 'rail-many-o', args });
     await control({ method: 'navigation_workspaces', workspaces: [{ id: 'rail-many-o', title: 'Many Build topics', team: [BUILD_AGENT] }] });
-    await control({ method: 'navigation_topics', topics: Array.from({ length: MANY }, (_, n) => ({ id: `rm-${String(n).padStart(2, '0')}`, title: `Built ${n}`, workspace_id: 'rail-many-o' })) });
+    await control({ method: 'navigation_topics', topics: Array.from({ length: MANY }, (_, n) => ({ id: `rm-${String(n).padStart(2, '0')}`, title: `Built ${n}`, workspace_id: 'rail-many-o', sender: BUILD_AGENT, participants: [facts.actor] })) });
     await pipe('on', 'pipeline.configure', { workspace_id: 'rail-many-o' }, { enabled: true });
     await pipe('stages', 'pipeline.stages_set', { workspace_id: 'rail-many-o' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
     for (let n = 0; n < MANY; ++n) {
@@ -3847,7 +4054,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   let flagMade = null;
   const flagOutcome = () => (flagMade ??= (async () => {
     await control({ method: 'navigation_workspaces', workspaces: [{ id: 'rail-flag-o', title: 'Flagged Build topics', team: [BUILD_AGENT] }] });
-    await control({ method: 'navigation_topics', topics: [{ id: 'rf-built', title: 'Built here', workspace_id: 'rail-flag-o' }, { id: 'rf-plain', title: 'Plain here', workspace_id: 'rail-flag-o' }] });
+    await control({ method: 'navigation_topics', topics: [{ id: 'rf-built', title: 'Built here', workspace_id: 'rail-flag-o', sender: BUILD_AGENT, participants: [facts.actor] }, { id: 'rf-plain', title: 'Plain here', workspace_id: 'rail-flag-o', sender: BUILD_AGENT, participants: [facts.actor] }] });
     await flagPipe('on', 'pipeline.configure', { workspace_id: 'rail-flag-o' }, { enabled: true });
     await flagPipe('stages', 'pipeline.stages_set', { workspace_id: 'rail-flag-o' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
     const item = async name => (await flagPipe('item-' + name, 'pipeline.item_add', { workspace_id: 'rail-flag-o' }, { title: 'Item ' + name, section: 'now', size: 'small', sources: [{ note: 'the check' }] })).result.number;
@@ -3897,7 +4104,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   const doneOutcome = () => (doneMade ??= (async () => {
     const pipe = (operation, kind, target, args) => control({ method: 'pipeline', kind, operation_id: 'rail-done-' + operation, target, workspace_id: 'rail-done-o', args });
     await control({ method: 'navigation_workspaces', workspaces: [{ id: 'rail-done-o', title: 'Done while building', team: [BUILD_AGENT] }] });
-    await control({ method: 'navigation_topics', topics: [{ id: 'rd-built', title: 'Built, then Done', workspace_id: 'rail-done-o' }, { id: 'rd-plain', title: 'Plain talk', workspace_id: 'rail-done-o' }] });
+    await control({ method: 'navigation_topics', topics: [{ id: 'rd-built', title: 'Built, then Done', workspace_id: 'rail-done-o', sender: BUILD_AGENT, participants: [facts.actor] }, { id: 'rd-plain', title: 'Plain talk', workspace_id: 'rail-done-o' }] });
     await pipe('on', 'pipeline.configure', { workspace_id: 'rail-done-o' }, { enabled: true });
     await pipe('stages', 'pipeline.stages_set', { workspace_id: 'rail-done-o' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
     const { result: { number } } = await pipe('item', 'pipeline.item_add', { workspace_id: 'rail-done-o' }, { title: 'Item for rd-built', section: 'now', size: 'small', sources: [{ note: 'the check' }] });
@@ -3938,13 +4145,13 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const pipe = (operation, kind, target, args) => control({ method: 'pipeline', kind, operation_id: 'rail-older-' + operation, target, workspace_id: 'rail-older-o', args });
     const item = async name => (await pipe('item-' + name, 'pipeline.item_add', { workspace_id: 'rail-older-o' }, { title: 'Item for ' + name, section: 'now', size: 'small', sources: [{ note: 'the check' }] })).result.number;
     await control({ method: 'navigation_workspaces', workspaces: [{ id: 'rail-older-o', title: 'Older Build topic', team: [BUILD_AGENT] }] });
-    await control({ method: 'navigation_topics', topics: [{ id: 'ro-now', title: 'Built long ago', workspace_id: 'rail-older-o' }] });
+    await control({ method: 'navigation_topics', topics: [{ id: 'ro-now', title: 'Built long ago', workspace_id: 'rail-older-o', sender: BUILD_AGENT, participants: [facts.actor] }] });
     await pipe('on', 'pipeline.configure', { workspace_id: 'rail-older-o' }, { enabled: true });
     await pipe('stages', 'pipeline.stages_set', { workspace_id: 'rail-older-o' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
     await pipe('start-ro-now', 'pipeline.piece_start', { workspace_id: 'rail-older-o' }, { numbers: [await item('ro-now')], topic_id: 'ro-now', stage_id: 'build' });
-    await control({ method: 'agent_message', operation_id: 'rail-older-ask', sender: BUILD_AGENT, topic_id: 'ro-now', whole_topic: true, body: 'Which one first?', post_args: { addressees: [facts.actor], intent: 'ask' } });
+    await seedAsk(control, { operation_id: 'rail-older-ask', sender: BUILD_AGENT, topic_id: 'ro-now', body: 'Which one first?' }, facts.actor, ['First', 'Second']);
     const topics = Array.from({ length: OLDER }, (_, n) => `ro-${String(n).padStart(2, '0')}`);
-    await control({ method: 'navigation_topics', topics: topics.map(id => ({ id, title: 'Built ' + id, workspace_id: 'rail-older-o' })) });
+    await control({ method: 'navigation_topics', topics: topics.map(id => ({ id, title: 'Built ' + id, workspace_id: 'rail-older-o', sender: BUILD_AGENT, participants: [facts.actor] })) });
     for (const topic of topics) {
       const { result: { piece_id } } = await pipe('start-' + topic, 'pipeline.piece_start', { workspace_id: 'rail-older-o' }, { numbers: [await item(topic)], topic_id: topic, stage_id: 'build' });
       await pipe('finish-' + topic, 'pipeline.piece_finish', { piece_id }, {});
@@ -4023,7 +4230,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       topic_id: 're-plain', whole_topic: true, body: 'Which edge?',
       post_args: { addressees: [facts.actor], intent: 'ask', divergence_reason: 'Separate question for measuring the header.',
         ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: facts.actor, text: 'Which edge?',
-          options: [], default: null, reason: 'The fixture measures a wait for a written reply.' }] } },
+          options: ['Left', 'Right'], default: 'Left', reason: null }] } },
     });
     let sent = 0;
     for (const [built, digits] of [[5, 1], [12, 2]]) {
@@ -4800,7 +5007,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   await check('rail arrows on a topic and a Conversation, ↑ from the header\'s top row goes on to what lies above it, ← and → with nothing focused land on a control, and no arrow from any control stays put where a control lies that way, at 320, 375, 390, 820, 1024 and 1280', async () => {
     // A question waits in another outcome, so on a phone the line under the header says so.
     await control({ method: 'light_outcome', outcome: 'rail-arrows-panes-o', title: 'Panes elsewhere', topic: { id: 'rail-arrows-panes-t', title: 'Panes elsewhere topic' } });
-    await control({ method: 'agent_message', operation_id: 'rail-arrows-panes-elsewhere', body: 'Anything new?', topic_id: 'rail-arrows-panes-t', addressees: [facts.actor], intent: 'ask' });
+    await seedAsk(control, { operation_id: 'rail-arrows-panes-elsewhere', body: 'Anything new?', topic_id: 'rail-arrows-panes-t' }, facts.actor, ['Yes', 'No']);
     const elsewhere = [];
     for (const size of ['320', '375', '390', '820', '1024', 'laptop']) for (const [name, url] of [['topic', '/?topic=t1'], ['conversation', '/?conversation=w1']]) {
       const where = `${size} ${name}`;
@@ -4927,7 +5134,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     for (const [size, theme] of [['laptop', 'light'], ['laptop', 'dark'], ['phone', 'light'], ['phone', 'dark'], ['w375', 'dark'], ['w320', 'light']]) {
       const at = `${size} ${theme}`, laptop = size === 'laptop';
       // A card of its own each time, not starred yet.
-      const message = (await control({ method: 'agent_message', operation_id: `${topic}-${size}-${theme}`, topic_id: topic, join: true, addressees: [facts.actor], body: `A card whose star is not settled (${at}).` })).result.message_id;
+      const message = (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-${size}-${theme}`, topic_id: topic, join: true, addressees: [facts.actor], body: `A card whose star is not settled (${at}).` })).result.message_id;
       const p = await page('rail-notices-' + size + theme, null, true, { url: facts.origin + '/?topic=' + topic, beforeNavigate: async q => {
         await q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
         await q.send('Emulation.setDeviceMetricsOverride', laptop ? { ...SIZES.laptop, height: 560 } : SIZES[size]);
@@ -5011,7 +5218,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const faults = [];
     for (const [size, theme] of [['laptop', 'light'], ['laptop', 'dark'], ['phone', 'light'], ['phone', 'dark'], ['w375', 'dark'], ['w320', 'light']]) {
       const at = `${size} ${theme}`, laptop = size === 'laptop';
-      const message = (await control({ method: 'agent_message', operation_id: `${topic}-${size}-${theme}`, topic_id: topic, join: true, addressees: [facts.actor], body: `A card whose thumbs-up was not taken (${at}).` })).result.message_id;
+      const message = (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-${size}-${theme}`, topic_id: topic, join: true, addressees: [facts.actor], body: `A card whose thumbs-up was not taken (${at}).` })).result.message_id;
       const p = await page('rail-thumb-busy-' + size + theme, null, true, { url: facts.origin + '/?topic=' + topic, beforeNavigate: async q => {
         await q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
         await q.send('Emulation.setDeviceMetricsOverride', SIZES[size]);
@@ -5109,7 +5316,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     for (const [size, theme] of [['laptop', 'light'], ['phone', 'dark']]) {
       const at = `${size} ${theme}`, laptop = size === 'laptop', topic = `rail-together-${size}`, other = `rail-together-${size}-away`;
       await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Together ' + size }, { id: other, title: 'Away ' + size }] });
-      const message = (await control({ method: 'agent_message', operation_id: topic + '-m', topic_id: topic, join: true, addressees: [facts.actor], body: 'The card starred while Theseus is busy.' })).result.message_id;
+      const message = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-m', topic_id: topic, join: true, addressees: [facts.actor], body: 'The card starred while Theseus is busy.' })).result.message_id;
       const p = await open('rail-together-' + size, '/?topic=' + topic, size, theme);
       const card = `#messages .message-card[data-id="${message}"]`, row = `#outline a[data-topic-id="${other}"]`;
       await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card)})) && Boolean(document.getElementById('inline-writing-body')) && Boolean(document.querySelector(${JSON.stringify(row)}))`), at + ': the card, the writing box and the outline are up');
@@ -5153,7 +5360,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       // Theseus takes the star now, at its next try from the page that has gone: it is made once.
       const tries = starTries();
       net.hold(null); net.always(null);
-      await control({ method: 'agent_message', operation_id: topic + '-later', topic_id: other, join: true, addressees: [facts.actor], body: 'Something new, so Theseus answers.' });
+      await seedMessage(control, { method: 'agent_message', operation_id: topic + '-later', topic_id: other, join: true, addressees: [facts.actor], body: 'Something new, so Theseus answers.' });
       await until(() => starTries() > tries, at + ': the page that has gone sends the star again as Theseus answers');
       await until(async () => (await view('message_acts', { topic_id: topic })).items.find(item => item.message_id === message)?.acts?.starred === true, at + ': Core holds the star');
       assert.equal((await view('message_acts', { topic_id: topic })).items.find(item => item.message_id === message).acts.star_revision, 1, `${at}: made once`);

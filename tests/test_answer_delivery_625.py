@@ -66,6 +66,20 @@ class AnswerDelivery625(ReaderCase):
         self.ack(item)
         self.committed(self.post(parent=ask))
 
+    def test_archived_answer_delivery_keeps_its_receipt_with_no_gray_badge(self):
+        ask = self.ask()
+        seq = self.sql("SELECT seq FROM messages WHERE id=?", (ask,))[0][0]
+        self.committed(self.command("stack.aside", {"through": seq}, {"message_id": ask},
+                                    {"aside_revision": 0}, actor="agent-a"))
+        self.committed(self.thumb(ask))
+        answer = next(item for item in self.inbox() if item.get("answer"))
+        response = self.store.view("agent-a", "workspace_topics", {"workspace_id": "w1"})
+        self.assertNotIn("error", response, response)
+        row = next(item for item in response["items"] if item["id"] == "t1")
+        self.assertEqual(row["rail_badges"]["replies"], 0)
+        self.assertIsNone(row["rail_badges"]["oldest_reply_id"])
+        self.assertEqual(next(item["answer"] for item in self.inbox() if item["id"] == answer["id"])["message_id"], ask)
+
     def test_renewing_yes_for_an_edit_keeps_the_same_unread_answer_until_taken_back(self):
         ask = self.ask()
         with mock.patch("aim_next.reactions._now_ms", return_value=1000):
@@ -157,6 +171,26 @@ class AnswerDelivery625(ReaderCase):
                                     target={"topic_id": "t1"}, actor="agent-a"))
         self.assertEqual(len(self.inbox()), 1)
         self.assertTrue(self.inbox()[0].get("answer"))
+        self.rejected(self.post(parent=ask), "ANSWER_UNREAD")
+
+    def test_answer_to_a_self_addressed_ask_is_not_an_ordinary_delivery(self):
+        ask = self.ask(addressees=["owner", "agent-a"])
+        self.committed(self.thumb(ask))
+        # There is an addressee row for the author, but the only delivery
+        # for this (message, recipient, revision) is the owner's answer.
+        seq = self.sql("SELECT seq FROM messages WHERE id=?", (ask,))[0][0]
+        before = [item["id"] for item in self.inbox() if item.get("answer")]
+        self.assertEqual(len(before), 1)
+        # No pending direct group, then a tie (pending wins), then the
+        # message walk wins. The later direct messages are out of range.
+        for backlog in range(3):
+            with self.subTest(backlog=backlog):
+                if backlog:
+                    self.committed(self.post(actor="owner", ask=False))
+                result = self.committed(self.command("topic.read_through", {"seq": seq, "from_seq": seq},
+                                                     target={"topic_id": "t1"}, actor="agent-a"))
+                self.assertEqual([item["id"] for item in self.inbox() if item.get("answer")], before)
+                self.assertEqual(result["acknowledged"], 0)
         self.rejected(self.post(parent=ask), "ANSWER_UNREAD")
 
     def test_actual_bound_cli_and_hosted_notice_name_the_answer_and_question(self):

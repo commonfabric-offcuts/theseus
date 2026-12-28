@@ -204,6 +204,35 @@ test('an old endpoint cannot paint after the dossier has been folded', async () 
   assert.equal(f.card.dataset.whole, undefined);
 });
 
+test('1862 an opening endpoint uses only its own simultaneous preview measurement and releases it', () => {
+  for (const mode of ['same', 'stale', 'missing', 'hidden', 'demoted', 'offscreen']) {
+    const { card, item, preview } = fixture();
+    let send, reads = 0, measurements = 0;
+    const watched = new Set();
+    card.ownerDocument.defaultView = {
+      IntersectionObserver: class {
+        constructor(report) { send = report; }
+        observe(target) { watched.add(target); }
+        unobserve(target) { watched.delete(target); }
+      },
+    };
+    const scroll = new CardScroll({ read: () => { reads++; return new Promise(() => {}); } });
+    preview.getBoundingClientRect = () => { measurements++; return { height: 0 }; };
+    scroll.dossierEnds(new Map([[card, item]]));
+    assert.ok(watched.has(preview));
+    if (mode === 'demoted') scroll.dossierEnds(new Map());
+    if (mode === 'hidden') card.setAttribute('hidden', '');
+    const entries = [{ target: card, time: 5, isIntersecting: mode !== 'offscreen' }];
+    if (mode !== 'missing') entries.push({ target: preview, time: mode === 'stale' ? 4 : 5, boundingClientRect: { height: 100 } });
+    send(entries);
+    assert.equal(watched.has(preview), false, mode);
+    assert.equal(reads, mode === 'same' ? 1 : 0, mode);
+    assert.equal(measurements, ['stale', 'missing', 'hidden'].includes(mode) ? 1 : 0, mode);
+    scroll.dossierEnds(new Map());
+    assert.equal(watched.size, 0);
+  }
+});
+
 test('an edited visible endpoint retries when its obsolete source read settles', async () => {
   const { card, item, preview } = fixture();
   const reads = [];
