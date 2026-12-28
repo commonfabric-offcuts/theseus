@@ -199,9 +199,7 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
    // press on the card’s padding opens its message menu without selecting
    // a word in WebKit. Use a real tap to pick Reader on phone.
    const item='.message-menu-list [data-menu-key=open-reader]';
-   await p.evaluate(E.reveal(card));await settle(p);
-   const {x,y,hit}=await p.evaluate(E.menuPoint(id));
-   assert.equal(hit,true,'confirmed message owns the context press');
+   const {x,y}=await until(()=>p.evaluate(E.menuPoint(id)),'confirmed message is still and owns the context press');
    for(const type of ['mousePressed','mouseReleased'])
     await p.send('Input.dispatchMouseEvent',{type,x,y,button:'right',clickCount:1});
    await until(()=>visible(item),'Open in Reader is offered');
@@ -331,7 +329,20 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
       runtimeSolid785(pill,{fallback:true});
       // Start keyboard traversal at the rail following the feed.
       // Tabbing back through the Wheelhouse scrolls the offer away.
-      if(device==='laptop')await p.point('#things .things-sec:not([hidden]) > summary > .things-disclosure');
+      if(device==='laptop'){
+       await p.point('#things .things-sec:not([hidden]) > summary > .things-disclosure');
+       // Option-Shift-Tab can leave focus on the rail in WebKit.
+       // Use native Shift-Tab there, keeping the shared activation test.
+       if(engine==='webkit'){
+        const steps=[];
+        for(let n=0;n<4&&!await p.evaluate(E.activePill);n++){
+         await p.key('Tab',8,{plainTab:true});
+         steps.push(await p.evaluate("({id:document.activeElement.id,classes:document.activeElement.className})"));
+        }
+        history('WebKit reverse tab from right rail',{steps});
+        assert.ok(await p.evaluate(E.activePill),'native Shift-Tab reaches New above from the right rail');
+       }
+      }
       await activate(p,device,id);
      }else if(phase==='pill-centre'&&!pill.supports)history('centre mutant unrun',{reason:'engine does not support anchor syntax; actual fallback measured separately'});
      else rejected(()=>runtimeSolid785(pill),phase==='pill-top'?/pill top/:phase==='pill-centre'?/pill centred/:phase==='pill-shadow'?/pill has shadow/:/pill surface is opaque/,phase);

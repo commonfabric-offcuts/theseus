@@ -280,6 +280,21 @@ test('item 785 identifies active paging actions and rejects retry, busy and iner
  controls.get(line).inert=true;assert.equal(pick(),null);
 });
 
+test('item 785 context press requires the confirmed card to be still, idle and hit-tested',async()=>{
+ const point=async change=>{
+  const box={top:40,left:80,height:100};
+  const card={getBoundingClientRect:()=>({...box}),contains:node=>node===card};
+  const ctx={document:{querySelector:()=>card,elementFromPoint:()=>card},scrollY:100,window:{fetchesOut:0}};
+  let frame=0;
+  ctx.requestAnimationFrame=done=>{if(++frame===4)change(ctx,box);done()};
+  return vm.runInNewContext(expressions785.menuPoint('own'),ctx);
+ };
+ const aimed=await point(()=>{});
+ assert.deepEqual([aimed.x,aimed.y],[90,90]);
+ for(const change of [ctx=>ctx.scrollY++,(_,box)=>box.top++,ctx=>ctx.window.fetchesOut++,
+    ctx=>{ctx.document.elementFromPoint=()=>null}])assert.equal(await point(change),null);
+});
+
 test('item 785 dossier paging uses the exact opening cursor and moves forward or exhausts',()=>{
  const opening={roots:['a'],next:[62,61,61]};
  const read={name:'topic_dossiers',cursor:[62,61,61],next:[54,53,53]};

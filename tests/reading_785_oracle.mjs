@@ -70,10 +70,18 @@ Object.assign(expressions785,{
  })()`,
  visible:selector=>`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`,
  reveal:selector=>`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center',behavior:'instant'})`,
- menuPoint:id=>`(()=>{
-   const card=document.querySelector(${JSON.stringify(card785(id))}),box=card.getBoundingClientRect();
-   const x=box.left+10,y=box.top+box.height/2;
-   return {x,y,hit:card.contains(document.elementFromPoint(x,y))};
+ // A late scroll closes the context menu. Aim only after the send
+ // landing stops moving, without centring the already visible card.
+ menuPoint:id=>`(async()=>{
+   const card=document.querySelector(${JSON.stringify(card785(id))});
+   if(!card||window.fetchesOut)return null;
+   const box=card.getBoundingClientRect(),start=scrollY,x=box.left+10,y=box.top+box.height/2;
+   for(let i=0;i<4;i++){
+     await new Promise(requestAnimationFrame);
+     const b=card.getBoundingClientRect();
+     if(window.fetchesOut||scrollY!==start||b.top!==box.top||b.left!==box.left||b.height!==box.height)return null;
+   }
+   return card.contains(document.elementFromPoint(x,y))?{x,y}:null;
  })()`,
  headerBottom:`document.querySelector('.topic-header-bar[data-pinned]')?.getBoundingClientRect().bottom??0`,
  readerWords:`document.querySelector('#reader[open] #source-body')?.textContent??null`,
