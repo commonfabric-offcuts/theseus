@@ -119,6 +119,8 @@ for (const { system, steps } of filtered) {
     for (const state of [immediate, first, settled]) assert.equal(state.opacity, state.selected ? 1 : .25);
   }
   assert.deepEqual(fill, [22, 75, 72]);
+  assert.deepEqual(pill.backing, fill);
+  assert.deepEqual(mark.backing, fill);
   assert.ok(pill.ratio >= 4.5 && mark.ratio >= 4.5 && ring.ratio >= 3);
 }
 
@@ -211,14 +213,23 @@ async function readPixels(card, png) {
   const fill = rgb(Math.floor((box.left + 8) * scale), Math.floor((box.top + box.height / 2) * scale));
   // Sample solid glyph interiors and the straight upper edge of the waiting outline.
   function strongest({ left, right, top, bottom }, edge = false) {
-    let ink = fill;
+    // A light background behind light text can look like bright ink alone.
+    // Check the most common pixel inside each label, away from its border.
+    const counts = new Map();
+    let ink = fill, backing, most = 0;
     for (let y = Math.ceil((edge ? top - 3 : top + 2) * scale); y < Math.floor((edge ? top - 1 : bottom - 2) * scale); y++) {
       for (let x = Math.ceil((left + 5) * scale); x < Math.floor((right - 5) * scale); x++) {
         const pixel = rgb(x, y);
         if (luminance(pixel) > luminance(ink)) ink = pixel;
+        if (!edge) {
+          const key = pixel.join(',');
+          const count = (counts.get(key) ?? 0) + 1;
+          counts.set(key, count);
+          if (count > most) { most = count; backing = pixel; }
+        }
       }
     }
-    return { ink, ratio: luminance(ink) / luminance(fill) };
+    return { ink, backing, ratio: luminance(ink) / luminance(fill) };
   }
   const mark = card.querySelector('.outcome-topic-state.mine').getBoundingClientRect();
   return { fill, pill: strongest(card.querySelector('.delegated-for').getBoundingClientRect()),
