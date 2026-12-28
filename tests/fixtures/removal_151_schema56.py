@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import sqlite3
 import sys
 
 source, root, mode = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3]
@@ -12,6 +11,7 @@ assert sys.flags.isolated and sys.pycache_prefix and sys.version_info[:2] == (3,
 assert root.is_dir() and root.name.startswith('fixture-')
 sys.path[:0] = [str(source), str(source / 'tests')]
 from aim_next import Store, initialize
+import sqlite3
 from aim_next.store import SCHEMA_VERSION, StoreOpenError
 from reader_fixture import ReaderCase
 
