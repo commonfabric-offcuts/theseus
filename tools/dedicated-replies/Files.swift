@@ -202,3 +202,67 @@ extension Directory {
         return true
     }
 }
+
+extension Locations {
+    // An older direct-only installation has no candidate directory. A present
+    // but unsafe directory is never equivalent to an absent one.
+    func candidatesDirectory(required: Bool) throws -> Directory? {
+        let root = try Directory(spool, owner: admin, group: group, mode: 0o750)
+        var info = stat()
+        if !required && fstatat(root.fd, "candidates", &info, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT {
+            return nil
+        }
+        return try Directory(spool + "/candidates", owner: geteuid(), group: group, mode: 0o2750)
+    }
+}
+
+struct Candidate: Decodable {
+    let digest: String
+    let display_name: String?
+    let first_seen_ms: Int64
+    let guid: String
+    let identifier: String
+    let members: [String]
+
+    func encoded() throws -> Data {
+        try canonical(["digest": digest, "display_name": (display_name as Any?) ?? NSNull(), "first_seen_ms": first_seen_ms,
+                       "guid": guid, "identifier": identifier, "members": members, "v": 1] as [String: Any])
+    }
+
+    // Presence follows the Messages snapshot independently of approval. Never
+    // rewrite a continuing chat or reset first_seen_ms when the user taps Stop.
+    static func sync(_ dir: Directory, _ current: [String: Candidate]) throws {
+        var missing = current
+        for name in try dir.names(limit: Int.max) {
+            if try dir.cleanTemporary(name) { continue }
+            try require(name.range(of: #"\A[0-9a-f]{64}\.json\z"#, options: .regularExpression) != nil)
+            let key = String(name.dropLast(5))
+            guard let item = current[key] else {
+                try dir.remove(name)
+                continue
+            }
+            // Discovery can outlive an interrupted pass and a clock correction.
+            // The checkpoint and lease govern consent, never the file's age.
+            guard let data = try dir.read(name, limit: recordLimit),
+                  let original = try? JSONDecoder().decode(Self.self, from: data),
+                  original.digest == key, original.guid == item.guid, original.members == item.members,
+                  original.first_seen_ms > 0,
+                  try original.encoded() == data else { throw Fault.invalidRecord }
+            if original.identifier == item.identifier {
+                missing[key] = nil
+            } else {
+                try dir.remove(name)
+            }
+        }
+        for (key, item) in missing {
+            var data = try item.encoded()
+            if data.count > recordLimit, item.display_name != nil {
+                // An optional, untrusted name must not crowd out the membership.
+                data = try Candidate(digest: key, display_name: nil, first_seen_ms: item.first_seen_ms,
+                                     guid: item.guid, identifier: item.identifier, members: item.members).encoded()
+            }
+            guard data.count <= recordLimit else { continue }
+            try require(try dir.publish(key + ".json", data), .conflict)
+        }
+    }
+}

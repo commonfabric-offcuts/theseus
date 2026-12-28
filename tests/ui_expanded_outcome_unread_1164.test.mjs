@@ -234,7 +234,7 @@ test('1568 the outline repaints the same row for a needs-only change and preserv
   assert.equal(landsOnUnread(link, { detail: 0 }), true, 'Return recognizes the painted unread pip');
   assert.equal(landsOnUnread(link, { detail: 1 }), false, 'a pointer must hit the mark');
   assert.equal(rail.row({ ...row, needs_you: 2 }) === link, true);
-  assert.equal(link.querySelector('.rail-need').textContent, '2', 'a read Ask and a new Tell both count');
+  assert.equal(link.querySelector('.rail-need').textContent, '1', 'the named Tell leaves the Ask count alone');
   const moves = [];
   rail.open = (...args) => moves.push(args[3]);
   rail.activateTopic = null;
@@ -246,14 +246,15 @@ test('1568 the outline repaints the same row for a needs-only change and preserv
   assert.equal(landsOnUnread(link, { detail: 0 }), false, 'a read Ask has no unread destination');
   assert.equal(link.querySelector('.rail-pip').dataset.lands, undefined, 'a read Ask stays bright without being new');
   assert.equal(link.querySelector('.rail-need').textContent, '1');
-  rail.row({ ...read, needs_you: 0 });
-  assert.equal(link.querySelector('.rail-pip'), null, 'zero wins over the fallback');
+  rail.row({ ...read, needs_you: 0, wait_counts: { questions: 0, to_accept: 0 } });
+  assert.equal(link.querySelector('.rail-pip'), null, 'the cleared Ask and unread state remove the pip');
   assert.equal(link.querySelector('.rail-need'), null);
   rail.row(read);
   assert.equal(link.querySelector('.rail-need').textContent, '1', 'an older snapshot falls back to waits');
   rail.row({ ...row, state: 'active', waiting_on: [], wait_counts: { questions: 0, to_accept: 0 }, needs_you: 1 });
-  const named = link.querySelector('.rail-need');
-  assert.equal(named.dataset.lands, undefined);
+  assert.equal(link.querySelector('.rail-need'), null, 'a Tell alone has no yellow badge');
+  const named = link.querySelector('.rail-pip');
+  assert.equal(named.dataset.lands, 'unread');
   link.onclick({ button: 0, target: named, preventDefault() {} });
   assert.equal(moves.at(-1), 'unread', 'a Tell alone has no question destination');
 });
@@ -282,11 +283,13 @@ test('1568 a read Ask on a folded outcome keeps a pip and a gold count independe
   const f = fixture(t, { expanded: false, items: [{ id: 'w1', title: 'One', unread: 0, addressed: 0,
     needs_you: 1, wait_counts: { questions: 1, to_accept: 0 }, light: null }] });
   assert.equal(f.outcome.unreadMark.querySelector('.rail-pip').dataset.lands, undefined);
-  assert.equal(f.outcome.waitingBadge.textContent, '1');
+  assert.equal(f.outcome.unreadMark.querySelector('.rail-need').textContent, '1');
+  assert.equal(f.outcome.waitingBadge.hidden, true);
   f.data[0] = { ...f.data[0], needs_you: 2, unread: 1, addressed: 1 };
   f.rail.paint();
   foldedCount(f.outcome, 1, 1);
-  assert.equal(f.outcome.waitingBadge.textContent, '2');
+  assert.equal(f.outcome.unreadMark.querySelector('.rail-need').textContent, '1');
+  assert.equal(f.outcome.waitingBadge.hidden, true);
   assert.equal(f.rail.newCount.textContent, '1');
   assert.equal(f.rail.waitingCount.textContent, '1');
 });

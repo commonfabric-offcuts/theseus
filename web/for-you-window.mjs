@@ -4,7 +4,7 @@ import { swipeLanding } from './after-paint.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { answerFeedback, instantAnswer, learnReopenedWait, watchAnswerFeedback } from './answer-feedback.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit } from './ask-check-age.mjs';
-import { snoozeOwner, choiceControls, noResponseChip } from './ask-choice-controls.mjs';
+import { snoozeOwner, choiceControls, isDismissOnlyChat, noResponseChip } from './ask-choice-controls.mjs';
 import { retireReplacedTimers, snoozeChip, wakeWords } from './ask-snooze.mjs';
 import { holdPressedWake, paintSnoozed, timerPage } from './for-you-snoozed.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
@@ -480,6 +480,7 @@ export class ForYouWindow {
     if (isNotice(item)) return false;
     const id = waitSource(item);
     const feedback = answerFeedback(this.doc, id, this.reader, item.wait.revision);
+    if (item.wait?.group_chat && this.rows.get(rowId(item))?.checking) return false;
     if (this.showingAnswer(item, feedback)) return false;
     if (feedback?.phase === 'saved' || instantAnswer(feedback) && feedback.phase === 'sending') return true;
     const thumb = this.thumbState(item);
@@ -2482,7 +2483,7 @@ export class ForYouWindow {
     const excerpt = (edited && (wait.text.startsWith('> ') || wait.text.startsWith(legacyReplyHeading.trimEnd() + ' > '))) ||
       ((edited || (!wait.options?.length && !wait.go_ahead)) && body && body !== wait.text &&
        body.trim().replace(/\s+/gu, ' ').startsWith(wait.text));
-    const preview = askPreview(doc, wait.ask_context, excerpt ? null : wait.text);
+    const preview = !wait.group_chat && askPreview(doc, wait.ask_context, excerpt ? null : wait.text);
     const card = forYouRow(doc, { ...wait, dossier_title: title, text: release ? noticeHeading(item) : preview?.caption ?? wait.text },
       null, place, dossierName, preview && !wait.ask_context.truncated);
     const element = node(doc, 'div', 'for-you-list-row');
@@ -2526,6 +2527,10 @@ export class ForYouWindow {
       heading.classList.add('ask-prompt');
     } else if (preview) heading.classList.add(excerpt || !wait.text ? 'ask-opening' : 'ask-prompt');
     const summary = forYouContext(doc, preview?.rest, title);
+    if (wait.group_chat) {
+      context.chatCard = { heading, hold: value => { entry.checking = value; },
+        finish: () => this.settle(entry, '', 'chip') };
+    }
     const status = node(doc, 'span', 'cover-answer-status');
     status.setAttribute('role', 'status');
     entry.status = status;
@@ -2675,7 +2680,8 @@ export class ForYouWindow {
       }
     };
     let checkControl = null;
-    if (checkTier === 'fresh') {
+    const dismissOnly = isDismissOnlyChat(wait);
+    if (!dismissOnly && checkTier === 'fresh') {
       const corner = node(doc, 'button', 'for-you-check-corner');
       corner.append(glyph('still-needed', doc, 14));
       corner.setAttribute('aria-label', 'Ask if still needed');
@@ -2685,7 +2691,7 @@ export class ForYouWindow {
       checkControl = corner;
     }
     let reply = actions.querySelector('.ask-choice-other');
-    if (!release && !reply) {
+    if (!release && !reply && !wait.group_chat) {
       reply = node(doc, 'button', 'ask-choice-chip', 'Reply…');
       reply.onclick = () => openReply(reply);
       actions.append(reply);
@@ -2713,7 +2719,7 @@ export class ForYouWindow {
         entry.doneButton.onclick = runAction(entry.doneButton, source.revision);
       };
     }
-    if (checkTier === 'outlined' || checkTier === 'yellow') {
+    if (!dismissOnly && (checkTier === 'outlined' || checkTier === 'yellow')) {
       const classes = checkTier === 'yellow'
         ? 'ask-choice-chip for-you-still-needed for-you-still-needed-aged'
         : 'ask-choice-chip for-you-still-needed';

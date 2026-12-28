@@ -43,7 +43,11 @@ export function wordButton(doc, { word, title, name = title, key, onclick, busy 
   if (key) button.setAttribute('data-key', key);
   if (busy) button.setAttribute('aria-disabled', 'true');
   button.textContent = word;
-  on(button, 'onclick', () => { if (button.getAttribute('aria-disabled') !== 'true') onclick(); });
+  on(button, 'onclick', event => {
+    // repaint can carry this handler onto a button already on screen.
+    const shown = event?.currentTarget ?? button;
+    if (shown.getAttribute('aria-disabled') !== 'true') onclick(shown);
+  });
   return button;
 }
 

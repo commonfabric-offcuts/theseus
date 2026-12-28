@@ -24,7 +24,10 @@ function fixture(t) {
   const item = { id: 'a', title: 'Survey', owner_id: 'u', title_truncated: false, version: 1 };
   const calls = [], state = { unread: 2 };
   const mount = (id, folderId) => {
-    const topic = () => ({ id, workspace_id: 'a', title: id, list_position: 1, home: folderId, aliases: [], unread: state.unread, needs_you: state.unread });
+    const topic = () => ({
+      id, workspace_id: 'a', title: id, list_position: 1, home: folderId, aliases: [],
+      unread: state.unread, needs_you: state.unread, wait_counts: { questions: state.unread, to_accept: 0 },
+    });
     const pages = new TopicPages('fixture', 'a', null, 'active', true, 100, folderId);
     pages.accept(page([topic()]));
     const rail = new TopicRail({ pages, host: doc.byId(id), outline: true, more: doc.byId(id + '-more'),
