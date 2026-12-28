@@ -27,6 +27,7 @@ from . import whispers, root_posts, owner_signal
 from .standing_conversation import open_items_clause
 from .query_links import _might_link
 from .topic_state import derived_conversation
+from .topic_open_timing import begin_cache_pass
 from .reactions import GO_AHEAD_NEEDS_ASK, go_ahead_flag
 from .removal import value as removal_value
 from .questions import record_exact_reply_start, record_question_back
@@ -1546,8 +1547,10 @@ class Conversation:
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(PAGE_SIZE, _page_size(args))
         context = {}
+        cache_pass = begin_cache_pass() if opening_budget is not None else None
         roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")),
-                                     cursor_key(args.get("through")), context=context, binding=self.binding)
+                                     cursor_key(args.get("through")), context=context, binding=self.binding,
+                                     cache_pass=cache_pass)
         counts["knowledge_unread"] = data_subjects.knowledge_unread(db, actor, topic)
         dismissed = data_subjects.answer_dismissals(args)
         if "cursor" not in args and counts["knowledge_unread"] and self._actor_kind(db, actor) == "human":
@@ -1575,7 +1578,7 @@ class Conversation:
         room = max(0, row_limit - len(preview_ids))
         attention_ids = dict.fromkeys(islice(attention_preview_ids(preview_waits, preview_unread, known), room))
         layouts = (dossier_exchanges.feed_layouts(
-            self, db, actor, topic, members, preview_ids, attention_ids, row_limit)
+            self, db, actor, topic, members, preview_ids, attention_ids, row_limit, cache_pass=cache_pass)
                    if self._actor_kind(db, actor) == "human" else {})
         expanded_ids = preview_ids + list(attention_ids) + [
             mid for extras, _ in layouts.values() for mid in extras if mid not in attention_ids

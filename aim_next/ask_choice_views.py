@@ -99,6 +99,10 @@ def _actions(db, reader, ask, question):
         return {"can_choose": False, "can_reply_after_edit": True}
     current = active and ask["revision"] == question["revision"]
     actions = {"can_choose": current and not ask["go_ahead"] and bool(question["options"])}
+    if current and question["options"] in (["Read this chat", "Not now"], ["Dismiss"]):
+        from .imessage_chats import ASK, _metadata
+        if _metadata(db, ASK + ask["id"]):
+            return {"can_choose": True, "group_chat": True}
     if current and has_stale_choices(ask, question):
         actions["can_close_stale"] = True
         actions["stale_generation"] = question.get("stale_generation", 0)

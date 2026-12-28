@@ -55,6 +55,15 @@ export function railDrawer(doc = document, win = doc.defaultView, listen = (targ
       // outline stands in for) or kept inert while a run draws its own (outline-rail.mjs) takes no focus.
       const shown = el => typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.getClientRects().length > 0;
       const live = selector => [...rail.querySelectorAll(selector)].find(el => !el.closest('[inert]') && shown(el)) ?? null;
+      // On the first opening after sign-in, put the recovered edit and
+      // its action together in view, clear of the sticky For you header.
+      const retry = live('[data-folder-session-retry]');
+      if (retry) {
+        retry.removeAttribute('data-folder-session-retry');
+        retry.focus({ preventScroll: true });
+        retry.scrollIntoView({ block: 'center', behavior: 'instant' });
+        return;
+      }
       const placed = place(pointer) && rail.contains(doc.activeElement) ? doc.activeElement : null;
       const here = placed ?? live('a[aria-current="page"]') ?? live('a[href], a[data-href], button:not([disabled])');
       if (!placed) here?.focus({ preventScroll: true });
