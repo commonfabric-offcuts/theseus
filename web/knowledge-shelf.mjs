@@ -1,5 +1,5 @@
 import { pinTile } from './pin-tile.mjs';
-import { pinPanel, pinPagePreview } from './pin-panel.mjs';
+import { pinPanel, pinPagePreview, pinSheetExcerpt } from './pin-panel.mjs';
 import { glyph } from './glyphs.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { bindImageTile } from './image-window-links.mjs';
@@ -374,7 +374,7 @@ export class KnowledgeShelf {
     title.textContent = name;
     if (page) {
       const sheet = this.node('span', 'topic-pin-sheet');
-      sheet.append(this.node('b', '', name), this.node('span', '', item.body?.slice(0, 160) ?? ''));
+      sheet.append(this.node('b', '', name), this.node('span', '', pinSheetExcerpt(item)));
       icon.append(sheet);
     } else if (image) {
       const thumb = this.node('span', 'topic-pin-thumbnail');

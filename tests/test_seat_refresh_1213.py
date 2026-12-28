@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import concurrent.futures
 from pathlib import Path
 import subprocess
+from types import SimpleNamespace
 import uuid
 import unittest
+from unittest import mock
 
+from aim_next.codex_host import Dispatch, Host, HostedThread
 from test_hosted_recovery_1104 import RecoveryCase, retain_case
 from test_codex_host import HostCase, AGENT
 import test_seat_host_1002 as managed_fixtures
@@ -46,6 +50,57 @@ class RefreshCore(unittest.TestCase):
         self.assertEqual(self.pending()['items'], pending)
         self.assertEqual(self.store.read_route_pin('agent-a', self.dest), pin)
         self.assertEqual(self.sql('SELECT count(*) FROM hosted_turns'), [(0,)])
+
+    def test_connector_budget_counts_distinct_settled_claims_and_survives_child_change(self):
+        def ready_child(pid):
+            child = self.store.record_hosted_child(self.g, self.t, self.dest['codex_home'], pid, 'fixture-child')
+            child_id = child['child_id']
+            self.store.hosted_child_ready(self.g, self.t, child_id, 'fixture')
+            return child_id
+
+        def refusal(child_id, *, qualifying=True, server='a'):
+            self.sql("UPDATE recipient_schedule SET next_due_ms=? WHERE recipient_id='agent-a'", (self.now,))
+            claim = self.claim(self.g, self.t)
+            failure = dict(destination=self.dest, child_id=child_id, fingerprint='f' * 64, status='failed',
+                           server_sha256=server * 64)
+            reason = 'mcp_runtime_unavailable' if qualifying else 'mcp_status_invalid'
+            details = {'connector_failure': failure} if qualifying else {}
+            result = self.store.finish_wake(self.g, self.t, claim['claim_token'], 'unavailable', reason=reason, **details)
+            self.assertEqual(result['status'], 'settled')
+            duplicate = self.store.finish_wake(self.g, self.t, claim['claim_token'], 'unavailable', reason=reason, **details)
+            self.assertEqual(duplicate['status'], 'stale')
+
+        child = ready_child(12345)
+        refusal(child)
+        refusal(child)
+        refusal(child, qualifying=False)
+        refusal(child, server='b')
+        refusal(child, server='b')
+        refusal(child)
+        refusal(child)
+        self.assertIsNone(self.recovery()['intent'])
+        refusal(child)
+        intent = self.recovery()['intent']
+        self.assertEqual(intent['trigger']['kind'], 'connector_refusal')
+        self.assertTrue(self.recovery('creating', intent_id=intent['id'])['create'])
+        replacement = str(uuid.uuid4())
+        self.recovery('created', intent_id=intent['id'], thread_id=replacement)
+        self.recovery('persisted', intent_id=intent['id'])
+        self.assertEqual(self.recovery('connector_exhausted', intent_id=intent['id'])['intent']['phase'], 'cancelled')
+        self.store.end_hosted_child(self.g, self.t, child, 0, 'confirmed')
+        successor = ready_child(12346)
+        for _ in range(3):
+            refusal(successor)
+        self.assertEqual(self.recovery()['intent']['id'], intent['id'])
+        self.assertEqual(self.store.read_route_pin('agent-a', self.dest)['destination'], self.dest)
+
+        self.sql("UPDATE recipient_schedule SET next_due_ms=? WHERE recipient_id='agent-a'", (self.now,))
+        self.turn('verified-handoff', cli=True)
+        refusal(successor)
+        refusal(successor)
+        self.assertIsNone(self.recovery()['intent'])
+        refusal(successor)
+        self.assertNotEqual(self.recovery()['intent']['id'], intent['id'])
 
     def test_stopped_and_coordinator_have_no_refresh_authority(self):
         self.sql("UPDATE workspaces SET coordinator_id='agent-a' WHERE id='w1'")
@@ -194,7 +249,175 @@ class RefreshCore(unittest.TestCase):
         journal = json.loads(self.sql('SELECT value FROM metadata WHERE key=?',
                             ('hosted_recovery_intent.v1:'+first['id'],))[0][0])
         self.assertEqual((journal['phase'], journal['new']['thread_id']), ('cancelled', late))
+        for action in ('persisted', 'activate', 'failed', 'connector_exhausted'):
+            result = self.recovery(action, intent_id=first['id'])
+            self.assertEqual(result['status'], 'late')
+            self.assertIsNone(result['intent'])
+            self.assertEqual(self.recovery()['intent'], current)
         self.assertEqual(self.store.read_route_pin('agent-a', self.dest)['destination'], self.dest)
+        # The next successful observation clears the current intent. Even
+        # then, a delayed failure belongs only to the cancelled operation.
+        self.assertTrue(self.recovery('creating', intent_id=current['id'])['create'])
+        self.recovery('created', intent_id=current['id'], thread_id=str(uuid.uuid4()))
+        self.recovery('persisted', intent_id=current['id'])
+        new = self.recovery('activate', intent_id=current['id'])['intent']['new']
+        claim = self.claim(self.g, self.t)
+        observed = self.store.begin_hosted_observation(self.g, self.t, 'agent-a', new,
+                                                       claim['claim_token'], True, 'f' * 64)
+        self.assertEqual(observed['status'], 'observed')
+        self.assertEqual(self.recovery('failed', intent_id=first['id'])['status'], 'late')
+        self.assertEqual(self.store.read_route_pin('agent-a', new)['destination'], new)
+
+
+class CachedRefreshHost(unittest.TestCase):
+    def setUp(self):
+        self.host = Host.__new__(Host)
+        self.thread = HostedThread('one', SimpleNamespace(
+            destination={'thread_id': 'old', 'codex_home': 'fixture-home'},
+            permission_mode='full', mcp_servers={'fixture': {}},
+            cwd='fixture-cwd', writable_roots=(), model=None, reasoning_effort=None))
+        self.thread.attached = True
+        self.thread.status = 'idle'
+        self.work = Dispatch({'attempt_id': 'refresh'}, self.thread, {}, 0)
+        self.host.threads = {self.thread.id: self.thread}
+        self.host.log = mock.Mock()
+        self.host.core = mock.Mock()
+        self.host._settle = mock.Mock()
+        self.host.current = self.work
+        self.intent = {'id': 'refresh', 'phase': 'prepared', 'new': {'thread_id': 'candidate'}}
+
+    def test_cancelled_or_abandoned_persistence_never_probes_or_activates(self):
+        for abandoned in (False, True):
+            self.host.core.reset_mock()
+            self.host._settle.reset_mock()
+            intent = dict(self.intent, phase='created')
+            self.host.core.return_value = {'intent': dict(intent, phase='cancelled')}
+            def request(work, method, params, handler):
+                if method == 'thread/resume':
+                    return handler({'thread': {'id': 'candidate'}}, None)
+                self.assertEqual(method, 'thread/inject_items')
+                work.abandoned = abandoned
+                handler({}, None)
+            self.host._request = request
+            self.host._verify_mcp = mock.Mock()
+            with mock.patch('aim_next.codex_host.thread_settings', return_value={}), \
+                 mock.patch('aim_next.codex_host.settings_applied', return_value=True), \
+                 mock.patch('aim_next.codex_host.recovery_fingerprint', return_value='f' * 64):
+                self.host._recover_thread(self.work, intent)
+            self.host._verify_mcp.assert_not_called()
+            self.assertEqual(self.host.core.call_count, 0 if abandoned else 1)
+            self.host._settle.assert_called_once_with(self.work, 'unavailable', None,
+                                                      'abandoned' if abandoned else 'recovery_cancelled')
+
+    def test_cached_error_reconciles_once_before_refresh(self):
+        self.host._read_recovery = mock.Mock(return_value=self.intent)
+        self.host.ensure_thread = mock.Mock()
+        self.host._recover_thread = mock.Mock()
+        for state in ('notLoaded', 'systemError'):
+            self.thread.status, self.thread.attached = state, True
+            self.host._prepare(self.work)
+            self.assertFalse(self.thread.attached)
+            self.host.ensure_thread.assert_called_once()
+            self.host.ensure_thread.reset_mock()
+            self.host._recover_thread.assert_not_called()
+
+    def test_active_resume_survives_connector_failure_and_conflicting_history(self):
+        self.thread.attached, self.thread.attaching = False, True
+        self.host.replacing = None
+        self.host._read_recovery = mock.Mock(return_value=None)
+        child = SimpleNamespace(request=mock.Mock(), home=self.thread.home)
+        self.host._verify_mcp = lambda request, tid, servers, ready, failed, **kw: failed('mcp_status_invalid')
+        with mock.patch('aim_next.codex_host.settings_applied', return_value=True):
+            self.host._resumed(child, self.thread, {'thread': {'id': self.thread.id, 'status': {'type': 'active'}}},
+                               None, (self.thread.config, None, None, False))
+        self.assertEqual(self.thread.status, 'active')
+        self.assertFalse(self.thread.attaching)
+        self.host._reconciled(child, self.thread, {'data': []}, None, recovery_id='refresh')
+        self.assertEqual(self.thread.status, 'active')
+        self.assertFalse(self.thread.attached)
+        self.host.core.assert_not_called()
+
+    def test_new_turn_during_reconciliation_survives_stale_last_turn(self):
+        self.thread.attached, self.thread.attaching = False, True
+        self.host.replacing = None
+        child = SimpleNamespace(home=self.thread.home)
+        self.host._notification(child, 'turn/started', {'threadId': self.thread.id, 'turn': {'id': 'late'}})
+        self.host._reconciled(child, self.thread, {'data': [{'id': 'prior', 'status': 'completed'}]},
+                              None, recovery_id='refresh')
+        self.assertEqual(self.thread.active_turn, 'late')
+        self.assertFalse(self.thread.attached)
+        self.host.core.assert_not_called()
+
+    def test_idle_resume_cannot_orphan_a_turn_that_just_started(self):
+        child = SimpleNamespace(home=self.thread.home)
+        self.host._notification(child, 'turn/started', {'threadId': self.thread.id, 'turn': {'id': 'late'}})
+        self.thread.status = 'idle'  # older resume response
+        self.host.core.return_value = {'turns': [{'turn_id': 'late'}]}
+        self.host._reconciled(child, self.thread, {'data': [{'id': 'late', 'status': 'inProgress'}]},
+                              None, recovery_id='refresh')
+        self.assertEqual((self.thread.status, self.thread.active_turn), ('active', 'late'))
+        self.assertIsNone(self.thread.orphaned_history_turn)
+        self.host.core.assert_called_once_with('open_hosted_turns', [self.thread.id])
+
+    def test_lost_start_resolves_only_on_its_own_terminal_turn(self):
+        child = SimpleNamespace(home=self.thread.home, request=mock.Mock())
+        self.host.children = {child.home: child}
+        self.host.core.return_value = {}
+        self.host._request(self.work, 'turn/start', {}, mock.Mock())
+        def notify(method, **params):
+            self.host._notification(child, method, dict(params, threadId=self.thread.id))
+        notify('item/completed', turnId='exact', item={'type': 'userMessage', 'clientId': self.work.client_id})
+        notify('turn/completed', turn={'id': 'other', 'status': 'completed'})
+        self.assertIn(self.work.client_id, self.thread.pending_starts)
+        notify('turn/completed', turn={'id': 'exact', 'status': 'completed'})
+        self.assertNotIn(self.work.client_id, self.thread.pending_starts)
+
+    def test_lost_start_reconciles_exact_client_from_history(self):
+        child = SimpleNamespace(home=self.thread.home, request=mock.Mock())
+        self.host.children = {child.home: child}
+        self.host._request(self.work, 'turn/start', {}, mock.Mock())
+        for client in ('theseus:other', self.work.client_id):
+            self.host._last_turn(self.thread, {'data': [{'id': 'native', 'status': 'completed',
+                'items': [{'type': 'userMessage', 'clientId': client}]}]})
+            self.assertEqual(bool(self.thread.pending_starts), client != self.work.client_id)
+
+    def test_uncertain_cached_thread_must_reconcile_before_recovery(self):
+        self.thread.uncertain = True
+        self.host._read_recovery = mock.Mock(return_value=self.intent)
+        self.host.ensure_thread = mock.Mock()
+        self.host._recover_thread = mock.Mock()
+        self.host._prepare(self.work)
+        self.assertFalse(self.thread.attached)
+        self.assertIs(self.host.ensure_thread.call_args.args[0], self.thread)
+        self.host._recover_thread.assert_not_called()
+
+    def test_unanswered_native_start_blocks_recovery_even_after_idle_read(self):
+        self.thread.pending_starts['theseus:expired'] = None
+        self.host._request = mock.Mock()
+        self.host._recover_thread(self.work, self.intent)
+        self.host._request.assert_not_called()
+        self.host.core.assert_not_called()
+        self.host._settle.assert_called_once_with(self.work, 'unavailable', None, 'refresh_turn_open')
+
+    def test_native_turn_start_during_candidate_check_blocks_pin_change(self):
+        def request(work, method, params, handler):
+            self.assertEqual((method, params['threadId']), ('thread/resume', 'candidate'))
+            handler({'thread': {'id': 'candidate'}}, None)
+
+        def verify(request, candidate, servers, ready, failed, **kwargs):
+            self.assertEqual(candidate, 'candidate')
+            self.host._notification(SimpleNamespace(home=self.thread.home), 'turn/started',
+                                    {'threadId': self.thread.id, 'turn': {'id': 'late'}})
+            ready(())
+
+        self.host._request = request
+        self.host._verify_mcp = verify
+        with mock.patch('aim_next.codex_host.thread_settings', return_value={}), \
+             mock.patch('aim_next.codex_host.settings_applied', return_value=True):
+            self.host._recover_thread(self.work, self.intent)
+        self.assertEqual(self.thread.active_turn, 'late')
+        self.host.core.assert_not_called()
+        self.host._settle.assert_called_once_with(self.work, 'unavailable', None, 'refresh_turn_open')
 
 
 class RefreshHost(HostCase):
@@ -249,6 +472,61 @@ class RefreshHost(HostCase):
         self.assertEqual(len(starts), 1)
         self.assertIn(str(self.root / 'docs' / 'seats' / (AGENT + '.md')), starts[0]['developerInstructions'])
 
+    def test_three_refused_claims_recover_once_across_runner_restarts(self):
+        servers = {'fixture': {'url': 'https://mcp.example.org/fixture'}}
+        route = json.loads(self.config.read_text())
+        route.update(v=2, permission_mode='workspace', reasoning_effort=None, instructions='', mcp_servers=servers)
+        self.config.write_text(json.dumps(route))
+        script_file = self.home / 'fake-script.json'
+        script = json.loads(script_file.read_text())
+        unavailable = {'data': [{'name': 'fixture', 'httpOrigin': 'https://mcp.example.org',
+                                 'runtimeStatus': 'failed'}]}
+        script['mcp_status_by_thread'] = {self.thread: {'fixture': unavailable}}
+        script_file.write_text(json.dumps(script))
+        self.open_topic('Keep the initial delivery through connector recovery.')
+        for attempt in range(3):
+            runner = self.runner()
+            runner.event('host_dispatch', outcome='unavailable', reason='mcp_runtime_unavailable')
+            self.stopped_cleanly(runner)
+            self.assertEqual(len(self.pending()), 1)
+            self.assertEqual(set(self.fake_state()['threads']), {self.thread})
+            with sqlite3.connect(str(self.db)) as db:
+                db.execute("UPDATE recipient_schedule SET next_due_ms=0 WHERE recipient_id=?", (AGENT,))
+        runner = self.runner()
+        replacement = runner.event('host_thread_replaced')['new_thread']
+        runner.event('host_turn_end', status='completed', thread=replacement)
+        self.assertFalse(self.pending())
+        self.stopped_cleanly(runner)
+        self.assertEqual(set(self.fake_state()['threads']), {self.thread, replacement})
+        requests = [row['in'] for row in self.wire() if 'in' in row]
+        self.assertEqual([r['params']['threadId'] for r in requests if r.get('method') == 'turn/start'], [replacement])
+        self.assertEqual(sum(r.get('method') == 'thread/start' for r in requests), 2)  # provision + recovery
+
+    def test_manual_refresh_reconciles_old_thread_with_a_failed_connector(self):
+        servers = {'fixture': {'url': 'https://mcp.example.org/fixture'}}
+        route = json.loads(self.config.read_text())
+        route.update(v=2, permission_mode='workspace', reasoning_effort=None, instructions='', mcp_servers=servers)
+        self.config.write_text(json.dumps(route))
+        script_file = self.home / 'fake-script.json'
+        script = json.loads(script_file.read_text())
+        unavailable = {'data': [{'name': 'fixture', 'httpOrigin': 'https://mcp.example.org',
+                                 'runtimeStatus': 'failed'}]}
+        script['mcp_status_by_thread'] = {self.thread: {'fixture': unavailable}}
+        script_file.write_text(json.dumps(script))
+        self.open_topic('Work retained across the failed connector.')
+        self.request_refresh()
+
+        runner = self.runner()
+        replacement = runner.event('host_thread_replaced')['new_thread']
+        runner.event('host_turn_end', status='completed', thread=replacement)
+        self.assertFalse(self.pending())
+        requests = [(request.get('method'), request.get('params', {}))
+                    for row in self.wire() if (request := row.get('in'))]
+        self.assertIn(replacement, [params['threadId'] for method, params in requests if method == 'mcpServerStatus/list'])
+        self.assertIn(self.thread, [params['threadId'] for method, params in requests if method == 'thread/turns/list'])
+        self.assertEqual([params['threadId'] for method, params in requests if method == 'turn/start'], [replacement])
+        self.stopped_cleanly(runner)
+
     def test_recovery_activates_and_delivers_with_a_matching_connector_needing_sign_in(self):
         route = json.loads(self.config.read_text())
         names = ('drive', 'calendar', 'mail')
@@ -291,7 +569,7 @@ class RefreshHost(HostCase):
         self.open_topic('Wait for the replacement connector.')
         self.request_refresh()
         first = self.runner()
-        first.event('host_recovery_waits', reason='mcp_settings_not_applied')
+        first.event('host_recovery_waits', reason='mcp_status_invalid')
         destination = {'kind': route['kind'], 'protocol_version': 1,
                        'codex_home': route['codex_home'], 'thread_id': self.thread}
         pin = self.store.resolve_hosted_route(AGENT, destination)
@@ -300,10 +578,16 @@ class RefreshHost(HostCase):
         new_thread, = set(threads) - {self.thread}
         self.assertTrue(threads[new_thread]['persisted'])
         self.stopped_cleanly(first)
-        script_file.write_text(json.dumps(script))
+        # Retry the original delivery without manufacturing another wake.
+        self.assertEqual(len(self.pending()), 1)
+        with sqlite3.connect(str(self.db)) as db:
+            db.execute("UPDATE recipient_schedule SET next_due_ms=0 WHERE recipient_id=?", (AGENT,))
+        script_file.write_text(json.dumps(dict(script, turns=self.turns * 2)))
         second = self.runner()
-        self.post('Work after repairing the replacement connector.')
         second.event('host_thread_replaced', new_thread=new_thread)
+        second.event('host_turn_end', status='completed', thread=new_thread)
+        self.assertFalse(self.pending())
+        self.post('Work after repairing the replacement connector.')
         second.event('host_turn_end', status='completed', thread=new_thread)
         self.assertFalse(self.pending())
         self.stopped_cleanly(second)

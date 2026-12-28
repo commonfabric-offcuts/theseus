@@ -25,6 +25,15 @@ import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { shareLinksFrom } from '../web/links.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+test('863 an unloaded rail row never presents an unchecked archived count', () => {
+  const body = app.match(/function railDossierMenu\(item, anchor, choose, notice\) \{([\s\S]*?)\n\}/)[1];
+  const menu = new Function('item', 'topic', 'views', 'document', 'window', 'firstCoverMenuItem', 'sharedMessageMenuItems',
+    'anchor', 'choose', 'notice', body);
+  const item = { id: 'root', topic_id: 'elsewhere', stack_position: { below: true, member_count: 3 } };
+  const choices = menu(item, { id: 'here' }, { messages: new Map() }, {}, {}, () => null,
+    (_item, { remote }) => stackMenuItems(remote.stack, remote.choose).first, null, () => {});
+  assert.equal(choices.find(choice => choice.key === 'aside').label, 'Bring back dossier');
+});
 const contextCode = app.slice(app.indexOf('function messageContextMenu('), app.indexOf('// The link names the message'));
 function headerFixture() {
   const r = renderer799();
@@ -300,12 +309,13 @@ test('863 id commands stay in place, fence the named record and keep one request
   assert.equal(f.doc.defaultView.location.href, href);
 });
 
-for (const label of ['Archive', 'Bring back']) {
-  test('863 a stale unstarred rail row hands ' + label + ' to the focused feed menu without sending', async () => {
+for (const action of ['Archive', 'Bring back']) {
+  test('863 a stale unstarred rail row hands ' + action + ' to the focused feed menu without sending', async () => {
+    const label = action + ' dossier';
     const f = railFixture(), requests = [], destinations = [], arrivals = [];
     // The row was listed while starred, but another device removed its star.
     f.item.acts.starred = false; f.item.stack_position.starred = [];
-    f.item.stack_position.below = label === 'Bring back';
+    f.item.stack_position.below = action === 'Bring back';
     f.handles.api = { command: async request => { requests.push(request); return { status: 'committed' }; } };
     f.outline.dossiers = { refresh() {} };
     f.handles.dossierMenu = (item, _row, choose) => stackMenuItems({ position: true, below: item.stack_position.below },

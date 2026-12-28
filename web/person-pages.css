@@ -371,6 +371,7 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   background:none; color:var(--muted); font-size:1.25rem;
 }
 #messages[data-direct] #inline-send { grid-column:3; background:var(--dm-own); color:var(--dm-own-text); opacity:1; font-weight:650 }
+body[data-people-session] #messages[data-direct] #inline-send:disabled { background:var(--soft); color:var(--muted) }
 #messages[data-direct] #inline-send > span { display:none }
 #messages[data-direct] #inline-send::before { content:'↑' }
 @media(max-width:760px) {

@@ -47,6 +47,12 @@ export const configureQuestionStates = value => { states = value; };
 export const questionOf = item => states ? states.of(item) : item?.removal ? null : item?.question;
 export const currentQuestionCover = (cover, topicId) => states?.cover(cover, topicId) ?? cover;
 
+// A large group is a notice. Wrappers must not replace omitted actions with their own.
+export const isDismissOnlyChat = row => row?.group_chat && row.options?.length === 1;
+export const hasDismissOnlyChat = (rows, viewer) => rows?.some(row => row.actor_id === viewer && isDismissOnlyChat(row));
+export const isDismissOnlyMessage = (item, viewer) => Boolean(item?.question &&
+  hasDismissOnlyChat(questionOf(item)?.choice_rows, viewer));
+
 export function coverWithChoices({ cover, cover_revision, answered_choices, answered_choices_at_ms } = {}) {
   if (!answered_choices?.length) return cover ?? null;
   return { ...(cover ?? { revision: cover_revision }), waiting: cover?.waiting ?? [],
