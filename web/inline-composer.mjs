@@ -354,7 +354,7 @@ export class InlineComposer {
         this.addressAgentDay(editor);
         this.callbacks.edit(editor, this.presentation);
         if (this.bar.panel === 'who') this.paintRecipients();
-        this.paintStatus({ choiceLast: true });
+        this.paintStatus({ clearChoiceWithoutEditor: true });
         this.images?.update();
         this.destinationPick?.update();
       },
@@ -992,7 +992,7 @@ export class InlineComposer {
       if (currentRead()) this.paintStatus();
     }
   }
-  paintKind({ choiceWord, choiceLast = false, signedOut = false } = {}) {
+  paintKind(choiceWord) {
     const mode = this.mode ?? this.kind;
     const searching = mode === 'search';
     const replying = mode === 'dossier-reply' && Boolean(this.dossierReply);
@@ -1067,16 +1067,12 @@ export class InlineComposer {
       note ? this.noteTarget ? 'Add a Notebook card' : 'New Notebook page' : 'New message'));
     paintAttribute(this.field, 'aria-label', agentLabel ?? (this.cardReply ? this.callbacks.replyLabel ?? 'Reply' :
       note ? 'Note' : 'New message'));
-    const destinationWord = this.conversation ? this.paintDestination(this.selectedPost()) : null;
-    // Show and typing used to finish with another choice paint. Activity
-    // finishes with the destination or sign-in word. Write only the winner.
-    const label = signedOut ? 'Sign in to send' : note ? (this.noteTarget ? 'Add card' : 'Start page')
-      : choiceLast ? choiceWord : destinationWord ?? choiceWord;
-    const word = label && this.$('send').querySelector('.send-word');
-    if (word) paintValue(word, 'textContent', label);
+    const selected = this.conversation && this.selectedPost();
+    if (this.conversation) this.paintDestination(selected);
+    this.paintSendWord(note ? (this.noteTarget ? 'Add card' : 'Start page') : choiceWord, selected);
   }
   paintDestination(selected) {
-    const { pending, sending, checking } = this.conversation;
+    const { pending, sending } = this.conversation;
     const chip = this.$('post-destination');
     paintValue(chip, 'hidden', !selected);
     if (selected) {
@@ -1086,8 +1082,18 @@ export class InlineComposer {
       paintAttribute(chip, 'aria-label', 'Clear destination ' + name);
       paintValue(chip, 'disabled', Boolean(pending || sending || this.postingSelected || this.waitingImageSend()));
     } else paintAttribute(chip, 'title', null);
-    if (!this.destinationMode()) return null;
-    return selected && pending && !sending && !checking && !this.postingSelected ? 'Retry send' : 'Send';
+  }
+  paintSendWord(choiceWord, selected = this.conversation && this.selectedPost()) {
+    const { pending, sending, checking } = this.conversation ?? {};
+    const retry = selected && pending && !sending && !checking && !this.postingSelected;
+    const label = this.editor?.peopleSignedOut ? 'Sign in to send' : retry ? 'Retry send' : choiceWord;
+    if (!label) return;
+    const send = this.$('send'), word = send.querySelector('.send-word');
+    if (!word) return;
+    // The visible word names the button in the same write. Only the direct
+    // dock hides it behind an arrow and needs a separate accessible name.
+    paintValue(word, 'textContent', label);
+    if (this.direct) paintAttribute(send, 'aria-label', label === 'Send' ? 'Send message' : label);
   }
   offerPages(error = null, p = this.presentation, editor = this.editor) {
     const jobs = this.pageJobs(editor).filter(job => job.id || job.starter.pending);
@@ -1287,7 +1293,7 @@ export class InlineComposer {
     host.append(this.root);
     this.setDirectName(name);
     this.bar.expand();
-    this.$('send').setAttribute('aria-label', 'Send message');
+    this.paintSendWord(this.$('send').querySelector('.send-word')?.textContent);
   }
   setDirectName(name) {
     if (!this.direct) return;
@@ -1364,7 +1370,7 @@ export class InlineComposer {
     this.resourceSent = sent;
     this.callbacks.edit(editor, p);
     this.paintRecipients();
-    this.paintStatus({ choiceLast: true });
+    this.paintStatus({ clearChoiceWithoutEditor: true });
   }
   popDestination(target, returnFocus) {
     if (!this.conversation || !this.admits() || this.agentDay) return;
@@ -1528,7 +1534,7 @@ export class InlineComposer {
     // As with Discuss, only the addressed opening can follow its confirmed send.
     this.resourceSent = onSent;
     if (hasWriting) this.callbacks.edit(editor, this.presentation);
-    this.paintRecipients(); this.paintStatus({ choiceLast: true });
+    this.paintRecipients(); this.paintStatus({ clearChoiceWithoutEditor: true });
     this.historyField?.refreshOffer();
     return true;
   }
@@ -1559,7 +1565,7 @@ export class InlineComposer {
       ? `To ${p.topic.title} · private` : `To ${p.topic.outcome_title ?? p.topic.title}`;
     if (keepOpen && this.selectedPost()) this.recoverConversationWriting();
     if (keepOpen && this.selectedPost()) this.checkSelectedPost();
-    this.drawEditor(); this.paintRecipients(); this.paintStatus({ choiceLast: true });
+    this.drawEditor(); this.paintRecipients(); this.paintStatus({ clearChoiceWithoutEditor: true });
     const request = this.requestedDestination;
     this.requestedDestination = null;
     if (request && keepOpen && this.sheet.open && request.opening === this.opening && this.mode === 'message')
@@ -1598,7 +1604,7 @@ export class InlineComposer {
     this.drawEditor();
     this.field.focus({ preventScroll: true });
     this.field.scrollTop = body ? this.field.scrollHeight : 0;
-    this.paintStatus({ choiceLast: true });
+    this.paintStatus({ clearChoiceWithoutEditor: true });
     return true;
   }
 
@@ -1738,10 +1744,7 @@ export class InlineComposer {
     const waitingForRecipient = !this.conversation?.pending?.target && choice.waitingForRecipient === true;
     paintValue(send, 'disabled', sendDisabled || editor.peopleSignedOut === true || waitingForRecipient);
     const label = sendWord(choice, names);
-    if (!inStatus) {
-      const word = send.querySelector('.send-word');
-      if (word) paintValue(word, 'textContent', label);
-    }
+    if (!inStatus) this.paintSendWord(label, selected);
     if (day) this.paintAgentDayTo(names);
     if (this.designPicker) this.paintDesign(names, readOnly, draft);
     return label;
@@ -1855,7 +1858,7 @@ export class InlineComposer {
       finally { if (control.isConnected) control.disabled = !this.admits(p, editor) || this.state().readOnly; this.paintStatus(); }
     }, id => uploads.preview(id));
   }
-  paintStatus({ choiceLast = false } = {}) {
+  paintStatus({ clearChoiceWithoutEditor = false } = {}) {
     const chip = this.wikiSubjectChip, subject = this.editor?.draft.wiki_subject;
     if (chip) {
       paintValue(chip, 'hidden', !subject || (this.mode ?? this.kind) !== 'message');
@@ -1870,7 +1873,7 @@ export class InlineComposer {
       }
     }
     if (!this.editor) {
-      if (choiceLast) this.paintChoice();
+      if (clearChoiceWithoutEditor) this.paintChoice();
       return;
     }
     const state = this.state(), editor = this.editor, active = this.admits();
@@ -1934,7 +1937,7 @@ export class InlineComposer {
     if (review) paintValue(versions, 'textContent', review.text);
     // Status updates do not touch text or caret, even when uploads finish.
     this.paintImages(); this.callbacks.renderPending(this.$('pending'), editor, this.presentation);
-    this.paintKind?.({ choiceWord, choiceLast, signedOut: !choiceLast && editor.peopleSignedOut });
+    this.paintKind?.(choiceWord);
   }
   async paste(event) {
     return pasteImages(event, files => this.addImages(files));
@@ -2173,7 +2176,7 @@ export class InlineComposer {
       const history = coverHistory ?? (historyScope ? { scope: historyScope } : null);
       const sent = this.callbacks.send(editor, p, archive, design, agentPageAddressee, choice.whisper ? names[0] : null, history);
       if (this.admits(p, editor) && editor.draft !== draft) {
-        this.drawEditor(); this.paintRecipients(); this.paintStatus({ choiceLast: true });
+        this.drawEditor(); this.paintRecipients(); this.paintStatus({ clearChoiceWithoutEditor: true });
         if (this.cardReply && this.root?.closest?.('#inline-center-dossier-reply')?.closest('#new-message-sheet')?.open)
           this.focusWritingEnd(this.field);
         else this.field.focus({ preventScroll: true });
