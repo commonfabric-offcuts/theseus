@@ -54,6 +54,9 @@ class Connection(sqlite3.Connection):
         for cursor in list(self._cursors):
             cursor.close()
         self._cursors.clear()
+        # Another connection can change ancestry without advancing either
+        # commit_seq or this handle's total_changes. No maps cross requests.
+        self.clear_dossier_author()
         if self.in_transaction:
             self.rollback()
         return not self.in_transaction and self.isolation_level is None and not self._request_function

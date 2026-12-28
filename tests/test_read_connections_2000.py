@@ -100,6 +100,38 @@ class ReadLeases(reader_fixture.ReaderCase):
             db.execute("SELECT name FROM actors WHERE id='owner'").fetchone()[0])), original)
         self.assertEqual(names, ['New name'])
 
+    def test_dossier_author_is_fresh_after_an_external_join_at_the_same_commit(self):
+        def broadcast(body):
+            fields = {'body': body, 'divergence_reason': 'A separate fixture broadcast.'}
+            return self.committed(self.command('message.post', fields, target={'topic_id': 't1'},
+                                               actor='agent-a'))['message_id']
+
+        def unread():
+            return self.store.view('owner', 'topic_unread', {'topic_id': 't1'})
+
+        self.sql("UPDATE topics SET creator_id='agent-a' WHERE id='t1'")
+        other = broadcast('Another dossier')
+        pending = broadcast('A pending broadcast')
+        self.committed(self.command('stack.join', {'into': self.opening['id']},
+                                    target={'message_id': pending}, expected={'join_revision': 0}))
+        with patch.object(self.store, '_view_topic_unread', wraps=self.store._view_topic_unread) as reads:
+            before = unread()
+            self.assertEqual(before['oldest_unread']['id'], pending)
+            # A separate writer changes the edge without changing Core's
+            # commit counter or the reader connection's total_changes.
+            self.sql("INSERT INTO message_acts(message_id,topic_id,seq,kind,owner,actor_id,revision,value,at_ms) "
+                     "SELECT message_id,topic_id,seq,kind,owner,actor_id,revision+1,?,at_ms+1 "
+                     "FROM message_acts WHERE kind='join' AND message_id=?",
+                     (json.dumps({'into': other}), pending))
+            after = unread()
+            self.assertEqual(reads.call_count, 2)
+            self.assertIs(reads.call_args_list[0].args[0], reads.call_args_list[1].args[0])
+        with closing(read_connections.Pool()) as fresh, fresh.serving():
+            reference = unread()
+        self.assertEqual(reference['commit_seq'], before['commit_seq'])
+        self.assertIsNone(reference['oldest_unread'])
+        self.assertEqual(after, reference)
+
     def test_epoch_then_inode_change_at_the_same_path(self):
         first = self.read()
         anchor = Path(self.binding['authority_path'])

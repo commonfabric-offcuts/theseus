@@ -256,7 +256,9 @@ def _connect(path, busy_ms=None, *, write=False, initializing=False, migrating=F
         # The words helper's SQL function, on every connection (message_edit.py).
         message_edit.register(db)
         register_answer_words(db)
-        register_dossier_author(db)
+        clear_dossier_author = register_dossier_author(db)
+        if pooled:
+            db.clear_dossier_author = clear_dossier_author
         # Reused names and fresh textual mentions use the same Unicode comparison.
         db.create_function('actor_name_key', 1, name_key, deterministic=True)
         db.create_function('wiki_record_key', 1, wiki_record_key, deterministic=True)
