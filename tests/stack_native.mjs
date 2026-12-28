@@ -7732,14 +7732,27 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await ringRead(g, grow, `${device} ${theme} grown`, 'long', { inWindow: false }, wrong);
         await shot(g, `stack-ring-grown-${device}-${theme}`);
       }
-      // Its bottom in view: the card in front covers the ring's bottom side. Scrolling the page can let a phone's light
-      // go in Safari's engine in this harness; then there is no ring to read, and that is said.
-      await scrolled(g, grow, true, 'el.scrollTop+c.getBoundingClientRect().bottom-innerHeight*.7');
-      if ((await lit(g)).includes(ids.long)) {
-        const bottom = await ringRead(g, grow, `${device} dark grown, its bottom in view`, 'long', { inWindow: false }, wrong);
-        assert.ok(bottom.under !== null, `${device}: the grown card's bottom edge was read: ${JSON.stringify(bottom.box)}`);
-      }
-      else observations.push({ name: 'stack lit ring grown, light let go on a scroll', engine, device });
+      // Show full holds the card's top until the next gesture. A scrollTop
+      // assignment alone can be undone by the next paint. Both harnesses
+      // support a native wheel at phone width, even without a finger drag.
+      const wheel = await g.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(grow)}),b=c.getBoundingClientRect();
+        const x=Math.round(b.left+7),y=Math.round(innerHeight/2);
+        return {x,y,hit:c.contains(document.elementFromPoint(x,y)),before:scrollY,deltaY:Math.round(b.bottom-innerHeight*.7)}})()`);
+      assert.ok(wheel.hit && wheel.deltaY > 0, `${device}: wheel over the grown reply: ${JSON.stringify(wheel)}`);
+      await g.send('Input.dispatchMouseEvent', {type:'mouseWheel',x:wheel.x,y:wheel.y,deltaX:0,deltaY:wheel.deltaY});
+      const motion = { name: 'grown reply wheel', engine, device, wheel };
+      observations.push(motion);
+      await until(async () => {
+        motion.after = await g.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(grow)});
+          return {page:scrollY,bottom:c.getBoundingClientRect().bottom,height:innerHeight}})()`);
+        return motion.after.page > wheel.before && motion.after.bottom + 3 < motion.after.height;
+      }, `${device}: the page scrolls to the grown reply's bottom edge`);
+      await atRest(g, grow);
+      assert.ok((await lit(g)).includes(ids.long), `${device}: the grown reply stays lit after the page scrolls`);
+      const bottom = await ringRead(g, grow, `${device} dark grown, its bottom in view`, 'long', { inWindow: false }, wrong);
+      assert.ok(!bottom.box.scrollsInPlace && bottom.box.scrollTop === 0 && bottom.box.overflow <= 1,
+        `${device}: only the page scrolled under the grown reply: ${JSON.stringify(bottom.box)}`);
+      assert.ok(bottom.under !== null, `${device}: the grown card's bottom edge was read: ${JSON.stringify(bottom.box)}`);
       await shot(g, `stack-ring-grown-bottom-${device}-dark`);
       assert.deepEqual(g.errors, []); await g.close();
       const p = await open(topic, device, topic, ids.root); await dossierOpen(p, device, ids.root);
@@ -8305,10 +8318,25 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     }
     // The starred dossier is now under its topic in the left outline. Its
     // canonical opening takes focus, with the Reader still closed.
-    await control({ method: 'stack_act', sender: facts.actor, kind: 'message.star', message_id: ids.root, operation_id: topic + '-star', args: { starred: true } });
+    const starred = await control({ method: 'stack_act', sender: facts.actor, kind: 'message.star', message_id: ids.root, operation_id: topic + '-star', args: { starred: true } });
+    assert.equal(starred.status, 'committed', 'Core saved the star on the opening');
     const s = await open(topic + '-star', 'laptop', topic, ids.root);
     if (await dossierLevel(s, ids.root) === 'open') await foldDossier(s, 'laptop', ids.root);
     await becomes(() => dossierLevel(s, ids.root), 'folded', 'the dossier begins at latest and unread');
+    // Desktop keeps each outcome's last disclosure. Only visible topic
+    // rows load their stars. navigation_topics seeds this topic in w1.
+    const outcome = '#outline .ol-outcome[data-workspace-id="w1"]';
+    const disclosure = outcome + ' > .ol-row > .ol-disclosure';
+    const parent = outcome + ` a[data-topic-id="${topic}"]`;
+    await until(() => s.evaluate(`!document.documentElement.hasAttribute('data-rails-reading') &&
+      !!document.querySelector(${JSON.stringify(disclosure)})`), 'the seeded outcome is in the outline');
+    if (await s.evaluate(`document.querySelector(${JSON.stringify(disclosure)}).getAttribute('aria-expanded')==='false'`)) {
+      await centre(s, disclosure); await atRest(s, disclosure);
+      await s.point(disclosure);
+    }
+    await until(() => s.evaluate(`!!document.querySelector(${JSON.stringify(parent)})?.getClientRects().length`),
+      'the parent topic is visible in the expanded outcome');
+    await centre(s, parent); await atRest(s, parent);
     const starRow = `#outline .ol-dossiers[data-parent-topic-id="${topic}"] .ol-dossier[data-dossier-id="${ids.root}"] .ol-dossier-words`;
     await becomes(() => s.evaluate(`[...document.querySelectorAll(${JSON.stringify(starRow)})].map(e=>e.textContent.startsWith('Cabin week: the plan.'))`), [true], 'the outline lists the starred opening under its topic exactly once');
     for (const level of ['folded', 'open']) {
