@@ -44,7 +44,7 @@ import { noteAt } from './press-note.mjs';
 import { reach } from './arrow-reach.mjs';
 import { glyph } from './glyphs.mjs';
 import {renderMessagePalette} from './message-palette.mjs';
-import { ARCHIVE_KEYS, CLOSE_IN_DOCK, FILE_TO_WIKI_KEYS, PUT_AWAY } from './stack-menu-items.mjs';
+import { ARCHIVE_KEYS, CLOSE_IN_DOCK, dossierArchiveLabel, FILE_TO_WIKI_KEYS, PUT_AWAY } from './stack-menu-items.mjs';
 import { listen, shell } from './in-place-navigation.mjs';
 import { panes } from './panes.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
@@ -1293,6 +1293,10 @@ export function messageMenuContains(host, target) {
   return Boolean(open?.root.contains(target) && host.contains(open.anchor));
 }
 
+export function refreshOpenBringBackLabel(press) {
+  open?.refreshBringBackLabel(press);
+}
+
 export function dismissMenuIn(host) {
   if (!open?.root.isConnected || open.rail !== host && !host.contains(open.anchor)) return false;
   open.close(true);
@@ -1341,6 +1345,8 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   const railSelection = sheet && phoneRailSelection(anchor);
   const select = selectRow && railSelection && railSelection.phoneItem(anchor);
   if (select) items = [...items, select];
+  const countedBringBack = items.find(item => item.bringBackCountCurrent);
+  let bringBackWords, bringBackDeferred = false;
   // Every item's glyph is drawn before anything changes on the page: an item that names none, or one nobody draws, opens nothing.
   const glyphs = items.map(item => item.swatches ? null : glyph(item.glyph, doc));
   open?.close(false);
@@ -1364,6 +1370,11 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   };
   const makeButton = (item, index) => {
     const button = element(doc, 'button', { type: 'button', textContent: item.label });
+    if (item === countedBringBack) {
+      button.textContent = '';
+      bringBackWords = doc.createTextNode(item.label);
+      button.append(bringBackWords);
+    }
     if (item.key) button.dataset.menuKey = item.key;
     button.disabled = Boolean(item.disabled);
     if (item.awaiting) button.setAttribute('aria-disabled', 'true');
@@ -1497,7 +1508,22 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   root.addEventListener('click', event => event.stopPropagation());
   doc.addEventListener('scroll', scrolled, true);
   let noticeWatch;
-  const menu = { anchor, root, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons.find(button => button.dataset.menuKey === select.key), settle(confirmed, words = '') {
+  function refreshBringBackLabel(press) {
+    if (open !== menu || !bringBackWords || bringBackDeferred || countedBringBack.bringBackCountCurrent()) return;
+    const button = buttons.find(button => button.dataset.menuKey === 'aside');
+    const label = dossierArchiveLabel(true, false);
+    if (!button || button.dataset.menuLabel === label) return;
+    // Keep the existing button and its action through a press and click.
+    if (press.within(button)) {
+      bringBackDeferred = true;
+      void press.over().then(() => { bringBackDeferred = false; refreshBringBackLabel(press); });
+      return;
+    }
+    bringBackWords.textContent = label;
+    button.dataset.menuLabel = label;
+    button.setAttribute('aria-label', label);
+  }
+  const menu = { anchor, root, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons.find(button => button.dataset.menuKey === select.key), refreshBringBackLabel, settle(confirmed, words = '') {
     if (open !== menu || !foot) return;
     if (confirmed) {
       const byKey = new Map(confirmed.map(item => [item.key, item]));

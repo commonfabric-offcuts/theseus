@@ -154,7 +154,7 @@ try {
           if (phone) await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           await press(trigger);
           if (action === 'menu') await press(page.getByRole('menu', { name: 'This dossier', exact: true })
-            .getByRole('menuitem', { name: 'Archive', exact: true }));
+            .locator('[data-menu-key=aside]'));
         }
         await start;
         result.phase = 'save held';

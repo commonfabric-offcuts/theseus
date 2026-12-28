@@ -206,9 +206,10 @@ def _archived(db, actor, topic, root, through, context, *, pending=None):
     if pending is not None:
         pending[root] = through
         return None
-    latest, newest_other, _ = _dossier_totals(db, actor, root, return_after=through if human else None)
+    latest, newest_other, count = _dossier_totals(db, actor, root, return_after=through if human else None)
     if human:
         context.setdefault("dossiers", {})[root] = (latest, newest_other)
+        context.setdefault("dossier_member_counts", {})[root] = count
     return newest_other is None or newest_other <= through
 
 

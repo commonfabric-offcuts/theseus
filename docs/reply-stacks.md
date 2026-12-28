@@ -1730,10 +1730,13 @@ A right swipe on its title bar (its head row, or the chevron) moves the
 dossier below More messages for you, on every device. Every message keeps
 its own fold gesture, the last one shown included, and so does a message
 placed on its own: it has no title bar, so a right swipe folds it where it
-was placed and moves nothing below More (item 472). The menu offers Move below More and Bring back above More,
-and so does the Reader's archive button beside the star, labelled with how
-many messages move with it, those of every stack drawn from the dossier
-(item 378, docs/reader.md);
+was placed and moves nothing below More (item 472). The menu and the Reader's
+archive button say "Archive dossier". Bring back includes a count when the
+current read proves the reader-visible total (item 378, docs/reader.md). Archived
+`stack_position` can carry `member_count` when Core already counted the
+canonical root, its visible replies and joined members. A position from a
+bounded window can omit that field. An unknown count leaves the action named
+"Bring back dossier".
 Command-Z undoes a move. The page's New message composer at rest sits just
 above More, under the last dossier shown above it (item 465). Existing unread messages and your own replies leave
 it there. A newer visible message from someone else brings it back for a person when it names them

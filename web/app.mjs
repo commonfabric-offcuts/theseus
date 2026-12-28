@@ -43,7 +43,7 @@ import { ReadNotices, displayRead, displayView } from './read-notices.mjs';
 import { CommandChecks } from './command-checks.mjs';
 import { panes } from './panes.mjs';
 import { fileDossierKey, readerMessageKey } from './pane-keys.mjs';
-import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
+import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, dossierArchiveLabel, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { consumeMenuRoute, contestedWikiTarget } from './menu-route.mjs';
 import { completionChoice, completionTarget, readCompletion } from './wiki-completion.mjs';
@@ -166,7 +166,7 @@ import { MeasurementsPage, OutcomeTargets, paintTopicTarget } from './targets.mj
 import { ToolPage, OutcomeTools, ToolsRail, TopicTools } from './skills.mjs';
 import { openDossierMove } from './dossier-move.mjs';
 import { MovedDossiers } from './moved-dossiers.mjs';
-import { MessageMenu, openMessageMenu, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
+import { MessageMenu, openMessageMenu, refreshOpenBringBackLabel, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
 import { openDossierTagPicker, railTagRowSelector } from './dossier-tag-picker.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
@@ -1172,11 +1172,13 @@ function placeSubmittedWriting(editor, item, placed) {
           }
           if (!Number.isSafeInteger(seq) || seq < 1) throw Error('The sent message could not be placed. Show the sent reply to try again.');
           const cursor = seq + 1;
+          const windowReadStart = views.windowKnowledge;
           const page = checkedView(await api.view('topic_messages', { topic_id: item.topicId, audience: 'all', direction: 'before', cursor, limit: 30 }, { ...options, timing }), bootstrap.instance_id);
-          return { page, cursor };
+          return { page, cursor, windowReadStart };
         }, current);
         if (!placement || !current()) return false;
-        if (!views.messagesPage(placement.page, { anchored: true, cursor: placement.cursor, draw: false })) return false;
+        if (!views.messagesPage(placement.page, { anchored: true, cursor: placement.cursor, draw: false,
+          windowReadStart: placement.windowReadStart })) return false;
       }
       if (views.messages.has(id)) regroup();
       views.paintMessages();
@@ -5696,6 +5698,7 @@ function feedOf() {
       refreshDossierCounts();
     },
     archiveCounts: () => views?.dossierPaging?.counts,
+    dossierCount: currentDossierActionCount,
     pageEnd: () => views?.dossierPaging ? windowGapHost : null,
     readCoverRevisions: args => readRecordCover('dossier_cover_revisions', args),
     readCoverRevision: args => readRecordCover('dossier_cover_revision', args),
@@ -5715,7 +5718,7 @@ function feedOf() {
     hold: (paint, act, options) => keepListAnchor(paint, act, options), navigate: () => releaseTopArrivals(), press: pressHold,
     status, line: () => pageToasts ? pageToasts.textFor(stackFeed) : $('app-status'), reread: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); }, reply: (id, card) => run(() => replyInCard(id, card)),
     thumb: (item, on) => menu?.thumb(item, on), thumbPending: id => reactions?.pending.get(id) ?? null,
-    redrawn: () => { paintReaderStar(); paintReaderAside(); paintReaderTitle(); paintMessageUpdates(); }, home: $('new-message-sheet'),
+    redrawn: () => { paintReaderStar(); paintReaderAside(); paintReaderTitle(); paintMessageUpdates(); refreshOpenBringBackLabel(pressHold); }, home: $('new-message-sheet'),
     replyToDossier: (item, anchor) => run(() => openDossierReply(item, anchor)),
     canReplyToDossier: () => !topic?.archived && !topicUnavailable && !outcomeReached,
     menu: openTopicDossierMenu,
@@ -7123,23 +7126,46 @@ function starFromReader() {
 }
 // The archive button beside the star (item 378): Archive for the
 // dossier the message is in, the same act as ⋯'s (StackFeed.setAside), with
-// the count of the messages that go with it (StackFeed.asideOffer); Bring back once it is
+// an exact count when available (StackFeed.asideOffer); Bring back once it is
 // there, pressed. Only for a message the page's stacks hold, as ⋯ offers it.
 function readerAside() {
   const item = readerFeedItem();
   return item && views.messages.has(item.id) ? stackFeed.asideOffer(item.id) : null;
 }
+function currentDossierActionCount(position) {
+  if (!position.below || authorityReviewPending() ||
+      freshness && (freshness.stopped || freshness.disposed || freshness.failures ||
+      freshness.hasUnclassifiedContent() || [...freshness.dirty.keys()].some(key =>
+        ['availability', 'topic', 'messages', 'acts', 'dossier_move'].includes(key) ||
+        /^(whisper|removal|withdrawal):/.test(key)))) return null;
+  return views?.confirmedArchiveCount(position) ?? null;
+}
+function refreshArchiveCounts() {
+  if (retired) return;
+  if (reader?.dialog?.open) paintReaderAside();
+  refreshOpenBringBackLabel(pressHold);
+}
+let readerAsideDeferred = false;
 function paintReaderAside() {
-  const button = $('reader-aside'), offer = readerAside();
+  // Pointerup can flush another feed paint before click reaches the badge.
+  if (readerAsideDeferred || retired) return;
+  const button = $('reader-aside');
+  if (pressHold.within(button)) {
+    readerAsideDeferred = true;
+    void pressHold.over().then(() => { readerAsideDeferred = false; paintReaderAside(); });
+    return;
+  }
+  const offer = readerAside();
   const root = readerFeedItem()?.stack_position?.root_id;
   const placement = root && singleDossier?.enabled && singleDossier.placement(root);
   $('reader-closed').hidden = placement !== 'closed' && placement !== 'kept';
   button.hidden = !offer;
   if (!offer) return;
-  const words = `${offer.below ? 'Bring back' : 'Archive'}: ${offer.count} ${offer.count === 1 ? 'message' : 'messages'}`;
-  // The number kept where it has not changed, as the star's glyph is (paintReaderStar).
-  const count = button.querySelector('.aside-count'), shown = String(offer.count);
+  const words = dossierArchiveLabel(offer.below, false, offer.count);
+  const count = button.querySelector('.aside-count');
+  const shown = offer.below && Number.isSafeInteger(offer.count) && offer.count > 0 ? String(offer.count) : '';
   if (count.textContent !== shown) count.textContent = shown;
+  count.hidden = !shown;
   button.setAttribute('aria-pressed', String(offer.below));
   button.setAttribute('aria-label', words);
 }
@@ -8712,7 +8738,9 @@ function runDossierMenuChoice(id, key, label, anchor) {
   if (retired || topicUnavailable) return false;
   const item = views?.messages.get(id);
   if (!item || item.topic_id !== topic?.id) return false;
-  const choice = messageMenuItems(item, null, anchor).find(choice => (choice.key ?? choice.label) === key && choice.label === label);
+  const actionLabel = text => key === 'aside' ? text.replace(/(?: dossier|: \d+ messages?)$/, '') : text;
+  const choice = messageMenuItems(item, null, anchor).find(choice =>
+    (choice.key ?? choice.label) === key && actionLabel(choice.label) === actionLabel(label));
   if (!choice || choice.disabled) return false;
   choice.act(); return true;
 }
@@ -11491,6 +11519,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       } else desktopTopicBar?.setKnowledgeCount(null);
     },
     changeGap: () => {
+      views.forgetArchiveCounts();
       topicPins?.changed();
       refreshRunReplies(document);
       shell.fileChangesGap();
@@ -11519,7 +11548,8 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
           ? [{ key: 'wiki_discussions', version: item.seq }] : []),
         ...views.keys(item),
       ];
-    }, refreshKeys, status: updateStatus, lagStatus: lagging => {
+    }, refreshKeys, contentPending: refreshArchiveCounts,
+    status: state => { updateStatus(state); refreshArchiveCounts(); }, lagStatus: lagging => {
       updatesLagging = lagging;
       paintUpdateNotice();
     }, live,
@@ -12472,6 +12502,7 @@ async function initialize() {
   } : null;
   views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews,
     invalidate: (key, version, force) => freshness?.invalidate(key, version, force),
+    archiveCountChanged: refreshArchiveCounts,
     requestRefresh: options => freshness?.request(options), holds, reading, actMessages: feedMessages, audienceChanged, arrived: items => {
     visitNew.arrive(items);
     // Keep live arrivals until the feed paints, including during a held press.

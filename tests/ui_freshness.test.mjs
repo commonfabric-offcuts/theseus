@@ -40,6 +40,26 @@ const actorPage = (seq, items = [], baseline = false) => ({ instance_id: 'i1', s
   baseline, items, has_more: false, continuation: null, checkpoint: actorCursor(seq), covered_versions: {},
 });
 
+test('1966 an open count loses its proof before a stalled read or the first quiet retry', async () => {
+  const changes = deferred(), events = [];
+  const { f, states } = fixture({
+    actorCheckpoint: actorCursor(0),
+    api: { view: () => changes.promise },
+    contentPending: () => events.push([f.hasUnclassifiedContent(), f.failures, [...f.dirty.keys()]]),
+  });
+  try {
+    f.invalidate('acts', 3);
+    assert.deepEqual(events.shift(), [false, 0, ['acts']]);
+    f.forget('acts');
+    const pending = f.request({ contentChanged: true });
+    assert.deepEqual(events.shift(), [true, 0, []]);
+    changes.reject(Object.assign(Error('offline'), { code: 'SERVER_BUSY' }));
+    await pending;
+    assert.deepEqual(events, [[true, 1, []]]);
+    assert.deepEqual(states, [], 'the regular delay notice stays quiet on the first retry');
+  } finally { f.dispose(); }
+});
+
 test('1170 the lag notice survives quiet cancellations and foreground supersession until catch-up', async () => {
   const record = [], first = deferred(), second = deferred(), third = deferred();
   const answers = [first, second, third];
