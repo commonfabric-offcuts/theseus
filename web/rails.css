@@ -1051,7 +1051,7 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
    baseline so the topics and folders above and below it stay put. */
 #outline .ol-topics { position:relative }
 #outline :is(.ol-topics,.ol-folder)>.ol-rail-rename {
-  position:absolute;z-index:3;margin:0;transform:translateY(-50%);gap:0
+  position:absolute;z-index:var(--rail-rename-z-index,3);margin:0;transform:translateY(-50%);gap:0
 }
 #outline .ol-rail-rename[hidden] { display:none }
 #outline .ol-rail-rename input {
@@ -1059,7 +1059,7 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   min-width:0;max-width:none;padding:0 0 0 1px;line-height:normal;font:inherit;border-radius:.35rem
 }
 #outline .ol-folder-draft-status {
-  position:absolute;inset-block-start:0;inset-inline-end:.15rem;z-index:4;
+  position:absolute;inset-block-start:0;inset-inline-end:.15rem;z-index:var(--rail-rename-feedback-z-index,4);
   padding:0 .25rem;border:0;background:transparent;opacity:.6
 }
 #outline .ol-folder-draft-error:not([hidden]) {
@@ -1076,7 +1076,7 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 /* A wide root row can keep the retry beside the name without moving another draft. */
 @container (min-width:14rem) {
   #outline .ol-folder:not(.ol-folder-body .ol-folder) > .ol-folder-draft-error:not([hidden]) {
-    position:absolute;inset-block:0;inset-inline-end:.15rem;z-index:4;margin:0
+    position:absolute;inset-block:0;inset-inline-end:.15rem;z-index:var(--rail-rename-feedback-z-index,4);margin:0
   }
   #outline .ol-folder:not(.ol-folder-body .ol-folder)[data-folder-draft][data-folder-draft-error] > .ol-rail-rename {
     max-width:calc(100% - 6.5rem)
@@ -1204,6 +1204,7 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 /* The phone drawer scrolls as one tree. Keep the rail-wide wait button
    above both columns and below the fixed Close control. */
 @media(max-width:760px),(pointer:coarse){
+  #rail{--rail-rename-z-index:1;--rail-rename-feedback-z-index:2}
   #rail:not(.open) .ol-for-you{display:none}
   #rail.open:has(.ol-for-you){scroll-padding-top:calc(var(--drawer-top,.8rem) + var(--ol-for-you-height,60px) + .25rem)}
   #rail .ol-for-you{

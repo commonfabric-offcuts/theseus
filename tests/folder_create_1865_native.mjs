@@ -8,11 +8,36 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const [output, engine = 'chromium', phase = 'candidate', viewport] = process.argv.slice(2);
 const browsers = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
+const headerProbe = phase === 'rename-header';
 const checkDepthPaths = ['local-refusals', 'recovered-refusals'].includes(phase);
 const checkReload = checkDepthPaths || phase === 'recovered-create-rename';
-const widths = viewport ? [Number(viewport)] : checkReload ? [1280, 390] : [390, 1280];
+const widths = viewport ? [Number(viewport)] : headerProbe ? [390] : checkReload ? [1280, 390] : [390, 1280];
 assert.ok(widths.every(width => width === 390 || width === 1280), 'choose a supported viewport width');
 const report = [];
+
+// Deliberately scroll the actual editor behind the sticky header, then hit
+// test each overlap. Locator clicks would scroll the controls into view.
+function probeStickyRename(input) {
+  return input.evaluate(async field => {
+    const rail = field.closest('#rail');
+    const header = rail.querySelector('.ol-for-you');
+    rail.scrollTop += field.getBoundingClientRect().top - header.offsetHeight / 4;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const { top, bottom, left, right } = header.getBoundingClientRect();
+    const overlap = control => {
+      if (!control) return null;
+      const bounds = control.getBoundingClientRect();
+      const lo = Math.max(top, bounds.top, 0), hi = Math.min(bottom, bounds.bottom, innerHeight);
+      const start = Math.max(left, bounds.left, 0), end = Math.min(right, bounds.right, innerWidth);
+      if (lo >= hi || start >= end) return null;
+      const hit = document.elementFromPoint((start + end) / 2, (lo + hi) / 2);
+      return { headerOnTop: header.contains(hit), controlOnTop: control.contains(hit), pixels: hi - lo };
+    };
+    const retry = field.closest('.ol-folder').querySelector('.ol-folder-draft-retry');
+    return { sticky: header.hasAttribute('data-stuck'), field: overlap(field), retry: overlap(retry) };
+  });
+}
+
 await mkdir(output, { recursive: true });
 const browser = await browsers[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 try {
@@ -36,6 +61,13 @@ try {
         args: { name: 'Parent' }, operation_id: 'folder-1865-parent' });
       assert.equal(seed.status, 'committed');
       const parentId = seed.result.folder.id;
+      if (phone && (headerProbe || phase === 'recovered-refusals')) {
+        for (let index = 1; index <= 28; index++) {
+          const added = await control({ method: 'folder', kind: 'folder.create', target: { workspace_id: 'w1' },
+            args: { name: 'Folder ' + index }, operation_id: 'folder-1865-scroll-' + index });
+          assert.equal(added.status, 'committed');
+        }
+      }
       const parents = [parentId];
       let followingFolder;
       if (checkDepthPaths) {
@@ -100,6 +132,15 @@ try {
       if (!phone) await parent.locator(':scope > .ol-folder-name').hover();
       await parent.waitFor();
       const editor = page.getByRole('textbox', { name: 'Folder name', exact: true }).and(page.locator(':focus'));
+      if (headerProbe) {
+        await press(rootAdd);
+        await editor.waitFor();
+        row.renameHeader = await probeStickyRename(editor);
+        await page.screenshot({ path: join(output, 'rename-header-' + width + '.png') });
+        assert.ok(row.renameHeader.sticky && row.renameHeader.field, JSON.stringify(row.renameHeader));
+        assert.deepEqual(row.faults, []);
+        continue;
+      }
       const command = (kind, predicate = () => true) => page.waitForResponse(response =>
         response.url().endsWith('/api/command') && response.request().postDataJSON().kind === kind
           && predicate(response.request().postDataJSON()));
@@ -400,6 +441,22 @@ try {
           const retryRow = workspace.locator(kind === 'folder.create'
             ? '.ol-folder[data-folder-draft]:not([data-folder-id])'
             : `.ol-folder[data-folder-draft][data-folder-id="${original.target.folder_id}"]`);
+          if (kind === 'folder.rename') {
+            await retryRow.waitFor();
+            const loading = workspace.locator('.ol-folder-loading:visible');
+            const before = await loading.count();
+            await loading.first().waitFor({ state: 'hidden' });
+            row.recoveryLoading = { before, settled: await loading.count() };
+            assert.equal(row.recoveryLoading.settled, 0);
+            if (phone) {
+              const field = retryRow.getByRole('textbox', { name: 'Folder name', exact: true });
+              row.renameHeader = await probeStickyRename(field);
+              await page.screenshot({ path: join(output, 'recovered-rename-header-' + width + '.png') });
+              assert.ok(row.renameHeader.sticky && row.renameHeader.field?.headerOnTop
+                && row.renameHeader.retry?.headerOnTop, JSON.stringify(row.renameHeader));
+              await retryRow.evaluate(row => row.scrollIntoView({ block: 'center', behavior: 'instant' }));
+            }
+          }
           const retry = await checkRetry(retryRow, name, rejected.error.message, kind);
           if (kind === 'folder.create') await checkDepth('restored-create');
           if (parentId) {
