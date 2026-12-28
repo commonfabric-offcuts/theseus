@@ -325,6 +325,99 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
     });
   }
 
+  // The recovery cases exercise the actual footer, including its native Tab stop.
+  // A saved Deep dive choice can already have exposed it on the next visit.
+  const recoverySheet = async (p, device, topic, root, phase) => {
+    const where = scope('sheet', root), toggle = where + ' > .cover-deep-row > .cover-deep-toggle';
+    const inspect = () => p.evaluate(`(()=>{
+      const button=document.querySelector(${JSON.stringify(toggle)}), sheet=button?.closest('.dossier-cover');
+      const glyph=sheet?.querySelector('.cover-footer .cover-refresh-glyph'), body=glyph?.closest('.cover-deep-body');
+      if(!body||sheet.querySelectorAll('.cover-refresh-glyph').length!==1)return null;
+      const {x,y,width,height}=glyph.getBoundingClientRect(), active=document.activeElement;
+      return {root:sheet.closest('.reply-stack').dataset.stack,controls:button.getAttribute('aria-controls'),body:body.id,
+        expanded:button.getAttribute('aria-expanded'),hidden:body.hidden,box:{x,y,width,height},
+        focus:{tag:active?.tagName,id:active?.id,className:active?.className}};
+    })()`);
+    const before = await until(inspect, 'the recovery footer is mounted under its own Deep dive');
+    observations.push({ name: 'item 738 before Deep dive', topic, phase, before });
+    assert.equal(before.root, root);
+    assert.ok(before.body && before.controls === before.body, 'Deep dive controls this refresh footer');
+    assert.equal(before.expanded, String(!before.hidden));
+    if (before.hidden) {
+      assert.deepEqual([before.box.width, before.box.height], [0, 0], 'closed footer has no hit box');
+      await centre(p, toggle);
+      await press(p, inputFor(device), toggle);
+    }
+    const after = await until(async () => {
+      const next = await inspect();
+      return next?.expanded === 'true' && !next.hidden && next.box.width && next.box.height && next;
+    }, 'the same dossier exposes its refresh target');
+    assert.equal(after.root, root);
+    assert.ok(after.body && after.controls === after.body);
+    await centre(p, where + ' ' + CONTROL);
+    geometry(await look(p, where), device);
+    return where;
+  };
+
+  // Typed requests have a timed activity line and no message link. Keep the
+  // legacy link assertions in pendingShape and the old-message test in 829.
+  const recoveryPending = async (p, device, where, root, original) => {
+    const activity = await until(() => p.evaluate(`(()=>{
+      const sheet=document.querySelector(${JSON.stringify(where)}), glyph=sheet?.querySelector('.cover-footer .cover-refresh-glyph');
+      const lines=sheet?.querySelectorAll('.refresh-request-line'), line=lines?.[0], time=line?.querySelector('time');
+      if(glyph?.tagName!=='SPAN'||!time?.getClientRects().length||sheet.querySelector('.cover-refresh-status')?.textContent)return null;
+      return {count:lines.length,words:line.textContent,ms:time.dataset.ms,stamp:time.dateTime,shown:time.textContent,
+        sameTarget:!!line.dataset.coverRefresh&&line.dataset.coverRefresh===glyph.closest('.cover-refresh')?.dataset.coverRefresh,
+        link:!!glyph.closest('a,[role="link"]')||!!glyph.querySelector('a,[role="link"]'),
+        label:glyph.getAttribute('aria-label'),dots:glyph.querySelector('.item-waiting')?.getAttribute('aria-label')};
+    })()`), 'pending span and timed line appear together with the error cleared');
+    const { sent, receipts } = original ?? await until(() => p.evaluate(
+      'window.coverReceipts.length && ({sent:window.coverSends, receipts:window.coverReceipts})'
+    ), 'the fixture captured the actual Core receipt');
+    assert.equal(sent.length, 1);
+    assert.equal(receipts.length, 1);
+    const [request] = sent, [receipt] = receipts;
+    const { refresh, root_id, cover_revision } = await read(root);
+    assert.equal(root_id, root);
+    assert.equal(request.kind, 'stack.cover_refresh');
+    assert.equal(request.target.message_id, root);
+    assert.equal(receipt.status, 'committed');
+    assert.equal(receipt.recorded, true);
+    assert.equal(receipt.kind, request.kind);
+    assert.equal(receipt.instance_id, request.instance_id);
+    assert.equal(receipt.operation_id, request.operation_id);
+    assert.equal(receipt.result.message_id, root);
+    assert.deepEqual(receipt.result.refresh, refresh, 'same pending request in the receipt and current cover');
+    assert.equal(refresh.state, 'pending');
+    assert.match(refresh.request_id, /^rq-[0-9a-f]{32}$/);
+    assert.equal(refresh.request_message_id, undefined);
+    assert.equal(refresh.operation_id, request.operation_id);
+    assert.equal(refresh.root_id, root);
+    assert.equal(refresh.by, facts.actor);
+    assert.equal(refresh.recipient, 'aim-core');
+    assert.equal(refresh.observed_revision, request.expected.cover_revision);
+    assert.equal(refresh.observed_revision, cover_revision);
+    assert.equal(activity.count, 1);
+    assert.equal(activity.sameTarget, true);
+    assert.equal(activity.link, false);
+    assert.ok(activity.shown.trim());
+    assert.equal(activity.ms, String(refresh.at_ms));
+    assert.equal(activity.stamp, new Date(refresh.at_ms).toISOString());
+    assert.equal(activity.words, `You asked ${refresh.recipient} to refresh the cover · ${activity.shown}`);
+    assert.equal(activity.label, `Awaiting ${refresh.recipient}’s new cover`);
+    assert.equal(activity.dots, activity.label);
+    const state = await look(p, where);
+    assert.equal(state.tag, 'SPAN');
+    assert.equal(state.href, null);
+    assert.equal(state.pending, 'true');
+    assert.equal(state.status, '');
+    assert.equal(state.dots, 3);
+    assert.deepEqual(state.animation, Array(3).fill(state.reduced ? 'none' : 'item-waiting'));
+    geometry(state, device);
+    observations.push({ name: 'item 738 pending recovery', root, refresh, activity, state });
+    return { sent, receipts };
+  };
+
   for (const device of ['laptop', 'phone-320', 'phone-375', 'phone']) for (const theme of ['light', 'dark']) {
     for (const failure of ['offline', 'storage', 'unavailable', 'missing', 'readonly', 'lost']) await check(`reading item 738 ${failure} ${device} ${theme}: honest failure, exact retry and unchanged cover`, async () => {
       const topic = `refresh738-${failure}-${device}-${theme}`, ids = await setup(topic);
@@ -353,21 +446,19 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
           await show(p, device, topic, ids, 'sheet');
           assert.deepEqual(p.errors, []); return;
         }
-        const where = await show(p, device, topic, ids, 'sheet');
+        const where = await recoverySheet(p, device, topic, ids.root, 'initial');
         if (failure === 'offline' || failure === 'lost') await p.evaluate(`window.coverGate=${JSON.stringify(failure)}`);
         await activate(p, device, where + ' ' + CONTROL, device === 'laptop');
         if (failure === 'lost') {
           await until(async () => (await read(ids.root)).refresh?.state === 'pending', 'lost transport response still has a real Core pending record');
-          await until(async () => { const state = await look(p, where); return state.tag === 'A' && state.status === ''; }, 'Core read reconciles the actual lost receipt');
-          pendingShape(await look(p, where));
+          const { sent, receipts } = await recoveryPending(p, device, where, ids.root);
           await assertWriting(p, 'sheet', heldWriting, 'lost response preserves exact writing and To');
-          const sent = await p.evaluate('window.coverSends'), receipts = await p.evaluate('window.coverReceipts');
-          assert.equal(sent.length, 1); assert.equal(receipts.length, 1); assert.equal(receipts[0].status, 'committed');
           assert.deepEqual(originalCover(await read(ids.root)), originalCover(before));
           await capture(p, topic + '-lost-response');
           await p.close(); p = await open(topic + '-reload', device, topic, ids.root, GATE);
           await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
-          await show(p, device, topic, ids, 'sheet'); pendingShape(await look(p, where));
+          await recoverySheet(p, device, topic, ids.root, 'lost reload');
+          await recoveryPending(p, device, where, ids.root, { sent, receipts });
           await assertWriting(p, 'sheet', heldWriting, 'lost response reload preserves writing and To');
           assert.equal(await p.evaluate('window.coverSends.length'), 0, 'reload reconciles without a duplicate prompt');
           await capture(p, topic + '-reload');
@@ -387,7 +478,7 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
         const sent = await p.evaluate('window.coverSends');
         await p.close(); p = await open(topic + '-reload', device, topic, ids.root, GATE);
         await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
-        await show(p, device, topic, ids, 'sheet');
+        await recoverySheet(p, device, topic, ids.root, 'refusal reload');
         await assertWriting(p, 'sheet', heldWriting, 'refused reload preserves exact writing and To');
         if (failure === 'readonly') { await end('open'); closed = false; }
         if (failure === 'unavailable') {
@@ -397,11 +488,16 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
         // Read-only storage failure made no envelope. An unconfirmed transport
         // request retains its original operation, authority and revision.
         {
+          // The desktop footer accepts pointer input while the cover is hovered.
+          if (device === 'laptop') {
+            await centre(p, where + ' ' + CONTROL);
+            const { x, y, width, height } = (await look(p, where)).box;
+            await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + width / 2, y: y + height / 2 });
+          }
           await activate(p, device, where + ' ' + CONTROL);
           await until(async () => (await read(ids.root)).refresh?.state === 'pending', 'deliberate retry records actual pending');
           if (failure === 'offline') assert.deepEqual(await p.evaluate('window.coverSends'), sent, 'reload retries the same complete envelope');
-          await until(async () => (await look(p, where)).tag === 'A', 'retry reaches durable activity');
-          pendingShape(await look(p, where));
+          await recoveryPending(p, device, where, ids.root);
           await assertWriting(p, 'sheet', heldWriting, 'exact retry preserves writing and To');
           await capture(p, topic + '-retry');
         }
