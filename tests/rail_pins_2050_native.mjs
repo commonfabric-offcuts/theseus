@@ -60,6 +60,10 @@ try {
       const named = await control({ method: 'stack_act', sender: actor, operation_id: 'name-harbor',
         kind: 'stack.name', message_id: root, args: { name: longName } });
       assert.equal(named.status, 'committed', JSON.stringify(named));
+      for (const body of ['Footbridge', 'Hill path', 'Wildflowers', 'Bird count', 'Picnic stops', 'Tide times'])
+        await pin('garden', await post('garden', body, orchard, 'person'), 'message');
+      // Keep the message in the opening preview on both visits, even after
+      // it has been read. Harbor separately exercises an off-page reply.
       const message = await post('garden', 'Meet by the plum trees.', orchard);
       const first = await post('harbor', 'Take the east path.', root);
       for (let n = 0; n < 32; n++) await post('harbor', 'Route note ' + n, first);
@@ -75,8 +79,6 @@ try {
             { actor_id: actor, text: question, options: ['Yes', 'No'], default: 'Yes', reason: null },
           ] } } });
       assert.equal(ask.status, 'committed', JSON.stringify(ask));
-      for (const body of ['Footbridge', 'Hill path', 'Wildflowers', 'Bird count', 'Picnic stops', 'Tide times'])
-        await pin('garden', await post('garden', body, orchard, 'person'), 'message');
       await pin('garden', ask.result.message_id, 'dossier');
       await pin('harbor', root, 'dossier');
       await pin('garden', message, 'message');
@@ -91,7 +93,6 @@ try {
         if (phone && !await page.locator('html[data-things-open]').count()) await page.locator('#things-open').tap();
         await dock.waitFor();
         if (!await dock.evaluate(el => el.open)) await press(dock.locator('.things-disclosure'));
-        await dock.locator('[data-open-notices]').waitFor();
         // KeyTree exposes every control in the open rail as a tree item.
         await section.getByRole('treeitem', { name: 'Show all 9', exact: true }).waitFor();
       };
@@ -105,8 +106,13 @@ try {
         await open();
         assert.equal(await page.evaluate(() => document.documentElement.dataset.look), look);
         assert.equal(await buttons.count(), 8);
-        assert.ok(await section.evaluate(node =>
-          Boolean(node.compareDocumentPosition(node.parentElement.querySelector('[data-open-notices]')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+        // Only Field notes has two standalone posts to group under Notices.
+        // Later visits start in Orchard plans, where Pinned stands alone.
+        if (visit === 0) {
+          await dock.locator('[data-open-notices]').waitFor();
+          assert.ok(await section.evaluate(node =>
+            Boolean(node.compareDocumentPosition(node.parentElement.querySelector('[data-open-notices]')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+        }
         assert.match(await buttons.first().getAttribute('aria-label'), /Meet by the plum trees/);
         assert.match(await buttons.nth(1).getAttribute('aria-label'), /Harbor route.*Harbor walks/);
         const ids = () => buttons.evaluateAll(rows => rows.map(row => JSON.parse(row.dataset.railPin)[2]));
