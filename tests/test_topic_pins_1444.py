@@ -234,6 +234,47 @@ class PicturePagePinsCase(ReaderCase):
         self.assertEqual([p["id"] for p in self.pins()], ["p", self.root])
         self.assertEqual(before, self.public_state())
 
+    def test_page_pin_projects_card_words_before_the_160_character_cut(self):
+        ids = ["c-%032x" % i for i in range(8)]
+        marker = "<!-- theseus-card: " + json.dumps({"id": ids[0], "aliases": ids[1:], "color": None}) + " -->"
+        self.assertGreater(len(marker), 160)
+        invalid = marker.replace("null", '"invalid"')
+        cases = [
+            ("~~~\rNotes\n" + marker + "\nPier", "~~~\rNotes\nPier"),
+            ("~~~\u2028Notes\n" + marker + "\nPier", "~~~\u2028Notes\nPier"),
+            ("~~~\u2029Notes\n" + marker + "\nPier", "~~~\u2029Notes\nPier"),
+            ("Pier\n\n" + marker + "\r", "Pier"),
+            ("~~~\r\n" + marker + "\r\n~~~", "~~~\r\n" + marker[:155]),
+            ("\ufeff" + marker + "\ufeff\n\nPier", "Pier"),
+            ("\x85" + marker, ("\x85" + marker)[:160]),
+            (marker + "\x85", marker[:160]),
+            ("x" * 155 + "\n" + " " * 8 + marker + "\nDock", "x" * 155 + "\nDock"),
+            ("\t\u00a0" * 500 + marker + "\n\nPier", "Pier"),
+            (" " * 170 + invalid, " " * 160),
+            (marker + "\n\n" + "Z" * 16000, "Z" * 160),
+            (marker + "\n\nAt the pier", "At the pier"),
+            ("Meet here\n\n" + marker, "Meet here"),
+            (marker, ""),
+            (marker + "\r\n\r\n" + "🌊" * 200, "🌊" * 160),
+            ("x" * 158 + "\n" + marker + "\nZ", "x" * 158 + "\nZ"),
+            ("x" * 159 + "\r\n\r\n" + marker, "x" * 159),
+            (marker + "\n\n" + marker + "\n\nHere", "\n\nHere"),
+            ("~~~\n" + marker + "\n~~~", "~~~\n" + marker[:156]),
+            (invalid, invalid[:160]),
+            ("<!-- theseus-card: {} -->", "<!-- theseus-card: {} -->"),
+        ]
+        for i, (body, _) in enumerate(cases):
+            item = "page-" + str(i)
+            self.committed(self.memory(item=item, title="Plan", body=body))
+            self.committed(self.page(item))
+        pins = {p["id"]: p for p in self.pins()}
+        for i, (_, expected) in enumerate(cases):
+            with self.subTest(case=i):
+                pin = pins["page-" + str(i)]
+                self.assertEqual(pin["title"], "Plan")
+                self.assertEqual(pin["excerpt"], expected)
+                self.assertNotIn("body", pin)
+
     def test_page_tile_uses_bounded_current_words_and_their_edit_time(self):
         self.committed(self.memory(item="note", body="Yesterday"))
         self.committed(self.page("note"))

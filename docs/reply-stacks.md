@@ -578,9 +578,11 @@ as their title. A table line uses the words from its cells.
   for a readable destination and carry no attachment name, size or content.
 - Notebook pages give the current title preview in `title` (up to 512
   characters, with `title_cut` for longer titles),
-  the first 160 characters in `excerpt`, the revision’s `edited_ms`, `revision`,
+  the first 160 characters of visible writing in `excerpt`, the revision’s `edited_ms`, `revision`,
   `scope_kind` (`topic` or `workspace`) and `scope_id`. A move within the
-  two eligible scopes follows the page. Deleted pages, pages moved out
+  two eligible scopes follows the page. The excerpt and expanded panel
+  omit valid card metadata outside code fences before clipping or counting
+  lines. If no writing remains, the tile keeps its title. Deleted pages, pages moved out
   of scope and pages the reader cannot read disappear.
 - Wiki pages give the current name in `title` (up to 512 characters), `title_cut`,
   the kind label in `page_kind` and the page’s original topic in `page_topic_id`.

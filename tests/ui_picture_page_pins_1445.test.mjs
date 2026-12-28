@@ -75,6 +75,21 @@ test('one summary keeps two pictures on a message, reused media and a page with 
   assert.deepEqual(f.rows(), [a, c, note]);
 });
 
+test('a metadata-only page keeps its title without another read until expansion', async t => {
+  const f = await fixture(t, [{ ...page, excerpt: '' }]);
+  const [note] = f.rows();
+  assert.equal(note.sheet.text, page.title);
+  assert.deepEqual(f.reads, [['topic_pins', { topic_id }]]);
+  const read = f.pins.read;
+  const body = '<!-- theseus-card: {"id":"c-' + 'a'.repeat(32) + '","aliases":[],"color":null} -->';
+  f.pins.read = async (...args) => ({ ...await read(...args), body });
+  await note.button.onclick();
+  assert.equal(note.heading.textContent, page.title);
+  assert.equal(note.panel.querySelector('.topic-pin-preview').text, '');
+  assert.match(note.panel.text, /0 lines/);
+  assert.deepEqual(f.reads, [['topic_pins', { topic_id }], ['memory_current', { item_id: page.id }]]);
+});
+
 test('the exact attachment and current page scope determine the first menu action', async t => {
   const { pins, writes } = await fixture(t);
   const file = { ...picture(), topic_id };

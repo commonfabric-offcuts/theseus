@@ -686,12 +686,17 @@ def register_dossier_author(db):
     snapshot = None
     ancestry, authors = {}, {}
 
+    def clear():
+        nonlocal snapshot
+        snapshot = None
+        ancestry.clear()
+        authors.clear()
+
     def author(actor, message_id, commit):
         nonlocal snapshot
         current = commit, db.total_changes
         if snapshot != current:
-            ancestry.clear()
-            authors.clear()
+            clear()
             snapshot = current
         if actor not in ancestry:
             ancestry[actor] = StackRoots(db, actor)
@@ -705,6 +710,7 @@ def register_dossier_author(db):
         return authors[root]
 
     db.create_function("dossier_author", 3, author)
+    return clear
 
 
 # The messages of the dossier :root heads that :actor can see ('' sees only those on the record): the root, the

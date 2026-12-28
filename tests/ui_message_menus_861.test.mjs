@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { hasDismissOnlyChat, isDismissOnlyMessage, questionOf } from '../web/question-state.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { renderer799 } from './fixtures/renderer799.mjs';
@@ -39,7 +40,7 @@ function fixture({ phone = false, below = false, starred = false, folded = false
     quote: () => calls.push(['quote']), toggleLayout: () => calls.push(['layout']), names: () => ['fixture-agent'], notice: error => calls.push(['notice', error.message]) };
   let menu;
   const steps = ['↑', '↓'].map(textContent => Object.assign(doc.createElement('button'), { textContent }));
-  const env = { personPage: null, ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, feedMessages: () => r.messages, views: null, messageWindows: null, dossierDestinations: () => [], location: { href: 'http://fixture/' },
+  const env = { hasDismissOnlyChat, isDismissOnlyMessage, questionOf, personPage: null, ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, feedMessages: () => r.messages, views: null, messageWindows: null, dossierDestinations: () => [], location: { href: 'http://fixture/' },
     window: { matchMedia: () => ({ matches: phone }) }, document: doc, stackFeed: feed, stackMenuItems, dossierReplyMenuItem, topicUnavailable: false, outcomeReached: false,
     topic: { id: 't-fixture' }, topicState:null, retired: false, registry, reader, messageEdit: null, pipelineRow: { on: true }, pipelineAddFor: null,
     bootstrap: { actor: 'fixture-human' }, messageEntries: new Map(), cardScroll: { clipped: () => true, showFull: () => calls.push(['full']) },
@@ -479,4 +480,15 @@ test('1495 the feed opening gets all pin actions while Reader keeps only This me
     reader[0].act();
   }
   assert.deepEqual(f.calls, ['pin-message', 'pin-message']);
+});
+
+test('1810 Record and Reader menus keep Reply on ordinary Asks and real group choices', () => {
+  const f = fixture();
+  for (const [group_chat, options, allowed] of [[true, ['Dismiss'], false], [false, ['Dismiss'], true],
+    [true, ['Read this chat', 'Not now'], true]]) {
+    f.item.question = { state: 'waiting', choice_rows: [{ group_chat, options, actor_id: 'fixture-human' }] };
+    const feed = f.methods.messageMenuItems(f.item, f.anchor);
+    f.methods.openReaderMenu();
+    for (const items of [feed, f.menu().items]) assert.equal(labels(items).includes('Reply'), allowed);
+  }
 });
