@@ -79,8 +79,13 @@ ends card writing and its image picker cleanly.
 The writer checks a lost reply beside the writing, without adding a notice
 above the Outcomes list. **Check again** reads the original operation. If
 Core has no record of that operation, **Try again** sends the exact retained
-request. Reloading checks the receipt and leaves an absent save for the
-writer to retry. Closing the sheet keeps the journal and removes the
+request. Reopening a journal first checks the receipt. Only an exact
+“not recorded” answer for this instance and operation permits one automatic
+retry of an intact save with the same page, authority and revision. The
+writer commits the attempted operation ID to the journal before sending.
+If that write fails, nothing is sent. Further reloads can check the receipt
+but leave an absent save for **Try again**. A refusal or a conflict also
+requires the writer’s attention. Closing the sheet keeps the journal and removes the
 visible recovery controls with the page. Refreshing or closing may check
 the receipt without retrying a failed save. Leaving a title unchanged or
 finishing an edit without changing the words cannot retry it either.

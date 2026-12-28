@@ -131,6 +131,36 @@ test('887 actual Notebook writer drives grey, failure and retry to green without
   assert.equal(p.status.querySelector('button').textContent,'Try again');await p.status.querySelector('button').onclick();assert.ok(s.saved.querySelector('[data-save="saved"]'));
   assert.equal(w.dirty,false);assert.equal(w.base.content.body,w.value.body);assert.equal(calls[1].operation_id,calls[0].operation_id);
 });
+test('2032 the sheet shows saving during a reload retry and one Try again after a second reload',async t=>{
+  const {sheet:s,p}=await fixture(t);
+  p.holdPage=()=>()=>{};p.paintDraft=()=>{};p.paintImages=()=>{};p.paintPageState=()=>{};
+  p.list=p.node('ol');p.conflictPanel=p.node('section');p.revisionShown=()=>s.revised(p);
+  const source={instance_id:'i',source_ref:{kind:'memory',id:'p',revision:1},owner_scope:{kind:'topic',id:'t'},
+    title:'Notes',body:'## First',attachments:[],references:[],reader_may_write:true,starred:false};
+  let held=null;
+  const calls=[], states=[];
+  const open=async()=>{
+    p.writing=new NotebookWriting({item:'p',bootstrap:{instance_id:'i',actor:'reader',authority:{authority_id:'a',authority_epoch:'e'}},
+      store:{get:async()=>structuredClone(held),put:async value=>{held=structuredClone(value);}},delay:60000,
+      api:{view:async (name,args)=>name==='operation'
+        ? {instance_id:'i',operation_id:args.operation_id,recorded:false,status:'unknown'} : structuredClone(source),
+        command:async envelope=>{
+          calls.push(envelope);
+          states.push(Boolean(s.saved.querySelector('[data-save="saving"]')));
+          throw Object.assign(Error('Not delivered'),{checkedUnknown:true});
+        }},
+      changed:()=>NotebookPage.prototype.writingChanged.call(p)});
+    await p.writing.open();
+  };
+  t.after(()=>p.writing.close());
+  await open();p.writing.edit({body:'## Exact words'},p.writing.capture());await p.writing.flush();
+  p.writing.close();await open();
+  assert.equal(calls.length,2);assert.deepEqual(calls[1],calls[0]);assert.equal(states[1],true);
+  p.writing.close();await open();
+  assert.equal(calls.length,2);assert.equal(p.writing.value.body,'## Exact words');
+  assert.match(p.status.text,/Not saved yet/);assert.equal(s.saved.querySelector('[data-save]'),null);
+  assert.deepEqual(p.status.querySelectorAll('button').map(b=>b.textContent),['Try again']);
+});
 test('1989 a conflicted save shows one working check before offering the saved version',async t=>{
   const {p}=await fixture(t);
   p.holdPage=()=>()=>{};p.paintDraft=()=>{};p.paintImages=()=>{};p.paintPageState=()=>{};

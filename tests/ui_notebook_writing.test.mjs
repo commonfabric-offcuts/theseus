@@ -60,8 +60,7 @@ for (const landed of [true,false]) test(landed
   f.api.view=(name,args)=>{if(name==='operation')checks.push(args);return view(name,args);};
   const next=await f.make();
   assert.deepEqual(checks,[{operation_id:request.operation_id}]);
-  assert.deepEqual(f.calls,[request],'reopening only checks the receipt');
-  if (!landed) {await next.flush();assert.deepEqual(f.calls,[request,request]);}
+  assert.deepEqual(f.calls,landed ? [request] : [request,request],'only an unrecorded save needs another dispatch');
   assert.equal(f.source().source_ref.revision,2,'retry creates no extra revision');
   assert.equal(next.value.body,'Typed after the loss'); await next.flush();
   assert.equal(f.source().body,'Typed after the loss'); assert.deepEqual(f.source().references,[{kind:'message',id:'evidence1'}]);
@@ -165,17 +164,95 @@ test('1989 a refresh queued behind Check again leaves a scoped absence for an ex
   assert.deepEqual(w.pending,f.calls[0]);await w.flush();assert.deepEqual(f.calls[1],f.calls[0]);
 });
 
-test('1989 reopening an interrupted save checks once and waits for Try again before replay', async t => {
-  const f=fixture(t), c=await f.make(), command=f.api.command, view=f.api.view, calls=[];
-  f.api.command=async()=>{throw Error('Not delivered');};
-  c.edit({body:'Waiting'},c.capture());await c.flush();const sent=copy(c.pending);c.close();
-  f.api.view=(name,args)=>{calls.push(name);return view(name,args);};
-  f.api.command=e=>{calls.push('send');return command(e);};
+async function interruptedSave(t) {
+  const f=fixture(t), w=await f.make(), send=f.api.command;
+  f.api.command=async e=>{f.calls.push(copy(e));throw Error('Not delivered');};
+  w.edit({body:'Waiting'},w.capture());await w.flush();w.close();
+  f.api.command=send;
+  return {f,sent:copy(w.pending),send};
+}
+
+test('2032 reopening checks the receipt and durably marks the exact operation before sending it once', async t => {
+  const {f,sent,send}=await interruptedSave(t), view=f.api.view, events=[];
+  f.api.view=(name,args)=>{
+    if(name==='operation')events.push(['check',args.operation_id]);
+    return view(name,args);
+  };
+  f.api.command=e=>{events.push(['send',f.held().reloadAttempt]);return send(e);};
   const next=await f.make();
-  assert.deepEqual(calls,['operation']);assert.deepEqual(f.calls,[]);assert.equal(next.checkRequired,false);
-  await next.flush({automatic:true});assert.deepEqual(f.calls,[]);
-  await next.flush();assert.deepEqual(calls,['operation','send']);assert.deepEqual(f.calls,[sent]);
+  assert.deepEqual(events,[['check',sent.operation_id],['send',sent.operation_id]]);
+  assert.deepEqual(f.calls,[sent,sent]);assert.equal(f.source().source_ref.revision,2);
   assert.equal(next.base.content.body,'Waiting');assert.equal(next.pending,null);
+  assert.equal(next.error,null);assert.equal(f.held(),null);
+  next.close();await f.make();assert.equal(f.calls.length,2);
+});
+
+test('2032 after a failed reload retry, more reloads hold the request for Try again', async t => {
+  const {f,sent,send}=await interruptedSave(t);
+  f.api.command=async e=>{f.calls.push(copy(e));throw Object.assign(Error('Not delivered'),{checkedUnknown:true});};
+  let w=await f.make();
+  assert.deepEqual(f.calls,[sent,sent]);
+  w.edit({body:'Later typing'},w.capture());await w.serial;
+  f.api.command=send;
+  for(let i=0;i<2;i++) {
+    w.close();w=await f.make();
+    assert.equal(w.value.body,'Later typing');assert.deepEqual(w.pending,sent);
+    assert.match(w.error,/Not saved yet/);assert.equal(w.checkRequired,false);
+    assert.equal(w.timer,null);await w.flush({automatic:true});assert.equal(f.calls.length,2);
+  }
+  await w.flush();assert.deepEqual(f.calls,[sent,sent,sent]);
+  assert.equal(f.source().body,'Waiting');assert.equal(w.value.body,'Later typing');
+  await w.flush();assert.notEqual(f.calls[3].operation_id,sent.operation_id);
+  assert.equal(f.source().body,'Later typing');
+});
+
+test('2032 an interrupted retry with a committed receipt is recovered without another dispatch', async t => {
+  const {f,sent,send}=await interruptedSave(t);
+  f.api.command=async e=>{await send(e);throw Error('Reply lost');};
+  const w=await f.make();assert.equal(w.checkRequired,true);w.close();
+  f.api.command=send;
+  const again=await f.make();
+  assert.deepEqual(f.calls,[sent,sent]);assert.equal(again.base.revision,2);
+  assert.equal(again.error,null);assert.equal(f.held(),null);
+});
+
+test('2032 a failed journal write after the receipt check prevents automatic dispatch', async t => {
+  const {f,sent}=await interruptedSave(t), view=f.api.view;
+  f.api.view=(name,args)=>{if(name==='operation')f.storageFails(true);return view(name,args);};
+  const w=await f.make();
+  assert.equal(w.journalError,'Disk full');assert.deepEqual(f.calls,[sent]);
+  assert.deepEqual(f.held().pending,sent);assert.equal(f.held().reloadAttempt,undefined);
+  assert.equal(w.value.body,'Waiting');assert.equal(w.timer,null);
+});
+
+test('2032 a recorded conflict on reopen cannot autosave a merge under a fresh ID', async t => {
+  const {f,sent}=await interruptedSave(t), view=f.api.view;
+  f.revise({title:'Changed elsewhere'});
+  f.api.view=(name,args)=>name==='operation'
+    ? {instance_id:'i1',operation_id:sent.operation_id,kind:sent.kind,status:'rejected',recorded:true,
+      error:{code:'REVISION_CONFLICT',message:'Changed elsewhere'}} : view(name,args);
+  const w=new NotebookWriting({item:'page',bootstrap:f.bootstrap,api:f.api,store:f.store,reconcile:mergeCardContent});
+  t.after(()=>w.close());await w.open();
+  assert.equal(w.value.title,'Changed elsewhere');assert.equal(w.value.body,'Waiting');
+  assert.equal(w.pending,null);assert.equal(w.timer,null);assert.match(w.error,/Not saved yet/);
+  await w.flush({automatic:true});w.close();
+  const again=await f.make();
+  assert.equal(again.timer,null);assert.deepEqual(f.calls,[sent]);
+  await again.flush();assert.equal(f.calls[1].expected.item_revision,2);
+  assert.notEqual(f.calls[1].operation_id,sent.operation_id);
+});
+
+test('2032 incomplete or differently scoped saves and mismatched absence replies never dispatch on reload', async t => {
+  const {f,sent}=await interruptedSave(t), held=f.held(), view=f.api.view;
+  for(const damage of [e=>{delete e.args.body;},e=>{e.kind='memory.delete';},e=>{e.target.item_id='elsewhere';},
+    e=>{e.expected.item_revision++;},e=>{e.expected.authority.authority_epoch='other';},e=>{e.instance_id='elsewhere';}]) {
+    const journal=copy(held);damage(journal.pending);await f.store.put(journal);
+    const w=await f.make();assert.ok(w.error);assert.deepEqual(w.pending,journal.pending);w.close();
+  }
+  await f.store.put(held);
+  f.api.view=async(name,args)=>({...await view(name,args),operation_id:'different'});
+  const w=await f.make();assert.equal(w.checkRequired,true);assert.deepEqual(w.pending,sent);
+  assert.deepEqual(f.calls,[sent]);
 });
 
 test('a competing revision keeps both versions until the writer chooses, never replacing either silently', async t=>{
@@ -204,6 +281,8 @@ test('a definite refusal clears the envelope but keeps writing and refuses furth
   f.api.command=async e=>({instance_id:'i1',operation_id:e.operation_id,kind:e.kind,recorded:false,status:'rejected',error:{code:'AUTHORITY_CHANGED',message:'Authority changed'}});
   await c.flush(); assert.equal(c.pending,null);assert.equal(c.readOnly,true);assert.equal(c.value.body,'My retained words');
   const next=await f.make();assert.equal(next.pending,null);assert.equal(next.readOnly,false);assert.equal(next.value.body,'My retained words');
+  assert.equal(next.timer,null);assert.equal(next.error,'Authority changed');
+  await next.flush({automatic:true});assert.equal(next.readOnly,false,'reload and close do not repeat a refusal');
   await next.flush();assert.equal(next.readOnly,true,'the current authority still refuses a new request');
 });
 test('a refusal without a record does not poison future valid requests', async t=>{
