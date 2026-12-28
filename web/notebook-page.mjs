@@ -389,7 +389,6 @@ export class NotebookPage extends DeckPage {
         readAt = this.writing.readCommit ?? beforeRead;
       }
       preparing = false;
-      this.recoveryPreview=false;
       if (prepared && !this.writing.base) this.writingChanged();
     } else {
       if(this.writing.running){
@@ -414,15 +413,21 @@ export class NotebookPage extends DeckPage {
         const probe=await this.read('memory_items',{owner_scope:{kind:scope.kind,id:scope.id},limit:1});
         const notebook=probe.relevant_versions.notebook;
         const starMoved=this.hasPendingStarRefresh?.() ?? (Boolean(this.starUnconfirmed)||(this.pendingStarVersion??0)>(this.writing.pageState?.star_revision??0));
-        if(notebook!==this.notebook){
+        if(this.recoveryPreview || notebook!==this.notebook){
           const signalBefore=this.starSignalSeq??0;
+          const previousError=this.writing.error;
           if(await this.writing.refresh()){
+            // A successful read of the same revision also ends catch-up.
+            if(this.recoveryPreview && this.writing.error===previousError)this.writing.error=this.writing.saveRefusal??null;
             this.notebook=this.writing.pageState?.relevant_versions?.notebook??notebook;
             if(typeof probe.reader_may_write==='boolean')this.scopeMayWrite=probe.reader_may_write;
             if((this.starSignalSeq??0)===signalBefore)this.starUnconfirmed=false;
             if((this.writing.pageState?.star_revision??0)>=(this.pendingStarVersion??0))this.pendingStarVersion=0;
             if(this.hasPendingStarRefresh?.()) await this.refreshStar();
             ownStarBatch?.accept();
+          } else if(this.recoveryPreview){
+            if(!this.detached)this.say(this.writing.error ?? 'The current page could not be confirmed.', 'attention', () => this.load());
+            return false;
           }
         } else if(starMoved){
           if(typeof probe.reader_may_write==='boolean')this.scopeMayWrite=probe.reader_may_write;
@@ -443,6 +448,8 @@ export class NotebookPage extends DeckPage {
       this.sync();
     }
     if(!this.writing.base)return false;
+    // Try again can finish the first load with the existing writer.
+    this.recoveryPreview=false;
     this.syncRoomScope();
     if(this.writing.deleted){this.writingChanged();return true;}
     if(!this.images){
