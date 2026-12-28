@@ -8,7 +8,7 @@ function fixture({ conflictOnSecond = false } = {}) {
   const commands = [], refreshes = [], paints = [];
   let line;
   const feed = Object.assign(Object.create(StackFeed.prototype), {
-    instanceId: 'fixture', authority: () => ({}), messages: () => new Map(), dossierName: () => 'Walk',
+    instanceId: 'fixture', authority: () => ({}), messages: () => new Map(), dossierName: id => id === 'ride' ? 'Ride' : 'Walk',
     chain: Promise.resolve(), notices: new Map(), noticeShown: '', reads: 0,
     commandOf: async envelope => {
       commands.push(envelope);
@@ -82,10 +82,25 @@ test('settling an earlier refusal does not restore a dismissed notice', async ()
   assert.deepEqual(paints, [refusal('ſtar')]);
 });
 
-test('matching dossier titles and unrelated actions do not share a tag refusal', async () => {
-  const { feed, submit } = fixture();
+test('equal titles share one tag sentence until the last matching refusal clears', async () => {
+  const { feed, submit, commands, refreshes } = fixture();
   await submit('ſtar');
   await submit('ſtar', 'other-root');
-  feed.answered('other-act', refusal('ſtar'), 'marks');
-  assert.equal(feed.line().textContent, Array(3).fill(refusal('ſtar')).join(' '));
+  assert.deepEqual(commands.map(command => command.target.message_id), ['root', 'other-root']);
+  assert.equal(feed.notices.size, 2);
+  assert.equal(feed.line().textContent, refusal('ſtar'));
+  refreshes[0]();
+  assert.deepEqual([...feed.notices.keys()], [commands[1].operation_id]);
+  assert.equal(feed.line().textContent, refusal('ſtar'));
+  refreshes[1]();
+  assert.equal(feed.line(), undefined);
+});
+
+test('different titles and unrelated actions keep their own sentences', async () => {
+  const { feed, submit } = fixture();
+  await submit('ſtar');
+  await submit('ſtar', 'ride');
+  const walk = refusal('ſtar'), ride = walk.replace('Walk', 'Ride');
+  feed.answered('other-act', walk, 'marks');
+  assert.equal(feed.line().textContent, [walk, ride, walk].join(' '));
 });

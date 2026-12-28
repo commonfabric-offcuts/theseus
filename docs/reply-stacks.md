@@ -1486,9 +1486,10 @@ lands, so the card shows what Core holds as they go. A read begun before it
 nothing; a failed read is read again as the page's reads are. The status line
 is left alone when something else has written on it since.
 
-If two attempts to tag the same dossier get the same refusal, the notice
-shows that sentence once. Each attempt still has its own operation and waits
-for its own qualifying read. A different refusal gets its own sentence.
+If two tag refusals have the same wording, the notice shows that sentence
+once, even for different dossiers with the same title. Each attempt keeps
+its own operation. The sentence stays until a read that began after the
+last matching refusal lands, or the reader dismisses the notice.
 
 The other commands a person makes on a card, which the page does not send
 again itself (a 👍 or a go-ahead answer on the card's bar or a folded row,

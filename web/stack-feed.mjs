@@ -978,7 +978,7 @@ export class StackFeed {
       if (inRail) this.paintNotice();
       else if (!QUIET.has(act.kind) && !(act.projected && act.kind === 'stack.aside'))
         this.answered(op, error.foldNotice ?? notSaved(what, notTaken(error)), 'acts',
-          act.kind === 'stack.tag' ? act.item.id : null);
+          act.kind === 'stack.tag');
       if (act.kind !== 'message.star') act.refused?.(error);
     }
     if ((!act.projected || why) && (first || !why || why === 'unreached')) this.reread();
@@ -1015,8 +1015,8 @@ export class StackFeed {
   // (shows: 'acts', 'reaction:<message id>' or 'marks'), begun after it was
   // said, has landed: the card then shows what Theseus holds, and the words go
   // (item 547). A read that fails, or one begun before, ends nothing.
-  answered(key, words, shows, tagRoot = null) {
-    this.notices.set(key, { words, shows, at: ++this.reads, tagRoot });
+  answered(key, words, shows, tagRefusal = false) {
+    this.notices.set(key, { words, shows, at: ++this.reads, tagRefusal });
     this.paintNotice();
   }
   // A read of what shows the cards (what) begins: the function it returns is
@@ -1033,12 +1033,11 @@ export class StackFeed {
   // over; with none, a line still showing what it last said goes quiet, and one
   // something else has written since is left as it is.
   paintNotice({ settling = false } = {}) {
-    // A repeated tag refusal on one dossier needs one sentence. Keep each
+    // Show identical tag refusals once, even for equal dossier titles. Keep each
     // operation in notices so a read started between attempts clears only the first.
     const lines = new Map();
     for (const notice of this.notices.values()) {
-      const key = notice.tagRoot ? JSON.stringify([notice.tagRoot, notice.words]) : notice;
-      lines.set(key, notice.words);
+      lines.set(notice.tagRefusal ? notice.words : notice, notice.words);
     }
     const words = [...lines.values()].join(' ');
     // showLine replaces the text node, then appends the page's close button.
