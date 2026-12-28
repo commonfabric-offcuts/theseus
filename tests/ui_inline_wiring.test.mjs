@@ -54,53 +54,22 @@ import { Api as RealApi, AttemptError, Deadline, notAnswering, unreached } from 
 import * as apiExports from '../web/api.mjs';
 import { showLine, lineText } from '../web/lines.mjs';
 const defer = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
-// The page's own scope. Each name app.mjs imports, and each name the modules loaded here import in turn, that the scope does
-// not already hold (a fake below, a test's override, or a module imported natively above) comes from its module's own source:
-// each module once, its dependencies first, with its imports and exports taken off. A module the page newly imports is wired
-// here as the browser wires it, so the app's wiring stays covered without a line added for it.
-const IMPORTS = /^import (\{[^}]*\}|\* as [\w$]+) from '\.\/([^']+)';$/gm;
+import { loadPageScope } from './fixtures/page_scope.mjs';
 const webSource = file => readFileSync(new URL('../web/' + file, import.meta.url), 'utf8');
-function loadPageScope(context, root) {
-  const wanted = new Map(), order = [];
-  const overrides = new Set(Object.keys(context));
-  context.__pageModules = Object.create(null);
-  const want = file => {
-    for (const [, clause, from] of webSource(file).matchAll(IMPORTS)) {
-      const entries = clause.startsWith('* as ') ? [['*', clause.slice(5)]]
-        : clause.slice(1, -1).split(',').map(s => s.trim()).filter(Boolean).map(entry => {
-          const [name, alias = name] = entry.split(/\s+as\s+/); return [name, alias];
-        });
-      for (const [name, alias] of entries) {
-        if (alias in context) continue;
-        if (!wanted.has(from)) { wanted.set(from, new Map()); want(from); order.push(from); }
-        wanted.get(from).set(alias, name);
-      }
-    }
+
+test('1810 page scope preserves local exports of imported bindings across aliases', () => {
+  const modules = {
+    'app.mjs': "import { check as allowed } from './controls.mjs';",
+    'controls.mjs': "import { eligible } from './state.mjs';\nexport { eligible as check };",
+    'state.mjs': 'export const eligible = value => value === 1;',
   };
-  want(root);
-  for (const file of order) {
-    const source = webSource(file);
-    // ES module imports are lexical bindings. Capture them before app.mjs
-    // introduces a same-named local (for example its own paintMarks), so an
-    // imported card renderer still calls topic-navigation's paintMarks.
-    const imports = [...source.matchAll(IMPORTS)].flatMap(([, clause, from]) => {
-      const entries = clause.startsWith('* as ') ? [['*', clause.slice(5)]] : clause.slice(1,-1).split(',').map(s=>s.trim()).filter(Boolean).map(entry=>{const [name,alias=name]=entry.split(/\s+as\s+/);return[name,alias];});
-      return entries.map(([name,alias]) => `const ${alias} = ${overrides.has(alias) ? `globalThis[${JSON.stringify(alias)}]` : `globalThis.__pageModules[${JSON.stringify(from)}]${name==='*'?'':`[${JSON.stringify(name)}]`}`};`);
-    });
-    const body = imports.join('\n') + '\n'
-      + source.replace(/^import [^;]*;\n/gm, '').replace(/^export (?=(?:const|let|class|(?:async )?function\*?) )/gm, '');
-    const exports = [...webSource(file).matchAll(/^export (?:const|let|class|function|async function) ([\w$]+)/gm)].map(match => match[1]);
-    const namespace = vm.runInContext('(() => {\n' + body + '\nreturn { ' + exports.join(', ') + ' }; })()', context, { filename: file });
-    context.__pageModules[file] = namespace;
-    for (const [alias,name] of wanted.get(file)) context[alias] = name==='*' ? Object.freeze(namespace) : namespace[name];
-  }
-  // The app itself is evaluated after imports are stripped. Resolve its names
-  // last, while dependencies retain their own module-specific lexical values.
-  for (const [,clause,from] of webSource(root).matchAll(IMPORTS)) {
-    const entries=clause.startsWith('* as ')?[['*',clause.slice(5)]]:clause.slice(1,-1).split(',').map(s=>s.trim()).filter(Boolean).map(entry=>{const[name,alias=name]=entry.split(/\s+as\s+/);return[name,alias];});
-    for(const[name,alias] of entries)if(!overrides.has(alias))context[alias]=name==='*'?context.__pageModules[from]:context.__pageModules[from][name];
-  }
-}
+  const scope = vm.createContext({});
+  loadPageScope(scope, 'app.mjs', file => modules[file]);
+  assert.equal(scope.allowed, scope.__pageModules['state.mjs'].eligible);
+  assert.equal(scope.allowed(1), true);
+  assert.equal(scope.allowed(2), false);
+});
+
 function readReceipt({ instance_id, operation_id, kind, args, target }, acknowledged) {
   return { instance_id, operation_id, kind, recorded: true, status: 'committed',
     result: { ...args, topic_id: target.topic_id, acknowledged } };
@@ -365,7 +334,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     observeFlowChildren: () => () => {},
   };
   const context = vm.createContext(Object.assign(scope, interactionLayout, { AbortController, listen: documentListen, setTimeout: () => 0, clearTimeout: () => {} }, overrides));
-  loadPageScope(context, 'app.mjs');
+  loadPageScope(context, 'app.mjs', webSource);
   let source = webSource('app.mjs').replace(/^import [^;]*;\n/gm, '');
   assert.equal(source.match(/^begin\(\);$/gm)?.length, 1); source = source.replace(/^begin\(\);$/m, '');
   vm.runInContext(source + `\nglobalThis.wiring = { initialize, begin, toggleMark, readPage, sourceAttachments, initializeInlineComposer, openSource, present, retrySource, checkAvailability, checkInlineAvailability, changed, paintViews, showVersions, discover, openSent, offerAuthor, run, updateStatus, readerDossierName, enableFreshness, loadOlderMessages, pickColor, runTopicMenuAction,
