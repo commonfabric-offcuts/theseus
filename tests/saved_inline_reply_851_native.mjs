@@ -55,7 +55,15 @@ export async function savedInlineReply851Checks(
       const reload = async () => {
         const old = await p.evaluate('(window.document851=crypto.randomUUID())');
         await p.send('Page.reload');
-        await until(() => p.evaluate(`window.document851!==${JSON.stringify(old)}&&document.body.dataset.ready==='true'&&Boolean(document.querySelector(${JSON.stringify(card(ids.plain))}))`), 'new document has the actual topic after reload');
+        await until(async () => {
+          // Chrome may retire the old execution context before the new body exists.
+          try {
+            return await p.evaluate(`window.document851!==${JSON.stringify(old)}&&document.body?.dataset.ready==='true'&&Boolean(document.querySelector(${JSON.stringify(card(ids.plain))}))`);
+          } catch (error) {
+            if (/Inspected target navigated or closed|Execution context was destroyed|Cannot find context/.test(error.message)) return false;
+            throw error;
+          }
+        }, 'new document has the actual topic after reload');
       };
       const go = async target => {
         if (device === 'phone') { await centre(p, '#rail-open'); await press(p, device, '#rail-open'); await until(() => p.evaluate("document.querySelector('#rail-open').getAttribute('aria-expanded')==='true'"), 'topic drawer opens'); }
