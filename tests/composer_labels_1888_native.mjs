@@ -11,7 +11,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [output, engine, mode = 'all'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['all', 'feed', 'direct', 'normal'].includes(mode));
-const build = pencilBuild(['inline-composer.mjs', 'person-pages.css']);
+const build = pencilBuild(['inline-composer.mjs', 'pencil-conversation.mjs', 'person-pages.css']);
 const driver = await import(process.env.AIM_PLAYWRIGHT_CORE + "/index.mjs");
 await mkdir(output, { recursive: true });
 const browser = await driver[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -61,7 +61,10 @@ async function check(width, look, colorScheme, kind, run) {
     });
     state.nativeName = await send.and(page.getByRole('button', { name, exact: true })).count() === 1;
     record.buttons.push({ stage, ...state });
-    if (capture) await shot(stage);
+    if (capture) {
+      if (kind === 'normal') await send.scrollIntoViewIfNeeded();
+      await shot(stage);
+    }
     assert.equal(state.word, expected, stage);
     assert.ok(state.nativeName, stage + ' accessible name ' + name);
     if (disabled !== undefined) assert.equal(state.disabled, disabled, stage);
@@ -296,6 +299,8 @@ async function feed() {
         } finally { hold.resolve(); }
         await send.filter({ hasText: 'Retry send' }).waitFor();
         await button('retry', 'Retry send', false, true);
+        record.retryNotice = await get('notice').innerText();
+        assert.match(record.retryNotice, /Choose Retry send to try the same post again\./);
         await press(send);
         await get('post-destination-open').waitFor();
         assert.equal(posts.length, 2);
