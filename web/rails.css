@@ -988,6 +988,8 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
 .dossier-calendar-heading{position:sticky;top:0;z-index:1;align-self:start;
   padding:.55rem .4rem .28rem;background:var(--dossier-calendar-surface,var(--panel))}
 .things{--dossier-calendar-surface:var(--paper)}
+/* A sticky heading here would cover keyboard focus in the short window. */
+.for-you-list>.dossier-calendar-heading{position:static;padding-inline:.7rem;background:transparent}
 .dossier-calendar-heading h3{display:flex;align-items:center;gap:.45rem;margin:0;
   color:var(--things-quiet,var(--muted));font-size:.66rem;font-weight:650;line-height:1.35;
   letter-spacing:.08em;text-transform:uppercase}

@@ -10,6 +10,7 @@ import { holdPressedWake, paintSnoozed, timerPage } from './for-you-snoozed.mjs'
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
+import { calendarHeadings, makeCalendarHeading } from './dossier-calendar.mjs';
 import { DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { FloatingWindow } from './floating-window.mjs';
 import { ForYouArrivals } from './for-you-arrivals.mjs';
@@ -93,7 +94,10 @@ function dossierTarget(item) {
 }
 
 // A confirmation or a snooze ending can move a wait ahead of its message.
-const waitArrival = wait => Math.max(wait.confirmed_ms ?? wait.sent_ms ?? 0, wait.snooze?.woke_ms ?? 0);
+function waitArrival(wait, unavailable = 0) {
+  const sent = wait.confirmed_ms ?? wait.sent_ms, woke = wait.snooze?.woke_ms;
+  return woke == null ? sent ?? unavailable : Math.max(sent ?? 0, woke);
+}
 
 // Core's release-aware cursor is [descending time, kind, descending sequence].
 function beforeCursor(left, right) {
@@ -2076,7 +2080,9 @@ export class ForYouWindow {
       this.paint();
       this.scheduleAgeRefresh();
       if (focused && !button.isConnected) {
-        (heading.nextElementSibling?.querySelector('.for-you-dossier') ?? this.frame.title).focus({ preventScroll: true });
+        let first = heading.nextElementSibling;
+        if (first?.classList.contains('dossier-calendar-heading')) first = first.nextElementSibling;
+        (first?.querySelector('.for-you-dossier') ?? this.frame.title).focus({ preventScroll: true });
       }
       if (button.isConnected && result.next_cursor == null) this.refresh();
     } catch (error) {
@@ -2221,6 +2227,40 @@ export class ForYouWindow {
       if (row.element.hasAttribute('data-popped-out') !== popped) row.element.toggleAttribute('data-popped-out', popped);
       if (row.poppedOut) row.poppedOut.hidden = !popped;
     }
+    this.placeRows(ordered);
+    this.scheduleSourceReads();
+  }
+
+  // Both surfaces mount this same list. Keep Core's arrival order and the
+  // existing topic/outcome boundaries, even while a reply or Undo holds a slot.
+  placeRows(elements) {
+    const rows = new Map();
+    for (const row of this.rows.values()) rows.set(row.element, row);
+    const heading = calendarHeadings((this.now ?? Date.now)());
+    const headings = [], ordered = [];
+    let current;
+    for (const element of elements) {
+      const row = rows.get(element);
+      if (!row) current = null; // Scope heading or Show button.
+      else if (!element.hidden && !row.result && !row.superseded) {
+        const { wait, action_notice } = row.item;
+        const arrival = action_notice ? action_notice.at_ms : waitArrival(wait, null);
+        const { group } = heading(arrival);
+        if (group !== current?.group) {
+          const prior = this.dayHeadings?.[headings.length];
+          current = prior?.group === group ? prior : makeCalendarHeading(this.doc, 'div', group);
+          current.count = 0;
+          headings.push(current);
+          ordered.push(current.element);
+        }
+        current.count++;
+      }
+      ordered.push(element);
+    }
+    this.dayHeadings = headings;
+    for (const { badge, count } of headings) {
+      if (badge.textContent !== String(count)) badge.textContent = String(count);
+    }
     const focused = this.doc.activeElement;
     const retained = new Set(ordered);
     for (const element of [...this.list.children]) {
@@ -2233,7 +2273,6 @@ export class ForYouWindow {
       if (element !== next && !(focused && element.contains(focused))) this.list.insertBefore(element, next);
       next = element.nextElementSibling;
     }
-    this.scheduleSourceReads();
   }
 
   sourceReadBody() {
@@ -2445,13 +2484,18 @@ export class ForYouWindow {
       : JSON.stringify([item.root_id, item.cover_revision, waitSource(item), item.wait.revision, item.wait.confirmed_ms ?? null, item.wait.snooze?.woke_ms ?? null]);
   }
 
-  repaintPictureTitles() {
+  repaintDay() {
+    const restore = this.holdReadingRow();
+    if (this.dayHeadings?.length) {
+      this.placeRows([...this.list.children].filter(el => !el.classList.contains('dossier-calendar-heading')));
+    }
     for (const row of this.rows.values()) {
       if (!row.item.title_from) continue;
       const link = row.element.querySelector('.agent-card-wait-dossier');
       if (!link) continue;
       link.textContent = attachmentTitle(row.item);
     }
+    restore?.();
   }
 
   drawRow(item, checkTier = askCheckTier(item, (this.now ?? Date.now)())) {

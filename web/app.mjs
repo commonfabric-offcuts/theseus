@@ -18424,7 +18424,7 @@ const stopDays = watchDays({ doc: document, win: window, repaint: () => {
     openDossiers?.paint();
     panes.outline?.dossiers.repaintPictureTitles();
     topicAgents?.day?.repaintPictureTitles();
-    forYouWindow?.repaintPictureTitles();
+    forYouWindow?.repaintDay();
     if (registry?.current) paintReaderTitle();
   };
   return registry ? keepListAnchor(paint) : paint();
