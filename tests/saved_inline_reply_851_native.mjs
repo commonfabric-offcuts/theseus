@@ -26,9 +26,18 @@ export async function savedInlineReply851Checks(
       const releaseKey = 'released-' + topic;
       const init = `(()=>{const f=fetch;window.held851=[];window.hold851=!sessionStorage.getItem(${JSON.stringify(releaseKey)});
         window.release851=()=>{window.hold851=false;sessionStorage.setItem(${JSON.stringify(releaseKey)},'yes');for(const go of window.held851.splice(0))go()};
-        window.fetch=async function(input,options){let b;try{b=JSON.parse(options?.body)}catch{};const answer=await f.call(this,input,options);
-          if(window.hold851&&b?.name==='editor_state'&&${JSON.stringify([ids.first, ids.second])}.includes(b.args?.source_ref?.id))
-            await new Promise(go=>window.held851.push(go));return answer};})()`;
+        const sources=${JSON.stringify([ids.first, ids.second])};window.replyReads851=0;
+        window.fetch=async function(input,options){
+          let b;try{b=JSON.parse(options?.body)}catch{}
+          const editor=b?.name==='editor_state', ref=editor?b.args?.source_ref:b?.name==='source'?b.args:null;
+          if(!sources.includes(ref?.id))return f.call(this,input,options);
+          window.replyReads851++;
+          try{
+            const answer=await f.call(this,input,options);
+            if(window.hold851&&editor)await new Promise(go=>window.held851.push(go));
+            return answer;
+          }finally{window.replyReads851--}
+        };})()`;
       const phases = [];
       let p;
       const field = key => `#reply-${ids[key]}-writing-body`;
@@ -96,7 +105,10 @@ export async function savedInlineReply851Checks(
       };
       try {
         p = await open(topic, device, topic, ids.plain, init, undefined, q => q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] }));
-        await until(() => p.evaluate('window.held851.length===2'), 'both real editor responses are held');
+        // The topic summary arrives separately above the card whose position we measure.
+        await until(() => p.evaluate(`window.held851.length === 2 &&
+          Boolean(document.querySelector('#messages > [aria-label="Topic summary"]')?.getClientRects().length)`),
+          'the summary is in place while both real editor responses are held');
         // A real menu press and Escape return to the browser's reading target:
         // WebKit returns to main; Chrome restores the menu button. Preserve it.
         await centre(p, '#topic-menu'); await press(p, device, '#topic-menu'); await p.key('Escape');
@@ -192,7 +204,8 @@ export async function savedInlineReply851Checks(
         // Closing the field can precede the feed update. Check the real reply in both documents.
         const sentInFeed = async stage => {
           await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(sentId))}))`), stage + ': the feed contains the sent reply');
-          await until(() => p.evaluate('window.fetchesOut === 0'), stage + ': the page has finished its reads');
+          // CardReplies opens a saved editor from paired source and editor_state reads.
+          await until(() => p.evaluate('window.replyReads851 === 0'), stage + ': both reply sources have finished loading');
         };
         await sentInFeed('before reload');
         await reload();
