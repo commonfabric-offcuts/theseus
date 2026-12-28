@@ -70,6 +70,7 @@ test('1074 coalesced inputs retain the position before the first native jump', (
 
 test('1978 new recovery reveals only a caret clipped by the shorter sheet port', () => {
   const cases = [
+    { name: 'docked while writing', caret: [250,270], want: 170, dock: true },
     { name: 'newly clipped', caret: [250,270], want: 170 },
     { name: 'still visible', caret: [190,210], want: 120 },
     { name: 'wheeled above', caret: [80,99], want: 120, wheel: true },
@@ -77,8 +78,9 @@ test('1978 new recovery reveals only a caret clipped by the shorter sheet port',
     { name: 'existing recovery', caret: [250,270], want: 120, existing: true },
     { name: 'blurred', caret: [250,270], want: 120, blur: true },
     { name: 'reattached', caret: [250,270], want: 120, moved: true },
+    { name: 'mounted after construction', caret: [250,270], want: 170, mount: true },
   ];
-  for (const { name, caret, want, wheel, existing, blur, moved } of cases) {
+  for (const { name, caret, want, wheel, existing, blur, moved, mount, dock } of cases) {
     let notify, disconnected = false;
     const observed = [];
     const footer = {
@@ -115,13 +117,25 @@ test('1978 new recovery reveals only a caret clipped by the shorter sheet port',
     };
     field.ownerDocument = doc;
 
+    if (mount) { host.parentElement = null; doc.activeElement = null; }
+    if (dock) host.parentElement = { querySelector: () => null };
     const stop = watchNotebookCaret(field, host);
+    if (dock || mount) {
+      assert.deepEqual(observed, [], 'no sheet footer yet');
+      host.parentElement = parent;
+      doc.activeElement = field;
+      field.dispatchEvent(new Event('focus'));
+    }
     assert.deepEqual(observed, [host, footer], name);
     if (wheel) {
       host.dispatchEvent(new Event('wheel'));
       host.scrollTop = 120;
     }
-    if (blur) doc.activeElement = parent;
+    if (blur) {
+      doc.activeElement = parent;
+      field.dispatchEvent(new Event('blur'));
+      assert.ok(disconnected, 'the inactive field releases its footer');
+    }
     if (moved) host.parentElement = { querySelector: () => null };
     host.clientHeight = 120;
     if (!existing) {

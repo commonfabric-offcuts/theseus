@@ -133,14 +133,20 @@ export function watchNotebookCaret(field, host) {
   }, options);
   // A save failure can narrow the visible area after the last input frame.
   // Only reveal a clipped caret when the sheet's recovery footer takes room.
-  const parent = host.parentElement;
-  const footer = host.classList?.contains('notebook-sheet-page') &&
-    parent?.querySelector(':scope > .notebook-sheet-status');
+  // Text fields can be created before mounting. A floating editor can
+  // also move into a sheet without being recreated. Bind on focus so the
+  // current sheet supplies the footer and a former one cannot move it.
   let recoveryResize;
-  if (footer && view.ResizeObserver) {
+  const stopRecovery = () => { recoveryResize?.disconnect(); recoveryResize = null; };
+  const watchRecovery = () => {
+    stopRecovery();
+    const parent = host.parentElement;
+    const footer = parent?.querySelector(':scope > .notebook-sheet-status');
+    if (!footer) return;
     const recoveryText = () => footer.querySelector(':scope > .deck-status > [data-save=attention]') ? footer.textContent : '';
     let portHeight = host.clientHeight, footerHeight = footer.offsetHeight, text = recoveryText();
-    recoveryResize = new view.ResizeObserver(() => {
+    const observer = new view.ResizeObserver(() => {
+      if (observer !== recoveryResize) return;
       const previousPortHeight = portHeight;
       const previousFooterHeight = footerHeight, previousText = text;
       portHeight = host.clientHeight;
@@ -150,9 +156,15 @@ export function watchNotebookCaret(field, host) {
           !listening.signal.aborted && field.isConnected && field.ownerDocument.activeElement === field &&
           host.parentElement === parent) reveal(field, host, previousPortHeight);
     });
-    recoveryResize.observe(host);
-    recoveryResize.observe(footer);
+    recoveryResize = observer;
+    observer.observe(host);
+    observer.observe(footer);
+  };
+  if (host.classList?.contains('notebook-sheet-page') && view.ResizeObserver) {
+    field.addEventListener('focus', watchRecovery, options);
+    field.addEventListener('blur', stopRecovery, options);
+    if (field.ownerDocument.activeElement === field) watchRecovery();
   }
   for (const type of ['wheel', 'pointerdown', 'touchstart']) host.addEventListener(type, cancel, options);
-  return () => { cancel(); recoveryResize?.disconnect(); listening.abort(); };
+  return () => { cancel(); stopRecovery(); listening.abort(); };
 }
