@@ -185,14 +185,23 @@ export async function savedInlineReply851Checks(
 
         await into(p, device, field('second'));
         await centre(p, `#reply-${ids.second}-send`); await press(p, device, `#reply-${ids.second}-send`);
-        const sentId = await until(async () => (await view('topic_messages', { topic_id: topic, direction: 'before', limit: 50 })).items
+        const messages = async () => (await view('topic_messages', { topic_id: topic, direction: 'before', limit: 50 })).items;
+        const sentId = await until(async () => (await messages())
           .find(m => m.author_id === facts.actor && m.reply_to === ids.second && m.body === bodies.second)?.id, 'actual Core publication');
         await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(field('second'))})?.getClientRects().length`), 'confirmed send closes its field');
-        // The composer hides before the feed has finished applying the send.
-        await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(sentId))})) && window.fetchesOut === 0`),
-          'the sent reply is in the feed and the page has finished its reads before reload');
+        // Closing the field can precede the feed update. Check the real reply in both documents.
+        const sentInFeed = async stage => {
+          await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(sentId))}))`), stage + ': the feed contains the sent reply');
+          await until(() => p.evaluate('window.fetchesOut === 0'), stage + ': the page has finished its reads');
+        };
+        await sentInFeed('before reload');
         await reload();
-        await until(() => p.evaluate(`document.body.dataset.ready==='true'&&Boolean(document.querySelector(${JSON.stringify(card(ids.plain))}))`), 'sent topic reloads');
+        // A ready body alone can precede restoration of a saved reply.
+        const final = await messages();
+        for (const key of ['first', 'second']) {
+          assert.equal(final.find(item => item.id === ids[key])?.yours?.reply, false, key + ' source is present with no draft to restore');
+        }
+        await sentInFeed('after reload');
         assert.equal(await p.evaluate('document.querySelectorAll(".card-reply-composer textarea").length'), 0, 'sent and cleared writing opens no fields');
         phases.push('confirmed send closes and reload stays closed');
         await shot(p, 'reading-item851-' + device + '-' + theme);
