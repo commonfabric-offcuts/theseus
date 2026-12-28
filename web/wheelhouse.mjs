@@ -423,8 +423,9 @@ function cardFor(doc, data, context) {
     // The space beside the question follows its link. Leave authored links,
     // text selection, the disclosure and all answer controls to their owners.
     if (destination) entry.onclick = event => {
-      if (!current() || !entry.isConnected || !entry.contains(event.target) || doc.getSelection()?.isCollapsed === false ||
-          event.target.closest('a, button, code, .md-fence, .linked-code-controls, .wh-actions, .wh-expanded')) return;
+      if (!current() || !entry.isConnected || !entry.contains(event.target) ||
+          event.target.closest('a, button, code, .md-fence, .linked-code-controls, .wh-actions, .wh-expanded') ||
+          doc.getSelection?.()?.isCollapsed === false) return;
       return followPlainLink(event, () => context.openDestination(destination, plainWords));
     };
     // In the deeper view the title shares the question with a byline.

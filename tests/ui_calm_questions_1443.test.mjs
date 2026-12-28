@@ -34,7 +34,6 @@ async function setup(t, source = () => full, { readOnly = false } = {}) {
     for (let node = this; node; node = node.parentElement) if (node.matches(selector)) return node;
     return null;
   };
-  doc.getSelection = () => null;
   const matches = Node.prototype.matches;
   Node.prototype.matches = function (selector) {
     return selector === '[data-wh-focus]' ? !!this.dataset.whFocus :
@@ -78,9 +77,13 @@ test('2041 only plain presses on a current Ask row follow its message', async t 
   const { find, opened, view, doc } = await setup(t);
   const row = find('.wh-wait');
   const press = (target, extra = {}) => row.dispatch('click', { target, button: 0, ...extra });
-  press(find('.wh-question').querySelector('strong'));
-  press(row);
+  // Disclosure and answer clicks bubble on documents without a selection API.
+  doc.getSelection = undefined;
   for (const target of [find('.wh-question').querySelector('a'), find('.wh-disclosure'), find('.wh-reply')]) press(target);
+  assert.deepEqual(opened, []);
+  press(find('.wh-question').querySelector('strong'));
+  doc.getSelection = () => null;
+  press(row);
   for (const flags of [{ button: 1 }, { metaKey: true }, { ctrlKey: true }, { defaultPrevented: true }]) press(row, flags);
   doc.getSelection = () => ({ isCollapsed: false });
   press(row);
