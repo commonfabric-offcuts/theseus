@@ -50,9 +50,13 @@ export async function importRailFolds(win, { instance_id: instance, actor }) {
       const keys = new Set(['aim-next.outline-open.' + scope, 'aim-next.folder-open.' + scope,
         'aim-next.things.' + instance + '.' + actor, lists,
         'theseus-shelf-topics-done', 'theseus-shelf-archive', 'theseus-shelf-trash']);
+      // Ordinary lists remember More topics. Initials remember Show fewer.
+      // Both exceptions can belong to the very same workspace.
+      const prefixes = ['aim-next.topic-fold.' + scope + ':',
+        'aim-next.topic-fold.monograms.' + scope + ':', lists + '.'];
       for (let i = 0; i < device.length; i++) {
         const key = device.key(i);
-        if (key?.startsWith('aim-next.topic-fold.' + scope + ':') || key?.startsWith(lists + '.')) keys.add(key);
+        if (prefixes.some(prefix => key?.startsWith(prefix))) keys.add(key);
       }
       const added = [];
       try {

@@ -49,7 +49,7 @@ class Row extends Element {
   }
 }
 
-export function foldFixture({ count = 10, phone = false, view = 'full', storage = null, workspaceId = 'fold-1161', rows: customRows = null } = {}) {
+export function foldFixture({ count = 10, phone = false, view = 'full', storage = null, bootstrap = null, workspaceId = 'fold-1161', rows: customRows = null } = {}) {
   const previous = globalThis.document, listeners = new Set(book.listeners), scopes = new Map(book.scopes);
   const observers = [], frames = new Map(); let serial = 0;
   class Observer {
@@ -76,7 +76,7 @@ export function foldFixture({ count = 10, phone = false, view = 'full', storage 
   else if (view === 'partial') doc.defaultView = {localStorage: store, matchMedia: () => ({matches:phone})};
   globalThis.document = doc;
   const list = doc.createElement('div'); list.root = true;
-  const moved = [], source = { doc, list, tabStorage: store, outcomes: new Map(), topicLine() {},
+  const moved = [], source = { doc, list, bootstrap, tabStorage: store, outcomes: new Map(), topicLine() {},
     finishPendingTopicName: OutlineRail.prototype.finishPendingTopicName, open: (...args) => moved.push(args) };
   const outcome = OutlineRail.prototype.outcome.call(source, {id:workspaceId,title:'Fold fixture'});
   const rows = customRows ?? Array.from({length:count},(_,i) => ({id:'t'+i,title:'Topic '+i,workspace_id:outcome.id,list_position:100-i,unread:i===7?3:0,state:'active',archived:false}));

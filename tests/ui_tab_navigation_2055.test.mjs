@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as rails from '../web/rails.mjs';
+import { foldFixture } from './fixtures/rail_topic_fold_1161.mjs';
 
-const navigation = ['aim-next.outline-open.user', 'aim-next.folder-open.user', 'aim-next.topic-fold.user:w',
+const navigation = ['aim-next.outline-open.user', 'aim-next.folder-open.user', 'aim-next.topic-fold.user:w', 'aim-next.topic-fold.monograms.user:w',
   'aim-next.topic-lists.user.root', 'aim-next.things.user', 'aim-next.outline-snapshot.v1',
   'theseus-shelf-archive', 'theseus-settings-section'];
 const retained = ['writing-recovery', 'aim-next.topic-draft', 'theseus-archive-view', 'another-app'];
@@ -77,4 +78,33 @@ test('2055 a failed import can retry without consuming the legacy folds or overw
   assert.equal(next.getItem(outline), '{"w2":false}');
   assert.equal(next.getItem(folders), '{"f":true}');
   await rails.importRailFolds({ get sessionStorage() { throw Error('blocked'); }, localStorage }, reader);
+});
+
+test('2055 upgrade keeps opposite topic folds for initials and ordinary layouts only in the first tab', async () => {
+  const bootstrap = { instance_id: 'inst', actor: 'me' };
+  const localStorage = store(), first = store(), sibling = store();
+  const render = (storage, choose = false) => {
+    const f = foldFixture({ bootstrap, storage, workspaceId: 'w', count: 12 });
+    const count = () => [...f.host.children].filter(n => n.matches('a[data-topic-id]') && !n.hidden).length;
+    try {
+      f.flush();
+      if (choose) f.emit(f.button, 'click'); // More topics in the ordinary outline.
+      const ordinary = count();
+      f.outcome.fold.syncInitial(true);
+      if (choose) f.emit(f.button, 'click'); // Show fewer with initials.
+      return [ordinary, count()];
+    } finally { f.close(); }
+  };
+  const arrive = async sessionStorage => {
+    await rails.importRailFolds({ localStorage, sessionStorage }, bootstrap);
+    return render(sessionStorage);
+  };
+  assert.deepEqual(render(localStorage, true), [12, 7]);
+  localStorage.setItem('aim-next.topic-fold.monograms.["inst","other"]:w', 'folded');
+  assert.deepEqual(await arrive(first), [12, 7]);
+  assert.equal(first.getItem('aim-next.topic-fold.monograms.["inst","other"]:w'), null);
+  assert.deepEqual(await arrive(first), [12, 7], 'reload');
+  assert.deepEqual(await arrive(sibling), [7, 12], 'a sibling uses each layout’s default');
+  assert.deepEqual(render(first, true), [7, 12]);
+  assert.deepEqual(await arrive(first), [7, 12], 'clearing both exceptions survives a second reload');
 });
