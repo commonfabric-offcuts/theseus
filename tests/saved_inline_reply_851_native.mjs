@@ -118,6 +118,11 @@ export async function savedInlineReply851Checks(
           await exact('second');
           await pressHere(pill);
           await restored();
+          // The field has a box even during the pill animation, when the composer is still transparent.
+          await until(() => p.evaluate(`(() => {
+            const root = document.querySelector(${JSON.stringify(composer)});
+            return root?.getClientRects().length && getComputedStyle(root).opacity === '1' && !document.querySelector('.reply-pill-transition');
+          })()`), 'the reopened first reply is visible before pressing Add');
           await pressHere(`${composer} #reply-${ids.first}-plus-button`);
           const tiles = composer + ' .plus-panel:not([hidden]) .tiles';
           const index = await p.evaluate(`[...document.querySelector(${JSON.stringify(tiles)}).children].findIndex(
