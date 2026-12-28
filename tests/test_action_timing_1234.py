@@ -282,6 +282,29 @@ class ActionTimingCase(fixtures.StoreCase):
         self.record([opening(4, reads=maximum, busy_fallbacks=0)])
         self.assertEqual(len(self.store.view("owner", "topic_open_timings", {})["items"][0]["reads"]), 96)
 
+    def test_cache_passes_round_trip_only_on_completed_single_store_openings(self):
+        self.create_topic()
+        first = dict(front="miss", exchange="mixed")
+        passes = [first, dict(front="hit", exchange="bypass")]
+        single = opening_transport(tries=1, store_samples=1, busy={}, busy_waits=0, busy_wait_ms=0, failed=0)
+        read = dict(view="topic_opening", start_ms=1, end_ms=9, transport=single)
+        flagged = dict(read, transport=dict(single, cache_passes=passes))
+        self.record([opening(1, reads=[read]), opening(2, reads=[flagged])])
+        raw = self.store.view("owner", "topic_open_timings", {})
+        self.assertEqual([row["reads"] for row in raw["items"]], [[flagged], [read]])
+        newer, older = topic_open_timing.display_rows(raw)["items"]
+        self.assertEqual(newer["transport"], older["transport"])
+        invalid = [dict(flagged, view="topic"), dict(flagged, end_ms=None)]
+        for value in ([], passes * 2, [dict(first, root="private")], [dict(first, front="mixed")],
+                      [dict(first, exchange="private")], "hit", [None]):
+            invalid.append(dict(read, transport=dict(single, cache_passes=value)))
+        for change in (dict(tries=2), dict(failed=1), dict(refused=1), dict(aim_store_ms=None, store_samples=0)):
+            invalid.append(dict(read, transport=dict(flagged["transport"], **change)))
+        for bad in invalid:
+            with self.subTest(read=bad):
+                receipt = self.command("performance.record", {"records": [opening(3, reads=[bad])]})
+                self.assertEqual(receipt["error"]["code"], "INVALID_ARGUMENT", receipt)
+
     def test_failed_openings_are_owner_only_and_do_not_displace_speed_samples(self):
         self.create_topic()
         self.record([opening(1)])

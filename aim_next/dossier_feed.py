@@ -420,7 +420,7 @@ def addressed_open_roots(db, actor, topic, recipient):
 
 
 def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None,
-               tag=None, binding=None, collect_open=None, collect_snoozed=None):
+               tag=None, binding=None, collect_open=None, collect_snoozed=None, cache_pass=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     cache_key = None
     now = _now_ms()
@@ -431,6 +431,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         cached = _get_front_page(cache_key)
         if (cached is not None and (collect_open is None or cached[3] is not None)
                 and (not cached[4] or cached[4][0][0] > now)):
+            if cache_pass is not None:
+                cache_pass.front = "hit"
             open_rows, listed_rows, counts, open_ids, sleeping = cached
             if collect_snoozed is not None:
                 collect_snoozed.extend(sleeping)
@@ -441,6 +443,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                 selected = ([dict(row, kept=kept) for row, kept in listed_rows[:limit + 1]]
                             if include_kept else list(open_rows[:limit + 1]))
             return selected, dict(counts), []
+        if cache_pass is not None:
+            cache_pass.front = "miss"
 
     rows = _topic_root_rows(db, actor, topic, tag, count_trashed=tag is None)
     context = {} if context is None else context

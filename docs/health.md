@@ -719,6 +719,18 @@ dispatches. Their sample counts show coverage and preserve the difference
 between an observed zero and a missing header. Store time includes work and lock
 wait. The build check keeps its own interval.
 
+For a successful single-dispatch `topic_opening` read, the server that ran
+the view can also report `transport.cache_passes`. The first entry describes
+the initial read. A second describes the fresh read under the exposure lock,
+even if another reader already recorded exposure. Each entry has only
+`front` and `exchange`. Each is `hit`, `miss` or `bypass` (no lookup).
+An expired front page is a miss. Exchange lookups include remembered
+oversized dossiers and can be `mixed` when some hit and others miss.
+These flags describe reuse. They contain no keys or identifiers.
+Missing flags mean unknown, including shared HTTP joiners, retries and
+older builds. Use the raw read alongside its Store duration. Speed and
+the aggregate transport summary do not use these flags.
+
 An authenticated opening that ends in failure or refusal can publish a private
 terminal observation. It has no destination or ready milestone, does not feed
 the Speed line, and is kept in a separate window of up to 20 attempts. Only the
