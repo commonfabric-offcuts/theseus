@@ -184,6 +184,18 @@
   color:var(--ink);
 }
 #outcome-page .outcome-topic-card[data-folder-selected] .outcome-topic-title { color:var(--ink) }
+/* Selection supplies its own ink and paper. The waiting mark is a text label. */
+#outcome-page .outcome-topic-card[data-folder-selected] .outcome-topic-latest .who>.delegated-for {
+  color:var(--ink);
+  background:transparent;
+  border-color:currentColor;
+}
+#outcome-page .outcome-topic-card[data-folder-selected] .outcome-topic-state.mine {
+  color:var(--ink);
+  outline:1px solid currentColor;
+  outline-offset:2px;
+  border-radius:.25rem;
+}
 #outcome-page #topic-navigation:has(>.ol-selection-bar:not([hidden])) > .outcome-topic-cards {
   padding-block-end:var(--folder-selection-height,0px);
 }
