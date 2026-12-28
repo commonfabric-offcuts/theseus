@@ -11,7 +11,7 @@ import { ROWS, misdrawn, misglyphed, misplaced } from './menu_glyphs.mjs';
 // line, keeps its words through a live change, and moves its whole piece to Later; a stage entered elsewhere shows
 // with no reload and leaves what is being typed alone; the owner's word moves
 // a gated stage on; a message in the Reader becomes a Candidate in one line,
-// and a whisper is never offered as one;
+// and a person's whisper can start one but an agent's cannot;
 // a busy Theseus while stages are changed is said in plain words with Try again,
 // the stage name being typed keeps its words, and the page never prints null;
 // a title kept under its line gives focus back to itself or its line after Try
@@ -129,6 +129,16 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
       assert.equal(await visible.evaluate(`document.querySelectorAll('${panel}').length`), 1, 'Review has one landing path');
     }
     await picture(board, 'landing-path-ordinary');
+    // The judged waiter opens the inferred window. An ordinary approval can enter Wait only after it closes.
+    const beforeWindow = await view('pipeline_audit_window', workspace);
+    assert.deepEqual([beforeWindow.open, beforeWindow.inferred], [true, true]);
+    const held = await pipeline('pipeline.stage_enter', target, { stage_id: 'wait', left_outcome: 'approved' },
+      { ...workspace, refusable: true });
+    assert.deepEqual([held.status, held.error?.code], ['rejected', 'JUDGED_WINDOW_OPEN']);
+    assert.equal((await view('pipeline_item', { ...workspace, number })).item.stage.stage_id, 'review');
+    assert.equal((await write('pipeline.audit_window_set', workspace, { open: false })).status, 'committed');
+    const afterWindow = await view('pipeline_audit_window', workspace);
+    assert.deepEqual([afterWindow.open, afterWindow.inferred, afterWindow.revision], [false, false, beforeWindow.revision + 1]);
     await enter('wait', 'approved');
     await enter('review', 'passed');
     await shows('before the auditor’s approval');
@@ -232,7 +242,7 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     const o = await open('pipeline-outcome-off', '/?workspace=w1');
     const line = await until(() => o.evaluate(`(()=>{const l=document.getElementById('pipeline-line');return l&&!l.hidden&&l.getClientRects().length>0&&l.textContent})()`), 'the outcome page offers Turn on');
     assert.equal(line, 'Pipeline: off · Turn on', 'its owner is offered Turn on while it is off');
-    await o.point('#pipeline-line a');
+    await tap(o, '#pipeline-line a');
     await until(() => o.evaluate('document.body?.dataset.ready==="true" && location.search==="?pipeline=w1"').catch(() => false), 'Turn on opens the pipeline page');
     const off = await o.evaluate(`(()=>{const shown=e=>Boolean(e)&&e.getClientRects().length>0;return {button:shown(document.querySelector('[data-role=turn-on]')),
       people:shown(document.getElementById('topic-people')),rail:shown(document.getElementById('pipeline-navigation')),
@@ -563,17 +573,53 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     assert.deepEqual(p.errors, []); await p.close();
   });
 
+  // Only the starred row under a topic in the left outline has the full source menu.
+  const starRoot = async id => {
+    const star = await control({ method: 'stack_act', operation_id: 'pipeline-star-' + id, sender: facts.actor,
+      kind: 'message.star', message_id: id, args: { starred: true } });
+    assert.equal(star.status, 'committed');
+  };
+  const visible = (p, selector) => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`);
+  const messageMenu = 'body > .message-menu-list[role=menu][aria-label="This message"]';
+  const addToPipeline = messageMenu + ' button[data-menu-label="Add to pipeline"]';
+  const checkSource = async (p, id, words, action) => {
+    const from = p.calls.length;
+    await tap(p, action);
+    await until(() => p.calls.slice(from).some(({ payload }) => payload?.name === 'source' &&
+      payload.args?.kind === 'message' && payload.args.id === id), 'the Reader requests this message');
+    await until(() => p.evaluate(`document.querySelector('#reader').open &&
+      [...document.querySelectorAll('#source-body > [data-start]:not(.md-quote)')].map(e=>e.textContent).join('').trim() === ${JSON.stringify(words)}`),
+    'the Reader shows this message’s authored words');
+  };
+  const offerFromOutline = async (p, id, words) => {
+    const row = `#outline a.ol-dossier[data-dossier-id="${id}"]`;
+    await until(() => p.evaluate(`document.body?.dataset.ready === 'true' &&
+      document.querySelector('#messages .reply-stack[data-dossier="${id}"] [data-id="${id}"]') &&
+      Boolean(document.querySelector('#pipeline-links a[href="?pipeline=w1"]'))`).catch(() => false),
+    'the opening message and its pipeline are loaded');
+    await until(() => visible(p, row), 'the starred opening has its own outline row');
+    await p.evaluate(`document.querySelector('${row}').scrollIntoView({block:'center'})`);
+    await p.point(row, 'move');
+    const box = await p.box(row), x = box.x + box.width / 2, y = box.y + box.height / 2;
+    assert.equal(await p.evaluate(`document.querySelector('${row}').contains(document.elementFromPoint(${x},${y}))`), true,
+      'the starred row receives the context click');
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await p.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
+    }
+    const action = addToPipeline + ':enabled:not([aria-disabled=true])';
+    await until(() => visible(p, action), 'the outline menu offers Add to pipeline');
+    await checkSource(p, id, words, action);
+    await until(async () => (await focused(p)).role === 'add-title', 'the source opens a focused Candidate title');
+  };
+
   await check('pipeline a message in the Reader becomes a Candidate in one line, and the outcome page links the pipeline', async () => {
+    assert.equal((await view('pipeline', { workspace_id: 'w1', limit: 1 })).pipeline?.enabled, true, 'Turn on enabled w1');
     const body = 'Could the page say which release is live? It would save a question each morning.';
-    const message = (await seedMessage(control, { method: 'agent_message', operation_id: 'pipeline-native-message', body })).result.message_id;
+    const message = (await seedMessage(control, { method: 'agent_message', operation_id: 'pipeline-native-message', source: 'topic', body })).result.message_id;
+    await starRoot(message);
     const r = await open('pipeline-reader', '/?topic=t1');
-    const card = `#messages [data-id="${message}"]`;
-    await until(() => r.evaluate(`Boolean(document.querySelector('${card}'))`).catch(() => false), 'the message is drawn');
-    await tap(r, card);
-    await until(() => r.evaluate(`document.querySelector('#reader').open && document.querySelector('#source-body').textContent.includes(${JSON.stringify(body)})`), 'the Reader shows it');
-    await until(() => r.evaluate(`(()=>{const b=document.getElementById('add-to-pipeline');return Boolean(b)&&!b.hidden})()`), 'a message offers Add to pipeline while it is on');
+    await offerFromOutline(r, message, body);
     assert.equal(await r.evaluate(`document.querySelector('#pipeline-links a')?.textContent`), 'Release pipeline', 'the rail inside the outcome has its Pipeline row');
-    await r.point('#add-to-pipeline');
     const first = await until(async () => { const f = await focused(r); return f.role === 'add-title' && f.value; }, 'one line opens under the message, focused');
     assert.equal(first, 'Could the page say which release is live?', 'its title is the message’s first sentence');
     const before = await kept('candidates');
@@ -601,35 +647,48 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     const said = 'The page could say which release is live.', kept = 'Just between us: the release notes are late.', back = 'Noted; I will chase them.';
     // On when the checks before it ran; on its own, the person turns it on as their CLI does.
     if (!(await view('pipeline', { workspace_id: 'w1', limit: 1 })).pipeline?.enabled) await pipeline('pipeline.configure', { workspace_id: 'w1' }, { enabled: true });
-    const message = (await seedMessage(control, { method: 'agent_message', operation_id: 'pipeline-native-record', body: said })).result.message_id;
-    const whisper = (await control({ method: 'agent_message', operation_id: 'pipeline-native-whisper', sender: 'person', body: kept,
+    const message = (await seedMessage(control, { method: 'agent_message', operation_id: 'pipeline-native-record', source: 'topic', body: said })).result.message_id;
+    const whisper = (await control({ method: 'agent_message', operation_id: 'pipeline-native-whisper', sender: 'person', source: 'topic', body: kept,
       addressees: [facts.agent], whisper: true })).result.message_id;
     const answer = (await seedMessage(control, { method: 'agent_message', operation_id: 'pipeline-native-whisper-answer', body: back, reply_to: whisper,
       addressees: [facts.actor], whisper: true })).result.message_id;
+    assert.equal((await view('pipeline', { workspace_id: 'w1', limit: 1 })).pipeline?.enabled, true);
+    await starRoot(message);
+    await starRoot(whisper);
     const r = await open('pipeline-reader-whisper', '/?topic=t1');
-    const show = async (id, words) => {
-      const card = `#messages [data-id="${id}"]`;
-      await until(() => r.evaluate(`Boolean(document.querySelector('${card}'))`).catch(() => false), 'the card is drawn');
-      if (await r.evaluate(`document.querySelector('#reader').open`)) {
-        await r.point('#reader-close');
-        await until(() => r.evaluate(`!document.querySelector('#reader').open`), 'the Reader closes');
-      }
-      // The person's whisper, answered before this visit, folds under its answer (docs/reply-stacks.md): a reader
-      // opens its stack first.
-      await r.unfold(card);
-      await tap(r, card);
-      await until(() => r.evaluate(`document.querySelector('#reader').open && document.querySelector('#source-body').textContent.includes(${JSON.stringify(words)})`), 'the Reader shows it');
+    const close = async () => {
+      await r.point('#reader-close');
+      await until(() => r.evaluate(`!document.querySelector('#reader').open`), 'the Reader closes without submitting the title');
     };
-    const offered = () => r.evaluate(`(()=>{const b=document.getElementById('add-to-pipeline');return Boolean(b)&&!b.hidden})()`);
-    await show(message, said);
-    await until(offered, 'a message on the record offers Add to pipeline');
-    await show(whisper, kept);
-    await until(offered, 'a person\'s whisper offers Add to pipeline');
-    await show(answer, back);
-    assert.equal(await offered(), false, 'an agent\'s whisper does not offer Add to pipeline');
-    assert.equal(await r.evaluate(`document.getElementById('pipeline-add').hidden`), true, 'and no line opens under it');
-    await show(message, said);
-    await until(offered, 'back on the message on the record, Add to pipeline is offered again');
+    await offerFromOutline(r, message, said);
+    await close();
+    await offerFromOutline(r, whisper, kept);
+    assert.equal((await focused(r)).value, 'Just between us', 'the person sees the proposed title before sharing it');
+    await close();
+
+    const card = `#messages .message-card[data-id="${answer}"]`, preview = card + ' > .message-preview';
+    await until(() => r.evaluate(`Boolean(document.querySelector('${card}'))`), 'the private answer is loaded');
+    await r.unfold(`#messages [data-id="${answer}"]`);
+    const folded = card + ' > .message-folded > .folded-words';
+    if (await visible(r, folded)) await tap(r, folded);
+    await until(() => visible(r, preview), 'the agent’s own answer is visible');
+    await r.evaluate(`document.querySelector('${preview}').scrollIntoView({block:'center'})`);
+    await r.point(preview, 'move');
+    const more = '.message-bar:not([hidden]) [data-act=more]';
+    await until(() => r.evaluate(`document.querySelector('${card}').classList.contains('lit') &&
+      Boolean(document.querySelector('${more}')?.getClientRects().length)`), 'the answer owns More');
+    await r.point(more);
+    const read = messageMenu + ' button[data-menu-key="open-reader"]:enabled:not([aria-disabled=true])';
+    await until(() => visible(r, read), 'the answer offers Open in Reader');
+    assert.equal(await visible(r, addToPipeline), false);
+    await checkSource(r, answer, back, read);
+    assert.deepEqual(await r.evaluate(`['add-to-pipeline','pipeline-add'].map(id=>document.getElementById(id).hidden)`),
+      [true, true], 'the agent’s whisper offers neither the action nor a title');
+    const denied = await pipeline('pipeline.item_add', { workspace_id: 'w1' },
+      { title: 'Private answer', section: 'candidates', sources: [{ message_id: answer }] }, { refusable: true });
+    assert.deepEqual([denied.status, denied.error?.code], ['rejected', 'WHISPER_STAYS_PRIVATE']);
+    await close();
+    await offerFromOutline(r, message, said);
     assert.deepEqual(r.errors, []); await r.close();
   });
 
