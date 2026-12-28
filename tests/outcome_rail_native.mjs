@@ -1973,19 +1973,27 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.equal(await keyedAt(p), 'topic:t1', '← from the messages comes back to the topic in the outline');
     assert.equal(await p.evaluate("Boolean(document.querySelector('#messages .lit'))"), false, 'the outline alone owns the highlight');
     // → from a topic not being read goes to the messages being read all the same, and ← comes back to the topic they are in.
-    const start = await placeOf(p), topics = (await keyTree(p)).rows;
-    for (let n = 0; n < topics.length && await keyedAt(p) !== 'topic:rail-kbd-p2'; ++n) await p.key(topics.indexOf('topic:rail-kbd-p2') > topics.indexOf('topic:t1') ? 'ArrowDown' : 'ArrowUp');
+    const start = await placeOf(p);
+    const walkToTopic = async target => {
+      const { rows } = await keyTree(p);
+      const from = await keyedAt(p);
+      assert.ok(rows.includes(from) && rows.includes(target), `both ${from} and ${target} are in the outline`);
+      const direction = rows.indexOf(target) > rows.indexOf(from) ? 'ArrowDown' : 'ArrowUp';
+      for (let n = 0; n < rows.length && await keyedAt(p) !== target; ++n) await p.key(direction);
+      assert.equal(await keyedAt(p), target, `the keys reach ${target} from ${from}`);
+    };
+    await walkToTopic('topic:rail-kbd-p2');
     await p.key('ArrowRight');
-    await feedMessage(p, '→ from another topic goes to the messages');
+    assert.equal(await feedMessage(p, '→ from another topic goes to the messages'), lit, 'the same message keeps its place');
     await leaveFeed('ArrowLeft');
     assert.equal(await keyedAt(p), 'topic:t1', '← comes back to the topic being read');
     // A move in place and back: the right rail keeps its place.
-    for (let n = 0; n < topics.length && await keyedAt(p) !== 'topic:rail-kbd-p2'; ++n) await p.key(topics.indexOf('topic:rail-kbd-p2') > topics.indexOf('topic:t1') ? 'ArrowDown' : 'ArrowUp');
+    await walkToTopic('topic:rail-kbd-p2');
     await p.key('Enter');
     await arrived(p, '?topic=rail-kbd-p2', 'Panes second', 'Return opens the other topic in place');
     await settled(p, 'the other topic is up');
     await until(async () => await keyedAt(p) === 'topic:rail-kbd-p2', 'the keys stay on the topic opened');
-    for (let n = 0; n < topics.length && await keyedAt(p) !== 'topic:t1'; ++n) await p.key(topics.indexOf('topic:rail-kbd-p2') > topics.indexOf('topic:t1') ? 'ArrowUp' : 'ArrowDown');
+    await walkToTopic('topic:t1');
     await p.key('Enter');
     await arrived(p, '?topic=t1', null, 'and back');
     await settled(p, 'the topic is up again');
