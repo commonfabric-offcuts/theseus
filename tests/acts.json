@@ -14056,7 +14056,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_session.test.mjs"
    }
   },
   {
@@ -14199,7 +14199,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_session.test.mjs"
    }
   },
   {
@@ -14838,7 +14838,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_topics.test.mjs"
    }
   },
   {
@@ -21919,7 +21919,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_session.test.mjs"
    }
   },
   {
@@ -23107,7 +23107,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_session.test.mjs"
    }
   },
   {
@@ -31288,7 +31288,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_topics.test.mjs"
    }
   },
   {
@@ -31365,7 +31365,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_topics.test.mjs"
    }
   },
   {
@@ -31409,7 +31409,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_topics.test.mjs"
    }
   },
   {
@@ -31453,7 +31453,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_topics.test.mjs"
    }
   },
   {
@@ -31497,7 +31497,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_topics.test.mjs"
    }
   },
   {
