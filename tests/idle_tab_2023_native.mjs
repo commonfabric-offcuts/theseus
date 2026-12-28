@@ -72,12 +72,25 @@ try {
     samples[name] = requests.slice();
     console.log(name, requests.length, JSON.stringify(requests));
   }
-  const pip = async count => page.waitForFunction(({ row, count }) => [...document.querySelectorAll(row)].some(link => {
-    const dot = link.querySelector('.rail-pip[data-lands="unread"]');
-    return dot?.getClientRects().length && getComputedStyle(dot).visibility === 'visible' &&
-      link.textContent.includes(count + ' unread');
-  }), { row, count });
-  const arrived = body => page.getByText(body, { exact: false }).first().waitFor({ state: 'visible' });
+  // Check on every frame without asking the page to evaluate a string under CSP.
+  const pip = count => page.evaluate(async ({ row, count }) => {
+    const start = performance.now();
+    while (performance.now() - start < 15000) {
+      await new Promise(requestAnimationFrame);
+      for (const link of document.querySelectorAll(row)) {
+        const dot = link.querySelector('.rail-pip[data-lands="unread"]');
+        if (dot?.getClientRects().length && getComputedStyle(dot).visibility === 'visible' &&
+            link.textContent.includes(count + ' unread')) return;
+      }
+    }
+    throw new Error('missing unread ' + count + ' in ' + document.querySelector(row)?.outerHTML);
+  }, { row, count });
+  // The open feed holds new dossiers above the reader's place until they
+  // choose New above. Check both the actual card and the visible offer.
+  const arrived = async (body, count) => {
+    await page.locator(cards).filter({ hasText: body }).waitFor({ state: 'attached' });
+    await page.locator('button.new-above').filter({ hasText: 'New above · ' + count + ' ↑' }).waitFor();
+  };
   await page.waitForTimeout(1450);
   for (const count of [1, 2]) {
     await page.evaluate(selectors => {
@@ -99,8 +112,9 @@ try {
       await pip(count);
       assert.ok(arrivals.has(count), 'expected live unread frame ' + count);
       latency = Math.round(performance.now() - arrivals.get(count));
-      await page.waitForFunction(n => document.title.startsWith('(' + n + ')'), count);
     });
+    const title = await page.title();
+    assert.ok(title.startsWith('(' + count + ')'), title);
     display[count] = { latency, ...await page.evaluate(() => window.reportEdits()) };
     console.log('visible paint', count, JSON.stringify(display[count]));
   }
@@ -119,8 +133,10 @@ try {
   }
   await show(true);
   const deferred = await post(0);
-  await sample('return', async () => { await show(false); await arrived(deferred); });
-  await sample('here', async () => arrived(await post(0)));
+  for (let i = 0; i < 150 && !arrivals.has(5); ++i) await page.waitForTimeout(20);
+  assert.ok(arrivals.has(5), 'hidden in-topic arrival precedes the return');
+  await sample('return', async () => { await show(false); await arrived(deferred, 1); });
+  await sample('here', async () => arrived(await post(0), 2));
   await sample('waiting', async () => {
     const answer = await seedAsk(control, { operation_id: 'tab-wait', sender: agent,
       topic_id: topics[1].id, body: 'Which tree should we plant?' }, actor, ['Pear', 'Apple']);

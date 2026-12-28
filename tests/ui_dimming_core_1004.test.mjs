@@ -474,3 +474,29 @@ test('1843 outcome Dim uses the opening actor checkpoint once and replays later 
   assert.equal(a.choices.selected, 2);
   assert.equal(a.sync.cursor.after_seq, 1);
 });
+
+test('Dim reads a shared actor window but keeps its own cursor when the group cannot cover it', async () => {
+  const core = server(), api = core.api('reader');
+  const reader = device(core, 'reader', storage(), api);
+  await reader.ready;
+  await core.other('reader', { ...freshDimming(), selected: 2 });
+  const cursor = clone(reader.sync.cursor), scope = cursor.scope;
+  const shared = await api.view('changes', { scope, cursor, limit: 50 });
+  const requests = [];
+  api.live = { changePages(windows) {
+    requests.push(windows);
+    return input => equalCursor(input, cursor) ? shared : undefined;
+  } };
+  function equalCursor(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  core.calls.length = 0;
+  await reader.sync.wake();
+  assert.deepEqual(requests, [[{ scope, cursor }]]);
+  assert.deepEqual(core.calls.map(c => c.name), ['rail_dimming']);
+  assert.equal(reader.choices.selected, 2);
+  await core.other('reader', { ...freshDimming(), selected: 1 });
+  core.calls.length = 0;
+  await reader.sync.wake();
+  assert.deepEqual(core.calls.map(c => c.name), ['changes', 'rail_dimming']);
+  assert.deepEqual(core.calls[0].args.cursor, shared.checkpoint);
+  assert.equal(reader.choices.selected, 1);
+});

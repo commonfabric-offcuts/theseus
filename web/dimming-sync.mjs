@@ -199,7 +199,10 @@ export class DimmingSync {
   }
   async changes(input, epoch) {
     const scope = {kind:'actor',id:this.bootstrap.actor};
-    const answer = await this.api.view('changes',{scope,limit:50,...(input?{cursor:input}:{})},{readClass:'background'});
+    const pages = input?.kind === 'checkpoint' && this.api.live?.changePages
+      ? await this.api.live.changePages([{ scope, cursor: input }]) : null;
+    if (epoch !== this.epoch) return null;
+    const answer = pages?.(input) ?? await this.api.view('changes',{scope,limit:50,...(input?{cursor:input}:{})},{readClass:'background'});
     if (epoch !== this.epoch) return null;
     return scopedChangesPage(answer,this.bootstrap,scope,input);
   }
