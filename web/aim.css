@@ -2616,6 +2616,12 @@ html[data-things-open] body>.message-menu-list{z-index:26}
   .toast-tray:not([data-local]) {
     left:1rem; right:1rem; bottom:max(calc(4rem + env(safe-area-inset-bottom)), var(--toast-bottom, 0px)); width:auto; max-width:none;
   }
+  /* Leave space above Tags for a scrollable notice when the keyboard
+     shortens the visual viewport. */
+  :is(body, dialog):has(> .toast-tray > .page-toast) > .dossier-tag-picker.menu-sheet {
+    max-height:calc(var(--vv-height, 100dvh) - 5rem);
+    overflow-y:auto;
+  }
   .toast-tray > .release-toast { font-size:.9375rem; }
   .toast-tray button { min-height:2.75rem; min-width:2.75rem; margin-left:auto; }
   .toast-tray a { display:inline-flex; align-items:center; min-height:2.75rem; }

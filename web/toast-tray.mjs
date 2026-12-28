@@ -13,7 +13,7 @@ function positionTray(tray, doc, host) {
   const writing = local && host !== sheet ? host.querySelector('#reader-composer') : sheet;
   const feed = sheet?.parentElement;
   const positionProperties = ['--toast-right', '--toast-bottom', '--toast-width'];
-  let panel, frame, reservation, directComposer, warningPage;
+  let panel, frame, reservation, directComposer, warningPage, tagSheet;
   const schedule = () => { frame ??= win.requestAnimationFrame(place); };
   const sizes = new win.ResizeObserver(schedule);
   const moves = new win.MutationObserver(schedule);
@@ -21,6 +21,8 @@ function positionTray(tray, doc, host) {
   sizes.observe(tray);
   if (windows) children.observe(windows, { childList: true });
   children.observe(tray, { childList: true });
+  // A phone menu can open or close while a page notice is still visible.
+  children.observe(host, { childList: true });
   if (local) sizes.observe(host);
   if (sendButton) sizes.observe(sendButton);
   if (writing && writing !== host) sizes.observe(writing);
@@ -67,6 +69,12 @@ function positionTray(tray, doc, host) {
     // A page notice can outlive the action. Keep the whole composer clear,
     // including its first row above Send, as the feed moves underneath.
     const pageNotice = tray.querySelector('.page-toast');
+    const tags = pageNotice && phone.matches ? host.querySelector(':scope > .dossier-tag-picker.menu-sheet') : null;
+    if (tags !== tagSheet) {
+      if (tagSheet) sizes.unobserve(tagSheet);
+      tagSheet = tags;
+      if (tagSheet) sizes.observe(tagSheet);
+    }
     // A late topic summary can move the whole feed under a phone warning
     // without resizing the sheet or Send. Stop watching when it goes away.
     const page = !local && phone.matches && tray.querySelector('.draft-save-warning')
@@ -130,6 +138,13 @@ function positionTray(tray, doc, host) {
     // Retain the measured height for the composer while deferred, without
     // reserving an invisible row at the end of the feed.
     reserve(reload ? (raised && !defer ? feed : sheet) : null, reload ? height() + 2 * gap : 0);
+    // Refusing a tag keeps the sheet open for correction. Its explanation
+    // and matching chips can change the height between attempts.
+    if (tagSheet) {
+      const above = tagSheet.getBoundingClientRect().top - gap;
+      tray.style.removeProperty('--toast-width');
+      return placeAt(inset, win.innerHeight - above, above - visibleTop - inset);
+    }
     const placeAbove = (box, edge) => {
       // The open phone sheet is fixed to the visible bottom. WebKit can
       // still report its old scroll offset while the feed gets shorter after
