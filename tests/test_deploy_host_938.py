@@ -264,7 +264,8 @@ class DeployHost938Case(HostCase):
         self.assertEqual(len(backups), 1)
         with sqlite3.connect(str(backups[0])) as copied:
             self.assertEqual(copied.execute('PRAGMA integrity_check').fetchall(), [('ok',)])
-            self.assertEqual(copied.execute('SELECT generation FROM drafts WHERE id="held-writing"').fetchall(), [('writing-generation',)])
+            self.assertEqual(copied.execute('SELECT generation FROM drafts WHERE id=?', ('held-writing',)).fetchall(),
+                             [('writing-generation',)])
         request = {'v': 1, 'instance_id': INSTANCE, 'operation_id': 'cutover-retried-command', 'kind': 'message.post',
                    'target': {'topic_id': 't1'}, 'args': {'body': 'One delivery after cutover'},
                    'expected': {'authority': dict(self.pin)}}
