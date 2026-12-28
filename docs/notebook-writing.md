@@ -92,7 +92,9 @@ visible recovery controls with the page. Refreshing or closing may check
 the receipt without retrying a failed save. Leaving a title unchanged or
 finishing an edit without changing the words cannot retry it either.
 In the Note composer, **Retry adding card** can check and retry its own
-missing save even when the Notebook sheet is closed. If Core refused the
+missing save even when the Notebook sheet is closed. If opening the
+destination already tried that save, the same click cannot send it again.
+A new refusal or failure waits for another click. If Core refused the
 save, the journal keeps its operation ID with the reason. After closing
 the destination window, the same Note can make a fresh attempt. A different
 Note or an older journal without that ID needs the page’s **Try again**.

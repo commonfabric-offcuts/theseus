@@ -128,9 +128,13 @@ export class NotebookWriting {
     if (this.deleteUndo?.undoRequested) await this.finishDeleteUndo();
     if (this.pending) {
       // A delayed receipt can arrive on a later refresh, after open returns.
-      this.reopenedOperation = this.pending.operation_id;
+      this.recovery = { operation: this.pending.operation_id, attempted: false };
       this.checkRequired = true;
       await this.flush({ reopening: true });
+      // A missing save already tried on a prior visit is still eligible
+      // for an explicit Note retry. A fresh failure ends this click.
+      if (this.recovery.attempted || this.refusalOperation === this.recovery.operation || this.checkRequired || this.journalError)
+        this.recovery.error = this.error || this.journalError;
     }
     const source = preparedSource?.();
     const reuse = source && mayReuse && source.source_ref.revision >= (this.pageState?.source_ref.revision ?? 0);
@@ -241,6 +245,9 @@ export class NotebookWriting {
       // retry durably before dispatch, even if the next reload interrupts it.
       if (!reopening || this.reloadAttempt === sent.operation_id || this.conflict || this.closed)
         throw Error('Theseus has no record of this save.');
+      // A Note can reopen the destination as part of a single retry click.
+      // Distinguish work done by this opening from a previous visit's marker.
+      this.recovery.attempted = true;
       this.reloadAttempt = sent.operation_id;
       await this.persist();
       if (this.closed) throw Error('Theseus has no record of this save.');
@@ -299,7 +306,7 @@ export class NotebookWriting {
       if (receipt.error?.code === 'REVISION_CONFLICT') {
         // A clean merge may still leave unsaved words. Keep the refusal
         // before the read, even if only a later refresh can reach Core.
-        if (this.reopenedOperation === sent.operation_id) {
+        if (this.recovery?.operation === sent.operation_id) {
           this.refusalOperation = sent.operation_id;
           this.error = this.saveRefusal = 'Not saved yet: This page changed elsewhere.';
           await this.persist();

@@ -297,6 +297,55 @@ async function closeDestination(f,page) {
   assert.equal(page.writing.closed,true);
   assert.equal(f.disk.held.size,0,'the retired window has released its writer');
 }
+test('2032 reopening the Note destination can finish the click with a single successful resend',async t=>{
+  const f=await fixture(t,(_request,n)=>{if(n===1)throw Error('Lost answer');}), add=job();
+  await f.sheet.open('p');
+  const page=f.sheet.current;
+  assert.equal(f.sheet.detach(page),true);
+  await assert.rejects(page.appendNote(add),/Lost answer/);
+  await closeDestination(f,page);
+  await f.sheet.appendNote('p',add);
+  assert.equal(f.pages.length,2);
+  assert.deepEqual(f.sent,[f.sent[0],f.sent[0]]);
+  assert.equal(f.source.source_ref.revision,2);
+  assert.equal(parseDeck(f.source.body).cards.filter(c=>c.title==='New card').length,1);
+});
+
+for (const result of ['busy','refused','lost reply','busy then closed'])
+test('2032 Retry adding card stops after one unsuccessful save during reopening: '+result, async t=>{
+  const f=await fixture(t,(request,n)=>{
+    if(n===1 || (n===2 && result==='lost reply'))throw Error('Lost answer');
+    if(n===2)return result==='refused' ? refusal(request) : {
+      instance_id:request.instance_id, operation_id:request.operation_id, kind:request.kind,
+      status:'retryable', recorded:false, error:{code:'DATABASE_BUSY',message:'Busy',retryable:true}
+    };
+  }), add=job();
+  await f.sheet.open('p');
+  const page=f.sheet.current;
+  assert.equal(f.sheet.detach(page),true);
+  await assert.rejects(page.appendNote(add),/Lost answer/);
+  await closeDestination(f,page);
+  assert.equal(f.sent.length,1);
+  const first=f.sent[0];
+  await assert.rejects(f.sheet.appendNote('p',add),/Busy|Refused this edit|Lost answer/);
+  assert.deepEqual(f.sent,[first,first]);
+  assert.equal(add.saveOperation,first.operation_id);
+  assert.equal(f.source.source_ref.revision,1);
+  const reopened=f.sheet.leaving.get('p');
+  assert.equal(reopened.writing.value.body,first.args.body);
+  if(result==='busy then closed'){
+    await f.sheet.release('p');await reopened.storeClosed;
+    assert.equal(f.sent.length,2);
+  }
+  // The next click remains available, even across another window close.
+  await f.sheet.appendNote('p',add);
+  assert.equal(f.sent.length,3);
+  if(result==='refused')assert.notEqual(f.sent[2].operation_id,first.operation_id);
+  else assert.deepEqual(f.sent[2],first);
+  assert.equal(f.source.source_ref.revision,2);
+  assert.equal(parseDeck(f.source.body).cards.filter(c=>c.title==='New card').length,1);
+});
+
 test('1989 Retry adding card after closing a refused destination window saves once with a fresh operation',async t=>{
   const f=await fixture(t,(request,n)=>n===1?refusal(request):null),add=job();
   await f.sheet.open('p');

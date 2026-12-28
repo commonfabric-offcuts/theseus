@@ -374,7 +374,13 @@ export class NotebookSheet {
     const { page } = this.obtain(id);
     if (page !== this.current) this.leaving.set(id, page);
     try {
+      const opening = !page.writing || page.openingLoad;
       if (!await page.load() || this.listening.signal.aborted) throw Error('This Notebook page is no longer available.');
+      // The click may already have retried this Note while opening the
+      // journal. A new failure needs a separate click, even for a refusal
+      // that would otherwise let appendNote start a fresh operation.
+      const recovery = page.writing?.recovery;
+      if (opening && recovery?.error && recovery.operation === job.saveOperation) throw Error(recovery.error);
       await page.appendNote(job);
     } catch (error) {
       if (!job.applied && page !== this.current) { this.leaving.delete(id); page.close?.(); }
