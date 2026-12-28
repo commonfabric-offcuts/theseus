@@ -418,6 +418,9 @@ receiver. The following describes the interface for authorized provisioning.
   relay scans in reader publication order, using file modification time in
   nanoseconds, then inode and GUID for deterministic ties. This is local
   arrival order. Exact file-time ties cannot prove composition order.
+  A retryable refusal stops the scan so later messages cannot pass the
+  held message. The next scan retries in order. A permanent conflict
+  holds only the affected message.
 * Only the bound assistant uses
   `/usr/bin/python3 -I -B tools/imessage_replies.py --profile ASSISTANT_PROFILE read GUID`.
   Fix the executable, mode and profile in the operator's tool definition.
@@ -724,10 +727,10 @@ For individual delivery the app sends to each recipient separately, text first
 and then images in order. For group delivery, omit `recipients` and specify
 `group` as a single operator-approved local alias (1–48 lowercase letters,
 digits or hyphens, starting with a letter). Exactly one destination form
-is required. The local Messages operator must first register the two other
-participants of a new iMessage conversation using the
-[group setup instructions](../tools/dedicated-sender/README.md#register-a-group).
-The private mapping is rechecked against approved-recipients for every send.
+is required. The sender needs a private mapping for that exact pair, either from
+[group registration](../tools/dedicated-sender/README.md#register-a-group)
+or an applied chat approval. The sender rereads the mapping on each dispatch.
+A group grant never adds either member to the direct recipient list.
 The signed app needs a unique exact pair on the sending iMessage account.
 It checks the selected chat again before each send. Nothing creates a chat,
 reads message bodies or falls back to individual sends. An interruption
