@@ -104,20 +104,26 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
     for (const l of listeners.filter(l => l.type === 'pointermove')) l.fn({ target, pointerType: 'mouse', screenX: ++move.x, screenY: 10, buttons: 0 });
   };
   move.x = 0;
-  const pointerDown = (target, pointerType = 'mouse') => { for (const l of listeners.filter(l => l.type === 'pointerdown')) l.fn({ target, pointerType, screenX: 10, screenY: 10 }); };
+  function pointerDown(target, pointerType = 'mouse', pointerId = 1, isPrimary = true) {
+    for (const l of listeners.filter(l => l.type === 'pointerdown')) l.fn({ target, pointerType, pointerId, isPrimary, screenX: 10, screenY: 10 });
+  }
+  function pointerCancel(pointerId) {
+    for (const l of listeners.filter(l => l.type === 'pointercancel')) l.fn({ pointerId, pointerType: 'touch' });
+  }
   function mouseDown(target) {
     let prevented = false;
     host.listeners.mousedown?.({ target, preventDefault() { prevented = true; } });
     return prevented;
   }
-  function captureClick(target, detail = 1) {
-    const event = { target, detail, defaultPrevented: false, stopped: false,
+  function captureClick(target, detail = 1, pointerId) {
+    const event = { target, detail, pointerId, defaultPrevented: false, stopped: false,
       preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; },
       stopImmediatePropagation() { this.stopped = true; this.immediate = true; } };
     for (const fn of captures) { fn(event); if (event.immediate) break; }
+    if (!event.stopped) target.onclick?.(event);
     return [event.defaultPrevented, event.stopped];
   }
-  return { doc, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, mouseDown, captureClick, make, move, native: () => native };
+  return { doc, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, pointerCancel, mouseDown, captureClick, make, move, native: () => native };
 }
 
 test('1972 opening reactions, deferred clipping and window repaint each read one fresh feed map', async () => {
@@ -288,6 +294,56 @@ test('2025 a metadata touch redirected to a control on that tab folds once witho
     assert.deepEqual(levels, [['H', 'folded']], cls);
     assert.equal(f.menu.lit, null, cls);
   }
+});
+
+test('2025 a second finger on the tab cannot take the first finger’s star click', () => {
+  const f = fixture(), { tab, levels } = openTab(f);
+  const star = f.make('button', 'stack-act stack-star', tab), count = f.make('span', 'stack-count', tab);
+  tab.focus();
+  f.pointerDown(star, 'touch', 7);
+  f.pointerDown(count, 'touch', 8, false);
+  f.pointerCancel(8);
+  assert.equal(f.mouseDown(star), false);
+  assert.deepEqual(f.captureClick(star, 1, 7), [false, false]);
+  assert.deepEqual(levels, []);
+});
+
+test('2025 only the initiating finger can cancel or complete a tab tap', () => {
+  const f = fixture(), { tab, levels } = openTab(f);
+  const star = f.make('button', 'stack-act stack-star', tab), count = f.make('span', 'stack-count', tab);
+  tab.focus();
+  f.pointerDown(count, 'touch', 7);
+  f.pointerCancel(7);
+  assert.equal(f.mouseDown(star), false);
+  assert.deepEqual(f.captureClick(star), [false, false], 'a cancelled press cannot intercept a compatibility click');
+  f.pointerDown(count, 'touch', 9);
+  f.pointerDown(star, 'touch', 10, false);
+  f.pointerCancel(10);
+  assert.deepEqual(f.captureClick(star, 0), [false, false], 'a keyboard click keeps its own action');
+  assert.deepEqual(f.captureClick(star, 1, 11), [false, false], 'another pointer keeps its own click');
+  assert.deepEqual(levels, []);
+  assert.deepEqual(f.captureClick(star, 1, 9), [true, true], 'the primary tap still belongs to the tab');
+  assert.deepEqual(levels, [['H', 'folded']]);
+});
+
+test('2025 a tab that folds during a metadata press still protects its star from the redirected click', () => {
+  const f = fixture(), { tab, levels } = openTab(f);
+  const star = f.make('button', 'stack-act stack-star', tab), count = f.make('span', 'stack-count', tab);
+  let stars = 0;
+  star.onclick = () => stars++;
+  f.toggle.onclick = () => { f.section.dataset.fold = 'folded'; };
+  tab.focus();
+  f.pointerDown(count, 'touch', 7);
+  f.toggle.focus();
+  f.captureClick(f.toggle, 0);
+  assert.equal(f.section.dataset.fold, 'folded');
+  assert.deepEqual(f.captureClick(star, 1, 7), [true, true]);
+  assert.equal(stars, 0);
+  assert.deepEqual(levels, [], 'no second fold or reopen');
+  assert.equal(f.doc.activeElement === f.toggle, true);
+  f.pointerDown(star, 'touch', 8);
+  f.captureClick(star, 1, 8);
+  assert.equal(stars, 1, 'a direct press still activates the star');
 });
 
 test('2025 tapping a separate control or the opening message keeps its own action', () => {

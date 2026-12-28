@@ -239,15 +239,19 @@ export class MessageMenu {
       if (header) return;
       if (entry && entry === this.lit) this.passages.point(event, entry);
     });
+    let tabPress = null;
     // What was lit when the press began: the press itself focuses the card,
     // which lights it, before its click arrives.
     doc.addEventListener('pointerdown', event => {
       const pill = event.target.closest?.('[data-reply-pill]');
       this.pillPress = pill && { pill, edit: pill.hasAttribute('data-edit-pill') };
       reverseTab = null; this.touch = event.pointerType === 'touch'; this.before = this.lit;
-      const tab = this.touch && !event.target.closest?.('.stack-name') && dossierTab(host, event.target);
-      this.tabPress = tab && tab.closest('.reply-stack')?.dataset.fold === 'open'
-        ? { tab, selected: doc.activeElement === tab } : null;
+      // Another finger must neither arm nor displace the primary tap.
+      if (event.isPrimary !== false) {
+        const tab = this.touch && !event.target.closest?.('.stack-name') && dossierTab(host, event.target);
+        tabPress = tab && tab.closest('.reply-stack')?.dataset.fold === 'open'
+          ? { tab, selected: doc.activeElement === tab, pointerId: event.pointerId } : null;
+      }
       touchPopPress = this.touch && Boolean(event.target.closest?.(POP_OUT_TOOL));
       if (touchPopPress) event.preventDefault();
       cardToolInput(this.touch);
@@ -258,10 +262,13 @@ export class MessageMenu {
       // Every tap starts afresh, including the second tap in the rail drawer.
       pointer = this.touch ? null : { x: event.screenX, y: event.screenY };
     }, true);
+    doc.addEventListener('pointercancel', event => {
+      if (event.pointerId === tabPress?.pointerId) tabPress = null;
+    }, true);
     // The compatibility mouse press would focus the opening card (and
     // move the tab) before click. Let claim focus the tab on the click.
     host.addEventListener('mousedown', event => {
-      if (this.tabPress?.tab.contains(event.target) && !writing(doc.activeElement) &&
+      if (tabPress?.tab.contains(event.target) && !writing(doc.activeElement) &&
           doc.getSelection?.()?.isCollapsed !== false) event.preventDefault();
     }, true);
     // Hiding the pressed tool can retarget the touch click to its card.
@@ -279,12 +286,15 @@ export class MessageMenu {
       if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji, .dossier-end-status')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
-      const press = this.tabPress;
-      this.tabPress = null;
-      if (event.detail && press?.tab.contains(event.target) && press.tab.closest('.reply-stack')?.dataset.fold === 'open') {
-        // WebKit can redirect a metadata tap to the title or a nearby
-        // button. Claim the original tab once, before any control acts.
+      // Compatibility clicks may have no pointer ID. Keyboard clicks and
+      // clicks from another pointer do not complete the saved touch.
+      const press = event.detail && (event.pointerId == null || event.pointerId === tabPress?.pointerId) ? tabPress : null;
+      if (press) tabPress = null;
+      if (press?.tab.contains(event.target)) {
+        // WebKit can redirect a metadata tap to a nearby control. Consume
+        // that click even if the dossier folded while the finger was down.
         event.preventDefault(); event.stopImmediatePropagation();
+        if (press.tab.closest('.reply-stack')?.dataset.fold !== 'open') return;
         this.claim(press.tab);
         if (press.selected) headClick(host, entry, { target: press.tab });
         return;
