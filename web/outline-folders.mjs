@@ -51,13 +51,11 @@ export class OutlineFolders {
     const doc = this.host.ownerDocument;
     const box = doc.createElement('div'), button = doc.createElement('button'), body = doc.createElement('div');
     const children = doc.createElement('div'), name = doc.createElement('span'), marks = doc.createElement('span');
-    box.className = 'ol-folder'; box.dataset.folderId = folder.id; box.setAttribute('role', 'none');
+    box.className = 'ol-folder'; box.setAttribute('role', 'none');
     button.className = 'ol-folder-name'; button.type = 'button'; button.tabIndex = -1;
     button.draggable = this.dragEnabled?.() ?? false;
     body.className = 'ol-folder-body'; body.setAttribute('role', 'group');
     children.className = 'topic-list ol-folder-children';
-    body.id = `ol-folder-body-${folder.id}`;
-    button.setAttribute('aria-controls', body.id);
     name.className = 'ol-folder-title'; marks.className = 'ol-folder-marks';
     button.append(name, marks); body.append(children); box.append(button, body);
     const row = { folder, box, button, body, children, name, marks, rail: null };
@@ -72,7 +70,14 @@ export class OutlineFolders {
       // still counts as the first click if the person double-clicks the name.
       this.activate(row, event, selected ? () => {} : toggle);
     };
+    if (folder.id) this.identify(row, folder);
     return row;
+  }
+  identify(row, folder) {
+    row.folder = folder;
+    row.box.dataset.folderId = folder.id;
+    row.body.id = `ol-folder-body-${folder.id}`;
+    row.button.setAttribute('aria-controls', row.body.id);
   }
   project(folders, asked = false) {
     if (this.folders === folders) return false;
@@ -98,6 +103,12 @@ export class OutlineFolders {
       grouped.set(folder.id, []);
     }
     for (const [key, row] of this.rows) if (!keep.has(key)) {
+      // A command receipt can be newer than an already-dispatched root read.
+      if (folders && row.box.hasAttribute('data-folder-draft')) {
+        keep.set(key, row);
+        grouped.set(key, this.levels.get(key) ?? []);
+        continue;
+      }
       row.rail?.invalidate();
       row.rail?.disposeProjection();
       row.box.remove();
