@@ -13,8 +13,9 @@ import sqlite3
 import time
 from threading import Thread
 import unittest
+from unittest.mock import patch
 
-from aim_next import piece_clock, request_trace
+from aim_next import piece_clock, read_connections, request_trace, store
 from aim_next.server import create_server
 from tools import walkthrough as walk, walkthrough_metrics as metrics
 from tools.walkthrough_fixture import catalog
@@ -27,6 +28,7 @@ class WalkthroughTest(unittest.TestCase):
         cap = request_trace.MAX_BYTES
         setting = os.environ.get(request_trace.SETTING)
         original = request_trace.Connection
+        connectors = store._read_connect, store._connect
         with self.assertRaisesRegex(RuntimeError, "exercise cleanup"):
             with walk.fixture() as (path, factory, plan, _):
                 for key in ("home", "away", "filed"):
@@ -35,12 +37,20 @@ class WalkthroughTest(unittest.TestCase):
                 web = Path(__file__).resolve().parents[1] / "web"
                 with create_server(factory, plan["instance"], plan["actor"], web, token=token) as http:
                     with walk.capture(http, path) as rows:
-                        opening = Counter()
-                        token_slot = metrics._current.set(opening)
-                        try:
+                        # Exercise a warm checkout without warming the actual HTTP server.
+                        with closing(read_connections.Pool()) as pool, pool.serving():
                             factory()
-                        finally:
-                            metrics._current.reset(token_slot)
+                            with patch.object(pool, "checkout", wraps=pool.checkout) as checkout:
+                                opening = Counter()
+                                token_slot = metrics._current.set(opening)
+                                try:
+                                    factory()
+                                finally:
+                                    metrics._current.reset(token_slot)
+                                checkout.assert_not_called()
+                                self.assertIsNone(request_trace.configuration.get())
+                                factory()
+                                checkout.assert_called_once()
                         self.assertGreater(opening["queries"], 1)
                         self.assertGreater(opening["sql_cpu"], 0)
                         thread = Thread(target=http.serve_forever, args=(0.01,))
@@ -70,6 +80,7 @@ class WalkthroughTest(unittest.TestCase):
                         raise RuntimeError("exercise cleanup")
         self.assertEqual(cap, request_trace.MAX_BYTES)
         self.assertIs(original, request_trace.Connection)
+        self.assertEqual(connectors, (store._read_connect, store._connect))
         self.assertEqual(setting, os.environ.get(request_trace.SETTING))
         self.assertFalse(path.parent.exists())
 

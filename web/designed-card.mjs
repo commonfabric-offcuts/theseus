@@ -179,16 +179,23 @@ function showPlain(card, state, shown) {
   state.toggle.textContent = shown ? 'Hide the plain message' : 'See the plain message';
 }
 
-export function clearDesignedCard(card) {
+export function clearDesignedCard(card, { retiring = false } = {}) {
   const state = states.get(card);
   if (!state) return false;
-  showPlain(card, state, true);
-  delete card.dataset.designed;
-  delete card.dataset.designedPlain;
-  dropCardImages(state.frame);
-  state.frame.remove();
-  state.toggle.remove();
+  if (!retiring) {
+    showPlain(card, state, true);
+    delete card.dataset.designed;
+    delete card.dataset.designedPlain;
+    dropCardImages(state.frame);
+    state.frame.remove();
+    state.toggle.remove();
+  } else if (!card.contains(state.frame)) {
+    // The owning pin or feed includes attached frames in its picture cleanup.
+    dropCardImages(state.frame, { retiring });
+  }
   state.words?.removeEventListener('beforematch', state.match);
+  state.toggle.removeEventListener('click', state.togglePlain);
+  state.frame.removeEventListener('click', state.frameClick);
   states.delete(card);
   return false;
 }
@@ -228,15 +235,17 @@ export function paintDesignedCard(card, item, context) {
       state.loadPlain?.();
     };
     words?.addEventListener('beforematch', state.match);
-    toggle.addEventListener('click', event => {
+    state.togglePlain = event => {
       event.stopPropagation();
       const reveal = !Object.hasOwn(card.dataset, 'designedPlain');
       showPlain(card, state, reveal);
       if (reveal) state.loadPlain?.();
-    });
-    frame.addEventListener('click', event => {
+    };
+    state.frameClick = event => {
       if (event.target.closest('a, button, .card-image') || !doc.getSelection()?.isCollapsed) event.stopPropagation();
-    });
+    };
+    toggle.addEventListener('click', state.togglePlain);
+    frame.addEventListener('click', state.frameClick);
     if (words) words.before(frame, toggle);
     else card.prepend(frame, toggle);
     states.set(card, state);

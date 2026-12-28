@@ -1,3 +1,4 @@
+import { isDismissOnlyMessage } from './question-state.mjs';
 import { noticeRetry, noticeTools } from './notice-actions.mjs';
 import { recordToggle as createRecordToggle } from './fold-motion.mjs';
 import { emojiGroups } from './emoji-reactions.mjs';
@@ -1029,10 +1030,12 @@ function paintTools(tools, stack, shown, { state, doc, prepareCenter }, sheet) {
   const reply = tools.querySelector('[data-tool=reply]'), archive = tools.querySelector('[data-tool=archive]'),
     menu = tools.querySelector('[data-tool=menu]'), keep = tools.querySelector('[data-tool=keep]');
   const original = stack.id === stack.dossier, position = positionOf(stack);
-  const canReplyToOpening = original && !stack.head.withheld && !stack.head.removal && !stack.head.withdrawal;
+  const canReplyToOpening = original && !stack.head.withheld && !stack.head.removal && !stack.head.withdrawal &&
+    !isDismissOnlyMessage(stack.head, state.viewer);
   tools.setAttribute('aria-label', `Dossier: ${shown.name}`);
   const latestReply = { label: 'Reply', glyph: 'reply', act: () => state.on?.reply?.(stack) };
-  reply.hidden = state.on?.canReplyToDossier === false;
+  const latest = stack.replies.reduce((a, b) => b.seq > a.seq ? b : a, stack.head);
+  reply.hidden = state.on?.canReplyToDossier === false || isDismissOnlyMessage(latest, state.viewer);
   nameTool(reply, latestReply.label);
   showGlyph(reply, latestReply.glyph, doc);
   reply.onclick = () => {
@@ -1065,7 +1068,7 @@ function paintTools(tools, stack, shown, { state, doc, prepareCenter }, sheet) {
   menu.disabled = !original;
   nameTool(menu, original ? 'More for this dossier' : 'First message not shown');
   if (menu.textContent !== '⋯') menu.textContent = '⋯';
-  menu.onclick = () => state.on?.menu?.(stack, menu, [latestReply]);
+  menu.onclick = () => state.on?.menu?.(stack, menu, reply.hidden ? [] : [latestReply]);
 }
 
 // A dossier's folder and title bar wear the colour of the agent who posted its

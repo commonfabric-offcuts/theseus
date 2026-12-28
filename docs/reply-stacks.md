@@ -446,10 +446,14 @@ reading anchor in the window's scroller. A popped-out message window keeps
 its own Earlier replies control.
 
 The visible reading position holds as those earlier cards fade for 140 ms
-and their space closes over 260 ms. The newest visible card in the dossier
-is the anchor when its top is in view. Otherwise the first visible item
-that stays on the page is the anchor. A reading gesture finishes the fold
-at the reader's current position. Reduced motion folds immediately.
+and their space closes over 260 ms. On a phone, when a reply arrives at
+a framed dossier whose opening is in view, the feed holds that opening
+through the redraw and fold. A held New line still takes priority. Elsewhere
+the newest visible card in the dossier is the anchor when its top is in
+view, followed by the first visible item that stays on the page. A reading
+gesture finishes the fold at the reader's current position. Scrolling to
+another row on a phone also releases the previous position, even without
+a touch event. Reduced motion folds immediately.
 Within 120 pixels of the bottom, an arriving card glides into view when
 the reader is free to follow. Once a newer arrival appears, the page stops
 following the earlier card. A card taller than the viewport lands at
@@ -578,9 +582,11 @@ as their title. A table line uses the words from its cells.
   for a readable destination and carry no attachment name, size or content.
 - Notebook pages give the current title preview in `title` (up to 512
   characters, with `title_cut` for longer titles),
-  the first 160 characters in `excerpt`, the revision’s `edited_ms`, `revision`,
+  the first 160 characters of visible writing in `excerpt`, the revision’s `edited_ms`, `revision`,
   `scope_kind` (`topic` or `workspace`) and `scope_id`. A move within the
-  two eligible scopes follows the page. Deleted pages, pages moved out
+  two eligible scopes follows the page. The excerpt and expanded panel
+  omit valid card metadata outside code fences before clipping or counting
+  lines. If no writing remains, the tile keeps its title. Deleted pages, pages moved out
   of scope and pages the reader cannot read disappear.
 - Wiki pages give the current name in `title` (up to 512 characters), `title_cut`,
   the kind label in `page_kind` and the page’s original topic in `page_topic_id`.
@@ -1730,10 +1736,13 @@ A right swipe on its title bar (its head row, or the chevron) moves the
 dossier below More messages for you, on every device. Every message keeps
 its own fold gesture, the last one shown included, and so does a message
 placed on its own: it has no title bar, so a right swipe folds it where it
-was placed and moves nothing below More (item 472). The menu offers Move below More and Bring back above More,
-and so does the Reader's archive button beside the star, labelled with how
-many messages move with it, those of every stack drawn from the dossier
-(item 378, docs/reader.md);
+was placed and moves nothing below More (item 472). The menu and the Reader's
+archive button say "Archive dossier". Bring back includes a count when the
+current read proves the reader-visible total (item 378, docs/reader.md). Archived
+`stack_position` can carry `member_count` when Core already counted the
+canonical root, its visible replies and joined members. A position from a
+bounded window can omit that field. An unknown count leaves the action named
+"Bring back dossier".
 Command-Z undoes a move. The page's New message composer at rest sits just
 above More, under the last dossier shown above it (item 465). Existing unread messages and your own replies leave
 it there. A newer visible message from someone else brings it back for a person when it names them

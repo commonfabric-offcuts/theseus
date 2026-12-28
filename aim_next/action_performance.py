@@ -21,6 +21,7 @@ PHASES = {"input", "session_queue", "journal_queue", "journal_put", "journal_tra
           "fetch_dispatch", "response_headers", "response_decoded", "api_busy_wait", "journal_backend", "server_admission", "server_store",
           "thumb_pending_dom", "thumb_confirmed_dom", "star_confirmed_dom", "choose_confirmed_dom",
           "send_pending_dom", "send_canonical_dom", "composer_settled",
+          "send_pending_busy", "send_persist", "send_center", "send_projected", "send_page", "send_resident", "send_fold",
           "reply_focused", "frame1", "frame2", "followup_read", "action_end", "idle_gap", "resource_stall",
           "module_load", "agents_grid_dom", "wiki_content_dom", "fold_dom"}
 REQUEST_PHASES = {"followup_read", "fetch_dispatch", "response_headers", "server_admission",
