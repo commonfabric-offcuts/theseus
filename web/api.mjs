@@ -156,8 +156,11 @@ function reportAttempt(error) {
 // Core read the request.
 export const sessionRefused = error => error instanceof AttemptError && error.status === 401 &&
   ['SESSION_REQUIRED', 'PERSON_SESSION_REQUIRED'].includes(error.details?.error?.code);
-const signInNeeded = () => new AttemptError('Sign in with a passkey.', 401,
-  { recorded: false, error: { code: 'PERSON_SESSION_REQUIRED' } });
+const signInNeeded = (peopleCheck = null) => Object.assign(new AttemptError('Sign in with a passkey.', 401,
+  { recorded: false, error: { code: 'PERSON_SESSION_REQUIRED' } }), { beforeDispatch: true, peopleCheck });
+// A command owner can reject a stale target before sending the saved operation.
+export const commandConflict = (code, message) => Object.assign(new AttemptError(message, 409,
+  { recorded: false, error: { code, message } }), { beforeDispatch: true });
 // Theseus was not reached: the attempt got no answer of Theseus's own (nothing
 // answered, only something in front of it did, or the page stopped waiting:
 // Deadline), or the server refused this page's session. A failure a caller put into words of its own carries the
@@ -328,24 +331,25 @@ const PEOPLE_CHECKING = Symbol('people identity check in progress');
 // foreground read stopping a background one, an image removed) was not left
 // to Theseus to answer. While the page is leaving (depart), one waits before
 // it begins, and one that fails waits for the page to stay and is not judged.
-async function attempted(api, attempt, signal, read = null) {
+async function attempted(api, attempt, signal, read = null, quietBusy = false) {
   if (away) await stayed();
   if (read && api.peopleChecking) return PEOPLE_CHECKING;
-  if (api.signedOut || api.peopleChecking) throw signInNeeded();
+  if (api.signedOut || api.peopleChecking) throw signInNeeded(api.signedOut ? null : api.peopleCheck);
   const began = clock, entry = { began }, connection = api.connectionFence;
   if (signal) { if (!out.has(signal)) out.set(signal, new Set()); out.get(signal).add(entry); }
   try {
     const result = await attempt();
     if (result !== PEOPLE_CHECKING && !(result instanceof DeferredOpeningRead)) {
-      if (!signal?.aborted && busyCode(result?.error?.code)) problem('Theseus was busy');
+      if (!quietBusy && !signal?.aborted && busyCode(result?.error?.code)) problem('Theseus was busy');
       doubted = false; answered(Boolean(read && !result?.error)); api.connectionAnswered?.(result, connection);
     }
     return result;
   }
   catch (error) {
+    if (error?.beforeDispatch) throw error;
     if (error instanceof AttemptError) {
       if (away || signal?.aborted) error.cancelled = true;
-      else reportAttempt(error);
+      else if (!quietBusy || !isBusy(error)) reportAttempt(error);
     }
     if (away) { out.get(signal)?.delete(entry); await stayed(); if (error instanceof AttemptError) error.began = began; throw error; }
     if (read && sessionRefused(error) && api.canRetryPeopleRead(read)) throw error;
@@ -503,7 +507,7 @@ export class Api {
       let resume;
       const ready = new Promise(resolve => { resume = resolve; });
       this.peopleCheckVersion++;
-      this.peopleCheck = { ready, resume };
+      this.peopleCheck = { ready, resume, version: this.peopleCheckVersion };
     } else {
       const check = this.peopleCheck;
       this.peopleCheck = null;
@@ -568,6 +572,7 @@ export class Api {
             const deferred = this.deferredOpeningRead(data.name, data.args, options);
             if (deferred) return deferred;
           }
+          if (path === '/api/command') options?.beforeCommand?.();
           // Recheck the reader on reconnect and each busy retry without
           // opting the command into whileBusy's continuing retry policy.
           if (!read && data.kind === 'topic.read_through' && options?.automaticRead && !options.automaticRead())
@@ -580,13 +585,20 @@ export class Api {
             : this.attempt(path, data, options, observation);
         };
         return foreground ? foregroundRead(job, options?.signal) : job();
-      }, options?.signal, reading);
+      }, options?.signal, reading, options?.quietBusy);
       // A rail turn covers one dispatch, including admission. Neither the
       // reconnect wait nor a busy retry delay owns the shared rail queue.
       const dispatch = read && !foreground ? () => backgroundRead(attempt, signal, options?.batch) : attempt;
       let answer;
       try { answer = await (read && options?.readTurn ? options.readTurn(dispatch) : dispatch()); }
       catch (error) {
+        // Only a local gate can say the command never left this page. Keep
+        // the hold inside this busy attempt so it cannot reset the backoff.
+        if (path === '/api/command' && replay && options?.waitForReader && error?.beforeDispatch &&
+            error.peopleCheck && error.details?.error?.code === 'PERSON_SESSION_REQUIRED') {
+          await options.waitForReader(error.peopleCheck);
+          return send(null, false);
+        }
         if (heldReceipt) {
           if (noAnswer(error)) error.reconnect = this.connectionGate?.();
           throw error;
@@ -644,7 +656,7 @@ export class Api {
   }
   async attempt(path, data, { signal, readClass, readCause, timing, passiveSession, reader, placeSent, journaledSend, draftEcho } = {}, observation) {
     const view = path === '/api/view' && data.name !== 'operation' ? data.name : null;
-    if (this.signedOut || this.peopleChecking) throw signInNeeded();
+    if (this.signedOut || this.peopleChecking) throw signInNeeded(this.signedOut ? null : this.peopleCheck);
     const read = path === '/api/view' || path === '/api/bootstrap';
     const background = readClass === 'background' && read;
     const receive = operation => {
@@ -761,7 +773,7 @@ export class Api {
       !saved.args.attachments?.length && !('for_actor' in saved);
     const send = () => this.retryBusy(() => repeatDraft && this.live
       ? this.saveDraft(saved, options) : this.request('/api/command', saved, options), options?.signal, options?.timing,
-      { current: options?.whileBusy });
+      { current: options?.whileBusy, bounded: options?.boundedBusy });
     const result = changesContent && !options?.journaledSend && this.commandChecks ? this.commandChecks.run(saved, send, options) : send();
     return result.finally(() => { if (changesContent) this.invalidateViews(); });
   }

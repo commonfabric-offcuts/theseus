@@ -1,7 +1,7 @@
 // Retained review source SHA256 be087089129bd160b49fd1a3a0fe62015bf6e6b3cd78783b875022b1df2c6394; adaptations: docs/card-text-review-867.json.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { text867, card, details, A, B, metaOf, parseDeck, cardDetails, cardText } from './fixtures/card_text_867.mjs';
+import { checkMissingSave867, text867, card, details, A, B, metaOf, parseDeck, cardDetails, cardText } from './fixtures/card_text_867.mjs';
 const sh=rows=>rows.map(r=>`${r.title}:${r.id?r.id.slice(2,3):'-'}${r.aliases.length?'/'+r.aliases.map(a=>a.slice(2,3)).join(''):''}/${r.color??'-'}`).join('  ');
 const span=(v,i)=>{const d=parseDeck(v);let s=d.opening.length;for(let k=0;k<i;k++)s+=d.cards[k].raw.length;return {start:s,end:s+d.cards[i].raw.length,raw:d.cards[i].raw};};
 const editWords=(h,i,from,to)=>{const v=h.p.text.value,s=span(v,i),k=s.raw.indexOf(from);assert.ok(k>=0);return h.input(s.start+k,s.start+k+from.length,to);};
@@ -41,6 +41,7 @@ test('W-D3 wired sync: id confirmed by Copy link, offline Set color, keystroke i
  const picker=h.p.cardColors(h.p.cardRef(0),h.p.text);t.after(()=>picker.close(false));
  await (picker.root.querySelectorAll('.swatch').find(n=>n.getAttribute('aria-label')==='green')??picker.root.querySelectorAll('.swatch')[0]).onclick();
  editWords(h,0,'one','one!');console.log('W-D3 typed',sh(val(h)));
+ await checkMissingSave867(h);
  h.api.command=send;await h.w.flush();await h.w.flush();console.log('W-D3 saved',sh(metaOf(h.w.base.content.body)));
  assert.deepEqual(metaOf(h.w.base.content.body).map(r=>[r.id,r.color]),[[id,'green'],[B,'rose']]);
 });
@@ -71,6 +72,7 @@ test('W-G2 wired sync: offline Set color on an id-less card, delete its heading 
  const v=h.p.text.value,s=v.indexOf('## Second'),e=s+'## Second\n'.length;
  h.input(s,e,'','deleteContentBackward');console.log('W-G2 merged',sh(val(h)));
  h.input(s,s,'## Second\n','historyUndo');console.log('W-G2 undone',sh(val(h)));
+ await checkMissingSave867(h);
  h.api.command=send;await h.w.flush();await h.w.flush();console.log('W-G2 saved',sh(metaOf(h.w.base.content.body)));
  assert.deepEqual(metaOf(h.w.base.content.body).map(r=>[r.id,r.color]),[[A,'blue'],[id,'green']]);
 });

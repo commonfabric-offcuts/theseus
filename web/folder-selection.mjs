@@ -1,8 +1,9 @@
 import { folderRailScroller } from './folder-drag.mjs';
-import { FolderMoveRecovery, isMove } from './folder-move-recovery.mjs';
+import { FolderMoveRecovery, dropProblem, isMove } from './folder-move-recovery.mjs';
 import { glyph } from './glyphs.mjs';
 import { holdInteraction } from './interaction-anchor.mjs';
-import { attemptOf } from './api.mjs';
+import { attemptOf, commandConflict } from './api.mjs';
+import { folderChangeDot, folderChangeFeedback, folderChangeReason } from './folder-change-feedback.mjs';
 import { shortNoticeTitle, showDossierUndo, wrapRailArchive } from './dossier-undo-notice.mjs';
 import { hasPlacement } from './topic-navigation.mjs';
 import { validFolderTree } from './outline-folders.mjs';
@@ -11,8 +12,9 @@ import { onMac } from './writing-input.mjs';
 import { saveRailNameOnExit, trackRailNameWrite } from './quick-create.mjs';
 import { railRenameOverlay } from './rail-rename.mjs';
 
-function showDraftError({ notice }, visible) {
+function showDraftError({ notice }, visible, conflict = false) {
   notice.hidden = !visible;
+  notice.parentElement?.toggleAttribute('data-folder-name-conflict', conflict);
   notice.parentElement?.toggleAttribute('data-folder-draft-error', visible);
 }
 
@@ -23,10 +25,13 @@ const aliasesForTopics = 'Aliases are for topics.';
 const UNDO_MS = 6000;
 const newFolderName = 'New folder';
 const keptKey = 'aim-next.folder-action.v1:';
+const signInAnswer = { recorded: false, error: { code: 'PERSON_SESSION_REQUIRED' }, confirmedSignOut: true };
 const kindOf = mode => ({
   create: 'folder.create', move: 'folder.place', 'move-folder': 'folder.move', alias: 'folder.place',
   unalias: 'folder.place', undo: 'folder.place_undo', rename: 'folder.rename',
 })[mode];
+const folderEdits = new Set(['folder.create', 'folder.rename', 'folder.move']);
+const rowChanges = new Set(['inside', 'create', 'rename']);
 const topicWords = count => count === 1 ? '1 topic' : `${count} topics`;
 const folderWords = count => count === 1 ? '1 folder' : `${count} folders`;
 
@@ -79,6 +84,8 @@ export class FolderSelection {
     this.folderDrafts = new Set();
     this.folderAdds = [];
     this.activeSubmissions = 0;
+    this.creationForms = new Set();
+    this.sessionRetries = new Map();
     this.ids = new Set();
     this.folderIds = new Set();
     this.marked = new Set();
@@ -175,6 +182,9 @@ export class FolderSelection {
       this.moves.reset();
       this.folderDrafts?.forEach(draft => this.removeFolderDraft(draft));
       if (this.folderAdds) this.folderAdds.length = 0;
+      this.cancelRename?.(false);
+      for (const close of this.creationForms ?? []) close();
+      this.sessionRetries?.clear();
       this.identity = identity;
       this.pending = this.completed = this.undoNotice = null;
       for (const rename of this.deferredRenames.splice(0)) rename.resolve?.();
@@ -190,11 +200,14 @@ export class FolderSelection {
     this.presentUndo();
     this.resumeCompleted();
     if (this.pending) {
-      if (!this.pending.folderDraft) this.say(this.busy ? 'Checking the folder change…' : this.unconfirmedWords());
+      if (!this.pending.folderDraft && !this.pending.feedback) this.say(this.busy ? 'Checking the folder change…' : this.unconfirmedWords());
       this.recover();
     }
     this.folderDrafts?.forEach(draft => { if (draft.placement) void this.placeFolderDraft(draft); });
     this.runDeferredRename();
+    if (this.sessionRetries?.size) {
+      for (const outcome of this.outline.outcomes.values()) this.restoreSessionRetries(outcome);
+    }
   }
 
   resumeCompleted() {
@@ -224,6 +237,12 @@ export class FolderSelection {
     for (const move of Array.isArray(saved?.moves) ? saved.moves : [])
       this.moves.restore(restoredAction(move, bootstrap));
     if (movesOnly) return;
+    for (const record of Array.isArray(saved?.sessionRetries) ? saved.sessionRetries : []) {
+      const action = restoredAction(record, bootstrap);
+      if (!action || !['inside', 'create', 'rename', 'move', 'move-folder'].includes(action.mode)) continue;
+      action.retryName = typeof record.retryName === 'string' ? record.retryName : undefined;
+      this.sessionRetries?.set(action.envelope.operation_id, { action });
+    }
     this.pending = isMove(pending) ? null : pending;
     this.undoNotice = null;
     this.recovering = Boolean(this.pending);
@@ -242,25 +261,53 @@ export class FolderSelection {
     }
   }
 
-  keep() {
+  keep(signedOut = false) {
     const storage = this.outline.tabStorage;
-    if (!storage || !this.identity || this.outline.sessionFenced()) return false;
+    if (!storage || !this.identity || this.outline.sessionFenced() && !signedOut) return false;
     const key = keptKey + this.identity;
     const action = this.pending ?? this.completed?.action, notice = this.undoNotice;
     const pending = action && typeof keptKind(action.mode) === 'string' && keptAction(action);
     const moves = this.moves.actions().map(keptAction);
     const renames = this.deferredRenames.map(({ action }) => keptAction(action));
+    const sessionRetries = Array.from(this.sessionRetries?.values() ?? [], ({ action }) =>
+      ({ ...keptAction(action), retryName: action.readRetryName?.() ?? action.retryName }));
     const undo = notice?.change?.operationId && notice.expires > Date.now() && {
       workspaceId: notice.change.outcome.id, operationId: notice.change.operationId, words: notice.words, expires: notice.expires,
       orderScope: notice.change.orderScope,
     };
     try {
-      if (pending || undo || renames.length || moves.length) storage.setItem(key, JSON.stringify({
+      if (pending || undo || renames.length || moves.length || sessionRetries.length) storage.setItem(key, JSON.stringify({
         pending, undo, ...(renames.length ? { renames } : {}), ...(moves.length ? { moves } : {}),
+        ...(sessionRetries.length ? { sessionRetries } : {}),
       }));
       else storage.removeItem(key);
       return true;
     } catch { return false; }
+  }
+
+  rememberSessionRetry(action) {
+    this.sessionRetries.set(action.envelope.operation_id, { action, shown: true });
+    this.keep(true);
+  }
+
+  restoreSessionRetries(outcome) {
+    const handles = this.outline.handles;
+    if (!this.admits(handles)) return;
+    for (const [id, record] of this.sessionRetries ?? []) {
+      const { action } = record;
+      if (record.shown || action.outcome.id !== outcome.id) continue;
+      const { mode, envelope, retryName } = action;
+      const folderId = envelope.target.folder_id ?? envelope.args.parent_id;
+      const row = folderId && outcome.folders.rows.get(folderId);
+      if (folderId && !row) continue;
+      if (mode === 'rename' && (this.renameHasWriting?.() || this.outline.topicRename?.hasWriting)) continue;
+      record.shown = true;
+      if (isMove(action)) this.moves.restoreRefusal({ ...action, outcome, row, retryOf: id }, signInAnswer);
+      else if (mode === 'inside' || mode === 'rename') void this.restoreFolderRejection({
+        ...action, queuedName: retryName || envelope.args.name, sessionRetry: id,
+      }, signInAnswer);
+      else this.editNewFolder({ ...action, outcome, retryOf: id }, row || null, signInAnswer);
+    }
   }
 
   recover() {
@@ -403,7 +450,8 @@ export class FolderSelection {
   unconfirmedWords() {
     const { mode, name } = this.pending;
     const action = mode === 'alias' && name ? `Alias in “${name}”` : 'Your folder change';
-    return `${action} didn't confirm. Check again sends the same change, so nothing happens twice.`;
+    return rowChanges.has(mode) ? `${action} didn't confirm. Check folder change looks for the original operation.`
+      : `${action} didn't confirm. Check again sends the same change, so nothing happens twice.`;
   }
 
   say(words) {
@@ -432,8 +480,8 @@ export class FolderSelection {
         this.marked.add(row);
       }
     }
-    const sharedPending = this.pending && !this.pending.folderDraft;
-    this.bar.hidden = !this.size && !sharedPending && !this.inlineRename;
+    const sharedPending = this.pending && !this.pending.folderDraft && !this.pending.feedback;
+    this.bar.hidden = !this.size && !sharedPending && !this.inlineRename && !this.inlineCreate;
     this.bar.setAttribute('aria-label', this.folderIds.size ? 'Folder and topic selection' : 'Topic selection');
     this.count.textContent = `${this.size} selected`;
     this.summary.hidden = this.actions.hidden = !this.size;
@@ -443,10 +491,12 @@ export class FolderSelection {
     this.alias.disabled = this.move.disabled || this.folderIds.size > 0 || !this.surface && !this.outcome?.folders.rows.size;
     if (this.folderIds.size) this.alias.setAttribute('aria-description', aliasesForTopics);
     else this.alias.removeAttribute('aria-description');
-    this.retry.hidden = !sharedPending || this.busy;
+    this.retry.textContent = rowChanges.has(this.pending?.mode) ? 'Check folder change' : 'Check again';
+    this.retry.hidden = !sharedPending || this.busy || Boolean(this.pending?.feedback);
   }
 
   foldersChanged(outcome) {
+    this.restoreSessionRetries(outcome);
     const recovery = this.completed;
     if (recovery?.action.restored && !recovery.restoring && recovery.action.outcome.id === outcome.id)
       queueMicrotask(() => { if (this.completed === recovery) this.resumeCompleted(); });
@@ -600,7 +650,9 @@ export class FolderSelection {
       mode === 'create' ? { name: 'New folder', ...entries } : { mode, dest, ...entries, ...position?.args },
       expected);
     const anchors = mode === 'create' ? this.outline.creationAnchors(outcome, selection?.source ?? this.anchor?.link) : undefined;
-    void this.submit({ outcome, envelope, mode, name, anchors, orderScope });
+    const action = { outcome, envelope, mode, name, anchors, orderScope };
+    if (mode === 'create') this.editNewFolder(action);
+    else void this.submit(action);
   }
 
   ready(handles) {
@@ -644,22 +696,21 @@ export class FolderSelection {
     notice.className = 'ol-folder-draft-error';
     notice.hidden = true;
     const error = this.doc.createElement('span');
-    error.className = 'sr-only';
+    error.className = 'ol-folder-draft-reason';
     error.setAttribute('role', 'status');
     const retry = this.button('Try again', () => this.retryFolderDraft(draft));
     retry.className = 'ol-folder-draft-retry';
     notice.append(error, retry);
-    const status = this.doc.createElement('span');
-    const check = this.button('·', () => {
+    const status = folderChangeDot(this.doc);
+    const check = this.button('Check folder change', () => {
       if (this.pending?.folderDraft === draft) void this.submit(this.pending);
     });
     check.className = 'ol-folder-draft-status muted';
     check.setAttribute('aria-label', 'Check folder change');
-    status.textContent = '·';
-    status.className = 'ol-folder-draft-status muted';
-    status.setAttribute('aria-hidden', 'true');
-    check.hidden = true;
-    row.box.append(status, check);
+    status.classList.add('ol-folder-draft-status');
+    status.hidden = check.hidden = true;
+    // The keyboard tree reads disclosure from the last child (the body).
+    row.body.before(status, check);
     form.append(input);
     row.body.before(notice);
 
@@ -767,6 +818,7 @@ export class FolderSelection {
     const envelope = this.envelope(handles, 'folder.rename', { workspace_id: outcome.id, folder_id: folder.id },
       { name: draft.name }, { folder_revision: draft.namingRevision });
     const action = { outcome, envelope, mode: 'rename', creationId: draft.creationId, folderDraft: draft,
+      retryOf: draft.sessionRetry, readRetryName: () => draft.input.value.trim() || draft.name,
       settleRename: answer => {
         draft.rename = null;
         draft.status.hidden = draft.check.hidden = true;
@@ -795,7 +847,9 @@ export class FolderSelection {
     if (!port?.contains(draft.notice)) return null;
     const bounds = field.getBoundingClientRect(), viewport = port.getBoundingClientRect();
     if (!bounds.height || bounds.bottom <= viewport.top || bounds.top >= viewport.bottom) return null;
-    const restore = holdInteraction(port, { node: field, writing: true });
+    // Grow the list before the sticky account footer. Padding the entire
+    // rail instead lifts the footer over the editor we are holding still.
+    const restore = holdInteraction(port, { node: field, writing: true }, port === rail ? this.outline.host : port);
     return () => {
       const previous = this.folderEditorAnchor;
       if (previous && previous.port !== port) holdInteraction(previous.port, null);
@@ -805,23 +859,25 @@ export class FolderSelection {
 
   failFolderDraft(draft, answer) {
     const restoreEditor = this.holdOtherFolderEditor(draft);
+    const title = draft.input.value.trim() || draft.name || draft.row.folder.name;
+    const action = draft.row.folder.id ? 'rename to' : 'add';
     draft.name = null;
     draft.failed = true;
     draft.status.hidden = true;
     draft.check.hidden = true;
     if (!draft.editing) {
       draft.editing = true;
-      draft.input.value = newFolderName;
+      draft.input.value = title;
       draft.overlay = railRenameOverlay(draft.row.box, draft.row.button, '.ol-folder-title', draft.form);
       draft.stop = saveRailNameOnExit(draft.form, () => this.saveFolderDraft(draft), draft.retry, this.outline.listen);
     }
     draft.input.readOnly = false;
     draft.input.setAttribute('aria-invalid', 'true');
-    showDraftError(draft, true);
-    const message = answer.error?.message || 'The folder change was refused.';
+    showDraftError(draft, true, Boolean(draft.row.folder.id && answer.error?.code === 'REVISION_CONFLICT'));
+    const message = folderChangeReason(answer);
     draft.retry.title = message;
     draft.retry.setAttribute('aria-description', message);
-    draft.error.textContent = message;
+    draft.error.textContent = `Couldn’t ${action} “${title}”. ${message}`;
     restoreEditor?.();
   }
 
@@ -846,7 +902,7 @@ export class FolderSelection {
     }
   }
 
-  async restoreFolderRejection({ outcome: saved, mode, queuedName, envelope, creationId }, answer) {
+  async restoreFolderRejection({ outcome: saved, mode, queuedName, envelope, creationId, sessionRetry }, answer) {
     const name = mode === 'inside' ? queuedName : mode === 'rename' ? envelope.args.name : null;
     const outcome = name && this.outline.outcomes.get(saved.id);
     if (!outcome) return false;
@@ -866,6 +922,8 @@ export class FolderSelection {
     const parent = row ? outcome.folders.rows.get(row.folder.parent_id) : target;
     const draft = this.makeFolderDraft(outcome, parent, row);
     draft.creationId = creationId;
+    draft.sessionRetry = sessionRetry;
+    if (sessionRetry) draft.retry.setAttribute('data-folder-session-retry', '');
     draft.input.value = name;
     this.failFolderDraft(draft, answer);
     const undo = this.undoNotice?.change;
@@ -892,7 +950,7 @@ export class FolderSelection {
       row.body.remove();
       old.remove();
       known.box = row.box;
-      known.body.before(draft.notice);
+      known.body.before(draft.status, draft.check, draft.notice);
       draft.overlay?.retarget(known.button);
       draft.row = known;
     } else {
@@ -944,6 +1002,81 @@ export class FolderSelection {
     }
   }
 
+  editNewFolder(action, parent = null, savedAnswer = null) {
+    const { outcome } = action, identity = this.identity;
+    const form = this.doc.createElement('form'), input = this.doc.createElement('input');
+    form.className = 'ol-folder-change-editor ol-folder-rename rail-line';
+    input.type = 'text';
+    input.value = action.retryName ?? action.envelope.args.name;
+    input.autocomplete = 'off';
+    input.setAttribute('aria-label', 'Folder name');
+    const dot = folderChangeDot(this.doc);
+    dot.hidden = true;
+    const feedback = folderChangeFeedback(this.doc, () => send());
+    form.append(input, dot);
+    if (action.mode === 'create') {
+      this.inlineCreate = form;
+      this.bar.append(form, feedback.line);
+      this.paint();
+    } else if (parent) parent.button.after(form, feedback.line);
+    else outcome.row.after(form, feedback.line);
+
+    const close = () => {
+      this.creationForms.delete(close);
+      if (this.inlineCreate === form) this.inlineCreate = null;
+      form.remove();
+      feedback.line.remove();
+      this.paint();
+    };
+    this.creationForms.add(close);
+    let failed = false;
+    const send = () => {
+      const owner = this.outline.handles;
+      if (this.identity !== identity || !this.admits(owner) || this.busy ||
+          this.pending && this.pending !== action) return;
+      if (failed) {
+        if (parent && outcome.folders.rows.get(parent.folder.id) !== parent) {
+          feedback.show(`Couldn’t add “${input.value.trim()}”. The destination is unavailable.`);
+          return;
+        }
+        const { kind, target, args, expected } = action.envelope;
+        action.retryOf ??= action.envelope.operation_id;
+        action.envelope = this.envelope(owner, kind, target, { ...args, name: input.value.trim() || args.name }, expected);
+        action.restored = false;
+        failed = false;
+      }
+      void this.submit(action);
+    };
+    action.feedback = state => {
+      dot.hidden = state !== 'pending';
+      if (state === 'pending') feedback.hide();
+      else feedback.show(`Adding “${input.value.trim() || action.envelope.args.name}” is unconfirmed.`, true);
+    };
+    action.readRetryName = () => input.value.trim();
+    action.settleCreate = answer => {
+      const name = input.value.trim() || action.envelope.args.name;
+      dot.hidden = true;
+      if (answer.status === 'committed') {
+        action.initialName = name;
+        close();
+      } else {
+        failed = true;
+        feedback.show(`Couldn’t add “${name}”. ${folderChangeReason(answer)}`);
+      }
+      return true;
+    };
+    form.onsubmit = event => { event.preventDefault(); if (failed || this.pending === action) send(); };
+    if (savedAnswer) {
+      feedback.button.setAttribute('data-folder-session-retry', '');
+      action.settleCreate(savedAnswer);
+    }
+    else {
+      input.focus({ preventScroll: true });
+      input.select();
+      send();
+    }
+  }
+
   changeFolder(mode, outcome, row) {
     if (mode === 'inside') return this.createFolder(outcome, row);
     const handles = this.outline.handles, { folder } = row;
@@ -960,12 +1093,62 @@ export class FolderSelection {
       handles.readable?.() !== false && handles.topicReadAllowed?.() !== false;
   }
 
+  async sendFolderCommand(handles, envelope, options) {
+    const api = handles.api;
+    if (!folderEdits.has(envelope.kind) && !(envelope.kind === 'folder.place' && envelope.args.mode === 'move'))
+      return api.command(envelope, options);
+    const { instance_id, actor, authority } = handles.bootstrap;
+    const { authority_id, authority_epoch } = authority;
+    const { workspace_id, folder_id } = envelope.target;
+    const outcomes = this.outline.outcomes;
+    const outcome = outcomes.get(workspace_id);
+    const args = envelope.args;
+    const anchors = [args.before, args.after].filter(key => key?.startsWith('folder:')).map(key => key.slice(7));
+    const folderIds = [folder_id, args.parent_id, args.dest, args.before_id, ...anchors, ...(args.folder_ids ?? [])].filter(Boolean);
+    const parents = folderIds.map(id => [id, outcome?.folders.rows.get(id)?.folder.parent_id]);
+    const revision = envelope.expected.order_revision;
+    const orderScope = revision === undefined ? null : levelScope(workspace_id, args.dest ?? null);
+    let checked;
+    const changed = () => {
+      throw commandConflict('FOLDER_DESTINATION_CHANGED',
+        'The folder or reader changed. Review the destination before trying again.');
+    };
+    const beforeCommand = () => {
+      const now = handles.bootstrap;
+      const confirmed = checked?.confirmedAuthority;
+      if (!options.whileBusy() || options.signal?.aborted || handles.api !== api || api.signedOut ||
+          now.instance_id !== instance_id || now.actor !== actor || now.authority?.authority_id !== authority_id ||
+          now.authority?.authority_epoch !== authority_epoch || this.outline.outcomes.get(workspace_id) !== outcome ||
+          checked && (!outcome || api.peopleCheckVersion !== checked.version) ||
+          confirmed !== undefined && (confirmed?.authority_id !== authority_id || confirmed?.authority_epoch !== authority_epoch) ||
+          outcome && dropProblem(outcome, envelope) ||
+          orderScope !== null && (book.isSaving(orderScope) || book.entry(orderScope).revision !== revision) ||
+          parents.some(([id, parent]) => checked && parent === undefined ||
+            outcome?.folders.rows.get(id)?.folder.parent_id !== parent)) changed();
+    };
+    const waitForReader = async check => {
+      if (checked || check.version !== api.peopleCheckVersion) changed();
+      checked = check;
+      await api.waitForPeople(options.signal);
+    };
+    try {
+      return await api.command(envelope, {
+        ...options, journaledSend: true, boundedBusy: true, quietBusy: true, beforeCommand, waitForReader,
+      });
+    } catch (error) {
+      const attempt = attemptOf(error);
+      if (checked && api.signedOut && attempt?.beforeDispatch &&
+          attempt.details?.error?.code === 'PERSON_SESSION_REQUIRED') return signInAnswer;
+      throw error;
+    }
+  }
+
   async receipt(handles, envelope, { checking, automatic, move, local } = {}) {
     const exact = result => result?.instance_id === envelope.instance_id && result.operation_id === envelope.operation_id &&
       result.kind === envelope.kind && result.recorded === true && ['committed', 'rejected'].includes(result.status);
     if (!checking) {
       try {
-        const answer = await handles.api.command(envelope, {
+        const answer = await this.sendFolderCommand(handles, envelope, {
           whileBusy: () => this.outline.handles === handles && this.admits(handles) && (!move || move.current()),
           ...(move || local ? { journaledSend: true, signal: move?.signal } : {
             checkAgain: () => {
@@ -1020,7 +1203,8 @@ export class FolderSelection {
       const { outcome, parentId } = draft;
       const envelope = this.envelope(handles, 'folder.create', { workspace_id: outcome.id },
         { name: newFolderName, parent_id: parentId });
-      void this.submit({ outcome, envelope, mode: 'inside', name: outcome.item.title, folderDraft: draft });
+      void this.submit({ outcome, envelope, mode: 'inside', name: outcome.item.title, folderDraft: draft,
+        retryOf: draft.sessionRetry, readRetryName: () => draft.input.value.trim() || draft.name });
       return;
     }
     if (this.pending && !this.busy) {
@@ -1048,11 +1232,14 @@ export class FolderSelection {
     }
     if (isMove(action)) return this.moves.start(action);
     const checking = this.pending === action;
+    this.sessionRetries?.delete(action.retryOf);
     this.pending = action;
     const kept = this.keep();
     if (!checking && this.surface && action.mode !== 'rename' && kindOf(action.mode) && !kept) {
       this.pending = null;
-      this.say('This tab could not keep the folder change. Try again.');
+      const message = 'This tab could not keep the folder change.';
+      if (action.settleCreate) action.settleCreate({ error: { message } });
+      else this.say(message + ' Try again.');
       return;
     }
     this.busy = true;
@@ -1062,13 +1249,18 @@ export class FolderSelection {
       draft.status.hidden = false;
       draft.check.hidden = true;
     }
-    else this.say(checking ? 'Checking the folder change…' : 'Saving…');
+    action.feedback?.('pending');
+    if (!draft && !action.feedback) this.say(checking ? 'Checking the folder change…' : 'Saving…');
     if (checking) handles.api.commandChecks?.checking(action.envelope.operation_id, true);
     const answer = await this.receipt(handles, action.envelope, { checking, automatic, local: Boolean(draft) });
     if (!answer) handles.api.commandChecks?.checking(action.envelope.operation_id, false);
     if (this.pending !== action) return;
     this.busy = false;
     this.pending = answer ? null : action;
+    if (rowChanges.has(action.mode) && this.showSignedOut(handles, answer)) {
+      this.rememberSessionRetry(action);
+      if (draft) draft.sessionRetry = action.envelope.operation_id;
+    }
     if (answer && action.complete) {
       this.paint();
       this.say('');
@@ -1076,7 +1268,7 @@ export class FolderSelection {
       return;
     }
     this.paint();
-    if (answer && !this.admits(this.outline.handles)) {
+    if (answer && !this.admits(this.outline.handles) && !this.showSignedOut(handles, answer)) {
       this.completed = { action, answer, handles };
       return;
     }
@@ -1087,6 +1279,7 @@ export class FolderSelection {
         draft.status.hidden = true;
         draft.check.hidden = false;
       }
+      else if (action.feedback) action.feedback('check');
       else this.say(this.unconfirmedWords());
       return;
     }
@@ -1098,10 +1291,15 @@ export class FolderSelection {
     return new Promise(complete => { void this.submit({ envelope, complete }); });
   }
 
+  showSignedOut(handles, answer) {
+    return handles === this.outline.handles && handles?.api?.signedOut && answer?.confirmedSignOut &&
+      handles.api.peopleSignOutReason !== 'other-person';
+  }
+
   async finish(action, answer, sameRun) {
     const { outcome, mode, name, parentId, creationId, settleRename, undoCreation } = action;
     const handles = this.outline.handles;
-    if (!this.admits(handles)) return;
+    if (!this.admits(handles) && !this.showSignedOut(handles, answer)) return;
     if (!isMove(action)) this.say('');
     if (undoCreation) {
       this.undo(undoCreation);
@@ -1109,7 +1307,7 @@ export class FolderSelection {
     }
     if (mode === 'inside' && action.folderDraft) return this.finishFolderAdd(action.folderDraft, answer);
     if (mode === 'rename' && answer.status === 'committed') this.outline.renameFolderShown?.(outcome, answer.result.folder);
-    const handledByForm = settleRename?.(answer);
+    const handledByForm = settleRename?.(answer) ?? action.settleCreate?.(answer);
     if (answer.status !== 'committed') {
       if (action.restored) {
         // Keep the original operation until its refusal can be attached.
@@ -1129,7 +1327,7 @@ export class FolderSelection {
       }
       this.keep();
       if (handledByForm) return;
-      const words = answer.error?.message || 'The folder change was refused.';
+      const words = `${action.envelope.args?.name || name || 'Folder change'} · ${folderChangeReason(answer)}`;
       if (isMove(action) || this.bar.hidden) showDossierUndo(this.doc, words, null, undefined, 'Undo', { duration: UNDO_MS });
       else this.say(words);
       return;
@@ -1255,7 +1453,9 @@ export class FolderSelection {
     if ((mode === 'create' || inside) && current && !change.undone && handles === this.outline.handles) {
       if (inside && sameRun) current.folders.setOpen(current.folders.rows.get(result.folder.parent_id), true);
       await this.outline.placeBeside(current, result.folder.parent_id, 'folder', result.folder.id, { after: action.anchors });
-      if (sameRun && !change.undone && handles === this.outline.handles) this.startRename({ handles, ...change, outcome: current });
+      if (sameRun && !change.undone && handles === this.outline.handles) this.startRename({
+        handles, ...change, outcome: current, initialName: action.initialName,
+      });
     }
   }
 
@@ -1329,18 +1529,23 @@ export class FolderSelection {
   }
 
   startRename({ handles, outcome, folder, operationId: creationId,
-    inlineButton = this.surface ? null : outcome.folders.rows.get(folder.id)?.button }) {
+    initialName = folder.name, inlineButton = this.surface ? null : outcome.folders.rows.get(folder.id)?.button }) {
     if (this.outline.topicRename?.closeIdle() === false) {
       this.outline.tree.say('Finish the topic name you are editing first.');
       return;
     }
     const button = inlineButton?.getClientRects().length ? inlineButton : null;
     this.cancelRename?.();
+    const identity = this.identity;
     const form = this.doc.createElement('form'), input = this.doc.createElement('input');
     form.className = 'ol-folder-rename rail-line';
-    input.type = 'text'; input.value = folder.name;
+    input.type = 'text'; input.value = initialName;
     input.setAttribute('aria-label', 'Folder name');
-    form.append(input);
+    form.classList.add('ol-folder-change-editor');
+    const dot = folderChangeDot(this.doc);
+    dot.hidden = true;
+    form.append(input, dot);
+    const feedback = folderChangeFeedback(this.doc, () => save(false));
     const overlay = button?.parentElement
       ? railRenameOverlay(button.parentElement, button, '.ol-folder-title', form) : null;
     if (!overlay) {
@@ -1348,13 +1553,31 @@ export class FolderSelection {
       this.bar.append(form);
       this.paint();
     }
-    const close = (restoreFocus = true) => {
+    form.after(feedback.line);
+    let fieldClosed = false;
+    const returnFocus = () => (button ?? (this.surface ? this.anchor?.link : outcome.name))?.focus({ preventScroll: true });
+    const closeField = () => {
+      if (fieldClosed) return;
+      fieldClosed = true;
       stop();
+      if (overlay) overlay.close();
+      else form.remove();
+    };
+    const close = (restoreFocus = true) => {
+      const focusWasInside = form.contains(this.doc.activeElement) || feedback.line.contains(this.doc.activeElement);
+      closeField();
+      // A route can retire the form before the receipt arrives. Hand an
+      // unresolved write back to the shared check and restore any refusal.
+      if (action && (this.pending === action || this.deferredRenames.some(item => item.action === action))) {
+        delete action.feedback;
+        delete action.settleRename;
+        action.restored = true;
+      }
       this.cancelRename = this.renameHasWriting = null;
       if (!overlay) { this.inlineRename = null; this.paint(); }
-      if (restoreFocus && form.contains(this.doc.activeElement)) (button ?? (this.surface ? this.anchor?.link : outcome.name))?.focus({ preventScroll: true });
-      overlay?.close();
       form.remove();
+      feedback.line.remove();
+      if (restoreFocus && focusWasInside) returnFocus();
       this.outline.tree.soon();
     };
     this.cancelRename = close;
@@ -1362,44 +1585,60 @@ export class FolderSelection {
       if (event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
-      close();
+      if (!action || this.pending !== action) { close(); return; }
+      closeField();
+      returnFocus();
+      if (this.busy) feedback.wait(`Saving the name for “${folder.name}”…`);
+      this.outline.tree.soon();
     };
-    let action, inBackground;
-    this.renameHasWriting = () => Boolean(action) || input.value !== folder.name;
+    let action, inBackground, sessionRetry, refused = false;
+    this.renameHasWriting = () => Boolean(action) || !fieldClosed && input.value !== folder.name;
     const settleRename = answer => {
       if (this.cancelRename !== close) return false;
       if (answer.status === 'committed') close(!inBackground);
       else {
+        const name = action.envelope.args.name;
+        sessionRetry = action.envelope.operation_id;
         action = null;
+        refused = true;
+        dot.hidden = true;
         input.disabled = input.readOnly = false;
-        input.setCustomValidity(answer.error?.message || 'The folder change was refused.');
-        if (inBackground) return false;
-        input.reportValidity();
-        input.focus();
+        input.setAttribute('aria-invalid', 'true');
+        feedback.show(`Couldn’t rename to “${name}”. ${folderChangeReason(answer)}`);
       }
       return true;
     };
     const save = background => {
-      if (this.outline.handles !== handles || !this.admits(handles) || input.disabled || this.busy ||
-          this.pending && this.pending !== action) return;
+      const owner = this.outline.handles;
+      if (this.identity !== identity || !this.admits(owner) || input.disabled || this.busy ||
+          this.pending && this.pending !== action || background && (refused || action)) return;
       inBackground = background;
       if (!action) {
         const name = input.value.trim();
         if (!name || name === folder.name) { close(!background); return; }
-        const envelope = this.envelope(handles, 'folder.rename', { workspace_id: outcome.id, folder_id: folder.id },
-          { name }, { folder_revision: folder.revision });
+        const current = outcome.folders.rows.get(folder.id)?.folder;
+        if (!current) {
+          feedback.show(`Couldn’t rename to “${name}”. This folder is unavailable.`);
+          return;
+        }
+        const envelope = this.envelope(owner, 'folder.rename', { workspace_id: outcome.id, folder_id: folder.id },
+          { name }, { folder_revision: current.revision });
         const dismissForm = () => { if (this.cancelRename === close) close(false); };
-        action = { outcome, envelope, mode: 'rename', creationId, settleRename, dismissForm };
+        action = { outcome, envelope, mode: 'rename', creationId, settleRename, dismissForm, retryOf: sessionRetry,
+          readRetryName: () => input.value.trim(), feedback: state => {
+          if (this.cancelRename !== close) return;
+          dot.hidden = state !== 'pending';
+          if (state !== 'pending') feedback.show(`Rename to “${name}” is unconfirmed.`, true);
+          else if (fieldClosed) feedback.wait(`Checking the name for “${folder.name}”…`);
+          else feedback.hide();
+        } };
       }
-      input.disabled = true;
+      refused = false;
+      input.removeAttribute('aria-invalid');
+      input.readOnly = true;
       const send = async () => {
         await this.submit(action);
-        if (this.cancelRename === close && action && this.pending === action && !this.busy) {
-          input.disabled = false;
-          input.readOnly = true;
-          this.outline.tree.say('Rename is unconfirmed. Press Return to check it.');
-          if (!background) input.focus();
-        }
+        if (this.cancelRename === close && action && this.pending !== action) input.readOnly = false;
       };
       if (background && this.pending !== action) {
         const write = new Promise(resolve => this.deferredRenames.push({ action, send, resolve }));
@@ -1409,8 +1648,8 @@ export class FolderSelection {
       } else void send();
     };
     form.onsubmit = event => { event.preventDefault(); void save(false); };
-    const stop = saveRailNameOnExit(form, () => save(true), null, this.outline.listen);
-    input.oninput = () => input.setCustomValidity('');
+    const stop = saveRailNameOnExit(form, () => save(true), feedback.button, this.outline.listen);
+    input.oninput = () => input.removeAttribute('aria-invalid');
     this.outline.tree.soon();
     input.focus(); input.select();
   }
