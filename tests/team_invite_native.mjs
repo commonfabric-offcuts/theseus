@@ -262,6 +262,12 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     assert.ok(last.operation_id);
     return last;
   };
+  const replay = async (p, retry, first) => {
+    await press(p, retry);
+    await until(() => invites(p).length >= 2, 'Continue submits the saved invitation');
+    // A different operation may never return a prompt. Check the request first.
+    assert.deepEqual(invites(p)[1], first, 'Continue replays the original invitation');
+  };
   const registered = async (p, workspace, id, name) => {
     const agents = (await view('actors', { kind: 'agent' })).items;
     const members = (await view('workspace_members', { workspace_id: workspace })).items;
@@ -466,7 +472,7 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     assert.deepEqual((await files()).filter(f => f.actor === id).map(f => f.mode), ['0o600']);
     await fits(p, 'a lost answer', recovery);
     assert.deepEqual(invitation(p, workspace, name), first, 'no automatic second invitation');
-    await press(p, recovery.retry);
+    await replay(p, recovery.retry, first);
     await promptReady(p, workspace, id, name);
     assert.deepEqual(invitation(p, workspace, name, 2), first, 'Continue sends exactly the saved invitation');
     assert.deepEqual(p.errors, []);
@@ -494,7 +500,7 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
       assert.deepEqual(await files(), before, 'no file was written');
       await fits(p, 'not written, Try again', recovery);
       await control({ method: 'sign_in_folder', writable: true });
-      await press(p, recovery.retry);
+      await replay(p, recovery.retry, first);
       await promptReady(p, workspace, id, name);
       assert.deepEqual(invitation(p, workspace, name, 2), first, 'the saved invitation writes the file');
       assert.deepEqual(p.errors, []);
