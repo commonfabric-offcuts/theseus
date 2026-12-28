@@ -99,7 +99,6 @@ export function paintStanding(host, answer, { open, retry, outcome = '', place =
   const held = focused && host.contains(focused) ? focused.dataset?.hold : undefined;
   let refocus = null;
   const hold = (key, node) => { node.dataset.hold = key; if (key === held) refocus ??= node; return node; };
-  const ended = !unreadable && bringBack && ENDED.includes(answer?.lead?.kind);
   const backButton = () => hold('bring-back', wordButton(document, {
     word: bringingBack ? BRING_BACK_BUSY : BRING_BACK, title: BRING_BACK_TITLE, key: 'bring-back', busy: bringingBack,
     onclick: button => {
@@ -111,6 +110,7 @@ export function paintStanding(host, answer, { open, retry, outcome = '', place =
     // Only an owner's ended target mounts this section inside the card.
     // A failed light read can offer a retry there, never a stale action.
     host.removeAttribute('data-standing-row');
+    const ended = !unreadable && bringBack && ENDED.includes(answer?.lead?.kind);
     if (ended || (unreadable && retry)) {
       const heading = element('h2', { id: 'standing-heading', className: 'sr-only', textContent: 'Where it stands' });
       const state = element('span', { className: ended ? 'sr-only' : '' }, ...partsNodes(lightName(light)), '. ');
@@ -156,7 +156,7 @@ export function paintStanding(host, answer, { open, retry, outcome = '', place =
     element('p', { className: 'state-line' }, lightNode(light), stateWords(light, facts, open, place, hold)),
   ];
   const last = unreadable ? null : lastNode(answer, open, 'p', hold);
-  if (last && ended) {
+  if (last && bringBack && ENDED.includes(answer?.lead?.kind)) {
     last.classList.add('with-end');
     last.append(' ', backButton());
   }
