@@ -1332,7 +1332,14 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const link = parent + ` .ol-topics a[data-topic-id="${topic.id}"]`;
     await until(() => p.evaluate(`Boolean(document.querySelector('${parent} .ol-disclosure')?.getClientRects().length)`), 'the outcome disclosure is visible');
     if (!await p.evaluate(`document.querySelector('${parent}').hasAttribute('data-open')`)) await press(p, parent + ' .ol-disclosure');
-    await until(() => p.evaluate(`Boolean(document.querySelector('${link}')?.getClientRects().length)`), topic.id + ' is visible in the outline');
+    // A link can have a box one frame before KeyTree makes it a keyboard
+    // stop. Focusing it then leaves focus on the disclosure.
+    await until(() => p.evaluate(`(()=>{
+      const row = document.querySelector('${link}'), group = document.querySelector('${parent}');
+      return group?.querySelector('.ol-disclosure')?.getAttribute('aria-expanded') === 'true' &&
+        group.querySelector('.ol-name')?.getAttribute('aria-expanded') === 'true' &&
+        row?.matches('[role=treeitem][tabindex]') && !row.closest('[inert]') && row.checkVisibility();
+    })()`), topic.id + ' is an available keyboard row in the expanded outline');
     return link;
   };
   const dock = '#things details[data-key=dossiers]';
