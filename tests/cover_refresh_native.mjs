@@ -403,6 +403,31 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
     };
   };
 
+  // Reload and writer takeover can start a transition on the next paint.
+  // Match capture's finite-animation check, leaving waiting dots running.
+  const quietPaints = (p, where) => p.evaluate(`(async()=>{
+    const selector=${JSON.stringify(where + ' ' + CONTROL)}, glyph=document.querySelector(selector);
+    for(let n=0;n<3;n++){
+      await new Promise(done=>requestAnimationFrame(done));
+      if(document.getAnimations().some(a=>a.effect?.getTiming().iterations!==Infinity
+        && ['running','pending','paused'].includes(a.playState)))return false;
+    }
+    return !!glyph && glyph===document.querySelector(selector);
+  })()`);
+
+  // Hover can itself move the desktop footer as the reply row settles.
+  // Check position after hover. The native hit test and press run once.
+  const aimRetry = (p, device, where) => until(async () => {
+    await centre(p, where + ' ' + CONTROL);
+    const { x, y, width, height } = (await look(p, where)).box;
+    if (device === 'laptop') {
+      await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + width / 2, y: y + height / 2 });
+    }
+    if (!await quietPaints(p, where)) return false;
+    const after = (await look(p, where)).box;
+    return width && height && after?.x === x && after.y === y && after.width === width && after.height === height;
+  }, 'the refresh button holds its position after aiming');
+
   // Typed requests have a timed activity line and no message link. Keep the
   // legacy link assertions in pendingShape and the old-message test in 829.
   const recoveryPending = async (p, device, where, root, original) => {
@@ -503,9 +528,7 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
           await recoveryPending(p, device, where, ids.root, { sent, receipts });
           await assertWriting(p, 'sheet', heldWriting, 'lost response reload preserves writing and To');
           assert.equal(await p.evaluate('window.coverSends.length'), 0, 'reload reconciles without a duplicate prompt');
-          // Reload can start a finite transition on the next
-          // paint. Let that frame land before capture collects its animations.
-          await p.evaluate('new Promise(done => requestAnimationFrame(done))');
+          await until(() => quietPaints(p, where), 'the reloaded pending cover finishes its transitions');
           await capture(p, topic + '-reload');
           observations.push({ name: 'item 738 actual lost receipt', topic, device, theme, sent, receipts, pending: await read(ids.root) });
           assert.deepEqual(p.errors, []); return;
@@ -535,26 +558,11 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
         if (failure === 'unavailable') {
           await write(topic, ids.root, { stands: 'Actual agent takes over' }, 'takeover');
           await until(async () => (await look(p, where)).words.includes('Actual agent takes over'), 'actual new writer reaches the page before a fresh deliberate retry');
-          // The new text can paint one frame before the reply row reflows.
-          // Aim only after that change, so the footer cannot move off hover.
-          await until(() => p.evaluate(`(async()=>{
-            const selector=${JSON.stringify(where + ' ' + CONTROL)};
-            const button=document.querySelector(selector), before=button?.getBoundingClientRect();
-            await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
-            const after=button?.getBoundingClientRect();
-            return button && button===document.querySelector(selector) && after.width && after.height
-              && before.x===after.x && before.y===after.y;
-          })()`), 'the new writer’s refresh button holds its position before retry');
         }
         // Read-only storage failure made no envelope. An unconfirmed transport
         // request retains its original operation, authority and revision.
         {
-          // The desktop footer accepts pointer input while the cover is hovered.
-          if (device === 'laptop') {
-            await centre(p, where + ' ' + CONTROL);
-            const { x, y, width, height } = (await look(p, where)).box;
-            await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + width / 2, y: y + height / 2 });
-          }
+          if (device === 'laptop' || failure === 'unavailable') await aimRetry(p, device, where);
           await activate(p, device, where + ' ' + CONTROL);
           await until(async () => (await read(ids.root)).refresh?.state === 'pending', 'deliberate retry records actual pending');
           if (failure === 'offline') assert.deepEqual(await p.evaluate('window.coverSends'), sent, 'reload retries the same complete envelope');
