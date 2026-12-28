@@ -1660,7 +1660,11 @@ def create_people_listener(local, people_port, origin):
     people.people_bearer_key = secrets.token_bytes(32)
     people.ceremony_limits = CeremonyLimits()
     people.ceremony_slot = threading.BoundedSemaphore(1)
-    people.session_read_slots = threading.BoundedSemaphore(4)
+    session_slots = 4
+    people.session_read_slots = threading.BoundedSemaphore(session_slots)
+    # Sign-in checks can overlap both foreground and background views.
+    # Retain their peak together without changing either admission limit.
+    local.read_pool.idle_limit = session_slots + 2
     people.shared_reads = SharedReads()
     for name in ("started_ms", "busy_answers", "read_pool", "store_factory", "instance_id", "build", "csp", "max_json_bytes",
                  "request_timeout", "read_slots", "read_admission", "command_slots", "read_through_slots",
