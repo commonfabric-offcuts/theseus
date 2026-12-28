@@ -758,7 +758,7 @@ export class TopicRail {
     this.stopCloseProjection?.(); this.stopCloseProjection = null;
     this.stopOrder?.(); this.stopOrder = null;
   }
-  // Which folded lines this person keeps open, on this browser.
+  // Which folded lines this person keeps open in this tab.
   get flatStorageKey() { return `aim-next.topic-lists.${this.pages.instanceId}.${this.reader}`; }
   get storageKey() {
     const placement = this.pages.folderId ?? (this.outline ? 'root' : null);

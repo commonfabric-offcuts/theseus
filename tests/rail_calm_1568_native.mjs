@@ -190,7 +190,7 @@ try {
         localStorage.setItem('theseus-look', look);
         localStorage.setItem('theseus-highlight', '2');
         localStorage.setItem('theseus-one-outcome', single ? 'on' : '');
-        localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), '{"w1":true}');
+        sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), '{"w1":true}');
       }, { instance, actor, look, single });
       // The URL can change before the new page has finished closing the drawer.
       const openOutline = async () => {

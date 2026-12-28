@@ -212,7 +212,7 @@ import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, drawnText, formatWords, proseIdOffsets, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
-import { shell } from './rails.mjs';
+import { shell, clearCopiedRailNavigation } from './rails.mjs';
 import { bindPendingChanges } from './pending-change.mjs';
 import { movesInPlace } from './in-place-navigation.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
@@ -5788,6 +5788,8 @@ function dossierDestinations(target, closeFloating) {
     const other = window.open('about:blank', '_blank', popup ? 'popup' : '');
     if (!other) return status('Allow pop-ups to open this dossier.');
     other.opener = null;
+    // about:blank already inherited a session. The destination will have no opener to detect.
+    clearCopiedRailNavigation(other);
     other.location.replace(target.href);
     closeFloating();
   };
@@ -14824,7 +14826,7 @@ async function switchDestination(value) {
 // to keep each open is remembered, and the area the lists keep still under.
 function topicFolds() {
   let storage = null;
-  try { storage = window.localStorage; } catch { /* each line starts closed */ }
+  try { storage = window.sessionStorage; } catch { /* each line starts closed */ }
   const fold = name => ({ details: $(`${name}-topics`), label: $(`${name}-topics-label`), host: $(`${name}-topic-list`), more: $(`more-${name}-topics`) });
   return { done: fold('done'), archived: fold('archived'), storage, area: $('topic-navigation') };
 }

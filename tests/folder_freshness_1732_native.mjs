@@ -63,8 +63,8 @@ try {
       await context.addInitScript(({ instance, actor, folder, look }) => {
         localStorage.setItem('theseus-look', look);
         const key = JSON.stringify([instance, actor]);
-        localStorage.setItem('aim-next.outline-open.' + key, JSON.stringify({ w1: true }));
-        localStorage.setItem('aim-next.folder-open.' + key, JSON.stringify({ [folder.id]: true }));
+        sessionStorage.setItem('aim-next.outline-open.' + key, JSON.stringify({ w1: true }));
+        sessionStorage.setItem('aim-next.folder-open.' + key, JSON.stringify({ [folder.id]: true }));
       }, { instance, actor, folder, look });
       await page.goto(origin + '/?topic=away');
       await page.locator('body[data-ready=true]').waitFor();

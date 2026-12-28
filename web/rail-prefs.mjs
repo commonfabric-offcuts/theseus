@@ -174,7 +174,7 @@ export function railPrefs(doc) {
   let section = 'Appearance', opener, flash, timer, pages, active, landing, account;
   let generation = 0;
   try {
-    const last = win.localStorage.getItem(sectionKey);
+    const last = win.sessionStorage.getItem(sectionKey);
     if (available(last)) section = last;
   } catch { /* Page only. */ }
 
@@ -248,7 +248,7 @@ export function railPrefs(doc) {
     section = name;
     if (remember) {
       remembered = name;
-      try { win.localStorage.setItem(sectionKey, name); } catch { /* Page only. */ }
+      try { win.sessionStorage.setItem(sectionKey, name); } catch { /* Page only. */ }
     }
     search.value = '';
     panel.toggleAttribute('data-drilled', phone.matches);
@@ -428,7 +428,7 @@ export function railPrefs(doc) {
       if (people) {
         link.href = people;
         link.hidden = false;
-        try { if (win.localStorage.getItem(sectionKey) === 'People') remembered = section = 'People'; } catch { /* Page only. */ }
+        try { if (win.sessionStorage.getItem(sectionKey) === 'People') remembered = section = 'People'; } catch { /* Page only. */ }
       }
       permission = read;
       notify.onclick = async () => {

@@ -3665,7 +3665,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await control({ method: 'topic_state', operation_id: 'rail-build-done-review', topic_id: 'rb-review', args: { state: 'review', note: 'Live in release 5' } });
     await until(async () => (await buildRail(p)).rows.find(row => row.id === 'rb-review')?.group === 'Ready for review', 'Ready for review again');
     // The Done line is kept open on this browser for every outcome; put it back as it was.
-    await p.evaluate("(()=>{for (const key of Object.keys(localStorage)) if (key.startsWith('aim-next.topic-lists.')) localStorage.removeItem(key); return true})()");
+    await p.evaluate("(()=>{for (const key of Object.keys(sessionStorage)) if (key.startsWith('aim-next.topic-lists.')) sessionStorage.removeItem(key); return true})()");
     assert.deepEqual(p.errors, []); await p.close();
   });
 
@@ -3970,7 +3970,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       await shot(p, 'rail-done-building');
     } finally {
       await control({ method: 'topic_state', operation_id: 'rail-done-building-reopen', topic_id: 'rd-built', args: { state: 'active', note: '' } });
-      await p.evaluate("(()=>{for (const key of Object.keys(localStorage)) if (key.startsWith('aim-next.topic-lists.')) localStorage.removeItem(key); return true})()");
+      await p.evaluate("(()=>{for (const key of Object.keys(sessionStorage)) if (key.startsWith('aim-next.topic-lists.')) sessionStorage.removeItem(key); return true})()");
     }
     await shows('reopened, with its piece still under way, it is in Now again and out of the Done group', now => now.rows.some(row => row.id === 'rd-built' && row.group === 'Now') && now.doneLabel === null);
     assert.deepEqual(p.errors, []); await p.close();

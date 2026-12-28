@@ -94,7 +94,7 @@ async function check(width, look) {
     await context.addInitScript(({ instance, actor, look, folded }) => {
       localStorage.setItem('theseus-look', look);
       localStorage.setItem('theseus-highlight', '2');
-      localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]),
+      sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]),
         JSON.stringify(Object.fromEntries([['w1', true], ...folded.map(id => [id, false])])));
     }, { instance, actor, look, folded: foldedKinds.map(workspace) });
     const page = await context.newPage();

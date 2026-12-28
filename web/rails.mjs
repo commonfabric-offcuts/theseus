@@ -14,11 +14,31 @@ import { openMessageMenu } from './message-menu.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker } from './people-session-change.mjs';
 
 const storage = win => { try { return win.localStorage; } catch { return null; } };
-const tabStorage = win => { try { return win.sessionStorage; } catch { return null; } };
+// An opener can give a new tab a copy of its sessionStorage. Leave drafts,
+// recovery and other session data alone. Never clear the parent window.
+export function clearCopiedRailNavigation(win) {
+  try {
+    const tab = win.sessionStorage;
+    for (const key of Object.keys(tab)) {
+      if (/^aim-next\.(outline-open|folder-open|topic-fold|topic-lists|things)\./.test(key) ||
+          key === 'aim-next.outline-snapshot.v1' || key.startsWith('theseus-shelf-') || key === 'theseus-settings-section')
+        tab.removeItem(key);
+    }
+  } catch { /* A blocked store must not prevent opening the destination. */ }
+}
+
+export function railTabStorage(win) {
+  try {
+    if (win.opener && win.history.length === 1 &&
+        win.performance.getEntriesByType('navigation')[0]?.type === 'navigate') clearCopiedRailNavigation(win);
+    return win.sessionStorage;
+  } catch { return null; }
+}
 
 export const shell = host;
 
 shell.extend((doc, win) => {
+  const tab = railTabStorage(win);
   const left = doc.getElementById('rail');
   if (left) {
     const hotkeys = new RailHotkeys({ root:left, doc, storage:storage(win), listen, open:(target,title)=>shell.open(target,title) });
@@ -45,7 +65,7 @@ shell.extend((doc, win) => {
     const rail = new OutlineRail({ host: outline, listen, open: (target, title, restore) => shell.open(target, title, restore),
       read: (name, args, readClass, current, openingTrigger, openingRetry) =>
         shell.view(name, args, readClass, current, openingTrigger, openingRetry), storage: storage(win),
-      tabStorage: tabStorage(win), sessionMarker: () => readPeopleSessionMarker(win), sessionFenced: () => shell.peopleFenced });
+      tabStorage: tab, sessionMarker: () => readPeopleSessionMarker(win), sessionFenced: () => shell.peopleFenced });
     shell.follow(rail);
     listen(doc, 'visibilitychange', () => {
       if (doc.visibilityState === 'hidden') rail.saveSnapshot();
@@ -58,7 +78,7 @@ shell.extend((doc, win) => {
     shell.drawerFocus = pointer => rail.drawerOpened(pointer);
   }
   if (things) {
-    const rail = new ThingsRail({ host: things, backdrop: doc.getElementById('things-backdrop'), storage: storage(win) });
+    const rail = new ThingsRail({ host: things, backdrop: doc.getElementById('things-backdrop'), storage: tab });
     shell.follow(rail);
     listen(doc, 'visibilitychange', () => rail.shown());
     panes.things = rail;
