@@ -1074,6 +1074,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         kind = self._actor(db, actor)["kind"]
         if self._outside_access is not None:
             self._outside_request_topic(db, actor)
+        # data_version detects other connections' commits only. Keep this
+        # connection exclusively through promotion, with no commit of its own.
         if data_version is not None and not current.clock_used and _data_version(db) == data_version:
             now = _delivery._now_ms()
             # A hold can hide a row omitted from the first page, or revive
