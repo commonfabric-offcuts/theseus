@@ -498,6 +498,17 @@ export async function targetsChecks({ check, page, until, control, view, facts, 
       const more = '.message-bar:not([hidden]) [data-act=more]';
       const lit = `#messages .message-card.lit[data-id="${mine}"]`;
       await p.evaluate(`document.querySelector(${JSON.stringify(words)}).scrollIntoView({block:'center'})`);
+      // Opening can move the message after the first layout. Let the words
+      // hold the native hover point across paints before moving the pointer.
+      await until(() => p.evaluate(`(async () => {
+        const preview = document.querySelector(${JSON.stringify(words)});
+        if (!preview || document.fonts.status === 'loading') return false;
+        const before = preview.getBoundingClientRect();
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const box = preview.getBoundingClientRect();
+        return ['x', 'y', 'width', 'height'].every(k => before[k] === box[k]) &&
+          preview.contains(document.elementFromPoint(box.x + Math.min(12, box.width / 2), box.y + Math.min(12, box.height / 2)));
+      })()`), 'the seeded words hold their place under the pointer');
       await p.point(words, 'move');
       await until(() => p.evaluate(`document.querySelector('${lit}')?.getClientRects().length &&
         document.querySelectorAll('${more}').length === 1 && document.querySelector('${more}').getClientRects().length`),
