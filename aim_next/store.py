@@ -16,7 +16,7 @@ from typing import Any
 
 from .contract import HOSTED_JSON_FRAME_BYTES, ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, manages_topic, organises, topic_management_roles, _json, _identifier, _body, _bounded_page, _page_size, _prefix, _revision
 from .data_subjects import register_answer_words
-from . import journal
+from . import journal, read_connections
 from .database_contention import WriteHold
 from .schedule_definitions import ScheduleDefinitions, SCHEDULE_UP
 from .drafts import Drafts, DRAFT_SCHEMA
@@ -195,15 +195,40 @@ def _write_wait(db):
     db.execute("PRAGMA busy_timeout=%d" % WRITE_BUSY_MS)
     if db.execute("PRAGMA busy_timeout").fetchone()[0] != WRITE_BUSY_MS:
         raise StoreError("The selected write lock wait is not active")
+    if journal.preferred() == "wal":
+        _limit_wal(db)
 
 
-def _connect(path, busy_ms=None, *, write=False, initializing=False, migrating=False, fence=None):
+def _limit_wal(db):
+    # Limit retained space at WAL reset to about one default checkpoint
+    # (1,000 4 KiB pages). A transaction can still grow beyond this limit.
+    limit = 4 * 1024 * 1024
+    if db.execute("PRAGMA journal_size_limit=%d" % limit).fetchone()[0] != limit:
+        raise StoreError("The selected WAL size limit is not active")
+
+
+def _read_wait():
+    return WRITE_BUSY_MS if _one_shot_cli.get() else READ_BUSY_MS
+
+
+def _read_connect(path, *, fence, busy_ms=None):
+    pool = read_connections.current.get()
+    if pool is None or request_trace.configuration.get() is not None:
+        if busy_ms is None:
+            return _connect(path, fence=fence)
+        return _connect(path, busy_ms=busy_ms, fence=fence)
+    if busy_ms is None:
+        busy_ms = _read_wait()
+    return pool.checkout(_connect, path, fence, busy_ms, journal.preferred())
+
+
+def _connect(path, busy_ms=None, *, write=False, initializing=False, migrating=False, fence=None, pooled=False):
     # Explicit rw prevents a typo from silently creating a second authority.
     # Connection owners choose the wait. The live feed has its own read wait.
     if write:
         busy_ms = WRITE_BUSY_MS
     elif busy_ms is None:
-        busy_ms = WRITE_BUSY_MS if _one_shot_cli.get() else READ_BUSY_MS
+        busy_ms = _read_wait()
     uri = Path(path).absolute().as_uri() + "?mode=rw"
     # A view can upgrade to a writer. Check the bound pathname around open
     # and setup, including the PRAGMAs that can create WAL sidecars. These
@@ -212,7 +237,10 @@ def _connect(path, busy_ms=None, *, write=False, initializing=False, migrating=F
     if fence is not None:
         fence.verify_database(path)
     trace = request_trace.configuration.get()
-    if trace is None:
+    if pooled:
+        db = sqlite3.connect(uri, uri=True, isolation_level=None, timeout=busy_ms / 1000.0,
+                             check_same_thread=False, factory=read_connections.Connection)
+    elif trace is None:
         db = sqlite3.connect(uri, uri=True, isolation_level=None, timeout=busy_ms / 1000.0)
     else:
         destination, operation = trace
@@ -228,7 +256,9 @@ def _connect(path, busy_ms=None, *, write=False, initializing=False, migrating=F
         # The words helper's SQL function, on every connection (message_edit.py).
         message_edit.register(db)
         register_answer_words(db)
-        register_dossier_author(db)
+        clear_dossier_author = register_dossier_author(db)
+        if pooled:
+            db.clear_dossier_author = clear_dossier_author
         # Reused names and fresh textual mentions use the same Unicode comparison.
         db.create_function('actor_name_key', 1, name_key, deterministic=True)
         db.create_function('wiki_record_key', 1, wiki_record_key, deterministic=True)
@@ -248,6 +278,8 @@ def _connect(path, busy_ms=None, *, write=False, initializing=False, migrating=F
         if actual != {"journal_mode": mode, "synchronous": 3, "fullfsync": 1,
                       "foreign_keys": 1, "busy_timeout": busy_ms}:
             raise StoreError("The selected durability settings are not active")
+        if mode == "wal" and write:
+            _limit_wal(db)
         if fence is not None:
             fence.verify_database(path)
         return db, actual
@@ -371,9 +403,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             with self._authority.shared() as fence:
                 try:
                     if capabilities is None:
-                        db, runtime = _connect(self.path, fence=fence)
+                        db, runtime = _read_connect(self.path, fence=fence)
                     else:
-                        db, runtime = request_trace.connect(_connect, "view/capabilities", self.path, fence=fence)
+                        db, runtime = request_trace.connect(_read_connect, "view/capabilities", self.path, fence=fence)
+                    clean = False
                     try:
                         db.execute("BEGIN")
                         fence.verify()
@@ -381,10 +414,13 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                         if capabilities is not None:
                             actor, session = capabilities
                             reader = self if session is None else self._scope_person_session(*session)
-                            return reader._view(actor, "capabilities", {}, opening=(db, runtime, fence))
+                            answer = reader._view(actor, "capabilities", {}, opening=(db, runtime, fence))
+                            clean = "error" not in answer
+                            return answer
+                        clean = True
                     finally:
                         try:
-                            db.close()
+                            read_connections.finish(db, clean, opening=True)
                         except (sqlite3.Error, OSError) as error:
                             raise StoreOpenError("STORE_OPEN_UNCONFIRMED", "Opening connection cleanup could not be confirmed") from error
                 except (sqlite3.Error, OSError) as error:
@@ -895,6 +931,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
     def _view(self, actor, view_name, args, between=None, marks=True, *, opening=None, sent_placement=False):
         """One view, read in one transaction. between and marks are test seams (docs/message-edit.md): between() runs
         after phase 1's rollback and before phase 2, and marks=False runs the handler with nothing marked or recorded."""
+        failed = False
         db = None
         fence = None
         try:
@@ -902,7 +939,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             if opening is None:
                 fence = self._authority.shared()
                 fence.__enter__()
-                connect = partial(_connect, busy_ms=0) if sent_placement else _connect
+                connect = partial(_read_connect, busy_ms=0) if sent_placement else _read_connect
                 db, runtime = request_trace.connect(connect, 'view/' + view_name, self.path, fence=fence)
                 db.execute("BEGIN")
                 fence.verify()
@@ -958,24 +995,28 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 handler = partial(handler, sent_placement=True)
             return self._hand_over(db, fence, actor, kind, args, handler, between, marks, read_only=sent_placement)
         except Refusal as exc:
+            failed = True
             return {"instance_id": self.instance_id, "error": {"code": exc.code, "message": exc.message, "retryable": False}}
         except AuthorityError as exc:
+            failed = True
             return {"instance_id": self.instance_id, "error": {"code": exc.code, "message": exc.message, "retryable": exc.retryable}}
         except sqlite3.OperationalError as exc:
+            failed = True
             if runner_faults.busy(exc):
                 return {"instance_id": self.instance_id, "error": {"code": "DATABASE_BUSY", "message": "Read is temporarily unavailable", "retryable": True}}
             if exc.__cause__ is not None:
                 raise StoreOpenError("STORE_OPEN_UNCONFIRMED", "Storage view cleanup could not be confirmed") from exc
             raise StoreError("Storage view could not be read") from exc
+        except BaseException:
+            failed = True
+            raise
         finally:
             try:
                 if db is not None:
-                    try:
-                        if db.in_transaction:
-                            db.rollback()
-                    finally:
-                        if opening is None:
-                            db.close()
+                    if opening is None:
+                        read_connections.finish(db, not failed)
+                    elif db.in_transaction:
+                        db.rollback()
             except sqlite3.Error as error:
                 raise StoreOpenError("STORE_OPEN_UNCONFIRMED", "Storage view cleanup could not be confirmed") from error
             finally:
