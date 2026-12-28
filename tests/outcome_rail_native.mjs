@@ -4347,7 +4347,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     if (gone.length) console.log('arrow closure', scope, 'gone while pressed', JSON.stringify(gone));
     // What each arrow did, for the evidence when a control is missed.
     if (missing.length || dead.length) console.log('arrow closure', scope, JSON.stringify({ start, missing, dead, skipped: [...skipped].map(label), edges: edges.map(edge => `${label(edge.from)} ${edge.key} → ${label(edge.to)}`) }));
-    return { missing, gone, lost: edges.filter(edge => edge.to === 'page').map(edge => `${label(edge.from)} ${edge.key}`), dead, count: nodes.length };
+    return { missing, gone, marked: nodes.map(node => node.label), lost: edges.filter(edge => edge.to === 'page').map(edge => `${label(edge.from)} ${edge.key}`), dead, count: nodes.length };
   };
 
   await check('rail arrows ↑ above the outline\'s first row goes on up the side rail to New outcome, the chips and the logo block, ↓ below its last row reaches Keys and then the rail\'s foot, and the arrows reach every control in the side rail', async () => {
@@ -4594,9 +4594,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     // Left into the feed and Right back were checked above. Following
     // the other panes' arrows here can change the topic and discard the
     // Dock controls before we check whether the right rail reached them.
-    for (const control of ['[data-view=one]', '[data-view=feed]', '.open-dossiers-hide'])
-      assert.ok(await drawn(first + ' ' + control), control + ' is present for the arrow check');
-    const { missing, gone, lost, dead } = await arrowClosure(p, '#things', treeStart(p, '#things'), '#main, #rail');
+    const { missing, gone, marked, lost, dead } = await arrowClosure(p, '#things', treeStart(p, '#things'), '#main, #rail');
+    for (const label of ['One dossier at a time', 'Every dossier in the feed', 'Hide quiet'])
+      assert.ok(marked.includes(label), label + ' was a visible keyboard stop at the start of the traversal');
     assert.deepEqual(gone, [], 'no unreached right rail control disappeared during traversal');
     assert.deepEqual(missing, [], 'the arrows reach every control in the right rail from its sections');
     assert.deepEqual(lost, [], 'and no arrow there loses the focus to the page');
