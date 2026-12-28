@@ -90,7 +90,8 @@ try {
         await dock.waitFor();
         if (!await dock.evaluate(el => el.open)) await press(dock.locator('.things-disclosure'));
         await dock.locator('[data-open-notices]').waitFor();
-        await section.getByRole('button', { name: 'Show all 9' }).waitFor();
+        // KeyTree exposes every control in the open rail as a tree item.
+        await section.getByRole('treeitem', { name: 'Show all 9', exact: true }).waitFor();
       };
       for (let visit = 0; visit < 2; visit++) {
         await open();
@@ -111,8 +112,9 @@ try {
         await press(more);
         await buttons.nth(8).waitFor();
         assert.equal(await buttons.count(), 9);
+        await section.getByRole('treeitem', { name: 'Show fewer', exact: true }).waitFor();
         await press(more);
-        await section.getByText('Show all 9').waitFor();
+        await section.getByRole('treeitem', { name: 'Show all 9', exact: true }).waitFor();
         await post('harbor', 'Trip update ' + visit, first);
         const expected = (await view('rail_pins')).items[1];
         await page.waitForFunction(n => document.querySelectorAll('#things .rail-pins li button')[1]
