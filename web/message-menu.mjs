@@ -33,7 +33,7 @@ import { copyKey, onMac } from './writing-input.mjs';
 import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, ungivenThumb, answerOf, ANSWER_WORDS } from './reactions.mjs';
 import { replyPill, paintReplyPill } from './reply-pill.mjs';
-import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow, preparedDossierOf } from './reply-stacks.mjs';
+import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow, preparedDossierOf, headClick } from './reply-stacks.mjs';
 import { revealSelection } from './reveal.mjs';
 import { showGlyph } from './glyphs.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
@@ -183,7 +183,7 @@ export class MessageMenu {
   constructor({ host, cardLayer = null, feedTop = () => 0, messages, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, updateChoice = () => null, pinChoices, expand = () => {}, copy = () => {},
     clipped = () => false, showFull = async () => {}, keepChoice, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, emoji = null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
     Object.assign(this, { host, cardLayer, feedTop, messages, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, updateChoice, pinChoices, expand, copy, clipped, showFull, keepChoice, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
-    this.lit = null; this.touch = pressOf(doc).touch; this.before = null; this.beforeTab = null;
+    this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     this.bar = this.buildBar();
     keepWindowOverlayScroll(this.bar, true);
     this.passages = new FeedPassages({ host, cardLayer, doc, lights: () => this.returns(), entryOf: target => this.entryOf(target) });
@@ -245,7 +245,9 @@ export class MessageMenu {
       const pill = event.target.closest?.('[data-reply-pill]');
       this.pillPress = pill && { pill, edit: pill.hasAttribute('data-edit-pill') };
       reverseTab = null; this.touch = event.pointerType === 'touch'; this.before = this.lit;
-      this.beforeTab = this.touch && doc.activeElement?.matches?.('.stack-head') ? doc.activeElement : null;
+      const tab = this.touch && !event.target.closest?.('.stack-name') && dossierTab(host, event.target);
+      this.tabPress = tab && tab.closest('.reply-stack')?.dataset.fold === 'open'
+        ? { tab, selected: doc.activeElement === tab } : null;
       touchPopPress = this.touch && Boolean(event.target.closest?.(POP_OUT_TOOL));
       if (touchPopPress) event.preventDefault();
       cardToolInput(this.touch);
@@ -255,6 +257,12 @@ export class MessageMenu {
       host.toggleAttribute('data-dossier-pointer', true);
       // Every tap starts afresh, including the second tap in the rail drawer.
       pointer = this.touch ? null : { x: event.screenX, y: event.screenY };
+    }, true);
+    // The compatibility mouse press would focus the opening card (and
+    // move the tab) before click. Let claim focus the tab on the click.
+    host.addEventListener('mousedown', event => {
+      if (this.tabPress?.tab.contains(event.target) && !writing(doc.activeElement) &&
+          doc.getSelection?.()?.isCollapsed !== false) event.preventDefault();
     }, true);
     // Hiding the pressed tool can retarget the touch click to its card.
     doc.addEventListener('click', event => {
@@ -271,6 +279,16 @@ export class MessageMenu {
       if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji, .dossier-end-status')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
+      const press = this.tabPress;
+      this.tabPress = null;
+      if (event.detail && press?.tab.contains(event.target) && press.tab.closest('.reply-stack')?.dataset.fold === 'open') {
+        // WebKit can redirect a metadata tap to the title or a nearby
+        // button. Claim the original tab once, before any control acts.
+        event.preventDefault(); event.stopImmediatePropagation();
+        this.claim(press.tab);
+        if (press.selected) headClick(host, entry, { target: press.tab });
+        return;
+      }
       if (event.target.closest?.('.message-changes-toggle, .message-edit-history-button, .designed-card-toggle')) return;
       // A tap on a message is an action for its visit-only arrival mark.
       // Stack controls act on their own target; expanding preserves replies.
@@ -301,13 +319,6 @@ export class MessageMenu {
       // drawn whole under Only new, light first as any card's does.
       if (onEarlierRow(entry, event.target)) return;
       if (event.target.closest?.('[data-card-image-control], .stack-name, .stack-pen')) return;
-      // claim focuses the tab and clears the card light. Only a tap that
-      // began on the already selected tab should reach headClick and fold.
-      const tab = this.touch && event.detail ? dossierTab(host, event.target) : null;
-      if (tab?.closest('.reply-stack')?.dataset.fold === 'open') {
-        if (tab !== this.beforeTab) { event.preventDefault(); event.stopPropagation(); }
-        return;
-      }
       // A message folded to its row unfolds at the first tap (reply-stacks.mjs).
       // A focused row can have lost its light to the pointer. Restore it on
       // touch so the bar appears when the row opens, even without a focusin.
