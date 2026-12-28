@@ -513,7 +513,9 @@ export async function targetsChecks({ check, page, until, control, view, facts, 
             || !menus[0].classList.contains('menu-palette')
             || menus[0].getAttribute('aria-label') !== (byline ? 'This dossier' : 'This message')) return null;
         const buttons = [...menus[0].querySelectorAll('button')];
-        const live = b => !b.matches(':disabled,[aria-disabled=true]') && b.getClientRects().length > 0;
+        const live = b => !b.matches(':disabled,[aria-disabled=true]') && !b.closest('[inert],[aria-hidden=true]')
+          && b.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+          && [...b.getClientRects()].some(r => r.width > 0 && r.height > 0);
         return {
           edit: buttons.filter(b => b.dataset.menuLabel === 'Edit' || b.dataset.menuKey === 'Edit'
             || b.getAttribute('aria-label') === 'Edit' || b.textContent.trim() === 'Edit').map(b =>
