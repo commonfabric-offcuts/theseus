@@ -257,12 +257,17 @@ async function exercise(key, width, look) {
     // without displaying a gold wait count or a fictitious answer.
     assert.equal(await run('rest'), 5);
     await ready(topic);
-    await header.and(page.locator('[aria-label="For you"][data-answer-only]')).waitFor();
     await personal(page.locator('#messages .message-card[data-id="' + ids.short + '"]'));
-    await press(header);
+    if (phone) {
+      await press(page.locator('#rail-open'));
+      await press(page.locator('#rail .ol-for-you'));
+    } else {
+      await press(page.locator('.wh-upcoming-more').first());
+    }
     await panel.waitFor();
     assert.equal(await panel.locator('.for-you-list-row').count(), 0);
     await fold.locator('h3').filter({ hasText: 'Coming up · 5' }).waitFor();
+    assert.equal(await header.isHidden(), true);
     assert.equal(await fold.locator('.snoozed-row').count(), 5);
     await shot('all-snoozed');
     assert.deepEqual(report.commands.map(cmd => cmd.kind), ['ask.snooze', 'ask.unsnooze', 'ask.snooze',
