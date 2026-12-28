@@ -607,7 +607,13 @@ What the edit mode shows (`web/message-edit.mjs`):
 - **uncertain** (no answer came): "Not known whether this was saved: Theseus
   did not confirm it." Try again first asks Core what it recorded for the
   operation (`view('operation')`), and sends the same kept request only if it
-  recorded nothing. A reload while saving does the same.
+  recorded nothing. On reload a visible message card, a copy in Pins or the
+  Reader can recover the same pending Save after the opening paint. It shows the device's words as Saving while
+  recovering an unchanged base. A confirmed Save clears the device copy and
+  refreshes any drawn copy below the confirmed revision. If the original
+  operation is absent and any known copy has a newer revision, the page keeps
+  the words on the device and offers Try again. Unconfirmed recovery offers the same control. Try again opens
+  the kept edit and follows its normal recovery or conflict path.
 - **busy**: "Not saved: Theseus was busy." Try again sends the same request,
   under the same operation id.
 - **too long**: `BODY_TOO_LARGE` shows "Not saved: too long"; the words stay

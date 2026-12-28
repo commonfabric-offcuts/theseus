@@ -5,7 +5,7 @@ import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.m
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { afterPaint, holdAfterPaint, onLayout } from './after-paint.mjs';
 import { TopicPins, picturePagePin } from './topic-pins.mjs';
-import { ActionTimings, TopicOpeningTiming, actionReporter, finishUnpainted, timingCall } from './action-timing.mjs';
+import { ActionTimings, TopicOpeningTiming, actionReporter, finishPaint, finishUnpainted, timingCall } from './action-timing.mjs';
 import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, fileOpenActions, openAttachment, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
 import { fileArchive } from './image-rail-menu.mjs';
 let actionTimings = null;
@@ -42,7 +42,7 @@ import { finishPageNotice, PageToasts } from './page-notices.mjs';
 import { ReadNotices, displayRead, displayView } from './read-notices.mjs';
 import { CommandChecks } from './command-checks.mjs';
 import { panes } from './panes.mjs';
-import { fileDossierKey, readerMessageKey } from './pane-keys.mjs';
+import { fileDossierKey, readerMessageKey, visibleInViewport } from './pane-keys.mjs';
 import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { consumeMenuRoute, contestedWikiTarget } from './menu-route.mjs';
@@ -128,8 +128,9 @@ import { Marks, paintMarkButton, paintAuthor, marksWords, carriesOf, paintNoteCo
 import { paintReplyLine } from './replies.mjs';
 import { placeNewLine } from './unanswered.mjs';
 import { betweenOthers, foldCard, cardIn, foldedWordsRevision, paintFold, paintFoldWords, paintOwnNoteFold, opened } from './fold.mjs';
-import { MessageEditWriting, messageEditStore, mayEdit, revisionOf, wasEdited } from './message-edit-writing.mjs';
-import { MessageEdit, focusMessageEdit, messageEditPoint, messageEditSurface } from './message-edit.mjs';
+import { MessageEditWriting, messageEditStore, pendingMessageEdits, mayEdit, revisionOf, wasEdited } from './message-edit-writing.mjs';
+import { MessageEditRecovery } from './message-edit-recovery.mjs';
+import { MessageEdit, focusMessageEdit, messageEditPoint, messageEditSurface, paintEditRecovery } from './message-edit.mjs';
 import { ownWithdrawnQuestion, withdrawalItem, paintWithdrawal, Withdrawals, learnWithdrawal } from './question-withdrawal.mjs';
 import { removalItem, paintRemoval, readRemoval, Removals } from './message-removal.mjs';
 import { cardClass, paintCardColor, defaultColor, messageColor, paneClass } from './author-colors.mjs';
@@ -208,7 +209,7 @@ import { TopicSharedLinks } from './topic-shared-links.mjs';
 import { revealCoverDetails } from './cover-sections.mjs';
 import { configureCoverActions, copyOfCover, coverLead, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover, sameCoverPicture } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
-import { drawnRevision, drawnText, formatWords, proseIdOffsets, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
+import { drawnRevision, drawnText, proseIdOffsets, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
@@ -320,7 +321,7 @@ let menu = null, reactions = null, cardScroll = null, withdrawals = null, remova
 // messages are kept to read, so none offers Edit (Core refuses one too).
 let outcomeReached = false;
 // The Reader's edit of one of the person's messages, while it is open (editMessage).
-let messageEdit = null;
+let messageEdit = null, messageEditRecovery = null;
 // What the person does to reply stacks: star, rename, move, join, fold (stack-feed.mjs).
 let stackFeed = null, dossierHeads = null, visitNew = null, messageWindows = null;
 let arrivalsForFeed = null;
@@ -2043,6 +2044,8 @@ function sourceAttachments(presentation) {
   }
   host.append(...removed);
   reader.placeEnd?.();
+  if (ref.kind === 'message' && pendingEditDraws.size)
+    timingCall(pendingEditDraws.get(ref.id), 'readerDrawn', presentation.source, revisionOf(presentation.source), presentation);
 }
 
 function currentReplyTarget(presentation, ref, destination) {
@@ -2216,12 +2219,14 @@ function editOwnWords(event, cardWords) {
 
   point.gesture = readingGesture;
   const opening = openingWordEdit = { words, point };
+  const editClock = observeEdit('edit_open');
   opening.work = run(async () => {
     if (previous) await previous.work;
     if (openingWordEdit !== opening || readingGesture !== point.gesture) return;
-    if (!presentation) await editMessageInCard(id, point, surface);
-    else if (registry.isSourceCurrent(presentation)) await editMessage(id, $('reader-menu'), point);
+    if (!presentation) await editMessageInCard(id, point, surface, editClock);
+    else if (registry.isSourceCurrent(presentation)) await editMessage(id, $('reader-menu'), point, editClock);
   }).finally(() => {
+    finishUnpainted(editClock, 'edit_focused');
     if (openingWordEdit === opening) openingWordEdit = null;
   });
   return true;
@@ -4181,6 +4186,7 @@ function paintPinnedCard(card, item, current) {
     dropCardDocuments(card);
     clearDesignedCard(card);
     dropCardImages(card);
+    retireConfirmedMessageEdit(item.id);
   };
   try {
     paintCardColor(card, item, bootstrap.actor, colorShown);
@@ -4550,6 +4556,17 @@ function wikiDiscussionControls(current) {
 
 function paintMessageEntry(entry, item, messages, pinCurrent) {
   const card = cardIn(entry);
+  if (messageEditRecovery?.has(item.id)) {
+    if (card.isConnected) paintCardEditRecovery(card, item, pinCurrent);
+    else queueMicrotask(() => {
+      if (!messageEditRecovery?.has(item.id) || !card.isConnected) return;
+      if (pinCurrent) {
+        if (pinCurrent()) topicPins.hold(() => paintCardEditRecovery(card, item, pinCurrent));
+      } else if (cardIn(messageEntries.get(item.id)) === card) {
+        keepListAnchor(() => paintCardEditRecovery(card, feedMessages().get(item.id)), null, { incoming: true });
+      }
+    });
+  }
   paintCardDocuments(card, item, pinCurrent);
   paintReplyContext(card, item, messages);
   paintCardChoiceRows(card, item);
@@ -9145,6 +9162,138 @@ const updateContext = topicId => ({ viewer: bootstrap.actor, nameOf: displayActo
 const editRights = () => ({ actor: bootstrap.actor, actorKind: bootstrap.actor_kind, unavailable: topicUnavailable, reached: outcomeReached });
 const editableReaderSource = source => source?.source_ref?.kind === 'message' &&
   mayEdit({ ...source, author_id: source.author }, editRights());
+const editDeviceBinding = id => ({ instance_id: bootstrap.instance_id, actor_id: bootstrap.actor, message_id: id });
+
+async function discoverMessageEditRecovery() {
+  const binding = bootstrap, access = listAccessEpoch, runtime = registry?.runtime;
+  const current = () => !retired && !topicUnavailable && !api.signedOut && !shell.peopleFenced &&
+    !authorityReviewPending() && binding === bootstrap && access === listAccessEpoch && runtime === registry?.runtime && !registry.disposed;
+  if (!runtime || !current() || messageEditRecovery) return;
+  const rows = await pendingMessageEdits(binding);
+  if (!rows.size || !current() || messageEditRecovery) return;
+  const recovery = messageEditRecovery = new MessageEditRecovery({
+    authority: () => runtime.current, current, repaint: repaintMessageEditRecovery,
+    restore: async (id, source, edit, owns, maySend) => {
+      if (!owns()) return { state: 'waiting' };
+      const store = await messageEditStore(editDeviceBinding(id));
+      let writing;
+      try {
+        writing = makeMessageEditWriting(id, source, store);
+        return await writing.recover(edit.operationId, { current: owns, canSend: maySend, expected: edit });
+      } finally {
+        await (writing ? writing.close() : store.close());
+      }
+    },
+    highestKnownRevision: highestKnownMessageEditRevision,
+    laggingCopies: laggingMessageEditCopies,
+    refresh: (id, revision, lagging) => {
+      if (lagging.has('pins')) topicPins?.refreshMessageCards(id, revision);
+      if (lagging.has('feed') || lagging.has('reader')) {
+        shell.messageEdited(id);
+        freshness?.invalidate('edit:' + id, revision, true);
+        void freshness?.request();
+      }
+    },
+  });
+  recovery.load(rows);
+}
+
+function paintCardEditRecovery(card, item, pinCurrent) {
+  const id = item.id;
+  const latest = () => pinCurrent ? item : feedMessages().get(id);
+  const recovery = messageEditRecovery;
+  const owns = () => recovery === messageEditRecovery && recovery?.has(id) && card.isConnected && !card.hidden &&
+    messageEdit?.id !== id && (pinCurrent ? pinCurrent() : cardIn(messageEntries.get(id)) === card) &&
+    mayEdit(latest(), editRights()) && card.getClientRects().length;
+  const edit = owns() ? recovery.show(id, revisionOf(item), item, owns) : null;
+  paintEditRecovery(card, edit, button => {
+    if (!owns() || !recovery.allows(edit)) return;
+    return run(() => pinCurrent ? editMessage(id, button, null, null, edit.operationId)
+      : editMessageInCard(id, null, null, null, edit.operationId));
+  }, bar => {
+    const words = card.querySelector(':scope > .message-preview');
+    if (words) words.before(bar);
+    else card.append(bar);
+  });
+  retireConfirmedMessageEdit(id);
+}
+
+function paintReaderEditRecovery() {
+  const source = reader?.source, id = source?.source_ref?.id;
+  if (!reader?.sourceBody) return;
+  const recovery = messageEditRecovery;
+  const owns = () => recovery === messageEditRecovery && recovery?.has(id) && reader.dialog.open &&
+    reader.source === source && messageEdit?.id !== id && registry.isSourceCurrent(reader.presentation) &&
+    !reader.presentation.sourceUnavailable && !reader.presentation.availabilityUnconfirmed && editableReaderSource(source);
+  const edit = owns()
+    ? recovery.show(id, revisionOf(source), source, owns) : null;
+  paintEditRecovery(reader.sourceBody, edit, button => {
+    if (owns() && recovery.allows(edit)) return run(() => editMessage(id, button, null, null, edit.operationId));
+  }, bar => reader.sourceBody.before(bar));
+  retireConfirmedMessageEdit(id);
+}
+
+function repaintMessageEditRecovery(id) {
+  if (retired) return;
+  const card = cardIn(messageEntries.get(id)), item = feedMessages().get(id);
+  if (item && card?.isConnected && !Object.hasOwn(card.dataset, 'exchangePlaceholder')) {
+    keepListAnchor(() => paintCardEditRecovery(card, item), null, { incoming: true });
+  }
+  const pins = topicPins, copies = [];
+  pins?.forEachCard((card, item, current) => {
+    if (current()) copies.push({ card, item, current });
+  }, id);
+  if (copies.length) pins.hold(() => {
+    for (const copy of copies) paintCardEditRecovery(copy.card, copy.item, copy.current);
+  });
+  if (reader?.source?.source_ref?.id === id) paintReaderEditRecovery();
+  retireConfirmedMessageEdit(id);
+}
+
+function messageEditCopies(id, visit) {
+  const item = feedMessages().get(id);
+  if (item) visit('feed', revisionOf(item), cardIn(messageEntries.get(id)));
+  topicPins?.forEachCard((card, item, current) => {
+    if (current()) visit('pins', revisionOf(item), card);
+  }, id);
+  const source = reader?.source;
+  if (reader?.dialog.open && source?.source_ref?.kind === 'message' && source.source_ref.id === id &&
+      registry.isSourceCurrent(reader.presentation) && !reader.presentation.sourceUnavailable &&
+      !reader.presentation.availabilityUnconfirmed) visit('reader', revisionOf(source));
+}
+
+// A newer revision anywhere rules out replay, even if the stale copy started it.
+function highestKnownMessageEditRevision(id) {
+  let highest = 0;
+  messageEditCopies(id, (_, revision) => { highest = Math.max(highest, revision); });
+  return highest;
+}
+
+function laggingMessageEditCopies(id, revision) {
+  const lagging = new Set();
+  messageEditCopies(id, (surface, shownRevision, card) => {
+    if (shownRevision < revision && (surface === 'reader' || card?.isConnected && !card.hidden &&
+        !Object.hasOwn(card.dataset, 'exchangePlaceholder') && card.getClientRects().length)) lagging.add(surface);
+  });
+  return lagging;
+}
+
+// Once every drawn copy can show Core's words, drop the confirmed body and
+// clear any bar kept on a folded card. Recheck after the paint has landed.
+function retireConfirmedMessageEdit(id) {
+  const recovery = messageEditRecovery, edit = recovery?.confirmed(id);
+  if (!edit) return;
+  queueMicrotask(() => {
+    if (recovery !== messageEditRecovery || recovery.confirmed(id) !== edit || !recovery.allows(edit)) return;
+    if (!laggingMessageEditCopies(id, edit.revision).size) recovery.forget(id, edit.operationId);
+  });
+}
+
+function checkEditRecoveryOperation(session, operationId) {
+  if (!operationId || session.writing.pending?.operation_id === operationId) return true;
+  messageEditRecovery?.forget(session.id, operationId);
+  return false;
+}
 // What an Edit chosen from a message's ⋯ gives the focus back to: its card,
 // or the line it is folded to, rather than the bar's ⋯, which goes with the light.
 function editOpener(item, anchor) {
@@ -9152,18 +9301,155 @@ function editOpener(item, anchor) {
   if (card?.isConnected && !card.hidden) return card;
   return entry?.querySelector('.fold-line') ?? anchor ?? $('main');
 }
-function makeMessageEditWriting(id, source, store) {
+function makeMessageEditWriting(id, source, store, openingTiming) {
   return new MessageEditWriting({ message: { id, revision: revisionOf(source), body: source.body ?? '', attachments: source.attachments ?? [],
     whisper: source.whisper, private_to: source.private_to, addressees: source.addressees, added_edit_asks: source.added_edit_asks },
-    bootstrap, api, store, imageRegistry: registry, authority: () => registry.runtime.current,
+    bootstrap, api, store, imageRegistry: registry, openingTiming, observeDraft: Boolean(actionTimings), authority: () => registry.runtime.current,
     ...(Number.isSafeInteger(bootstrap.limits?.edit_hold_ms) ? { holdMs: bootstrap.limits.edit_hold_ms } : {}),
     read: async () => {
       const latest = checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass: 'foreground' }), bootstrap.instance_id);
       return { revision: revisionOf(latest), body: latest.body, attachments: latest.attachments ?? [], added_edit_asks: latest.added_edit_asks ?? [] };
     } });
 }
-async function editMessageInCard(id, point = null, surface = null) {
-  if (holdCardReplyRestores || messageEdit) return;
+// Only the recorder owns the clock. These local references match a paint
+// to the initiating editor. Neither identifiers nor writing go on the wire.
+const pendingEditDraws = new Map();
+function retirePreviousEdit(id) {
+  const previous = pendingEditDraws.get(id);
+  if (previous && !previous.drawnConfirmed) timingCall(previous.clock, 'finish', 'incomplete', 'retired');
+}
+function observeEdit(kind, release) {
+  if (document.hidden) return null;
+  const clock = beginTiming(kind);
+  if (!clock) return null;
+  const hidden = () => {
+    if (document.hidden) timingCall(clock, 'finish', 'incomplete', 'retired');
+  };
+  document.addEventListener('visibilitychange', hidden);
+  clock.onEnd = () => {
+    document.removeEventListener('visibilitychange', hidden);
+    release?.(clock);
+  };
+  return clock;
+}
+function focusedEdit(clock, field) {
+  if (field.isConnected && document.activeElement === field && !document.hidden) finishPaint(clock, 'edit_focused');
+  else timingCall(clock, 'finish', 'incomplete', 'retired');
+}
+function submitEdit(session, act) {
+  const { id, writing } = session;
+  if (messageEdit !== session || writing.sending || writing.closed || writing.over ||
+      writing.state === 'saving' || (!writing.dirty && !writing.pending && !writing.conflict)) return act();
+  let cancelShown;
+  const clock = observeEdit('edit_save', retiredClock => {
+    cancelShown?.();
+    if (pendingEditDraws.get(id)?.clock === retiredClock) {
+      pendingEditDraws.delete(id);
+      session.editorClosed = null;
+    }
+  });
+  if (!clock) return act();
+  retirePreviousEdit(id);
+  let installedPictures = null;
+  function readerDrawn(source, revision, installedBy) {
+    const p = session.presentation, result = writing.result;
+    if (!p || !result || source !== p.source || source !== reader.source || revision !== result.revision) return;
+    // With unchanged words there may be no text draw, or one before the
+    // pictures arrive. Only the renderer that installed this save can attest it.
+    if (result.imagesAdded && result.body === writing.base.body) {
+      const pictures = reader.sourcePictures;
+      if (installedBy !== p || !registry.isSourceCurrent(p) || p.sourceUnavailable || p.availabilityUnconfirmed ||
+          !observation.current() || !pictures?.isConnected ||
+          !result.addedImageIds?.length) return;
+      const installed = source.attachments.filter(item => !item.removal && isPictureAttachment(item));
+      if (pictures.childElementCount !== installed.length ||
+          !result.addedImageIds.every(id => installed.some(item => item.id === id))) return;
+      if (!reader.sourceBody.contains(pictures)) {
+        if (reader.editing && $('message-edit').contains(pictures))
+          installedPictures = { source, revision, presentation: p, node: pictures };
+        return;
+      }
+    } else if (installedBy) return;
+    observation.drawn(null, revision);
+  }
+  const owner = views, access = listAccessEpoch, generation = registry.generation;
+  const observation = { clock, session, readerDrawn, current: () =>
+    !retired && !document.hidden && !topicUnavailable && !authorityReviewPending() &&
+    !registry.disposed && generation === registry.generation && owner === views && access === listAccessEpoch &&
+    (!session.surface || session.surface.current()) };
+  pendingEditDraws.set(id, observation);
+  let shown = false;
+  const markShownAfterPaint = visible => {
+    if (shown) return;
+    cancelShown?.();
+    cancelShown = afterPaint(window, () => {
+      cancelShown = null;
+      if (pendingEditDraws.get(id) !== observation || !timingCall(observation, 'current') || !visible()) return;
+      shown = true;
+      timingCall(clock, 'mark', 'edit_shown');
+    });
+  };
+  observation.preview = (ownerSession, node, words) => {
+    if (ownerSession !== session || cancelShown || words === writing.base.body) return;
+    markShownAfterPaint(() => messageEdit === session && (!session.presentation ||
+      (reader.dialog.open && registry.isSourceCurrent(session.presentation))) &&
+      (writing.pending?.args.body ?? writing.result?.body) === words &&
+      visibleInViewport(node, document));
+  };
+  session.editorClosed = () => {
+    if (pendingEditDraws.get(id) !== observation) return;
+    observation.closed = true;
+    timingCall(clock, 'mark', 'edit_closed');
+    // stopEdit moves the installed strip out of the editor. Recheck it
+    // now, without rebuilding the attachments or waiting for a reread.
+    if (installedPictures && installedPictures.node === reader.sourcePictures)
+      readerDrawn(installedPictures.source, installedPictures.revision, installedPictures.presentation);
+    installedPictures = null;
+    // The live change or the receipt's repaint can draw behind the editor.
+    // Check the actual draw again after removing the editor, without a read.
+    timingCall(observation, 'drawn', session.opener, observation.readerRevision);
+  };
+  observation.drawn = (card, sourceRevision) => {
+    if (!observation.closed && session.presentation && sourceRevision === writing.result?.revision)
+      observation.readerRevision = sourceRevision;
+    if (!observation.closed || observation.drawnConfirmed || !writing.result || !observation.current()) return;
+    const revision = writing.result.revision;
+    const readerVisible = () => registry.isSourceCurrent(session.presentation) && !session.presentation.sourceUnavailable &&
+      !session.presentation.availabilityUnconfirmed && reader.dialog.open && !reader.editing &&
+      reader.source === session.presentation.source && sourceRevision === revision &&
+      revisionOf(reader.source) === revision && reader.sourceBody.isConnected && !reader.sourceBody.hidden;
+    const cardVisible = () => card === session.opener && card?.isConnected && !card.closest('[hidden]') &&
+      !card.hasAttribute('data-card-edit') && !reader.dialog.open &&
+      drawnRevision(card.querySelector(':scope > .message-preview')) === revision;
+    const visible = session.presentation ? readerVisible : cardVisible;
+    if (!visible()) return;
+    const words = session.presentation ? reader.sourceBody : card.querySelector(':scope > .message-preview');
+    if (writing.result.body !== writing.base.body)
+      markShownAfterPaint(() => visible() && visibleInViewport(words, document));
+    observation.drawnConfirmed = true;
+    finishPaint(clock, session.presentation ? 'edit_reader_dom' : 'edit_card_dom');
+  };
+  // Observe the existing promise without making the save await diagnostics.
+  const failed = failure => timingCall(clock, 'finish', 'failed', failure);
+  let result;
+  try { result = act(clock); }
+  catch (error) { failed('unknown'); throw error; }
+  Promise.resolve(result).then(receipt => {
+    if (writing.result) return;
+    if (writing.state === 'unchanged') timingCall(clock, 'finish', 'incomplete', 'cancelled');
+    else if (writing.state === 'uncertain') failed('unknown');
+    else if (receipt || writing.state === 'busy' || writing.state === 'conflict') failed('refused');
+    else failed(writing.state === 'editing' || writing.state === 'refused' ? 'storage' : 'transport');
+  }, () => failed('unknown'));
+  return result;
+}
+async function editMessageInCard(id, point = null, surface = null, opening = null, operationId = null) {
+  if (holdCardReplyRestores || messageEdit || messageEditRecovery?.saving(id)) return;
+  const clock = opening ?? observeEdit('edit_open');
+  try { return await showCardEditor(id, point, surface, clock, operationId); }
+  finally { finishUnpainted(clock, 'edit_focused'); }
+}
+async function showCardEditor(id, point, surface, clock, operationId) {
   const shownTopicId = topic?.id, shownViews = views, access = listAccessEpoch, gesture = readingGesture;
   const item = () => surface ? surface.item : feedMessages().get(id);
   // The send can refresh the topic header and replace the visible row while
@@ -9172,7 +9458,8 @@ async function editMessageInCard(id, point = null, surface = null) {
     !authorityReviewPending() && !registry.disposed && !reader.dialog.open &&
     (surface ? surface.current() : messageEntries.has(id)) && mayEdit(item(), editRights());
   if (!current()) return;
-  const session = messageEdit = { id, surface };
+  retirePreviousEdit(id);
+  const session = messageEdit = { id, surface, topicId: shownTopicId };
   const stillEditing = () => messageEdit === session && current();
   const ownsOpening = () => stillEditing() && readingGesture === (point?.gesture ?? gesture);
   try {
@@ -9185,9 +9472,10 @@ async function editMessageInCard(id, point = null, surface = null) {
     if (!ownsOpening()) return;
     const store = await messageEditStore({ instance_id: bootstrap.instance_id, actor_id: bootstrap.actor, message_id: id });
     if (!ownsOpening()) { store.close(); return; }
-    const writing = session.writing = makeMessageEditWriting(id, source, store);
+    const writing = session.writing = makeMessageEditWriting(id, source, store, clock);
     await writing.load();
-    if (!ownsOpening()) return;
+    if (!ownsOpening() || !checkEditRecoveryOperation(session, operationId)) return;
+    session.recoveryOperation = writing.pending?.operation_id;
     await writing.start();
     if (point?.release) await point.release;
     if (!ownsOpening()) { await writing.abandon({ keepDraft: true }); return; }
@@ -9210,6 +9498,8 @@ async function editMessageInCard(id, point = null, surface = null) {
       const scrollTop = scroller?.scrollTop;
       view = session.view = new MessageEdit({ host, writing, words, doc: document, nameOf: displayActor,
         cardMembers: () => whisperPeople().members(source.topic_id ?? shownTopicId),
+        submit: act => submitEdit(session, act),
+        previewDrawn: (node, value) => timingCall(pendingEditDraws.get(id), 'preview', session, node, value),
         beforeSave: () => { session.savePlace = captureWritingPlace(card); },
         cancel: () => leaveEdit(session), done: state => run(() => finishEdit(session, state)) });
       const marker = words.querySelector('.reply-echo-marker');
@@ -9229,6 +9519,7 @@ async function editMessageInCard(id, point = null, surface = null) {
     });
     menu?.paintBar();
     session.host = host;
+    if (messageEditRecovery?.size) paintEditRecovery(card, null);
     session.opener = card;
     session.focusGesture = readingGesture;
     host.addEventListener('click', event => {
@@ -9247,6 +9538,7 @@ async function editMessageInCard(id, point = null, surface = null) {
     });
     status('');
     focusMessageEdit(view.field, point);
+    focusedEdit(clock, view.field);
     await writing.resume();
   } catch (error) {
     if (ownsOpening()) status(error);
@@ -9261,8 +9553,13 @@ async function editMessageInCard(id, point = null, surface = null) {
 }
 // The Reader's More menu edits its current source. When a source has no feed
 // card here, open its Reader first so the existing edit controls can show it.
-async function editMessage(id, opener, point = null) {
-  if (messageEdit) return;
+async function editMessage(id, opener, point = null, opening = null, operationId = null) {
+  if (messageEdit || messageEditRecovery?.saving(id)) return;
+  const clock = opening ?? observeEdit('edit_open');
+  try { return await showReaderEditor(id, opener, point, clock, operationId); }
+  finally { finishUnpainted(clock, 'edit_focused'); }
+}
+async function showReaderEditor(id, opener, point, clock, operationId) {
   const shown = () => reader.dialog.open && registry.current?.source?.source_ref?.kind === 'message' &&
     registry.current.source.source_ref.id === id && !registry.current.sourceUnavailable;
   const opened = !shown();
@@ -9274,8 +9571,9 @@ async function editMessage(id, opener, point = null) {
   catch (error) { reader.notice(error); return; }
   const ownsOpening = () => shown() && registry.isSourceCurrent(p) && (!point || point.gesture === readingGesture);
   if (!ownsOpening() || messageEdit) { store.close(); return; }
-  const writing = makeMessageEditWriting(id, p.source, store);
-  const session = messageEdit = { id, writing, opener, opened, presentation: p };
+  const writing = makeMessageEditWriting(id, p.source, store, clock);
+  retirePreviousEdit(id);
+  const session = messageEdit = { id, writing, opener, opened, presentation: p, topicId: p.source.topic_id };
   const stillOpening = () => messageEdit === session && ownsOpening();
   const failedOpening = error => {
     if (stillOpening()) reader.notice(error);
@@ -9297,15 +9595,28 @@ async function editMessage(id, opener, point = null) {
       return;
     }
   } else {
-    try { await writing.load(); await writing.start(); }
-    catch (error) { failedOpening(error); return; }
+    if (operationId) {
+      try {
+        await writing.load();
+        if (!stillOpening() || !checkEditRecoveryOperation(session, operationId)) { failedOpening(''); return; }
+        await writing.start();
+      } catch (error) { failedOpening(error); return; }
+    } else {
+      try { await writing.load(); await writing.start(); }
+      catch (error) { failedOpening(error); return; }
+    }
     // The explicit Edit action keeps its existing Reader-close behavior.
     if (!shown() || !registry.isSourceCurrent(p)) { messageEdit = null; await writing.abandon(); writing.close(); return; }
   }
   const view = new MessageEdit({ host: $('message-edit'), writing, words: reader.sourceBody, doc: document, nameOf: displayActor,
+    submit: act => submitEdit(session, act),
+    previewDrawn: (node, value) => timingCall(pendingEditDraws.get(id), 'preview', session, node, value),
     done: state => run(() => finishEdit(session, state)) });
   reader.notice('');
-  reader.startEdit({ field: view.field, point, save: () => run(() => writing.save()), leave: ({ closing = false } = {}) => leaveEdit(session, { closing }) });
+  reader.startEdit({ field: view.field, point, save: () => run(() => submitEdit(session, timing => writing.save(timing))), leave: ({ closing = false } = {}) => leaveEdit(session, { closing }) });
+  focusedEdit(clock, view.field);
+  if (messageEditRecovery?.size) paintEditRecovery(reader.sourceBody, null);
+  session.recoveryOperation = writing.pending?.operation_id;
   try { await writing.resume(); }
   catch (error) { if (messageEdit === session) { reader.notice(error); await writing.abandon(); leaveEdit(session); } }
 }
@@ -9316,6 +9627,10 @@ async function editMessage(id, opener, point = null) {
 function leaveEdit(session, { closing = false, release = null, saved = false } = {}) {
   if (messageEdit !== session) return;
   messageEdit = null;
+  if (session.recoveryOperation && messageEditRecovery?.size) {
+    if (!session.writing.pending) messageEditRecovery.forget(session.id, session.recoveryOperation);
+    else queueMicrotask(() => repaintMessageEditRecovery(session.id));
+  }
   if (!session.presentation) {
     // A completed save may disable its button and put focus on the page body.
     // Return focus only when the edit still owns it or no newer gesture took it.
@@ -9357,10 +9672,11 @@ function restoreEditPlace(place, card) {
   if (Math.abs(delta) > 1) place.port.scrollBy({ top: delta, behavior: 'instant' });
 }
 
-// The edit ended. Saved: the Reader shows the new words at once, and the
-// page reads the message from Core, which says the new revision to everyone
-// reading it. Use saved: the saved words Core gave in the conflict.
+// Keep the receipt's immediate projection until the same or newer revision
+// arrives from Core with the full Reader fields.
+const receiptReaderEdits = new WeakSet();
 function finishEdit(session, state) {
+  if (messageEdit !== session || retired) return;
   const p = session.presentation, source = p?.source, w = session.writing;
   const currentSource = () => p && source && registry.isSourceCurrent(p) && reader.dialog.open &&
     reader.source === source && !p.sourceUnavailable && !p.availabilityUnconfirmed;
@@ -9372,22 +9688,35 @@ function finishEdit(session, state) {
   const refreshTitle = root === session.id && (previousAttachmentCount || saved?.attachments?.length);
   const useSaved = state === 'discarded' && (!source || revisionOf(source) < saved.revision);
   if (state === 'saved') {
-    if (!refreshTitle && currentSource() && (!w.result.imagesAdded || w.result.attachments) && revisionOf(source) < w.result.revision)
-      Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms,
-        attachments: w.result.attachments ?? source.attachments, added_edit_asks: w.result.added_edit_asks });
+    const result = w.result;
+    const fields = { body: result.body, revision: result.revision, edited_ms: result.edited_ms, struck: null,
+      ...(result.attachments && { attachments: result.attachments }), added_edit_asks: result.added_edit_asks };
+    if (topic?.id === session.topicId && views.learnEditReceipt(session.id, { ...fields, preview: false }))
+      views.paint('edited');
+    session.surface?.acceptEdit({ ...fields, preview: false });
+    if (currentSource() && revisionOf(source) < result.revision) {
+      const changedWords = source.body !== fields.body || Boolean(source.struck);
+      Object.assign(source, fields);
+      receiptReaderEdits.add(source);
+      if (changedWords) reader.redrawSource();
+      else { reader.paintOrigin(source); reader.paintReplyTarget(); }
+      if (result.attachments) sourceAttachments(p);
+    }
     shell.messageEdited(session.id);
   } else if (useSaved && !refreshTitle && currentSource()) {
     Object.assign(source, { body: saved.body, revision: saved.revision, attachments: saved.attachments ?? source.attachments });
   }
+  const closed = state === 'saved' && messageEdit === session && session.editorClosed;
   leaveEdit(session, { saved: state === 'saved' });
+  if (closed) timingCall(closed, 'call');
   if (state === 'saved' || useSaved) {
     // A live refresh can skip the Reader while it is editing and still be
     // in flight. Supersede it only if the open Reader needs the saved revision.
-    const behind = currentSource() && revisionOf(source) < saved.revision;
+    const behind = currentSource() && (receiptReaderEdits.has(source) || revisionOf(source) < saved.revision);
     freshness?.invalidate('edit:' + session.id, saved.revision, behind);
     freshness?.request();
   }
-  if (currentSource()) {
+  if (state !== 'saved' && currentSource()) {
     reader.redrawSource();
     if ((source.attachments?.length ?? 0) > previousAttachmentCount) sourceAttachments(p);
   }
@@ -9399,7 +9728,27 @@ function finishEdit(session, state) {
 async function messageEdited(key, version, read, current) {
   const id = key.slice(5);
   refreshDossierHeads(id);
-  const done = await views.refresh(key, version, read, current);
+  const pending = pendingEditDraws.get(id);
+  const clock = pending && !pending.drawnConfirmed && timingCall(pending, 'current') && pending.session.writing.result?.revision === version
+    ? pending.clock : null;
+  // Observe only the existing named read. A timing option on api.view would
+  // opt this reader out of sharing. Keep the promise and all retry decisions.
+  const readEdited = clock ? (...params) => {
+    const [name, args] = params;
+    if (name !== 'topic_messages' || args?.message_ids?.length !== 1 || args.message_ids[0] !== id)
+      return read(...params);
+    const end = timingCall(clock, 'span', 'edit_read');
+    const request = read(...params);
+    // An empty, stale or refused view may resolve normally. It cannot
+    // explain the later redraw of this revision, even on a successful retry.
+    Promise.resolve(request).then(answer => {
+      const item = answer?.items?.length === 1 ? answer.items[0] : null;
+      if (!pending.drawnConfirmed && item?.id === id && item.topic_id === args.topic_id && item.revision === version &&
+          timingCall(pending, 'current') && timingCall(current, 'call')) timingCall(end, 'call');
+    }, () => {});
+    return request;
+  } : read;
+  const done = await views.refresh(key, version, readEdited, current);
   if (done === false || !current()) return done;
   const preview = reader.pendingSource?.source;
   if (preview?.source_ref?.id === id && revisionOf(preview) < version) {
@@ -9415,21 +9764,27 @@ async function messageEdited(key, version, read, current) {
     if (root === id && await readReaderDossier(p, read, current) && current() && registry.isSourceCurrent(p)) paintReaderTitle();
     return done;
   }
-  if (messageEdit?.id === id || revisionOf(p.source) >= version) return done;
+  const needsProjection = () => receiptReaderEdits.has(p.source);
+  const advances = latest => revisionOf(latest) > revisionOf(p.source) ||
+    needsProjection() && revisionOf(latest) === revisionOf(p.source);
+  if (messageEdit?.id === id || revisionOf(p.source) > version ||
+      (revisionOf(p.source) === version && !needsProjection())) return done;
   // A page item may hold only the first words: the Reader reads the whole message.
   const loaded = views.messages.get(id);
-  let latest = loaded && !loaded.preview && revisionOf(loaded) >= version ? loaded : null;
+  let latest = loaded && !loaded.preview && !needsProjection() && revisionOf(loaded) >= version ? loaded : null;
   // Refused (the message is no longer readable here): the Reader keeps what it shows, and the page goes on.
   try { latest ??= await read('source', { source_ref: { kind: 'message', id } }); }
   catch (error) { if (['FORBIDDEN', 'INVALID_ARGUMENT'].includes(error?.details?.error?.code)) return done; throw error; }
-  if (!current() || !registry.isSourceCurrent(p) || p.sourceUnavailable || p.availabilityUnconfirmed || messageEdit?.id === id || revisionOf(latest) <= revisionOf(p.source)) return done;
+  if (!current() || !registry.isSourceCurrent(p) || p.sourceUnavailable || p.availabilityUnconfirmed || messageEdit?.id === id || !advances(latest)) return done;
   const apply = () => {
     if (!current() || !registry.isSourceCurrent(p) || p.sourceUnavailable || p.availabilityUnconfirmed ||
-        !reader.dialog.open || reader.source !== p.source || messageEdit?.id === id || revisionOf(latest) <= revisionOf(p.source)) return;
+        !reader.dialog.open || reader.source !== p.source || messageEdit?.id === id || !advances(latest)) return;
     // Hold the source revision and its reactions with the words under Copy.
     if (deferFencePaint(reader.sourceBody, apply)) return;
     const attachments = latest.attachments ?? p.source.attachments;
-    const addedImages = (attachments?.length ?? 0) > (p.source.attachments?.length ?? 0);
+    const changedImages = JSON.stringify(attachments) !== JSON.stringify(p.source.attachments);
+    const changedWords = latest.body !== p.source.body ||
+      JSON.stringify(latest.struck ?? null) !== JSON.stringify(p.source.struck ?? null);
     const position = p.dossierPosition;
     const root = position?.root_id ?? p.source.dossier?.root_id;
     const currentRoot = latest.stack_position?.root_id ?? latest.dossier?.root_id ?? root;
@@ -9437,6 +9792,7 @@ async function messageEdited(key, version, read, current) {
     Object.assign(p.source, { body: latest.body, revision: revisionOf(latest), edited_ms: latest.edited_ms ?? null,
       struck: latest.struck ?? null, acts: latest.acts ?? p.source.acts, release_card: latest.release_card,
       question: latest.question, added_edit_asks: latest.added_edit_asks, attachments });
+    receiptReaderEdits.delete(p.source);
     if (refreshTitle) {
       const first = { body: latest.body, attachments, title_from: latest.title_from, attachment_name: latest.attachment_name };
       Object.assign(p.source, first);
@@ -9447,8 +9803,8 @@ async function messageEdited(key, version, read, current) {
       }
       paintReaderTitle();
     }
-    reader.redrawSource();
-    if (addedImages) sourceAttachments(p);
+    reader.redrawSource({ replaceWords: changedWords });
+    if (changedImages) sourceAttachments(p);
   };
   if (deferReleaseCard(reader.sourceBody, latest, apply, {
     protect: () => reader.dialog.open, current: () => current() && registry.isSourceCurrent(p) && !p.sourceUnavailable && !p.availabilityUnconfirmed && reader.dialog.open && reader.source === p.source })) return done;
@@ -9478,7 +9834,6 @@ function repaintYours(ids) {
 // conversation's own copy of each edited message (edits, loaded here or not)
 // and of each reply to one, and the stacks, whose rows read first lines.
 function repaintEdited(ids, edits, releaseUpdate = false) {
-  const CUE = 'Excerpt · Open to read the rest';
   for (const id of ids) {
     const item = views.messages.get(id), entry = messageEntries.get(id);
     if (!item || !entry) continue;
@@ -9503,14 +9858,12 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
     const preview = card.querySelector(':scope > .message-preview');
     const keepingWhole = reader?.card === card && item.preview;
     if (preview && !keepingWhole) {
-      formatWords(preview, item.body, cardWordOptions(item, { revision: revisionOf(item), copyFences: views.directMessages ? true : 'feed',
+      paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), copyFences: views.directMessages ? true : 'feed',
         editableCode: !views.directMessages && mayEdit(item, editRights()), showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true,
         displayRules: displayRules() }));
       preview.classList.remove('scroll-in-place');
       const cue = card.querySelector(':scope > .message-preview-cue');
-      if (item.preview && !cue) preview.after(node('span', CUE, 'message-preview-cue'));
-      else if (cue && !item.preview) cue.remove();
-      else if (cue) { cue.textContent = CUE; cue.hidden = false; }
+      if (cue) { cue.textContent = 'Excerpt · Open to read the rest'; cue.hidden = false; }
     }
     paintCardImages(card, item, cardImageBytes(id));
     layoutCardPictures(card, item, keepListAnchor);
@@ -9520,6 +9873,7 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
     paintFoldWords(entry, item);
     paintCardChoiceRows(card, item);
     paintAnswerLinks(card, item);
+    if (messageEditRecovery?.has(id)) paintCardEditRecovery(card, item);
     if (item.design || card.dataset.designed) paintFeedDesign(card, item);
     if (keepingWhole) {
       // Keep the old whole source while its revision is read, rather than
@@ -9527,6 +9881,7 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
       cardScroll.forget(id);
       run(async () => {
         await cardScroll.showFull(card, item, () => reader.card === card && revisionOf(views.messages.get(id)) === revisionOf(item));
+        timingCall(pendingEditDraws.get(id), 'drawn', card);
         noteRead();
       });
     } else cardScroll?.forget(id, card);
@@ -9536,6 +9891,10 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
   }
   paintCardReading(); stackMessages(); menu?.paint();
   paintMessageContext();
+  if (pendingEditDraws.size) for (const id of ids) {
+    const entry = messageEntries.get(id);
+    if (entry) timingCall(pendingEditDraws.get(id), 'drawn', cardIn(entry));
+  }
 }
 // The source a page's link names: that revision, or the page as it stands,
 // which Core is asked for by name (memory_current).
@@ -12970,7 +13329,14 @@ async function initialize() {
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
   reader = new Reader({
     sendPaused: near => shell.pausesSend(near),
-    paintReceipt: (body, source) => paintDataSubjectLinks(body, source, { inReader: true }),
+    paintEditRecovery: () => { if (messageEditRecovery?.size) paintReaderEditRecovery(); },
+    paintReceipt: (body, source) => {
+      paintDataSubjectLinks(body, source, { inReader: true });
+      if (!source) {
+        paintEditRecovery(body, null);
+        retireConfirmedMessageEdit(reader?.source?.source_ref?.id);
+      } else if (messageEditRecovery?.has(source.source_ref?.id)) queueMicrotask(paintReaderEditRecovery);
+    },
     paintDesign: (host, source) => paintReaderDesign(host, source),
     readDesign: (host, source, presentation) => readReaderDesign(host, source, presentation),
     paintPendingDesign: source => confirmedReaderDesignItems.get(source)?.paint?.(),
@@ -12978,7 +13344,11 @@ async function initialize() {
     cancelOpen: () => registry.cancelOpen(),
     noticeSurface: placeUpdateStatus,
     messageChanges: () => messageChanges, toggleMessageChanges,
-    sourceRedrawn: () => { paintReaderThumb$(); noteRead(); },
+    sourceRedrawn: () => {
+      paintReaderThumb$(); noteRead();
+      if (messageEditRecovery?.size) paintReaderEditRecovery();
+    },
+    editDrawn: (source, revision) => timingCall(pendingEditDraws.get(source.source_ref?.id), 'readerDrawn', source, revision),
     directTopic: id => Boolean(personPage?.dm && personPage.dm === id),
     cardSelection: card => menu?.passages.chosen(messageEntries.get(card.dataset.id)) ?? null,
     cardCopySelection: card => {
@@ -13907,6 +14277,7 @@ async function initialize() {
   if (!linkedWriting) await initialWriting;
   if (retired) return;
   document.body.dataset.ready = 'true';
+  if (bootstrap.actor_kind === 'human') afterPaint(window, () => () => { void discoverMessageEditRecovery(); });
   draftWarnings?.paint();
   if (!views.directMessages && bootstrap.actor_kind === 'human' && (topic.kind === 'topic' || topic.kind === 'conversation')) {
     const readerTopic = topic.id, pinEpoch = listAccessEpoch;
@@ -16814,6 +17185,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
               editPointer?.type !== 'touch' || editPointer.dragged || !cardEditWords(event.target))) return;
           run(() => editMessageInCard(surface.item.id, null, surface));
         },
+        editDrawn: (id, card) => timingCall(pendingEditDraws.get(id), 'drawn', card),
         retire: (id, card) => {
           if (messageEdit?.surface?.card === card) leaveEdit(messageEdit, { closing: true });
           if (cardReplies.rows.get(id)?.card === card) cardReplies.retire(id);
