@@ -223,7 +223,7 @@ export class NotebookWriting {
       return receipt;
     } catch (error) {
       this.checkRequired = !error.beforeDispatch && !error.checkedUnknown && unconfirmed(error);
-      if (error.checkedUnknown) throw Error('Theseus has no record of this save.');
+      if (error.checkedUnknown) throw Error('Theseus has no record of this save.', { cause: error });
       throw error;
     }
   }

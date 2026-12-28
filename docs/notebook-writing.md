@@ -84,6 +84,8 @@ writer to retry. Closing the sheet keeps the journal and removes the
 visible recovery controls with the page. Refreshing or closing may check
 the receipt without retrying a failed save. Leaving a title unchanged or
 finishing an edit without changing the words cannot retry it either.
+In the Note composer, **Retry adding card** can check and retry its own
+missing save even when the Notebook sheet is closed.
 An unresolved local conflict waits for that receipt before offering the
 latest saved version. A receipt that belongs to another operation or fails
 to identify this revision leaves the save unconfirmed.

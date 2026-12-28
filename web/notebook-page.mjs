@@ -794,11 +794,10 @@ export class NotebookPage extends DeckPage {
   edit(...args) { if (!refuseUnavailableWriting(this)) return super.edit(...args); }
   start(...args) { if (!refuseUnavailableWriting(this)) return super.start(...args); }
   // The composer's Note uses the Cards + act and the same revision/journal
-  // stream. The job remembers only its already-applied act, never a second
-  // save envelope: an uncertain answer retries NotebookWriting's exact one.
+  // stream. Remember which save belongs to this act. Only NotebookWriting
+  // holds the envelope, including when the sheet is hidden behind the composer.
   async appendNote(job) {
     const w = this.writing;
-    if (job.applied && w?.refusalCode) await w.retry();
     if (!job.applied) {
       if (!w || this.unavailable || !await w.refresh()) throw Error(this.unavailable || w?.error || 'This Notebook page is no longer available.');
       const scope = w.pageState?.owner_scope ?? w.base?.source.owner_scope;
@@ -812,8 +811,20 @@ export class NotebookPage extends DeckPage {
       if (!this.act({ kind: 'add', after: last < 0 ? null : cardText(this.deck.cards[last]), text: job.cardWords, depth: 0, near: last })) throw Error('The card could not be added. Your writing is kept.');
       job.applied = true;
       job.card = this.ensureCardId(this.cardRef(this.picked));
+      await this.saveCardChange();
+      job.saveOperation = w.pending?.operation_id;
+    } else if (w.refusalCode && !w.pending) {
+      await w.retry();
+      job.saveOperation = w.pending?.operation_id;
+    } else if (job.saveOperation && job.saveOperation === w.pending?.operation_id) {
+      // Retry adding card is explicit. An open page may still need the
+      // receipt lookup that a hidden sheet performed during load().
+      if (w.checkRequired) await w.flush();
+      if (!w.checkRequired && job.saveOperation === w.pending?.operation_id) await w.flush();
+      if (!w.error && w.dirty) await this.saveCardChange();
+    } else {
+      await this.saveCardChange();
     }
-    await this.saveCardChange();
     if (!job.card || w.pending || w.dirty || w.conflict || w.error || w.journalError || w.deleted || w.closed) throw Error(w.error || w.journalError || 'The added card is not confirmed yet. Your writing is kept.');
   }
   undo() {
