@@ -104,13 +104,13 @@ else:
                             (self.page(approved=[42]), 'inconsistent approval facts'),
                             ({'error': {'code': 'UNAVAILABLE'}}, 'refused its read')]:
             with self.subTest(reason=reason), mock.patch('time.sleep') as sleep:
+                cursors = self.root/'cursors'
+                cursors.unlink(missing_ok=True)
                 self.pages({0: self.page(cursor=100), 100: bad})
                 with self.assertRaisesRegex(deploy.gauntlet_admission.Refused, reason):
                     deploy.gauntlet_admission.approved(self.config, deploy.run)
                 sleep.assert_not_called()
-                cursors = self.root/'cursors'
                 self.assertEqual(cursors.read_text().splitlines(), ['0', '100'])
-                cursors.unlink()
 
     def test_2019_revision_change_cannot_mask_a_malformed_page(self):
         moved = self.page()
