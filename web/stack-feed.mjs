@@ -977,7 +977,8 @@ export class StackFeed {
       const inRail = act.kind === 'message.star' && act.refused?.(error);
       if (inRail) this.paintNotice();
       else if (!QUIET.has(act.kind) && !(act.projected && act.kind === 'stack.aside'))
-        this.answered(op, error.foldNotice ?? notSaved(what, notTaken(error)), 'acts');
+        this.answered(op, error.foldNotice ?? notSaved(what, notTaken(error)), 'acts',
+          act.kind === 'stack.tag' ? act.item.id : null);
       if (act.kind !== 'message.star') act.refused?.(error);
     }
     if ((!act.projected || why) && (first || !why || why === 'unreached')) this.reread();
@@ -1014,8 +1015,8 @@ export class StackFeed {
   // (shows: 'acts', 'reaction:<message id>' or 'marks'), begun after it was
   // said, has landed: the card then shows what Theseus holds, and the words go
   // (item 547). A read that fails, or one begun before, ends nothing.
-  answered(key, words, shows) {
-    this.notices.set(key, { words, shows, at: ++this.reads });
+  answered(key, words, shows, tagRoot = null) {
+    this.notices.set(key, { words, shows, at: ++this.reads, tagRoot });
     this.paintNotice();
   }
   // A read of what shows the cards (what) begins: the function it returns is
@@ -1032,7 +1033,14 @@ export class StackFeed {
   // over; with none, a line still showing what it last said goes quiet, and one
   // something else has written since is left as it is.
   paintNotice({ settling = false } = {}) {
-    const words = [...this.notices.values()].map(notice => notice.words).join(' ');
+    // A repeated tag refusal on one dossier needs one sentence. Keep each
+    // operation in notices so a read started between attempts clears only the first.
+    const lines = new Map();
+    for (const notice of this.notices.values()) {
+      const key = notice.tagRoot ? JSON.stringify([notice.tagRoot, notice.words]) : notice;
+      lines.set(key, notice.words);
+    }
+    const words = [...lines.values()].join(' ');
     // showLine replaces the text node, then appends the page's close button.
     // A new writer owns a new node, even if it used exactly the same words.
     const line = this.line(), text = line?.firstChild ?? line;

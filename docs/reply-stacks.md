@@ -1486,6 +1486,10 @@ lands, so the card shows what Core holds as they go. A read begun before it
 nothing; a failed read is read again as the page's reads are. The status line
 is left alone when something else has written on it since.
 
+If two attempts to tag the same dossier get the same refusal, the notice
+shows that sentence once. Each attempt still has its own operation and waits
+for its own qualifying read. A different refusal gets its own sentence.
+
 The other commands a person makes on a card, which the page does not send
 again itself (a 👍 or a go-ahead answer on the card's bar or a folded row,
 Mark unread or Mark read in its ⋯), say what Theseus answered the same way and
