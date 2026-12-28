@@ -5,6 +5,7 @@ import json
 import datetime
 import hashlib
 import re
+import time
 from pathlib import Path
 
 from tools import base_move, train, releases, runner_runtime
@@ -16,6 +17,7 @@ DEV_EARLY_BRANCH = 'release/first-01-lookahead'
 DEV_LOOKAHEAD_WORKFLOW = '.github/workflows/dev-lookahead-verdict.yml'
 LOOKAHEAD_CHECK_INPUTS = ('.github/workflows/checks.yml', '.github/check-baseline.json',
                           '.github/check-weights.json')
+_PIPELINE_CHANGED = 'The admission pipeline changed while it was being read; read it afresh'
 
 
 class Refused(Exception):
@@ -52,6 +54,17 @@ def approved(config, run):
     binding = _json_call(run, argv + ['binding']).get('binding')
     require(isinstance(binding, dict) and binding.get('instance_id') == instance,
             'The admission binding belongs to another instance')
+    for delay in (0, 0.05, 0.1):
+        if delay:
+            time.sleep(delay)
+        snapshot = _approved_pages(run, argv, binding, instance, outcome)
+        if snapshot is not None:
+            return snapshot
+    raise Refused(_PIPELINE_CHANGED)
+
+
+def _approved_pages(run, argv, binding, instance, outcome):
+    """Return None only for a revision crossing. Never carry state into a retry."""
     cursor, seen, pieces, expected, waiting = 0, set(), {}, None, None
     unseen = object()
     open_release = unseen
@@ -63,9 +76,11 @@ def approved(config, run):
                 'The admission pipeline belongs to another instance or outcome')
         require(isinstance(page.get('pipeline'), dict) and page['pipeline'].get('enabled') is True and
                 page['pipeline'].get('ships_in_releases') is True, 'Admission needs the enabled release pipeline')
-        version = (page.get('relevant_versions') or {}).get('pipeline')
-        require(type(version) is int and version > 0 and (expected is None or version == expected),
-                'The admission pipeline changed while it was being read; read it afresh')
+        versions = page.get('relevant_versions')
+        version = versions.get('pipeline') if isinstance(versions, dict) else None
+        require(type(version) is int and version > 0, _PIPELINE_CHANGED)
+        if expected is not None and version != expected:
+            return None
         expected = version
         facts = page.get('facts') or {}
         numbers = facts.get('approved_waiting')

@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 from tools import deploy
 from tools.landing import admission_preflight as explain
@@ -42,7 +43,10 @@ if sys.argv[-1]=='binding':
 else:
  request=json.load(sys.stdin);args=request['view']['args'];pages=json.loads((root/'pages').read_text())
  with (root/'cursors').open('a') as f:f.write(str(args.get('cursor',0))+'\\n')
- print(json.dumps(pages[str(args.get('cursor',0))]))
+ if isinstance(pages,list):
+  print(json.dumps(pages[len((root/'cursors').read_text().splitlines())-1]))
+ else:
+  print(json.dumps(pages[str(args.get('cursor',0))]))
 ''')
         self.config = SimpleNamespace(live=self.repo, python='/usr/bin/python3', pipeline_broker=self.root/'core.sock',
             pipeline_profile=None, pipeline_outcome='work987', pipeline_instance='scratch987')
@@ -67,6 +71,84 @@ else:
 
     def pages(self, values):
         (self.root/'pages').write_text(json.dumps(values))
+
+    def test_2019_revision_change_discards_the_whole_attempt(self):
+        stale = self.page([self.piece(42)], [42], cursor=100)
+        moved = self.page()
+        moved['relevant_versions']['pipeline'] = 2
+        fresh = self.page([self.piece(77, True)], [77], cursor=100)
+        last = self.page(approved=[77])
+        for page in (fresh, last):
+            page['relevant_versions']['pipeline'] = 3
+        self.pages([stale, moved, fresh, last])
+        with mock.patch('time.sleep') as sleep:
+            pieces, waiting, revision = deploy.gauntlet_admission.approved(self.config, deploy.run)
+        self.assertEqual(([p['id'] for p in pieces], waiting, revision), (['p-77'], {77}, 3))
+        self.assertEqual((self.root/'cursors').read_text().splitlines(), ['0', '100', '0', '100'])
+        self.assertEqual((self.root/'reads').read_text().count('"binding"'), 1)
+        sleep.assert_called_once_with(0.05)
+
+    def test_2019_persistent_drift_exhausts_only_two_retries(self):
+        moved = self.page()
+        moved['relevant_versions']['pipeline'] = 2
+        self.pages({0: self.page(cursor=100), 100: moved})
+        with mock.patch('time.sleep') as sleep, self.assertRaises(deploy.Refused) as refusal:
+            deploy.admit(self.config, self.head)
+        self.assertEqual(str(refusal.exception), 'The admission pipeline changed while it was being read; read it afresh')
+        self.assertEqual((self.root/'cursors').read_text().splitlines(), ['0', '100'] * 3)
+        self.assertEqual(sleep.call_args_list, [mock.call(0.05), mock.call(0.1)])
+
+    def test_2019_invalid_revision_or_inconsistent_facts_are_not_drift(self):
+        for bad, reason in [(dict(self.page(), relevant_versions={'pipeline': True}), 'changed while'),
+                            (dict(self.page(), relevant_versions=[1]), 'changed while'),
+                            (self.page(approved=[42]), 'inconsistent approval facts'),
+                            ({'error': {'code': 'UNAVAILABLE'}}, 'refused its read')]:
+            with self.subTest(reason=reason), mock.patch('time.sleep') as sleep:
+                self.pages({0: self.page(cursor=100), 100: bad})
+                with self.assertRaisesRegex(deploy.gauntlet_admission.Refused, reason):
+                    deploy.gauntlet_admission.approved(self.config, deploy.run)
+                sleep.assert_not_called()
+                cursors = self.root/'cursors'
+                self.assertEqual(cursors.read_text().splitlines(), ['0', '100'])
+                cursors.unlink()
+
+    def test_2019_preflight_retries_fresh_pages_and_reports_the_new_blocker(self):
+        candidate = self.proposed_merge(self.base, self.head, 987)
+        moved = self.page()
+        fresh = self.page(approved=[42], cursor=100)
+        last = self.page([self.piece(42)], [42])
+        for page in (moved, fresh, last):
+            page['relevant_versions']['pipeline'] = 2
+        self.pages([self.page(cursor=100), moved, fresh, last])
+        report = explain.preflight(deploy, self.config, self.repo, candidate, [987])
+        self.assertEqual(report['status'], 'refused')
+        self.assertIn('p-42', report['refusal'])
+        self.assertEqual(report['pipeline_revision'], 2)
+        self.assertEqual([row['piece_id'] for row in report['observed_waiters']], ['p-42'])
+        self.assertEqual((self.root/'cursors').read_text().splitlines(), ['0', '100', '0', '100'])
+
+    def test_2019_preflight_does_not_reuse_a_discarded_page_after_a_read_error(self):
+        candidate = self.proposed_merge(self.base, self.head, 987)
+        moved = self.page()
+        moved['relevant_versions']['pipeline'] = 2
+        self.pages([self.page(cursor=100), moved])
+        run = deploy.run
+        cursors = []
+
+        def stop_on_restart(argv, **kwargs):
+            if argv[-2:] == ['view', '-']:
+                cursors.append(json.loads(kwargs['input'])['view']['args']['cursor'])
+                if len(cursors) == 3:
+                    raise OSError('could not start reader')
+            return run(argv, **kwargs)
+
+        with mock.patch.object(deploy, 'run', stop_on_restart):
+            report = explain.preflight(deploy, self.config, self.repo, candidate, [987])
+        self.assertEqual(cursors, [0, 100, 0])
+        self.assertEqual(report['status'], 'refused')
+        self.assertEqual(report['refusal'], 'could not start reader')
+        self.assertEqual(report['snapshot_refusal'], report['refusal'])
+        self.assertIsNone(report['pipeline_revision'])
 
     def test_987_blocker_after_first_page_names_piece_and_prevents_all_effects(self):
         self.pages({0:self.page(approved=[42],cursor=20),20:self.page([self.piece(42)], [42])})
@@ -118,7 +200,6 @@ else:
     def test_987_direct_deploy_floor_refuses_before_host_effects(self):
         self.pages({0:self.page([self.piece(42)],[42])})
         evidence=self.root/'not-created'
-        from unittest import mock
         from test_tools_deploy import summary
         file=self.root/'summary.json';file.write_text(json.dumps(summary()))
         with mock.patch.object(deploy.release_check,'judge_summary',return_value=([],[])), \

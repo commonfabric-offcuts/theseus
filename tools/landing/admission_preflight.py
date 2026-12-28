@@ -79,6 +79,7 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
     # beside the running instance. Substitute just the Git repository and HEAD
     # read for this calculation. The bound CLI still comes from actual live.
     board_reads = {}
+    replay = False
 
     def read(argv, **kwargs):
         if argv[:3] == ['git', '-C', str(config.live)]:
@@ -91,8 +92,16 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
         require(argv[:6] == board + selected and argv[6:] in (['binding'], ['view', '-']),
                 'The installed guard requested an operation outside read-only Git and pipeline access')
         key = (tuple(argv), kwargs.get('input'))
-        if key not in board_reads:
-            board_reads[key] = deployment.run(argv, **kwargs)
+        # A retry must read fresh pages. Replay only for the explanation below,
+        # so it sees the same final attempt as the guard, including read errors.
+        if not replay:
+            try:
+                board_reads[key] = deployment.run(argv, **kwargs)
+            except read_errors as error:
+                board_reads[key] = error
+        require(key in board_reads, 'The admission pipeline answer is incomplete')
+        if isinstance(board_reads[key], Exception):
+            raise board_reads[key]
         return board_reads[key]
 
     try:
@@ -150,6 +159,8 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
     if not guarded:
         return report
 
+    # A bundle can be refused before admission reads the board at all.
+    replay = bool(board_reads)
     try:
         pieces, waiting, report['pipeline_revision'] = guard.approved(config, read)
         blocked = []
