@@ -2345,7 +2345,8 @@ export class StackFeed {
     const stack = this.state.stacks.find(each => each.id === id || each.replies.some(item => item.id === id));
     const position = stack && positionOf(stack);
     if (!position) return null;
-    return { stack, below: position.below, count: asideMessageCount(this, position) };
+    const dossierCount = asideMessageCount(this, position);
+    return { stack, below: position.below, count: dossierCount };
   }
   canKeepDossier(stack) {
     const position = !this.gone && (this.keepArchivedStarred || this.dockShortcuts) && stack && positionOf(stack);
@@ -3499,5 +3500,11 @@ export class StackFeed {
 
 function asideMessageCount(feed, position) {
   if (!position?.below || position.trashed || feed.pending?.size || feed.doubts?.size) return null;
-  return feed.dossierCount?.(position) ?? null;
+  const confirmed = feed.dossierCount?.(position);
+  if (!Number.isSafeInteger(confirmed) || confirmed < 1) return null;
+  // A partial page can contradict a total, never establish one. Count only
+  // the actual loaded rows, even when a filtered stack has a larger source.
+  const loaded = feed.state.stacks.reduce((count, each) => each.dossier === position.root_id
+    ? count + 1 + each.replies.length : count, 0);
+  return confirmed >= loaded ? confirmed : null;
 }

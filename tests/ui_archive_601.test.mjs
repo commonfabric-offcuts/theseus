@@ -7,7 +7,7 @@ import { StackFeed } from '../web/stack-feed.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
 import { arrangeStacks, shownStacks } from '../web/reply-stacks.mjs';
 import { glyph } from '../web/glyphs.mjs';
-import { dossierArchiveLabel } from '../web/stack-menu-items.mjs';
+import { ARCHIVE_DOSSIER, bringBackLabel } from '../web/stack-menu-items.mjs';
 import { approved, signature } from './menu_glyphs.mjs';
 
 const drawing = node => signature(node.getAttribute('viewBox'), node.children.map(path => [path.tag, Object.entries(path.attributes)]));
@@ -258,9 +258,9 @@ test('601 actual Reader paint names Archive and Bring back with the exact messag
     let held = false, release, offer = { below, count };
     const over = new Promise(resolve => { release = resolve; });
     const pressHold = { within: () => held, over: () => over };
-    const paint = new Function('$', 'readerAside', 'readerFeedItem', 'singleDossier', 'dossierArchiveLabel', 'pressHold',
+    const paint = new Function('$', 'readerAside', 'readerFeedItem', 'singleDossier', 'ARCHIVE_DOSSIER', 'bringBackLabel', 'pressHold',
       `let readerAsideDeferred = false, retired = null; return function paintReaderAside() { ${body} }`)(
-      get, () => offer, item, view, dossierArchiveLabel, pressHold);
+      get, () => offer, item, view, ARCHIVE_DOSSIER, bringBackLabel, pressHold);
     paint();
     assert.equal(label.hidden, !below);
     assert.equal(button.getAttribute('aria-label'), expected);
@@ -282,6 +282,22 @@ test('601 actual Reader paint names Archive and Bring back with the exact messag
     paint();
     assert.equal(button.hidden, true);
     assert.equal(label.hidden, true);
+  }
+});
+
+test('1966 a mounted reply can disprove a smaller total but cannot supply one', () => {
+  const f = page(true);
+  let total;
+  const feed = { list: f.list, state: f.state, undos: [], actsOf: () => ({}),
+    messages: () => f.messages, dossierCount: () => total,
+    entryFor: id => [...f.list.descendants()].find(node => node.dataset.id === id) };
+  for (const [given, expected] of [[null, null], [1, null], [2, 2], [30, 30]]) {
+    total = given;
+    const offer = StackFeed.prototype.asideOffer.call(feed, 'b');
+    assert.equal(offer.below, true);
+    assert.equal(offer.count, expected);
+    const menu = StackFeed.prototype.menuItems.call(feed, f.messages.get('a'));
+    assert.equal(menu.first.find(item => item.key === 'aside').label, bringBackLabel(expected));
   }
 });
 

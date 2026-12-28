@@ -44,7 +44,7 @@ import { noteAt } from './press-note.mjs';
 import { reach } from './arrow-reach.mjs';
 import { glyph } from './glyphs.mjs';
 import {renderMessagePalette} from './message-palette.mjs';
-import { ARCHIVE_KEYS, CLOSE_IN_DOCK, dossierArchiveLabel, FILE_TO_WIKI_KEYS, PUT_AWAY } from './stack-menu-items.mjs';
+import { ARCHIVE_KEYS, CLOSE_IN_DOCK, bringBackLabel, FILE_TO_WIKI_KEYS, PUT_AWAY } from './stack-menu-items.mjs';
 import { listen, shell } from './in-place-navigation.mjs';
 import { panes } from './panes.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
@@ -1511,7 +1511,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   function refreshBringBackLabel(press) {
     if (open !== menu || !bringBackWords || bringBackDeferred || countedBringBack.bringBackCountCurrent()) return;
     const button = buttons.find(button => button.dataset.menuKey === 'aside');
-    const label = dossierArchiveLabel(true, false);
+    const label = bringBackLabel();
     if (!button || button.dataset.menuLabel === label) return;
     // Keep the existing button and its action through a press and click.
     if (press.within(button)) {

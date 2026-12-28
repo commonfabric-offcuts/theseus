@@ -43,7 +43,7 @@ import { ReadNotices, displayRead, displayView } from './read-notices.mjs';
 import { CommandChecks } from './command-checks.mjs';
 import { panes } from './panes.mjs';
 import { fileDossierKey, readerMessageKey } from './pane-keys.mjs';
-import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, dossierArchiveLabel, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
+import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, ARCHIVE_DOSSIER, bringBackLabel, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { consumeMenuRoute, contestedWikiTarget } from './menu-route.mjs';
 import { completionChoice, completionTarget, readCompletion } from './wiki-completion.mjs';
@@ -7161,7 +7161,7 @@ function paintReaderAside() {
   $('reader-closed').hidden = placement !== 'closed' && placement !== 'kept';
   button.hidden = !offer;
   if (!offer) return;
-  const words = dossierArchiveLabel(offer.below, false, offer.count);
+  const words = `${offer.below ? bringBackLabel(offer.count) : ARCHIVE_DOSSIER}`;
   const count = button.querySelector('.aside-count');
   const shown = offer.below && Number.isSafeInteger(offer.count) && offer.count > 0 ? String(offer.count) : '';
   if (count.textContent !== shown) count.textContent = shown;

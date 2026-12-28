@@ -6,8 +6,8 @@ export const PUT_AWAY = 'Put away';
 export const ARCHIVE_KEYS = '⌃⌘→';
 export const FILE_TO_WIKI_KEYS = '⌥K';
 export const COVER_REQUEST_KEY = 'cover-refresh';
-export function dossierArchiveLabel(below, keepOnArchive, count = null) {
-  if (!below) return keepOnArchive ? CLOSE_IN_DOCK : 'Archive dossier';
+export const ARCHIVE_DOSSIER = 'Archive dossier';
+export function bringBackLabel(count) {
   return Number.isSafeInteger(count) && count > 0
     ? `Bring back: ${count} ${count === 1 ? 'message' : 'messages'}`
     : 'Bring back dossier';
@@ -35,7 +35,7 @@ export function stackMenuItems(s, act) {
   const closes = !s.below && Boolean(s.keepOnArchive) && !s.keepDossier;
   const canMarkDone = s.position && !s.trashed && !(s.below && s.asideDone);
   if (canMarkDone) items.push(markDoneMenuItem(() => act('mark-done')));
-  if (s.position) items.push(choice('aside', dossierArchiveLabel(s.below, closes, s.asideCount),
+  if (s.position) items.push(choice('aside', s.below ? bringBackLabel(s.asideCount) : closes ? CLOSE_IN_DOCK : ARCHIVE_DOSSIER,
     s.below ? 'back' : closes ? 'close' : 'archive', [!s.below],
     { keys: !s.below && !s.dockShortcuts ? '⌘→' : '', showLabel: closes || Boolean(canMarkDone && !s.below),
       ...(s.bringBackCountCurrent && { bringBackCountCurrent: s.bringBackCountCurrent }) }));
