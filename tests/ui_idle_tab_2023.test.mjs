@@ -15,7 +15,7 @@ const ask = scope => ({ scope, cursor: at(scope) });
 function response({ windows }) {
   return { instance_id: 'i', windows: windows.map(({ scope }) => ({
     instance_id: 'i', scope, baseline: false, has_more: false, continuation: null, items: [],
-    covered_versions: scope === actor ? {} : { [scope.kind]: 2, notebook: 0 }, checkpoint: at(scope, 7),
+    covered_versions: scope.kind === 'actor' ? {} : { [scope.kind]: 2, notebook: 0 }, checkpoint: at(scope, 7),
   })) };
 }
 function fixture(read = response) {
