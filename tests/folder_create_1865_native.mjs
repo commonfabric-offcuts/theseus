@@ -227,12 +227,13 @@ try {
       };
       if (phase === 'nested-refusal' || phase === 'narrow-root-refusal') {
         const nested = phase === 'nested-refusal';
-        if (!nested) {
-          await page.evaluate(() => {
-            document.documentElement.style.setProperty('--rail-w', '200px');
-            document.documentElement.setAttribute('data-rail-w', '');
-            document.getElementById('rail').style.width = '200px';
-          });
+        if (!nested && !phone) {
+          const handle = await page.locator('.rail-resize').boundingBox();
+          await page.mouse.move(handle.x + handle.width / 2, handle.y + 50);
+          await page.mouse.down();
+          await page.mouse.move(190, handle.y + 50, { steps: 8 });
+          await page.mouse.up();
+          assert.equal(await page.locator('#rail').evaluate(rail => rail.offsetWidth), 200);
         }
         const first = Promise.withResolvers(), second = Promise.withResolvers();
         gates.push(first, second);
@@ -255,7 +256,11 @@ try {
           while (port && !['auto', 'scroll'].includes(getComputedStyle(port).overflowY)) port = port.parentElement;
           const bounds = field.getBoundingClientRect();
           return {
-            x: bounds.x, y: bounds.y,
+            x: bounds.x, y: bounds.y, fieldBottom: bounds.bottom,
+            footTop: document.querySelector('#rail > .rail-foot').getBoundingClientRect().top,
+            footBottom: document.querySelector('#rail > .rail-foot').getBoundingClientRect().bottom,
+            railPadding: getComputedStyle(document.querySelector('#rail')).paddingBottom,
+            hit: document.elementFromPoint(bounds.x + bounds.width / 2, bounds.bottom - 2) === field,
             scroller: port.className, scroll: port.scrollTop, limit: port.scrollHeight - port.clientHeight,
             focused: document.activeElement === field, text: field.value,
             start: field.selectionStart, end: field.selectionEnd,
@@ -296,12 +301,15 @@ try {
         assert.ok(geometry.buttonTop >= geometry.fieldBottom - 1 && geometry.buttonBottom <= geometry.rowBottom + 1,
           'Try again is below the field and inside the row');
         assert.ok(geometry.hit, 'Try again is exposed to a pointer or touch');
+        assert.ok(after.hit && after.fieldBottom <= after.footTop, 'the next editor is exposed through its lower edge');
+        assert.ok(Math.abs(after.footBottom - before.footBottom) < 1, 'the account footer stays at the bottom');
         assert.equal(row.commands.filter(request => request.kind === 'folder.create').length, 2, 'no automatic resend');
         await press(retry);
         await retry.waitFor({ state: 'hidden' });
         assert.equal(await workspace.locator('[data-folder-draft-error]').count(), 0);
         const cleared = await position();
         row.refusalAnchor.cleared = cleared;
+        assert.ok(cleared.hit && Math.abs(cleared.footBottom - before.footBottom) < 1, 'retry leaves the next editor clear');
         assert.ok(Math.abs(cleared.y - before.y) < 1 && Math.abs(cleared.x - before.x) < 1,
           JSON.stringify(row.refusalAnchor));
         assert.equal(cleared.text, 'Orchard');
@@ -350,7 +358,8 @@ try {
           assert.equal(await retry.getAttribute('aria-description'), message);
           const reason = retryRow.locator(':scope > .ol-folder-draft-error [role="status"]');
           assert.equal(await reason.count(), 1);
-          assert.equal(await reason.textContent(), message);
+          assert.match(await reason.textContent(), /Couldn’t (add|rename to) “.+”\./);
+          assert.ok((await reason.textContent()).endsWith(message));
           assert.equal(await page.locator('.kept-dossier-toast').filter({ hasText: message }).count(), 0);
           if (frame === 'folder.rename') {
             const afterScroll = await loadingRows.count();
@@ -478,6 +487,8 @@ try {
             }
             const heading = folderRow(folderId).locator(':scope > .ol-folder-name');
             await heading.press('Space');
+            // Check disclosure after the keyboard tree has also repainted.
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
             assert.equal(await heading.getAttribute('aria-expanded'), 'true');
           }
           const checkedBeforeReload = reconciled.filter(id => id === rejected.operation_id).length;

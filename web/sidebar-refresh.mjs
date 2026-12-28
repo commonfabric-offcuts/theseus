@@ -7,6 +7,7 @@ const names = ['outcomes', 'topics', 'counts', 'stars', 'pages'];
 // an unscoped caller always wins over a narrower target set.
 export function mergeSidebarDirty(pending, dirty) {
   for (const name of dirty) pending.add(name);
+  pending.agentPostsOnly = (pending.agentPostsOnly ?? true) && Boolean(dirty.agentPostsOnly);
   pending.sidebar = (pending.sidebar ?? true) && Boolean(dirty.sidebar);
   for (const key of ['topicWorkspaces', 'starTopics', 'pageTopics', 'pictureTopics']) {
     if (!Object.hasOwn(pending, key)) pending[key] = dirty[key] ? new Set(dirty[key]) : null;
@@ -17,6 +18,14 @@ export function mergeSidebarDirty(pending, dirty) {
 }
 export function sidebarInvalidation(windows, context) {
   const dirty = new Set(); dirty.sidebar = true;
+  // People counts concern human authors. A lone agent arrival can change a
+  // rail row and its totals, but never the humans in that directory.
+  const posts = new Set(windows.flatMap(({ scope, items }) => scope.kind === 'actor'
+    ? items.filter(i => i.resource_kind === 'delivery' && i.plain_agent_post && i.topic_id).map(i => i.topic_id) : []));
+  dirty.agentPostsOnly = posts.size > 0 && windows.every(({ scope, items }) => items.every(i =>
+    scope.kind === 'actor' ? i.resource_kind === 'delivery' ? i.plain_agent_post && posts.has(i.topic_id)
+      : i.resource_kind === 'acts' && i.new_post_act && posts.has(i.resource_id)
+    : i.resource_kind === 'topic' && posts.has(i.resource_id)));
   dirty.topicWorkspaces = new Set(); dirty.starTopics = new Set(); dirty.pageTopics = new Set(); dirty.pictureTopics = new Set();
   const all = () => { names.forEach(name => dirty.add(name)); dirty.topicWorkspaces = dirty.starTopics = dirty.pageTopics = dirty.pictureTopics = null; return dirty; };
   const stars = topic => {
@@ -53,12 +62,18 @@ export function sidebarInvalidation(windows, context) {
         const workspace = context.topics.get(id);
         if (workspace || kind === 'dossier_move') topicRows(workspace);
         else dirty.add('counts');
-        dirty.add('stars'); dirty.starTopics?.add(id);
+        if (item.new_post_act && kind === 'acts') stars(id);
+        else { dirty.add('stars'); dirty.starTopics?.add(id); }
         if (kind === 'dossier_move') dirty.pictureTopics?.add(id);
       }
       else if (kind === 'image_star') { dirty.add('stars'); dirty.pictureTopics?.add(id); }
       else if (kind === 'memory_star') { dirty.add('pages'); dirty.pageTopics = null; }
       else if (kind === 'memory_read') page(id);
+      else if (kind === 'delivery' && item.topic_id) {
+        dirty.add('counts');
+        if (context.topics.has(item.topic_id)) topic(item.topic_id);
+        else stars(item.topic_id);
+      }
       else if (['delivery', 'waiting', 'mark', 'whisper'].includes(kind)) {
         dirty.add('counts'); topic(id); stars(context.topics.has(id) ? id : null);
       } else if (['source_cover', 'source_cover_read'].includes(kind)) { topic(id); stars(); }
@@ -76,8 +91,8 @@ export function sidebarInvalidation(windows, context) {
 }
 
 export class SidebarChanges {
-  constructor({ bootstrap, read, current, context, outcomesKey = null, actorCheckpoint = null, workspaceCheckpoint = null, onMemoryStars = null, invalidatePreview = null }) {
-    Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint, workspaceCheckpoint, onMemoryStars, invalidatePreview });
+  constructor({ live, bootstrap, read, current, context, outcomesKey = null, actorCheckpoint = null, workspaceCheckpoint = null, onMemoryStars = null, invalidatePreview = null }) {
+    Object.assign(this, { live, bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint, workspaceCheckpoint, onMemoryStars, invalidatePreview });
     this.enabled = supportsAdmission(bootstrap); this.cursors = new Map(); this.readOutcomesKey = outcomesKey; this.initialized = false;
   }
   // Only accept() publishes checkpoints. Never carry an in-flight window,
@@ -103,6 +118,9 @@ export class SidebarChanges {
     const checkpoints = new Map(), windows = [], newScopes = [];
     const baseline = !this.cursors.size;
     try {
+      const pages = !baseline && this.live?.changePages ? await this.live.changePages(
+        unique.map(scope => ({ scope, cursor: this.cursors.get(JSON.stringify(scope)) }))) : null;
+      if (!this.current()) return { dirty: new Set(), accept() {} };
       for (const scope of unique) {
         const key = JSON.stringify(scope); let cursor = this.cursors.get(key), page; const items = [];
         // Only the exact scopes read by the opening can share its baseline.
@@ -113,7 +131,7 @@ export class SidebarChanges {
         }
         if (!cursor) newScopes.push(scope);
         do {
-          const answer = await this.readView('changes', { scope, limit: 50, ...(cursor ? { cursor } : {}) }, 'background');
+          const answer = pages?.(cursor) ?? await this.readView('changes', { scope, limit: 50, ...(cursor ? { cursor } : {}) }, 'background');
           if (!this.current()) return { dirty: new Set(), accept() {} };
           page = scopedChangesPage(answer, this.bootstrap, scope, cursor ?? null);
           items.push(...page.items); cursor = page.continuation;

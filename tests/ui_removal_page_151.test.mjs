@@ -19,6 +19,7 @@ import { rememberActorHistory } from '../web/retired-actors.mjs';
 import { questionOf, questionPill, Resolutions } from '../web/question-state.mjs';
 import { replyLine, paintReplyLine } from '../web/replies.mjs';
 import { Freshness, checkedView, bindingOf } from '../web/freshness.mjs';
+import { watchVisibility } from '../web/live.mjs';
 import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, dossierReplyMenuItem } from '../web/stack-menu-items.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
@@ -292,7 +293,7 @@ function freshnessFixture(t, sourceRead, { denyTopic = false } = {}) {
     return sourceRead();
   } };
   const base = cardEnvironment(t, { views, registry, doc });
-  const env = { ...base.env, api, topic: { id: 'topic' }, freshness: null, openDossiers: null, singleDossier: null,
+  const env = { ...base.env, api, watchVisibility, topic: { id: 'topic' }, freshness: null, openDossiers: null, singleDossier: null,
     topicSharedLinks: null, topicKnowledge: null, wikiFiling: null,
     Freshness: class extends Freshness { constructor(options) { super({ ...options, timers: clock, random: () => 0, yieldRead: async () => {} }); f = this; } },
     checkedView, bindingOf, readRemoval, updateStatus: state => states.push(state), refreshArchiveCounts() {}, live: null,

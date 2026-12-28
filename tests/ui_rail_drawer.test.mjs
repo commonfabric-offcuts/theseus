@@ -17,6 +17,7 @@ const SIMPLE = {
   '#rail-open': e => e.id === 'rail-open',
   '#rail-close': e => e.id === 'rail-close',
   '[data-opens-rail]': e => 'data-opens-rail' in e.attrs,
+  '[data-folder-session-retry]': e => 'data-folder-session-retry' in e.attrs,
   '[inert]': e => e.inert,
 };
 const matches = (e, selector) => selector.split(', ').some(one => {
@@ -35,6 +36,7 @@ function page({ current = 't2', place = null } = {}) {
     add(...kids) { for (const kid of kids) { kid.parent = this; this.children.push(kid); } return this; }
     addEventListener(name, fn) { this.handlers[name] = fn; }
     setAttribute(name, value) { this.attrs[name] = value; }
+    removeAttribute(name) { delete this.attrs[name]; }
     contains(node) { for (let at = node; at; at = at.parent) if (at === this) return true; return false; }
     closest(selector) { for (let at = this; at; at = at.parent) if (matches(at, selector)) return at; return null; }
     all() { return this.children.flatMap(kid => [kid, ...kid.all()]); }
@@ -74,6 +76,18 @@ function page({ current = 't2', place = null } = {}) {
   return { doc, drawer, rail, control, press, byId, El, elsewhereLine, backdrop, main, topics, wordmark, home, heading, newTopic, topicLine, moreTopics, retryTopics, done, notebookPage, phone, state, tap, key };
 }
 const OPEN = { open: true, backdrop: true, inert: true, expanded: 'true' }, SHUT = { open: false, backdrop: false, inert: false, expanded: 'false' };
+
+test('the drawer reveals a restored folder retry once and then returns to the current topic', () => {
+  const { doc, rail, El, tap, control, backdrop, topics } = page();
+  const retry = new El('button', { attrs: { 'data-folder-session-retry': '' } });
+  rail.add(retry);
+  tap(control);
+  assert.equal(doc.activeElement, retry);
+  assert.deepEqual(retry.scrolled, [{ block: 'center', behavior: 'instant' }]);
+  backdrop.handlers.click();
+  tap(control);
+  assert.equal(doc.activeElement, topics[1]);
+});
 
 test('an outstanding action belongs to one opening even when the drawer keeps the same controls', () => {
   const p = page();
