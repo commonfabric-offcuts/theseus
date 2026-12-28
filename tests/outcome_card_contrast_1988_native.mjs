@@ -85,7 +85,9 @@ try {
       await archive.click();
       await archive.waitFor({ state: 'hidden' });
       if (process.env.RESTORE_INLINE === '1') {
-        await page.locator('#outcome-standing [data-hold="bring-back"]').click();
+        // The standing row can appear while Archive is still reloading the page.
+        // The owner gets focus on Bring back once that refresh finishes.
+        await page.locator('#outcome-standing [data-hold="bring-back"]:focus').click();
       } else {
         await open(origin + '/');
         const ended = page.locator('.ended-outcomes');
