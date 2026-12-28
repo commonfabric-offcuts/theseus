@@ -556,3 +556,28 @@ test('retirement during the Dim edit window leaves recovery to the same actor', 
   assert.equal(reopened.choices.selected, 1);
   assert.equal(core.states.get('reader').value.selected, 1);
 });
+
+test('hidden Dim rechecks a sibling save received while its own committed receipt was delayed', async () => {
+  const core = server(), api = core.api('reader'), held = deferred(), release = deferred();
+  const transport = {...api, async command(request) {
+    const receipt = await api.command(request);
+    held.resolve();
+    await release.promise;
+    return receipt;
+  }};
+  let visible = true;
+  const reader = device(core, 'reader', storage(), transport, {visible: () => visible});
+  await reader.ready;
+  reader.choices.select(1);
+  await held.promise;
+  visible = false;
+  await core.other('reader', {...freshDimming(), selected: 2});
+  core.calls.length = 0;
+  reader.sync.savedElsewhere(reader.sync.cacheKey, JSON.stringify({confirmed: {dim_revision: 2}}));
+  assert.deepEqual(core.calls, []);
+  release.resolve();
+  await reader.sync.idle();
+  assert.deepEqual(core.calls.map(x => x.name), ['changes', 'rail_dimming']);
+  assert.equal(reader.choices.selected, 2);
+  assert.equal(reader.sync.confirmed.dim_revision, 2);
+});
