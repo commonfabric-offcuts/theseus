@@ -8178,6 +8178,16 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const unfolded = fresh(look, before, `${device} ${key} unfolded`);
       assert.ok(unfolded.includes(media[key]) && pictured(look, key), `${device}: unfolded, ${key}'s picture is read, and shows`);
       shown(look, `${device} ${key} unfolded`);
+      // Exercise a real opening even when this dossier started open. Account
+      // for reads made while folding before measuring what opening adds.
+      if (await dossierLevel(p, ids.root) === 'open') {
+        before = look.reads;
+        await dossierToggle(p, device, ids.root);
+        await until(async () => (await dossierLevel(p, ids.root)) === 'folded', 'the thumbnail dossier folds');
+        look = await settle(p, `${device} dossier folded`);
+        fresh(look, before, `${device} dossier folded`);
+      }
+      assert.equal(await dossierLevel(p, ids.root), 'folded', 'opening thumbnails starts folded');
       // The dossier opened: its newest seven are cards, read as they come near; the earlier ones behind their row are not.
       before = look.reads;
       await dossierOpen(p, device, ids.root);
