@@ -217,7 +217,7 @@ export class Shell {
     build = buildOf(doc?.querySelector?.('script[type=module][src]')?.src), served = servedBuild,
     pause = buildPause } = {}) {
     Object.assign(this, { doc, win, load, reads, build, served, pause });
-    this.topicPreview = new TopicPreview(doc);
+    this.topicPreview = new TopicPreview(doc, listen);
     this.topicPanels = new TopicPanelSpace(doc);
     this.prefetchBuild = prefetchNewBuild(doc, win);
     // The run's guards on leaving (guard), and whether the page holds its

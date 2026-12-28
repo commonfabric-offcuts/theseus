@@ -152,7 +152,8 @@ export class MentionPick {
   hide() {
     this.chosenByArrow = false;
     if (!this.list) return;
-    this.list.hidden = true; this.list.replaceChildren();
+    if (!this.list.hidden) this.list.hidden = true;
+    if (this.list.children.length) this.list.replaceChildren();
     this.onQueryChange?.();
     if (this.field.getAttribute('aria-controls') === this.list.id) {
       for (const attribute of ['aria-controls','aria-activedescendant','aria-autocomplete']) this.field.removeAttribute(attribute);

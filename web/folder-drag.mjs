@@ -51,7 +51,7 @@ function edges(boxes) {
   }
 }
 
-function scrollerFor(outcome, rail) {
+export function folderRailScroller(outcome, rail) {
   for (let node = outcome.topics; node && node !== rail; node = node.parentElement) {
     if (['auto', 'scroll'].includes(node.ownerDocument.defaultView.getComputedStyle(node).overflowY)) return node;
   }
@@ -126,7 +126,7 @@ export class FolderDrag {
     this.doc.body.append(this.tag, this.ghost, this.line);
     transfer.setDragImage(this.ghost, 0, 0);
     this.rail = outcome.li.closest('.rail');
-    this.scroller = scrollerFor(outcome, this.rail);
+    this.scroller = folderRailScroller(outcome, this.rail);
     this.refresh = () => {
       if (this.held !== held) return;
       if (!outcome.li.contains(row)) return this.clear();
