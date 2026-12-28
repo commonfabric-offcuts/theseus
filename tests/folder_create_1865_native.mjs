@@ -442,6 +442,16 @@ try {
           await folderRow(followingFolder).locator(':scope > .ol-folder-name').click({ trial: true, timeout: 2000 });
           await workspace.locator('a[data-topic-id="folder-1865"]').first().click({ trial: true, timeout: 2000 });
         };
+        const expandedPosition = child => child.evaluate(heading => {
+          const parent = heading.closest('.ol-folder-body').parentElement;
+          const title = parent.querySelector(':scope > .ol-folder-name').getBoundingClientRect();
+          const retry = parent.querySelector(':scope > .ol-folder-draft-error:not([hidden]) > button');
+          const button = retry?.getBoundingClientRect();
+          return { headingHeight: title.height, retryHeight: button?.height,
+            retryBottom: button?.bottom, childTop: heading.getBoundingClientRect().top,
+            firstChildOffset: heading.getBoundingClientRect().top - title.top,
+            followingRowOffset: parent.nextElementSibling.getBoundingClientRect().top - title.top };
+        });
         const recoverRejection = async ({ kind, code, name, start, parentId }) => {
           const receipt = Promise.withResolvers();
           expectedRejection = { kind, code, receipt };
@@ -490,13 +500,10 @@ try {
           if (expandedRecovery) {
             const child = retryRow.locator(':scope > .ol-folder-body .ol-folder-name').first();
             await child.waitFor();
-            row.expandedRetry = await child.evaluate(heading => {
-              const parent = heading.closest('.ol-folder-body').parentElement;
-              const retry = parent.querySelector(':scope > .ol-folder-draft-error > button');
-              return { retryBottom: retry.getBoundingClientRect().bottom, childTop: heading.getBoundingClientRect().top };
-            });
+            row.expandedRetry = await expandedPosition(child);
             assert.ok(row.expandedRetry.retryBottom <= row.expandedRetry.childTop + 1,
               'Retry stays above the first child: ' + JSON.stringify(row.expandedRetry));
+            if (phone) assert.ok(row.expandedRetry.retryHeight >= 44, 'the touch Retry target is 44 px tall');
             await child.click({ trial: true });
           }
           const retry = await checkRetry(retryRow, name, rejected.error.message, kind);
@@ -509,6 +516,17 @@ try {
             'reload looked up the original write');
           assert.equal(row.commands.slice(first).filter(request => request.kind === kind).length, 1, 'no automatic resend');
           row[kind].retryStatus = await freshRetry(kind, rejected, retry, name, original.target.folder_id);
+          if (expandedRecovery) {
+            await retry.waitFor({ state: 'hidden' });
+            const expanded = folderRow(original.target.folder_id);
+            const child = expanded.locator(':scope > .ol-folder-body .ol-folder-name').first();
+            const cleared = row.expandedRetryCleared = await expandedPosition(child);
+            for (const field of ['headingHeight', 'firstChildOffset', 'followingRowOffset']) {
+              assert.ok(Math.abs(cleared[field] - row.expandedRetry[field]) < 1,
+                field + ' stays in place when Retry clears');
+            }
+            await page.screenshot({ path: join(output, 'folder.rename-cleared-' + width + '.png') });
+          }
         };
         const startDeep = async () => {
           for (const id of parents) {
