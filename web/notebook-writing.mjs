@@ -106,7 +106,8 @@ export class NotebookWriting {
         conflict: held.conflict, actionPending: held.actionPending ?? null, deleteUndo: held.deleteUndo ?? null, actionError:held.actionError??null, localVersion: held.localVersion, images: held.images ?? [] }));
       if(held.pageState??held.base?.source)this.observe(held.pageState??held.base.source);
       if (held.saveRefusal) this.error = this.saveRefusal = held.saveRefusal;
-      // Access refusals are scoped to this opening. A fresh bootstrap and a new
+      // For permission and authority checks, access can change between visits.
+      // Refusals are scoped to this opening. A fresh bootstrap and a new
       // revision-fenced request decide access again, including old v1 journals.
     }
     // A kept operation can change the page. Its replay must be followed by a fresh read.
