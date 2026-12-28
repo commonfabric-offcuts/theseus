@@ -7461,8 +7461,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     // .32 opacity). At its edge both colours must still be painted at
     // the very same pixel, dimmed by the same fraction in all channels.
     const side = (x, y) => {
-      if (ringy(x, y)) return true;
-      if (!box.shadow || y < box.inset || y > box.inset + 32) return false;
+      if (!box.shadow || y < box.inset || y > box.inset + 32) return ringy(x, y);
+      if (ringy(x, y) && ringy(x, y, probe)) return true;
       const sample = rgb(x, y, probe), ratio = sample[0] / probeColor[0];
       const matches = (pixel, color) => pixel.every((v, i) => Math.abs(v - ratio * color[i]) <= 2);
       return ratio >= .68 - 1/255 && ratio <= 1 && matches(sample, probeColor) && matches(rgb(x, y, image), box.ring);
@@ -8246,6 +8246,15 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await becomes(() => compactRun(p, ids), [{open:'false', words:'··· 13 replies'}], 'the loaded run closes again');
     await becomes(async () => (await earlierLook(p, ids)).messages, ['root:card','r14:card'], 'closing releases the earlier rows');
     assert.deepEqual(p.errors, []); await p.close();
+    // The open Reader intercepts hit tests. Measure the source words in
+    // the feed against the viewport below the actual pinned topic header.
+    const visibleWords = (page, id) => page.evaluate(`(()=>{
+      const b=document.querySelector(${JSON.stringify(words(id))}).getBoundingClientRect();
+      const v=window.visualViewport,x=v?.offsetLeft??0,y=v?.offsetTop??0;
+      const bar=document.querySelector('.topic-header-bar[data-pinned]')?.getBoundingClientRect();
+      const top=bar&&bar.right>b.left&&bar.left<b.right?Math.max(y,bar.bottom):y;
+      return Math.min(b.bottom,y+(v?.height??innerHeight))>Math.max(b.top,top)&&
+        Math.min(b.right,x+(v?.width??innerWidth))>Math.max(b.left,x)})()`);
     // A closed dossier peeks at just the linked reply. In an open dossier
     // also check the hidden run and a run the reader has already expanded.
     const linking = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
@@ -8274,7 +8283,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await atRest(q, card(ids.r2));
       assert.equal(await dossierLevel(q, ids.root), start === 'folded' ? 'folded' : 'open', 'a link preserves the chevron');
       assert.deepEqual((await earlierLook(q, ids)).messages, expected, 'the landing holds while the Reader is open');
-      assert.equal(await q.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(card(ids.r2))}).getBoundingClientRect();return b.top<innerHeight&&b.bottom>0})()`), true, 'the message is in view');
+      assert.ok(await visibleWords(q, ids.r2), `${start}: the linked words are in view below the header`);
       await closeReader(q, 'laptop');
       assert.deepEqual(await actsSent(q, from), [], 'a link saves no fold or change to the dossier');
       assert.equal(await q.evaluate(`window.sent.slice(${from}).includes('stack.level')`), false, 'a link saves no level');
@@ -8294,13 +8303,15 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const from = await s.evaluate('window.sent.length');
       await s.point(starRow);
       await until(async () => await focusedOn(s) === ids.root, 'the keys land on the first message');
+      if (level === 'open') await initialRun(s, ids, 'r14');
       await atRest(s, card(ids.root));
       const landed = await earlierLook(s, ids);
       assert.deepEqual([landed.fold, landed.messages[0]], [level, 'root:card'], 'Starred shows the opening whole and respects the chevron');
       assert.equal(await s.evaluate(`window.sent.slice(${from}).includes('stack.level')`), false, 'Starred saves no level');
+      assert.ok(await visibleWords(s, ids.root), `${level}: the starred opening is in view below the header`);
+      assert.equal(await focusedOn(s), ids.root, `${level}: the starred opening retains focus after the redraw`);
       assert.equal(await readerOn(s), null, 'landing opens no Reader');
     }
-    await initialRun(s, ids, 'r14');
     assert.deepEqual(s.errors, []); await s.close();
     await control({ method: 'stack_act', sender: facts.actor, kind: 'message.star', message_id: ids.root, operation_id: topic + '-unstar', args: { starred: false } });
   });
