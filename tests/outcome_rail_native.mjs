@@ -3013,18 +3013,30 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         const url = new URL(location.href);
         if (url.searchParams.get('topic') !== ${JSON.stringify(q.topic)} || document.getElementById('rail').classList.contains('open')) return false;
         const reader = document.querySelector('#reader[open] #source-body');
-        const target = reader || document.querySelector('#messages .message-card.waiting-landing[data-id="${q.id}"]');
+        const target = reader || document.querySelector(
+          '#messages .waiting-landing:is(.message-card[data-id="${q.id}"], [data-question-source="${q.id}"])');
+        const words = ${JSON.stringify(q.body)};
         if (!target?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
-            !target.textContent.includes(${JSON.stringify(q.body)})) return false;
-        // Measure the destination as the app left it. A lit card can still be
-        // outside the viewport, clipped by its pane or behind a sticky bar.
-        const r = target.getBoundingClientRect();
-        const left = Math.max(0, r.left), right = Math.min(innerWidth, r.right);
-        const top = Math.max(0, r.top), bottom = Math.min(innerHeight, r.bottom);
-        if (right <= left || bottom <= top) return false;
-        const hit = [0.5, 0.25, 0.75].some(fraction =>
-          target.contains(document.elementFromPoint((left + right) / 2, top + fraction * (bottom - top))));
-        return hit && (reader ? 'reader' : 'feed');
+            !target.textContent.includes(words)) return false;
+        // Check the actual question where the app left it. A lit card's padding
+        // can be visible while its words are clipped or behind a sticky bar.
+        const text = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+        for (let node; (node = text.nextNode());) {
+          const at = node.data.indexOf(words);
+          if (at < 0 || node.parentElement.closest('[hidden], .sr-only')) continue;
+          const range = new Range();
+          range.setStart(node, at);
+          range.setEnd(node, at + words.length);
+          const lines = [...range.getClientRects()];
+          if (lines.length && lines.every(r => {
+            if (!r.width || !r.height || r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight) return false;
+            return [0.1, 0.5, 0.9].every(f => {
+              const hit = document.elementFromPoint(r.left + f * r.width, r.top + r.height / 2);
+              return target.contains(hit) && hit.contains(node);
+            });
+          })) return reader ? 'reader' : 'feed';
+        }
+        return false;
       })()`).catch(() => false), 'land on ' + q.body + ' in ' + q.topic);
       if (surface === 'reader') {
         if (phone) await tap(p, '#reader-close');
