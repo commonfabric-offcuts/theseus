@@ -57,5 +57,43 @@ Object.assign(expressions785,{
  readerOpen:`document.querySelector('#reader').open`,
  retainedWriting:`document.querySelector('#inline-writing-body').value`,
  drawnIds:`[...document.querySelectorAll('#messages .message-card')].filter(e=>e.getClientRects().length).map(e=>e.dataset.id)`,
- olderControl:`['#more-messages','button.new-line-older[data-line=older]'].find(s=>document.querySelector(s)?.getClientRects().length>0)??null`,
+ // The retry button reuses the dossier paging key. Only genuine, available
+ // older-page actions count. A dormant New line can be painted but inert.
+ olderControl:`(()=>{
+   for (const [selector,label] of [['button[data-window-gap="dossiers"]','Show earlier dossiers'],
+       ['button[data-window-gap^="gap:"]','More messages'],['button.new-line-older[data-line=older]',null]]) {
+     const el=document.querySelector(selector);
+     if(el?.getClientRects().length&&!el.disabled&&!el.inert&&!el.closest?.('[inert]')&&
+         (!label||el.textContent.trim()===label))return selector;
+   }
+   return null;
+ })()`,
+ visible:selector=>`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`,
+ reveal:selector=>`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center',behavior:'instant'})`,
+ lit:id=>`Boolean(document.querySelector(${JSON.stringify(card785(id))})?.classList.contains('lit')&&document.querySelector('.message-bar [data-act=more]')?.getClientRects().length)`,
+ readerWords:`document.querySelector('#reader[open] #source-body')?.textContent??null`,
+ // WebKit has no lexical debugger. Observe the actual page requests on both
+ // engines, without changing their answers or approximating a cursor from DOM.
+ observePages:topic=>`(()=>{
+   const fetch=window.fetch, pages=window.pages785=[];
+   window.fetch=function(input,init){
+     const response=fetch.call(this,input,init);
+     let q;try{q=JSON.parse(init?.body)}catch{return response}
+     if(q?.args?.topic_id!==${JSON.stringify(topic)}||!['topic_opening','topic_dossiers','topic_messages'].includes(q.name))return response;
+     if(q.args.through||q.args.direction==='after')return response;
+     const row={name:q.name,cursor:q.args.cursor??null,dossier:q.args.dossier_id,ids:q.args.message_ids};
+     pages.push(row);
+     response.then(r=>r.clone().json()).then(answer=>{
+       const page=q.name==='topic_opening'?answer.feed:answer;
+       row.items=page.items.map(({id,seq})=>({id,seq}));
+       row.roots=page.dossiers?.map(d=>d.root_id)??null;
+       row.line=page.oldest_unread;
+       row.next=page.next_cursor;
+     }).catch(e=>{row.error=String(e)});
+     return response;
+   };
+ })()`,
+ pages:`window.pages785`,
+ gap:selector=>`document.querySelector(${JSON.stringify(selector)}).dataset.windowGap??null`,
+ loaded:`window[Symbol.for('theseus.topicWorkingSet')]().loaded`,
 });

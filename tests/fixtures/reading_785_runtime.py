@@ -4,13 +4,20 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+RESTORE = "function restoreListAnchor(saved, { painted = false } = {}) {"
+FIRST = "const first = interaction || writing || field || acted ? null : reading ?? firstInView();"
+# Keep both style faults on the upper pill. The lower pill shares its shadow.
+ABOVE = (".new-above{position:fixed;top:12px;z-index:20;display:inline-flex;align-items:center;"
+         "justify-content:center;margin:0;min-height:36px;padding:.35rem .9rem;border:0;border-radius:999px;"
+         "background:var(--highlight);color:var(--highlight-ink);font-size:.875rem;font-weight:650;"
+         "line-height:1.4;box-shadow:0 4px 16px rgb(0 0 0 / .18)}")
 MUTATIONS = {
-    "no-hold": ("app.mjs", "function restoreListAnchor(saved) {", "function restoreListAnchor(saved) { return;"),
-    "wrong-anchor": ("app.mjs", "const first = writing || field || acted ? null : firstInView();", "const first = writing || field || acted ? null : entries(list).at(-1);"),
+    "no-hold": ("app.mjs", RESTORE, RESTORE + " return;"),
+    "wrong-anchor": ("app.mjs", FIRST, FIRST.replace("reading ?? firstInView()", "entries(list).at(-1)")),
     "pill-top": ("aim.css", ".new-above{position:fixed;top:12px;", ".new-above{position:fixed;top:0px;"),
     "pill-centre": ("aim.css", "left:anchor(--message-column center)!important;", "left:calc(anchor(--message-column center) + 40px)!important;"),
-    "pill-surface": ("aim.css", "background:var(--accent);color:var(--on-accent);font-size:.875rem;", "background:transparent;color:var(--on-accent);font-size:.875rem;"),
-    "pill-shadow": ("aim.css", "box-shadow:0 4px 16px rgb(0 0 0 / .18)", "box-shadow:none"),
+    "pill-surface": ("aim.css", ABOVE, ABOVE.replace("background:var(--highlight)", "background:transparent!important")),
+    "pill-shadow": ("aim.css", ABOVE, ABOVE.replace("box-shadow:0 4px 16px rgb(0 0 0 / .18)", "box-shadow:none")),
     "fallback": ("aim.css", "left:anchor(--message-column center)!important;transform:translateX(-50%);", ""),
 }
 

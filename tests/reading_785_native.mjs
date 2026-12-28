@@ -137,30 +137,124 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
  for(const device of ['laptop','phone'])for(const theme of ['light','dark'])await check(`reading item 785 deliberate New send opening and More ${device} ${theme}`,async()=>{
   const topic=`reading785-acts-${device}-${theme}`,ids=await seedTopic(topic,65);let p;
   const press=selector=>device==='phone'?tap(p,selector,'centre'):p.point(selector);
-  const locate=async(selector,top)=>{for(let i=0;i<8;i++){const r=await p.evaluate(rect785(selector));if(Math.abs(r.top-top)<=T785.anchorDriftPx)return;await wheel(p,r.top-top);}assert.ok(Math.abs((await p.evaluate(rect785(selector))).top-top)<=T785.anchorDriftPx,'native wheel brings deliberate control into view within anchorDriftPx=1');};
-  try {p=await tracedOpen(topic,device,topic,ids.m64);await p.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]});await until(()=>p.evaluate(E.ready),'acts initial reads settle');await p.evaluate(traceBegin785('deliberate own send frontier'));await wheel(p,-100000);await bind(p,await control({method:'reading_785_runtime',phase:'restored'}));const initialFrontier=await p.evaluate(frontier785);history('frontier before own send',{topic,state:initialFrontier});
-   const before=await p.evaluate(E.y);await press('#new-message');await until(()=>p.evaluate(E.sheetOpen),'native New opens its sheet');await press('#inline-writing-body');assert.equal(await p.evaluate(E.writingReady),true,'native press puts typing in New message');
+  const visible=selector=>p.evaluate(E.visible(selector));
+  const pages=()=>p.evaluate(E.pages);
+  try {
+   p=await tracedOpen(topic,device,topic,ids.m64,E.observePages(topic));
+   await p.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]});
+   await until(()=>p.evaluate(E.ready),'acts initial reads settle');
+   await p.evaluate(traceBegin785('deliberate own send frontier'));await wheel(p,-100000);
+   await bind(p,await control({method:'reading_785_runtime',phase:'restored'}));
+   const initialFrontier=await p.evaluate(frontier785);
+   const opening=await until(async()=>(await pages()).find(row=>!row.ids&&!row.dossier&&row.cursor===null&&row.items?.some(x=>x.id===ids.m64)),
+     'observed opening page containing this topic’s newest message');
+   const initialLoaded=await p.evaluate(E.loaded);
+   history('frontier before own send',{topic,state:initialFrontier,opening,initialLoaded});
+   const before=await p.evaluate(E.y);
+   if(device==='phone'){
+    const create='html[data-things-open] #things #new-message';
+    await press('#things-open');await until(()=>visible(create),'phone rail shows New dossier');
+    await press(create);
+   }else await press('#new-message');
+   await until(()=>p.evaluate(E.sheetOpen),'native New opens its sheet');
+   if(device==='phone')assert.equal(await p.evaluate("document.documentElement.hasAttribute('data-things-open')"),false,'New dismisses the rail');
+   await press('#inline-writing-body');assert.equal(await p.evaluate(E.writingReady),true,'native press puts typing in New message');
    const body=topic+' own deliberate send';await p.send('Input.insertText',{text:body});await p.key('Enter',4);
-   const receipt=await until(()=>p.evaluate(E.receipt),'Core answers native own send');assert.equal(receipt.status,'committed','own native send commits');
-   const core=await view('topic_messages',{topic_id:topic,direction:'before',limit:5});const own=core.items.filter(e=>e.author_id===facts.actor&&e.body===body);assert.equal(own.length,1,'own send records exact words once');
-   await until(()=>p.evaluate(E.exists(own[0].id)),'own sent card arrives');assert.equal(await p.evaluate(E.sheetOpen),true,'own send retains New sheet with stay:true');
-   const sentFrontier=await p.evaluate(frontier785);history('frontier after own send',{topic,state:sentFrontier,trace:await p.evaluate(traceRead785)});assert.equal(sentFrontier.frontier.olderCursor,initialFrontier.frontier.olderCursor,'own send retains original older cursor');
-   const ownRect=await p.evaluate(rect785(card785(own[0].id)));history('own send native landing',{device,theme,before,after:await p.evaluate(E.y),ownRect,receipt});assert.ok(ownRect.bottom>0&&ownRect.top<await p.evaluate(E.viewportHeight),'own send lands visibly rather than retaining old reading hold');assert.equal(await p.evaluate(pill785),null,'own send makes no New above offer');
-   await press('#new-message-close');await until(async()=>!await p.evaluate(E.sheetOpen),'native close returns retained New sheet to its place');
-   await locate(card785(own[0].id),140);const words=card785(own[0].id)+' > .message-preview';await press(words);if(device==='phone'&&!await p.evaluate(E.readerOpen))await press(words);
-   await until(()=>p.evaluate(E.readerOpen),'native opening retains normal Reader semantics');await press('#reader-close');await until(async()=>!await p.evaluate(E.readerOpen),'native close returns to topic');
-   const controlSelector=await p.evaluate(E.olderControl);history('frontier before More',{topic,state:await p.evaluate(frontier785),controlSelector});assert.ok(controlSelector,'real older page is available');await locate(controlSelector,device==='phone'?400:500);
-   const moreBefore=await p.evaluate(frontier785),wanted=moreBefore.frontier.line,writingBeforeMore=await p.evaluate(E.retainedWriting);
-   if(controlSelector!=='#more-messages')assert.ok(wanted?.id,'More new below has actual oldest-unread line target');
-   const prior=await p.evaluate(E.drawnIds),controlTop=(await p.evaluate(rect785(controlSelector))).top;await press(controlSelector);
-   await until(async()=>(await p.evaluate(E.drawnIds)).some(id=>!prior.includes(id)),'native More brings real older messages');
-   if(wanted&&controlSelector!=='#more-messages')await until(async()=>(await p.evaluate(landing785(wanted.id))).accepts,'More new below completes its oldest-unread focus landing');await settle(p);
-   const after=await p.evaluate(E.drawnIds),loaded=after.find(id=>!prior.includes(id)),land=(await p.evaluate(rect785(card785(loaded)))).top,moreAfter=await p.evaluate(frontier785);
-   const target=controlSelector==='#more-messages'?null:await p.evaluate(landing785(wanted.id));
-   history('native More landing',{prior,after,loaded,land,controlTop,wanted,target,moreBefore,moreAfter});
-   if(controlSelector==='#more-messages')assert.ok(Math.abs(land-controlTop)<=T785.anchorDriftPx,'More puts first new older card at requested control edge within 1px');
-   else moreLanding785({wanted,target,prior,after,moreBefore,moreAfter});
-   assert.equal(await p.evaluate(pill785),null,'More creates no new-arrival offer');assert.equal(await p.evaluate(E.retainedWriting),writingBeforeMore,'More keeps exact own writing');assert.deepEqual(p.errors,[]);
+   const receipt=await until(()=>p.evaluate(E.receipt),'Core answers native own send');
+   assert.equal(receipt.status,'committed','own native send commits');
+   const core=await view('topic_messages',{topic_id:topic,direction:'before',limit:5});
+   const own=core.items.filter(e=>e.author_id===facts.actor&&e.body===body);
+   assert.equal(own.length,1,'own send records exact words once');
+   const id=own[0].id,card=card785(id);
+   assert.equal(receipt.result.message_id,id);
+   await until(async()=>!await p.evaluate(E.sheetOpen)&&await p.evaluate(E.exists(id))&&await p.evaluate(E.lands(id)),
+     'New closes and focus lands visibly in the confirmed card');
+   await settle(p);
+   const sentFrontier=await p.evaluate(frontier785),sentLoaded=await p.evaluate(E.loaded);
+   history('frontier after own send',{topic,state:sentFrontier,sentLoaded,trace:await p.evaluate(traceRead785)});
+   if(engine==='chrome')assert.equal(sentFrontier.frontier.olderCursor,initialFrontier.frontier.olderCursor,'own send retains original older cursor');
+   assert.ok(initialLoaded.every(key=>sentLoaded.includes(key))&&sentLoaded.includes(id),'own send preserves the actual working set');
+   const ownRect=await p.evaluate(rect785(card)),landing=await p.evaluate(landing785(id));
+   history('own send native landing',{device,theme,before,after:await p.evaluate(E.y),ownRect,receipt,landing});
+   assert.equal(await p.evaluate(E.sheetOpen),false);
+   assert.ok(landing.accepts&&landing.arrival.connected&&landing.active.message===id&&ownRect.bottom>0,'confirmed card retains visible focus');
+   assert.equal(await p.evaluate(pill785),null,'own send makes no New above offer');
+
+   // A press on our own words can edit them. Use this card's message menu.
+   const author=card+' > .message-author',item='.message-menu-list [data-menu-key=open-reader]';
+   await p.evaluate(E.reveal(author));
+   if(device==='phone'){
+    if(!await p.evaluate(E.lit(id)))await press(author+' .message-time time');
+   }else await p.point(author,'move');
+   await until(()=>p.evaluate(E.lit(id)),'confirmed card owns the action bar');
+   await press('.message-bar [data-act=more]');
+   await until(()=>visible(item),'Open in Reader is offered');
+   await p.evaluate(E.reveal(item));await press(item);
+   await until(async()=>await p.evaluate(E.readerWords)===body,'Reader shows the exact committed words');
+   await press('#reader-close');await until(async()=>!await p.evaluate(E.readerOpen),'native close returns to topic');
+   await until(()=>p.evaluate(E.ready),'Reader return settles');
+
+   // A downward wheel at the page end can admit a page by itself. Expose
+   // the control first, then require a new read after the native press.
+   const selector=await until(()=>p.evaluate(E.olderControl),'real earlier-page control is available');
+   const gap=await p.evaluate(E.gap(selector)),dossiers=gap==='dossiers',unread=selector.includes('new-line-older');
+   await p.evaluate(E.reveal(selector));await settle(p);
+   assert.equal(await p.evaluate(E.olderControl),selector);
+   const moreBefore=await p.evaluate(frontier785),prior=await p.evaluate(E.drawnIds);
+   const loadedBefore=await p.evaluate(E.loaded),writingBeforeMore=await p.evaluate(E.retainedWriting);
+   const wanted=unread?(moreBefore.frontier?.line??opening.line):null;
+   if(unread)assert.ok(wanted?.id,'More new below has actual oldest-unread line target');
+   const controlTop=(await p.evaluate(rect785(selector))).top;
+   const reading=dossiers?await p.evaluate(capture785):null;
+   if(dossiers)assert.ok(reading.cardTop<await p.evaluate(E.viewportHeight),'reading anchor intersects the viewport before paging');
+   const readsBefore=await pages();
+   if(dossiers)assert.ok(!readsBefore.some(row=>row.name==='topic_dossiers'&&row.cursor!==null),'no early page admission before pressing Show earlier dossiers');
+   history('frontier before More',{topic,state:moreBefore,selector,loadedBefore,readsBefore});
+   await press(selector);
+   await until(async()=>(await p.evaluate(E.drawnIds)).some(key=>!prior.includes(key)),'native More brings real older messages');
+   if(unread)await until(async()=>(await p.evaluate(landing785(wanted.id))).accepts,'More new below completes its oldest-unread focus landing');
+   await settle(p);
+   const after=await p.evaluate(E.drawnIds),loaded=after.find(key=>!prior.includes(key));
+   const land=(await p.evaluate(rect785(card785(loaded)))).top,moreAfter=await p.evaluate(frontier785);
+   const loadedAfter=await p.evaluate(E.loaded),target=unread?await p.evaluate(landing785(wanted.id)):null;
+   const read=await until(async()=>(await pages()).slice(readsBefore.length).find(row=>row.items?.some(x=>x.id===(unread?wanted.id:loaded))),
+     'the native press fetched the new identity from Core');
+   history('native More landing',{selector,prior,after,loaded,land,controlTop,wanted,target,moreBefore,moreAfter,loadedBefore,loadedAfter,read});
+   assert.ok(prior.every(key=>after.includes(key)),'More retains all drawn identities');
+   assert.ok(loadedBefore.every(key=>loadedAfter.includes(key)),'More retains the actual loaded frontier');
+   if(dossiers){
+    assert.equal(read.name,'topic_dossiers');
+    assert.ok(Array.isArray(opening.next)&&opening.next.length===3,'opening has a dossier cursor');
+    assert.deepEqual(read.cursor,opening.next,'own send and Reader return preserve the actual next cursor');
+    assert.ok(read.next===null||Array.isArray(read.next)&&read.next.length===3&&read.next.every(Number.isFinite));
+    const part=read.next?.findIndex((v,i)=>v!==read.cursor[i]);
+    assert.ok(read.next===null||part>=0&&read.next[part]<read.cursor[part],'dossier cursor advances or exhausts');
+    assert.equal(loaded,read.roots.find(key=>!loadedBefore.includes(key)),'first earlier dossier is the first new root from Core');
+    const boundary=dossierOrder785(opening.roots,prior,after,loaded);
+    const kept=await p.evaluate(rect785(card785(boundary)));
+    assert.ok(land>kept.top,'the new dossier appears below the last drawn opening root');
+    await snapshot(p,'reading position across earlier dossiers',reading);
+   }else if(unread){
+    // A sparse feed addresses the missing root directly. A contiguous
+    // feed must instead page from the saved numeric cursor.
+    assert.equal(read.name,'topic_messages');
+    if(!opening.roots){
+     const chain=(await pages()).slice(readsBefore.length).filter(row=>!row.dossier&&!row.ids&&Number.isSafeInteger(row.cursor));
+     assert.equal(chain[0]?.cursor,opening.next,'unread paging starts at the original cursor');
+    }
+    moreLanding785({wanted,target,prior,after,moreBefore,moreAfter,read,opening,loadedBefore,loadedAfter});
+   }else{
+    assert.equal(read.name,'topic_messages');
+    assert.match(gap,/^gap:\d+:\d+$/);
+    const [,upper,lower]=gap.split(':').map(Number);
+    assert.equal(read.cursor,upper,'More follows the selected gap boundary');
+    assert.equal(read.items.filter(row=>row.seq>lower).at(-1)?.id,loaded,'first new older card belongs to this gap');
+    assert.ok(Math.abs(land-controlTop)<=T785.anchorDriftPx,'More puts first new older card at requested control edge within 1px');
+   }
+   assert.equal(await p.evaluate(pill785),null,'More creates no new-arrival offer');
+   assert.equal(await p.evaluate(E.retainedWriting),writingBeforeMore,'More keeps exact own writing');
+   assert.equal(await p.evaluate('window.sendReceipts.length'),1,'one send receipt across opening and paging');
+   assert.deepEqual(p.errors,[]);
   } catch(error){throw await withDiagnostics785(error,async()=>{if(p){history('acts failure frontier',{topic,state:await p.evaluate(frontier785),trace:await p.evaluate(traceRead785)});await failureImage(p,topic+'-failure');}history('acts failure',{topic,error:error.stack});});}
   finally {if(p){await p.close();history('page closed',{topic});}}
  });
@@ -215,8 +309,29 @@ export function moreLanding785(state) {
  assert.equal(state.target.active.message, state.wanted.id,'More new below focuses oldest unread');
  assert.equal(state.target.accepts,true,'More new below target is visible within arrivalSightPx=1');
  assert.ok(state.prior.every(id=>state.after.includes(id)),'More retains every previously drawn identity');
- assert.ok(state.moreBefore.frontier.loaded.every(id=>state.moreAfter.frontier.loaded.includes(id)),'More retains original loaded frontier');
- assert.ok(state.moreAfter.frontier.olderCursor===null||state.moreAfter.frontier.olderCursor<state.moreBefore.frontier.olderCursor,'real paging advances original cursor');
+ if(state.moreBefore.frontier){
+  assert.ok(state.moreBefore.frontier.loaded.every(id=>state.moreAfter.frontier.loaded.includes(id)),'More retains original loaded frontier');
+  assert.ok(state.moreAfter.frontier.olderCursor===null||state.moreAfter.frontier.olderCursor<state.moreBefore.frontier.olderCursor,'real paging advances original cursor');
+ }else{
+  assert.ok(state.read&&state.loadedBefore.length&&state.loadedBefore.every(id=>state.loadedAfter.includes(id)),
+    'without lexical probes require actual page and retained working set');
+ }
+ if(state.read){
+  assert.ok(state.read.items.some(row=>row.id===state.wanted.id),'page actually contains the oldest unread message');
+  if(state.opening.roots)assert.ok(state.read.dossier===state.wanted.id||state.read.ids?.includes(state.wanted.id),'unread root was addressed explicitly');
+  else assert.ok(Number.isSafeInteger(state.opening.next)&&(state.read.next===null||
+    Number.isSafeInteger(state.read.next)&&state.read.next<state.opening.next),'real paging advances original cursor');
+ }
+}
+// A separately addressed unread root can already be below the opening page.
+// The page cursor belongs to the opening roots, not that sparse tail.
+export function dossierOrder785(roots,prior,after,loaded) {
+ const boundary=roots.filter(id=>prior.includes(id)).at(-1);
+ assert.ok(boundary&&after.includes(boundary),'More keeps a drawn opening boundary');
+ const index=after.indexOf(loaded),tail=prior[prior.indexOf(boundary)+1];
+ assert.ok(index>after.indexOf(boundary),'earlier dossiers follow the opening boundary');
+ if(tail)assert.ok(index<after.indexOf(tail),'earlier dossiers precede the sparse tail');
+ return boundary;
 }
 export async function withDiagnostics785(primary,capture) {
  try{await capture();}catch(secondary){return new AggregateError([primary,secondary],'item 785 primary failure and diagnostic capture failure');}
