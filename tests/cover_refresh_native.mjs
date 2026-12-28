@@ -360,6 +360,49 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
     return where;
   };
 
+  // A refusal can have the right error even if the wrong dossier was sent.
+  // Storage fails before dispatch and offline fails before a Core response.
+  const checkExchange = (sent, receipts, root, revision, failure = null) => {
+    assert.equal(sent.length, failure === 'storage' ? 0 : 1);
+    assert.equal(receipts.length, failure === 'storage' || failure === 'offline' ? 0 : 1);
+    if (!sent.length) return;
+    const [request] = sent, [receipt] = receipts;
+    assert.equal(request.kind, 'stack.cover_refresh');
+    assert.equal(request.target.message_id, root, 'refresh was sent to this dossier');
+    assert.equal(request.expected.cover_revision, revision);
+    if (!receipt) return;
+    assert.equal(receipt.recorded, true);
+    assert.equal(receipt.kind, request.kind);
+    assert.equal(receipt.instance_id, request.instance_id);
+    assert.equal(receipt.operation_id, request.operation_id, 'receipt belongs to this refresh');
+    if (failure) {
+      assert.equal(receipt.status, 'rejected');
+      assert.equal(receipt.error.code, failure === 'readonly' ? 'OUTCOME_ARCHIVED' : 'COVER_WRITER_UNAVAILABLE');
+    } else assert.equal(receipt.status, 'committed');
+  };
+
+  // Keep only the first changed frame. Check the text and recipients from
+  // the saved draft through the gesture, even if a later paint restores them.
+  const watchDraft = async (p, expected) => {
+    await p.evaluate(`(()=>{
+      const held=${JSON.stringify(expected)}, sample=window.coverDraftSample={frames:0,change:null};
+      const frame=()=>{
+        const text=document.querySelector('#inline-writing-body')?.value,
+          to=document.querySelector('#inline-writing-to')?.textContent,
+          named=document.querySelector('#inline-recipient-named')?.textContent;
+        sample.frames++;
+        if(text!==held.text||to!==held.to||named!==held.named)sample.change={text,to,named};
+        else sample.next=requestAnimationFrame(frame);
+      };
+      sample.next=requestAnimationFrame(frame);
+    })()`);
+    return async () => {
+      const sample = await p.evaluate('(()=>{const s=window.coverDraftSample;cancelAnimationFrame(s.next);return s})()');
+      assert.ok(sample.frames > 0);
+      assert.equal(sample.change, null, 'draft text and recipients stayed unchanged on every sampled frame');
+    };
+  };
+
   // Typed requests have a timed activity line and no message link. Keep the
   // legacy link assertions in pendingShape and the old-message test in 829.
   const recoveryPending = async (p, device, where, root, original) => {
@@ -375,18 +418,10 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
     const { sent, receipts } = original ?? await until(() => p.evaluate(
       'window.coverReceipts.length && ({sent:window.coverSends, receipts:window.coverReceipts})'
     ), 'the fixture captured the actual Core receipt');
-    assert.equal(sent.length, 1);
-    assert.equal(receipts.length, 1);
     const [request] = sent, [receipt] = receipts;
     const { refresh, root_id, cover_revision } = await read(root);
     assert.equal(root_id, root);
-    assert.equal(request.kind, 'stack.cover_refresh');
-    assert.equal(request.target.message_id, root);
-    assert.equal(receipt.status, 'committed');
-    assert.equal(receipt.recorded, true);
-    assert.equal(receipt.kind, request.kind);
-    assert.equal(receipt.instance_id, request.instance_id);
-    assert.equal(receipt.operation_id, request.operation_id);
+    checkExchange(sent, receipts, root, cover_revision);
     assert.equal(receipt.result.message_id, root);
     assert.deepEqual(receipt.result.refresh, refresh, 'same pending request in the receipt and current cover');
     assert.equal(refresh.state, 'pending');
@@ -451,6 +486,7 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
         // Archive hides waiting questions and payload choice context. Compare
         // the entire refusal in that state, then the entire open cover again.
         const before = closed ? await read(ids.root) : openCover;
+        const checkInitialDraft = await watchDraft(p, heldWriting);
         const where = await recoverySheet(p, device, topic, ids.root, 'initial');
         if (failure === 'offline' || failure === 'lost') await p.evaluate(`window.coverGate=${JSON.stringify(failure)}`);
         await activate(p, device, where + ' ' + CONTROL, device === 'laptop');
@@ -460,6 +496,7 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
           await assertWriting(p, 'sheet', heldWriting, 'lost response preserves exact writing and To');
           assert.deepEqual(originalCover(await read(ids.root)), originalCover(before));
           await capture(p, topic + '-lost-response');
+          await checkInitialDraft();
           await p.close(); p = await open(topic + '-reload', device, topic, ids.root, GATE);
           await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
           await recoverySheet(p, device, topic, ids.root, 'lost reload');
@@ -483,11 +520,14 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
         assert.equal((await read(ids.root)).refresh, null);
         assert.deepEqual(originalCover(await read(ids.root)), originalCover(before));
         await capture(p, topic + '-error');
-        const sent = await p.evaluate('window.coverSends');
+        await checkInitialDraft();
+        const { sent, receipts } = await p.evaluate('({sent:window.coverSends,receipts:window.coverReceipts})');
+        checkExchange(sent, receipts, ids.root, before.cover_revision, failure);
         await p.close(); p = await open(topic + '-reload', device, topic, ids.root, GATE);
         await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
         await recoverySheet(p, device, topic, ids.root, 'refusal reload');
         await assertWriting(p, 'sheet', heldWriting, 'refused reload preserves exact writing and To');
+        const checkRetryDraft = await watchDraft(p, heldWriting);
         if (failure === 'readonly') {
           await end('open'); closed = false;
           assert.deepEqual(originalCover(await read(ids.root)), originalCover(openCover), 'reopening restores the full cover after refusal');
@@ -512,7 +552,8 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
           await assertWriting(p, 'sheet', heldWriting, 'exact retry preserves writing and To');
           await capture(p, topic + '-retry');
         }
-        observations.push({ name: 'item 738 failure boundary', topic, failure, device, theme, failed, sent });
+        await checkRetryDraft();
+        observations.push({ name: 'item 738 failure boundary', topic, failure, device, theme, failed, sent, receipts });
         assert.deepEqual(p.errors, []);
       } finally { if (p) await p.close(); if (closed) await end('open'); }
     });
