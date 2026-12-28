@@ -551,7 +551,10 @@ else:
         candidate = self.proposed_merge(self.base, self.head, 987)
         answer = explain.preflight(deploy, self.config, self.repo, candidate, [987])
         self.assertEqual(answer['status'], 'refused')
-        self.assertIn('has no attribute', answer['refusal'])
+        self.assertEqual(answer['refusal'], 'The admission pipeline omitted its approved/unshipped facts')
+        self.assertEqual(answer['snapshot_refusal'], answer['refusal'])
+        self.assertIsNone(answer['pipeline_revision'])
+        self.assertEqual((self.root/'cursors').read_text().splitlines(), ['0'])
 
 
     def test_315_folded_pipeline_values_stay_under_their_commit(self):
