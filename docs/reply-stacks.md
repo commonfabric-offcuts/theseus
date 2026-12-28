@@ -91,8 +91,8 @@ another revised act, the root's `revision`. The other args and target fields are
 `star_revision` (empty when unstarred). A dossier with any starred message
 is already starred. Star writes the star on an unstarred dossier's root and
 unfolds it if needed. Unstar clears each current star and keeps the saved
-folds. Move below More uses the
-specified boundary, so messages after it can bring a dossier back above More.
+folds. Archive uses the specified boundary, so messages after it can
+bring a dossier back above More.
 `clear_new` reads through that same boundary for every target after all
 targets pass preflight. This includes targets whose aside placement stays
 the same. The receipt's top-level `cleared_new` list gives each target's
@@ -1663,7 +1663,7 @@ twin without judging it, as the rule for that case is still open (item 430).
 | two states, by the chevron, the header, → ← and ⋯; a stack left at its header | `tests/ui_stack_order.test.mjs` (`LEVELS`, `foldStep`, `levelOf`); `tests/stack_native.mjs`, "reading stacks use exactly two states …" and "reading stacks a dossier left at its header alone …" |
 | a press held, and each way it ends | `tests/ui_press_hold.test.mjs`; in Chrome, `tests/stack_native.mjs`, "reading stacks a press ends however it ends …" |
 | a phone's tap on a go-ahead ask's one-row head keeps the ask lit with its bar while the page hears of a star made on another device, on a message it has not loaded (which draws nothing again) and on one it shows (whose repaint lands under the finger) | `tests/ui_stack_position.test.mjs`; in Chrome and Safari's engine, `tests/topic_reading_native.mjs`, "reading a phone's tap on a go-ahead ask's one-row head …" (Safari's engine in the harness taps whole, so there the star is read just before the tap) |
-| a link followed again after another device's Bring back and Move below More | in Chrome and Safari's engine, `tests/stack_native.mjs`, "reading stacks below More: on a laptop/phone, the link followed again …" |
+| a link followed again after another device's Bring back and Archive | in Chrome and Safari's engine, `tests/stack_native.mjs`, "reading stacks below More: on a laptop/phone, the link followed again …" |
 | a scroll carrying on with the page at a long message's edge | `tests/topic_reading_native.mjs`, "reading a cut-off message scrolls in place …" |
 | the star in a message's header: an outline while lit, filled once starred, for the reader alone, opening nothing | `tests/stack_native.mjs`, "reading stacks a star in a message's header …", in Chrome and Safari's engine |
 | a minted name, in Core: the coordinator once the first reply lands, two to five words, minted once, never over a typed name (cleared or not), a person's rename while the agent prepares its mint, not the coordinator's agent, the first agent with no coordinator, a whisper, a message that is not the first, an old name read unchanged | `tests/test_dossier_names.py` (`CoreCase`) |
@@ -1705,9 +1705,9 @@ twin without judging it, as the rule for that case is still open (item 430).
 | the title bar's ⋯ on the folder: its right edge at or inside the folder's, clear of the tab's corner, 44px, the tab giving back no more than ⋯ needs, by touch at 390, 375 and 320 each way a touch shows it (a reply selected, the dossier selected, the dossier lit with the focus gone, ⋯'s menu open), and under the pointer at 1280 and 760, light and dark | `tests/stack_native.mjs`, "reading stacks the title bar's ⋯ sits on the folder's face …", in Chrome and Safari's engine |
 | hidden glyphs reserve nothing: at 320 by touch, at rest, a dossier's tab reaches its whole cap and an agent-only dossier's quiet row its end padding, each long name still cut off; once selected, ⋯ inside the row, nothing of the meta under it, the tab's name no wider than at rest | `tests/stack_native.mjs`, "reading stacks hidden title bar glyphs reserve nothing …", in Chrome and Safari's engine |
 | the title bar's room costs the tab nothing: head rows at 375 and 390 keep who began the dossier whole and an image mark where 88 showed it, and at 390 a dossier whose first message carries a picture alone, selected by touch, keeps its image mark and who began it whole beside its ⋯, light and dark | `tests/card_marks_native.mjs`, "head rows at …" and "picture-only head row at 390px …", in Chrome and Safari's engine |
-| ← and → on the title bar's glyphs go along its row (from ⋯ to Move below More, Reply and the chevron, and back, past ⋯ to the right rail) on a laptop, and from ⋯ to the chevron at 390, 375 and 320; ↓ from ⋯ goes on to the dossier's message below | `tests/stack_native.mjs`, "reading stacks ← and → on a dossier's title bar glyphs …", in Chrome and Safari's engine; `tests/outcome_rail_native.mjs`, "rail arrows on a topic and a Conversation …" (no arrow stays put where a control lies that way) |
-| the title bar's Reply, ⋯ (the first message's own menu), Move below More and Bring back, by pointer, touch and the keys; a reload finds order, name and folds as they were, every message in reach | `tests/stack_native.mjs`, "reading stacks the title bar's Reply opens the Reader …", in Chrome and Safari's engine |
-| on a 390px phone the title bar's ⋯ opens its menu, Reply to the first message with the title bar's Reply glyph and Move below More with the Reader's tray first, Bring back above More with the tray and its arrow out once below, light and dark | `tests/stack_native.mjs`, "reading menus a dossier's title bar ⋯ on a 390px phone …", in Chrome and Safari's engine |
+| ← and → on the title bar's glyphs go along its row (from ⋯ to Archive, Reply and the chevron, and back, past ⋯ to the right rail) on a laptop, and from ⋯ to the chevron at 390, 375 and 320; ↓ from ⋯ goes on to the dossier's message below | `tests/stack_native.mjs`, "reading stacks ← and → on a dossier's title bar glyphs …", in Chrome and Safari's engine; `tests/outcome_rail_native.mjs`, "rail arrows on a topic and a Conversation …" (no arrow stays put where a control lies that way) |
+| the title bar's Reply, ⋯ (the first message's own menu), Archive and Bring back, by pointer, touch and the keys; a reload finds order, name and folds as they were, every message in reach | `tests/stack_native.mjs`, "reading stacks the title bar's Reply opens the Reader …", in Chrome and Safari's engine |
+| on a 390px phone the title bar's ⋯ opens its menu, Reply to the first message with the title bar's Reply glyph and Archive with the Reader's tray first, Bring back with the tray and its arrow out once below, light and dark | `tests/stack_native.mjs`, "reading menus a dossier's title bar ⋯ on a 390px phone …", in Chrome and Safari's engine |
 | the bar's Reply glyph, Show all in a clipped middle card's reaction row, and Fold and Unfold through the menu and folded row | `tests/stack_native.mjs`, "reading stacks the message bar's Reply is a glyph …", in Chrome and Safari's engine |
 | the message bar in the window for short and clipped go-ahead asks, in one row at laptop width and 390, 375 and 320 pixels, including while ⋯ reads "Link copied" | `tests/topic_reading_native.mjs`, "reading a go-ahead ask's bar keeps every button in the window …", in Chrome and Safari's engine |
 | a folder in its agent's colour, following the reader's choice; a person's neutral; no edge | `tests/ui_folder_colour.test.mjs` (contrast for every palette colour, light and dark); `tests/stack_native.mjs`, "reading stacks a dossier an agent began wears its colour …", in Chrome and Safari's engine |
@@ -1720,20 +1720,20 @@ Not yet:
   for it; ⋯ is the way there.
 - A head shown as one row has no room for its reply arrow. The reply sits
   in the stack under it.
-- Archive, Make it a heading, Edit and Lift out come with the next piece. The
-  title bar's tray glyph is Move below More, which is what archiving a dossier
-  is for now.
+- Make it a heading, Edit and Lift out come with the next piece.
 
 ## Put a dossier aside
+
+The title bar's tray glyph is **Archive**.
 
 A right swipe on its title bar (its head row, or the chevron) moves the
 dossier below More messages for you, on every device. Every message keeps
 its own fold gesture, the last one shown included, and so does a message
 placed on its own: it has no title bar, so a right swipe folds it where it
-was placed and moves nothing below More (item 472). The menu offers Move below More and Bring back above More,
-and so does the Reader's archive button beside the star, labelled with how
-many messages move with it, those of every stack drawn from the dossier
-(item 378, docs/reader.md);
+was placed and moves nothing below More (item 472). The menu offers
+**Archive** and **Bring back**. The Reader's archive button beside the star
+offers the same actions. Its count includes messages from every stack drawn
+for the dossier (item 378, [Reader](reader.md)).
 Command-Z undoes a move. The page's New message composer at rest sits just
 above More, under the last dossier shown above it (item 465). Existing unread messages and your own replies leave
 it there. A newer visible message from someone else brings it back for a person when it names them
@@ -1780,12 +1780,12 @@ has it: this page's More and Only new are not its view. A dossier below More
 that a link, search or Starred drew where it sits stays there through →, ←,
 Fold and the page reading the topic again, while Core holds it at the place it
 held then (`drawnBelow`, by `placeOf`: the dossier and the revision of its
-Move below More). The page may not yet have heard of a move another device
+archive position). The page may not yet have heard of a move another device
 made before the link was followed, and so hold an older place than Core: the
 dossier is drawn where it sits until the page has read Core's place again, and
 the place that read finds is the one it holds to, so reading the move it
 missed does not take the dossier away (item 426; a read that fails keeps the
-place the page held). A Move below More or Bring back made on another device is a
+place the page held). An Archive or Bring back action on another device is a
 new place only when it changes Core's value, which raises that revision; the
 dossier is then drawn as Core holds it, and a link followed again draws it
 where it sits again. One that finds the place unchanged leaves it drawn where
@@ -1798,13 +1798,13 @@ or closed, Only new turned on or off, an act or a reaction, a move on another
 device) everything placed by what the page shows is placed again: the Reader's
 ↑ and ↓ while it is open, the New line, and Earlier messages. Core's
 neighbours of the Reader beyond what the page loaded are read again whenever
-an acts read reaches a later act than they were last read at, since a Move
-below More or Bring back on another device moves their dossier with no change
+an acts read reaches a later act than they were last read at, since Archive
+or Bring back on another device moves their dossier with no change
 to the topic; an acts read that reaches no later act leaves the neighbours
 already resolved as they stand (item 426). The page's own fold, star or deal
 places no dossier: when the neighbours were read at or after the act its
 answer names as `acts_before`, they are taken as read at that act too, so the
-acts read it brings leaves them standing, while its own Move below More, or
+acts read it brings leaves them standing, while its own Archive, or
 one following an act they were not read past, asks for them again. The New line,
 when the oldest new message is in a dossier below a closed More, takes the
 first place shown after it; when it is older than the page and waits at the

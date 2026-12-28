@@ -22,7 +22,7 @@ Capture the anchor before an acts refresh invalidates supplemental source nodes.
 No stored positions, Core/schema policy or new feature is introduced.
 
 Scope interpretation: explicit placement, unplacement, joins/splits and
-Move below More/Bring back retain their intentional effects. Ordinary incoming
+Archive and Bring back retain their intentional effects. Ordinary incoming
 activity still follows the pre-existing lifting rule. "Never moves" removes
 star-dependent sorting/regrouping and preserves reading through required reveals;
 it does not repeal those existing operations. Browser scroll bounds and the

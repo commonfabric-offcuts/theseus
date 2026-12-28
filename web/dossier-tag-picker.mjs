@@ -5,7 +5,7 @@ import { tagMark } from './glyphs.mjs';
 const visibleWords = value => value.trim().replace(/\s+/gu, ' ').normalize('NFC');
 const focus = control => control.focus({ preventScroll: true, focusVisible: true });
 const choices = { Star: 'Use Star for this place.', Starred: 'Use Star for this place.',
-  Archive: 'Use Move below More for this place.', Archived: 'Use Move below More for this place.',
+  Archive: 'Use Archive for this place.', Archived: 'Use Archive for this place.',
   Trash: 'Use Move to Trash for this place.' };
 const reserved = name => Object.entries(choices).find(([word]) => word.toLowerCase() === name.toLowerCase())?.[1];
 const nameProblem = name => [...name].length > 40 ? 'A tag name is at most 40 characters.' : reserved(name);
@@ -307,7 +307,7 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
           else initialLoad = initialRead(tag.name);
         }
         status.textContent = problem.code === 'TAG_IS_A_PLACE'
-          ? reserved(tag.name) ?? 'Use Star, Move below More or Move to Trash for those places.'
+          ? reserved(tag.name) ?? 'Use Star, Archive or Move to Trash for those places.'
           : problem.message;
         if (finishName) focus(field);
       },

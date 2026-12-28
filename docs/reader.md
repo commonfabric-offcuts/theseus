@@ -70,16 +70,15 @@ release, and a repaint held for a press (`press-hold.mjs`) runs at that
 release, so a press on either while the page read something was lost there
 (item 635).
 
-Beside the star, an archive glyph with a number is Move below More for the
-message's whole dossier (item 378): the same act as the card's ⋯ Move below
-More (`StackFeed.setAside`), and the number is how many messages move below
-More with it, the message itself included. The act moves the whole dossier,
-which the page draws as one stack whether or not it has loaded its first
-message (item 550), with any older message of it More messages showed where
-its button was as a card of its own, so the count is of every stack the page
-draws of the dossier ("Move below More: 3
-messages" by name and as its tooltip). Once the dossier is below More it shows
-pressed and brings it back ("Bring back above More: 3 messages"), as ⋯ does.
+**Archive**, beside the star, moves the message's whole dossier below More
+(item 378). It calls `StackFeed.setAside`, just like **Archive** in the card's
+⋯ menu. The number on the button includes the current message and every
+other message in the stacks drawn for the dossier. The page draws a single stack
+even when the first message has yet to load (item 550). The count also
+includes older messages shown as separate cards by More messages.
+For three messages, the button's accessible name is “Archive: 3 messages”.
+Once the dossier is below More, the button stays pressed and reads
+“Bring back: 3 messages”. Pressing it again brings the dossier back.
 The Reader stays open on the message and the focus stays on the button; the
 page behind it changes as after ⋯'s item, and ⌘Z on the page puts it back. It
 shows for a message the page's stacks hold whose dossier Core placed, and
