@@ -700,16 +700,20 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         const selectors = ['root', 'covered', 'last'].map(key => card(ids[key]));
         const noteFaces = () => p.evaluate(`(() => {
           const stack = document.querySelector(${JSON.stringify(section)});
-          const whole = ${JSON.stringify(selectors)}.map(selector => {
-            const face = document.querySelector(selector);
-            const corner = face?.querySelector(':scope > .note-corner');
-            return Boolean(face && face.closest('.reply-stack') === stack && face.dataset.folded !== 'true' &&
-              face.dataset.earlier !== 'true' && corner?.getClientRects().length &&
-              getComputedStyle(corner).visibility === 'visible');
-          });
-          return {headOpen: stack?.dataset.headOpen === 'true', whole};
+          const faces = ${JSON.stringify(selectors)}.map(selector => document.querySelector(selector));
+          const whole = faces.map(face => Boolean(face && face.closest('.reply-stack') === stack &&
+            face.dataset.folded !== 'true' && face.dataset.earlier !== 'true' &&
+            face.querySelector(':scope > .note-corner')
+              ?.checkVisibility({ opacityProperty: true, visibilityProperty: true })));
+          const earlier = faces[1]?.getBoundingClientRect();
+          const following = faces[2]?.getBoundingClientRect();
+          const overlap = Boolean(earlier && following &&
+            Math.min(earlier.right, following.right) > Math.max(earlier.left, following.left) &&
+            Math.min(earlier.bottom, following.bottom) > Math.max(earlier.top, following.top));
+          return {headOpen: stack?.dataset.headOpen === 'true', whole,
+            requiredOverlapPresent: ${shape !== 'B2-covered'} || overlap};
         })()`);
-        const ready = {headOpen: true, whole: [true, true, true]};
+        const ready = {headOpen: true, whole: [true, true, true], requiredOverlapPresent: true};
         await becomes(noteFaces, ready, 'fixture: the three noted cards are whole on opening the topic');
         observations.push({name: 'reading ' + name + ' fixture opened with its note corners', branch, ...ready});
         const key = shape === 'B1-root' ? 'root' : 'covered';
