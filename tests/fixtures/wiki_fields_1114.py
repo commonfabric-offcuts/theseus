@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import sqlite3
 import sys
 import threading
 
 
 def setup(command, path, agent):
+    from aim_next.sqlite_runtime import sqlite3
+
     topic = {"topic_id": "t1"}
 
     def commit(kind, label, args, target, expected=None, sender=None):

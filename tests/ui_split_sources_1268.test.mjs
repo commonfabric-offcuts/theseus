@@ -165,8 +165,8 @@ from __future__ import annotations
 import json,sys
 from pathlib import Path
 root=Path(sys.argv[1]);sys.path[:0]=[str(root),str(root/'tests')]
-from tests.test_stacks import StackCase
 from aim_next.contract import LIMITS
+from tests.test_stacks import StackCase
 c=StackCase();c.setUp()
 try:
     destination=c.post('Destination')
