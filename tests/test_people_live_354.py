@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import select
 import socket
-from contextlib import closing
+from contextlib import closing, contextmanager
 import sqlite3
 from threading import Event
 import unittest
@@ -158,19 +158,22 @@ class PeopleLiveCase(unittest.TestCase):
             feed._wake_all()
         self.assert_closed(client)
 
-    def open_before_exclusive_writer(self, session, *, first_snapshot=True):
-        # SQLite exclusive locking mode requires even idle WAL handles to
-        # close. Restore normal pooling before taking the real writer lock.
-        with patch.object(self.people.read_pool, 'idle_limit', 0):
-            status, client = self.open(session)
-            self.assertEqual(status, 101)
-            if first_snapshot:
-                self.line(client)
-            return client
+    @contextmanager
+    def stream_with_exclusive_writer(self, session, *, first_snapshot=True):
+        # Even idle WAL handles prevent exclusive locking mode. Close setup
+        # reads until the writer has the lock, then test normal pooling.
+        with closing(sqlite3.connect(self.path)) as writer:
+            with patch.object(self.people.read_pool, 'idle_limit', 0):
+                status, client = self.open(session)
+                self.assertEqual(status, 101)
+                if first_snapshot:
+                    self.line(client)
+                writer.execute('PRAGMA locking_mode=EXCLUSIVE')
+                writer.execute('BEGIN EXCLUSIVE')
+            yield client
 
     def test_busy_session_check_waits_without_dropping_a_healthy_stream(self):
         alice = self.signed('alice', 10)
-        client = self.open_before_exclusive_writer(alice)
         busy = Event()
         actual = server.person_snapshot
 
@@ -183,9 +186,7 @@ class PeopleLiveCase(unittest.TestCase):
                 raise
 
         with patch.object(server, 'person_snapshot', side_effect=observed):
-            with closing(sqlite3.connect(self.path)) as writer:
-                writer.execute('PRAGMA locking_mode=EXCLUSIVE')
-                writer.execute('BEGIN EXCLUSIVE')
+            with self.stream_with_exclusive_writer(alice) as client:
                 client.send(9, b'after-writer')
                 self.assertTrue(busy.wait(2), 'The stream did not observe the busy session check')
                 self.assertEqual(select.select([client.connection], [], [], .05)[0], [], 'The busy stream sent a frame')
@@ -196,7 +197,6 @@ class PeopleLiveCase(unittest.TestCase):
 
     def test_a_client_can_close_while_its_session_check_is_busy(self):
         alice = self.signed('alice', 10)
-        client = self.open_before_exclusive_writer(alice)
         busy, released = Event(), Event()
         feed = self.people.live_feed
         check, unsubscribe = server.person_snapshot, feed.unsubscribe
@@ -214,9 +214,7 @@ class PeopleLiveCase(unittest.TestCase):
             released.set()
 
         with patch.object(server, 'person_snapshot', side_effect=observed), patch.object(feed, 'unsubscribe', finishing):
-            with closing(sqlite3.connect(self.path)) as writer:
-                writer.execute('PRAGMA locking_mode=EXCLUSIVE')
-                writer.execute('BEGIN EXCLUSIVE')
+            with self.stream_with_exclusive_writer(alice) as client:
                 client.send(9, b'checks-session')
                 self.assertTrue(busy.wait(2))
                 client.send(8, b'\x03\xe8')
@@ -238,10 +236,7 @@ class PeopleLiveCase(unittest.TestCase):
                 raise
 
         with patch.object(server, 'SESSION_MAX_IDLE', 1000), patch.object(server, 'person_snapshot', side_effect=initial):
-            client = self.open_before_exclusive_writer(alice, first_snapshot=False)
-            with closing(sqlite3.connect(self.path)) as writer:
-                writer.execute('PRAGMA locking_mode=EXCLUSIVE')
-                writer.execute('BEGIN EXCLUSIVE')
+            with self.stream_with_exclusive_writer(alice, first_snapshot=False) as client:
                 start.set()
                 self.assertTrue(busy.wait(2))
                 self.assert_closed(client)
