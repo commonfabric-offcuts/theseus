@@ -1045,14 +1045,24 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     await p.close();
     assert.deepEqual(await coreItem(topic, ids.mine), { revision: 1, body: 'My own words, as I sent them.', edited: false }, 'the Save never reached Core');
     p = await open(topic + '-reload', 'laptop', topic, ids.mine, EDIT_FAULTS);
-    await editInReader(p, 'laptop', ids.mine);
-    await until(async () => (await kindsOf(p)).includes('edit_close'), 'the kept Save goes, a close follows, and the edit ends');
-    await leaveReaderEdit(p, 'laptop');
-    const again = await sessionOf(p);
-    assert.deepEqual(again.map(([kind]) => kind), ['edit_open', 'edit', 'edit_close'], 'edit_open, the Save, and one close');
-    assert.deepEqual(again[1], save, 'the Save is the one made before the reload, under its operation');
+    // The visible card now replays the held Save before another Edit is needed.
+    await until(async () => (await coreItem(topic, ids.mine)).revision === 2 &&
+      (await deviceRow(p, ids.mine)) === null, 'automatic recovery commits the held Save and clears its journal');
+    assert.deepEqual(await sessionOf(p), [save], 'the original operation and holder replay exactly once without opening a new session');
     assert.deepEqual(await coreItem(topic, ids.mine), { revision: 2, body: 'Saved across a reload.', edited: true });
     assert.deepEqual(await agentItem(topic, ids.mine), { withheld: false, body: 'Saved across a reload.' }, 'the session is not open: an agent reads revision 2');
+    assert.equal(await deviceRow(p, ids.mine), null);
+    await editInReader(p, 'laptop', ids.mine);
+    await editing(p, 'laptop', 'Saved across a reload.');
+    assert.deepEqual(await agentItem(topic, ids.mine), { withheld: true, body: '' }, 'only the new edit holds the words again');
+    await p.point(button('cancel'));
+    await leaveReaderEdit(p, 'laptop');
+    const again = await sessionOf(p);
+    assert.deepEqual(again.map(([kind]) => kind), ['edit', 'edit_open', 'edit_close'], 'a fresh Edit opens after recovery and Cancel closes it once');
+    assert.notEqual(again[1][2], save[2], 'the new Edit cannot reuse the recovered holder');
+    assert.equal(again[1][2], again[2][2], 'the new Edit closes its own hold');
+    assert.deepEqual(await coreItem(topic, ids.mine), { revision: 2, body: 'Saved across a reload.', edited: true });
+    assert.deepEqual(await agentItem(topic, ids.mine), { withheld: false, body: 'Saved across a reload.' });
     assert.equal(await deviceRow(p, ids.mine), null);
     assert.deepEqual(p.errors, []);
     await p.close();
