@@ -112,8 +112,9 @@ export class NotebookWriting {
         this.error = this.saveRefusal = held.saveRefusal;
         this.refusalOperation = held.refusalOperation ?? null;
       }
-      // Permission and authority refusals stay scoped to one opening.
-      // A fresh bootstrap and a revision-fenced request decide access again.
+      // For permission and authority checks, access can change between visits.
+      // Refusals are scoped to this opening. A fresh bootstrap and a new
+      // revision-fenced request decide access again, including old v1 journals.
     }
     // A kept operation can change the page. Its replay must be followed by a fresh read.
     const mayReuse = !this.actionPending && !this.deleteUndo?.undoRequested && !this.pending;
