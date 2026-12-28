@@ -191,6 +191,9 @@ async function feed() {
           await press(page.locator('#outline a[data-topic-id="' + topic + '"]').first());
           await page.locator('body[data-ready=true] #topic-title').filter({ hasText: title }).waitFor();
           await field.waitFor();
+          // The restored draft can still be checking after the topic appears.
+          // Sample every frame through that check before testing readiness.
+          if (topic === id) await page.locator('#inline-send:enabled').waitFor();
           await ticks(page);
           const frames = await page.evaluate(() => window.finishSwitch());
           record[topic] = frames;
