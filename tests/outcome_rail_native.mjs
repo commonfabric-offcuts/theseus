@@ -3014,7 +3014,17 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         if (url.searchParams.get('topic') !== ${JSON.stringify(q.topic)} || document.getElementById('rail').classList.contains('open')) return false;
         const reader = document.querySelector('#reader[open] #source-body');
         const target = reader || document.querySelector('#messages .message-card.waiting-landing[data-id="${q.id}"]');
-        return target?.checkVisibility() && target.textContent.includes(${JSON.stringify(q.body)}) && (reader ? 'reader' : 'feed');
+        if (!target?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
+            !target.textContent.includes(${JSON.stringify(q.body)})) return false;
+        // Measure the destination as the app left it. A lit card can still be
+        // outside the viewport, clipped by its pane or behind a sticky bar.
+        const r = target.getBoundingClientRect();
+        const left = Math.max(0, r.left), right = Math.min(innerWidth, r.right);
+        const top = Math.max(0, r.top), bottom = Math.min(innerHeight, r.bottom);
+        if (right <= left || bottom <= top) return false;
+        const hit = [0.5, 0.25, 0.75].some(fraction =>
+          target.contains(document.elementFromPoint((left + right) / 2, top + fraction * (bottom - top))));
+        return hit && (reader ? 'reader' : 'feed');
       })()`).catch(() => false), 'land on ' + q.body + ' in ' + q.topic);
       if (surface === 'reader') {
         if (phone) await tap(p, '#reader-close');
@@ -3023,9 +3033,15 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       }
       await settled(p, q.body + ' is up');
     };
-    const phone = await open(oid + '-outline', '/?topic=t1', 'phone');
-    await settled(phone, 'the phone topic is up');
+    // Start on the outcome page. Its old standing panel is hidden. The drawer
+    // owns the outcome cycle, and the Conversation has its own topic card.
+    const home = '/?workspace=' + oid;
+    const conversationCard = `#outcome-page a.outcome-topic-card[data-topic-id="${c}"]`;
+    const phone = await open(oid + '-outline', home, 'phone');
+    await until(() => phone.evaluate(`document.body.dataset.ready === 'true' &&
+      document.querySelector(${JSON.stringify(conversationCard)})?.checkVisibility()`), 'the phone outcome page is up');
     for (const q of [first, second, third, fourth, first]) {
+      await reach(phone, '#rail-open');
       await tap(phone, '#rail-open');
       await until(async () => (await drawer(phone)).open, 'the drawer opens');
       await reach(phone, cycle);
@@ -3043,6 +3059,16 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const { fixtureCommand } = await import('./posting_seed.mjs');
     await fixtureCommand(facts, oid + '-seen-c', 'topic.read_through', { topic_id: c }, { seq: fourth.seq });
     assert.equal((await view('topic_unread', { topic_id: c })).oldest_unread, null);
+    const outcome = await open(oid + '-conversation-card', home);
+    await reach(outcome, conversationCard);
+    const link = new URL(await outcome.evaluate(`document.querySelector(${JSON.stringify(conversationCard)}).href`));
+    assert.equal(link.searchParams.get('topic'), c);
+    assert.equal(link.searchParams.get('message'), third.id, 'the card targets the oldest Conversation question');
+    assert.equal(link.searchParams.get('land'), 'waiting');
+    await outcome.point(conversationCard);
+    await landed(outcome, third, false);
+    assert.deepEqual(outcome.errors, []); await outcome.close();
+
     for (const [start, questions] of [[a, [first, second, third]], ['t1', [second]]]) {
       const desktop = await open(oid + '-from-' + start, '/?topic=' + start);
       await settled(desktop, 'the desktop topic is up');
