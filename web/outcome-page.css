@@ -1,5 +1,12 @@
 /* The outcome bench (960), on every screen (985): three columns from 1100px, one column below, with the
    Notebook as a section after the agents. These extra words come from the same list projections. */
+/* Only a change of agent filter should fade. Selecting and deselecting a
+   filtered card must use the right contrast from the first frame. */
+@property --op-filter-opacity {
+  syntax:"<number>";
+  inherits:false;
+  initial-value:1;
+}
 .outcome-topic-latest,.outcome-topic-footer,.outcome-page-opening,#outcome-agents{display:none}
 .outcome-tags{margin:1.35rem 0 0;min-width:0}
 .outcome-tags>ul{display:flex;flex-wrap:wrap;gap:.4rem;list-style:none;margin:0;padding:0;min-width:0}
@@ -54,7 +61,7 @@
   #outcome-page[data-outcome-wide] .rail-heading .notebook-create svg{width:.85rem;height:.85rem}
   #outcome-page[data-outcome-wide] .outcome-topic-cards{padding-top:.1rem}
   #outcome-page[data-outcome-wide] .outcome-topic-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,15.5rem),1fr));gap:1.15rem .95rem;isolation:isolate}
-  #outcome-page[data-outcome-wide] .outcome-topic-card{position:relative;display:flex;flex-direction:column;gap:.45rem;min-height:8.2rem;padding:.8rem .9rem .7rem;border:0;border-radius:.6rem;background:var(--op-sheet);box-shadow:var(--op-lift);overflow-wrap:anywhere;transition:transform .12s,box-shadow .12s,opacity .15s}
+  #outcome-page[data-outcome-wide] .outcome-topic-card{position:relative;display:flex;flex-direction:column;gap:.45rem;min-height:8.2rem;padding:.8rem .9rem .7rem;border:0;border-radius:.6rem;background:var(--op-sheet);box-shadow:var(--op-lift);overflow-wrap:anywhere;transition:transform .12s,box-shadow .12s,--op-filter-opacity .15s}
   #outcome-page[data-outcome-wide] .outcome-topic-card:hover{transform:translateY(-1px);box-shadow:var(--op-lift-up)}
   #outcome-page[data-outcome-wide] .outcome-topic-card:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
   #outcome-page[data-outcome-wide] .outcome-topic-card[data-sheets="1"]{margin-bottom:.3rem}
@@ -75,7 +82,8 @@
   #outcome-page[data-outcome-wide] .outcome-topic-state{overflow:hidden;text-overflow:ellipsis;color:var(--ink);font-weight:550}
   #outcome-page[data-outcome-wide] .outcome-topic-state.mine{color:var(--highlight-text);font-weight:650}
   #outcome-page[data-outcome-wide] .outcome-topic-footer time{margin-left:auto}
-  #outcome-page[data-outcome-wide] .outcome-topic-dim{opacity:.25}
+  #outcome-page[data-outcome-wide] .outcome-topic-dim{--op-filter-opacity:.25}
+  #outcome-page[data-outcome-wide] .outcome-topic-card:not([data-folder-selected]){opacity:var(--op-filter-opacity,1)}
   #outcome-page[data-outcome-wide] .outcome-topic-toggle{min-height:0;height:1.8rem;margin:1rem 0 .2rem;padding:0 .6rem;border:0;background:transparent;color:var(--op-quiet);font-size:.78rem}
   #outcome-page[data-outcome-wide] .outcome-agent-list{display:flex;flex-direction:column;gap:.1rem;margin:0;padding:.35rem 0 0;list-style:none;border-top:1px solid var(--op-hair)}
   #outcome-page[data-outcome-wide] .outcome-agent{display:grid;grid-template-columns:.9rem minmax(0,1fr);grid-template-rows:auto auto;column-gap:.35rem;width:100%;min-height:0;padding:.35rem .45rem;border:0;border-radius:.45rem;background:transparent;text-align:left;color:var(--ink)}
