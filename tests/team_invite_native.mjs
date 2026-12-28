@@ -50,7 +50,7 @@ function measureCreation(scope, width) {
   const root = document.querySelector(scope);
   // Contents of closed Advanced details can have layout boxes beneath
   // the footer. Measure only painted elements, including the summary.
-  const shown = e => e.checkVisibility({ visibilityProperty: true }) && e.getClientRects().length;
+  const shown = e => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && e.getClientRects().length;
   const boxes = selector => [...root.querySelectorAll(selector)].filter(shown).map(e => {
     const { x, y, width: w, height: h, right, bottom } = e.getBoundingClientRect();
     return { name: e.id || e.className || e.tagName, x, y, w, h, right, bottom };
@@ -64,7 +64,8 @@ function measureCreation(scope, width) {
       overlaps.push(a.name + ' over ' + b.name);
   }
   const prompt = root.querySelector('textarea[aria-label="Sign-in prompt"]');
-  return { rects, overlaps, sideways: Math.max(innerWidth, document.documentElement.scrollWidth, root.getBoundingClientRect().right) - width,
+  return { rects, overlaps, hasPrivatePrompt: Boolean(prompt?.value),
+    sideways: Math.max(innerWidth, document.documentElement.scrollWidth, root.getBoundingClientRect().right) - width,
     outside: [...items, ...blocks].filter(r => r.x < -.5 || r.right > width + .5).map(r => r.name),
     promptSideways: prompt && shown(prompt) ? prompt.scrollWidth - prompt.clientWidth : 0 };
 }
@@ -143,7 +144,9 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
         if (m.promptSideways > 0) found.push(`${where}: the prompt scrolls sideways by ${m.promptSideways}px`);
         if (touch) for (const r of m.rects) if (r.w < 43.5 || r.h < 43.5) found.push(`${where}: ${r.name} is ${r.w.toFixed(0)}×${r.h.toFixed(0)}, under 44px to touch`);
         if (!m.rects.length) found.push(`${where}: nothing of the invite is drawn`);
-        if ([320, 390, 1440].includes(width)) await shot(p, `invite-${state.replace(/[^a-z0-9]+/gi, '-')}-${width}-${scheme}`);
+        // Still measure wrapping and selection at every size. Keep the
+        // sign-in prompt out of screenshots as well as assertion logs.
+        if (!m.hasPrivatePrompt && [320, 390, 1440].includes(width)) await shot(p, `invite-${state.replace(/[^a-z0-9]+/gi, '-')}-${width}-${scheme}`);
       }
     }
     await theme(p, 'light'); await laptop(p); await painted(p);
@@ -207,6 +210,8 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
 
   // Only the four managed scenarios use these helpers. The handoff and
   // fresh-tab recovery cases keep their separate diagnostic paths.
+  const creationVisible = (p, selector) => p.evaluate(`document.querySelector(${JSON.stringify(selector)})
+    ?.checkVisibility({visibilityProperty:true, opacityProperty:true}) ?? false`);
   const draft = '[data-agent-draft]';
   const nameField = draft + ' input[aria-label="Agent name"]';
   const nameNote = draft + ' #agent-creation-name-note[role=status]';
@@ -214,33 +219,37 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
   const setup = id => `[data-creation-setup][data-team-actor="${id}"]`;
   const footer = id => setup(id) + ' > .agent-creation-footer';
   const signIn = 'textarea[aria-label="Sign-in prompt"]';
+  const noPrompt = async p => {
+    assert.equal(await p.evaluate(`[...document.querySelectorAll('${signIn}')].some(n => n.value || n.getClientRects().length)`),
+      false, 'no prompt before recovery');
+  };
   const typeName = async (p, name) => {
     await press(p, nameField);
     await p.key('a', 4);
     await p.send('Input.insertText', { text: name });
     assert.equal(await p.evaluate(`document.activeElement === document.querySelector(${JSON.stringify(nameField)}) &&
       document.activeElement.value === ${JSON.stringify(name)}`), true);
-    await until(() => visible(p, draft + ' button[type=submit].agent-creation-submit:enabled'), 'Create is enabled');
+    await until(() => creationVisible(p, draft + ' button[type=submit].agent-creation-submit:enabled'), 'Create is enabled');
     assert.equal(await text(p, draft + ' ' + submit), 'Create');
   };
   const startCreation = async (p, workspace, name) => {
     const { conversation } = await view('conversation', { workspace_id: workspace });
     const add = '#outcome-team #team-people > .chips > .add-chip';
     const opener = '#team-people .people-chips > button.choice-chip:not([data-id]):not(#add-headless-seat)';
-    await until(() => visible(p, add), 'the owner can add to this outcome');
+    await until(() => creationVisible(p, add), 'the owner can add to this outcome');
     await press(p, add);
-    await until(() => visible(p, opener), 'the outcome offers agent creation');
+    await until(() => creationVisible(p, opener), 'the outcome offers agent creation');
     assert.deepEqual(await p.evaluate(`[...document.querySelectorAll(${JSON.stringify(opener)})].map(n => n.textContent)`), ['+ New agent']);
     await press(p, opener);
     // New outcomes have a conversation. Team resolves to its Agents view.
-    await until(() => visible(p, `${draft} [data-outcome="${workspace}"][aria-pressed=true]`), 'the intended outcome is selected');
+    await until(() => creationVisible(p, `${draft} [data-outcome="${workspace}"][aria-pressed=true]`), 'the intended outcome is selected');
     assert.equal(await p.evaluate('location.search'), '?' + new URLSearchParams({ topic: conversation.topic_id, view: 'agents' }));
     assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('[data-agent-draft] [data-outcome][aria-pressed=true]')]
       .map(n => n.dataset.outcome)`), [workspace]);
     const harness = draft + ' button[data-program="claude-code"]';
     assert.equal(await text(p, harness), 'Claude Code');
     await press(p, harness);
-    await until(() => visible(p, harness + '[aria-pressed=true]'), 'local Claude Code is selected');
+    await until(() => creationVisible(p, harness + '[aria-pressed=true]'), 'local Claude Code is selected');
     await typeName(p, name);
   };
   const invitation = (p, workspace, name, count = 1) => {
@@ -264,13 +273,14 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     await until(() => p.evaluate(`(()=>{
       const cards=document.querySelectorAll(${JSON.stringify(`.team-card[data-team-actor="${id}"]`)});
       const title=cards[0]?.querySelector('.agent-card-header button.pill-name');
-      return cards.length===1 && title?.checkVisibility({visibilityProperty:true}) && title.textContent===${JSON.stringify(name)};
+      return cards.length===1 && title?.checkVisibility({visibilityProperty:true, opacityProperty:true}) && title.textContent===${JSON.stringify(name)};
     })()`), 'the team shows one roster card for the invited agent');
   };
   const promptReady = async (p, workspace, id, name) => {
     const prompt = footer(id) + ' ' + signIn;
-    await until(() => visible(p, prompt), 'the confirmed agent shows its sign-in prompt');
-    await until(async () => await text(p, footer(id) + ' .agent-creation-state') === 'Waiting for it to sign in…',
+    await until(() => creationVisible(p, prompt), 'the confirmed agent shows its sign-in prompt');
+    const status = footer(id) + ' .agent-creation-state';
+    await until(async () => await creationVisible(p, status) && await text(p, status) === 'Waiting for it to sign in…',
       'creation finished and is waiting for sign-in');
     assert.equal(await p.evaluate(`(field => field.readOnly && field.value.includes(${JSON.stringify('You are ' + name + '. You run in Claude Code.')}) &&
       field.value.includes(${JSON.stringify('Your Theseus ID is ' + id + ';')}) &&
@@ -284,14 +294,13 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
   const checkRetry = async (p, id, message) => {
     const scope = footer(id), retry = scope + ' ' + submit + ':enabled';
     const status = scope + ' .agent-creation-state[role=status][data-phase=error]';
-    await until(async () => await visible(p, status) && await visible(p, retry), 'the confirmed setup explains how to continue');
+    await until(async () => await creationVisible(p, status) && await creationVisible(p, retry), 'the confirmed setup explains how to continue');
     const check = async where => {
       assert.equal(await text(p, status), message, where);
-      assert.equal(await visible(p, status), true, where);
-      assert.equal(await visible(p, retry), true, where);
+      assert.equal(await creationVisible(p, status), true, where);
+      assert.equal(await creationVisible(p, retry), true, where);
       assert.equal(await text(p, retry), 'Continue creation', where);
-      assert.equal(await p.evaluate(`[...document.querySelectorAll('${signIn}')].some(n => n.value || n.getClientRects().length)`),
-        false, 'no prompt before recovery');
+      await noPrompt(p);
     };
     await check('retry available');
     return { scope, retry, check };
@@ -324,10 +333,10 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
       await p.evaluate('(() => { delete navigator.clipboard.writeText; delete window.inviteCopyAttempts; })()');
     }
     const selected = async where => {
-      assert.equal(await visible(p, note), true, where);
+      assert.equal(await creationVisible(p, note), true, 'the copy refusal is visible at ' + where);
       assert.equal(await text(p, note), refusal, where);
-      assert.equal(await visible(p, copy), true, where);
-      assert.equal(await visible(p, prompt), true, where);
+      assert.equal(await creationVisible(p, copy), true, where);
+      assert.equal(await creationVisible(p, prompt), true, where);
       assert.equal(await p.evaluate(`(field => document.activeElement === field && field.readOnly && field.value.length > 0 &&
         field.selectionStart === 0 && field.selectionEnd === field.value.length)(document.querySelector(${JSON.stringify(prompt)}))`), true, where);
     };
@@ -355,12 +364,13 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     assert.deepEqual([receipt.recorded, receipt.status, receipt.error.code, receipt.error.message],
       [true, 'rejected', 'NAME_TAKEN', 'There is already someone called fixture-notebook-agent here. Choose another name, such as Fixture Notebook Agent 2.']);
     const refused = async where => {
-      assert.equal(await visible(p, nameNote), true, where);
+      assert.equal(await creationVisible(p, nameNote), true, 'the name refusal is visible at ' + where);
+      assert.equal(await creationVisible(p, nameField), true, where);
       assert.equal(await text(p, nameNote), refusal, where);
       assert.deepEqual(await p.evaluate(`(i => [document.activeElement === i, i.value, i.selectionStart, i.selectionEnd,
         i.readOnly, i.getAttribute('aria-invalid')])(document.querySelector(${JSON.stringify(nameField)}))`),
         [true, name, 0, name.length, false, 'true'], where);
-      assert.equal(await visible(p, signIn), false, where);
+      await noPrompt(p);
     };
     await refused('the name is kept, focused and selected');
     await fits(p, 'a taken name', { scope: draft, check: refused });
@@ -369,7 +379,7 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     // Type straight over the selection. Re-focusing or selecting here could hide a broken recovery.
     await p.send('Input.insertText', { text: 'Second scribe' });
     assert.equal(await text(p, nameNote), '', 'typing clears the refusal');
-    assert.equal(await visible(p, nameField + '[aria-invalid=true]'), false);
+    assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(nameField)}).hasAttribute('aria-invalid')`), false);
     await p.key('Enter');
     await promptReady(p, workspace, 'second-scribe', 'Second scribe');
     const second = invitation(p, workspace, 'Second scribe', 2);
@@ -434,13 +444,14 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     const first = invitation(p, workspace, name);
     const working = async where => {
       const status = draft + ' .agent-creation-state[role=status][data-phase=working]';
-      assert.equal(await visible(p, status), true, where);
+      assert.equal(await creationVisible(p, status), true, where);
       assert.equal(await text(p, status), 'Creating the invitation…', where);
-      assert.equal(await visible(p, draft + ' ' + submit + ':disabled'), true, where);
-      assert.equal(await visible(p, draft + ' fieldset:disabled'), true, where);
+      assert.equal(await creationVisible(p, draft + ' ' + submit + ':disabled'), true, where);
+      assert.equal(await creationVisible(p, draft + ' fieldset:disabled'), true, where);
+      assert.equal(await creationVisible(p, nameField), true, where);
       assert.deepEqual(await p.evaluate(`(i => [document.activeElement === i, i.readOnly, i.value])
         (document.querySelector(${JSON.stringify(nameField)}))`), [true, true, name], where);
-      assert.equal(await visible(p, signIn), false, where);
+      await noPrompt(p);
     };
     await working('the invitation is pending');
     await p.key('Enter');
