@@ -502,6 +502,128 @@ test('failed reporting parks its original batch until another action, without an
   fail = false; f.owner.begin('send').finish('failed', 'refused'); await f.run(20000); assert.deepEqual(calls[1], calls[0]);
   const total = calls.length; await f.run(120000); assert.equal(calls.length, total);
 });
+test('1876 delayed long tasks are clipped to each pending card and its own first frame', () => {
+  let observer;
+  class Observer { constructor(callback) { observer = this; this.callback = callback; } observe() {} disconnect() {} }
+  const f = fixture({ Observer });
+  f.owner.observe();
+  const a = f.owner.begin('send');
+  f.advance(10); a.endpoint('send_pending_dom');
+  f.advance(30);
+  const b = f.owner.begin('send');
+  b.endpoint('send_pending_dom');
+  const busy = trace => trace.snapshot().phases.find(phase => phase.name === 'send_pending_busy');
+  assert.equal(busy(a), undefined);
+  f.advance(30); f.frame();
+  f.advance(50);
+  for (const trace of [a, b]) { trace.endpoint('send_canonical_dom'); trace.finish(); }
+  f.frame(); f.frame();
+  f.advance(80);
+  observer.callback({ getEntries: () => [{ startTime: 5, duration: 50 }, { startTime: 65, duration: 50 }] });
+  assert.deepEqual([busy(a).at_ms, busy(a).duration_ms], [10, 50]);
+  assert.deepEqual([busy(b).at_ms, busy(b).duration_ms], [0, 20]);
+  assert.deepEqual([a.row.long_tasks.duration_ms, b.row.long_tasks.duration_ms], [100, 65]);
+  assert.deepEqual([a.row.elapsed_ms, b.row.elapsed_ms], [120, 80]);
+  const unsupported = fixture({ Observer: class { static supportedEntryTypes = ['resource']; observe() {} } });
+  unsupported.owner.observe();
+  const other = unsupported.owner.begin('send');
+  other.endpoint('send_pending_dom'); unsupported.frame();
+  assert.equal(other.row.support.long_tasks, false);
+  assert.equal(busy(other), undefined);
+});
+
+test('1876 a crowded send keeps the send decode distinct from the placement read', () => {
+  const f = fixture({ uuid: () => crypto.randomUUID() }), trace = f.owner.begin('send');
+  trace.endpoint('send_pending_dom');
+  trace.endpoint('composer_settled');
+  f.frame(); f.frame();
+  const send = crypto.randomUUID();
+  for (const call of ['submission.prepare', 'message.send', 'topic_messages']) {
+    const request = call === 'message.send' ? send : crypto.randomUUID();
+    const operation = call === 'topic_messages' ? null : crypto.randomUUID();
+    if (operation) trace.link(operation);
+    trace.mark('fetch_dispatch', { request, operation, call });
+    trace.mark('response_headers', { request, operation });
+    trace.mark('response_decoded', { request, operation });
+    if (call === 'message.send') trace.span('send_persist')();
+    for (let i = 0; i < 20; i++) trace.mark('journal_put', { duration_ms: i });
+  }
+  trace.span('send_page')();
+  trace.endpoint('send_canonical_dom'); trace.finish(); f.frame(); f.frame();
+  const row = trace.snapshot();
+  assert.ok(row.phases.some(p => p.name === 'response_decoded' && p.request === send));
+  assert.deepEqual(row.phases.filter(p => p.name === 'fetch_dispatch').map(p => p.call),
+    ['submission.prepare', 'message.send', 'topic_messages']);
+  for (const name of ['send_persist', 'send_page', 'send_canonical_dom']) assert.ok(row.phases.some(p => p.name === name), name);
+  assert.ok(row.dropped_phases > 0 && row.phases.length <= 32 && Buffer.byteLength(JSON.stringify(row)) <= 4096);
+});
+
+test('a send refits after pending overlap and final overhead and retries the same bytes', async () => {
+  for (const stage of ['pending', 'overhead']) {
+    let now = 0, observer;
+    const tries = [], bytes = row => Buffer.byteLength(JSON.stringify(row));
+    class Observer {
+      constructor(callback) { observer = callback; }
+      observe() {}
+      disconnect() {}
+    }
+    const f = fixture({ Observer, now: () => now, report: async (records, operation_id) => {
+      tries.push(structuredClone({ records, operation_id }));
+      if (tries.length === 1) throw Error('offline');
+      return { instance_id: 'instance', operation_id, kind: 'performance.record', status: 'committed', recorded: true };
+    } });
+    f.owner.observe();
+    const send = f.owner.begin('send');
+    now = 2; send.endpoint('send_pending_dom');
+    now = 70; f.frame();
+    now = 80; f.frame();
+    send.mark('fetch_dispatch', { request: 'send-request', call: 'message.send', operation: 'send-op' });
+    send.mark('server_admission', { request: 'send-request', clock: 'server', duration_ms: 3 });
+    send.mark('response_decoded', { request: 'send-request' });
+    send.span('send_projected')();
+    for (let i = 0; i < 14; i++) send.mark('api_queue');
+    finishPaint(send, 'send_canonical_dom');
+    now = 90; f.frame();
+    now = 100; f.frame();
+    observer({ getEntries: () => [{ startTime: 0, duration: 60.125 }] });
+
+    const rawBudget = stage === 'pending' ? 4096 : 4094;
+    const busy = row => row.phases.find(p => p.name === 'send_pending_busy').duration_ms;
+    assert.equal(busy(send.row), null);
+    assert.equal(send.row.dropped_phases, 0);
+    for (const phase of send.row.phases.filter(p => p.name === 'api_queue')) {
+      const left = rawBudget - bytes(send.row);
+      if (left <= 0) break;
+      phase.request = 'q'.repeat(Math.min(left + 2, 100));
+    }
+    assert.equal(bytes(send.row), rawBudget);
+    const original = structuredClone(send.row);
+    const snapshot = send.snapshot.bind(send);
+    const beforeOverhead = snapshot();
+    assert.equal(busy(beforeOverhead), 58.125);
+    if (stage === 'pending') {
+      assert.ok(bytes(beforeOverhead) <= 4096);
+      assert.equal(beforeOverhead.dropped_phases, 1);
+    } else {
+      assert.equal(bytes(beforeOverhead), 4096);
+      assert.equal(beforeOverhead.dropped_phases, 0);
+      send.snapshot = () => { const row = snapshot(); now += 0.375; return row; };
+    }
+    assert.equal(await f.owner.flush(), false);
+    assert.equal(await f.owner.flush(), true);
+    assert.deepEqual(tries[1], tries[0]);
+    assert.deepEqual(send.row, original);
+    const rows = tries[0].records;
+    for (const row of rows) assert.ok(bytes(row) <= 4096 && row.phases.length <= 32);
+    const sent = rows.find(row => row.kind === 'send');
+    assert.equal(busy(sent), 58.125);
+    assert.equal(sent.dropped_phases, 1);
+    if (stage === 'overhead') assert.ok(sent.overhead_ms > 0);
+    for (const name of ['response_decoded', 'server_admission', 'send_projected', 'send_canonical_dom'])
+      assert.ok(sent.phases.some(p => p.name === name), name);
+  }
+});
+
 test('delayed long-task enrichment preserves the completed interval and excludes tasks wholly after it', () => {
   let observer; class Observer { constructor(callback) { this.callback=callback; observer=this; } observe() {} disconnect() {} }
   const f = fixture({ Observer }); f.owner.observe(); const trace=f.owner.begin('send'); f.advance(10); trace.endpoint('send_canonical_dom'); trace.finish();

@@ -84,8 +84,12 @@ try {
         if (['draft.save', 'submission.prepare', 'message.send'].includes(c.kind)) {
           log.commands.push([c.kind, c.operation_id, c.expected?.reply_archive_confirmed, c.args?.send_operation_id]);
           await writes;
-          if (recovery && c.kind === 'message.send') {
-            const response = await route.fetch();
+          if (direct && c.kind === 'message.send') {
+            // These cases hold or fail the canonical read. Request a receipt
+            // without an inline placement so that read is actually required.
+            const headers = await route.request().allHeaders();
+            delete headers['x-aim-send-placement'];
+            const response = await route.fetch({ headers });
             log.sentId = (await response.json()).result.message_id;
             return route.fulfill({ response });
           }
@@ -141,11 +145,13 @@ try {
       await field.evaluate((input, { words, direct }) => {
         document.addEventListener('keydown', event => {
           if (window.firstFrame || !event.isTrusted || !event.metaKey || event.key !== 'Enter') return;
+          const pressed = event.timeStamp;
           const measure = () => {
+            const frameAt = performance.now();
             const card = [...document.querySelectorAll('[data-pending-send]')].find(el => el.textContent.includes(words));
             const box = card?.getBoundingClientRect();
             const dock = document.querySelector('.dm-dock')?.getBoundingClientRect();
-            window.firstFrame = { value: input.value, sheet: document.querySelector('#new-message-sheet').open,
+            window.firstFrame = { pressToFrameMs: frameAt - pressed, value: input.value, sheet: document.querySelector('#new-message-sheet').open,
               reader: document.querySelector('#reader').open,
               readerOpacity: getComputedStyle(document.querySelector('#reader')).opacity, focus: document.activeElement.id || document.activeElement.className,
               pending: !!box && box.height > 0 && box.top < innerHeight && box.bottom > 0, top: box?.top, bottom: box?.bottom,
@@ -173,8 +179,13 @@ try {
       sending = true;
       await page.keyboard.down('Meta');
       await page.keyboard.down('Enter');
-      await page.waitForFunction(() => window.firstFrame);
-      log.frame = await page.evaluate(() => window.firstFrame);
+      // Keep the normal page CSP. Playwright's waitForFunction can require eval.
+      log.frame = await page.evaluate(() => new Promise(resolve => {
+        const deadline = performance.now() + 6000;
+        const check = () => window.firstFrame || performance.now() >= deadline ? resolve(window.firstFrame) : requestAnimationFrame(check);
+        check();
+      }));
+      assert(log.frame, 'missing first paint');
       assert(!log.frame.missed, 'DM layout was not sampled before the first paint');
       await page.screenshot({ path: join(output, label + '-held.png') });
       if (mode === 'reader') {
@@ -257,7 +268,10 @@ try {
       releaseWrites();
       if (mode === 'refused') {
         await page.locator('[data-send-state=refused]').filter({ hasText: words }).waitFor();
-        await page.waitForFunction(text => document.querySelector('#inline-writing-body').value === text, words);
+        const restored = page.locator('#inline-writing-body');
+        const deadline = Date.now() + 6000;
+        while (await restored.inputValue() !== words && Date.now() < deadline) await page.waitForTimeout(25);
+        assert.equal(await restored.inputValue(), words);
         assert(!log.commands.some(([kind]) => kind === 'message.send'));
       } else {
         await page.locator('#messages .message-card:not([data-pending-send])').filter({ hasText: words }).first().waitFor();
@@ -293,6 +307,7 @@ try {
       await page.screenshot({ path: join(output, label + '-failure.png') });
     } finally {
       releaseReads(); releaseWrites();
+      await page.unrouteAll({ behavior:'wait' });
       await page.close();
       child.stdin.end();
       assert.deepEqual(await fixture.exit, { code: 0, signal: null }, fixture.errors());
