@@ -76,18 +76,57 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
     await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   };
-  // The outline at rest, as a person sees it before pressing in it: the rails have no read out (data-rails-reading,
-  // in-place-navigation.mjs), the outline holds the page's own topic list in a live list (outline-rail.mjs, place),
-  // which it takes in only once its first read of the outcomes has landed (a list a run that went left behind is
-  // inert), and that list has no read out either (topic-navigation.mjs marks its Retry aria-disabled meanwhile): a
-  // commit reorders its rows when it lands. Earlier cases leave many outcomes to read, and something new or waiting
-  // in them, so those reads can land late: until they do, a row in the outline can move under a press, and on a phone
-  // the line under the header saying what is new elsewhere comes in and pushes the messages down under a finger.
-  const OUTLINE_AT_REST = `!document.documentElement.hasAttribute('data-rails-reading') && Boolean(document.querySelector('#outline #topic-navigation:not([inert])')) && !document.querySelector('#retry-topics[aria-disabled]')`;
-  const outlineAtRest = (p, what) => until(() => p.evaluate(OUTLINE_AT_REST).catch(() => false), `${what}: the outline is at rest`);
-  // Up, with nothing more on its way: the page, the right rail's sections, and the outline at rest.
-  const settled = (p, what) => until(() => p.evaluate(`document.body?.dataset.ready==='true'
-    && document.querySelector('#things .things-sections')?.getAttribute('aria-busy')!=='true' && ${OUTLINE_AT_REST}`).catch(() => false), what);
+  // The shell owns one list per outcome. Its selected link can be in a closed
+  // group or a phone drawer, so check identity and read state, not geometry.
+  const outlineState = () => {
+    const route = new URLSearchParams(location.search);
+    const topic = route.get('topic'), conversation = route.get('conversation');
+    const outline = document.getElementById('outline');
+    const header = document.getElementById('topic-menu')?.dataset.topicId;
+    // Legacy Conversation links resolve to ?topic=ID. The balloon stores that
+    // destination in data-href, even while the outcome's own topics are folded.
+    const inConversation = document.body?.hasAttribute('data-outcome-conversation');
+    const balloon = outline?.querySelector('.ol-conversation-control[aria-current=page]');
+    const target = new URLSearchParams(balloon?.dataset.href).get('topic');
+    const owner = document.querySelector('#workspace-name a.workspace-eyebrow-link');
+    const workspace = inConversation ? conversation || balloon?.closest('.ol-outcome')?.dataset.workspaceId
+      : owner && new URL(owner.href).searchParams.get('conversation');
+    const outcome = [...(outline?.querySelectorAll('.ol-outcome') ?? [])].find(row => row.dataset.workspaceId === workspace);
+    const topics = outcome?.querySelector('.ol-topics');
+    const current = topics?.querySelector('a[data-topic-id][aria-current=page]');
+    // Active Build topics live in the pipeline on the right, outside the topic lists.
+    const build = document.querySelector('#things [data-key=pipeline] a.row[aria-current=page]');
+    const selected = inConversation ? target && target === header && outcome?.contains(balloon) && balloon
+      : current?.dataset.topicId === topic ? current
+      : build && new URL(build.href).searchParams.get('topic') === topic && build;
+    const blocked = [];
+    if (!outline || outline.hidden || !topics || topics.closest('[inert]')) blocked.push('outline');
+    if (!selected || selected.hidden || selected.closest('[inert]') || (topic ? header !== topic : !conversation || !inConversation))
+      blocked.push('selection');
+    if (document.documentElement.matches('[data-rails-reading], [data-topic-switch-pending]')) blocked.push('rail reads');
+    if (outline?.querySelector(':scope > .notice:not([hidden]) + button:not([hidden])')) blocked.push('retry outcomes');
+    if (topics?.querySelector('.rail-topic-pending, .ol-folder-loading:not([hidden])')) blocked.push('loading topics');
+    for (const retry of topics?.querySelectorAll('.ol-core-more + button, .ol-folder-more + button') ?? []) {
+      if (!retry.hidden || retry.hasAttribute('aria-disabled')) blocked.push('retry topics');
+    }
+    return { url: location.href, workspace, header, current: current?.dataset.topicId, conversation: balloon?.dataset.href,
+      build: build?.href, blocked, ready: document.body?.dataset.ready === 'true',
+      busy: document.querySelector('#things .things-sections')?.getAttribute('aria-busy') === 'true' };
+  };
+  const waitForOutline = async (p, what, pageReady) => {
+    let last;
+    try {
+      await until(async () => {
+        last = await p.evaluate(`(${outlineState})()`);
+        return !last.blocked.length && (!pageReady || (last.ready && !last.busy));
+      }, what);
+    } catch (error) {
+      error.message += ' ' + JSON.stringify(last);
+      throw error;
+    }
+  };
+  const outlineAtRest = (p, what) => waitForOutline(p, `${what}: the outline is at rest`, false);
+  const settled = (p, what) => waitForOutline(p, what, true);
   const drawer = p => p.evaluate(`(()=>{const control=document.getElementById('rail-open');return {open:document.getElementById('rail').classList.contains('open'),
     backdrop:!!document.getElementById('rail-backdrop').getClientRects().length,inert:document.getElementById('main').inert,expanded:control.getAttribute('aria-expanded'),
     focus:document.activeElement===control?'control':document.activeElement?.dataset?.topicId??document.activeElement?.id??null}})()`);

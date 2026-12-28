@@ -705,3 +705,25 @@ test('1864 failed reads give the journal no permission to resend and leave no co
   assert.equal(f.api.commandChecks.pending.size, 0);
   assert.equal(f.host.children.length, 0);
 });
+
+test('1989 a journaled Notebook revision checks quietly, alongside an unrelated notice', async () => {
+  const edit = request('memory.revise'), other = request('memory.star', 'other');
+  let answer = unknown(edit);
+  const {api, host, calls} = fixture(data => data.kind ? missing() : response(answer));
+  const line = api.commandChecks.waiting(other).line;
+  host.append = () => assert.fail('no transient global notice for the journaled save');
+  await assert.rejects(api.command(edit, {notebookSave:true}), error => error.checkedUnknown === true);
+  assert.deepEqual(calls, [edit, {name:'operation', args:{operation_id:edit.operation_id}}]);
+  answer = receipt(edit);
+  assert.deepEqual(await api.command(edit, {notebookSave:true}), answer);
+  assert.deepEqual([...api.commandChecks.pending.keys()], ['other']);
+  assert.deepEqual(host.children, [line]);
+});
+
+test('1989 an ordinary Notebook command still owns a global check without a writer', async () => {
+  const edit = request('memory.revise');
+  const {api, host} = fixture(data => data.kind ? missing() : response(unknown(edit)));
+  await assert.rejects(api.command(edit), error => error.checking);
+  assert.equal(host.children.length, 1);
+  assert.equal(api.commandChecks.pending.get(edit.operation_id).button.textContent, 'Check again');
+});

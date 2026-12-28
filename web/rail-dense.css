@@ -162,7 +162,7 @@
 }
 #outline :is(.ol-topics,.ol-adopted) a.nav-item[aria-current=page]:not(.topic-group *,[aria-selected=true],[data-folder-alias])>.rail-need,
 #outline .ol-folder-name[data-current-topic]:not([aria-selected=true]) .rail-need,
-#outline .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]) .ol-conversation-waiting{
+#outline .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]) :is(.rail-need,.ol-conversation-waiting){
   background:var(--highlight-ink);color:var(--highlight)
 }
 /* Density is selectable on any device. The drag handle is desktop only. */
@@ -407,9 +407,24 @@ html[data-topic-preview] #main #topic-switch-status{opacity:0}
 .topic-preview .preview-opening{margin:0;font-size:.8rem;font-weight:500}
 .topic-preview .preview-opening button,#topic-switch-status button{pointer-events:auto;margin-inline-start:.5rem}
 .topic-preview:has(.preview-opening button){overflow:auto;pointer-events:auto}
+.topic-preview .preview-phone-controls,.phone-header-right > .preview-draft{display:none}
 @media (max-width:760px),(pointer:coarse){
   #outline .ol-folder-loading:not([hidden]){height:var(--rail-touch-row);line-height:var(--rail-touch-row)}
   .topic-preview{padding-top:calc(1.2rem + 56px)}
+  .topic-preview .preview-phone-controls{
+    display:flex;position:absolute;inset:1.2rem 0 auto;justify-content:flex-end;gap:8px;
+    align-items:center;block-size:52px;--phone-control-fill:var(--soft)
+  }
+  @media (prefers-color-scheme:dark){
+    .topic-preview .preview-phone-controls{--phone-control-fill:#2b3538}
+  }
+  :root[data-look=black] .topic-preview .preview-phone-controls{--phone-control-fill:#1b1b1b}
+  .preview-phone-controls > span,.phone-header-right > #phone-note[hidden] + .preview-draft{
+    display:grid;place-items:center;width:44px;height:44px;border-radius:50%;
+    color:var(--ink);background:var(--phone-control-fill);pointer-events:auto;touch-action:manipulation
+  }
+  .phone-header-right[data-note-slot]{min-inline-size:96px;justify-content:flex-end}
+  .preview-phone-controls svg,.phone-header-right > .preview-draft svg{inline-size:22px;block-size:22px}
   /* Match the landed title beside the open-dossier count. A single line
      sits at the bottom of the touch target. Two lines fill it naturally. */
   .topic-preview .preview-title{max-inline-size:calc(100% - 48px);min-height:44px;

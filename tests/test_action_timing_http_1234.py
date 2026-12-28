@@ -9,6 +9,32 @@ import test_http
 
 
 class ActionTimingHTTP(test_http.HTTPContractTests):
+    def test_only_the_successful_opening_runner_sends_cache_flags(self):
+        from aim_next.topic_open_timing import begin_cache_pass
+
+        payload = {"name": "topic_opening", "args": {"topic_id": "private-topic"}}
+        answer = {"instance_id": "new-test", "items": []}
+
+        def view(actor, name, args):
+            first = begin_cache_pass()
+            first.front = "miss"
+            first.lookup_exchange("hit")
+            first.lookup_exchange("miss")
+            begin_cache_pass().front = "hit"
+            return answer
+
+        with mock.patch.object(self.store, "view", view):
+            status, headers, raw = self.request("/api/view", payload)
+            self.assertEqual((status, json.loads(raw)), (200, answer))
+            self.assertEqual(headers["X-AIM-Opening-Cache"], "miss/mixed hit/bypass")
+            self.assertIn("aim_store", headers["Server-Timing"])
+            answer["error"] = {"code": "FORBIDDEN"}
+            self.assertNotIn("X-AIM-Opening-Cache", self.request("/api/view", payload)[1])
+            del answer["error"]
+        with mock.patch.object(self.server.shared_reads, "read", return_value=answer):
+            self.assertNotIn("X-AIM-Opening-Cache", self.request("/api/view", payload)[1])
+        self.assertNotIn("X-AIM-Opening-Cache", self.request("/api/view", dict(payload, name="topic"))[1])
+
     def test_request_reports_only_bounded_server_spans_and_static_assets_do_not_inherit_them(self):
         status, headers, _body = self.request('/api/view?__aim_timing=request-one', {"name": "topic", "args": {}})
         self.assertEqual(status, 200)
