@@ -3016,14 +3016,14 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         const target = reader || document.querySelector(
           '#messages .waiting-landing:is(.message-card[data-id="${q.id}"], [data-question-source="${q.id}"])');
         const words = ${JSON.stringify(q.body)};
-        if (!target?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
-            !target.textContent.includes(words)) return false;
+        const visible = el => el?.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        if (!visible(target) || !target.textContent.includes(words)) return false;
         // Check the actual question where the app left it. A lit card's padding
         // can be visible while its words are clipped or behind a sticky bar.
         const text = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
         for (let node; (node = text.nextNode());) {
           const at = node.data.indexOf(words);
-          if (at < 0 || node.parentElement.closest('[hidden], .sr-only')) continue;
+          if (at < 0 || node.parentElement.closest('[hidden], .sr-only') || !visible(node.parentElement)) continue;
           const range = new Range();
           range.setStart(node, at);
           range.setEnd(node, at + words.length);
