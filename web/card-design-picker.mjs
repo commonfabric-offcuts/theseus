@@ -1,4 +1,5 @@
 import { cardDesignFamilies, isCardDesign, paintDesignedCard } from './designed-card.mjs';
+import { paintAttribute, paintValue } from './repaint.mjs';
 import { cardImages, dropCardImages } from './card-images.mjs';
 import { cardDesignCrops, DESIGN_FAMILY_WORDS, DESIGN_STEERS, isNewsDraft, photoCanCrop, rollCardDesigns } from './card-design-roll.mjs';
 
@@ -154,8 +155,8 @@ export class CardDesignPicker {
     const beside = this.wide.matches && !inline && !this.dockOwner?.classList.contains('notebook-docked');
     const host = beside ? this.preview : this.mobile;
     if (this.previewArt.parentElement !== host) host.append(this.previewArt);
-    this.preview.hidden = !beside || this.panel.hidden;
-    this.mobile.hidden = beside || this.panel.hidden;
+    paintValue(this.preview, 'hidden', !beside || this.panel.hidden);
+    paintValue(this.mobile, 'hidden', beside || this.panel.hidden);
   };
 
   get selected() {
@@ -233,20 +234,16 @@ export class CardDesignPicker {
     const active = Boolean(this.current);
     const enabled = active && this.enabled();
     if (this.toggle) {
-      this.toggle.hidden = !active;
-      this.toggle.disabled = this.readOnly;
-      this.toggle.setAttribute('aria-pressed', String(enabled));
+      paintValue(this.toggle, 'hidden', !active);
+      paintValue(this.toggle, 'disabled', this.readOnly);
+      paintAttribute(this.toggle, 'aria-pressed', String(enabled));
       const inline = this.current?.inline === true;
       const words = inline ? '✦' : (enabled ? '✦ Design: on' : '✦ Design: off');
       if (this.toggle.textContent !== words) this.toggle.textContent = words;
-      if (inline) {
-        this.toggle.setAttribute('aria-label', 'Design this message');
-      } else {
-        this.toggle.removeAttribute('aria-label');
-      }
+      paintAttribute(this.toggle, 'aria-label', inline ? 'Design this message' : null);
     }
-    this.panel.hidden = !enabled;
-    this.large.hidden = !enabled;
+    paintValue(this.panel, 'hidden', !enabled);
+    paintValue(this.large, 'hidden', !enabled);
     this.placePreview();
     if (!enabled) {
       if (this.last != null) {
@@ -270,9 +267,9 @@ export class CardDesignPicker {
         return option;
       }));
     }
-    this.crop.hidden = allowed.length === 1;
-    this.crop.disabled = this.readOnly;
-    this.crop.value = this.selected.crop;
+    paintValue(this.crop, 'hidden', allowed.length === 1);
+    paintValue(this.crop, 'disabled', this.readOnly);
+    paintValue(this.crop, 'value', this.selected.crop);
     const doc = this.panel.ownerDocument;
     if (this.drawnChoices !== choices) {
       this.thumbnails.disconnect();
@@ -295,8 +292,8 @@ export class CardDesignPicker {
     const key = JSON.stringify(inputs);
     for (const [slot, option] of [...this.grid.children].entries()) {
       const [render, select] = option.children;
-      select.disabled = this.readOnly;
-      select.setAttribute('aria-pressed', String(slot === index));
+      paintValue(select, 'disabled', this.readOnly);
+      paintAttribute(select, 'aria-pressed', String(slot === index));
       const design = this.allowedDesign(choices[slot]);
       if (render.design !== design || render.key !== key || this.last === null) {
         this.paint(render, design, key);
@@ -309,17 +306,17 @@ export class CardDesignPicker {
     this.last = key;
     const { name, why } = DESIGN_FAMILY_WORDS[this.selected.family];
     const { face, crop } = this.selected;
-    this.reason.textContent = `Why ${name}? ${why} ${faceWords(face)} · ${cropWords[crop]}`;
-    this.familyLock.setAttribute('aria-pressed', String(lockFamily));
-    this.paletteLock.setAttribute('aria-pressed', String(lockPalette));
-    this.dial.value = String(loudness);
-    this.dial.setAttribute('aria-valuetext', ['Quiet', 'Balanced', 'Loud'][loudness]);
-    this.reroll.textContent = choices.length === 6 ? '⟳ Six more' : '⟳ Roll again';
-    this.reroll.disabled = this.readOnly;
+    paintValue(this.reason, 'textContent', `Why ${name}? ${why} ${faceWords(face)} · ${cropWords[crop]}`);
+    paintAttribute(this.familyLock, 'aria-pressed', String(lockFamily));
+    paintAttribute(this.paletteLock, 'aria-pressed', String(lockPalette));
+    paintValue(this.dial, 'value', String(loudness));
+    paintAttribute(this.dial, 'aria-valuetext', ['Quiet', 'Balanced', 'Loud'][loudness]);
+    paintValue(this.reroll, 'textContent', choices.length === 6 ? '⟳ Six more' : '⟳ Roll again');
+    paintValue(this.reroll, 'disabled', this.readOnly);
     for (const control of [this.familyLock, this.paletteLock, this.dial, ...this.steers.map(option => option.control)]) {
-      control.disabled = this.readOnly;
+      paintValue(control, 'disabled', this.readOnly);
     }
-    for (const option of this.steers) option.control.setAttribute('aria-pressed', String(option.id === steer));
+    for (const option of this.steers) paintAttribute(option.control, 'aria-pressed', String(option.id === steer));
     if (this.current.hasWriting) this.rememberDesign();
   }
 

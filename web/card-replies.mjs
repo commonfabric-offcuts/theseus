@@ -1,3 +1,4 @@
+import { isDismissOnlyMessage } from './question-state.mjs';
 import { timingCall } from './action-timing.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { revealCardReply } from './compose-bar.mjs';
@@ -119,7 +120,10 @@ export class CardReplies {
       let load = this.loads.get(id);
       if (!load) {
         load = this.registry.initializeCard({ kind: 'message', id }, destination ?? this.topic(), timing).then(async p => {
-          if (!p || !card.isConnected || this.disposed || this.registry.disposed || this.loads.get(id) !== load || !canOpen()) {
+          // A restored draft or a window can reach this path without the feed button.
+          // The cover's own question field still uses a private composer for handoff.
+          if (!p || !card.isConnected || this.disposed || this.registry.disposed || this.loads.get(id) !== load || !canOpen() ||
+              (!coverOnly && isDismissOnlyMessage(p.source, this.registry.bootstrap?.actor))) {
             if (p && this.registry.cards.get(id) === p && this.registry.current !== p) this.registry.cards.delete(id);
             return null;
           }
