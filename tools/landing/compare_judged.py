@@ -1225,8 +1225,17 @@ def _completeness_problems(ev: RunEvidence, merged: dict[str, dict], side: str) 
             problems.append(f"{side} missing planned shard(s): {', '.join(missing_shards[:6])}")
     for name, info in sorted(merged.items()):
         parts = info["browser_parts"]
-        if parts and parts != [1, 2]:
-            problems.append(f"{side} {name} incomplete browser_parts {parts} (expected [1, 2])")
+        planned = {f"check-{i}": job["browser_parts"][name] for i, job in enumerate(ev.planned_shards)
+                   if isinstance(job, dict) and isinstance(job.get("browser_parts"), dict) and name in job["browser_parts"]}
+        if planned or parts or any("browser_part" in step for _, step in ev.step_entries[name]):
+            try:
+                entries = [(shard, browser_parts.selection_of(step["browser_part"]))
+                           for shard, step in ev.step_entries[name]]
+                browser_parts.complete(name, [selection for _, selection in entries])
+                if ev.planned_shards and (len(entries) != len(planned) or dict(entries) != planned):
+                    problems.append(f"{side} {name} browser_parts differ from plan")
+            except (KeyError, TypeError, ValueError):
+                problems.append(f"{side} {name} incomplete browser_parts {parts}")
     if ev.python_shard_indices:
         totals = {tot for _, tot in ev.python_shard_indices}
         if len(totals) != 1:

@@ -296,44 +296,45 @@ format described above remains separate legacy behavior.
 
 The Checks workflow passes `--quarantine-at event` to every shard, and its combine job keeps the whole run's `passed` raw while it writes `quarantine` (`at`, the bases the shards read, `held`, `green`) and exits 0 when the run passed or is green: every required step is present, no browser shard was cancelled, every shard's checkout unchanged, every shard read the same base, and each failed step's record is green, not refused, names no case it does not hold, and has `held` exactly its failed cases, at least one. A shard refused before running leaves a summary with no commit and no steps; its steps stay missing. Every other shard's summary must name the one commit checked. Cancelled browser jobs retain their logged results as described below. The combined summary's `jobs`, `missing_jobs` and `missing` name the planned jobs and absent results even if a cancelled job published nothing. Python's single required result needs every planned partition with disjoint files; its count is the sum of those partitions, and a missing partition leaves `python-units` missing. The plan contributes required names independently of surviving summaries.
 
-### Browser shard minutes (item 666)
+### Browser shard minutes
 
-The plan deals browser steps largest first onto the lightest of four shards,
-using `.github/check-weights.json`. Each weight is the maximum finished step
-time from Checks runs 44007172971, 44044963750 and 44099688612 (17 November's
-brief, consecutive step-result timestamps); `sources` lists each step's run
-and minutes. The cancelled run contributes only steps it finished. The 48
-browser steps total 200.9 minutes and deal to 50.3, 50.2, 50.2 and 50.2,
-within five minutes of the 50.225-minute even split. `native-reading`,
-`native-rail`, `native-webkit-reading` and `native-compose` each have their own
-shard. A fifth long step goes onto the lightest shard when its turn comes:
-with only four shards, some long steps must then share one (today
-`native-webkit-rail` shares with `native-compose`). Ties retain step order and
-choose the first lightest shard, making a plan reproducible.
+Full hosted Checks use 16 browser jobs. The planner deals the longest work
+first to the lightest job that does not already run that mode. Ties keep
+registration order and choose the first eligible job. Scoped checks and
+small plans below 12 jobs keep whole modes. Unmeasured modes use the upper
+median of whole-mode weights, or one minute without samples.
 
-The same deal accepts a scoped selection or a small fix's selected browser
-steps; the selection owns which steps run, and the weights own where they run.
-Empty shards are omitted. An unmeasured step takes the upper median of all
-measured weights (1.1 minutes today), or 1 minute with no measurements. That
-keeps it in the run without treating an unknown duration as zero; update its
-weight from the next full run.
+Rail and Notebook keep their two reviewed parts. Reading uses four parts
+per engine. In `.github/check-weights.json`, each `browser_groups` entry
+names a hosted run, the part count and the seconds spent in each contiguous
+group. The first group begins at the start of the inventory. Each later group
+starts at a unique case prefix reviewed in `tools/browser_parts.py`. To add
+a mode using the persistence or WebKit harness, register its independent
+prefixes in `GROUP_STARTS` and supply matching groups and a part count in
+the weights file. Keep cases that share setup together. The planner
+minimizes the longest part
+without reordering cases or dividing groups. It rounds each part up to a
+tenth of a minute and adds 0.5 minutes for setup. The `minutes` and `sources`
+entries retain whole-mode and historical two-part measurements.
 
-Each browser matrix entry carries its `minutes`, `timeout_minutes` and
-`timeout_source`: the ceiling of the longest dealt total plus half,
-`ceil(longest * 1.5)`, or 76 minutes for today's full selection. The runner
-reads that matrix field; a scoped selection recomputes it. Python partitions,
-Node and deploy refusals use their measured limits
-([unit-shards.md](unit-shards.md)); wake replay keeps 45 minutes. These
-eleven jobs can queue under an account's concurrent-job cap.
+To refresh a group, use a complete run with matching inventories. Sum
+consecutive case starts through final cleanup in Chromium's `phases.json`
+and result `ms` in WebKit's `native.json`. Record the group counts and seconds
+in the weights file. Record the run, tested commit, step times and case counts in
+`tests/fixtures/browser-step-minutes.json`. The planner tests check each
+engine against its native registrations.
 
-The combined summary's `required` includes both the plan's steps and those
-named by the shard summaries. Every planned step with no result is named in
-`failed` and printed as `missing`, including every unreached step of a cancelled or
-refused shard, even when surviving summaries name only their own steps. A
-missing step makes both raw and quarantine verdicts red. The deploy still
-checks the required step inventory independently. The next merged train's
-full run is the wall-clock acceptance: all four browser jobs must finish
-inside their derived limits and within five minutes of an even split.
+Each part enumerates the whole mode and executes one slice. The plan,
+browser report and combined summary must agree on the cuts and indices.
+Missing or conflicting parts leave the mode incomplete. Prior two-part
+receipts still use integer indices and one split. Browser jobs keep the
+workflow's 100-minute limit. Python, Node and deploy refusals use their
+[measured limits](unit-shards.md), and replay keeps 45 minutes.
+
+Plan and check jobs retain full Git history for event parents, quarantine
+policy, navigation and message editing. The 1 MiB blob filter defers large
+historical file contents until requested. The combine job needs only the
+checked-out tree and downloaded evidence.
 
 When a browser job is cancelled at its limit, combine uses GitHub's
 [workflow-job log API](https://docs.github.com/en/rest/actions/workflow-jobs#download-job-logs-for-a-workflow-run)

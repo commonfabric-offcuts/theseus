@@ -441,7 +441,7 @@ def ran_whole(step):
         from tools import browser_parts
         try:
             return all(isinstance(part.get('argv'), list) and part['argv'][1] == native.harness
-                       and part['argv'][4:] == [*native.flags, '', str(part['browser_part']['index'])]
+                       and part['argv'][4:] == [*native.flags, '', browser_parts.argument(browser_parts.selection_of(part['browser_part']))]
                        for part in parts) and browser_parts.join(step['name'], parts) == step
         except (KeyError, TypeError, ValueError, IndexError):
             return False
@@ -594,7 +594,7 @@ def combine_unit_results(docs, plan, receipts):
             present = sorted(s['name'] for s in doc.get('steps', [])) == sorted(job['steps'].split(','))
             assignments = job.get('browser_parts', {})
             if present and (assignments or any('browser_part' in result for result in doc['steps'])):
-                observed = {result['name']: result['browser_part'].get('index')
+                observed = {result['name']: browser_parts.selection_of(result['browser_part'])
                             for result in doc['steps'] if isinstance(result.get('browser_part'), dict)}
                 present = observed == assignments
                 if present:
@@ -635,7 +635,7 @@ def combine_unit_results(docs, plan, receipts):
                           'shards': parts})
     steps = [step for step in steps if step['name'] not in split_modes]
     for name, parts_for_mode in sorted(native_parts.items()):
-        if len(parts_for_mode) == 2:
+        if len(parts_for_mode) == sum(name in job.get('browser_parts', {}) for job in plan):
             try:
                 steps.append(browser_parts.join(name, parts_for_mode))
             except (KeyError, TypeError, ValueError) as error:
@@ -705,11 +705,11 @@ def check(root, out, chrome, python, node, playwright=None, repeats=1, only=None
             raise Refused('--python-shard runs only python-units')
     from tools import browser_parts
     try:
-        halves = browser_parts.assignment(json.loads(os.environ.get('AIM_BROWSER_PARTS', '{}')), names)
+        assignments = browser_parts.assignment(json.loads(os.environ.get('AIM_BROWSER_PARTS', '{}')), names)
     except ValueError as error:
         raise Refused(str(error)) from error
-    if halves and only is None:
-        raise Refused('browser halves are named by an explicit shard plan')
+    if assignments and only is None:
+        raise Refused('browser parts are named by an explicit shard plan')
     if repeats < 1:
         raise Refused("--repeats is at least 1")
     skipped, ran_all, scoped_record = None, None, None
@@ -813,17 +813,17 @@ def check(root, out, chrome, python, node, playwright=None, repeats=1, only=None
             evidence = out / "native" / step.name
             evidence.mkdir(parents=True)
             argv = [node, step.harness, chrome, str(evidence)] + list(step.flags)
-            half = halves.get(name)
-            if half is not None:
-                argv += ['', str(half)]
+            selection = assignments.get(name)
+            if selection is not None:
+                argv += ['', browser_parts.argument(selection)]
             result = run(name, argv, root, out, lambda text: native_counts(step, evidence, text), step.harness,
                               playwright=playwright if step.harness in PLAYWRIGHT_HARNESSES else None)
-            if half is not None:
+            if selection is not None:
                 try:
                     report = json.loads((evidence / step.results).read_text())
                     part = report['browserPart']
-                    if [row['name'] for row in report['results']] != browser_parts.case_names(name, part, half):
-                        raise ValueError('executed cases differ from the assigned browser half')
+                    if [row['name'] for row in report['results']] != browser_parts.case_names(name, part, selection):
+                        raise ValueError('executed cases differ from the assigned browser part')
                     result['browser_part'] = part
                 except (OSError, KeyError, TypeError, ValueError) as error:
                     result['passed'] = False

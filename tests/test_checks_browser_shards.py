@@ -40,22 +40,22 @@ class BrowserShards(unittest.TestCase):
         with mock.patch.object(release_check, 'NATIVE_STEPS', release_check.NATIVE_STEPS if native is None else native):
             return check_plan.plan(ROOT, 'push', {}, 'a' * 40, int(count), measured['minutes'], measured)['shards']
 
-    def test_full_plan_deals_whole_modes_and_each_browser_half_with_configured_python_jobs(self):
+    def test_full_plan_deals_whole_modes_and_each_browser_part_with_configured_python_jobs(self):
         plan = self.plan()
         ordinary = [n for shard in plan if not shard.get('python_shard') for n in shard['steps'].split(',')]
         python_jobs = json.loads((ROOT / '.github/check-weights.json').read_text())['units']['python_shards']
         self.assertEqual(sum(bool(shard.get('python_shard')) for shard in plan), python_jobs)
-        self.assertEqual(len(plan), 15 + python_jobs + 3)  # Browser, Python, Node, deploy refusals and replay.
-        self.assertEqual(sorted(['python-units'] + ordinary), sorted([*release_check.REQUIRED, *browser_parts.MODES]))
+        self.assertEqual(len(plan), 16 + python_jobs + 3)  # Browser, Python, Node, deploy refusals and replay.
+        self.assertEqual(sorted(['python-units'] + ordinary), sorted([
+            *release_check.REQUIRED, *browser_parts.MODES, *(['native-reading', 'native-webkit-reading'] * 2)]))
         browser = [shard for shard in plan if shard['name'].startswith('browser ')]
-        self.assertEqual(len(browser), 15)
+        self.assertEqual(len(browser), 16)
         self.assertEqual(browser_parts.planned_parts(browser), browser_parts.MODES)
         loads = self.browser_loads(browser)
         self.assertEqual([shard['minutes'] for shard in browser], loads)
-        for shard, load in zip(browser, loads):
-            # A mode that alone exceeds the target needs its own shard.
-            if load > 24:
-                self.assertEqual(len(shard['steps'].split(',')), 1, shard)
+        self.assertEqual(plan, self.plan())
+        self.assertLessEqual(max(loads), 30)
+        self.assertEqual(self.workflow.count('fetch-depth: 0\n          filter: blob:limit=1m'), 2)
 
     def test_scoped_rail_keeps_the_whole_mode_required_by_train_admission(self):
         base, head = 'a' * 40, 'b' * 40
@@ -68,10 +68,121 @@ class BrowserShards(unittest.TestCase):
         self.assertEqual(sum(job['steps'] == 'native-rail' for job in plan), 1)
 
     def browser_loads(self, shards):
-        weights = json.loads((ROOT / '.github/check-weights.json').read_text())['minutes']
-        return [round(sum(weights[f'{name}/{shard["browser_parts"][name]}']
-                          if name in shard.get('browser_parts', {}) else weights[name]
-                          for name in shard['steps'].split(',')), 1) for shard in shards]
+        weights = json.loads((ROOT / '.github/check-weights.json').read_text())
+
+        def minutes(name, part):
+            if not isinstance(part, dict):
+                return weights['minutes'][f'{name}/{part}' if part else name]
+            seconds, current = 0, 1
+            for group in weights['browser_groups'][name]['groups']:
+                if group['start'] in part['cuts']:
+                    current += 1
+                if current == part['index']:
+                    seconds += group['seconds']
+            return math.ceil(round(seconds, 3) / 6) / 10 + 0.5
+
+        return [round(sum(minutes(name, job.get('browser_parts', {}).get(name))
+                          for name in job['steps'].split(',')), 1) for job in shards]
+
+    def test_unequal_groups_balance_by_duration_not_count(self):
+        groups = [{'start': start, 'seconds': seconds}
+                  for start, seconds in zip(('', 'b', 'c', 'd', 'e', 'f'), (90, 30, 20, 40, 50, 40))]
+        for n, expected in [(3, ['b', 'e']), (4, ['b', 'c', 'e']), (6, list('bcdef'))]:
+            plan = check_plan.balanced_parts(groups, n)
+            self.assertEqual(plan, check_plan.balanced_parts(groups, n))
+            self.assertEqual([part for part, _ in plan],
+                             [{'index': i, 'cuts': expected} for i in range(1, n + 1)])
+        for n in (0, 1, 7, True):
+            with self.assertRaises(ValueError):
+                check_plan.balanced_parts(groups, n)
+
+    def test_another_registered_mode_can_change_part_count_without_changing_the_planner(self):
+        weights = json.loads((ROOT / '.github/check-weights.json').read_text())
+        mode = 'native-colors'
+        starts = ('colors second', 'colors third', 'colors fourth', 'colors fifth')
+        config = weights['browser_groups'][mode] = {
+            'parts': 3, 'groups': [{'start': start, 'seconds': 100} for start in ('', *starts)]}
+
+        def plan():
+            return check_plan.plan(ROOT, 'push', {}, 'a' * 40, 16, weights=weights)['shards']
+
+        with self.assertRaisesRegex(ValueError, 'unreviewed browser groups'):
+            plan()
+        with mock.patch.dict(browser_parts.GROUP_STARTS, {mode: starts}):
+            for n in (3, 5):
+                config['parts'] = n
+                jobs = plan()
+                self.assertIn(mode, browser_parts.planned_parts(jobs))
+                self.assertEqual(sum(mode in job['steps'].split(',') for job in jobs), n)
+                self.assertEqual(jobs, plan())
+
+    def test_native_harness_partitions_the_real_reading_inventory_once_per_engine(self):
+        plan = self.plan()
+        for engine, mode in [('chrome', 'native-reading'), ('webkit', 'native-webkit-reading')]:
+            parts = [job['browser_parts'][mode] for job in plan if mode in job.get('browser_parts', {})]
+            self.assertEqual(len(parts), 4)
+            parts.sort(key=lambda part: part['index'])
+            script = r'''
+                import {readingChecks} from './tests/topic_reading_native.mjs';
+                import {nativeModePartition} from './tests/native_mode_partition.mjs';
+                const [engine, ...args] = process.argv.slice(1);
+                const names = [];
+                await readingChecks({engine, facts: {actor:'fixture-person'}, observations: [],
+                                     grant: engine === 'chrome' ? async () => {} : null,
+                                     check: async name => names.push(name)});
+                const parts = args.map(arg => {
+                    const p = nativeModePartition('--reading', arg);
+                    const selected = names.filter(name => p.accepts(name));
+                    p.verify();
+                    return {browserPart: p.evidence(), results: selected.map(name => ({name})),
+                            bodyCompleted: true, bodyError: null};
+                });
+                console.log(JSON.stringify({names, parts}));
+            '''
+            result = subprocess.run(['node', '--input-type=module', '-e', script, engine,
+                                     *map(browser_parts.argument, parts)], cwd=ROOT, check=True,
+                                    text=True, capture_output=True)
+            actual = json.loads(result.stdout)
+            names = actual['names']
+            self.assertEqual(len(set(names)), len(names))
+            native = next(step for step in release_check.NATIVE_STEPS if 'native-' + step.name == mode)
+            checked = []
+            for part, report in zip(parts, actual['parts']):
+                step = {'browser_part': report['browserPart'], 'argv': [
+                    'node', native.harness, 'chrome', 'out', *native.flags, '', browser_parts.argument(part)]}
+                reviewed = browser_parts.reviewed_cases(mode, step, part, native, report,
+                                                       [{'name': name} for name in names])
+                self.assertTrue(reviewed)
+                checked.extend(row['name'] for row in reviewed)
+                report['results'].append(report['results'][0])
+                with self.assertRaises(ValueError):
+                    browser_parts.reviewed_cases(mode, step, part, native, report, [{'name': n} for n in names])
+            self.assertEqual(checked, names)
+            # A different inventory with the same size must not silently
+            # count as the same prepared slice.
+            report['results'].pop()
+            report['browserPart']['inventory'][0] += ' changed'
+            with self.assertRaises(ValueError):
+                browser_parts.reviewed_cases(mode, step, part, native, report, [{'name': n} for n in names])
+
+    def test_consistent_assignments_and_receipts_are_required_even_with_matching_counts(self):
+        mode = 'native-reading'
+        cuts = list(browser_parts.GROUP_STARTS[mode][:2])
+        names = ['first', *cuts, 'last']
+        parts = [{'index': index, 'cuts': cuts} for index in (1, 2, 3)]
+        jobs = [{'steps': mode, 'browser_parts': {mode: part}} for part in parts]
+        self.assertEqual(browser_parts.planned_parts(jobs), {mode})
+        for plan in (jobs[:2], jobs + jobs[:1], jobs + [{'steps': mode}],
+                     [dict(jobs[0], steps=mode + ',' + mode), *jobs[1:]]):
+            with self.assertRaises(ValueError):
+                browser_parts.planned_parts(plan)
+        for wrong in (dict(parts[0], index=True), dict(parts[0], cuts=cuts[::-1]),
+                      dict(parts[0], cuts=['unreviewed']), dict(parts[0], cuts=[cuts[0]] * 2)):
+            with self.assertRaises(ValueError):
+                browser_parts.assignment({mode: wrong}, [mode])
+        for inventory in (names[::-1], names[1:], names + ['last'], names + [cuts[0] + ' again'], names[:2]):
+            with self.assertRaises(ValueError):
+                browser_parts.case_names(mode, dict(parts[0], inventory=inventory), parts[0])
 
     def test_plan_estimate_and_workflow_caps(self):
         plan = self.plan()
@@ -111,6 +222,22 @@ class BrowserShards(unittest.TestCase):
                                         'minutes': math.ceil(measured['seconds'] / 6) / 10})
                 self.assertEqual(weights['sources'][key], samples)
                 self.assertEqual(weights['minutes'][key], max(row['minutes'] for row in samples) + 0.5)
+
+    def test_measured_groups_match_each_hosted_inventory(self):
+        weights = json.loads((ROOT / '.github/check-weights.json').read_text())
+        for mode, config in weights['browser_groups'].items():
+            run = self.samples[config['run']]
+            groups = config['groups']
+            self.assertEqual([g['start'] for g in groups], ['', *browser_parts.GROUP_STARTS[mode]])
+            parts = [row for key, row in run.get('parts', {}).items() if key.startswith(mode + '/')]
+            if parts:
+                cases = sum(row['cases'] for row in parts)
+            else:
+                cases = run['mode_cases'][mode]
+            self.assertEqual(sum(g['cases'] for g in groups), cases)
+            # Case timings exclude each producer's fixture startup and teardown.
+            self.assertAlmostEqual(sum(g['seconds'] for g in groups), run['mode_seconds'][mode],
+                                   delta=30 * max(1, len(parts)))
 
     def test_an_unmeasured_step_is_dealt_at_the_upper_median_and_never_dropped(self):
         new = release_check.NativeStep('unmeasured', '', (), '')
@@ -157,13 +284,16 @@ class BrowserShards(unittest.TestCase):
                        'started_at': '2026-11-17T00:00:00Z', 'finished_at': '2026-11-17T00:01:00Z'}
                 for step in doc['steps']:
                     name = step['name']
-                    half = shard.get('browser_parts', {}).get(name)
-                    if half:
-                        boundary = browser_parts.BOUNDARIES[name]
-                        inventory = ['First native case', boundary + ' second']
-                        step.update(tool='browser harness', counts={'tests': 1, 'pass': 1, 'fail': 0,
+                    selection = shard.get('browser_parts', {}).get(name)
+                    if selection:
+                        cuts = selection['cuts'] if isinstance(selection, dict) else [browser_parts.BOUNDARIES[name]]
+                        inventory = ['First native case', *(cut + ' next' for cut in cuts)]
+                        detail = selection if isinstance(selection, dict) else {'index': selection, 'split': 1}
+                        native = next(s for s in release_check.NATIVE_STEPS if 'native-' + s.name == name)
+                        step.update(tool=native.harness, argv=['node', native.harness, 'chrome', 'out',
+                                    *native.flags, '', browser_parts.argument(selection)], counts={'tests': 1, 'pass': 1, 'fail': 0,
                                     'failed': [], 'browser_closed': True},
-                                    browser_part={'index': half, 'inventory': inventory, 'split': 1},
+                                    browser_part=dict(detail, inventory=inventory),
                                     started_at=doc['started_at'], finished_at=doc['finished_at'])
                 if shard.get('python_shard'):
                     part, total = map(int, shard['python_shard'].split('/'))
@@ -201,11 +331,12 @@ class BrowserShards(unittest.TestCase):
             self.provenance = json.loads((root / 'provenance.json').read_text())
             return ended.exception.code, summary, json.loads(printed.getvalue()), plan
 
-    def test_a_half_never_reports_the_entire_browser_mode(self):
+    def test_missing_or_duplicate_parts_never_report_the_entire_browser_mode(self):
         plan = self.plan()
         for mode in ('native-rail', 'native-reading', 'native-webkit-reading'):
             with self.subTest(mode=mode):
-                missing_index = next(i for i, job in enumerate(plan) if job.get('browser_parts', {}).get(mode) == 2)
+                indices = [i for i, job in enumerate(plan) if mode in job.get('browser_parts', {})]
+                missing_index = indices[-1]
                 code, summary, printed, _ = self.combine(absent=(missing_index,), plan=plan)
                 self.assertEqual(code, 1)
                 self.assertIn(mode, printed['missing'])
@@ -213,11 +344,14 @@ class BrowserShards(unittest.TestCase):
                 code, summary, _, _ = self.combine(plan=plan)
                 self.assertEqual(code, 0)
                 combined = next(step for step in summary['steps'] if step['name'] == mode)
-                self.assertEqual(combined['counts']['tests'], 2)
-                self.assertEqual([step['browser_part']['index'] for step in combined['browser_parts']], [1, 2])
+                self.assertEqual(combined['counts']['tests'], len(indices))
+                self.assertTrue(release_check.ran_whole(combined))
+                self.assertEqual([step['browser_part']['index'] for step in combined['browser_parts']],
+                                 list(range(1, len(indices) + 1)))
                 invalid_plan = [dict(job) for job in plan]
-                invalid_plan[missing_index]['browser_parts'] = {**plan[missing_index]['browser_parts'], mode: 1}
-                with self.assertRaisesRegex(ValueError, 'two planned halves'):
+                invalid_plan[missing_index]['browser_parts'] = {
+                    **plan[missing_index]['browser_parts'], mode: plan[indices[0]]['browser_parts'][mode]}
+                with self.assertRaises(ValueError):
                     browser_parts.planned_parts(invalid_plan)
 
     def cancellation(self):
