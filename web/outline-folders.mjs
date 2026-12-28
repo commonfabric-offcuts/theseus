@@ -175,6 +175,7 @@ export class OutlineFolders {
       if (open && row.body.hidden) needsRead = true;
       row.body.hidden = !open;
       row.button.setAttribute('aria-expanded', String(open));
+      row.box.toggleAttribute('data-folder-open', open);
       row.box.toggleAttribute('data-folder-fresh', Boolean(facts?.unread));
       row.box.toggleAttribute('data-folder-waiting', waiting > 0);
       row.name.textContent = row.folder.name;

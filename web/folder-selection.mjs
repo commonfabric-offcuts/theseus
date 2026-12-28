@@ -193,6 +193,7 @@ export class FolderSelection {
       if (!this.pending.folderDraft) this.say(this.busy ? 'Checking the folder change…' : this.unconfirmedWords());
       this.recover();
     }
+    this.folderDrafts?.forEach(draft => { if (draft.placement) void this.placeFolderDraft(draft); });
     this.runDeferredRename();
   }
 
@@ -911,18 +912,36 @@ export class FolderSelection {
     this.undoNotice = { words, change, expires: Date.now() + UNDO_MS };
     this.keep();
     this.presentUndo();
+    draft.placement = { change, result: answer.result };
+    await this.placeFolderDraft(draft);
+  }
+
+  async placeFolderDraft(draft) {
+    const { placement, outcome, parentId } = draft;
     const handles = this.outline.handles;
-    await this.refresh(outcome, answer.result);
-    if (!this.folderDrafts.has(draft)) return;
     const current = this.outline.outcomes.get(outcome.id);
-    if (current && handles === this.outline.handles && !change.undone) {
+    if (!placement || placement.placing || !current || !this.folderDrafts.has(draft) || !this.admits(handles)) return;
+    const owns = () => this.outline.handles === handles && this.admits(handles) &&
+      this.outline.outcomes.get(outcome.id) === current && this.folderDrafts.has(draft) && !placement.change.undone;
+    placement.placing = true;
+    this.activeSubmissions++;
+    try {
+      await this.refresh(current, placement.result);
+      if (!owns()) return;
       const after = draft.after.flatMap(node => node.dataset.folderId ? [rowKey('folder', node.dataset.folderId)] : []);
-      await this.outline.placeBeside(current, parentId, 'folder', folder.id, { after, force: true });
+      await this.outline.placeBeside(current, parentId, 'folder', draft.row.folder.id, { after, current: owns, force: true });
+      if (!owns()) return;
+      draft.placement = null;
+      draft.placed = true;
+      this.queueFolderName(draft);
+      this.finishFolderDraft(draft);
+    } finally {
+      placement.placing = false;
+      this.activeSubmissions--;
+      // Bind may have arrived while the old read was still winding down.
+      if (this.outline.handles !== handles && draft.placement) void this.placeFolderDraft(draft);
+      this.runDeferredRename();
     }
-    if (!this.folderDrafts.has(draft)) return;
-    draft.placed = true;
-    this.queueFolderName(draft);
-    this.finishFolderDraft(draft);
   }
 
   changeFolder(mode, outcome, row) {
