@@ -875,8 +875,12 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       const mark = row => {
         if (!row?.getClientRects().length) return null;
         const pip = row.querySelector('.rail-pip');
-        return { visible: !!pip?.getClientRects().length && getComputedStyle(pip).visibility === 'visible',
-          lands: pip?.dataset.lands ?? null, words: row.querySelector('.rail-pip + .sr-only')?.textContent ?? '' };
+        const spoken = row.querySelector('.rail-pip + .sr-only');
+        const visible = el => el?.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        // The pip is decorative. Only its sibling supplies the spoken count.
+        const box = pip?.getBoundingClientRect();
+        return { visible: !!(box?.width && box.height && visible(pip)), lands: pip?.dataset.lands ?? null,
+          words: visible(spoken) && !spoken.closest('[hidden], [inert], [aria-hidden="true" i]') ? spoken.textContent : '' };
       };
       const topic = group.querySelector('.ol-topics a[data-topic-id="rail-count-t"]');
       return { open: group.hasAttribute('data-open'), name: mark(group.querySelector('.ol-name')),
