@@ -239,7 +239,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose(); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose(); openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   connectionNotice: text => {
     if (!releaseToasts) return false;
     releaseToasts.transport('opening', text, () => {
@@ -4175,12 +4175,24 @@ function exchangePlaceholder(item) {
   return entry;
 }
 
+// A pop-out moves the entry out of the feed. The Reader can show its own
+// designed copy. Release only outgoing targets and leave their DOM for restore.
+function retireFeedPictures(ids) {
+  const options = { retiring: true };
+  for (const id of ['messages', 'message-windows', 'reader']) {
+    const root = ids.get(id);
+    if (!root) continue;
+    for (const card of root.querySelectorAll('[data-designed]')) clearDesignedCard(card, options);
+    dropCardImages(root, options);
+  }
+}
+
 // A pin owns its own copy. It need not be in the feed's loaded message window.
 function paintPinnedCard(card, item, current) {
-  const release = () => {
-    dropCardDocuments(card);
-    clearDesignedCard(card);
-    dropCardImages(card);
+  const release = options => {
+    dropCardDocuments(card, options);
+    clearDesignedCard(card, options);
+    dropCardImages(card, options);
   };
   try {
     paintCardColor(card, item, bootstrap.actor, colorShown);
@@ -5028,11 +5040,12 @@ const movedDossiers = new MovedDossiers({ doc: document, actorName: displayActor
 // URLs belong to the card. An unrelated Reader releases none of these files.
 const cardDocumentStates = new Map();
 const cardDocumentKey = item => JSON.stringify([item.id, revisionOf(item), item.attachments ?? []]);
-function dropCardDocuments(root = null) {
+function dropCardDocuments(root = null, { retiring = false } = {}) {
   for (const [card, state] of cardDocumentStates) if (!root || root === card || root.contains(card)) {
     state.active = false;
     for (const release of state.downloads) release();
-    state.strip.remove(); cardDocumentStates.delete(card);
+    if (!retiring) state.strip.remove();
+    cardDocumentStates.delete(card);
   }
 }
 function paintCardDocuments(card, item, pinCurrent) {

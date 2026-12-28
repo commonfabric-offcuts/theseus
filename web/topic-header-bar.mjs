@@ -201,6 +201,7 @@ export class TopicHeaderBar {
     // The title scrolls away. The bar's sticky containing block is the full page.
     this.header.after(this.pinEdge, this.bar);
     this.pinObserver = new this.win.IntersectionObserver(entries => {
+      if (!this.active) return;
       const entry = entries.at(-1);
       this.setPinned(this.visible && entry.boundingClientRect.top < 0);
     }, { threshold: 1 });
@@ -906,7 +907,7 @@ export class TopicHeaderBar {
     if (focus) this.more?.focus({ preventScroll: true });
   }
 
-  dispose() {
+  dispose({ retiring = false } = {}) {
     this.phoneQuery.removeEventListener?.('change', this.switchMedia);
     this.desktopQuery.removeEventListener?.('change', this.switchMedia);
     if (!this.bar) return;
@@ -916,11 +917,12 @@ export class TopicHeaderBar {
     this.cancelRosterMotion();
     this.stopOutside?.();
     this.pinObserver?.disconnect();
-    this.cancelFitProbes();
+    if (retiring) this.fitProbes = null; // disconnect below releases the probes along with the tray.
+    else this.cancelFitProbes();
     this.resize.disconnect();
     this.typeObserver.disconnect();
     this.doc.fonts?.removeEventListener('loadingdone', this.invalidateTypeFit);
-    if (this.header.isConnected) {
+    if (!retiring && this.header.isConnected) {
       this.mount(false);
       this.peopleHome.remove();
       this.pinEdge.remove();
