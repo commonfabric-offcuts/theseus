@@ -31,8 +31,20 @@ export async function dossierLevel858Checks(
       const visible = (pg, id) => pg.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(id))})?.getClientRects().length)`);
       const position = async () => (await view('stack_positions', { topic_id: topic, message_ids: [ids.last] })).items[0].stack_position;
       await until(async () => await level(p) === 'open', 'ordinary dossier begins expanded');
-      assert.equal(await visible(p, ids.middle), true, 'an ordinary earlier reply is visibly expanded');
       const initialPosition = await position();
+      const revealMiddle = async () => {
+        if (await visible(p, ids.middle)) return;
+        const earlier = section + ' > .stack-replies > .stack-earlier.stack-run[aria-expanded="false"]';
+        await until(() => p.evaluate('Boolean(document.querySelector(' + JSON.stringify(earlier) + ')?.getClientRects().length)'),
+          'the open dossier shows its earlier replies control');
+        await centre(p, earlier);
+        await press(p, device, earlier);
+        await until(() => visible(p, ids.middle), 'the earlier replies control reveals the exact middle reply');
+        await until(() => p.evaluate('window.fetchesOut === 0'), 'earlier history disclosure settles');
+      };
+      await revealMiddle();
+      assert.deepEqual(await position(), initialPosition, 'earlier history disclosure leaves the saved dossier choice intact');
+      assert.deepEqual(await p.evaluate('window.level858'), [], 'earlier history disclosure sends no dossier level change');
       const foldedMessage = await control({ method: 'stack_act', sender: facts.actor, kind: 'message.fold',
         message_id: ids.first, operation_id: topic + '-individual-fold', args: { folded: true } });
       assert.equal(foldedMessage.status, 'committed');
@@ -79,7 +91,12 @@ export async function dossierLevel858Checks(
       }
       await p.send('Page.bringToFront');
       await until(async () => await level(p) === 'open', 'the first page learns the second session choice');
-      assert.equal(await visible(p, ids.middle), true, 'the other session\'s open choice visibly reveals earlier replies');
+      const reopened = await position();
+      assert.equal(reopened.level, 'open', 'the other session saved the open choice for this dossier');
+      const levelWrites = await p.evaluate('window.level858.length');
+      await revealMiddle();
+      assert.deepEqual(await position(), reopened, 'opening earlier history leaves the other session’s choice intact');
+      assert.equal(await p.evaluate('window.level858.length'), levelWrites, 'the first page sends no dossier level change');
 
       // Restore real Core writing, then type through the engine while another
       // session changes the dossier preference. A refresh must keep the exact
