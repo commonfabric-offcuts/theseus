@@ -107,7 +107,7 @@ export async function savedInlineReply851Checks(
         p = await open(topic, device, topic, ids.plain, init, undefined, q => q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] }));
         // The topic summary arrives separately above the card whose position we measure.
         await until(() => p.evaluate(`window.held851.length === 2 &&
-          Boolean(document.querySelector('#messages > [aria-label="Topic summary"]')?.getClientRects().length)`),
+          [...document.querySelectorAll('#feed-wheelhouse .wh-topic, #messages .wh-topic')].some(el => el.getClientRects().length)`),
           'the summary is in place while both real editor responses are held');
         // A real menu press and Escape return to the browser's reading target:
         // WebKit returns to main; Chrome restores the menu button. Preserve it.
