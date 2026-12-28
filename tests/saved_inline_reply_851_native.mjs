@@ -44,8 +44,12 @@ export async function savedInlineReply851Checks(
         return expected.every(([id, body]) => {
           const field = document.getElementById('reply-' + id + '-writing-body');
           const box = field?.getBoundingClientRect();
-          return box?.width > 0 && box.height > 0 && field.value === body &&
-            field.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+          if (!(box?.width > 0 && box.height > 0) || field.value !== body) return false;
+          // A transparent composer can leave the field itself at opacity 1.
+          for (let node = field; node; node = node.parentElement) {
+            if (getComputedStyle(node).opacity === '0') return false;
+          }
+          return field.checkVisibility({ visibilityProperty: true });
         });
       })()`), name + ': exact saved fields are visible for ' + keys.join(' and '));
       const replace = async (selector, text) => {
