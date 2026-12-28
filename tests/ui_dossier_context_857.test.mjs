@@ -581,7 +581,7 @@ for (const focus of ['visible', 'offscreen', 'opening']) {
         continue;
       }
       const pending = f.state.deferredArrivalFolds.get('m1');
-      assert.equal(pending?.focusId, 'm2');
+      assert.equal(pending?.readingId, 'm2');
       assert.deepEqual([...pending.ids].sort(), ['m1', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']);
       assert.equal(f.state.arrivalFolds.size, 0);
       assert.equal(section.querySelector('.stack-run'), run);
@@ -602,7 +602,7 @@ for (const focus of ['visible', 'offscreen', 'opening']) {
       fresh.add('m13');
       f.draw();
       const pending = f.state.deferredArrivalFolds.get('m1');
-      assert.equal(pending?.focusId, 'm2', 'a new arrival preserves the run while a selection replaces focus');
+      assert.equal(pending?.readingId, 'm2', 'a new arrival preserves the run while a selection replaces focus');
       assert.ok(pending.ids.has('m2') && !pending.ids.has('m3') && !pending.ids.has('m4'));
       assert.equal(section.querySelector('.stack-run'), run);
       assert.equal(f.state.arrivalFolds.size, 0);
@@ -617,6 +617,35 @@ for (const focus of ['visible', 'offscreen', 'opening']) {
     }
   });
 }
+
+test('2027 a drag across read replies can hold the first arrival without a focused card', () => {
+  const items = [message(1), ...Array.from({ length: 9 }, (_, i) =>
+    message(i + 2, 'm1', { author_id: i % 2 ? 'agent' : 'human' }))];
+  const arrivals = new Set();
+  const f = fixture(items, [], {}, { headerUnread: item => arrivals.has(item.id), arrivals });
+  f.state.levels.set('m1', 'open');
+  f.draw();
+  const section = f.state.sections.get('m1'), run = section.querySelector('.stack-run');
+  run.onclick();
+  const start = f.cards.get('m3'), end = f.cards.get('m4');
+  const selected = new Set([section, start, end]);
+  f.doc.activeElement = null;
+  f.doc.defaultView = { innerHeight: 900 };
+  end.getBoundingClientRect = () => ({ top: 400, height: 50, bottom: 450 });
+  f.doc.getSelection = () => ({ isCollapsed: false, rangeCount: 1, anchorNode: start, focusNode: end,
+    containsNode: node => selected.has(node), getRangeAt: () => ({ intersectsNode: node => selected.has(node) }) });
+  f.state.replyPlaces.set('m1', { arrivals, orderKey: 10, orderTie: 10, placeRevision: 0, asideRevision: 0 });
+  f.add(message(11, 'm1'));
+  arrivals.add('m11');
+  f.draw();
+  const pending = f.state.deferredArrivalFolds.get('m1');
+  assert.equal(pending?.readingId, 'm4');
+  assert.equal(pending.fromSelection, true);
+  assert.ok(pending.archive.has('m2') && !pending.archive.has('m3') && !pending.archive.has('m4'));
+  assert.equal(section.querySelector('.stack-run'), run);
+  assert.equal(run.getAttribute('aria-expanded'), 'true');
+  assert.equal(f.state.arrivalFolds.size, 0);
+});
 
 test('1541 an arrival cannot archive a read ask waiting on this reader', () => {
   const items = sample();

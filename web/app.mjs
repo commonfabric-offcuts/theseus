@@ -3645,10 +3645,10 @@ function applyDeferredRecordFolds(list, roots) {
 function releaseFocusedRecordFolds(list) {
   const state = stackState(list);
   for (const [root, fold] of state.deferredArrivalFolds) {
-    if (!fold.focusId) continue;
-    const entry = messageEntries.get(fold.focusId);
+    if (!fold.readingId) continue;
+    const entry = messageEntries.get(fold.readingId);
     const moved = readingGesture !== fold.gesture;
-    if (!moved && entry?.contains(document.activeElement)) continue;
+    if (!fold.fromSelection && !moved && entry?.contains(document.activeElement)) continue;
     // A gesture can start a selection across other cards after the snapshot.
     // Wait for the range to clear before replacing the expanded run.
     if (hasSelectedText(state.sections.get(root), list.ownerDocument.getSelection())) continue;
@@ -3656,7 +3656,11 @@ function releaseFocusedRecordFolds(list) {
     // Keep that card, or the just-released row on a plain blur.
     const active = entryOf(list, document.activeElement);
     if (active) fold.archive.delete(active.dataset.id);
-    const reading = active ?? (!moved && entry?.isConnected ? entry : null);
+    // A tap on the gutter releases the fold without scrolling. Keep the
+    // same row there, but yield to an actual change of reading position.
+    const samePlace = !moved || window.scrollY === fold.scrollY;
+    const prior = samePlace && entry?.isConnected && inView(entry) ? entry : null;
+    const reading = fold.fromSelection && !moved ? prior ?? active : active ?? prior;
     keepListAnchor(() => {
       applyDeferredRecordFolds(list, [root]);
       feedOf().arrange();
@@ -3691,8 +3695,9 @@ function afterRecordArrival(saved) {
   const newest = feedArrivals.sort((a, b) => Number(b.dataset.seq) - Number(a.dataset.seq))[0];
   for (const root of saved.roots) {
     const fold = state.deferredArrivalFolds?.get(root);
-    if (fold?.focusId) {
+    if (fold?.readingId) {
       fold.gesture = saved.gesture;
+      fold.scrollY = window.scrollY;
       saved.nearBottom = false;
     }
   }

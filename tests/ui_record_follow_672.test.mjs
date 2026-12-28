@@ -83,7 +83,7 @@ function nearBottom(withWindow = false) {
 
 test('2027 a gesture selecting other replies blocks the pending fold until the selection clears', () => {
   const page = nearBottom(), { context } = page;
-  const section = {}, fold = { focusId: 'r1', gesture: context.readingGesture, archive: new Set(['r2', 'r3']) };
+  const section = {}, fold = { readingId: 'r1', gesture: context.readingGesture, archive: new Set(['r2', 'r3']) };
   const state = { sections: new Map([['root', section]]), deferredArrivalFolds: new Map([['root', fold]]), arrivalFolds: new Map() };
   const selection = { isCollapsed: false, containsNode: (node, partial) => node === section && partial };
   const list = { ownerDocument: { getSelection: () => selection } };
@@ -101,6 +101,25 @@ test('2027 a gesture selecting other replies blocks the pending fold until the s
   context.releaseFocusedRecordFolds(list);
   assert.equal(paints, 1);
   assert.equal(state.deferredArrivalFolds.size, 0);
+  assert.equal(state.arrivalFolds.get('root'), fold);
+});
+
+test('2027 clearing a selection keeps its end reply as the anchor even if the drag left focus on its start', () => {
+  const { context } = nearBottom();
+  const start = { dataset: { id: 'r2' } }, end = { isConnected: true, contains: () => true };
+  const fold = { readingId: 'r3', fromSelection: true, gesture: context.readingGesture, archive: new Set(['r1']) };
+  const state = { sections: new Map([['root', {}]]), deferredArrivalFolds: new Map([['root', fold]]), arrivalFolds: new Map() };
+  context.messageEntries.set('r3', end);
+  context.document.activeElement = start;
+  context.entryOf = () => start;
+  context.inView = () => true;
+  context.stackState = () => state;
+  context.keepListAnchor = (paint, act, options) => {
+    assert.equal(options.replyOpening.node, end);
+    paint();
+  };
+  context.feedOf = () => ({ arrange() {} });
+  context.releaseFocusedRecordFolds({ ownerDocument: { getSelection: () => ({ isCollapsed: true }) } });
   assert.equal(state.arrivalFolds.get('root'), fold);
 });
 
