@@ -240,7 +240,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose(); openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: openRailDestination, retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose(); openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   connectionNotice: text => {
     if (!releaseToasts) return false;
     releaseToasts.transport('opening', text, () => {
@@ -14885,6 +14885,19 @@ function navigateDestination(target, still, title, started, opening, depart) {
   if (!shell.go(target, still, title, started, opening)) shell.leave(routeHref(target));
   return true;
 }
+function openRailDestination(target, title, options) {
+  if (topicAgents && !options?.popped && target.kind === 'topic' && target.message && !target.act &&
+      (target.land === 'dossier' || target.land === true)) {
+    // A title or unread badge chooses Feed. An older move waiting on a
+    // save must not take over after this click, even when Setup refuses it.
+    topicNavigation?.cancelPending();
+    // Local landings close Agents below, without restoring the old center.
+    // For another topic keep the pane and history intact until the move wins.
+    if (target.id !== topic.id && !mayLeaveTopicAgents(topicAgents)) return false;
+  }
+  return openDestination(target, title, null, false, options);
+}
+
 // from: the link pressed, which takes the focus back when the Reader closes.
 async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false, railMove = null, outcomeChoice = null, draftOpening = null } = {}) {
   const landing = ++landingSerial;
@@ -16194,12 +16207,16 @@ function showTopicKnowledge(restoreScroll = false) {
   return opening;
 }
 
+function mayLeaveTopicAgents(showing) {
+  return showing.day?.inlineSetup?.prepareToLeave() !== false && showing.cards?.prepareToLeave() !== false;
+}
+
 function closeTopicAgents(restore = true, { force = false, switchingTabs = false, landing = false } = {}) {
   if (force) for (const toast of document.querySelectorAll('[data-agent-undo-pin]')) toast.remove();
   const showing = topicAgents;
   if (!showing) return true;
   if (!force) {
-    if (showing.day?.inlineSetup?.prepareToLeave() === false || showing.cards?.prepareToLeave() === false) return false;
+    if (!mayLeaveTopicAgents(showing)) return false;
     showing.page?.management?.pinUndoBefore(showing.host);
   }
   topicAgents = null;
@@ -16835,7 +16852,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   host.append(page.sheet);
   showing.openAgent = async (row, { setup: editing = false, waiting = null, opener: fromList = null,
     focusComposer: focusWriting = false } = {}) => {
-    const mayLeave = () => showing.day?.inlineSetup?.prepareToLeave() !== false && cards.prepareToLeave();
+    const mayLeave = () => mayLeaveTopicAgents(showing);
     if (!mayLeave()) return;
     const requested = startAction();
     page.clearCreationFailure();
