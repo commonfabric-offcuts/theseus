@@ -716,7 +716,7 @@ class Host:
         thread.config = replace(config, protected_homes=self.protected_homes)
         # Recheck the schedule hint before any native work, including after Stop.
         intent = self._read_recovery(thread)
-        if not self._matches_refresh(intent, intent_id):
+        if thread.control_stopped or not self._matches_refresh(intent, intent_id):
             return
         work = Dispatch(None, thread, None, self.monotonic(), refresh_id=intent_id)
         self.current = work
@@ -986,7 +986,8 @@ class Host:
             if recovery is None or recovery['id'] != work.reconciled_recovery or recovery['phase'] == 'cancelled':
                 return self._settle(work, 'unavailable', None, 'recovery_cancelled')
             if thread.status != 'idle' or thread.active_turn is not None:
-                self._refresh_busy(thread, recovery)
+                if thread.status == 'active' or thread.active_turn is not None:
+                    self._refresh_busy(thread, recovery)
                 return self._settle(work, 'unavailable', None, 'refresh_turn_open')
             work.reconciled_recovery = None
         if recovery is not None and recovery['phase'] != 'cancelled':
@@ -1228,7 +1229,7 @@ class Host:
             return self.core('hosted_recovery', thread.actor, config.destination, action,
                              dict(identity, **(extra or {})), recovery_fingerprint(config)).get('intent')
         def unavailable(reason):
-            if reason == 'refresh_turn_open':
+            if reason == 'refresh_turn_open' and (thread.status == 'active' or thread.active_turn is not None):
                 self._refresh_busy(thread, intent)
             self.log.write('recovery_waits', actor=thread.actor, intent=intent['id'], reason=reason)
             return self._settle(work, 'unavailable', None, reason)

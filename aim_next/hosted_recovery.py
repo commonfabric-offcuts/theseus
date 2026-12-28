@@ -125,6 +125,9 @@ class HostedRecovery:
         return actors
 
     def _eligible_refresh_delegate(self, db, workspace, named):
+        control = self._hosted_control(db, named)
+        if control and control['owner_id'] != workspace['owner_id']:
+            return False
         return (db.execute(
             "SELECT 1 FROM workspace_members m JOIN actors a ON a.id=m.actor_id "
             "WHERE m.workspace_id=? AND m.actor_id=? AND a.enabled=1 AND a.kind='agent' "
@@ -165,7 +168,7 @@ class HostedRecovery:
         owner = workspace['owner_id']
         self._seat_owner(db, owner, workspace)
         grant = read(db, REFRESH_DELEGATE + workspace_id)
-        if grant and (grant.get('granted_by') != owner or not isinstance(grant.get('grant_id'), str)
+        if grant and (grant.get('granted_by') != owner or not isinstance(grant.get('grant_id'), str) or not grant['grant_id']
                       or not isinstance(grant.get('actor_id'), str) or type(grant.get('granted_ms')) is not int
                       or not self._eligible_refresh_delegate(db, workspace, grant['actor_id'])):
             grant = None
@@ -180,8 +183,7 @@ class HostedRecovery:
                 (workspace['id'], named)).fetchone()):
             raise Refusal('FORBIDDEN', 'Choose a hosted seat owned by this outcome’s owner on this team')
 
-    def _idle_refresh_generation(self, db, workspace, named, thread):
-        self._delegate_target(db, workspace, named)
+    def _idle_refresh_generation(self, db, named, thread):
         schedule = db.execute('SELECT pending_count,wake_generation FROM recipient_schedule WHERE recipient_id=?',
                               (named,)).fetchone()
         if (schedule and schedule['pending_count']) or db.execute(
@@ -235,20 +237,29 @@ class HostedRecovery:
                 'actor_id', 'execution_revision', 'thread_id'} for s in supplied):
             raise Refusal('INVALID_ARGUMENT', 'Use captured actor, control revision and thread for each seat')
         self._refresh_actors([s['actor_id'] for s in supplied])
-        plans = []
+        plans, superseded = [], []
         # No metadata mutation until every member, control, pin and prior intent is admitted.
         for sent in supplied:
-            if delegated and sent['actor_id'] == actor:
-                raise Refusal('FORBIDDEN', 'A delegate cannot refresh their own seat')
+            if delegated:
+                if sent['actor_id'] == actor:
+                    raise Refusal('FORBIDDEN', 'A delegate cannot refresh their own seat')
+                self._delegate_target(db, workspace, sent['actor_id'])
             state = self._refresh_seat_state(db, workspace, sent['actor_id'])
             if delegated:
-                generation = self._idle_refresh_generation(db, workspace, sent['actor_id'], state['thread_id'])
+                generation = self._idle_refresh_generation(db, sent['actor_id'], state['thread_id'])
             if type(sent['execution_revision']) is not int or sent['execution_revision'] != state['execution_revision']:
                 raise Refusal('REVISION_CONFLICT', 'This hosted control changed; read it again')
             if sent['thread_id'] != state['thread_id']:
                 raise Refusal('ROUTE_PIN_MISMATCH', 'This hosted pin changed; preserve the original request')
             value = self._recovery_record(db, sent['actor_id'])
             intent = value.get('intent')
+            # No native creation is authorized before 'creating'. An offline
+            # runner must not leave an expired, unstarted grant in the way.
+            if (intent and intent['phase'] == 'ready' and 'grant_id' in intent.get('trigger', {})
+                    and self._refresh_context(db, state['actor_id'], intent) != {
+                        'revision': intent['context']['revision']}):
+                superseded.append((value['binding'], dict(intent, phase='cancelled')))
+                intent = None
             if intent and intent['phase'] not in ('committed', 'cancelled'):
                 if (intent.get('trigger', {}).get('kind') != 'seat_refresh'
                         or intent['trigger']['actor_id'] != actor or intent['trigger']['workspace_id'] != workspace['id']
@@ -270,6 +281,8 @@ class HostedRecovery:
                 value['intent']['reason'] = 'The outcome’s named delegate requested a fresh hosted thread.'
             value['streak'] = []
             plans.append((state, value, True))
+        for binding, prior in superseded:
+            put(db, INTENTS + prior['id'], dict(v=1, binding=binding, **prior))
         for state, value, changed in plans:
             if changed:
                 self._save_recovery(db, state['actor_id'], value)
@@ -288,9 +301,10 @@ class HostedRecovery:
             workspace, grant = self._refresh_access(db, requester, trigger['workspace_id'])
             state = self._refresh_seat_state(db, workspace, actor)
             if requester != workspace['owner_id']:
+                self._delegate_target(db, workspace, actor)
                 if (actor == requester or trigger.get('grant_id') != grant['grant_id']
                         or trigger.get('wake_generation') != self._idle_refresh_generation(
-                            db, workspace, actor, state['thread_id'])):
+                            db, actor, state['thread_id'])):
                     return None
             elif 'grant_id' in trigger:
                 return None
@@ -315,14 +329,14 @@ class HostedRecovery:
         intent = value.get('intent')
         if intent:
             put(db, INTENTS + intent['id'], dict(v=1, binding=value['binding'], **intent))
-            # A real delivery would invalidate an idle request. Keep a small
-            # lookup by routed actor for the runner, in the same transaction.
-            if 'grant_id' in intent.get('trigger', {}):
-                if intent['phase'] in ('ready', 'created', 'prepared'):
-                    db.execute('INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)',
-                               (IDLE_REFRESH + actor, intent['id']))
-                else:
-                    db.execute('DELETE FROM metadata WHERE key=?', (IDLE_REFRESH + actor,))
+        # A real delivery would invalidate an idle request. Keep a small
+        # lookup by routed actor for the runner, in the same transaction.
+        if (intent and 'grant_id' in intent.get('trigger', {})
+                and intent['phase'] in ('ready', 'created', 'prepared')):
+            db.execute('INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)',
+                       (IDLE_REFRESH + actor, intent['id']))
+        else:
+            db.execute('DELETE FROM metadata WHERE key=?', (IDLE_REFRESH + actor,))
 
     def _cli_seq(self, db, actor):
         value = read(db, ACTIVITY + actor)
@@ -586,7 +600,7 @@ class HostedRecovery:
                 # acknowledge a known, superseded operation for this exact
                 # seat and pin. Never run its callback against the successor.
                 prior = read(db, INTENTS + args['intent_id'])
-                if (action in ('persisted', 'activate', 'failed', 'connector_exhausted', 'refresh_busy')
+                if (action in ('creating', 'persisted', 'activate', 'failed', 'connector_exhausted', 'refresh_busy')
                         and prior and prior.get('binding') == value['binding'] and prior.get('old') == destination
                         and prior.get('phase') == 'cancelled'):
                     return {'status': 'late', 'intent': None}, False
