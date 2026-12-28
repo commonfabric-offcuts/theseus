@@ -131,3 +131,32 @@ a name. A removed message leaves only a removal placeholder. The list follows
 dossiers and Notebook pages. A click opens the picture page. Option-click
 opens or raises the picture window without changing pages on a wide screen.
 On phones, hold the row for its menu.
+
+## Desktop jump sheet
+
+On desktop, Command K (Control K off Mac) opens a temporary search sheet.
+In an editor this key still inserts a link. Add Shift to open the sheet from
+an editor. Escape backs out of an agent before closing and returning focus.
+Message choices use the existing dossier landing route at the selected ID.
+
+The sheet reads `stars` in star order with `jump: true` for the canonical
+`dossier_id` and `dossier_title` on each visible message. A star on the
+opener represents the dossier. A starred reply also shows its own excerpt.
+This option is for the cross-topic list. Other star responses are unchanged.
+
+`jump_today` takes an IANA `time_zone`, optional `limit` and the preceding
+page's opaque `cursor`. Core chooses the current local date and seeks only
+that day's timed publications. Each visible exchange has a message ID,
+sent time, sequence, current words, topic and dossier, a direction relative
+to the reader and a list of agent peers. Named recipients and direct replies
+count once per peer. A private exchange belongs only to its two participants.
+An unaddressed Conversation item goes to the coordinator. Merely sharing a
+topic does not count. Removed messages are excluded. The sheet groups the
+pages by agent, counts sent and received messages separately, and orders
+messages by sent time then sequence. The sheet retains no cross-session index.
+
+Pages carry the first 1,024 characters of current text. When any text is
+longer, the sheet also asks for a case-insensitive match against the complete
+current text with the optional `search` argument (up to 256 characters).
+That request returns the same permitted rows with a match flag. Changing
+the query cancels the previous search. Closing the sheet cancels all reads.

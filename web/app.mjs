@@ -28,6 +28,7 @@ import { DiscardReview, copyId, readableCopy, pendingReplies, discardCopy, canCl
 import { reviewDifferences } from './review-differences.mjs';
 import { railDensity } from './rail-density.mjs';
 import { railPrefs } from './rail-prefs.mjs';
+import { installDesktopJump } from './desktop-jump.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { CardReplies } from './card-replies.mjs';
 import { morphReply, replyMorphStart, replyPill } from './reply-pill.mjs';
@@ -301,6 +302,7 @@ let here = null;
 let readerCoordinatorPainted = null;
 let availabilitySerial = 0;
 let inlineAvailabilitySerial = 0;
+let dismissJump;
 let topicUnavailable = false, listAccessEpoch = 0, conversationMenu = null;
 let topicSharedLinks = null;
 let desktopTopicBar = null, singleDossier = null, singleDossierStarted = false;
@@ -11281,6 +11283,7 @@ function updateStatus(state) {
     closeWindowAgentCard();
     stackFeed?.cancelArchiveFlights();
     if (reader?.pendingSource) { registry.cancelOpen(); reader.finishClose(); }
+    dismissJump?.();
     ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear();
   }
   updateState = state;
@@ -11314,6 +11317,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     shell.topicPanels?.close();
     shell.outline?.dossiers?.clearPreviews();
     topicUnavailable = true; ++listAccessEpoch;
+    dismissJump?.();
     topicPins?.dispose(); topicPins = null;
     singleDossier?.wheelhouse?.clear();
     imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
@@ -12176,6 +12180,18 @@ async function initialize() {
     } catch { actionTimings = null; }
   }
   railHotkeysFor(document)?.bind(bootstrap,()=>!retired&&shell.page===thisRun&&document.body.dataset.ready==='true');
+  dismissJump = installDesktopJump({
+    win: window,
+    current: () => !retired && shell.page === thisRun && document.body.dataset.ready === 'true' &&
+      !topicUnavailable && !shell.peopleFenced && !api.signedOut && (!registry || !registry.disposed && !authorityReviewPending()),
+    read: async (name, args, signal) => checkedView(await api.view(name, args, { signal, readClass:'foreground' }), bootstrap.instance_id),
+    open: item => run(async () => {
+      if (reader?.dialog.open) await reader.close('parent');
+      if (reader?.dialog.open || retired || shell.page !== thisRun) return;
+      const land = item.message_id === item.dossier_id ? 'dossier' : true;
+      return openDestination({ ...topicTarget(item.topic_id, item.message_id), land }, item.topic_title);
+    }),
+  });
   notebookDeleting=await notebookDeleteUI({doc:document,shell,api,bootstrap,current:()=>!retired&&shell.page===thisRun,
     open:async(id,mode,scope)=>{if(!retired)await openNotebook(id,{mode});}});
   notebookTransferDrag({doc:document,bootstrap,rail:()=>panes.outline?.list,current:()=>!retired&&shell.page===thisRun,

@@ -1,0 +1,180 @@
+// Isolated browser lane. Native keys and the actual served bundle, Core and editor.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, mode = 'head'] = process.argv.slice(2);
+assert.ok(out && ['head','control'].includes(mode));
+await mkdir(out, {recursive:true});
+const {chromium} = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B','tests/fixtures/ui_http.py','--freshness','--live',
+  '--teardown-observations', out + '/teardown.jsonl']);
+const {control, exit, errors} = fixtureControl(fixture);
+const report = {mode, cases:[], errors:[]};
+let browser, page;
+try {
+  const {origin, actor, agent} = await control({method:'ready'});
+  const topic = 'jump-sheet-topic', title = 'Saturday market';
+  await control({method:'navigation_topics', topics:[{id:topic, title:'Project notes'}]});
+  const post = async (key, body, parent, own = false) => {
+    const response = await control({method:'agent_message', source:'topic', operation_id:'jump-' + key,
+      sender:own ? 'person' : agent, join:!own, topic_id:topic, addressees:[own ? agent : actor],
+      intent:'tell', body, ...(parent ? {reply_to:parent, reply_without_quote:'Independent fixture reply.'}
+        : {divergence_reason:'Start a new market note.'})});
+    assert.equal(response.status, 'committed', JSON.stringify(response));
+    return response.result.message_id;
+  };
+  const root = await post('root','Where should we meet?');
+  const mine = await post('mine','Meet by the south entrance.',root,true);
+  const latest = await post('last','The flower stall opens at nine.\nBring a canvas bag.',root);
+  for (const [key, kind, message_id, args] of [
+    ['name','stack.name',root,{name:title}], ['star-root','message.star',root,{starred:true}],
+    ['star-reply','message.star',mine,{starred:true}],
+  ]) {
+    const response = await control({method:'stack_act',sender:actor,kind,message_id,operation_id:'jump-' + key,args});
+    assert.equal(response.status,'committed',JSON.stringify(response));
+  }
+  report.ids = {root,mine,latest};
+  const build = pencilBuild(mode === 'head' ? ['desktop-jump.mjs','desktop-jump.css'] : []);
+  browser = await chromium.launch({executablePath:process.env.AIM_CHROME});
+  report.version = browser.version();
+  for (const [look, width, scheme] of [['paper',1280,'light'],['black',1080,'dark'],['bookends',820,'dark'],['paper',390,'light']]) {
+    const phone = width < 760;
+    const result = {look,width,scheme,checks:[],reads:[]};
+    report.cases.push(result);
+    const context = await browser.newContext({viewport:{width,height:850},colorScheme:scheme,isMobile:phone,hasTouch:phone});
+    await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+    page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    page.on('pageerror', e => report.errors.push(e.stack));
+    page.on('request', request => {
+      if (new URL(request.url()).pathname !== '/api/view') return;
+      const {name,args} = request.postDataJSON();
+      if (name === 'jump_today' || (name === 'stars' && args.jump)) result.reads.push(name);
+    });
+    const shot = key => page.screenshot({path:out + '/' + look + '-' + width + '-' + key + '.png'});
+    const focus = locator => locator.evaluate(node => node === document.activeElement);
+    const visit = async query => {
+      await page.goto(origin + '/?topic=' + query);
+      await page.locator('body[data-ready=true]').waitFor();
+    };
+    await visit('t1');
+    report.served ??= await verifyPencilBuild(page,build);
+    const cmd = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform)) ? 'Meta+' : 'Control+';
+    const press = key => page.keyboard.press(key);
+    const sheet = page.locator('.desktop-jump[open]'), input = sheet.locator('.jump-search');
+    const rows = sheet.locator('[role=option]');
+    const selected = sheet.locator('[aria-selected=true]');
+    async function show(shift = false) {
+      await press(cmd + (shift ? 'Shift+' : '') + 'k');
+      await input.waitFor();
+      await sheet.locator('.jump-status:empty').waitFor({state:'attached'});
+      assert.ok(await focus(input));
+    }
+    if (phone || mode === 'control') {
+      for (const key of ['k','Shift+k']) await press(cmd + key);
+      assert.equal(await sheet.count(),0);
+      assert.deepEqual(result.reads,[]);
+      result.checks.push('no jump sheet or requests');
+      if (phone) { await shot('phone'); await context.close(); continue; }
+    } else {
+      for (const round of [1,2]) {
+        const opener = page.locator('#settings-open');
+        await opener.focus();
+        assert.ok(await focus(opener));
+        await show();
+        const rect = await sheet.boundingBox();
+        assert.ok(rect.height <= 595 && Math.abs(rect.width - 560) <= 1);
+        assert.ok(Math.abs(rect.x + rect.width/2 - width/2) <= 1 && Math.abs(rect.y + rect.height/2 - 425) <= 1);
+        assert.deepEqual(await sheet.locator('.jump-section').allTextContents(),['Today','Starred']);
+        const name = await rows.first().locator('.jump-main').textContent();
+        assert.match(await rows.first().innerText(),/1 sent · 2 received/);
+        const starred = sheet.locator('.jump-option:has(.jump-star)');
+        assert.match(await starred.nth(0).innerText(),/south entrance/);
+        assert.match(await starred.nth(1).innerText(),/Dossier/);
+        if (round === 1) await shot('today');
+        await input.fill('canvas bag');
+        assert.equal(await rows.count(),1);
+        await input.fill('Saturday market');
+        assert.equal(await starred.count(),2);
+        await input.fill(name);
+        await press('ArrowRight');
+        assert.ok(await sheet.locator('.jump-back').isVisible());
+        assert.match(await rows.nth(0).innerText(),/flower stall/);
+        assert.match(await rows.nth(1).innerText(),/south entrance/);
+        assert.match(await rows.nth(2).innerText(),/Where should we meet/);
+        await press('ArrowDown');
+        assert.match(await selected.innerText(),/south entrance/);
+        await press('ArrowUp');
+        if (round === 1) await shot('messages');
+        await press('ArrowLeft');
+        await press('Enter');
+        await press('Escape');
+        assert.ok(await sheet.isVisible() && !await sheet.locator('.jump-back').isVisible());
+        await press('Escape');
+        assert.ok(!await sheet.isVisible() && await focus(opener));
+        await show();
+        await input.fill(name);
+        await press('Enter');
+        await press('Enter');
+        await page.waitForFunction(id => document.activeElement?.dataset.id === id, latest);
+        assert.equal(new URL(page.url()).searchParams.get('topic'),topic);
+        await page.locator('#messages .reply-stack[data-stack="' + root + '"] .message-card[data-id="' + latest + '"]').waitFor();
+        if (round === 1) await shot('landed');
+        await show();
+        await input.fill('south entrance');
+        await press('ArrowDown');
+        await press('Enter');
+        await page.waitForFunction(id => document.activeElement?.dataset.id === id, mine);
+        result.checks.push('drill, filters, Escape, focus and exact reply and star ' + round);
+      }
+    }
+
+    // Use the actual card editor: the inline plain-text composer has no Link tool.
+    await visit(topic + '&message=' + mine + '&land=only');
+    const card = page.locator('#messages .message-card[data-id="' + mine + '"]');
+    await card.locator(':scope > .message-preview').click({button:'right'});
+    await page.getByRole('menuitem',{name:'Edit',exact:true}).click();
+    const editor = card.getByRole('textbox',{name:'Your message'});
+    const address = card.getByRole('textbox',{name:'Link address'});
+    for (const round of [1,2]) {
+      await editor.evaluate(el => { el.focus(); el.setSelectionRange(0,4); });
+      await press(cmd + 'k');
+      await address.waitFor();
+      assert.equal(await sheet.count(),0);
+      assert.ok(await focus(address));
+      if (mode === 'head') {
+        await show(true);
+        await press('Escape');
+        assert.ok(await focus(address));
+      }
+      await press('Escape');
+      await address.waitFor({state:'hidden'});
+      assert.equal(await editor.evaluate(el => el.value),'Meet by the south entrance.');
+      if (mode === 'head') {
+        await editor.focus();
+        await show(true);
+        await press('Escape');
+        assert.ok(await focus(editor));
+      }
+      result.checks.push('editor Link and focus ' + round);
+    }
+    await context.close();
+  }
+  assert.deepEqual(report.errors,[]);
+} catch (error) {
+  report.failure = error.stack;
+  await page?.screenshot({path:out + '/failure.png'}).catch(() => {});
+  throw error;
+} finally {
+  await browser?.close();
+  report.browserClosed = !browser?.isConnected();
+  fixture.stdin.end();
+  report.fixture = await exit;
+  report.fixtureErrors = errors();
+  await writeFile(out + '/report.json',JSON.stringify(report,null,2) + '\n');
+  assert.deepEqual(report.fixture,{code:0,signal:null});
+  assert.equal(report.fixtureErrors,'');
+}
