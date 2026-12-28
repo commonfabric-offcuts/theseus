@@ -135,10 +135,17 @@ export class PeopleRail {
     this.job = null;
     this.items = [];
     this.dmWaiting = 0;
+    this.privateRead = null;
     this.buttons.clear();
     this.wide.replaceChildren();
     this.wide.hidden = this.column.hidden = true;
     this.column.replaceChildren();
+  }
+  // A Person or DM page belongs to the new run even when the rail is quiet.
+  // An interrupted directory or private count still needs a current owner.
+  resume(handles) {
+    if (handles.personPage || !this.job?.directoryReady || this.job.privateNeeded && !this.privateRead?.complete)
+      this.refresh(handles);
   }
   refresh(handles) {
     if (handles.bootstrap.actor_kind !== 'human' || this.job?.handles === handles && this.cancel) return;
@@ -146,6 +153,9 @@ export class PeopleRail {
     const job = this.job = { handles };
     const current = () => this.job === job && this.outline.handles === handles &&
       !this.outline.sessionFenced?.() && handles.current?.() !== false;
+    // A private count can finish before the new directory response. Keep
+    // the same reader's stamped request current across that gap.
+    if (this.samePrivateRead(handles)) this.privateRead.current = current;
     this.cancel = afterPaint(this.doc.defaultView, () => {
       this.cancel = null;
       if (!current()) return;
@@ -155,10 +165,14 @@ export class PeopleRail {
         // People badges also include shared questions, already counted by
         // outcomes. Ask once for the private total, even if the directory
         // reached its 50-person cap and the author might be off the page.
-        if (answer.next_cursor != null || this.items.length >= 50 ||
-            this.items.some(person => person.dm_topic_id && person.asks_waiting))
-          this.refreshPrivateWaiting(handles, current);
-        else this.dmWaiting = 0;
+        job.directoryReady = true;
+        job.privateNeeded = answer.next_cursor != null || this.items.length >= 50 ||
+          this.items.some(person => person.dm_topic_id && person.asks_waiting);
+        if (job.privateNeeded) this.refreshPrivateWaiting(handles, current);
+        else {
+          this.dmWaiting = 0;
+          this.privateRead = null;
+        }
         const page = handles.personPage;
         page?.update(this.items.find(p => p.id === page.id));
         this.outline.paint();
@@ -166,18 +180,45 @@ export class PeopleRail {
         if (!current()) return;
         this.items = [];
         this.dmWaiting = 0;
+        this.privateRead = null;
         handles.personPage?.unavailable();
         this.outline.paint();
       });
     });
   }
-  async refreshPrivateWaiting(handles, current) {
+  samePrivateRead(handles) {
+    const read = this.privateRead;
+    return read?.version && read.handles === handles && read.version === handles.live?.forYouVersion;
+  }
+  refreshPrivateWaiting(handles, current) {
+    // An unchanged badge alone cannot distinguish a private Ask from a
+    // shared one. Share only within one reader's uninterrupted live version.
+    if (this.samePrivateRead(handles)) {
+      this.privateRead.current = current;
+      return this.privateRead.promise;
+    }
+    const read = this.privateRead = { handles, version: handles.live?.forYouVersion, current };
+    read.promise = this.loadPrivateWaiting(read);
+    return read.promise;
+  }
+  async loadPrivateWaiting(read) {
+    const { handles } = read;
+    const owns = () => this.privateRead === read && read.current() &&
+      (!read.version || read.version === handles.live?.forYouVersion);
     let answer;
-    try { answer = await handles.view('for_you', { workspace_id:'w-people' }, 'background', current); }
-    catch { return; } // Keep the last total until the next background refresh.
-    if (!current() || answer.instance_id !== handles.bootstrap.instance_id ||
-        !Number.isSafeInteger(answer.count) || answer.count < 0) return;
+    try { answer = await handles.view('for_you', { workspace_id:'w-people' }, 'background', owns); }
+    catch { /* Keep the last total until the next background refresh. */ }
+    // The stamp is global. A change elsewhere may never schedule another
+    // directory read for this reader. Replace only the still-owned request.
+    if (this.privateRead === read && read.current() && read.version && !this.samePrivateRead(handles))
+      return this.refreshPrivateWaiting(handles, read.current);
+    if (!owns() || answer?.instance_id !== handles.bootstrap.instance_id ||
+        !Number.isSafeInteger(answer?.count) || answer.count < 0) {
+      if (this.privateRead === read) this.privateRead = null;
+      return;
+    }
     const crossedZero = Boolean(this.dmWaiting) !== Boolean(answer.count);
+    read.complete = true;
     this.dmWaiting = answer.count;
     // With no listed outcomes the last private question also controls the
     // empty message. Reconcile it even if the filter was already pressed.

@@ -9,9 +9,13 @@ from pathlib import Path
 import sys
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import imessage_spool as wire
-from imessage_spool import ID, RECEIPT_TIMEOUT, Refused, fields, pack, publish, receipt
+if __package__:
+    from . import imessage_spool as wire
+    from .imessage_spool import ID, RECEIPT_TIMEOUT, Refused, fields, pack, publish, receipt
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import imessage_spool as wire
+    from imessage_spool import ID, RECEIPT_TIMEOUT, Refused, fields, pack, publish, receipt
 
 
 FRAME_LIMIT = 1024 * 1024
@@ -59,7 +63,19 @@ OUTCOMES = {
 }
 
 
-def send_imessage(arguments, *, spool, timeout=RECEIPT_TIMEOUT):
+def check_receipt(request_id, *, spool):
+    """Read the shared result for an existing send. Never queue a request."""
+    if not isinstance(request_id, str) or not ID.fullmatch(request_id):
+        return 'refused'
+    key = wire.key_for(request_id)
+    try:
+        result = receipt(spool / 'receipts' / (key + '.json'), key)
+    except (Refused, ValueError, OSError, RecursionError):
+        return 'no receipt'
+    return result['status'] if result else 'no receipt'
+
+
+def send_imessage(arguments, *, spool, timeout=RECEIPT_TIMEOUT, packed=False, before_publish=None):
     wire_options = {'allow_group': True} if GROUP is not None else {}
     try:
         key = fields(arguments, **wire_options)
@@ -74,12 +90,20 @@ def send_imessage(arguments, *, spool, timeout=RECEIPT_TIMEOUT):
         # An unreadable receipt cannot prove that no send took place.
         return 'no receipt'
     try:
-        _, request = pack(arguments, **wire_options)
+        if packed:
+            # Private replies pin the exact images before reserving a number.
+            # Validate those bytes without reopening mutable source paths.
+            wire.unpack(arguments, key, **wire_options)
+            request = arguments
+        else:
+            _, request = pack(arguments, **wire_options)
     except (Refused, ValueError, OSError, RecursionError):
         return 'refused'
 
     deadline = time.monotonic() + timeout
     envelope = {'expires': time.time() + timeout, 'request': request}
+    if before_publish is not None:
+        before_publish()
     try:
         try:
             publish(spool / 'requests' / (key + '.json'), envelope)

@@ -7,7 +7,7 @@ Only fault injection replaces a deploy command; successful cutovers use the
 actual backup, fast-forward, migration, process signals and verification.
 """
 
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 import io
 import json
 import os
@@ -16,14 +16,15 @@ import select
 import shutil
 import signal
 import socket
-import sqlite3
 import subprocess
 import time
 import unittest
 from unittest import mock
 import urllib.request
 
-from tools import deploy, release_check, runner_runtime
+from aim_next import sqlite_runtime
+from aim_next.sqlite_runtime import sqlite3
+from tools import deploy, release_check, runner_runtime, sqlite_build
 from test_codex_host import AGENT, HostCase, INSTANCE, ROOT
 
 
@@ -73,6 +74,9 @@ class DeployHost938Case(HostCase):
         self.git('init', '-q')
         self.git('config', 'user.name', 'Deploy fixture')
         self.git('config', 'user.email', 'deploy@example.invalid')
+        # Export once. Bytecode created by the server must never turn a
+        # web-only candidate into a change to the pinned runner source.
+        self.git('add', '.')
         self.base = self.commit('scratch runtime')
         self.instance = self.db.parent
         (self.instance / 'backups').mkdir(mode=0o700)
@@ -85,6 +89,17 @@ class DeployHost938Case(HostCase):
         self.deploy_config = deploy.Config(self.repo, self.instance, '/usr/bin/python3', self.lead_profile,
                                            port, None, self.lead_profile, 'host-fixture', self.map,
                                            None, None, None, None)
+        # Each isolated interpreter selects SQLite from the parent of its
+        # source root. Keep both installs outside the scratch Git snapshots.
+        self.runner_sources = self.instance / 'runner-sources'
+        self.assertEqual(self.instance.resolve(strict=True), self.root / 'data')
+        self.assertEqual(sqlite_runtime.installed(ROOT.parent), sqlite_runtime.BINARY)
+        if sqlite_runtime.BINARY is not None:
+            self.runner_sources.mkdir(mode=0o700)
+            for parent in (self.root, self.runner_sources):
+                sqlite_build.publish(parent, sqlite_runtime.DIRECTORY, output=sqlite_runtime.BINARY.parent)
+        self.sqlite_launches = []
+        self.journal_mode = self.sql('PRAGMA journal_mode')[0][0]
         self.started = []
         self.addCleanup(self.cleanup_processes)
         self.server = self.launch(deploy.server_argv(self.deploy_config), 'server', 1)
@@ -92,6 +107,7 @@ class DeployHost938Case(HostCase):
         self.assertIsNotNone(ready, (self.instance / 'run-server-01/stderr.log').read_text())
         self.assertEqual(json.loads(ready)['status'], 'ready')
         self.source = runner_runtime.prepare(self.deploy_config, self.base)
+        self.assertIsNotNone(self.source)
         self.host = self.launch(deploy.supervisor_argv(self.deploy_config, self.source), 'runner', 1, self.source)
         self.events = Events(self, self.host, self.instance / 'run-runner-01')
         self.events.event('acquired')
@@ -102,8 +118,7 @@ class DeployHost938Case(HostCase):
         return done.stdout.strip()
 
     def commit(self, message):
-        self.git('add', '.')
-        self.git('commit', '-qm', message)
+        self.git('commit', '-qam', message)
         return self.git('rev-parse', 'HEAD')
 
     def candidate(self, name='web/index.html', suffix='\n<!-- scratch candidate -->\n'):
@@ -113,7 +128,29 @@ class DeployHost938Case(HostCase):
         self.git('reset', '--hard', self.base)
         return target
 
+    def check_launch(self, argv, kind, revision, source):
+        # The server and the two legacy supervisors run from the checkout.
+        # A pinned supervisor runs from the exported revision, even on resume.
+        self.assertIn(kind, ('server', 'runner'))
+        root = self.repo
+        if source is not None:
+            self.assertEqual(kind, 'runner')
+            self.assertEqual(source['revision'], revision)
+            root = self.runner_sources / revision
+            self.assertEqual(Path(source['root']), root)
+        script = root / 'bin' / ('aim-next-' + kind)
+        self.assertEqual(argv[:3], [self.deploy_config.python, '-I', str(script)])
+        self.assertEqual(Path(argv[2]).resolve(strict=True), script)
+        if sqlite_runtime.BINARY is None:
+            self.assertIsNone(sqlite_runtime.installed(root.parent))
+            facts = {'root': str(root), 'binary': None}
+        else:
+            facts = sqlite_build.verify(root, argv[0])
+            self.assertEqual(facts['version'], sqlite3.sqlite_version)
+        self.sqlite_launches.append(dict(facts, kind=kind, revision=revision))
+
     def launch(self, argv, kind, number, source=None):
+        self.check_launch(argv, kind, self.base, source)
         directory = self.instance / ('run-%s-%02d' % (kind, number))
         process = deploy.start(self.deploy_config, self.base, argv, directory, {}, source=source)
         self.started.append(process)
@@ -136,14 +173,15 @@ class DeployHost938Case(HostCase):
         deadline = time.monotonic() + 5
         observations = []
         while True:
-            rows = subprocess.check_output(['ps', '-axo', 'pid=,pgid=,command='], text=True).splitlines()
+            rows = subprocess.check_output(['ps', '-axo', 'pid=,pgid='], text=True).splitlines()
             remaining = [row.strip() for row in rows if len(row.split(None, 2)) >= 2
                          and row.split(None, 2)[1] in group_keys]
             observations.append({'at': time.monotonic(), 'remaining': remaining})
             if not remaining or time.monotonic() >= deadline:
                 break
             time.sleep(.05)
-        print(json.dumps({'fixture_cleanup': 'deploy938', 'groups': sorted(groups), 'observations': observations}))
+        print(json.dumps({'fixture_cleanup': 'deploy938', 'groups': sorted(groups), 'observations': observations,
+                          'journal_mode': self.journal_mode, 'sqlite_launches': self.sqlite_launches}))
         self.assertEqual(remaining, [], 'owned deploy fixture group did not drain before directory cleanup')
 
     def perform(self, target, hook=None):
@@ -156,8 +194,13 @@ class DeployHost938Case(HostCase):
         real_start, real_run = deploy.start, deploy.run
         self.evidence = self.root / 'deploy-evidence'
 
-        def start(*args, **kwargs):
-            process = real_start(*args, **kwargs)
+        def start(config, sha, argv, run_dir, previous, source=None):
+            self.assertEqual(sha, target)
+            kind = run_dir.name.split('-')[1]
+            if kind == 'runner':
+                self.assertIsNotNone(source, 'a restarted hosted runner needs the prepared target')
+            self.check_launch(argv, kind, target, source)
+            process = real_start(config, sha, argv, run_dir, previous, source=source)
             self.started.append(process)
             return process
 
@@ -305,7 +348,7 @@ class DeployHost938Case(HostCase):
         alias.symlink_to(self.instance, target_is_directory=True)
         self.deploy_config = self.deploy_config._replace(instance=alias)
         target = self.candidate()
-        with self.assertRaises(deploy.Refused):
+        with self.assertRaisesRegex(deploy.Refused, 'invalid runner instance directory'):
             self.perform(target)
         self.assertIsNone(self.server.poll())
         self.assertIsNone(self.host.poll())
@@ -374,6 +417,7 @@ class DeployHost938Case(HostCase):
                 if server_exits == [None]:
                     writer = sqlite3.connect(str(self.db), isolation_level=None)
                     try:
+                        writer.execute('PRAGMA locking_mode=EXCLUSIVE')
                         writer.execute('BEGIN EXCLUSIVE')
                         return real(argv, **kwargs)
                     finally:
@@ -423,16 +467,36 @@ class DeployHost938Case(HostCase):
 
     def test_lost_lease_refuses_before_any_stop(self):
         target = self.candidate()
-        pid = self.store.runner_status()['holder']['runner_pid']
-        os.kill(pid, signal.SIGSTOP)
+        owner = self.store.runner_status()['holder']
+        pid = owner['runner_pid']
+        stopped = False
         try:
-            with sqlite3.connect(str(self.db)) as record:
-                record.execute('UPDATE runner_state SET lease_until_ms=0 WHERE id=1')
-            self.assertTrue(self.store.runner_status()['lease_expired'])
+            # Acquire the writer while the runner can still release its locks.
+            # In DELETE mode even a suspended reader can block the commit.
+            with closing(sqlite3.connect(str(self.db))) as record, record:
+                record.execute('BEGIN EXCLUSIVE')
+                changed = record.execute('UPDATE runner_state SET lease_until_ms=0 WHERE id=1 '
+                                         "AND runner_pid=? AND runner_started_ms=? AND state='running'",
+                                         (pid, owner['runner_started_ms']))
+                self.assertEqual(changed.rowcount, 1)
+                self.assertEqual(os.getsid(pid), self.host.pid)
+                os.kill(pid, signal.SIGSTOP)
+                stopped = True
+                deadline = time.monotonic() + 5
+                while not subprocess.check_output(['/bin/ps', '-p', str(pid), '-o', 'stat='],
+                                                  text=True, timeout=5).strip().startswith('T'):
+                    self.assertLess(time.monotonic(), deadline, 'runner did not stop before lease commit')
+                    time.sleep(.01)
+            status = self.store.runner_status()
+            self.assertEqual(status['lease_until_ms'], 0)
+            self.assertTrue(status['lease_expired'])
+            self.assertIsNone(status['holder'])
+            self.assertEqual(status['last_registered']['runner_pid'], pid)
             with self.assertRaisesRegex(deploy.Refused, 'owner cannot be confirmed|lost its lease'):
                 self.perform(target)
         finally:
-            os.kill(pid, signal.SIGCONT)
+            if stopped:
+                os.kill(pid, signal.SIGCONT)
         self.assertIsNone(self.server.poll())
         self.assertIsNone(self.host.poll())
         self.assertFalse((self.evidence / '03-stopped.json').exists())

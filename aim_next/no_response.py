@@ -38,17 +38,26 @@ def close_fields(db, reader, ask, topic):
     return fields
 
 
-CLOSINGS = (
+_CLOSINGS = (
     "SELECT m.id AS reply_id,m.author_id AS by,m.sent_ms AS at_ms "
     "FROM messages m INDEXED BY message_reply_links "
     "CROSS JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id "
-    "WHERE m.reply_to=? AND m.private_to IS NULL AND o.kind='message.no_response' "
+    "WHERE m.reply_to={source} AND m.private_to IS NULL AND o.kind='message.no_response' "
     "AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=m.id) "
 )
+CLOSINGS = _CLOSINGS.format(source="?")
 UNCHANGED = CLOSINGS + (
     "AND m.topic_id=? "
     "AND NOT EXISTS (SELECT 1 FROM message_revisions WHERE message_id=m.id AND revision>1) "
 )
+
+
+def closed_cover_ids(db, member, messages):
+    """The same operation evidence as cover_closed for one reader's linked prompts."""
+    return {mid for mid, in db.execute(
+        "SELECT s.value FROM json_each(:links) s WHERE EXISTS (" +
+        _CLOSINGS.format(source="s.value") + "AND m.author_id=:actor)",
+        {"links": json.dumps(sorted(messages)), "actor": member})}
 
 
 def cover_closed(db, message_id, member):

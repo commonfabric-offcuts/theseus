@@ -10,12 +10,16 @@ import json
 from pathlib import Path
 import sqlite3
 import unittest
+from contextlib import closing
+from unittest.mock import patch
 
 from aim_next import cli, outcome_rules, speed_checks
 from aim_next.contract import Refusal
 from aim_next.outcome_rules import check_status, reach_offered, streak, target_failing, target_word
 from aim_next.profile import write_profile
+from aim_next.store import _connect
 from tools import checks as deploy_checks
+from test_posting_fixtures import choices
 import reader_fixture
 
 
@@ -149,6 +153,88 @@ class TargetCase(reader_fixture.ReaderCase):
                                          "steps": list(steps), "note": "", "readings": readings}, "agent-a")
 
 
+class WorkspaceCheckSummaryCase(TargetCase):
+    def setUp(self):
+        super().setUp()
+        check = {"check_id": "ready", "name": "Ready", "group_name": "Checks", "position": 1,
+                 "kind": "pass", "source": "reported"}
+        self.committed(self.define(check))
+
+    def raw_runs(self, rows):
+        with closing(sqlite3.connect(str(self.path))) as db, db:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.executemany(
+                "INSERT INTO check_runs(id,workspace_id,source,started_ms,finished_ms,tools,base_for_commit,"
+                "trial_of,without,recorded_by) VALUES (?,'w1',?,?,?,'{}',?,?,?,'owner')", rows)
+
+    def reading_in(self, run):
+        with closing(sqlite3.connect(str(self.path))) as db, db:
+            db.execute("INSERT INTO check_readings(run_id,workspace_id,check_id,result,words)"
+                       " VALUES (?,'w1','ready','passed','Covered')", (run,))
+
+    def reader_light(self, actor="agent-b"):
+        with patch("aim_next.outcome_light._now_ms", return_value=4_102_444_800_000):
+            result = self.store.view(actor, "outcome_light", {"workspace_id": "w1"})
+            self.assertNotIn("error", result, result)
+            listed = self.store.view(actor, "workspaces", {})["items"]
+            counted = self.store.view(actor, "workspace_counts", {"workspace_ids": ["w1"]})["items"]
+        self.assertEqual(listed[0]["light"], result["light"])
+        self.assertEqual(counted[0]["light"], result["light"])
+        return result
+
+    def test_light_uses_the_first_main_run_inside_the_non_skill_window(self):
+        self.raw_runs([("older-main", "reported", 1, 2, None, None, None)])
+        self.reading_in("older-main")
+        aux = []
+        for i in range(2, 402):
+            trial = i % 2 == 0
+            aux.append(("aux-%d" % i, "reported", i, i + 1, None if trial else SHA_NEW,
+                        "older-main" if trial else None, "[]" if trial else None))
+        self.raw_runs(aux[:-1] + [("skill", "skill-check", 900, 999, None, None, None)])
+        self.reading_in("skill")
+        first = self.reader_light()
+        self.assertEqual(first["light"]["short"], {"kind": "checks_pass"})
+        self.assertIn({"kind": "checks_pass", "count": 1, "last_run_ms": 2}, first["facts"])
+        self.raw_runs(aux[-1:])
+        following = self.reader_light()
+        self.assertEqual(following["light"]["light"], "quiet")
+        self.assertIsNone(self.done_facts()["checks"]["last_run_ms"])
+
+    def test_light_last_run_follows_start_time_and_breaks_ties_in_run_order(self):
+        self.raw_runs([
+            ("older", "reported", 1, 100, None, None, None),
+            ("first-tied", "reported", 2, 3, None, None, None),
+            ("second-tied", "reported", 2, 4, None, None, None),
+        ])
+        self.reading_in("first-tied")
+        result = self.reader_light()
+        self.assertIn({"kind": "checks_pass", "count": 1, "last_run_ms": 3}, result["facts"])
+
+    def done_facts(self):
+        with closing(_connect(self.path)[0]) as db:
+            db.execute("BEGIN")
+            return self.store._done_facts(db, "w1")
+
+    def test_light_summary_counts_only_check_asks_to_the_owner(self):
+        self.raw_runs([("main", "reported", 1, 2, None, None, None)])
+        self.reading_in("main")
+        subject = [{"kind": "check", "ref": "ready"}]
+        question = "Can we rely on this check?"
+        self.post(question, intent="ask", addressees=["agent-a"], actor="agent-b", subjects=subject)
+        self.assertEqual(self.done_facts()["target_word"], "on_target")
+        ask = self.post(question, intent="ask", addressees=["owner"], subjects=subject, ask_wait=choices(question))
+        self.assertEqual(self.done_facts()["target_word"], "not_on_target")
+        self.assertEqual(self.reader_light("owner")["light"]["short"], {"kind": "asks", "count": 1})
+        self.post("Yes", actor="owner", reply_to=ask)
+        self.assertEqual(self.done_facts()["target_word"], "on_target")
+
+    def test_light_never_loads_the_full_check_history(self):
+        self.raw_runs([("main", "reported", 1, 2, None, None, None)])
+        self.reading_in("main")
+        with patch.object(self.store, "_checks_context", side_effect=AssertionError("light loaded the chart history")):
+            self.assertEqual(self.reader_light()["light"]["short"], {"kind": "checks_pass"})
+
+
 class WritingTheTargetCase(TargetCase):
     """D8: the coordinator's first words count at once; later words by anyone but the owner ask the owner."""
 
@@ -159,7 +245,8 @@ class WritingTheTargetCase(TargetCase):
         self.rejected(self.propose("Every topic keeps its place, and loads fast."), "ASK_REQUIRED")
         tell = self.post("New words coming", addressees=["owner"], intent="tell")
         self.rejected(self.propose("Every topic keeps its place, and loads fast.", ask_message_id=tell), "ASK_REQUIRED")
-        ask = self.post("May I change the target?", addressees=["owner"], intent="ask")
+        ask = self.post("May I change the target?", addressees=["owner"], intent="ask",
+                  ask_wait=choices("May I change the target?"))
         second = self.committed(self.propose("Every topic keeps its place, and loads fast.", ask_message_id=ask))
         self.assertFalse(second["current"])
         view = self.checks_view()
@@ -178,7 +265,8 @@ class WritingTheTargetCase(TargetCase):
 
     def test_the_owner_declines_and_the_current_words_stay_and_his_own_count_at_once(self):
         self.committed(self.propose("First words."))
-        proposed = self.committed(self.propose("Other words.", ask={"topic_id": "t1", "body": "New words?"}))
+        ask = self.post("New words?", addressees=["owner"], intent="ask", ask_wait=choices("New words?"))
+        proposed = self.committed(self.propose("Other words.", ask_message_id=ask))
         self.committed(self.command("target.settle", {"revision": proposed["revision"], "outcome": "declined"}, {"workspace_id": "w1"},
                                     {"target_revision": self.revision()}))
         self.assertEqual(self.checks_view()["target"]["text"], "First words.")
@@ -217,7 +305,8 @@ class WritingTheTargetCase(TargetCase):
     def test_only_the_owner_and_the_coordinator_write_and_only_the_owner_settles(self):
         self.rejected(self.propose("A member's words.", actor="agent-b"), "FORBIDDEN")
         self.committed(self.propose("First words."))
-        proposed = self.committed(self.propose("Second.", ask={"topic_id": "t1", "body": "?"}))
+        ask = self.post("Use the new wording?", addressees=["owner"], intent="ask", ask_wait=choices("Use the new wording?"))
+        proposed = self.committed(self.propose("Second.", ask_message_id=ask))
         self.rejected(self.command("target.settle", {"revision": proposed["revision"], "outcome": "accepted"}, {"workspace_id": "w1"},
                                    {"target_revision": self.revision()}, actor="agent-a"), "FORBIDDEN")
 
@@ -326,10 +415,11 @@ class ReadingsCase(TargetCase):
 
     def test_an_ask_to_the_owner_about_a_check_waits_on_him_and_opens_its_group(self):
         self.committed(self.report([measured("wake", 8)]))
-        self.post("Is 8 s good enough for the wake time?", addressees=["owner"], intent="ask", subjects=[{"kind": "check", "ref": "wake"}])
+        ask = self.post("Is 8 s good enough for the wake time?", addressees=["owner"], intent="ask",
+                        ask_wait=choices("Is 8 s good enough for the wake time?"), subjects=[{"kind": "check", "ref": "wake"}])
         self.assertEqual(self.check("wake")["status"], "waiting")
         self.assertEqual([group["open"] for group in self.checks_view()["groups"]], [False, True])
-        self.post("Yes", actor="owner")
+        self.post("Yes", actor="owner", reply_to=ask)
         self.assertEqual(self.check("wake")["status"], "measured", "his answer clears it")
 
     def test_a_members_report_at_the_live_commit_is_never_the_live_baseline(self):
@@ -479,7 +569,8 @@ class ProblemsCase(TargetCase):
         # The whole outcome reads its problems, with who found each and when (docs/whispers.md): a person's whisper counts as
         # their Tell, so the agent it went to may file from it; an agent's whisper is refused by its id and by its number.
         whisper = self.post("Between us: the New line jumped", actor="owner", addressees=["agent-a"], whisper=True)
-        answer = self.post("It jumps on scroll too", actor="agent-a", addressees=["owner"], whisper=True, reply_to=whisper)
+        answer = self.post("It jumps on scroll too", actor="agent-a", addressees=["owner"], whisper=True, reply_to=whisper,
+                           reply_without_quote="The whole report describes this issue.")
         seq, = self.sql("SELECT seq FROM messages WHERE id=?", (answer,))[0]
         whispered, = self.sql("SELECT seq FROM messages WHERE id=?", (whisper,))[0]
         # The operator's import of problems found refuses an agent's whisper by its number too, and a person's whisper for

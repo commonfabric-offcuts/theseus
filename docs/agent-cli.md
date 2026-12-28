@@ -19,6 +19,14 @@ the CLI keeps attachment/outbox file I/O inside its sandbox. It supports the
 bounded verbs below; long `watch` refuses there because hosted delivery owns
 waking the agent. A missing or stale endpoint never falls back to a profile.
 See [Codex hosting](codex-hosting.md).
+
+The broker allows up to 8 MiB of UTF-8 JSON, including the result wrapper,
+for replies to `workspace_topics` and `topic`. The ordinary page budget
+still applies first. A Build page also carries every topic being
+built, even at limit one. Opening a topic returns its full title, which can
+take 6 MiB after JSON escaping. Larger replies still return
+`RESPONSE_TOO_LARGE`. Requests, other views and media keep their usual limits.
+
 The launcher uses Python's isolated mode. The supported explicit interpreter
 form is `/usr/bin/python3 -I /absolute/bin/aim-next ...`, as in the example below.
 
@@ -991,8 +999,15 @@ are absolute local times.
 - `stages OUTCOME [--set FILE]` lists the stages, or replaces them from JSON
   and lists them as read back (`READ_BACK_UNCONFIRMED`, exit 1, when that
   read fails after the stages were recorded).
+- `similar OUTCOME "text"` lists up to five close matches in this outcome’s
+  open items and items finished in the last 30 days. Each line gives the
+  number, title, section and score out of 100. Exact titles come first.
+  Punctuation and common filler words are ignored.
 - `add OUTCOME --title T [--size S] [--section S] [--group G] [--needs N,M] [--from MSG,...] [--note N] [--raised-by A] TEXT`
-  adds an item; `add-source OUTCOME N --from MSG,...|--page ID|--note N` adds
+  checks the proposed title with the same search and prints close matches
+  to stderr before filing. The warning needs no answer. Filing proceeds
+  even if the lookup is unavailable. The JSON receipt is unchanged.
+  `add-source OUTCOME N --from MSG,...|--page ID|--note N` adds
   where it came from.
 - `move OUTCOME N --above M | --below M | --to SECTION [--note TEXT] | --undo EVENT [--underway] [--because MSG]`.
   An item being built moved `--to next|later|candidates` with `--note "why"`

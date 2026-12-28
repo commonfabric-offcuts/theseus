@@ -10,9 +10,10 @@ from .delivery import _now_ms
 from .dossier_attachment_titles import IMAGE_TYPES
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .message_edit import revision, words
+from .notebook_cards import pin_excerpt
 from .operation_records import NOT_RUN_NOTICE
 from .stacks import ARCHIVE_RETURN, StackRoots, dossier_members, dossier_unread_for_roots, dossier_unread_rows
-from .topic_preview import opening
+from .topic_preview import TABLE_WHITESPACE, opening
 from .whispers import VISIBLE
 from .wiki_photos import HERO_AVAILABLE
 from .workspace_links import link_sequence, saved_link_groups
@@ -247,20 +248,31 @@ class TopicPins:
         return {str(row["seq"]): group[0] for group in groups.values() if not group[0]["removed"]
                 for row in group if str(row["seq"]) in ids}
 
-    def _pin_pages(self, db, actor, topic, pins):
+    def _pin_pages(self, db, actor, topic, pins, *, summary=False):
         ids = [p["id"] for p in pins if p["kind"] == "page"]
         if not ids:
             return {}
         workspace = self._pin_workspace(db, actor, topic)
-        return {row["id"]: row for row in db.execute(
+        # Look far enough beyond character 160 to recognize even a single clipped
+        # '<' and the preceding blank separator (up to two CRLFs).
+        # A membership check needs neither text nor a second read.
+        # A run of whitespace spanning that whole boundary can also be
+        # indentation before a marker arbitrarily far beyond the probe.
+        limit = 160
+        marker = "<!-- theseus-card: "
+        rows = db.execute(
             "SELECT i.id,i.scope_kind,i.scope_id,i.current_revision,substr(r.title,1,513) AS title,"
-            "substr(r.body,1,160) AS excerpt,o.recorded_ms AS edited_ms "
+            "CASE WHEN :summary=0 THEN '' WHEN instr(substr(r.body,1,:probe),:marker) "
+            "OR trim(substr(r.body,:limit,5),:space)='' THEN r.body "
+            "ELSE substr(r.body,1,:limit) END AS excerpt,o.recorded_ms AS edited_ms "
             "FROM json_each(:ids) wanted CROSS JOIN memory_items i ON i.id=wanted.value "
             "JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision "
             "LEFT JOIN operations o ON o.actor_id=r.author_id AND o.id=r.operation_id "
             "WHERE r.deleted=0 AND ((i.scope_kind='topic' AND i.scope_id=:topic) "
             "OR (i.scope_kind='workspace' AND i.scope_id=:workspace))",
-            {"ids": _json(ids), "topic": topic["id"], "workspace": workspace})}
+            {"ids": _json(ids), "topic": topic["id"], "workspace": workspace, "summary": summary, "space": TABLE_WHITESPACE,
+             "probe": limit + 4 + len(marker) - 1, "marker": marker, "limit": limit})
+        return {row["id"]: dict(row, excerpt=pin_excerpt(row["excerpt"], limit)) for row in rows}
 
     def _check_new_pin(self, db, actor, topic, pin):
         kind = pin["kind"]
@@ -375,7 +387,7 @@ class TopicPins:
         answer = {"instance_id": self.instance_id, "topic_id": topic, "pins": [], "has_trashed_pins": False}
         if not pins:
             return answer
-        pages = self._pin_pages(db, actor, scope, pins)
+        pages = self._pin_pages(db, actor, scope, pins, summary=True)
         wiki_pages = self._pin_wiki_pages(db, actor, scope, pins, summary=True)
         links = self._pin_links(db, actor, scope, pins, summary=True)
         attachments, pictures = _attachments(db, actor, pins)

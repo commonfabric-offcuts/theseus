@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import select
 import socket
+from contextlib import closing
 import sqlite3
 from threading import Event
 import unittest
@@ -89,17 +90,31 @@ class PeopleLiveCase(unittest.TestCase):
     def test_read_through_changes_only_that_readers_stamp(self):
         alice, bob = self.signed('alice', 10), self.signed('bob', 20)
         topic, _ = open_passkey_topic(self.store, self.pin)
+        # This Tell changes the inbox but leaves the earlier For You version intact.
+        for_you = int(self.sql("SELECT value FROM metadata WHERE key='commit_seq'")[0][0])
+        posted = self.command('message.post', {'body': 'Only Alice', 'addressees': ['alice'], 'intent': 'tell'},
+                              {'topic_id': topic})
+        self.assertEqual(posted['status'], 'committed', posted)
         first, second = self.open(alice)[1], self.open(bob)[1]
         opening = self.line(first)
-        self.assertEqual(opening['browser_versions'], self.line(second)['browser_versions'])
+        second_opening = self.line(second)
+        self.assertEqual(opening['browser_versions'], second_opening['browser_versions'])
+        self.assertEqual(opening['browser_versions']['for_you'], for_you)
+        self.assertGreater(opening['browser_versions']['content'], for_you)
+        self.assertEqual(opening['attention']['addressed'], 1)
+        self.assertGreater(opening['attention']['after'], 0)
+        self.assertEqual(second_opening['attention']['after'], 0)
+        self.assertEqual(second_opening['attention']['unread'], 0)
         receipt = self.command('topic.read_through', {'seq': 99}, {'topic_id': topic}, actor='alice')
         self.assertEqual(receipt['status'], 'committed')
         self.assertGreater(receipt['result']['acknowledged'], 0)
         read, other = self.line(first), self.line(second)
         self.assertEqual(read['seq'], other['seq'])
+        self.assertEqual(read['attention']['unread'], 0)
+        self.assertEqual(other['attention'], second_opening['attention'])
         content = opening['browser_versions']['content']
-        self.assertEqual(read['browser_versions'], {'content': content, 'reading': read['seq']})
-        self.assertEqual(other['browser_versions'], {'content': content, 'reading': 0})
+        self.assertEqual(read['browser_versions'], {'content': content, 'reading': read['seq'], 'for_you': for_you})
+        self.assertEqual(other['browser_versions'], {'content': content, 'reading': 0, 'for_you': for_you})
 
     def test_sign_out_revocation_and_switch_off_close_only_the_affected_session(self):
         alice, bob = self.signed('alice', 10), self.signed('bob', 20)
@@ -160,7 +175,8 @@ class PeopleLiveCase(unittest.TestCase):
                 raise
 
         with patch.object(server, 'person_snapshot', side_effect=observed):
-            with sqlite3.connect(self.path) as writer:
+            with closing(sqlite3.connect(self.path)) as writer:
+                writer.execute('PRAGMA locking_mode=EXCLUSIVE')
                 writer.execute('BEGIN EXCLUSIVE')
                 client.send(9, b'after-writer')
                 self.assertTrue(busy.wait(2), 'The stream did not observe the busy session check')
@@ -192,7 +208,8 @@ class PeopleLiveCase(unittest.TestCase):
             released.set()
 
         with patch.object(server, 'person_snapshot', side_effect=observed), patch.object(feed, 'unsubscribe', finishing):
-            with sqlite3.connect(self.path) as writer:
+            with closing(sqlite3.connect(self.path)) as writer:
+                writer.execute('PRAGMA locking_mode=EXCLUSIVE')
                 writer.execute('BEGIN EXCLUSIVE')
                 client.send(9, b'checks-session')
                 self.assertTrue(busy.wait(2))
@@ -217,7 +234,8 @@ class PeopleLiveCase(unittest.TestCase):
         with patch.object(server, 'SESSION_MAX_IDLE', 1000), patch.object(server, 'person_snapshot', side_effect=initial):
             status, client = self.open(alice)
             self.assertEqual(status, 101)
-            with sqlite3.connect(self.path) as writer:
+            with closing(sqlite3.connect(self.path)) as writer:
+                writer.execute('PRAGMA locking_mode=EXCLUSIVE')
                 writer.execute('BEGIN EXCLUSIVE')
                 start.set()
                 self.assertTrue(busy.wait(2))

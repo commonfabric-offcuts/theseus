@@ -3,7 +3,8 @@ import { listen as documentListen } from '../web/in-place-navigation.mjs';
 import * as uploadState931 from '../web/upload-state.mjs';
 // Exercises actual app/inline-adapter functions below the native browser. Only
 // imports and auto-start are replaced; no product function body is copied.
-import test from 'node:test';
+import registerTest from 'node:test';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -54,56 +55,113 @@ import { Api as RealApi, AttemptError, Deadline, notAnswering, unreached } from 
 import * as apiExports from '../web/api.mjs';
 import { showLine, lineText } from '../web/lines.mjs';
 const defer = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
-// The page's own scope. Each name app.mjs imports, and each name the modules loaded here import in turn, that the scope does
-// not already hold (a fake below, a test's override, or a module imported natively above) comes from its module's own source:
-// each module once, its dependencies first, with its imports and exports taken off. A module the page newly imports is wired
-// here as the browser wires it, so the app's wiring stays covered without a line added for it.
-const IMPORTS = /^import (\{[^}]*\}|\* as [\w$]+) from '\.\/([^']+)';$/gm;
+import { loadPageScope } from './fixtures/page_scope.mjs';
 const webSource = file => readFileSync(new URL('../web/' + file, import.meta.url), 'utf8');
-function loadPageScope(context, root) {
-  const wanted = new Map(), order = [];
-  const overrides = new Set(Object.keys(context));
-  context.__pageModules = Object.create(null);
-  const want = file => {
-    for (const [, clause, from] of webSource(file).matchAll(IMPORTS)) {
-      const entries = clause.startsWith('* as ') ? [['*', clause.slice(5)]]
-        : clause.slice(1, -1).split(',').map(s => s.trim()).filter(Boolean).map(entry => {
-          const [name, alias = name] = entry.split(/\s+as\s+/); return [name, alias];
-        });
-      for (const [name, alias] of entries) {
-        if (alias in context) continue;
-        if (!wanted.has(from)) { wanted.set(from, new Map()); want(from); order.push(from); }
-        wanted.get(from).set(alias, name);
-      }
+
+test('1810 page scope preserves local exports of imported bindings across aliases', () => {
+  const modules = {
+    'app.mjs': "import { check as allowed } from './controls.mjs';",
+    'controls.mjs': "import { eligible } from './state.mjs';\nexport { eligible as check };",
+    'state.mjs': 'export const eligible = value => value === 1;',
+  };
+  const scope = vm.createContext({});
+  loadPageScope(scope, 'app.mjs', file => modules[file]);
+  assert.equal(scope.allowed, scope.__pageModules['state.mjs'].eligible);
+  assert.equal(scope.allowed(1), true);
+  assert.equal(scope.allowed(2), false);
+});
+
+function readReceipt({ instance_id, operation_id, kind, args, target }, acknowledged) {
+  return { instance_id, operation_id, kind, recorded: true, status: 'committed',
+    result: { ...args, topic_id: target.topic_id, acknowledged } };
+}
+const fixtureResources = new AsyncLocalStorage();
+
+function test(name, run) {
+  return registerTest(name, withFixtureResources(run));
+}
+
+function withFixtureResources(run) {
+  return async t => {
+    const cleanups = [];
+    try {
+      return await fixtureResources.run(cleanups, () => run(t));
+    } finally {
+      // Tests that hold a reply or read release it in their own after hook.
+      // Register the fixture shutdown after those hooks have been registered.
+      t.after(() => {
+        while (cleanups.length) cleanups.pop()();
+      });
     }
   };
-  want(root);
-  for (const file of order) {
-    const source = webSource(file);
-    // ES module imports are lexical bindings. Capture them before app.mjs
-    // introduces a same-named local (for example its own paintMarks), so an
-    // imported card renderer still calls topic-navigation's paintMarks.
-    const imports = [...source.matchAll(IMPORTS)].flatMap(([, clause, from]) => {
-      const entries = clause.startsWith('* as ') ? [['*', clause.slice(5)]] : clause.slice(1,-1).split(',').map(s=>s.trim()).filter(Boolean).map(entry=>{const [name,alias=name]=entry.split(/\s+as\s+/);return[name,alias];});
-      return entries.map(([name,alias]) => `const ${alias} = ${overrides.has(alias) ? `globalThis[${JSON.stringify(alias)}]` : `globalThis.__pageModules[${JSON.stringify(from)}]${name==='*'?'':`[${JSON.stringify(name)}]`}`};`);
-    });
-    const body = imports.join('\n') + '\n'
-      + source.replace(/^import [^;]*;\n/gm, '').replace(/^export (?=(?:const|let|class|(?:async )?function\*?) )/gm, '');
-    const exports = [...webSource(file).matchAll(/^export (?:const|let|class|function|async function) ([\w$]+)/gm)].map(match => match[1]);
-    const namespace = vm.runInContext('(() => {\n' + body + '\nreturn { ' + exports.join(', ') + ' }; })()', context, { filename: file });
-    context.__pageModules[file] = namespace;
-    for (const [alias,name] of wanted.get(file)) context[alias] = name==='*' ? Object.freeze(namespace) : namespace[name];
-  }
-  // The app itself is evaluated after imports are stripped. Resolve its names
-  // last, while dependencies retain their own module-specific lexical values.
-  for (const [,clause,from] of webSource(root).matchAll(IMPORTS)) {
-    const entries=clause.startsWith('* as ')?[['*',clause.slice(5)]]:clause.slice(1,-1).split(',').map(s=>s.trim()).filter(Boolean).map(entry=>{const[name,alias=name]=entry.split(/\s+as\s+/);return[name,alias];});
-    for(const[name,alias] of entries)if(!overrides.has(alias))context[alias]=name==='*'?context.__pageModules[from]:context.__pageModules[from][name];
-  }
 }
+
+// The test runner can retain a finished after hook. Drop the callback and
+// its fixture as soon as the hook runs, including when it fails.
+function afterFixture(t, release) {
+  t.after(() => {
+    const run = release;
+    release = null;
+    return run();
+  });
+}
+
+function fixtureTasks() {
+  const scheduled = new Set(), listeners = [];
+  let closed = false;
+  const cancel = id => { scheduled.delete(id); clearImmediate(id); };
+  return {
+    schedule(callback, ...args) {
+      if (closed) return;
+      const id = setImmediate(() => {
+        scheduled.delete(id);
+        callback(...args);
+      });
+      scheduled.add(id);
+      return id;
+    },
+    cancel,
+    listen(target, name, callback, options) {
+      if (closed) return;
+      documentListen(target, name, callback, options);
+      listeners.push([target, name, callback, typeof options === 'boolean' ? options : Boolean(options?.capture)]);
+    },
+    close() {
+      closed = true;
+      for (const id of scheduled) cancel(id);
+      for (const [target, name, callback, capture] of listeners) {
+        EventTarget.prototype.removeEventListener.call(target, name, callback, { capture });
+      }
+      listeners.length = 0;
+    },
+  };
+}
+
+let appScript;
+function loadFixtureApp(context) {
+  if (!appScript) {
+    let source = webSource('app.mjs').replace(/^import [^;]*;\n/gm, '');
+    assert.equal(source.match(/^begin\(\);$/gm)?.length, 1);
+    source = source.replace(/^begin\(\);$/m, '');
+    appScript = new vm.Script(source + `\nglobalThis.wiring = { initialize, begin, toggleMark, readPage, sourceAttachments, initializeInlineComposer, openSource, present, retrySource, checkAvailability, checkInlineAvailability, changed, paintViews, showVersions, discover, openSent, offerAuthor, run, updateStatus, readerDossierName, enableFreshness, loadOlderMessages, pickColor, runTopicMenuAction,
+    inject(value) { ({api,bootstrap,registry,reader,inline,topic,views,freshness}=value); marks = value.marks ?? marks; if ('outcomeMembers' in value) outcomeMembers = value.outcomeMembers; if ('topicUnavailable' in value) topicUnavailable = value.topicUnavailable; if ('stackFeed' in value) stackFeed = value.stackFeed; if ('here' in value) here = value.here; },
+    useLive(value) { live = value; },
+    inline(callbacks, options) { return new InlineComposer(callbacks, options); },
+    get() { return {registry,inline,freshness,candidates,attention,outcomeRail,topicRail,outcomeScope,marks,commitReload,topicNavigation}; } };`, { filename: "app.mjs" });
+  }
+  appScript.runInContext(context);
+}
+
 // overrides: names the app imports, replaced in its scope for one test.
 function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   const elements = new Map(), events = [], calls = [], paints = [], observers = [], days = [];
+  const tasks = fixtureTasks();
+  fixtureResources.getStore().push(() => {
+    tasks.close();
+    for (const observer of observers) observer.disconnect();
+    elements.clear();
+    for (const log of [events, calls, paints, observers, days]) log.length = 0;
+  });
   class Element {
     constructor(id = '') { this.id = id; this.children = []; this.dataset = {}; this.hidden = false; this.disabled = false; this.value = ''; this.textContent = ''; this.handlers = {}; this.isConnected = true;
       this.style = {
@@ -293,14 +351,13 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     return { instance_id: 'fixture', items: [], next_cursor: null };
   }, command: async envelope => {
     calls.push({ kind: envelope.kind, envelope });
-    if (envelope.kind === 'topic.read_through') return { recorded: true, status: 'committed',
-      result: { ...envelope.args, topic_id: envelope.target.topic_id, acknowledged: 0 } };
+    if (envelope.kind === 'topic.read_through') return readReceipt(envelope, 0);
     return { recorded: true };
   } };
   const editor = { key: 'inline', dirty: true, submissions: [], draft: { body: 'kept', addressees: [], attachments: [], caret: { start: 0, end: 0 } }, context: { kind: 'reply', topicId: 't1', sourceRef: { kind: 'topic', id: 't1' } } };
   const p = { surface: 'inline', initialized: true, topic, mode: 'reply', editors: { reply: editor } };
   const uploads = { current: () => [], running: new Map(), status: () => 'Ready' };
-  const registry = { cards: new Map(), inline: p, current: null, sessions: new Map([[editor.key, { editor, underWay: () => false }]]), disposed: false,
+  const registry = { cards: new Map(), serverSaves: new Map(), inline: p, current: null, sessions: new Map([[editor.key, { editor, underWay: () => false }]]), disposed: false,
     useJournal: EditorRegistry.prototype.useJournal,
     get interactive() { return this.current ?? this.inline; },
     isCurrent(p) { return !!p && this.interactive === p; }, isSourceCurrent(p) { return !!p && this.current?.source === p.source; },
@@ -313,7 +370,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     doubt(editor, options) { return EditorRegistry.prototype.doubt.call({ pages: { get: () => this.pending(editor) }, sessions: this.sessions }, editor, options); },
     sessionFor() { return { uploads }; }, status() { return 'Saved'; }, saveSign() { return { state: 'saved', text: 'Saved' }; },
     cleanup: { foregroundListeners: new Set(), resumeListeners: new Set(), foreground() { return { read: action => action({}), release() { events.push(['release']); } }; },
-      list: action => action({ readClass: 'foreground' }) },
+      list: action => action({ readClass: 'foreground' }), reconnected() { events.push(['cleanup-reconnect']); } },
     runtime: { current: bootstrap.authority },
   };
   const reader = { keepReplyVisible: RealReader.prototype.keepReplyVisible, narrow: { addEventListener() {} }, layoutChoice: null, notice: what => { showLine(get('reader-notice'), what); events.push(['reader-notice', lineText(what)]); }, paintOffer() {}, paintStatus() {}, hideUnavailableSource() {}, drawSource() {}, drawAttachments() {}, paintOrigin: source => events.push(['origin', source]), paintTitle: source => events.push(['title', source.title]) };
@@ -329,8 +386,9 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     constructor(callback, options) { this.callback = callback; this.options = options; this.targets = []; observers.push(this); }
     observe(target) { this.targets.push(target); }
     unobserve(target) { this.targets = this.targets.filter(each => each !== target); }
+    disconnect() { this.targets.length = 0; }
   }
-  const scope = { partner: null, ...apiExports, ...writing, ...times, ...answerFeedbackModule, paintSharedCoverLinks, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, defaultColor, messageColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => setImmediate(callback), cancelAnimationFrame: clearImmediate, crypto, setImmediate, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
+  const scope = { partner: null, ...apiExports, ...writing, ...times, ...answerFeedbackModule, paintSharedCoverLinks, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, defaultColor, messageColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => tasks.schedule(callback), cancelAnimationFrame: tasks.cancel, crypto, setImmediate: tasks.schedule, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
     headerNote: get('phone-note'),
     performance,
     // The window's own location and history are the page's, as in a browser (the shell reads them there).
@@ -361,15 +419,26 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     trackInteractionLayout: () => ({ rebase() {}, settle() {}, stop() {} }),
     observeFlowChildren: () => () => {},
   };
-  const context = vm.createContext(Object.assign(scope, interactionLayout, { AbortController, listen: documentListen, setTimeout: () => 0, clearTimeout: () => {} }, overrides));
-  loadPageScope(context, 'app.mjs');
-  let source = webSource('app.mjs').replace(/^import [^;]*;\n/gm, '');
-  assert.equal(source.match(/^begin\(\);$/gm)?.length, 1); source = source.replace(/^begin\(\);$/m, '');
-  vm.runInContext(source + `\nglobalThis.wiring = { initialize, begin, toggleMark, readPage, sourceAttachments, initializeInlineComposer, openSource, present, retrySource, checkAvailability, checkInlineAvailability, changed, paintViews, showVersions, discover, openSent, offerAuthor, run, updateStatus, readerDossierName, enableFreshness, loadOlderMessages, pickColor, runTopicMenuAction,
-    inject(value) { ({api,bootstrap,registry,reader,inline,topic,views,freshness}=value); marks = value.marks ?? marks; if ('outcomeMembers' in value) outcomeMembers = value.outcomeMembers; if ('topicUnavailable' in value) topicUnavailable = value.topicUnavailable; if ('stackFeed' in value) stackFeed = value.stackFeed; if ('here' in value) here = value.here; },
-    useLive(value) { live = value; },
-    inline(callbacks, options) { return new InlineComposer(callbacks, options); },
-    get() { return {registry,inline,freshness,candidates,attention,outcomeRail,topicRail,outcomeScope,marks,commitReload,topicNavigation}; } };`, context);
+  // Every fixture shares the one api.mjs loaded by this file. Its module-level listener sets (heard,
+  // observeProblems) would otherwise keep each fixture's context alive to the end of the file.
+  let apiStops = [];
+  for (const name of ['heard', 'observeProblems']) {
+    scope[name] = listener => {
+      // Deferred work can try to subscribe after this page has closed.
+      if (!apiStops) return () => {};
+      const stop = apiExports[name](listener);
+      apiStops.push(stop);
+      return stop;
+    };
+  }
+  fixtureResources.getStore().push(() => {
+    const stops = apiStops;
+    apiStops = null;
+    for (const stop of stops) stop();
+  });
+  const context = vm.createContext(Object.assign(scope, interactionLayout, { AbortController, listen: tasks.listen, setTimeout: () => 0, clearTimeout: () => {} }, overrides));
+  loadPageScope(context, 'app.mjs', webSource);
+  loadFixtureApp(context);
   const inline = context.wiring.inline({ admits: p => registry.isCurrent(p), status: () => 'Saved', uploads: () => uploads,
     edit: editor => events.push(['inline-edit',editor.key]),
     needsReview: () => false, renderPending: (host, e) => { if (e.submissions.length) host.replaceChildren(new Element('inline-review')); } });
@@ -1023,6 +1092,7 @@ test('reaching Theseus again resumes held replies, and nothing does while the se
   assert.equal(resumed(), 2);
   live.emit({ kind: 'state', state: 'live' }); await drain();
   assert.equal(resumed(), 3, 'the live feed back up');
+  assert.equal(f.events.filter(e => e[0] === 'cleanup-reconnect').length, 3, 'deferred cleanup resumes on renewal, reconnect and live recovery');
 });
 
 // Reconnect pressed while Theseus is not answering says so; the page then
@@ -2124,7 +2194,7 @@ test('an act on what the New line marks releases every card read on screen befor
     f.api.command = envelope => {
       assert.equal(envelope.kind, 'topic.read_through');
       const answer = defer();
-      sends.push({ range: [envelope.args.from_seq, envelope.args.seq], settles: n => answer.resolve({ recorded: true, status: 'committed', result: { topic_id: 't1', acknowledged: n, seen_revisions: envelope.args.seen_revisions } }) });
+      sends.push({ range: [envelope.args.from_seq, envelope.args.seq], settles: n => answer.resolve(readReceipt(envelope, n)) });
       return answer.promise;
     };
     // #20..#26 loaded; #22 is the oldest unread, so the line is under it.
@@ -2249,7 +2319,7 @@ test('no card is read on screen until every fill drawn above the messages has ha
     { fill: 'the conversation page\'s topics rail', page: 'conversation', holds: name => name === 'workspace_topics', above: false },
   ];
   for (const { fill, page: kind, holds, above } of fills) {
-    for (const answer of ['read', 'refused']) await t.test(`${fill}, ${answer}`, async () => {
+    for (const answer of ['read', 'refused']) await t.test(`${fill}, ${answer}`, withFixtureResources(async () => {
       const label = `${fill} on a ${kind} page, ${answer}`;
       const f = fixture('https://fixture/?topic=t1', { history: { state: null, replaceState() {} } }); Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
       if (kind === 'conversation') f.topic.kind = 'conversation';
@@ -2275,7 +2345,7 @@ test('no card is read on screen until every fill drawn above the messages has ha
         : label + ': it is not above the messages, so the cards on screen are read while it is unanswered');
       held[0].resolve(); await settle(); await settle(); await settle();
       assert.deepEqual(ranges(), [[21, 22]], label + ': once it has its answer, the cards on screen are read, once');
-    });
+    }));
   }
 });
 
@@ -2805,13 +2875,13 @@ test('the page watches the viewer\'s day once, and at a new day repaints every s
   f.paintViews('messages');
   const time = entryIn(f, 'm1').querySelector(':scope > .message-author > .message-header-tail > .message-time > time');
   assert.equal(time.textContent, '5:44 AM');
-  const query = f.document.querySelectorAll;
+  const query = f.document.querySelectorAll, now = times.clock.now;
   f.document.querySelectorAll = selector => selector === 'time[data-ms]' ? [time] : query(selector);
   try {
     times.clock.now = () => new Date(2026, 10, 6, 0, 0).getTime();
     repaint();
     assert.equal(time.textContent, 'Yesterday 5:44 AM', 'a card painted yesterday says so');
-  } finally { times.clock.now = () => TODAY; f.document.querySelectorAll = query; }
+  } finally { times.clock.now = now; f.document.querySelectorAll = query; }
 });
 
 test('a reply card says quietly which message it answers, and a message answering none says nothing', async () => {
@@ -5792,7 +5862,7 @@ function startup880(t, { answers = {}, journalError = null, prerequisites = fals
   const started = f.initialize().then(() => { settled = true; return { ok: true }; }, error => { settled = true; return { ok: false, error }; });
   const release = name => gates.get(name).resolve();
   const releaseAll = () => names.forEach(release);
-  t.after(async () => { releaseAll(); await started; await drain(); });
+  afterFixture(t, async () => { releaseAll(); await started; await drain(); });
   const unpublished = () => {
     assert.equal(f.events.filter(e => e[0] === 'registry').length, 0, 'no editor registry before the startup join');
     assert.equal(f.get('messages').querySelector('[data-id]'), null, 'no clickable message source');
@@ -5828,7 +5898,7 @@ test('880 all four startup reads are already asked while messages are held, with
   assert.deepEqual(JSON.parse(JSON.stringify(one('memory_items').args)), { owner_scope: { kind: 'topic', id: 't1' }, limit: 20 });
   assert.deepEqual(JSON.parse(JSON.stringify(one('colors').args)), { limit: 100 });
   assert.deepEqual(JSON.parse(JSON.stringify(one('colors').options)), { readClass: 'foreground' });
-  assert.deepEqual(JSON.parse(JSON.stringify(one('journal').args)), { instanceId: 'fixture', actor: 'fixture-person' });
+  assert.deepEqual(JSON.parse(JSON.stringify(one('journal').args)), { instanceId: 'fixture', actor: 'fixture-person', topicId: 't1' });
   for (const name of ['topic_messages', 'memory_items']) assert.deepEqual(one(name).baselines, ['feed', 'actor']);
   s.unpublished();
   for (const name of ['memory_items', 'colors', 'journal']) s.release(name);
@@ -6028,7 +6098,7 @@ test('886 Landing-shaped opening counts actual full-feed arrangements and identi
   };
   let imageReads = 0, imageURL;
   s.f.api.media = async () => { imageReads++; await imageGate.promise; return { blob: new Blob(['in-memory image bytes'], { type: 'image/png' }) }; };
-  t.after(() => { headGate.resolve(); markGate.resolve(); imageGate.resolve(); if (imageURL) URL.revokeObjectURL(imageURL); });
+  afterFixture(t, () => { headGate.resolve(); markGate.resolve(); imageGate.resolve(); if (imageURL) URL.revokeObjectURL(imageURL); });
   s.releaseAll(); assert.equal((await s.started).ok, true); await drain();
   const arrangements = () => Array.from(trace.events).filter(event => event.owner === 'StackFeed.arrange');
   const count = phase => arrangements().filter(event => event.phase === phase).length;
@@ -6453,6 +6523,7 @@ async function editClick890(options = {}) {
   options.beforeInitialize?.(f);
   await f.initialize(); await settle();
   const item = { id: 'm890', seq: 1, topic_id: 't1', author_id: options.author ?? 'fixture-person', author_kind: 'human', body: 'My exact words', revision: 1 };
+  if (options.excerpt) item.preview = true;
   f.views.messages.set(item.id, item); f.paintViews('messages');
   const entry = entryIn(f, item.id), card = f.runObservation('cardIn')(entry), words = card.children.find(child => child.classList?.contains('message-preview'));
   assert.ok(words, 'actual painted message body: ' + card.children.map(child => child.className).join(', '));
@@ -6499,6 +6570,63 @@ async function editClick890(options = {}) {
   return { f, card, words, overlay, item, edits, emit, click, control, opened: () => opened, inlineOpens: () => inlineOpens,
     cardEdits: f.runObservation('cardEdits663'), hold() { pending = defer(); return pending; } };
 }
+
+test('1731 pointer replies start inside this card’s plain or designed text and skip controls', async () => {
+  for (const designed of [false, true]) {
+    const x = await editClick890({ author: 'another-person' });
+    const body = designed ? x.control('div', x.card) : x.words;
+    if (designed) body.setAttribute('data-designed-words', '');
+    for (const tag of ['a', 'button', 'select', 'input', 'textarea', 'img']) x.click(x.control(tag, body));
+    const editable = x.control('span', body), button = x.control('span', body);
+    editable.setAttribute('contenteditable', 'true');
+    button.setAttribute('role', 'button');
+    x.click(x.control('strong', editable));
+    x.click(x.control('em', button));
+    assert.equal(x.inlineOpens(), 0, 'interactive text remains independent');
+    x.click(x.control('strong', body));
+    await settle();
+    assert.equal(x.inlineOpens(), 1);
+    x.click(x.card, { timeStamp: 1500 });
+    await settle();
+    assert.equal(x.opened(), 0, 'padding cannot advance an existing reply to Reader');
+  }
+});
+
+test('1731 the excerpt cue on a truncated card opens the Reader directly', async () => {
+  for (const pointerType of ['touch', 'mouse']) {
+    const x = await editClick890({ author: 'another-person', excerpt: true });
+    const cue = x.card.children.find(child => child.classList?.contains('message-preview-cue'));
+    assert.ok(cue);
+    cue.closest = x.words.closest;
+    x.click(cue, { pointerType });
+    await settle();
+    assert.equal(x.opened(), 1);
+    assert.equal(x.inlineOpens(), 0);
+  }
+});
+
+test('1731 Ask gaps, card padding and footer clicks do not start a reply', async () => {
+  const x = await editClick890({ author: 'another-person' });
+  const area = (name, parent = x.card) => {
+    const node = x.control('div', parent);
+    node.classList.add(name);
+    return node;
+  };
+  const panel = area('ask-choice-panel'), group = area('ask-choice-group', panel);
+  const controls = area('ask-choice-controls', group), row = area('ask-choice-row', controls);
+  x.control('button', row);
+  const nested = area('message-card');
+  const foreignDesign = x.control('div', nested);
+  foreignDesign.setAttribute('data-designed-words', '');
+  for (const target of [x.card, panel, group, controls, row, area('message-reactions'), area('attachments'),
+    area('reply-wait'), area('message-preview', nested), foreignDesign]) {
+    x.click(target, { pointerType: 'mouse' });
+    assert.equal(x.inlineOpens(), 0, target.className);
+    assert.equal(x.opened(), 0, target.className);
+  }
+  x.click(x.words, { pointerType: 'mouse' });
+  assert.equal(x.inlineOpens(), 1);
+});
 
 test('907 R2 a failed card source read falls back to the Reader without starting Edit', async () => {
   const x=await editClick890({ author: 'another-person' });
@@ -9069,15 +9197,29 @@ test('923 B2 a star commit during More reads a fresh star page before settling',
   assert.equal(words(state.links.get('star-923')), '★ New star');
 });
 
-for (const conversation of [false, true]) test(`923 actual app read trace reaches topics in bounded rounds (${conversation ? 'Conversation' : 'no Conversation'})`, async t => {
-  const { f, calls } = scopedOutcome923({ conversation }), pending = [], trace = [];
+for (const legacy of [false, true]) for (const conversation of [false, true])
+test(`923 actual app read trace reaches topics in bounded rounds (${legacy ? 'older Core, ' : ''}${conversation ? 'Conversation' : 'no Conversation'})`, async t => {
+  const { f } = scopedOutcome923({ conversation }), pending = [], trace = [];
+  async function network(name, args) {
+    if (name !== 'workspace_opening') return f.api.view(name, args);
+    if (legacy) return { instance_id: 'fixture', error: { code: 'UNKNOWN_VIEW', message: 'Older Core' } };
+    assert.deepEqual(args, { workspace_id: 'w1' });
+    const baseline = (kind, id) => f.api.view('changes', { scope: { kind, id } });
+    const header = await f.api.view('workspace', args);
+    const topics = await f.api.view('workspace_topics', args);
+    topics.relevant_versions = { workspace: header.workspace.version };
+    topics.conversation_topic = conversation
+      ? { ...f.topic, id: 'conversation-923', kind: 'conversation', version: 1, activity_ms: 1, list_position: 1 } : null;
+    return { instance_id: 'fixture', workspace_id: 'w1', header, topics,
+      actor_changes: await baseline('actor', f.bootstrap.actor), workspace_changes: await baseline('workspace', 'w1') };
+  }
   let round = 0, active = 0, max = 0, complete = false, failed = null, painted = null;
   const actual = new RealApi('fixture', (path, options) => {
     const body = options.body ? JSON.parse(options.body) : null, foreground = options.headers['X-AIM-Read-Class'] !== 'background';
     if (foreground) max = Math.max(max, ++active);
     trace.push({ round, name: body?.name ?? 'bootstrap' });
     return new Promise(resolve => pending.push(async () => {
-      const value = path === '/api/bootstrap' ? f.bootstrap : await f.api.view(body.name, body.args);
+      const value = path === '/api/bootstrap' ? f.bootstrap : await network(body.name, body.args);
       resolve({ ok: true, json: async () => { if (foreground) active--; return value; } });
     }));
   });
@@ -9098,11 +9240,20 @@ for (const conversation of [false, true]) test(`923 actual app read trace reache
   }
   await opening; await drain();
   if (failed) throw failed;
-  t.diagnostic(JSON.stringify({ conversation, roundsToTopics: painted, totalReads: trace.length, foregroundMaximum: max, trace }));
+  t.diagnostic(JSON.stringify({ legacy, conversation, roundsToTopics: painted, totalReads: trace.length, foregroundMaximum: max, trace }));
   assert.ok(complete);
-  assert.equal(painted, conversation ? 6 : 5, 'actual dependent rounds to first topic cards, including bootstrap and scoped baselines');
   assert.ok(max <= 4, `actual API foreground maximum ${max}`);
-  assert.equal(trace.filter(call => call.name === 'conversation').length, 1);
+  assert.deepEqual(trace.filter(call => call.name === 'workspace_opening').map(call => call.round), [1]);
+  assert.deepEqual(outcomeCardTitles(f), conversation ? ['Fixture', 'Fixture'] : ['Fixture']);
+  if (legacy) {
+    // After one rejected probe the existing bootstrap + baseline + list budget still applies.
+    assert.equal(painted - 1, conversation ? 6 : 5);
+    assert.equal(trace.filter(call => call.name === 'conversation').length, 1);
+  } else {
+    assert.equal(painted, 2, 'bootstrap plus one authorized opening');
+    assert.equal(trace.filter(call => call.name === 'attention').length, 1);
+    assert.deepEqual(trace.filter(call => ['workspace', 'workspace_topics', 'conversation', 'changes'].includes(call.name)), []);
+  }
 });
 
 // The actual document listeners and editor run here. The fixture supplies
@@ -9718,11 +9869,11 @@ test('931 R2 a plain other-tab journal row without snapshot keeps the recovery d
   list([{ ...held, active: 0, superseded_by: 'new-writer' }]);
   assert.equal(f.runObservation('reviewState(registry.inline.editors.reply)').hidden, true, 'retired rows need no recovery action');
 });
-test('931 R2 cleanup failure keeps the only door to retry', () => {
+test('1736 cleanup alone adds no recovery action', () => {
   const { f, needs } = review931(); f.editor.cleanupError = 'Could not check the saved writing';
   assert.equal(needs(), false);
   const state = f.runObservation('reviewState(registry.inline.editors.reply)');
-  assert.equal(state.hidden, false); assert.equal(state.text, 'Check recovery');
+  assert.equal(state.hidden, true); assert.equal(state.warning, '');
 });
 test('931 R2 own retained bytes and unsettled image attempts keep recovery reachable', () => {
   const { f, needs } = review931();

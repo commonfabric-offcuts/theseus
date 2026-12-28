@@ -8,10 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
-const [out, engine = 'chromium', filter = '.'] = process.argv.slice(2);
+// Example: node tests/direct_messages_1701_native.mjs OUT webkit --contrast
+const [out, engine = 'chromium', filter = '.'] = process.argv.slice(2).filter(arg => !arg.startsWith('--'));
 const before = process.argv.includes('--before');
 const emoji = process.argv.includes('--emoji');
-const preview = emoji || process.argv.includes('--preview');
+const contrast = process.argv.includes('--contrast');
+const preview = contrast || emoji || process.argv.includes('--preview');
 const history = process.argv.includes('--history');
 const status = process.argv.includes('--status');
 const landing = process.argv.includes('--landing');
@@ -21,6 +23,18 @@ const build = pencilBuild(['person-pages.css', 'inline-composer.mjs', ...before 
 await mkdir(out, {recursive:true});
 const browser = await launcher.launch(engine === 'chromium' ? {executablePath:process.env.AIM_CHROME} : {});
 const failures = [];
+
+function luminance(color) {
+  // Require opaque colors so a transparent bubble cannot pass as black.
+  const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
+  assert.ok(rgb, color);
+  const [r, g, b] = rgb.slice(1).map(value => {
+    const c = Number(value) / 255;
+    return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+  });
+  return .2126 * r + .7152 * g + .0722 * b;
+}
+
 async function check(width, look, attempt) {
   const label = engine + '-' + width + '-' + look + (landing ? '-' + attempt : '');
   if (!new RegExp(filter).test(label)) return;
@@ -42,7 +56,7 @@ async function check(width, look, attempt) {
       if (name === 'topic_messages') report.reads.push([args.direction,args.cursor,args.limit]);
     }
   });
-  await page.addInitScript(value => localStorage.setItem('theseus-look',value), look);
+  if (look !== 'bookends') await page.addInitScript(value => localStorage.setItem('theseus-look',value), look);
   const shot = name => page.screenshot({path:join(out,label + '-' + name + '.png')});
   const press = el => phone ? el.tap() : el.click();
   const bubbles = page.locator('#messages > .dm-bubble');
@@ -155,6 +169,31 @@ async function check(width, look, attempt) {
       await page.waitForFunction(n => document.querySelectorAll('#messages > .dm-bubble').length === n, emoji ? 29 : preview ? 10 : 30);
       await page.evaluate(() => document.fonts.ready);
       if (!status) await page.waitForFunction(() => Math.abs(document.scrollingElement.scrollHeight - scrollY - innerHeight) < 4);
+      if (contrast) {
+        const incoming = bubbles.getByText('receipts tonight');
+        await incoming.waitFor();
+        report.colors = {};
+        for (const colorScheme of ['light', 'dark']) {
+          await page.emulateMedia({colorScheme});
+          await page.waitForFunction(scheme => matchMedia('(prefers-color-scheme: ' + scheme + ')').matches, colorScheme);
+          const paint = await incoming.evaluate(text => {
+            const bubble = text.closest('.dm-bubble:not(.own-message)');
+            return {look:document.documentElement.dataset.look || 'bookends',
+              ink:getComputedStyle(text).color, fill:getComputedStyle(bubble).backgroundColor};
+          });
+          assert.equal(paint.look, look);
+          const [low, high] = [luminance(paint.ink), luminance(paint.fill)].sort((a,b) => a-b);
+          report.colors[colorScheme] = {...paint, ratio:(high + .05) / (low + .05)};
+          await shot(colorScheme);
+        }
+        for (const [scheme, paint] of Object.entries(report.colors)) {
+          assert.ok(paint.ratio >= 4.5, label + ' ' + scheme + ' ' + JSON.stringify(paint));
+        }
+        assert.deepEqual(report.errors, []);
+        report.passed = true;
+        console.log(label, 'contrast PASS');
+        return;
+      }
       if (emoji) {
         const { checkDirectEmoji } = await import('./direct_emoji_1704.mjs');
         await checkDirectEmoji({page, field, bubbles, fixture, report, phone, look, shot, press, hold, send, pasteImage});
@@ -507,7 +546,9 @@ async function check(width, look, attempt) {
   }
 }
 try {
-  for (const width of landing ? [390] : [1440,390]) for (const look of ['black','paper'])
+  const widths = contrast ? [1280,390] : landing ? [390] : [1440,390];
+  const looks = contrast ? ['bookends','black','paper'] : ['black','paper'];
+  for (const width of widths) for (const look of looks)
     for (let n = 1; n <= (landing ? 6 : 1); n++) await check(width,look,n);
 } finally { await browser.close(); }
 assert.deepEqual(failures,[]);

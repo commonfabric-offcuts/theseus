@@ -3,33 +3,41 @@ const copy = value => structuredClone(value);
 const realTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
 const finite = value => Number.isFinite(value) && value >= 0 ? Math.min(value, 3600000) : 0;
 const reportMs = value => Math.round(value * 1000) / 1000;
-const terminalSamples = new Set(['agents_open', 'wiki_open', 'fold']);
+const terminalSamples = new Set(['agents_open', 'wiki_open', 'fold', 'star', 'choose']);
+// Only recorder-generated request IDs correlate these phases. The command
+// operation, submission and message identifiers stay off the timing record.
+const privateCommand = kind => kind === 'star' || kind === 'choose';
 const burdenKeys = ['loaded_messages', 'retained_messages', 'rendered_cards', 'window_limit'];
 const id = () => crypto.randomUUID();
 const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
-const admissionPriority = 5;
-const requestPriority = 6;
+const sendDetailPriority = 5;
+const admissionPriority = 7;
+const requestPriority = 8;
+const callIdentifier = /^[a-z][a-z0-9_.-]{0,63}$/;
 
 // Journal and queue detail can fill a trace before its final request starts.
 // Keep request milestones and paint while either limit still has room for them.
-function phasePriority(name) {
+function phasePriority(name, request, phases) {
   if (name.startsWith('journal_')) return 0;
   switch (name) {
     case 'api_queue': return 1;
-    case 'response_decoded': return 2;
+    // Keep the start of the post-send interval ahead of diagnostic spans,
+    // even when a later placement read adds another response.
+    case 'response_decoded': return request && phases.some(phase =>
+      phase.name === 'fetch_dispatch' && phase.request === request && phase.call === 'message.send') ? 6 : 2;
     case 'session_queue': return 3;
     case 'server_admission': return admissionPriority;
     case 'fetch_dispatch':
     case 'response_headers':
     case 'server_store': return requestPriority;
-    default: return endpointPhase(name) ? 7 : 4;
+    default: return endpointPhase(name) ? 9 : name.startsWith('send_') ? sendDetailPriority : 4;
   }
 }
 
 function phaseToDrop(phases, below = Infinity) {
   let drop = -1;
   for (const [index, phase] of phases.entries()) {
-    const priority = phasePriority(phase.name);
+    const priority = phasePriority(phase.name, phase.request, phases);
     if (priority < below) {
       drop = index;
       below = priority;
@@ -62,6 +70,11 @@ function compactRequestOperations(row) {
   return { ...row, phases };
 }
 
+// Use the same notTaken kind as the card, without reporting its error text.
+export function timingFailure(kind) {
+  return kind === 'unconfirmed' ? 'unknown' : kind === 'unreached' ? 'transport' : 'refused';
+}
+
 export function timingCall(timing, method, ...args) {
   try { return timing?.[method]?.(...args); } catch { return undefined; }
 }
@@ -87,8 +100,19 @@ export function loadTimedModule(timing, load) {
 export class SharedReadTiming {
   constructor() { this.phases = []; this.counts = new Map(); }
 
+  requestId() { return id(); }
+  wantsResourceTag() { return false; }
+
   mark(name, fields) {
-    if (this.phases.length < 32) this.phases.push({ name, fields, at: performance.now() });
+    if (this.phases.length >= 32) return;
+    const at = performance.now();
+    if (name === 'response_headers' && fields?.request) {
+      // A later reader can join after dispatch. Keep the transport's full duration
+      // even when that reader's action-relative offsets begin at zero.
+      const dispatch = this.phases.find(phase => phase.name === 'fetch_dispatch' && phase.fields.request === fields.request);
+      if (dispatch) fields = { ...fields, duration_ms: at - dispatch.at };
+    }
+    this.phases.push({ name, fields, at });
   }
 
   count(name) { this.counts.set(name, (this.counts.get(name) ?? 0) + 1); }
@@ -111,6 +135,11 @@ export function actionReporter({ instanceId, send, authority }) {
     }
     return send(copy(saved));
   };
+}
+
+function confirmedActionReport(answer, instanceId, operation) {
+  return answer?.instance_id === instanceId && answer.operation_id === operation && answer.kind === 'performance.record' &&
+    answer.recorded === true && answer.status === 'committed';
 }
 
 export class ActionTimings {
@@ -175,7 +204,12 @@ export class ActionTimings {
         return row;
       });
       const overhead = finite(this.now() - began) / records.length;
-      for (const row of records) row.overhead_ms = finite(row.overhead_ms + overhead);
+      for (const [index, row] of records.entries()) {
+        row.overhead_ms = finite(row.overhead_ms + overhead);
+        // The idle interval and amortized cost can widen the encoding after snapshot().
+        // Freeze the fitted copy once so retries keep exactly the same batch.
+        if (row.kind === 'idle' || (overhead && nearLimit.has(row))) records[index] = fitReport(row);
+      }
       this.flight = { id: this.uuid(), records };
     }
     const batch = this.flight;
@@ -183,8 +217,7 @@ export class ActionTimings {
     const work = async () => {
       try {
         const answer = await this.report(copy(batch.records), batch.id);
-        if (answer?.instance_id !== this.instanceId || answer.operation_id !== batch.id || answer.kind !== 'performance.record' ||
-            answer.recorded !== true || answer.status !== 'committed') throw Error('Observation not confirmed');
+        if (!confirmedActionReport(answer, this.instanceId, batch.id)) throw Error('Observation not confirmed');
         for (const row of batch.records) {
           if (this.records.get(row.id)?.row.sequence === row.sequence) this.dirty.delete(row.id);
           if ((this.pendingActions.get(row.id) ?? Infinity) <= row.sequence) this.pendingActions.delete(row.id);
@@ -199,10 +232,21 @@ export class ActionTimings {
     return this.reporting;
   }
 
+  async reportOpening(row, send) {
+    try {
+      if (confirmedActionReport(await send(row), this.instanceId, row.id)) return true;
+    } catch {
+      // Transport retries are complete by the time the upload rejects.
+    }
+    this.failedReports++;
+    return false;
+  }
+
   observe() {
     if (this.disposed || this.observing) return;
     this.observing = true;
-    if (this.Observer) {
+    // Some browsers silently ignore an unsupported entry type.
+    if (this.Observer && this.Observer.supportedEntryTypes?.includes('longtask') !== false) {
       try {
         this.observer = new this.Observer(list => {
           const began = this.now();
@@ -211,7 +255,17 @@ export class ActionTimings {
             const overlap = Math.min(end, entry.startTime + entry.duration) - Math.max(trace.start, entry.startTime);
             if (trace.retired || !(overlap > 0) ||
                 (terminalSamples.has(trace.row.kind) && trace.terminalAt !== undefined)) continue;
-            trace.change(() => { trace.row.long_tasks.count++; trace.row.long_tasks.duration_ms += finite(overlap); });
+            trace.change(() => {
+              trace.row.long_tasks.count++;
+              trace.row.long_tasks.duration_ms += finite(overlap);
+              // Delivery can follow either paint. Clip to this send's own
+              // pending window using entry times, never observer delivery time.
+              const window = trace.pendingFrame;
+              if (window) {
+                const busy = Math.min(window.end, entry.startTime + entry.duration) - Math.max(window.start, entry.startTime);
+                if (busy > 0) window.busy += busy;
+              }
+            });
           }
           const overhead = finite(this.now() - began);
           for (const trace of this.records.values()) if (!trace.retired && trace.row.outcome === 'running') trace.row.overhead_ms += overhead;
@@ -252,16 +306,19 @@ class ActionTrace {
     try { work(); this.row.sequence++; this.row.elapsed_ms = finite((this.terminalAt ?? this.owner.now()) - this.start); this.owner.dirty.add(this.row.id); this.owner.schedule(); }
     finally { this.row.overhead_ms = finite(this.row.overhead_ms + finite(this.owner.now() - began)); }
   }
-  mark(name, { at_ms = finite(this.owner.now() - this.start), duration_ms = null, request = null, operation = null, clock = 'browser' } = {}) {
+  mark(name, { at_ms = finite(this.owner.now() - this.start), duration_ms = null, request = null, operation = null, clock = 'browser', call } = {}) {
     if (this.terminalAt !== undefined) return;
     this.change(() => {
       if (this.row.phases.length >= 32) {
         this.row.dropped_phases++;
-        const index = phaseToDrop(this.row.phases, phasePriority(name));
+        const index = phaseToDrop(this.row.phases, phasePriority(name, request, this.row.phases));
         if (index < 0) return;
         this.row.phases.splice(index, 1);
       }
-      this.row.phases.push({ name, at_ms: finite(at_ms), duration_ms: duration_ms === null ? null : finite(duration_ms), request, operation, clock });
+      if (privateCommand(this.row.kind)) operation = null;
+      const phase = { name, at_ms: finite(at_ms), duration_ms: duration_ms === null ? null : finite(duration_ms), request, operation, clock };
+      if (name === 'fetch_dispatch' && request && typeof call === 'string' && callIdentifier.test(call)) phase.call = call;
+      this.row.phases.push(phase);
     });
   }
   span(name, fields = {}) {
@@ -269,7 +326,7 @@ class ActionTrace {
     return () => { if (!ended) { ended = true; this.mark(name, { ...fields, at_ms, duration_ms: finite(this.owner.now() - start) }); } };
   }
   link(operation, submission = null) {
-    if (this.terminalAt !== undefined) return;
+    if (this.terminalAt !== undefined || privateCommand(this.row.kind)) return;
     this.change(() => {
       if (operation && !this.row.operations.includes(operation) && this.row.operations.length < 8) this.row.operations.push(operation);
       if (submission) this.row.submission = submission;
@@ -290,11 +347,22 @@ class ActionTrace {
     this.endpoints.add(name);
     this.mark(name);
     if (!this.owner.frame || this.retired) return;
+    if (name === 'send_pending_dom' && this.row.support.long_tasks) {
+      const pending = this.row.phases.find(phase => phase.name === name);
+      if (pending) this.pendingFrame = { start: this.start + pending.at_ms, end: Infinity, busy: 0 };
+    }
     const schedule = (phase, next) => {
       const token = this.owner.frame(() => {
         this.frames.delete(token);
         if (this.retired) return;
         this.mark(phase, { request: name });
+        if (name === 'send_pending_dom' && phase === 'frame1' && this.pendingFrame) {
+          const frame = this.row.phases.find(p => p.name === phase && p.request === name);
+          if (frame) {
+            this.pendingFrame.end = this.start + frame.at_ms;
+            this.mark('send_pending_busy', { at_ms: this.pendingFrame.start - this.start });
+          }
+        }
         if (next) next(); else this.settle();
       });
       this.frames.add(token);
@@ -325,25 +393,43 @@ class ActionTrace {
   }
   snapshot() {
     const row = copy(this.row); row.lost_records = this.owner.localDropped; row.report_failures = this.owner.failedReports;
-    const encoder = new TextEncoder();
-    const tooLarge = record => encoder.encode(JSON.stringify(record)).length > 4096;
-    if (!tooLarge(row)) return row;
-    // Round only the oversized snapshot, keeping microsecond resolution.
-    for (const phase of row.phases) {
-      phase.at_ms = reportMs(phase.at_ms);
-      if (phase.duration_ms !== null) phase.duration_ms = reportMs(phase.duration_ms);
+    if (this.pendingFrame) {
+      const pending = row.phases.find(phase => phase.name === 'send_pending_busy');
+      if (pending) pending.duration_ms = finite(this.pendingFrame.busy);
     }
-    if (row.kind === 'send') {
-      trimReportPhases(row, tooLarge, admissionPriority);
-      if (!tooLarge(row)) return row;
-      const compact = compactRequestOperations(row);
-      trimReportPhases(compact, tooLarge, requestPriority);
-      if (!tooLarge(compact)) return compact;
-      // If the required milestones still cannot fit, retain the original links for survivors.
-    }
-    trimReportPhases(row, tooLarge);
-    return row;
+    return fitReport(row);
   }
+}
+
+// One bounded JS duration can grow by less than 32 bytes. Avoid encoding
+// ordinary snapshots twice when adding their share of the recording cost.
+const nearLimit = new WeakSet();
+// Account for Python's two-digit negative exponents when validating a timing row.
+// Other fields use the existing ASCII identifiers and bounded numeric values.
+function fitReport(row) {
+  const encoder = new TextEncoder();
+  const tooLarge = record => {
+    const wire = JSON.stringify(record);
+    const bytes = encoder.encode(wire).length + (wire.match(/e-[789](?=[,}])/g)?.length ?? 0);
+    if (bytes > 4096 - 32) nearLimit.add(record);
+    return bytes > 4096;
+  };
+  if (!tooLarge(row)) return row;
+  // Round only the oversized snapshot, keeping microsecond resolution.
+  for (const phase of row.phases) {
+    phase.at_ms = reportMs(phase.at_ms);
+    if (phase.duration_ms !== null) phase.duration_ms = reportMs(phase.duration_ms);
+  }
+  if (row.kind === 'send') {
+    trimReportPhases(row, tooLarge, sendDetailPriority);
+    if (!tooLarge(row)) return row;
+    const compact = compactRequestOperations(row);
+    trimReportPhases(compact, tooLarge, requestPriority);
+    if (!tooLarge(compact)) return compact;
+    // If the required milestones still cannot fit, retain the original links for survivors.
+  }
+  trimReportPhases(row, tooLarge);
+  return row;
 }
 
 const openingReadLimit = 96;
@@ -407,6 +493,50 @@ function taskTime(start, end, Observer, later) {
   });
 }
 
+class OpeningReadTransport {
+  constructor(clock) {
+    this.clock = clock;
+    this.row = {
+      tries: 0, aim_admission_ms: null, admission_samples: 0, aim_store_ms: null, store_samples: 0,
+      busy: {}, busy_waits: 0, busy_wait_ms: 0, refused: 0, failed: 0,
+    };
+  }
+
+  dispatch() { this.row.tries++; }
+
+  server(metric, ms) {
+    const samples = metric === 'aim_admission' ? 'admission_samples' : 'store_samples';
+    const duration = metric + '_ms';
+    this.row[samples]++;
+    this.row[duration] = reportMs(finite((this.row[duration] ?? 0) + ms));
+  }
+
+  busy(code) { this.row.busy[code] = (this.row.busy[code] ?? 0) + 1; }
+
+  failure(kind) { this.row[kind]++; }
+
+  wait() {
+    const start = this.clock();
+    this.row.busy_waits++;
+    return () => {
+      this.row.busy_wait_ms = reportMs(finite(this.row.busy_wait_ms + this.clock() - start));
+    };
+  }
+}
+
+function documentPhases(nav, elapsed) {
+  const span = (start, end) => Number.isFinite(start) && Number.isFinite(end) &&
+    start >= 0 && end >= start && end - start <= elapsed ? end - start : null;
+  return {
+    document_dns_ms: span(nav?.domainLookupStart, nav?.domainLookupEnd),
+    document_connect_ms: span(nav?.connectStart, nav?.connectEnd),
+    document_tls_ms: nav?.secureConnectionStart > 0 ? span(nav.secureConnectionStart, nav.connectEnd) : null,
+    document_request_start_ms: span(nav?.startTime, nav?.requestStart),
+    document_response_start_ms: span(nav?.startTime, nav?.responseStart),
+    document_response_end_ms: span(nav?.startTime, nav?.responseEnd),
+  };
+}
+
 export class TopicOpeningTiming {
   constructor(kind, { clock = openingNow, started = null, paint = openingFrame, later = callback => setTimeout(callback, 0),
     perf = globalThis.performance, Observer = globalThis.PerformanceObserver, agent = globalThis.navigator?.userAgent ?? '' } = {}) {
@@ -417,6 +547,7 @@ export class TopicOpeningTiming {
     this.pending = 0;
     this.dropped = 0;
     this.starReads = 0;
+    this.busyFallbacks = 0;
     this.pendingStars = 0;
   }
 
@@ -467,17 +598,50 @@ export class TopicOpeningTiming {
     });
   }
 
-  read(view, trigger = 'initial') {
+  read(view, trigger = 'initial', transport, started = this.clock()) {
     if (this.finished) return;
     if (this.reads.length >= openingReadLimit) { this.dropped++; return; }
-    const row = { view, trigger, start_ms: this.clock() - this.start, end_ms: null };
-    this.reads.push(row);
+    const row = { view, trigger, start_ms: started - this.start, end_ms: null,
+      ...(transport && { transport }) };
+    if (this.reads.at(-1)?.start_ms > row.start_ms) {
+      const before = this.reads.findLastIndex(each => each.start_ms <= row.start_ms);
+      this.reads.splice(before + 1, 0, row);
+    } else this.reads.push(row);
     this.pending++;
-    return () => {
-      row.end_ms = this.clock() - this.start;
+    return (ended = this.clock()) => {
+      row.end_ms = ended - this.start;
       if (--this.pending === 0) this.drained?.();
     };
   }
+
+  transportRead(view, trigger, foreground, openingRetry) {
+    if (this.finished) return;
+    const started = this.clock();
+    const transport = new OpeningReadTransport(this.clock);
+    let end, ended, captured = false;
+    const capture = () => {
+      if (captured) return;
+      captured = true;
+      end = this.read(view, trigger, transport.row, started);
+      if (ended !== undefined) end?.(ended);
+    };
+    transport.observeRetry = retry => {
+      if (!retry || this.finished) return;
+      const ms = retry(this);
+      if (ms === undefined || transport.row.display_retry_ms !== undefined) return;
+      transport.row.display_retry_ms = reportMs(finite(ms));
+      capture();
+    };
+    transport.end = () => {
+      ended = this.clock();
+      end?.(ended);
+    };
+    if (foreground) capture();
+    transport.observeRetry(openingRetry);
+    return captured && !end ? undefined : transport;
+  }
+
+  busyFallback() { if (!this.finished) this.busyFallbacks++; }
 
   modulesRan(scriptUrl, at = this.clock()) {
     this.scriptTime = at;
@@ -500,14 +664,15 @@ export class TopicOpeningTiming {
     };
   }
 
-  finish({ topicId, messageCount, build, send, current, starsStarted, starsCurrent = current }) {
+  finish({ topicId, messageCount, build, serverBuild, confirmedBuild, send, actions, current,
+    starsStarted, starsCurrent = current, outcome }) {
     if (this.finished) return;
     this.finished = true;
     const ready = this.clock();
     const stars = starsStarted ? this.settleStars(starsStarted, starsCurrent) : null;
     const publish = async () => {
       if (!current()) return;
-      const firstCard = this.firstCard ? await this.firstCard : null;
+      const firstCard = !outcome && this.firstCard ? await this.firstCard : null;
       if (!current()) return;
       const end = Math.max(ready, firstCard ?? ready);
       const elapsed = time => time == null ? null : Math.max(0, Math.min(end, time) - this.start);
@@ -519,18 +684,27 @@ export class TopicOpeningTiming {
       }) : null;
       const [tasks, starReads] = await Promise.all([taskTime(this.start, end, this.Observer, this.later), stars, drained]);
       if (!current()) return;
-      await send({
-        v: 1, kind: 'topic_open', opening: this.kind, id: crypto.randomUUID(), topic_id: topicId,
-        messages: messageCount, build, browser: browserKind(this.agent), device: deviceKind(this.agent),
+      const row = {
+        v: 1, kind: 'topic_open', opening: this.kind, id: crypto.randomUUID(),
+        ...(outcome && { outcome }), topic_id: outcome ? null : topicId,
+        messages: outcome ? 0 : messageCount, build, browser: browserKind(this.agent), device: deviceKind(this.agent),
         started_ms: Math.round((this.perf?.timeOrigin ?? Date.now() - this.clock()) + this.start),
-        elapsed_ms: elapsed(end), document_ms: elapsed(nav?.responseEnd || null),
+        elapsed_ms: elapsed(end), document_ms: elapsed(nav?.responseEnd),
         script_loaded_ms: script?.responseEnd >= this.start ? elapsed(script.responseEnd) : null,
         script_ran_ms: elapsed(this.scriptTime), first_card_ms: elapsed(firstCard),
-        burst_ms: elapsed(this.burstTime), ready_ms: elapsed(ready),
-        reads: this.reads.map(row => ({ ...row })), dropped_reads: this.dropped, tasks, waits_ms: { ...this.waits },
-        star_reads: starReads,
-      });
+        burst_ms: outcome ? null : elapsed(this.burstTime), ready_ms: outcome ? null : elapsed(ready),
+        reads: copy(this.reads), dropped_reads: this.dropped, tasks, waits_ms: { ...this.waits },
+        star_reads: starReads, busy_fallbacks: this.busyFallbacks,
+      };
+      // Renewal can report a rollback while paint, reads or stars are pending.
+      // Older Core rejects the whole report if any new keys are present.
+      if (this.kind === 'cold' && build && build !== 'unversioned' &&
+          build === serverBuild && build === confirmedBuild?.()) {
+        Object.assign(row, documentPhases(nav, row.elapsed_ms));
+      }
+      if (actions) await actions.reportOpening(row, send);
+      else await send(row);
     };
-    this.later(() => { void publish().catch(() => {}); });
+    this.later(() => publish().catch(() => {}));
   }
 }

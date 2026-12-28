@@ -1,5 +1,6 @@
+import { isDismissOnlyMessage } from './question-state.mjs';
 import { dismissMenuUndos } from './toast-tray.mjs';
-import { swipeLanding } from './after-paint.mjs';
+import { onLayout, swipeLanding } from './after-paint.mjs';
 import { menuColorSwatches } from './color-picker.mjs';
 import { keepWindowOverlayScroll } from './window-scroll.mjs';
 import { feedFence } from './feed-fence-copy.mjs';
@@ -37,7 +38,8 @@ import { revealSelection } from './reveal.mjs';
 import { showGlyph } from './glyphs.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
 import { FeedPassages } from './feed-passages.mjs';
-import { drawnRevision, needsSourceCopy } from './message-format.mjs';
+import { drawnRevision, hasTextDisplayRules, selectsSourceLabel } from './message-format.mjs';
+import { selectionHTML } from './clipboard-selection.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { noteAt } from './press-note.mjs';
 import { reach } from './arrow-reach.mjs';
@@ -255,7 +257,7 @@ export class MessageMenu {
     // A press on the card's reaction line acts without opening the card.
     // A phone tap on the message body goes straight to its reply (907).
     // Ask choices, body links, and agent names act on their first tap.
-    // Other non-control parts of a card still light it before opening it.
+    // A tap on blank space can still light the card.
     const cardClick = event => {
       if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji, .dossier-end-status')) return;
       const entry = this.entryOf(event.target);
@@ -278,12 +280,12 @@ export class MessageMenu {
       const card = cardIn(entry), pill = replyPill(card);
       // Bubble buttons already own their action, including the excerpt link.
       if (card.classList.contains('dm-bubble') && event.target.closest?.('button')) return;
-      if (pill && (!this.touch || this.before === entry) && !card.hasAttribute('data-card-reply') &&
+      // The Edit strip is still active. Reply requires the button itself.
+      if (pill?.hasAttribute('data-edit-pill') && (!this.touch || this.before === entry) && !card.hasAttribute('data-card-reply') &&
           event.target.matches?.('.message-reactions') &&
           event.target.closest('.message-card') === card) {
         event.preventDefault(); event.stopPropagation();
-        const action = pill.hasAttribute('data-edit-pill') ? 'edit-pill' : 'reply';
-        this.light(entry); this.act(action, entry);
+        this.light(entry); this.act('edit', entry);
         return;
       }
       // An earlier message's row shows whole at the first tap (reply-stacks.mjs, item 476); its tab, and the card
@@ -294,8 +296,10 @@ export class MessageMenu {
       // A focused row can have lost its light to the pointer. Restore it on
       // touch so the bar appears when the row opens, even without a focusin.
       if (this.touch && entry !== this.lit && cardIn(entry).dataset.folded === 'true' && this.barless(entry)) this.light(entry);
+      // Keyboard activation belongs to the focused card or control after a tap elsewhere.
+      if (event.detail === 0) return;
       if (this.touch && entry !== this.before && !event.target.closest?.('a, .message-preview, .card-reply-composer, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph, .waiting-silence, .stack-new-action, .stack-star')
-          && !event.target.closest?.('.inline-code-click, .inline-code-editable')
+          && !event.target.closest?.('.message-preview-cue, [data-designed-words], .inline-code-click, .inline-code-editable')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
           && !event.target.closest?.('button.wiki-done')
           && !event.target.closest?.('[data-open-agent]')
@@ -422,7 +426,7 @@ export class MessageMenu {
     let toolFrame = null, resizeTools = false;
     const paintTools = () => {
       const landing = swipeLanding(doc.defaultView);
-      if (landing) { landing.then(paintTools); return; }
+      if (landing) { landing.then(() => onLayout(doc.defaultView, paintTools)); return; }
       toolFrame = null;
       const changed = resizeTools ? this.cardEntries() : [...toolEntries];
       toolEntries.clear();
@@ -438,15 +442,18 @@ export class MessageMenu {
         if (entry === this.lit && state.full !== this.barActions?.full) clippingChanged = true;
         tools.push([card, state]);
       }
-      for (const [card, state] of tools) this.paintCardTools(card, state);
-      if (clippingChanged) this.paintBar();
-      else this.place();
+      return () => {
+        for (const [card, state] of tools) this.paintCardTools(card, state);
+        if (clippingChanged) this.paintBar();
+        else this.place();
+      };
     };
     const refreshTools = entry => {
       if (entry) toolEntries.add(entry);
       else resizeTools = true;
-      toolFrame ??= doc.defaultView.requestAnimationFrame(paintTools);
+      toolFrame ??= onLayout(doc.defaultView, paintTools);
     };
+    this.refreshTools = refreshTools;
     doc.defaultView.addEventListener('resize', () => refreshTools());
     doc.fonts?.addEventListener('loadingdone', () => refreshTools());
     doc.addEventListener('load', event => {
@@ -846,7 +853,7 @@ export class MessageMenu {
     return [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]:not(.fold-ghost)') ?? [])];
   }
   // A repaint: each loaded card's reaction line, and the bar as it now stands.
-  paint(affected = this.cardEntries()) {
+  paint(affected = this.cardEntries(), { openingFeed = false } = {}) {
     const cards = [];
     for (const entry of affected) {
       if (entry.dataset.windowReference) continue;
@@ -856,6 +863,9 @@ export class MessageMenu {
       this.paintCardReactions(card, item);
       cards.push([card, item]);
     }
+    // Opening cards have no previous geometry. Read their clips from
+    // native layout, still in time for the first paint.
+    if (openingFeed && !this.lit) { this.refreshTools(); return; }
     // Read clipping for every card before writes to the tool rows change layout.
     const tools = cards.map(([card, item]) => [card, this.cardToolState(card, item)]);
     for (const [card, state] of tools) this.paintCardTools(card, state);
@@ -892,6 +902,7 @@ export class MessageMenu {
     if (!line) return;
     const footer = new CardFooter(line);
     const author = this.nameOf?.(item.author_id) ?? item.author_id;
+    if (isDismissOnlyMessage(item, this.viewer)) return footer.paintArrow(this.doc, author, false);
     if (!feedPill) return footer.paintArrow(this.doc, author, mayReact(item, this.viewer));
     footer.paintPill(this.doc, author);
     paintReplyPill(card, Boolean(card.closest('[data-center-dossier]') && this.editChoice?.(item, card)));
@@ -985,6 +996,7 @@ export class MessageMenu {
       return;
     }
     const card = cardIn(entry);
+    if ((name === 'reply' || name === 'edit-pill') && isDismissOnlyMessage(item, this.viewer)) return;
     if (name === 'keep') {
       const keep = this.host.contains(card) && this.keepChoice?.(item);
       if (keep?.head) return keep.act();
@@ -1070,7 +1082,7 @@ export class MessageMenu {
     // Its title-bar Reply owns a compact dossier's target (907: newest loaded
     // message). Activate that existing owner rather than infer a new target.
     else if (intent.dossier) intent.dossier.querySelector('.stack-tools [data-tool="reply"]')?.click();
-    else if (item) {
+    else if (item && !isDismissOnlyMessage(item, this.viewer)) {
       this.acted(item.id);
       const card = cardIn(entry), chosen = this.passages.chosen(entry);
       if (chosen) this.quote(item.id, card, chosen);
@@ -1182,12 +1194,19 @@ export class MessageMenu {
         writing(this.doc.activeElement) || this.doc.activeElement?.isContentEditable) return;
     const selection = this.doc.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed) return;
-    const start = selection.getRangeAt(0).startContainer;
+    const range = selection.getRangeAt(0), start = range.startContainer;
     const entry = this.entryOf(start.nodeType === 1 ? start : start.parentElement);
     const words = entry && cardIn(entry)?.querySelector(':scope > .message-preview');
-    if (!words || !needsSourceCopy(words, selection.getRangeAt(0))) return;
+    if (!words) return;
+    const named = selectsSourceLabel(words, range);
+    if (!named && !hasTextDisplayRules(words)) return;
     const selected = this.passages.selected(entry, { copy: true });
-    if (selected && !copySelectedText(event, selected.text)) noteAt(words, SELECTION_COPY_REFUSED, this.doc);
+    if (!selected) return;
+    if (!copySelectedText(event, selected.text)) noteAt(words, SELECTION_COPY_REFUSED, this.doc);
+    else if (named && selected.text) {
+      try { event.clipboardData.setData('text/html', selectionHTML(range, words, this.doc, selected.text)); }
+      catch { /* Keep the plain source when rich copy is unavailable. */ }
+    }
   }
   // ⌘C (Ctrl-C off a Mac) with no words selected copies the lit message's
   // words as written, as the Reader's ⇧⌘C copies the message it shows: the

@@ -16,6 +16,7 @@
 // Theseus" (61); ⌥↑ and ⌥↓ (78); and #img, Paste image and a pasted image
 // (121), in the topic's composer and in the Reader; and what the keys select
 // coming fully into view, and a click or a tap scrolling nothing (379).
+import { seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { movedDossiers1170Checks } from './moved_dossiers_1170_native.mjs';
 import { dossierLevel858Checks } from './dossier_level_858_native.mjs';
@@ -84,7 +85,7 @@ export const readingSeed = control => async (topic, said, before = null) => {
     let n = 0;
     for (const [name, more] of said) {
       const { reply_to: to, ...rest } = more;
-      ids[name] = (await control({ method: 'agent_message', operation_id: `${topic}-${n++}`, topic_id: topic, source: 'topic',
+      ids[name] = (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-${n++}`, topic_id: topic, source: 'topic',
         ...rest, ...(to ? { reply_to: ids[to] } : {}) })).result.message_id;
     }
     return ids;
@@ -678,10 +679,12 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       const name = `item 649 ${size} ${theme} ${shape}`;
       const setup = async branch => {
         const topic = `note-649-${size}-${theme}-${shape}-${branch}`;
+        // A reply to the immediately previous card keeps the two faces adjacent.
+        const lastReplySource = shape === 'B2-covered' ? 'covered' : 'root';
         const ids = await seed(topic, [
           ['root', {sender:'aim-core', join:true, addressees:[facts.actor], body:'Root words belong to this first card.'}],
           ['covered', {sender:'aim-core', reply_to:'root', addressees:[facts.actor], body:'Earlier reply words stay readable and selectable.'}],
-          ['last', {sender:'aim-core', reply_to:'root', addressees:[facts.actor], body:'Last reply has its own different private writing.'}],
+          ['last', {sender:'aim-core', reply_to:lastReplySource, addressees:[facts.actor], body:'Last reply has its own different private writing.'}],
           ['absent', {sender:'aim-core', addressees:[facts.actor], body:'No note was saved on this separate card.'}]
         ]);
         const notes = {root:'Root private words — exactly.\nTwo  spaces.', covered:'Earlier reply private words — distinct.\nKeep  this.', last:'Last reply private words — different.\nOnly  here.'};
@@ -692,13 +695,27 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           await control({method:'private_writing', operation_id:topic+'-draft-'+key, topic_id:topic, message_id:ids[key], kind:'draft', body:drafts[key]});
         }
         const p = await open(topic,size,topic,ids.root,noteFaults,undefined,q=>q.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme',value:theme}]}));
-        const section = `#messages .reply-stack[data-stack="${ids.root}"] > .stack-toggle`;
-        assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.root))}).closest('.reply-stack').dataset.headOpen`),'false','root starts collapsed');
-        assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.root)+' > .note-corner')}).getClientRects().length`),0,'collapsed root exposes no corner');
-        assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(section)}).dataset.state`),'folded','fixture: native chevron starts at latest/unread');
-        await centre(p,section); await press(p,device,section);
-        await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(card(ids.root))}).closest('.reply-stack').dataset.headOpen==='true'`),'product: native chevron opens root');
-        observations.push({name:'reading '+name+' fixture reached native open dossier',branch,gesture:'chevron press',headOpen:true});
+        // A viewer's own note keeps its message whole even when the dossier is folded.
+        const section = `#messages .reply-stack[data-stack="${ids.root}"]`;
+        const selectors = ['root', 'covered', 'last'].map(key => card(ids[key]));
+        const noteFaces = () => p.evaluate(`(() => {
+          const stack = document.querySelector(${JSON.stringify(section)});
+          const faces = ${JSON.stringify(selectors)}.map(selector => document.querySelector(selector));
+          const whole = faces.map(face => Boolean(face && face.closest('.reply-stack') === stack &&
+            face.dataset.folded !== 'true' && face.dataset.earlier !== 'true' &&
+            face.querySelector(':scope > .note-corner')
+              ?.checkVisibility({ opacityProperty: true, visibilityProperty: true })));
+          const earlier = faces[1]?.getBoundingClientRect();
+          const following = faces[2]?.getBoundingClientRect();
+          const overlap = Boolean(earlier && following &&
+            Math.min(earlier.right, following.right) > Math.max(earlier.left, following.left) &&
+            Math.min(earlier.bottom, following.bottom) > Math.max(earlier.top, following.top));
+          return {headOpen: stack?.dataset.headOpen === 'true', whole,
+            requiredOverlapPresent: ${shape !== 'B2-covered'} || overlap};
+        })()`);
+        const ready = {headOpen: true, whole: [true, true, true], requiredOverlapPresent: true};
+        await becomes(noteFaces, ready, 'fixture: the three noted cards are whole on opening the topic');
+        observations.push({name: 'reading ' + name + ' fixture opened with its note corners', branch, ...ready});
         const key = shape === 'B1-root' ? 'root' : 'covered';
         return {p,topic,ids,key,notes,drafts,corner:card(ids[key])+' > .note-corner'};
       };
@@ -897,7 +914,9 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     for (const device of Object.keys(DEVICES)) {
       const topic = 'reading-ask-' + device;
       const ids = await seed(topic, [['ask', { sender: 'aim-core', join: true, whole_topic: true, body: 'May I deploy release 32 now?',
-        post_args: { addressees: [facts.actor], intent: 'ask', go_ahead: true } }]]);
+        post_args: { addressees: [facts.actor], intent: 'ask', go_ahead: true,
+          ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: facts.actor, text: 'May I deploy release 32 now?',
+            options: [], default: null, reason: 'Use the go-ahead controls.' }] } } }]]);
       const p = await open('reading-ask-' + device, device, topic, ids.ask);
       const choices = card(ids.ask) + ' > .message-reactions';
       const answer = async () => (await reactions(ids.ask)).answers.filter(a => a.actor_id === facts.actor).map(a => a.answer);
@@ -1110,7 +1129,9 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       // 31 earlier messages, one more than the page first loads, so the oldest is not loaded.
       const earlier = Array.from({ length: 31 }, (_, i) => ['e' + i, { sender: 'aim-ux', ...(i === 0 ? { join: true } : {}), body: `Earlier message ${i + 1}.`, read: true }]);
       const ids = await seed(topic, [...earlier, ['ask', { sender: 'aim-core', join: true, whole_topic: true, body: 'May I deploy release 32 now?',
-        post_args: { addressees: [facts.actor], intent: 'ask', go_ahead: true } }]]);
+        post_args: { addressees: [facts.actor], intent: 'ask', go_ahead: true,
+          ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: facts.actor, text: 'May I deploy release 32 now?',
+            options: [], default: null, reason: 'Use the go-ahead controls.' }] } } }]]);
       const p = await open('reading-ask-held-' + starred, device, topic, ids.ask);
       const target = starred === 'unloaded' ? ids.e0 : ids.e30;
       assert.equal(await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(target))}))`), starred === 'shown', `phone: the starred message is ${starred === 'shown' ? '' : 'not '}loaded`);
@@ -1397,7 +1418,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         await control({ method: 'navigation_workspaces', workspaces: [{ id: name, title: name, team: ['fable'], coordinator: 'fable' }] });
         topic = (await view('conversation', { workspace_id: name })).conversation.topic_id;
       } else await control({ method: 'navigation_topics', topics: [{ id: topic, title: name }] });
-      const say = async (n, text, reply_to = null) => (await control({ method: 'agent_message', operation_id: `${name}-${n}`, topic_id: topic, source: 'topic', sender: 'fable', join: !conversation && n === 0, addressees: [facts.actor], body: text, ...(reply_to ? { reply_to } : {}) })).result.message_id;
+      const say = async (n, text, reply_to = null) => (await seedMessage(control, { method: 'agent_message', operation_id: `${name}-${n}`, topic_id: topic, source: 'topic', sender: 'fable', join: !conversation && n === 0, addressees: [facts.actor], body: text, ...(reply_to ? { reply_to } : {}) })).result.message_id;
       const root = await say(0, 'A short stack root.'), reply = await say(1, body, root), alone = await say(2, body);
       const p = await open(name, device, topic, alone, 'window.holdReads = true;');
       // The card's box, the words' own box inside it, and what the dossier's look adds below the words: a card a
@@ -1448,7 +1469,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       assert.deepEqual(q.errors, []); await q.close();
       // The person reads the topic to its end, so the outcome a Conversation run made has nothing new in it: on a
       // phone the cases after this one would otherwise show "new in other outcomes" under their header.
-      await control({ method: 'agent_message', operation_id: `${name}-read`, topic_id: topic, source: 'topic', sender: 'fable', addressees: [facts.actor], body: 'Read to the end.', read: true });
+      await seedMessage(control, { method: 'agent_message', operation_id: `${name}-read`, topic_id: topic, source: 'topic', sender: 'fable', addressees: [facts.actor], body: 'Read to the end.', read: true });
     }
   });
 
@@ -1862,7 +1883,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await until(async () => showing(await dots(p, first)) && showing(await dots(p, second)), `${device}: loaded again, both still wait`);
       assert.equal(await dots(p, whisper), null, device + ': loaded again, the whisper draws none');
       // aim-core answers the first: its dots go while the page is open; the second, in a dossier of its own, still waits.
-      const answer = (await control({ method: 'agent_message', operation_id: topic + '-answer', topic_id: topic, sender: 'aim-core', reply_to: first,
+      const answer = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-answer', topic_id: topic, sender: 'aim-core', reply_to: first,
         body: 'Looking at the build now.' })).result.message_id;
       await until(async () => await dots(p, first) === null && Boolean(await p.evaluate(`document.querySelector(${JSON.stringify(card(answer))})`)), `${device}: aim-core's reply ends the first one's dots`);
       assert.ok(showing(await dots(p, second)), device + ': a reply in another dossier ends nothing');
@@ -1892,7 +1913,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       // aim-core answers the first message, and someone joins the answer to another stack: it still answers it.
       const joined = await post(p, device, topic, '@aim-core can you check the notes?');
       await until(async () => showing(await dots(p, joined)), `${device}: the first message waits`);
-      const reply = (await control({ method: 'agent_message', operation_id: topic + '-reply', topic_id: topic, sender: 'aim-core', reply_to: joined,
+      const reply = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-reply', topic_id: topic, sender: 'aim-core', reply_to: joined,
         body: 'Checked the notes.' })).result.message_id;
       await until(async () => await dots(p, joined) === null && await drawn(reply), `${device}: aim-core's reply ends the first one's dots`);
       await control({ method: 'stack_act', sender: 'fixture-other-person', kind: 'stack.join', message_id: reply, operation_id: topic + '-join', args: { into: ids.p } });
@@ -1910,11 +1931,11 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       // A message to nobody is no reply; one naming the person, in a subject of its own, is.
       const told = await post(p, device, topic, '@aim-core and the screenshots?');
       await until(async () => showing(await dots(p, told)), `${device}: the third message waits`);
-      const everyone = (await control({ method: 'agent_message', operation_id: topic + '-everyone', topic_id: topic, sender: 'aim-core', whole_topic: true,
+      const everyone = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-everyone', topic_id: topic, sender: 'aim-core', whole_topic: true,
         body: 'A note for everyone here.' })).result.message_id;
       await until(() => drawn(everyone), `${device}: aim-core's note to everyone is drawn`);
       assert.ok(showing(await dots(p, told)), device + ': a message naming nobody leaves the dots');
-      const tell = (await control({ method: 'agent_message', operation_id: topic + '-tell', topic_id: topic, sender: 'aim-core', whole_topic: true,
+      const tell = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-tell', topic_id: topic, sender: 'aim-core', whole_topic: true,
         post_args: { addressees: [facts.actor], intent: 'tell' }, body: 'The screenshots are up.' })).result.message_id;
       await until(async () => await dots(p, told) === null && await drawn(tell), `${device}: aim-core telling the person ends the third one's dots, with no reload`);
       await reload(p, [joined, thumbed, told]);
@@ -2128,7 +2149,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await control({ method: 'navigation_workspaces', workspaces: [{ id: outcome, title: 'At names ' + device, team: ['fable', 'aim-spec'], coordinator: 'fable' }] });
       const conversation = (await view('conversation', { workspace_id: outcome })).conversation.topic_id;
       await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'At names ' + device, workspace_id: outcome }] });
-      const say = async (n, topicId, more) => (await control({ method: 'agent_message', operation_id: `${outcome}-${n}`, topic_id: topicId, source: 'topic', ...more,
+      const say = async (n, topicId, more) => (await seedMessage(control, { method: 'agent_message', operation_id: `${outcome}-${n}`, topic_id: topicId, source: 'topic', ...more,
         ...(more.reply_to ? { reply_without_quote: 'The synthetic reply addresses the whole question.' }
           : { divergence_reason: 'Seed independent audience checks in this fixture.' }) })).result.message_id;
       const status = await say(0, conversation, { sender: 'fable', addressees: [facts.actor], body: 'The wake check is in.' });

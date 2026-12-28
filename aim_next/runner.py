@@ -9,7 +9,7 @@ import uuid
 from . import action_schedules, codex_quota, day_cover_history, delivery, hosted_connector_health, machine_health, owner_signal, pulse_cadence, queue_wake, wiki_cadence
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
-from . import request_trace
+from . import journal, request_trace
 from .database_contention import WriteHold, read_refusals
 from . import work
 from .wake_health import ANSWERING
@@ -189,7 +189,7 @@ class Runner:
             prepared = prepare() if prepare is not None else None
             try:
                 operation = 'runner/' + action.__qualname__.partition('.<locals>.')[0]
-                db, _ = request_trace.connect(_connect, operation, self.path, write=True)
+                db, _ = request_trace.connect(_connect, operation, self.path, write=True, fence=guard)
             except (OSError, KeyboardInterrupt) as error:
                 # _connect explicitly chains a failed setup close. It still
                 # owns that unreturned handle; an ordinary interruption keeps
@@ -207,7 +207,7 @@ class Runner:
                 self._health_commit(db, now, content_unchanged=content_unchanged)
                 guard.verify()
                 commit_started = True
-                db.commit()
+                journal.commit(db, self.path)
                 hold.released()
             return dict(result, instance_id=self.instance_id)
         except sqlite3.Error as error:
@@ -900,7 +900,7 @@ class Runner:
         from .store import _connect
         try:
             with self._authority.shared() as fence:
-                db, _ = request_trace.connect(_connect, 'runner/record_exit', self.path, write=True)
+                db, _ = request_trace.connect(_connect, 'runner/record_exit', self.path, write=True, fence=fence)
                 try:
                     db.execute("BEGIN IMMEDIATE")
                     fence.verify()
@@ -913,7 +913,7 @@ class Runner:
                                (reason, now, now))
                     self._health_commit(db, now)
                     try:
-                        db.commit()
+                        journal.commit(db, self.path)
                     except sqlite3.Error as error:
                         if not db.in_transaction:
                             raise RunnerError("RUNNER_STORAGE_ERROR", "The runner's exit commit could not be confirmed") from error
@@ -951,7 +951,7 @@ class Runner:
         hold = WriteHold()
         try:
             with self._authority.shared() as fence:
-                db, _ = request_trace.connect(_connect, 'runner/settle_health_due', self.path, write=True)
+                db, _ = request_trace.connect(_connect, 'runner/settle_health_due', self.path, write=True, fence=fence)
                 try:
                     now = delivery._now_ms()
                     notice = self._read_owner_wait_notices(db, fence, now) if wiki_offer is None and due_ms <= now else None
@@ -979,7 +979,7 @@ class Runner:
                                 and self._health_commit(db, now, always=advanced_notice or consumed,
                                                         content_unchanged=consumed and not wiki_posted,
                                                         notice_posted=posted_notice or wiki_posted)):
-                            db.commit()
+                            journal.commit(db, self.path)
                             hold.released()
                             status = "settled"
                         else:
@@ -1071,7 +1071,7 @@ class Runner:
         routed = _routed(recipients)
         try:
             with self._authority.shared() as fence:
-                db, _ = request_trace.connect(_connect, 'runner/schedule', self.path)
+                db, _ = request_trace.connect(_connect, 'runner/schedule', self.path, fence=fence)
                 try:
                     db.execute("BEGIN")
                     fence.verify()
@@ -1179,7 +1179,7 @@ class Runner:
         """Authorize and fence a local detached attempt in one database snapshot."""
         from .store import _connect
         with self._authority.shared() as authority:
-            db, _ = request_trace.connect(_connect, 'runner/authorize_owner_signal_start', self.path, write=True)
+            db, _ = request_trace.connect(_connect, 'runner/authorize_owner_signal_start', self.path, write=True, fence=authority)
             try:
                 # Reserve the writer slot through the filesystem fence. No
                 # revoke, edit or answer can commit between the check and start.
@@ -1213,7 +1213,7 @@ class Runner:
     def runner_status(self):
         from .store import _connect
         with self._authority.shared() as fence:
-            db, _ = request_trace.connect(_connect, 'runner/status', self.path)
+            db, _ = request_trace.connect(_connect, 'runner/status', self.path, fence=fence)
             try:
                 db.execute("BEGIN")
                 fence.verify()

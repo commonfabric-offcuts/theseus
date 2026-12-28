@@ -1,3 +1,4 @@
+import { seedMessage, seedAsk } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 
 // Asking in the real browser against the real server: an agent's ask shows on
@@ -26,7 +27,7 @@ export async function asksChecks({ check, page, until, control, view, facts, rep
   };
 
   await check('asks an agent asking the reader marks the row as waiting on them, with since', async () => {
-    await control({ method: 'agent_message', operation_id: 'asks-agent-asks', body: 'Can you confirm the date?', topic_id: 't1', addressees: [facts.actor], intent: 'ask' });
+    await seedAsk(control, { operation_id: 'asks-agent-asks', body: 'Can you confirm the date?', topic_id: 't1' }, facts.actor, ['Yes', 'No']);
     const p = await page('asks-row', null, true);
     const shown = await until(async () => { const m = await mark(p); return m?.state === 'waiting' && m; }, 'row shows the ask');
     assert.equal(shown.mine, true, 'the reader is the one waited on');
@@ -70,7 +71,7 @@ export async function asksChecks({ check, page, until, control, view, facts, rep
     // The names a message can be to are filled again in the same turn that
     // paints the topic's people and Address: a record of that is the repaint.
     await p.evaluate(`(()=>{window.namesPainted=0;new MutationObserver(records=>{window.namesPainted+=records.length;}).observe(document.querySelector('#addressable-names'),{childList:true});})()`);
-    await control({ method: 'agent_message', operation_id: 'asks-held-commit', body: 'A commit while the name is held down.', topic_id: 't1', addressees: [] });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'asks-held-commit', body: 'A commit while the name is held down.', topic_id: 't1', addressees: [] });
     await until(() => p.evaluate('window.namesPainted > 0'), 'the commit repaints the topic\'s people while the name is down');
     await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
     await until(() => p.evaluate(`document.querySelector(${JSON.stringify(chip)})?.getAttribute('aria-pressed') === 'true'`), 'the held press named the agent');
@@ -91,7 +92,7 @@ export async function asksChecks({ check, page, until, control, view, facts, rep
     assert.equal(shown.mine, false);
     assert.match(shown.description, /asked fixture-notebook-agent, since /);
     await shot(p, 'asks-row-waiting-on-agent');
-    await control({ method: 'agent_message', operation_id: 'asks-agent-answers', body: 'I do.', topic_id: 't1', addressees: [] });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'asks-agent-answers', body: 'I do.', topic_id: 't1', addressees: [] });
     assert.deepEqual(await asks(), [], 'the agent wrote in the topic, so its wait cleared');
     await until(async () => (await mark(p)) === null, 'row mark cleared live');
     assert.deepEqual(p.errors, []);

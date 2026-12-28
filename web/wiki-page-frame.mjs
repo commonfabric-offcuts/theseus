@@ -218,7 +218,8 @@ export class WikiPageFrame {
           await frame?.newPage();
           return frame?.newPageSheet?.dialog.open;
         },
-        closed: () => { this.newPageSheet = null; },
+        current: () => this.active() && this.newPageSheet === sheet,
+        closed: () => { if (this.newPageSheet === sheet) this.newPageSheet = null; },
         made: (page, operation) => this.pageMade(page, operation, wikiReceipt),
       });
       this.newPageSheet = sheet;

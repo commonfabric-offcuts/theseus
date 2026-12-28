@@ -182,12 +182,14 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
     return card;
   };
   for (const id of messages.keys()) entries.set(id, makeEntry(id));
-  const api = { command: async envelope => {
+  const api = { command: async (envelope, options) => {
     sent.push(structuredClone(envelope));
     if (afterSend) afterSend();
-    if (fail === 'refused') return { recorded: true, operation_id: envelope.operation_id, status: 'rejected', error: { code: 'FORBIDDEN' } };
+    const identity = { operation_id: envelope.operation_id, instance_id: envelope.instance_id, kind: envelope.kind };
+    if (fail === 'refused') return { ...identity, recorded: true, status: 'rejected', error: { code: 'FORBIDDEN' } };
     if (fail) return { recorded: false, operation_id: envelope.operation_id, status: 'unknown' };
-    return { recorded: true, operation_id: envelope.operation_id, status: 'committed', result: envelope.kind === 'message.mark'
+    if (envelope.kind === 'topic.read_through') assert.equal(typeof options?.automaticRead, 'function');
+    return { ...identity, recorded: true, status: 'committed', result: envelope.kind === 'message.mark'
       ? { message_id: envelope.target.message_id, mark_revision: envelope.expected.mark_revision + 1, topic_id: 'fixture-topic' }
       : { topic_id: 'fixture-topic', from_seq: envelope.args.from_seq, seq: envelope.args.seq, seen_revisions: envelope.args.seen_revisions } };
   } };
@@ -204,7 +206,8 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
     registry, getEpoch: () => epoch, views: { messages }, stackState: () => ({ stacks: [s] }), $: id => id === 'messages' ? {} : { open: false, inert: false },
     entries: () => [...entries.values()], reveal: (entry, options) => { reveals.push([entry.dataset.id, options]); return entry; }, opened: entry => entry,
     cardScroll: { showFull: async (card, message) => { shown.push([card.dataset.id, message.body]); if (wholeWait) await wholeWait; return true; } },
-    revealSelection() {}, menu: { light: entry => lights.push(entry.dataset.id) }, document: doc, onScreen: () => true, marks, api, bootstrap: { instance_id: 'fixture' },
+    revealSelection() {}, menu: { light: entry => lights.push(entry.dataset.id) }, document: doc, onScreen: () => true, marks, api,
+    retired: false, bootstrap: { instance_id: 'fixture', actor: 'fixture-reader', authority: registry.runtime.current },
     crypto: { randomUUID: () => 'read-' + ++serial }, revisionOf, drawnRevision: face => face.revision,
     openedHere: id => { visitNew.clear(id); openedIds.add(id); }, stackMessages: () => { repaints++; afterRepaint?.(); },
     // This controller fixture observes the render request;1265 executes the
@@ -216,7 +219,8 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
   assert.ok(begin >= 0 && end > begin, 'application must wire an explicit header-New act');
   const predicate = app.slice(app.indexOf('const newOnPage ='), app.indexOf('let visitPaintQueued ='));
   const landing = app.slice(app.indexOf('function landOn(id,'), app.indexOf('// A rail landing'));
-  const code = predicate + landing + app.slice(begin, end).replaceAll('listAccessEpoch', 'getEpoch()');
+  const sighting = app.slice(app.indexOf('async function sendSighting('), app.indexOf('function floatingReadingPanels('));
+  const code = predicate + landing + (sighting + app.slice(begin, end)).replaceAll('listAccessEpoch', 'getEpoch()');
   const actions = new Function(...Object.keys(bindings), code + '\nreturn { openDossierNew };')(...Object.values(bindings));
   return { ...actions, s, messages, marks, sent, shown, focuses, focusCalls, lights, reveals, writing, beforeWriting, openedIds, cardRead, visitNew, registry, doc,
     repaintCount: () => repaints, allow: () => { fail = false; }, leave: () => { epoch++; },

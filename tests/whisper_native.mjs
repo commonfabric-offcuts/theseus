@@ -1,3 +1,4 @@
+import { seedMessage, seedAsk } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { teamBarChecks } from './team_bar_native.mjs';
 
@@ -117,7 +118,7 @@ export async function whispersChecks({ check, page, until, control, view, facts,
 
   await check('whispers the Reader starts a topic from a person\'s whisper, never from an agent\'s, and still does from a message on the record', async () => {
     const whisperId = await personWhispers('whispers-reader-whisper', 'Is the venue booked?');
-    const answered = await control({ method: 'agent_message', operation_id: 'whispers-reader-answer', body: 'Booked for the fourth.', reply_to: whisperId, addressees: [facts.actor], whisper: true });
+    const answered = await seedMessage(control, { method: 'agent_message', operation_id: 'whispers-reader-answer', body: 'Booked for the fourth.', reply_to: whisperId, addressees: [facts.actor], whisper: true });
     const p = await page('whispers-reader', null, true);
     await openCard(p, whisperId, 'Is the venue booked?');
     assert.equal(await p.evaluate(`document.querySelector('#start-from-message').hidden`), false, 'a person\'s whisper counts as their Tell');
@@ -137,7 +138,7 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     const p = await page('whispers-answer', null, true);
     await until(async () => (await cardShown(p, whisperId))?.wait, 'the whisper waits for its answer');
     const before = await shared();
-    const answered = await control({ method: 'agent_message', operation_id: 'whispers-answer', body: 'Firm: the fourth.', reply_to: whisperId, addressees: [facts.actor], whisper: true });
+    const answered = await seedMessage(control, { method: 'agent_message', operation_id: 'whispers-answer', body: 'Firm: the fourth.', reply_to: whisperId, addressees: [facts.actor], whisper: true });
     const answer = answered.result.message_id;
     const shown = await until(async () => { const c = await cardShown(p, answer); return c?.label && c; }, 'the answer arrives as it is sent');
     assert.deepEqual([shown.whisper, shown.label, shown.wait, shown.line], [true, ' · whisper to you', null, 'dashed']);
@@ -149,7 +150,7 @@ export async function whispersChecks({ check, page, until, control, view, facts,
 
   await check('whispers a second name pauses sending while the choice stays private', async () => {
     const second = 'fixture-planning-agent';
-    await control({ method: 'agent_message', operation_id: 'whispers-second-joins', body: 'Joining to plan.', sender: second, join: true, whole_topic: true });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'whispers-second-joins', body: 'Joining to plan.', sender: second, join: true, whole_topic: true });
     const p = await page('whispers-second', null, true); await p.open(1);
     await replace(p, 'Who has the launch copy?');
     await addressTo(p, agent);
@@ -245,7 +246,7 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     const where = width ? `${width}px` : 'laptop';
     await check(`whispers a whisper replying to an ask ends Waiting on you and one replying to nothing does not, at ${where}`, async () => {
       const words = `Can we ship on the fourth (${where})?`;
-      const asked = await control({ method: 'agent_message', operation_id: `whispers-ask-${where}`, body: words, addressees: [facts.actor], intent: 'ask' });
+      const asked = await seedAsk(control, { operation_id: `whispers-ask-${where}`, body: words }, facts.actor, ['Yes', 'No']);
       const ask = asked.result.message_id;
       const p = await page(`whispers-ask-${where}`, null, true);
       if (width) await p.send('Emulation.setDeviceMetricsOverride', { width, height: 760, deviceScaleFactor: 2, mobile: true });

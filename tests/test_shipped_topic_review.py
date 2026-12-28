@@ -10,6 +10,7 @@ leaves the pipeline's review as it is; a message in a done topic still reopens i
 import sqlite3
 import unittest
 
+from test_posting_fixtures import create_piece_topic
 from test_pipeline_steering import PipelineCase
 
 
@@ -17,6 +18,8 @@ LIVE_24 = "Live in release 24 since 9:05 AM Tue Nov 10"
 
 
 class ShippedTopicCase(PipelineCase):
+    create_topic = create_piece_topic
+
     def setUp(self):
         super().setUp()
         self.committed(self.on(ships_in_releases=True))
@@ -26,14 +29,8 @@ class ShippedTopicCase(PipelineCase):
                                                    "items": [], "source": "backfill"})["recorded"])
         self.one, self.two = (self.add("Item %d" % n, section="now", size="small") for n in (1, 2))
         self.start([self.one], "t1")
-        self.start([self.two], self.topic("t-two"))
-
-    def topic(self, topic_id):
-        self.committed(self.command("opening.save", {"workspace_id": "w1", "topic_id": topic_id, "title": "Work " + topic_id,
-                                                     "participants": ["agent-a"], "body": "work", "attachments": []},
-                                    {"opening_id": "o-" + topic_id}, {"opening_revision": 0}))
-        self.committed(self.command("opening.publish", {}, {"opening_id": "o-" + topic_id}, {"opening_revision": 1}))
-        return topic_id
+        self.build_topic("t-two", "Work t-two")
+        self.start([self.two], "t-two")
 
     def start(self, numbers, topic_id):
         return self.committed(self.command("pipeline.piece_start", {"numbers": list(numbers), "topic_id": topic_id, "stage_id": "build"},

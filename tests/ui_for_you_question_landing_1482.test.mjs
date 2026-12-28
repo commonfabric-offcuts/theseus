@@ -13,11 +13,11 @@ function run(code, env) {
   return new Function(...Object.keys(env), code)(...Object.values(env));
 }
 const handlers = between('function landOn(id,', '// The header New act');
-function fixture({ row = true, visible = true, projected = 'ask', resident = true } = {}) {
+function fixture({ row = true, visible = true, height = 330, projected = 'ask', resident = true } = {}) {
   const calls = [];
   const target = (name, shown) => ({
     dataset: { id: projected }, getClientRects: () => shown ? [{}] : [],
-    getBoundingClientRect: () => ({ top: 570, bottom: 900 }),
+    getBoundingClientRect: () => ({ top: 570, bottom: 570 + height, height: shown ? height : 0 }),
     focus: () => calls.push('focus ' + name), classList: { add: () => calls.push('light ' + name) },
     name,
   });
@@ -42,7 +42,11 @@ function fixture({ row = true, visible = true, projected = 'ask', resident = tru
       return true;
     },
     dossierSection: root => root === 'root' ? section : null,
-    stackFeed: { landingEntry: () => card }, releaseTopArrivals() {}, anchorHold: null,
+    stackFeed: { landingEntry: () => card, foldForCover: id => calls.push(['fold', id]) },
+    dossierHandle: node => node === section ? target('header', true) : null,
+    roomy: null, $: id => id,
+    landDossierAnchor: (list, node, top, saved) => calls.push([list, node.name, top, saved]),
+    releaseTopArrivals() {}, anchorHold: null,
     opened: node => node, reveal: (node, options) => { calls.push(['open', options]); return node; },
     revealLanding: node => calls.push('reveal ' + node.name),
     rememberListAnchor: landing => calls.push(['anchor', landing]),
@@ -53,8 +57,19 @@ function fixture({ row = true, visible = true, projected = 'ask', resident = tru
   const [land, settle, move] = run(handlers + `
     return [landOnMessage, () => settleFeedAddress(), () => windowReadSerial++];`, env);
   const source = { topic_id: 'topic', seq: 4, source_ref: { kind: 'message', id: 'ask' }, dossier: { root_id: 'root' } };
-  return { calls, settle, move, document, jump: () => land('ask', { source, exact: true, question: true }) };
+  return { calls, settle, move, document, jump: (foldCover = false) => land('ask', { source, exact: true, question: true, foldCover }) };
 }
+
+test('1719 a folded visit targets the cover, an uncovered visible Ask, or the header for a missing Ask', async () => {
+  for (const [options, name] of [[{}, 'cover'], [{ row: false }, 'card'],
+    [{ row: false, height: 0 }, 'header'],
+    [{ row: false, visible: false }, 'header'], [{ row: false, projected: 'other' }, 'header']]) {
+    const f = fixture(options);
+    assert.equal(await f.jump(true), true);
+    const reveal = name === 'header' ? ['messages', 'header', 64, false] : 'reveal ' + name;
+    assert.deepEqual(f.calls, [['fold', 'ask'], 'focus ' + name, reveal, ['anchor', true], 'light ' + name]);
+  }
+});
 
 test('1482 a visible cover question receives the only reveal and the final anchor, twice', async () => {
   const f = fixture();

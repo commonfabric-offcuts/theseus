@@ -6,7 +6,7 @@ import json
 import sqlite3
 import uuid
 
-from . import assessments, builder_wake, delivery, queue_wake, route_pins
+from . import assessments, builder_wake, delivery, journal, queue_wake, route_pins
 from .contract import Refusal, _identifier, _json, _revision
 
 
@@ -232,7 +232,7 @@ class HostedRecovery:
         # This is entered by the actual selected CLI/transport, not a command
         # string event. It has no runner privilege and never acknowledges work.
         with self._authority.shared() as fence:
-            db, _ = _connect(self.path, write=write)
+            db, _ = _connect(self.path, write=write, fence=fence)
             try:
                 db.execute('BEGIN')
                 fence.verify()
@@ -260,7 +260,7 @@ class HostedRecovery:
                     seq += 1
                     put(db, ACTIVITY + actor, dict(v=1, binding=self._recovery_binding(actor), seq=seq))
                     fence.verify()
-                    db.commit()
+                    journal.commit(db, self.path)
                 return dict(v=1, seq=seq)
             except sqlite3.Error as error:
                 from .store import StoreOpenError
