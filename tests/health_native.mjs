@@ -32,15 +32,20 @@ export async function healthChecks({ check, page, until, control, view, facts, s
   const line = (shown, key) => shown.lines.find(item => item.key === key);
   const helperLead = answer => answer.passkey_helper && answer.passkey_helper.status !== 'ready'
     ? ["The passkey helper isn't working, so no one can sign in or make a passkey from another device."] : [];
-  // A read refused in the last minute has its own line, even after a wake gets through.
-  const busyNotice = answer => {
-    const n = answer.server?.read_contention?.lane_refusals;
-    return n > 0 ? [`The database was briefly busy: ${n.toLocaleString('en-US')} ${n === 1 ? 'read' : 'reads'} turned away.`] : [];
-  };
   const quietLead = answer => {
     const helper = helperLead(answer);
-    const lead = helper.length ? helper : ['Everything is working: the agent runner is sending wakes and they are getting through.'];
-    return [...lead, ...busyNotice(answer)];
+    return helper.length ? helper : ['Everything is working: the agent runner is sending wakes and they are getting through.'];
+  };
+  // A refusal has a separate notice for one minute. Compare it with the row from the same
+  // paint, since the count can change between a test client’s read and the page’s read.
+  const withBusyNotice = (shown, lead) => {
+    const summary = line(shown, 'database-contention')?.summary;
+    const count = summary?.match(/^Database contention: ([1-9][\d,]*) reads? turned away · /)?.[1];
+    return count ? [...lead, `The database was briefly busy: ${count} ${count === '1' ? 'read' : 'reads'} turned away.`] : lead;
+  };
+  const cleared = (shown, lead) => {
+    const expected = withBusyNotice(shown, lead);
+    return shown.top?.length === expected.length && expected.every((words, i) => shown.top[i] === words);
   };
   const failingWhy = "the helper that puts a wake in the Codex app's queue failed (it exited with an error)";
 
@@ -194,7 +199,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     const facts = await view('health', {});
     assert.deepEqual(facts.red, []);
     const shown = await until(async () => { const s = await readPage(p); return s.top && s; }, 'the page paints');
-    assert.deepEqual(shown.top, quietLead(facts));
+    assert.deepEqual(shown.top, withBusyNotice(shown, quietLead(facts)));
     assert.match(line(shown, 'runner').summary, /^Agent runner: Has been running since \d+:\d\d [AP]M/);
     // One line for every agent the view returns, each in the view's own terms.
     assert.deepEqual(shown.lines.filter(item => item.key.startsWith('agent:')).map(item => item.key), facts.agents.map(item => `agent:${item.actor_id}`));
@@ -236,7 +241,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
       return s.bad && s.top?.[0]?.startsWith(`${agent} can't be woken:`) && s;
     }, 'the Health page says the wake failed');
     assert.equal(await p.evaluate('(window.documentOrigin??=performance.timeOrigin)'), loaded, 'the Health page was not reloaded');
-    assert.deepEqual(shown.top.slice(1), [...helperLead(facts), ...busyNotice(facts)]);
+    assert.deepEqual(shown.top.slice(1), withBusyNotice(shown, helperLead(facts)));
     assert.match(shown.top[0], new RegExp(`^${agent} can't be woken: every wake since \\d+:\\d\\d [AP]M failed \\(3 times\\)\\. Why: the helper that puts a wake in the Codex app's queue failed \\(it exited with an error\\)\\. 1 message is waiting for ${agent}\\. Its wakes go through the Codex app's queue, so look there first: is the ChatGPT app open\\?$`));
     const mine = line(shown, `agent:${agent}`);
     assert.equal(mine.bad, true);
@@ -257,7 +262,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     await until(async () => !(await readLink(p)).red, 'the link goes quiet on the commit');
     assert.equal((await readLink(p)).text, 'Health');
     const clear = quietLead(await view('health', {}));
-    const shown = await until(async () => { const s = await readPage(p); return s.top?.join() === clear.join() && s; }, 'the page clears');
+    const shown = await until(async () => { const s = await readPage(p); return cleared(s, clear) && s; }, 'the page clears');
     assert.equal(line(shown, `agent:${agent}`).bad, false);
     assert.deepEqual((await view('health', {})).red, []);
     // The topic page behind finds its link quiet when it comes back.
@@ -349,7 +354,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     await shot(p, 'health-paused');
     assert.equal((await control({ method: 'health', action: 'resume', version: paused.version })).status, 'acquired');
     const clear = quietLead(await view('health', {}));
-    const back = await until(async () => { const s = await readPage(p); return s.top?.join() === clear.join() && s; }, 'the page clears on the commit');
+    const back = await until(async () => { const s = await readPage(p); return cleared(s, clear) && s; }, 'the page clears on the commit');
     assert.match(line(back, 'runner').summary, /^Agent runner: Has been running since/);
     await until(async () => !(await readLink(p)).red, 'the link goes quiet');
     // Its line opens to say what it came back from, in Core's words.
@@ -588,7 +593,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     await control({ method: 'health', action: 'through' });
     await until(async () => (await readLink(p)).text === 'Health', 'quiet again once a wake gets through');
     const clear = quietLead(await view('health', {}));
-    await until(async () => { const s = await readPage(p); return s.top?.join() === clear.join(); }, 'and the page clears');
+    await until(async () => { const s = await readPage(p); return cleared(s, clear); }, 'and the page clears');
     assert.deepEqual(p.errors, []);
     await p.close();
   });
