@@ -6,6 +6,20 @@ import { book, levelScope } from './outline-order.mjs';
 
 export const isMove = action => action?.mode === 'move' || action?.mode === 'move-folder';
 
+// Moving a row to another parent does not have to change the personal
+// order. Check membership separately, including an unordered level at 0.
+export function currentDropTarget(outcome, { kind, args }) {
+  const anchor = args.before ?? args.after;
+  if (!anchor && !args.before_id) return true;
+  const dest = kind === 'folder.move' ? args.parent_id : args.dest;
+  const rows = outcome.folders.rows;
+  if (dest && !rows.has(dest)) return false;
+  const sibling = args.before_id ?? (anchor?.startsWith('folder:') ? anchor.slice(7) : null);
+  if (sibling) return rows.get(sibling)?.folder.parent_id === dest;
+  const rail = dest ? rows.get(dest).rail : outcome.rail;
+  return !rail?.links || rail.links.has(anchor.slice(6));
+}
+
 function sources({ mode, envelope: { args, target } }) {
   if (mode === 'move-folder') return typeof target.folder_id === 'string' ? ['folder:' + target.folder_id] : [];
   if (args?.mode !== 'move' || !Array.isArray(args.topic_ids) ||
@@ -251,6 +265,18 @@ export class FolderMoveRecovery {
     });
   }
 
+  requestDrop(entry) {
+    const { selection } = this;
+    const hadToast = Boolean(entry.toast);
+    this.clearFeedback(entry);
+    entry.reposition = 'The destination changed. Drop the row again to choose its position.';
+    this.refused.add(entry);
+    selection.sessionRetries?.delete(entry.action.envelope.operation_id);
+    selection.keep();
+    this.feedback(entry);
+    if (hadToast) showDossierUndo(selection.doc, entry.reposition);
+  }
+
   retry(entry) {
     const { selection } = this, { action } = entry;
     const handles = selection.outline.handles;
@@ -260,6 +286,7 @@ export class FolderMoveRecovery {
     if (!outcome) return;
     const row = target.folder_id ? outcome.folders.rows.get(target.folder_id) : action.row;
     if (target.folder_id && !row) return;
+    if (!currentDropTarget(outcome, action.envelope)) return this.requestDrop(entry);
     // Only a deliberate new operation can adopt a newer revision. A
     // receipt check and an automatic busy retry keep the original bytes.
     const next = { ...expected };
@@ -278,15 +305,7 @@ export class FolderMoveRecovery {
       }
       if (order.revision !== next.order_revision && (order.revision < next.order_revision ||
           !order.ids.includes(args.before ?? args.after))) {
-        const hadToast = Boolean(entry.toast);
-        this.clearFeedback(entry);
-        entry.reposition = 'The destination changed. Drop the row again to choose its position.';
-        this.refused.add(entry);
-        selection.sessionRetries?.delete(action.envelope.operation_id);
-        selection.keep();
-        this.feedback(entry);
-        if (hadToast) showDossierUndo(selection.doc, entry.reposition);
-        return;
+        return this.requestDrop(entry);
       }
       next.order_revision = order.revision;
     }

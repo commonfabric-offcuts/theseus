@@ -275,8 +275,9 @@ change** for the original operation. Escape can close the editor without
 removing that check. Signing out stops dispatch. The same reader can retry
 after signing in again. The drawer reveals the recovered name and its
 retry together. Moving the same rows elsewhere retires the earlier offer.
-When the order changes, an explicit retry uses the original neighbour in
-the new order. If that neighbour is gone, the row asks for a fresh drop.
+An explicit retry checks that the original neighbour still belongs in
+the destination even if the saved order is unchanged. If the neighbour
+is gone, the row asks for a fresh drop.
 
 The outline uses the highlight color for the current open topic or outcome
 and the matching ink for its text, icons and counts. When the topic's home

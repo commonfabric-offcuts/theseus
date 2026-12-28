@@ -527,7 +527,7 @@ for (const intact of [true, false]) {
   test('a positioned retry after a reorder ' + (intact ? 'keeps the neighbour' : 'requests a new drop if the neighbour is gone'), async t => {
     const { api, moves, selection, outcome, writes } = retryScenario(t);
     const scope = levelScope('w', 'dest');
-    t.after(() => book.forgetScope(scope));
+    t.after(() => book.scopes.delete(scope));
     book.learn(scope, { ids: ['topic:a'], revision: 7 });
     api.peopleChecking = true;
     const pending = selection.submit({ ...move(), outcome, orderScope: scope });
@@ -571,4 +571,53 @@ test('moving a signed-out source elsewhere retires its old retry across reload',
   assert.deepEqual(next.writes, [replacement.envelope]);
   assert.equal(next.moves.refused.size, 0);
   assert.equal(retryScenario(t, next.saved()).moves.refused.size, 0);
+});
+
+for (const placement of ['before_id', 'before', 'after', 'topic']) {
+  test('a moved neighbour requires a fresh drop at revision zero for ' + placement, async t => {
+    const { api, moves, selection, outcome, writes } = retryScenario(t);
+    const scope = levelScope('w', 'dest');
+    t.after(() => book.scopes.delete(scope));
+    const rows = outcome.folders.rows;
+    rows.set('neighbour', { folder: { id: 'neighbour', parent_id: 'dest' } });
+    const links = new Map([['a', {}]]);
+    rows.get('dest').rail = { links };
+    const action = placement === 'before_id' ? moveFolder() : move();
+    if (placement !== 'before_id') {
+      action.envelope.expected.order_revision = 0;
+      if (placement !== 'topic') {
+        delete action.envelope.args.before;
+        action.envelope.args[placement] = 'folder:neighbour';
+      }
+    }
+    api.peopleChecking = true;
+    const held = selection.submit({ ...action, outcome });
+    await settled();
+    if (placement === 'topic') links.delete('a');
+    else rows.get('neighbour').folder.parent_id = null;
+    api.peopleChecking = false;
+    await held;
+    assert.equal(writes.length, 0);
+    const [entry] = moves.refused;
+    assert.equal(entry.answer.error.code, 'FOLDER_DESTINATION_CHANGED');
+    await moves.retry(entry);
+    await moves.retry(entry);
+    assert.equal(writes.length, 0);
+    assert.match(entry.reposition, /Drop the row again/);
+  });
+}
+
+test('retry can still use a current folder neighbour absent from the personal order', async t => {
+  const { moves, outcome, writes } = retryScenario(t);
+  const scope = levelScope('w', 'dest');
+  t.after(() => book.scopes.delete(scope));
+  outcome.folders.rows.set('neighbour', { folder: { id: 'neighbour', parent_id: 'dest' } });
+  const action = move();
+  action.envelope.expected.order_revision = 0;
+  action.envelope.args.before = 'folder:neighbour';
+  moves.restoreRefusal({ ...action, outcome }, { error: { code: 'DATABASE_BUSY' } });
+  const [entry] = moves.refused;
+  await moves.retry(entry);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].args, action.envelope.args);
 });
