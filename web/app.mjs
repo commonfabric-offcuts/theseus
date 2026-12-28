@@ -48,7 +48,7 @@ import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { consumeMenuRoute, contestedWikiTarget } from './menu-route.mjs';
 import { completionChoice, completionTarget, readCompletion } from './wiki-completion.mjs';
 import { writeTopicOnArrival } from './topic-writing.mjs';
-import { menuDoor } from './outline-menus.mjs';
+import { menuDoor, messageMenuAtPress } from './menu-door.mjs';
 import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
 import { clearAnswerFeedbackReply, hasLocalWaitCountFeedback, topicWaitFeedback, waitingAnswered } from './answer-feedback.mjs';
@@ -8735,14 +8735,14 @@ function openDossierMenuRoute(id, route) {
   return openMessageMenu({ anchor, items, focusKey: key, label: 'This message', sheet: true });
 }
 // A right-click on a message or its cover opens the menu at the pointer.
-function messageContextMenu(event) {
+function messageContextMenu(event, selected = window.getSelection()?.isCollapsed === false) {
   if (retired || event.defaultPrevented) return;
   if (event.target.closest('#reader')) return;
   if ((event.pointerType === 'touch' || menu?.touch) && event.target.closest('[data-thumb-chip]')) {
     event.preventDefault();
     return;
   }
-  if (event.target.closest('a, input, textarea, select, [contenteditable]') || window.getSelection()?.isCollapsed === false) return;
+  if (event.target.closest('a, input, textarea, select, [contenteditable]') || selected) return;
   const at = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null;
   const windowHeader = event.target.closest('.message-window-header');
   if (windowHeader) {
@@ -13351,7 +13351,7 @@ async function initialize() {
         retire() {},
       },
     }));
-    layer.addEventListener('contextmenu', messageContextMenu);
+    layer.addEventListener('contextmenu', messageMenuAtPress(layer, messageContextMenu));
     window.addEventListener('pagehide', () => { closeWindowAgentCard(); messageWindows?.dispose(); }, { once: true });
   }
   cardScroll = new CardScroll({ read: async (id, readClass) => checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass }), bootstrap.instance_id), press: pressHold, displayRules, changes: messageChanges, changed: (card, item) => {
@@ -13526,7 +13526,7 @@ async function initialize() {
     if (section?.parentElement === $('messages') && (target === section || target.closest('.stack-head, .stack-frame-head, .stack-toggle'))) return section;
     return target.closest('.dossier-cover') ?? entryOf($('messages'), target);
   }, (target, at) => messageContextMenu({ target, clientX: at?.x ?? 0, clientY: at?.y ?? 0, preventDefault() {} }), { context: false, guardSheetRelease: $('messages').dataset?.direct !== undefined });
-  $('messages').addEventListener('contextmenu', messageContextMenu);
+  $('messages').addEventListener('contextmenu', messageMenuAtPress($('messages'), messageContextMenu));
   window.addEventListener('pagehide', cancelDossierHold);
   $('start-from-message').setAttribute('aria-expanded', 'false');
   $('start-from-message').onclick = () => openStartLine();

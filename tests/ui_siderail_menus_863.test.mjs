@@ -6,6 +6,7 @@ import { entryOf } from '../web/reply-stacks.mjs';
 import { cardIn } from '../web/fold.mjs';
 import { OnboardingPrompt } from '../web/onboarding.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
+import { messageMenuAtPress } from '../web/menu-door.mjs';
 import { OutlineMenus, menuDoor } from '../web/outline-menus.mjs';
 import { RailDimming } from '../web/rail-dimming.mjs';
 import { outcomeMenuItems } from '../web/outcome-menu-items.mjs';
@@ -24,7 +25,7 @@ import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { shareLinksFrom } from '../web/links.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
-const contextCode = app.slice(app.indexOf('function messageContextMenu(event)'), app.indexOf('// The link names the message'));
+const contextCode = app.slice(app.indexOf('function messageContextMenu('), app.indexOf('// The link names the message'));
 function headerFixture() {
   const r = renderer799();
   r.add([{ id: 'm-root', topic_id: 't-one', author_id: 'agent', author_kind: 'agent', seq: 1 }]);
@@ -68,7 +69,7 @@ test('863 actual header doors open once when a phone hold is followed by context
   const f = headerFixture(), handlers = new Map(); let tick;
   f.list.addEventListener = (name, fn) => handlers.set(name, [...handlers.get(name) ?? [], fn]);
   const at = app.indexOf("  const cancelDossierHold = menuDoor($('messages')"), end = app.indexOf("  $('start-from-message').setAttribute", at);
-  const env = { $: () => f.list, window: { addEventListener() {} }, messageContextMenu: f.make(),
+  const env = { $: () => f.list, window: { addEventListener() {} }, messageContextMenu: f.make(), messageMenuAtPress,
     menuDoor: (root, locate, open) => menuDoor(root, locate, open, { clock: { setTimeout(fn) { tick = fn; return 1; }, clearTimeout() {} } }) };
   new Function(...Object.keys(env), app.slice(at, end))(...Object.values(env));
   const target = f.list.querySelector('.stack-head');
@@ -77,6 +78,74 @@ test('863 actual header doors open once when a phone hold is followed by context
   assert.equal(f.menus.length, 1);
   for (const fn of handlers.get('contextmenu')) fn(event);
   assert.equal(f.menus.length, 1, 'the browser contextmenu cannot open a second menu after the hold');
+});
+
+function mouseMenu() {
+  const f = headerFixture(), target = f.list.querySelector('.stack-head'), handlers = new Map();
+  f.list.addEventListener = (type, fn) => handlers.set(type, fn);
+  const doc = f.list.ownerDocument;
+  handlers.set('contextmenu', messageMenuAtPress(f.list, f.make({ window: doc })));
+  let selection;
+  const select = (...ranges) => {
+    selection = { isCollapsed: !ranges.length, rangeCount: ranges.length,
+      getRangeAt: i => ({ intersectsNode: node => node === target, getClientRects: () => ranges[i] }),
+      removeAllRanges: () => select() };
+  };
+  select();
+  doc.getSelection = () => selection;
+  const fire = (type, overrides) => {
+    const event = { type, target, pointerType: 'mouse', button: 2, pointerId: 1, clientX: 73, clientY: 91,
+      preventDefault() { this.defaultPrevented = true; }, ...overrides };
+    handlers.get(type)?.(event);
+    return !!event.defaultPrevented;
+  };
+  return { fire, select, menus: f.menus, selection: () => selection };
+}
+
+const inside = { left: 60, right: 90, top: 80, bottom: 98 };
+const elsewhere = { ...inside, left: 100, right: 140 };
+
+test('2001 WebKit selecting a word during the press still opens the menu twice in succession', () => {
+  const f = mouseMenu();
+  for (let i = 0; i < 2; ++i) {
+    f.fire('pointerdown');
+    f.select([inside]);
+    assert.equal(f.fire('contextmenu', { pointerId: undefined }), true);
+    assert.ok(f.selection().isCollapsed, 'the automatic word cannot steal the next right-click');
+  }
+  assert.equal(f.menus.length, 2);
+});
+
+test('2001 preserve a prior selection at the press, including a second range that later collapses', () => {
+  const f = mouseMenu();
+  f.select([elsewhere], [inside]);
+  f.fire('pointerdown');
+  f.select();
+  assert.equal(f.fire('contextmenu'), false);
+  assert.equal(f.menus.length, 0);
+});
+
+test('2001 an unrelated selection or the gap between lines leaves the byline menu available', () => {
+  const f = mouseMenu();
+  f.select([elsewhere, { ...inside, top: 100, bottom: 110 }]);
+  const original = f.selection();
+  f.fire('pointerdown');
+  f.fire('pointerup');
+  assert.equal(f.fire('contextmenu'), true);
+  assert.equal(f.selection(), original);
+  assert.equal(f.fire('contextmenu'), false, 'the snapshot belongs to one press');
+});
+
+test('2001 cancelled, keyboard, touch and unrelated mouse events keep the current selection guard', () => {
+  for (const reset of ['pointercancel', 'keydown', 'scroll', 'touch', 'other pointer', 'movement']) {
+    const f = mouseMenu();
+    f.fire('pointerdown');
+    f.select([inside]);
+    f.fire(reset);
+    const next = reset === 'touch' ? { pointerType: 'touch' } : reset === 'other pointer' ? { pointerId: 2 }
+      : reset === 'movement' ? { clientX: 50 } : {};
+    assert.equal(f.fire('contextmenu', next), false, reset);
+  }
 });
 
 test('863 the outcome overflow is available to a readable non-owner; onboarding stays owner-only', () => {
