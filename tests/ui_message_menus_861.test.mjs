@@ -74,7 +74,7 @@ test('feed and Reader consume the same actions; arrangement, full message, quote
       assert.equal(items.find(item => item.label === 'Start a new dossier').glyph, 'new-dossier');
       assert.equal(items.find(item => item.label === 'Edit').glyph, 'pencil');
     }
-    for (const label of ['Rename', 'Archive', 'Move to topic…', 'Add to pipeline', 'Move to Trash', 'Mark done']) {
+    for (const label of ['Rename', 'Archive dossier', 'Move to topic…', 'Add to pipeline', 'Move to Trash', 'Mark done']) {
       assert.ok(labels(feed).includes(label), label);
       assert.ok(!labels(reader).includes(label), label);
     }
@@ -178,11 +178,11 @@ test('phone title extras retain Reply and use only the shared Archive owner', as
     coverWritingAvailable: () => true, replyInCard: id => f.calls.push(['reply', id]) });
   const items = methods.messageMenuItems(f.item, null, f.anchor, [
     { label: 'Reply', glyph: 'reply', act: () => { throw Error('duplicate owner'); } },
-    { label: 'Archive', glyph: 'archive', act: () => { throw Error('duplicate owner'); } },
+    { label: 'Archive dossier', glyph: 'archive', act: () => { throw Error('duplicate owner'); } },
   ]);
-  assert.equal(labels(items).filter(label => label === 'Archive').length, 1);
+  assert.equal(labels(items).filter(label => label === 'Archive dossier').length, 1);
   assert.equal(items[0].label, 'Reply');
-  await items[0].act(); items.find(item => item.label === 'Archive').act();
+  await items[0].act(); items.find(item => item.label === 'Archive dossier').act();
   assert.deepEqual(f.calls, [['reply', 'm-first'], ['aside', 'm-first', true, true]]);
 });
 

@@ -768,7 +768,9 @@ def _dossier_totals(db, actor, root, *, return_after=None):
 def _position_dossier(db, actor, root, acts, roots, context):
     through = acts["aside"]
     if through is not None and not acts.get("trashed") and human_reader(db, actor, context):
-        return _dossier_totals(db, actor, root, return_after=through)[:2]
+        latest, others, count = _dossier_totals(db, actor, root, return_after=through)
+        context.setdefault("dossier_member_counts", {})[root] = count
+        return latest, others
     return _dossier(db, actor, root, archive_roots=roots if through is not None else None)
 
 
@@ -1160,12 +1162,15 @@ def stack_positions(db, actor, items, *, context=None):
             if through is not None and root not in aggregates:
                 aggregates[root] = _position_dossier(db, actor, root, acts, roots, context)
             latest, others = aggregates[root] if through is not None else (0, None)
+            below = through is not None and (others is None or others <= through)
+            member_count = context.get("dossier_member_counts", {}).get(root)
             # The dossier's name and its cover (items 470, 624) ride with its place, so a page holding only its
             # replies shows them; read as this reader reads its first message, the root they can see.
             order = orders[root]
             trash = {key: acts[key] for key in ("trashed", "trash_revision")} if "trash_revision" in acts else {}
             source = sources.get(root)
             positions[root] = {**moves[root], **trash,
+                               **({"member_count": member_count} if below and member_count is not None else {}),
                                **({"joined_source_id": source} if source else {}),
                                **{field: acts[field] for field in
                                   ("answered_choices", "answered_choices_at_ms", "archived_by", "aside_keep", "aside_done", "aside_until_ms") if field in acts},
@@ -1181,7 +1186,7 @@ def stack_positions(db, actor, items, *, context=None):
                                "cover": acts["cover"], "cover_revision": acts["cover_revision"],
                                "cover_read_seq": acts.get("cover_read_seq", 0),
                                "cover_refresh_revision": acts["cover_refresh_revision"],
-                               "below": through is not None and (others is None or others <= through),
+                               "below": below,
                                "at": {"messages": latest, "acts": acts_at[topic]}}
         result[item["id"]] = positions[root]
     return result

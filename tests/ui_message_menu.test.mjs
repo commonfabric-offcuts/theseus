@@ -6,7 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mountToast } from '../web/toast-tray.mjs';
 import { showDossierUndo } from '../web/dossier-undo-notice.mjs';
-import { openMessageMenu, sayOn, copyText, copyLinkWithNotice } from '../web/message-menu.mjs';
+import { openMessageMenu, refreshOpenBringBackLabel, sayOn, copyText, copyLinkWithNotice } from '../web/message-menu.mjs';
+import { TopicViews } from '../web/topic-views.mjs';
 import { copyKey, selectAllKey } from '../web/writing-input.mjs';
 import { Element, miniDocument } from './fixtures/mini_dom.mjs';
 
@@ -39,6 +40,45 @@ const pointer = (type, target, extra = {}) => ({
   type, target, button: 0, pointerId: 5, detail: 1, ...extra,
   preventDefault() { this.defaultPrevented = true; },
   stopImmediatePropagation() { this.stopped = true; },
+});
+
+test('an off-page unsend relabels the open Bring back row after the press without replacing its action', async () => {
+  const { doc, win, anchor } = page({ width: 390 }); win.matchMedia = () => ({ matches: true });
+  let held = true, release, brings = 0;
+  const over = new Promise(resolve => { release = resolve; });
+  const press = { within: () => held, over: () => over };
+  const views = new TopicViews({ instanceId: 'i', topicId: 't', archiveCountChanged: () => refreshOpenBringBackLabel(press) });
+  const root = { id: 'root' };
+  views.messages.set(root.id, root);
+  const position = (count, acts) => ({ root_id: root.id, below: true, member_count: count, at: { messages: 4, acts } });
+  views.learnPositions([{ message_id: root.id, stack_position: position(4, 1) }], null, null, views.windowKnowledge);
+  const count = () => views.confirmedArchiveCount(root.stack_position);
+  const open = () => {
+    const total = count();
+    return openMessageMenu({ anchor, sheet: true, label: 'This dossier', doc, win,
+      items: [{ key: 'aside', glyph: 'back', label: `Bring back: ${total} messages`,
+        bringBackCountCurrent: () => count() === total, act: () => { ++brings; } }],
+    });
+  };
+  const menu = open(), button = doc.activeElement;
+  assert.equal(button.getAttribute('aria-label'), 'Bring back: 4 messages');
+  views.learnRemoval('older-off-page-reply', { kind: 'unsent' });
+  assert.equal(button.getAttribute('aria-label'), 'Bring back: 4 messages', 'defer the relabel while the pointer owns the row');
+  held = false;
+  refreshOpenBringBackLabel(press);
+  assert.equal(button.getAttribute('aria-label'), 'Bring back: 4 messages', 'pointerup paint precedes click');
+  release();
+  await over;
+  assert.deepEqual([button.text, button.getAttribute('aria-label'), button.dataset.menuLabel], Array(3).fill('Bring back dossier'));
+  assert.equal(doc.activeElement, button);
+  assert.equal(menu.root.querySelector('[data-menu-key=aside]'), button);
+  assert.equal(menu.root.isConnected, true);
+  tap(button);
+  assert.equal(brings, 1, 'the same row still performs its original action');
+  views.learnPositions([{ message_id: root.id, stack_position: position(3, 2) }], null, null, views.windowKnowledge);
+  const fresh = open();
+  assert.equal(doc.activeElement.getAttribute('aria-label'), 'Bring back: 3 messages');
+  fresh.close(true);
 });
 
 
