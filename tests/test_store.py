@@ -14,8 +14,8 @@ from aim_next.store import StoreOpenError
 
 
 class StoreCase(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="aim-next-core-")
+    def setUp(self, *, temp=None):
+        self.temp = temp if temp is not None else tempfile.TemporaryDirectory(prefix="aim-next-core-")
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / "instance.sqlite3"
         initialized = initialize(self.path, "test-instance", [

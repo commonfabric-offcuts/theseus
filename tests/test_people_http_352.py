@@ -13,6 +13,7 @@ from unittest.mock import patch
 from aim_next import passkey_setup, passkey_sign_in
 from aim_next.people_http import COOKIE_NAME, CeremonyLimits, bearer
 from aim_next.server import create_people_listener, create_server
+from live_feed_fixture import LiveFeedDirectory
 from test_http_tailnet import free_port, TailnetHTTPTests
 from test_store import StoreCase
 
@@ -29,7 +30,7 @@ class PeopleHTTPCase(unittest.TestCase):
     stop = TailnetHTTPTests.stop
 
     def setUp(self, *, with_live=False, web_root=None):
-        StoreCase.setUp(self)
+        StoreCase.setUp(self, temp=LiveFeedDirectory() if with_live else None)
         web = web_root or self.path.parent / 'people-web'
         if web_root is None:
             web.mkdir()
@@ -39,6 +40,9 @@ class PeopleHTTPCase(unittest.TestCase):
         self.local = create_server(lambda: self.store, self.store.instance_id, 'owner', web,
                                    token='fixture-session', live=live_config, operator_name='Fixture Owner')
         self.addCleanup(self.local.server_close)
+        if with_live:
+            # Both listeners share this feed, even if opening People fails.
+            self.temp.remember(self.local.live_feed)
         self.people = create_people_listener(self.local, free_port(), ORIGIN)
         for server in (self.local, self.people):
             worker = Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
