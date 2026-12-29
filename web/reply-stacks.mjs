@@ -989,7 +989,7 @@ function makeTools(doc) {
     const active = doc.activeElement;
     if (!tools.parentElement?.contains(active)) return;
     if (active.closest('.stack-head, .stack-toggle, .stack-tools, .dossier-cover.scroll-in-place') ||
-        event.target.closest('[data-tool=update], [data-tool=archive]')) event.preventDefault();
+        event.target.closest('[data-tool=update]')) event.preventDefault();
   });
   for (const name of ['reply', 'archive', 'menu', 'keep']) {
     const button = element(doc, 'button', 'stack-tool'); button.type = 'button'; button.dataset.tool = name;
