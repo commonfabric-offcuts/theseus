@@ -141,12 +141,18 @@ or a reconnect follow normal refresh rules. Saving and the Saved indicator
 still use the receipt. During continuous typing the device keeps its
 recovery copy until a pause allows the usual cleanup checks to finish.
 
-When the device is busy, consecutive keystrokes that only append text to
-the same message reply can share a queued recovery write. The editor still
-waits for that strict transaction before showing that the text is on this
-device. No write in progress changes. A deletion, a change of recipient,
-a different session or an intervening journal operation starts a separate
-write. The save ticket and its acknowledgement keep their own writes.
+While the device is busy, each editor can replace its last waiting
+recovery write with a newer complete draft. This includes deletions,
+recipient changes and drafts with pictures. The write in progress always
+finishes first. A different editor or an intervening journal operation
+keeps its place in the queue. Reads, picture transfers, deletes, save
+tickets, dispatch and receipts all keep that ordering.
+
+The callers sharing a write wait for the same transaction and receive
+the stamp of the copy that landed. If it fails, they all see the failure.
+An edit already confirmed by the server can skip the device write.
+Leaving a topic still waits for local recovery. Message edits also share
+waiting input writes, and Done waits for its own saved request.
 
 The drawer preview and private question total can reuse a successful read
 within the same live version and reader. The directory still reads its own

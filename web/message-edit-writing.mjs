@@ -17,6 +17,7 @@
 import { isBusy, unconfirmed } from './api.mjs';
 import { editImageStorage, MessageEditImages } from './message-edit-images.mjs';
 import { proseNames } from './at-names.mjs';
+import { WaitingWrites } from './waiting-writes.mjs';
 
 const copy = structuredClone;
 const integer = n => Number.isSafeInteger(n) && n >= 1;
@@ -60,6 +61,7 @@ export class MessageEditWriting {
     this.doNotAsk = false;
     this.state = 'editing'; this.error = null; this.readOnly = false; this.journalError = null;
     this.sending = null; this.closed = false; this.serial = Promise.resolve();
+    this.waitingWrites = new WaitingWrites();
     // The session: this device's holder, the session revision Core last confirmed, the words Core last confirmed
     // (kept), and the operation of a close that got no answer (closing).
     this.holder = null; this.sessionRevision = null; this.kept = null; this.closing = null;
@@ -110,16 +112,15 @@ export class MessageEditWriting {
       ...(this.doNotAsk ? { doNotAsk: true } : {}) };
   }
   // The device copy, one write after another. It stays while the edit is unended, so a reload rejoins its session.
-  persist(row = null) {
+  persist(row = null, typing = false) {
     const snapshot = copy(row ?? this.snapshot());
     // A close with only its receipt left has finished the local writing.
     // Retire its selections in the same write that keeps the close request.
     const closingOnly = this.images && row?.closing && !Object.hasOwn(row, 'value');
-    const next = this.serial.catch(() => {}).then(() =>
-      closingOnly ? this.store.images.end(snapshot) : this.store.put(snapshot))
+    const enqueue = write => this.serial.catch(() => {}).then(write)
       .then(() => { this.journalError = null; }, error => { this.journalError = error.message; throw error; });
-    this.serial = next.catch(() => {});
-    return next;
+    return this.serial = this.waitingWrites.push(this.serial, enqueue, () =>
+      closingOnly ? this.store.images.end(snapshot) : this.store.put(snapshot), typing && this);
   }
   clearDevice() {
     const next = this.serial.catch(() => {}).then(() => this.images ? this.store.images.end(null) : this.store.delete());
@@ -228,7 +229,7 @@ export class MessageEditWriting {
     // Words still too long for a draft save keep saying so; any other change starts editing again.
     const tooLong = this.tooLong !== null && bytes(body) >= this.tooLong;
     if (!this.conflict && !this.pending && !tooLong) { this.state = 'editing'; this.error = null; }
-    this.persist().catch(() => {}).finally(() => this.notify());
+    this.persist(null, true).catch(() => {}).finally(() => this.notify());
     if (this.live) this.scheduleDraft();
     this.notify();
     return true;
@@ -524,7 +525,9 @@ export class MessageEditWriting {
       this.images?.stop();
       return this.store.close?.();
     };
-    if (after) return this.deviceClosing = after.finally(finish);
+    // The save caller owns the result and journalError. Closing still waits
+    // for a failed write to settle before releasing the device store.
+    if (after) return this.deviceClosing = after.then(finish, finish);
     return finish();
   }
 }
