@@ -223,18 +223,29 @@ try {
         assert.equal(await section.locator('.open-dossier-detail:visible').count(), 0);
         assert.equal(await buttons.nth(1).locator('.open-dossier-unread[data-signal=waiting]').textContent(), '1');
         assert.match(await buttons.nth(2).innerText(), /Meet by the plum trees/);
-        // Stress a local title beyond the 200-character input limit, then
-        // restore the real text before testing navigation and Unpin.
+        // Test 300 characters in the real row, beyond Core's name limit.
+        // A concurrent badge repaint writes to the bound title span. Keep
+        // that span intact and give its exact layout slot to the sample.
         const title = buttons.nth(1).locator('.open-dossier-title');
         const original = await title.textContent();
         const stressName = 'Orchard walking route and transit connections. '.repeat(7).slice(0, 300);
         await title.scrollIntoViewIfNeeded();
-        await title.evaluate((el, text) => { el.textContent = text; }, stressName);
-        assert.ok(await title.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
-        await shot('synthetic-300');
-        assert.equal(await title.textContent(), stressName);
-        report.syntheticNameLength = stressName.length;
-        await title.evaluate((el, text) => { el.textContent = text; }, original);
+        const restore = await title.evaluateHandle((el, text) => {
+          const sample = el.cloneNode(false);
+          sample.textContent = text;
+          el.replaceWith(sample);
+          return () => sample.replaceWith(el);
+        }, stressName);
+        try {
+          assert.ok(await title.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
+          await shot('synthetic-300');
+          assert.equal(await title.textContent(), stressName);
+          report.syntheticNameLength = stressName.length;
+        } finally {
+          await restore.evaluate(putBack => putBack());
+          await restore.dispose();
+        }
+        assert.equal(await title.textContent(), original);
         const ids = () => buttons.evaluateAll(rows => rows.map(row => JSON.parse(row.dataset.railPin)[1]));
         assert.deepEqual((await ids()).slice(0, 3), [garden, ask.result.message_id, message]);
         await press(more);
