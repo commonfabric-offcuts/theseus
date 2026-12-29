@@ -2607,7 +2607,7 @@ function paintStack(section, stack, byId, context) {
   const centerClosed = center && level !== 'open';
   // Recover the row from Core without recreating a visit's fold-after-send
   // override. A saved open choice must still open the dossier on reload.
-  const receipt = level === 'folded' && readerFeed(state) && stack.id === stack.dossier && !state.recordOpen.has(stack.id)
+  const receipt = level === 'folded' && readerFeed(state) && !state.recordOpen.has(stack.id)
     ? lastSentBeforeReplies(stack, state.viewer) : null;
   const visitSent = center ? null : sentRow(state, stack, level);
   const sent = receipt?.id ?? visitSent;
@@ -2806,7 +2806,8 @@ function paintStack(section, stack, byId, context) {
     state.folded.delete(stack.id);
     opened(head);
   }
-  const readHead = folded?.readAfterAsk.has(stack.id) && !poppedHead && canFold(stack.head);
+  const sentHead = receipt?.id === stack.id;
+  const readHead = (sentHead || folded?.readAfterAsk.has(stack.id)) && !poppedHead && canFold(stack.head);
   if (readHead || record && rootInRecord && !state.peeked.has(stack.id)) {
     state.recordRows.add(stack.id);
     state.folded.add(stack.id);
@@ -2966,6 +2967,7 @@ function paintStack(section, stack, byId, context) {
     if (button.textContent !== label) button.textContent = label;
     desired.push(button);
   }
+  if (sentHead && moreNewButton) desired.push(moreNewButton);
   if (exchangeHeading) desired.push(exchangeHeading);
   // A reply drawn starred stays as an unread one does: its star taken off, here or elsewhere, never folds it away under the reader (item 413).
   for (const row of rows) if (row.kind === 'reply' && row.item.acts?.starred === true) state.kept.add(row.item.id);

@@ -985,6 +985,37 @@ for (const covered of [false, true]) {
   });
 }
 
+for (const withdrawn of [true, false]) {
+  test(`2046 a reply takes the sent row at the head only after my withdrawn Ask (withdrawn=${withdrawn})`, () => {
+    const position = { root_id: 'm1', at: { messages: 6, acts: 1 }, level: 'folded', level_revision: 1 };
+    const items = [message(2, 'm1', { author_id: 'reader', stack_position: position })];
+    if (withdrawn) items.unshift(message(1, null, { author_id: 'reader', intent: 'ask',
+      withdrawal: { note: 'Withdrawn' }, stack_position: position }));
+    const fresh = ['m3', 'm4', 'm5', 'm6'], landed = [];
+    for (let seq = 3; seq <= 6; seq++) items.push(message(seq, 'm2', { stack_position: position }));
+    const f = fixture(items, fresh, { landReply: id => landed.push(id) }, { headerUnread: item => fresh.includes(item.id) });
+    f.draw();
+    assert.equal(levelOf(f.state, 'm2'), 'folded');
+    if (withdrawn) assert.equal(f.cards.get('m1').hidden, true);
+    assert.equal(drawn(f.list, 'm2'), true);
+    assert.equal(f.cards.get('m2').dataset.folded === 'true', withdrawn);
+    const rows = f.state.sections.get('m2').querySelector('.stack-replies');
+    const more = rows.querySelector('.stack-more-new');
+    if (!withdrawn) {
+      assert.equal(more, null);
+      assert.equal(drawn(f.list, 'm3'), true);
+      return;
+    }
+    assert.deepEqual(rows.children.filter(node => !node.hidden).map(node => node.dataset.id ?? node.textContent),
+      ['··· 1 more new', 'm4', 'm5', 'm6']);
+    for (const id of fresh.slice(1)) assert.notEqual(f.cards.get(id).dataset.folded, 'true');
+    more.onclick();
+    assert.deepEqual(landed, ['m3']);
+    assert.equal(drawn(f.list, 'm3'), true);
+    assert.equal(f.cards.get('m1').hidden, true);
+  });
+}
+
 test('2046 automatic receipts for visible replies do not move the hidden reply into view', () => {
   const f = closedAfterSend(4);
   for (const id of ['m5', 'm6', 'm7']) {
