@@ -531,7 +531,17 @@ class DossierBatch:
                 plan.append((message, change, state))
                 continue
 
-            _, revision = _snapshot(db, actor, mid, kind)
+            if kind == "fold":
+                # Older batch Star receipts copied the flag without its writer.
+                # Check the preceding revision in the same bounded index lookup
+                # so Undo cannot turn an agent's automatic fold into my choice.
+                rows = db.execute("SELECT revision,actor_id FROM message_acts WHERE message_id=? AND kind='fold' "
+                                  "AND owner=? ORDER BY revision DESC LIMIT 2", (mid, actor)).fetchall()
+                revision = rows[0]["revision"] if rows else 0
+                if len(rows) == 2 and rows[1]["revision"] == change["before_revision"] and rows[1]["actor_id"] != actor:
+                    change = dict(change, previous=NONE["fold"])
+            else:
+                _, revision = _snapshot(db, actor, mid, kind)
             expected = kind + "_revision"
             _revision({expected: change["after_revision"]}, expected, revision)
             retained = change.get("retained_fold")

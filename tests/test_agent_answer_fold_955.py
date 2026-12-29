@@ -90,6 +90,29 @@ class AgentAnswerFold955Case(StackCase):
         self.assertFalse(self.acts(root)['starred'])
         self.assertEqual(self.folded(root), (False, 1))
 
+    def test_undo_of_an_old_batch_star_restores_only_a_real_manual_fold(self):
+        for original in ('agent-a', 'owner'):
+            with self.subTest(original=original):
+                root = self.post('Earlier opening.', actor='owner')
+                self.committed(self.fold(root))
+                target = {'message_id': root, 'revision': 0, 'stars': {}, 'fold_revision': 1}
+                batch = self.command('stack.batch', {'act': 'message.star', 'starred': True, 'targets': [target]},
+                                     target={'topic_id': 't1'})
+                saved = self.committed(batch)['changes'][0]['acts'][1]
+                self.assertEqual((saved['kind'], saved['previous'], saved['before_revision']),
+                                 ('message.fold', {'folded': True}, 1))
+                # Before 2125 both kinds of fold produced that same receipt.
+                # Only the writer of the original row distinguishes the histories.
+                self.sql("UPDATE message_acts SET actor_id=? WHERE message_id=? AND kind='fold' "
+                         "AND owner='owner' AND revision=1", (original, root))
+                self.assertEqual(self.folded(root), (False, 2))
+                undo = self.command('stack.batch_undo', {}, target={'topic_id': 't1', 'operation_id': batch['operation_id']})
+                restored = self.committed(undo)['changes'][0]['acts'][1]
+                expected = original == 'owner'
+                self.assertEqual((restored['value'], restored['revision']), ({'folded': expected}, 3))
+                self.assertEqual(self.folded(root), (expected, 3))
+                self.assertFalse(self.acts(root)['starred'])
+
     def test_no_reply_other_person_and_agent_thumb_do_not_fold_the_author(self):
         parent = self.post('Still reading.', actor='owner')
         self.assertEqual(self.folded(parent), (False, 0))
