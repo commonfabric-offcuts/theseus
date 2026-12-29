@@ -7,11 +7,11 @@ import json
 import unittest
 from unittest.mock import Mock
 
-from dossier_speed_1908.run import arguments, check_toggles
+from dossier_speed_1908.run import arguments, check_toggles, record_pair
 from dossier_speed_1908.fixture import HISTORY, SHAPE, TOPICS, build_seed, preferences, resolve, toggle_board
 from dossier_speed_1908.stats import (
     ENDPOINTS, accepted, anchor_stats, assess, check_reads, common_frames, fill_peak, fill_stats, milestones, newest,
-    opening_order, spread,
+    opening_order, spread, star_batches,
 )
 
 
@@ -330,6 +330,38 @@ class DossierTiming(unittest.TestCase):
                 arm["actual_fetches"][key].append(read)
                 with self.assertRaises(ValueError):
                     check_reads(arm, arm, controls)
+
+    def test_star_batches_keep_repeats_requested_topics_and_partial_cursors(self):
+        page = dict(view="outline_star_pages", topic_ids=["x", "y"], ids=["x", "y"], next_cursor=None,
+                    read_class="background", at=40, dispatch_seq=1, status=200, bytes=186)
+        partial = dict(page, at=51, dispatch_seq=3, ids=["x"], next_cursor="x")
+        reads = [page, dict(view="changes"), partial, dict(page, at=60, dispatch_seq=4)]
+        batches = star_batches(reads, 10, dict(ready_ms=30, first_card_ms=25))
+        self.assertEqual([r["dispatch_seq"] for r in batches], [1, 3, 4])
+        self.assertEqual([r["next_cursor"] for r in batches], [None, "x", None])
+        self.assertEqual(batches[1]["topic_ids"], ["x", "y"])
+        self.assertEqual(batches[1]["ids"], ["x"])
+        self.assertEqual(batches[1]["from_ready_ms"], 11)
+        self.assertEqual(batches[1]["from_card_ms"], 16)
+
+    def test_read_mismatch_fails_calibration_without_losing_the_range(self):
+        report, data = dict(findings=[]), dict(cold=[])
+        a = dict(pre_ready_reads=[], foreground_fetches={}, background_reads=["outline_star_pages"] * 2,
+                 first_card_ms=105, ready_ms=140)
+        b = dict(a, background_reads=a["background_reads"] + ["outline_star_pages"], ready_ms=177)
+        pair = dict(b=dict(cold=b), a=dict(cold=a))
+        args = (report, data, "chromium-0", "cards-control", "cold")
+        record_pair(*args, pair, None)
+        for _ in range(4):
+            record_pair(*args, dict(a=pair["a"], b=pair["a"]), None)
+        self.assertEqual(len(report["findings"]), 1)
+        self.assertEqual(report["findings"][0][:4], ["chromium-0", "cards-control", "cold", 0])
+        self.assertIn("background_reads", report["findings"][0][-1])
+        self.assertEqual(data["cold"][0]["order"], ["b", "a"])
+        self.assertEqual(spread(data["cold"])["ready_ms"], 37)
+        with self.assertRaisesRegex(ValueError, "background_reads"):
+            record_pair(*args, pair, data["cold"])
+        self.assertEqual(len(data["cold"]), 5)
 
     def test_every_plant_must_clear_unchanged_range(self):
         controls = [timed(101, 102), timed(103, 100), timed(101, 101), timed(102, 100), timed(104, 101)]

@@ -145,6 +145,20 @@ def run_arm(args, scratch, options, command, engine, history, mode, delays, stre
     return measured
 
 
+def record_pair(report, data, group, phase, route, pair, budget):
+    a, b = pair["a"][route], pair["b"][route]
+    rounds = data[route]
+    try:
+        check_reads(a, b, budget)
+    except ValueError as error:
+        if budget is not None:
+            raise
+        # Two valid pre-Chat sessions can disagree. Fail qualification
+        # but preserve both observations in the unchanged range.
+        report["findings"].append([group, phase, route, len(rounds), str(error)])
+    rounds.append(dict(a=a, b=b, order=list(pair)))
+
+
 def series(args, scratch, commands, options, report, control):
     seen = set()
     if args.paired:
@@ -170,10 +184,8 @@ def series(args, scratch, commands, options, report, control):
                                              delays if side == "b" and delays else {}, stress and side == "a",
                                              name, report, seen)
                     for route in ROUTES:
-                        a, b = pair["a"][route], pair["b"][route]
                         budget = control["groups"][group]["rounds"]["cards-control"][route] if args.paired else None
-                        check_reads(a, b, budget)
-                        data[route].append(dict(a=a, b=b, order=list(pair)))
+                        record_pair(report, data, group, phase, route, pair, budget)
                 return data
 
             modes = ("cards", "chat") if args.paired else ("cards",)
@@ -249,7 +261,7 @@ def main():
             control = json.loads(args.control.read_text())
             require(control["result"] == "modeled controls only" and control["adapter"] == "model"
                     and control["scale"] == args.open_dossiers and control.get("toggle_dossiers") == TOGGLE_DOSSIERS
-                    and control["rounds"] >= 5
+                    and control["findings"] == [] and control["rounds"] >= 5
                     and control["validated_openings"] == 32 * control["rounds"], "incomplete or mismatched control")
             report["control"] = dict(commit=control["commit"], sha256=digest(args.control))
         files = [HOST, PROBE, FIXTURE, CHROME, Path(__file__), HERE / "stats.py",

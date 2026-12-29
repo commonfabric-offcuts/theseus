@@ -269,6 +269,7 @@
       const {topic_id: topic, dossier_id: root, limit, cursor, exchange_layout: layout} = body?.args ?? {};
       const row = current;
       const read = {view, topic, root, limit, cursor, layout, held: 0};
+      if (view === 'outline_star_pages') read.topic_ids = body.args?.topic_ids;
       row.reads.push(read);
       if (read.view === 'topic_opening' && delays[topic]) {
         const began = now();
@@ -290,7 +291,10 @@
         if (fill) read.decode_seq = ++row.serial;
         read.error = value?.error?.code;
         const page = value?.feed ?? value;
-        if (Array.isArray(page?.items)) read.ids = page.items.map(item => item.id);
+        if (view === 'outline_star_pages') {
+          read.ids = page?.items?.map(item => item.topic_id);
+          read.next_cursor = page?.next_cursor;
+        } else if (Array.isArray(page?.items)) read.ids = page.items.map(item => item.id);
         if (read.view === 'topic_opening' && page?.dossiers) {
           read.open = page.counts.open;
           read.page = page.dossiers.map(d => ({root: d.root_id, cursor: d.message_cursor}));

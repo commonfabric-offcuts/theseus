@@ -34,8 +34,12 @@ harness hashes, archive and asset hashes, browser and OS versions, lock
 samples, per-arm board, configuration and browser JSON, host log and
 `dossier-speed.json` together. The report counts started sessions, validated
 openings and wall-clock minutes including setup and cleanup, even on failure.
-An interrupted or invalid pair leaves an incomplete report. Keep failed
-arms and investigate before starting another series in a new directory.
+An interrupted or invalid session leaves an incomplete report. When two
+valid pre-Chat sessions disagree on read counts, record a failing finding
+with the group, phase, route and zero-based round. Keep both samples and
+continue calibration to measure spread and planted delays. Any finding
+returns a nonzero exit and blocks Chat. Paired runs still stop on the first
+read mismatch. Keep failed arms for diagnosis.
 
 ## What runs
 
@@ -154,6 +158,11 @@ reply limit. The 390 × 950 desktop viewport enables touch input. The
   scale, history and route, using the same harness. Check all dispatches
   (including background) and foreground counts at both milestones, app reads
   and full-trace background counts. This catches even a shared extra request.
+  For each outline star batch retain the requested topic IDs, returned IDs
+  in wire order, next cursor and dispatch time relative to each milestone.
+  A null next cursor means the outer page was complete. An absent cursor
+  means the trace did not establish completion. Repeated requests each
+  count even when they return identical pages.
   Retain the approved control report alongside its recorded hash.
 * Dossier shows two recent replies. Chat queues one background read per
   dossier missing recent replies after **both** milestones. Check the opening cursor and

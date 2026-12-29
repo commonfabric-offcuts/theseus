@@ -72,6 +72,21 @@ def read_mix(reads, before):
     return dict(actual_fetches=actual, foreground_fetches=foreground, background_reads=background)
 
 
+def star_batches(reads, start, record):
+    # Keep every batch, including repeats. A partial page's cursor is the
+    # last returned topic. A complete page has an explicit null cursor.
+    result = []
+    for read in reads:
+        if read["view"] != "outline_star_pages":
+            continue
+        batch = {k: read[k] for k in ("topic_ids", "ids", "next_cursor", "status", "bytes",
+                                      "error", "dispatch_seq", "read_class") if k in read}
+        batch["from_ready_ms"] = read["at"] - start - record["ready_ms"]
+        batch["from_card_ms"] = read["at"] - start - record["first_card_ms"]
+        result.append(batch)
+    return result
+
+
 def milestones(row, origin, paired):
     record = row["record"]
     events = [(r["dispatch_seq"], r["at"]) for r in row["reads"]]
@@ -241,7 +256,7 @@ def measure(row, board, route, engine, origin, mode, limit, paired, delay, seen,
                 seeded=len(roots), loaded=len(loaded), painted=len(row["final"]), gaps=working["gaps"],
                 width=width, anchors=anchors, opening_bytes=read["bytes"], **fetches,
                 opening_rows=len(read["ids"]), reads=len(row["reads"]), fill_reads=len(fills), fills=fills,
-                peak_fills=peak,
+                peak_fills=peak, star_batches=star_batches(row["reads"], start, record),
                 first_queue_ms=min((f["queued_ms"] for f in fills), default=None),
                 pre_ready_reads=sorted(r["view"] for r in record["reads"]),
                 views=dict(Counter(r["view"] for r in row["reads"])))
