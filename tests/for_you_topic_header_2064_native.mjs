@@ -97,13 +97,22 @@ async function check(width, scenario, owner, ids) {
       await press(chip);
       const panel = page.locator(phone ? '#for-you-sheet[open]' : '.for-you-window[role=dialog]');
       await panel.waitFor();
+      if (!phone) await panel.and(page.locator('[data-folded=false]')).waitFor();
+      assert.equal(await chip.getAttribute('aria-expanded'), 'true');
       if (scenario === 'action' || scenario === 'failed') await panel.locator('.for-you-action-notice').waitFor();
       if (scenario === 'checking') await panel.locator('.for-you-checking summary').waitFor();
       if (scenario === 'deadline') await panel.locator('.for-you-deadline').waitFor();
       if (round === 1) await shot('opened');
-      if (phone) await press(panel.getByRole('button', { name: 'Close For you', exact: true }));
-      else await page.keyboard.press('Escape');
+      if (phone) {
+        await press(panel.getByRole('button', { name: 'Close For you', exact: true }));
+      } else {
+        // Escape minimizes the desktop window. Its strip still owns the topic scope.
+        await page.keyboard.press('Escape');
+        const strip = panel.and(page.locator('[data-folded=true]'));
+        await press(strip.getByRole('button', { name: 'Close window', exact: true }));
+      }
       await panel.waitFor({ state: 'hidden' });
+      assert.equal(await chip.getAttribute('aria-expanded'), 'false');
     }
     if (scenario === 'snoozed') {
       if (phone) {
