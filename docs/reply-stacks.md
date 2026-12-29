@@ -1048,8 +1048,9 @@ their acts.
   In Cards on a phone, the first tap on an open dossier's tab selects it.
   A second tap on that same tab folds it to latest and unread. Neither tap
   lights the opening message. On the narrowest touch screens (up to 23rem)
-  the tools appear below the details, leaving the title still and the count
-  at least 44 pixels wide and tall. The title, star and chevron keep their
+  the tab reserves a row below the details for the tools. The title and
+  earlier replies stay still when focus changes, and the count stays at
+  least 44 pixels wide and tall. The title, star and chevron keep their
   own actions. A message the reader folded keeps
   its own row and a starred one shows whole. A press on a row (one tap on a
   phone) shows that message whole in its place, its images with it, and from
@@ -1240,7 +1241,7 @@ taller than the window.
 
 ### The title bar and the message bar (item 473)
 
-The dossier's title bar puts its tools beside the tab, in this order:
+The dossier’s title bar offers these tools in order.
 
 - Reply focuses the cover's Ask field when available and otherwise opens a
   reply to the latest message. More offers the same action on a narrow page.
@@ -1266,10 +1267,13 @@ marks, action rows, separate Topic and Dossier starts, the offered
 destructive action and grouped key buttons. Rename stays on the pencil.
 
 The tools appear on hover, selection, focus and while More is open.
-They sit inside the folder’s right edge, beside the tab’s curved corner.
-With a mouse the tab reserves their space even when they are hidden.
-On touch the hidden tools take no space or taps. Selecting a dossier
-reveals them and shortens the title to fit. The keys still reach them.
+They usually sit beside the tab’s curved corner, inside the folder’s
+right edge. With a mouse the tab reserves their space even when they are
+hidden. On touch the hidden tools take no taps. Selecting a dossier
+usually shortens the title to fit them. On a touch screen up to 23rem
+wide, a full Cards tab reserves a row below the count and any New badge.
+Showing the tools leaves the title and messages in place. The keys still
+reach the tools.
 Renaming temporarily removes them. A single unframed message keeps
 its byline tools.
 
@@ -1280,10 +1284,9 @@ focusable so its status is readable, but pressing it sends nothing.
 Tab then reaches the dossier's messages (an open dossier's earlier-messages
 row first), and
 Shift-Tab goes back. Each button has an accessible name, a tooltip and
-a 44px square touch target. They stand in a row with the
-chevron, as a message bar's buttons stand with each other, so ← and → go along
-that row to the nearest control that way and past its end on to the pane
-beside, as from the messages.
+a 44px square touch target. The chevron and tools keep their keyboard
+order even when the tools sit below the title. The ← and → keys move
+between controls and past the end to the adjacent pane.
 ↑ and ↓ stay the messages' keys there.
 
 On a phone, selecting a dossier shows the available header tools.
@@ -1733,9 +1736,9 @@ twin without judging it, as the rule for that case is still open (item 430).
 | a busy 👍's line in the rail at a laptop's width and in the drawer at 320, 375 and 390, light and dark, and gone once its reactions read again land | in Chrome and Safari's engine, `tests/outcome_rail_native.mjs`, "rail a thumbs-up Theseus was too busy to take …" |
 | a 👍 or an answer, and the Reader's mark, say what Theseus answered, never a lost connection unless none answered | node units, `tests/ui_reactions.test.mjs` and `tests/ui_inline_wiring_session.test.mjs` ("… item 547") |
 | a busy star and a reply in doubt together, as on live: no notice over another, no hold on leaving, the star made once from the page that has gone | in Chrome and Safari's engine, `tests/outcome_rail_native.mjs`, "rail a star Theseus was too busy to take and a reply whose send is lost …" |
-| the title bar's glyphs: shown under the pointer or once selected by touch (hidden by touch, a press at ⋯ does not land on it, at 320, 375 and 390 pixels), named with their tooltips, 44px by touch, beside the tab and past its curved corner at 320, 375, 390 pixels (once selected the tab giving back at most what ⋯ needs) and on a laptop at 1280 and 761 (three) and 760 (⋯ alone), light and dark; none on a message on its own | `tests/stack_native.mjs`, "reading stacks the title bar shows Reply, Move below More and ⋯ …", in Chrome and Safari's engine |
-| the title bar's ⋯ on the folder: its right edge at or inside the folder's, clear of the tab's corner, 44px, the tab giving back no more than ⋯ needs, by touch at 390, 375 and 320 each way a touch shows it (a reply selected, the dossier selected, the dossier lit with the focus gone, ⋯'s menu open), and under the pointer at 1280 and 760, light and dark | `tests/stack_native.mjs`, "reading stacks the title bar's ⋯ sits on the folder's face …", in Chrome and Safari's engine |
-| hidden glyphs reserve nothing: at 320 by touch, at rest, a dossier's tab reaches its whole cap and an agent-only dossier's quiet row its end padding, each long name still cut off; once selected, ⋯ inside the row, nothing of the meta under it, the tab's name no wider than at rest | `tests/stack_native.mjs`, "reading stacks hidden title bar glyphs reserve nothing …", in Chrome and Safari's engine |
+| the title bar's glyphs: shown under the pointer or once selected by touch (hidden by touch, a press at ⋯ does not land on it, at 320, 375 and 390 pixels), named with their tooltips, 44px by touch, in a separate row inside a full Cards tab at 320 pixels, beside the tab and past its curved corner at 375 and 390 pixels and on a laptop at 1280 and 761 (three) and 760 (⋯ alone), light and dark; none on a message on its own | `tests/stack_native.mjs`, "reading stacks the title bar shows Reply, Move below More and ⋯ …", in Chrome and Safari's engine |
+| the title bar's ⋯ on the folder: its right edge at or inside the folder's, clear of the tab's corner, 44px, the tab giving back no more than ⋯ needs at 390 and 375 and keeping a row inside the tab at 320, each way a touch shows it (a reply selected, the dossier selected, the dossier lit with the focus gone, ⋯'s menu open), and under the pointer at 1280 and 760, light and dark | `tests/stack_native.mjs`, "reading stacks the title bar's ⋯ sits on the folder's face …", in Chrome and Safari's engine |
+| hidden glyphs take no title width at 320 by touch, at rest, a dossier's tab reaches its whole cap and an agent-only dossier's quiet row its end padding, each long name still cut off; once selected, ⋯ inside the row, nothing of the meta under it, the tab's name no wider than at rest | `tests/stack_native.mjs`, "reading stacks hidden title bar glyphs reserve nothing …", in Chrome and Safari's engine |
 | the title bar's room costs the tab nothing: head rows at 375 and 390 keep who began the dossier whole and an image mark where 88 showed it, and at 390 a dossier whose first message carries a picture alone, selected by touch, keeps its image mark and who began it whole beside its ⋯, light and dark | `tests/card_marks_native.mjs`, "head rows at …" and "picture-only head row at 390px …", in Chrome and Safari's engine |
 | ← and → on the title bar's glyphs go along its row (from ⋯ to Move below More, Reply and the chevron, and back, past ⋯ to the right rail) on a laptop, and from ⋯ to the chevron at 390, 375 and 320; ↓ from ⋯ goes on to the dossier's message below | `tests/stack_native.mjs`, "reading stacks ← and → on a dossier's title bar glyphs …", in Chrome and Safari's engine; `tests/outcome_rail_native.mjs`, "rail arrows on a topic and a Conversation …" (no arrow stays put where a control lies that way) |
 | the title bar's Reply, ⋯ (the first message's own menu), Move below More and Bring back, by pointer, touch and the keys; a reload finds order, name and folds as they were, every message in reach | `tests/stack_native.mjs`, "reading stacks the title bar's Reply opens the Reader …", in Chrome and Safari's engine |
