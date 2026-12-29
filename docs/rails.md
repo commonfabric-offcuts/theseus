@@ -972,6 +972,12 @@ move to another build is a load.
   builds. A verified tab outline snapshot
   keeps the desktop rail's scroll offset with its rows, so the restored rail
   can draw at the same position before it reads again.
+- When the local listener starts serving, a background thread prepares the
+  index from the startup snapshot. A page request during preparation waits
+  for that same document. Readiness and short session checks can proceed
+  while it builds. The local and people listeners insert the current session
+  token before applying gzip for clients that accept it. The response varies
+  by `Accept-Encoding`, stays `no-store` and keeps the same script hashes.
 - The startup archive groups the page's static imports into a shared module
   and keeps each original module URL available with the same exports. The
   server checks the source hash and module names against `web/` and limits
