@@ -32,11 +32,11 @@ export function editChangeMark(doc, edited, changes = null, prefix = '') {
   if (!edited) return null;
   const mark = doc.createElement('span');
   mark.className = 'message-edited';
+  const revised = doc.createElement('span');
   if (Number.isSafeInteger(changes?.revisedAt)) {
-    const revised = doc.createElement('span');
-    revised.append(prefix + 'revised ', timeNode(changes.revisedAt, doc));
-    mark.append(revised);
-  } else mark.append(prefix + 'Edited');
+    revised.append(prefix + 'revised ', timeNode(changes.revisedAt, doc, { dayLabel: revised }));
+  } else revised.append(prefix + 'Edited');
+  mark.append(revised);
   if (!changes?.struck) return mark;
   const toggle = doc.createElement('span');
   toggle.className = 'message-changes-toggle';

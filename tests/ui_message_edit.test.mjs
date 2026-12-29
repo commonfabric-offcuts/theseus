@@ -17,7 +17,7 @@ import { Reader } from '../web/reader.mjs';
 import { AttemptError } from '../web/api.mjs';
 import { MessageEditWriting, mayEdit, revisionOf, wasEdited } from '../web/message-edit-writing.mjs';
 import { MessageEdit, SAY } from '../web/message-edit.mjs';
-import { miniDocument } from './fixtures/mini_dom.mjs';
+import { miniDocument as baseDocument } from './fixtures/mini_dom.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
 const copy = structuredClone;
@@ -25,6 +25,14 @@ const INSTANCE = 'i1';
 const page = items => ({ instance_id: INSTANCE, items, next_cursor: null, relevant_versions: { topic: 3 } });
 // A topic_messages item as Core gives it; old: one from before revisions were kept, with no revision fields.
 const item = (id, seq, body, more = {}) => ({ id, seq, topic_id: 't1', author_id: 'tony', body, ...more });
+
+// The Save preview copies field styles and formats pending words even when
+// the draft race runs without a global document.
+function miniDocument() {
+  const doc = baseDocument(), create = doc.createElement;
+  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc, style: {} });
+  return doc;
+}
 
 function withDocument(t) {
   const previous = { document: globalThis.document, window: globalThis.window };
@@ -997,6 +1005,53 @@ test('uncertain: no answer; Try again asks Core what it recorded first, and only
   assert.equal(lost.w.state, 'saved');
 });
 
+test('1877 receipt lookup stays uncertain when Core is busy, then takes the original save', async () => {
+  const { w, core, store } = await opened();
+  w.edit('Ship 228 tomorrow');
+  core.nextOf['message.edit'] = 'drop';
+  await w.save();
+  const lookup = core.view.bind(core);
+  let reads = 0;
+  core.view = async (...args) => {
+    if (++reads === 1) throw new AttemptError('busy', 503, { error: { code: 'DATABASE_BUSY', retryable: true } });
+    return lookup(...args);
+  };
+  await w.retry();
+  assert.equal(w.state, 'uncertain');
+  assert.deepEqual(store.held.pending, core.saves[0]);
+  await w.retry();
+  assert.equal(reads, 2);
+  assert.equal(core.saves.length, 1);
+  assert.equal(core.revisions.length, 2);
+  assert.equal(w.state, 'saved');
+});
+
+test('1877 receipt lookup only permits replay for the exact unrecorded operation', async () => {
+  const { w, core, store } = await opened();
+  w.edit('Ship 228 tomorrow');
+  core.nextOf['message.edit'] = 'drop';
+  await w.save();
+  const lookup = core.view.bind(core);
+  const unknown = { instance_id: INSTANCE, operation_id: core.saves[0].operation_id, recorded: false, status: 'unknown' };
+  const rejected = { ...unknown, recorded: true, status: 'rejected', kind: 'message.edit' };
+  for (const answer of [undefined, { ...unknown, operation_id: 'another' }, { ...unknown, instance_id: 'elsewhere' },
+    rejected, { ...rejected, error: { code: 'REQUEST_UNCONFIRMED' } },
+    { ...unknown, recorded: true }, { ...unknown, kind: 'message.edit' }, { ...unknown, status: 'retryable' }]) {
+    core.view = async () => answer;
+    await w.retry();
+    assert.equal(core.saves.length, 1);
+    assert.equal(w.state, 'uncertain');
+    assert.deepEqual(store.held.pending, core.saves[0]);
+  }
+  core.view = lookup;
+  const pending = w.retry();
+  await w.retry();
+  await pending;
+  assert.deepEqual(core.views, ['operation']);
+  assert.equal(core.saves.length, 1);
+  assert.equal(w.state, 'saved');
+});
+
 test('a reload while saving replays the journaled Save byte for byte, then sends one close: one revision, and the session is not open', async () => {
   // The Save never reached Core: it goes again as it was made, and then one close.
   const first = await opened();
@@ -1227,6 +1282,34 @@ test('a change read while a session command is out is compared once it answers: 
   assert.equal(next.w.elsewhere, true, 'its resend answered: the change was above it');
 });
 
+test('a broken save preview keeps the field visible and journals and sends the edit once', async t => {
+  const doc = withDocument(t), host = doc.createElement('div');
+  const { w, core, store } = await opened();
+  let painted = 0, attempted = 0;
+  const view = new MessageEdit({ host, writing: w, doc, previewDrawn: () => painted++ });
+  view.field.value = 'Updated **plan**';
+  view.field.listeners.input();
+  await w.serial;
+  const writes = [], put = store.put;
+  store.put = row => { writes.push(copy(row)); return put(row); };
+  view.savingWords.replaceChildren = () => { attempted++; throw Error('preview unavailable'); };
+  const saving = view.save.onclick();
+  const repeated = view.save.onclick();
+  assert.equal(view.savingWords.hidden, true);
+  assert.equal(host.getAttribute('data-showing-save'), null);
+  assert.equal(view.field.value, 'Updated **plan**');
+  assert.equal(view.field.readOnly, true);
+  assert.equal(view.status.textContent, SAY.saving);
+  await Promise.all([saving, repeated]);
+  assert.equal(attempted, 1);
+  assert.equal(painted, 0);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(core.saves, [writes[0].pending]);
+  assert.deepEqual(store.at[1].pending, core.saves[0]);
+  assert.equal(w.state, 'saved');
+  assert.equal(core.current.body, 'Updated **plan**');
+});
+
 test('the edit mode paints each state: its words, its controls and what it says', async t => {
   const doc = withDocument(t);
   const host = doc.createElement('div'), ended = [];
@@ -1388,4 +1471,74 @@ test('the right rail reads again each place that holds an edited message, and on
   assert.deepEqual([...rail.kept.keys()], []);
   assert.equal(changed.length, 1);
   assert.equal(rail.serial, 1, 'an off-topic edit does not supersede the active read');
+});
+
+test('edit timing observes the actual overlapping draft, receipt and device cleanup, without issuing a close', async () => {
+  const { w, core, store, timers } = writer();
+  const events = [];
+  const timing = { mark: name => events.push(name), span: name => {
+    events.push(name + ' start'); return () => events.push(name + ' end');
+  } };
+  const command = core.command.bind(core), clear = store.delete;
+  store.delete = async () => { events.push('clear'); await clear(); };
+  core.command = (envelope, options) => {
+    if (envelope.kind === 'message.edit_draft') {
+      assert.notEqual(options.timing, timing);
+      assert.equal(options.timing.wantsResourceTag(), false);
+      events.push('draft');
+    } else events.push([envelope.kind, options.timing === timing]);
+    return command(envelope);
+  };
+  w.observeDraft = true;
+  await w.load(); await w.start(timing); await w.resume();
+  const held = heldBack(core);
+  core.nextOf['message.edit_draft'] = held.gate;
+  w.edit('Updated'); await timers.advance(450); w.edit('Updated again');
+  const saving = w.save(timing);
+  await settle();
+  assert.deepEqual(events, [['message.edit_open', true], 'draft', 'edit_draft_wait start']);
+  held.release.lose(); await saving;
+  assert.deepEqual(events.slice(3), ['edit_draft_wait end', ['message.edit', true], 'edit_confirmed', 'clear']);
+  assert.deepEqual(core.kinds, ['edit_open', 'edit_draft', 'edit']);
+  assert.equal(store.at[2].pending.operation_id, core.sent[2].operation_id);
+  assert.equal(w.state, 'saved');
+});
+
+test('an ambiguous receipt is never a confirmation and recording cannot block recovery', async () => {
+  const { w, core } = await opened();
+  const marks = [], timing = { mark(name) { marks.push(name); throw Error('recorder failed'); } };
+  const command = core.command.bind(core);
+  core.command = async envelope => {
+    const answer = await command(envelope);
+    return envelope.kind === 'message.edit' ? { ...answer, operation_id: 'wrong' } : answer;
+  };
+  w.edit('My correction');
+  await w.save(timing);
+  assert.equal(w.state, 'uncertain');
+  assert.deepEqual(marks, []);
+  await w.retry(timing);
+  assert.equal(w.state, 'saved');
+  assert.deepEqual(marks, ['edit_confirmed']);
+  assert.deepEqual(core.kinds, ['edit_open', 'edit']);
+});
+
+test('an image-only save keeps the appended ids locally even when descriptors must come from the Reader refresh', async () => {
+  for (const delayed of [false, true]) {
+    const { w, core, store } = await opened();
+    const old = { id: 'existing' }, image = { id: 'appended' };
+    w.base.attachments = [old];
+    store.images = { end: () => store.delete() };
+    w.images = { refs: [image], confirmedAttachments: refs => delayed ? null : refs, stop() {} };
+    core.nextOf['message.edit'] = sent => core.receipt(sent, 'committed', true, {
+      result: { message_id: 'm1', revision: 2, session_closed: true, session_revision: 2 },
+    });
+    const marks = [];
+    await w.save({ mark: (...args) => marks.push(args) });
+    assert.equal(w.state, 'saved');
+    assert.deepEqual(core.saves[0].args.attachments, [old, image]);
+    assert.equal(w.result.body, w.base.body);
+    assert.deepEqual(w.result.addedImageIds, [image.id]);
+    assert.deepEqual(w.result.attachments, delayed ? null : [old, image]);
+    assert.deepEqual(marks, [['edit_confirmed']]);
+  }
 });
