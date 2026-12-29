@@ -10,7 +10,7 @@ const [output, engine = 'chromium', filter] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine));
 const { [engine]: launcher } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['rails.css', 'rail-dense.css', 'outline-rail.mjs', 'outline-folders.mjs',
-  'topic-navigation.mjs', 'soft-monograms.mjs', 'rail-hotkeys.mjs']);
+  'topic-navigation.mjs', 'soft-monograms.mjs', 'rail-hotkeys.mjs', 'dossier-waits.mjs', 'outline-menus.mjs']);
 const report = { engine, head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), cases: [] };
 await mkdir(output, { recursive: true });
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -39,7 +39,7 @@ function badgeGeometry(badge) {
     .reduce((sum, value, channel) => sum + value * [.2126, .7152, .0722][channel], 0);
   const [dark, light] = [luminance(fill), luminance(ink)].sort((a, b) => a - b);
   return { height, width, fontSize: style.fontSize, fontWeight: style.fontWeight,
-    fill: style.backgroundColor, ink: style.color, contrast: (light + .05) / (dark + .05) };
+    border: style.borderTopColor, line: style.borderTopWidth, fill: style.backgroundColor, ink: style.color, contrast: (light + .05) / (dark + .05) };
 }
 
 async function check(width, look) {
@@ -68,7 +68,7 @@ async function check(width, look) {
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
       return receipt.result;
     }
-    const post = (id, body, args = {}, join = true) => commit({ method: 'agent_message',
+    const post = (id, body, args = {}, join = true, read = false) => commit({ method: 'agent_message', read,
       sender: agent, topic_id: 'badges-' + id, whole_topic: true, join, body,
       post_args: { divergence_reason: 'Independent rail notification fixture.', ...args } });
     const ask = { addressees: [actor], intent: 'ask', ask_wait: {
@@ -76,11 +76,12 @@ async function check(width, look) {
         options: ['First', 'Second'], default: 'First', reason: null }],
     } };
     const reply = id => ({ reply_to: sources[id], reply_without_quote: 'The fixture replies to the opening message.' });
-    await post('ask', 'A question for the reader', ask);
+    const readAsk = await post('ask', 'A question for the reader', ask, true, true);
     const gray = await post('gray', 'Direct topic reply', reply('gray'));
     await post('dot', 'A named update on its own', { intent: 'tell', addressees: [actor] });
     await post('combined', 'One direct reply', reply('combined'));
-    await post('combined', 'A separate question', ask, false);
+    const oldestAsk = await post('combined', 'A separate question', ask, false);
+    await post('combined', 'A newer question', ask, false);
     const first = await post('first', 'Oldest reply in the folder', reply('first'));
     const second = await post('second', 'Next reply in the folder', reply('second'));
     await post('folded-ask', 'One question in a folded outcome', ask);
@@ -117,10 +118,14 @@ async function check(width, look) {
     const yellow = topic('ask').locator('.rail-need'), direct = topic('gray').locator('.rail-reply');
     const mixed = topic('combined').locator('.rail-need'), folderBadge = folded.locator('.rail-reply');
     for (const badge of [yellow, direct, mixed, folderBadge]) await badge.waitFor();
-    assert.equal(await yellow.textContent(), '1');
+    assert.equal(await yellow.textContent(), 'Ask');
+    assert.equal(await yellow.getAttribute('title'), '1 Ask waiting on you');
+    assert.equal(await yellow.getAttribute('data-lands'), 'waiting');
+    assert.equal(await topic('ask').locator('.rail-pip[data-lands=unread]').count(), 0);
     assert.equal(await direct.getAttribute('aria-label'), '1 reply to you');
-    assert.equal(await mixed.getAttribute('aria-label'), '1 question · 1 reply to you');
-    assert.equal(await mixed.textContent(), '1');
+    assert.equal(await mixed.getAttribute('aria-label'), '2 Asks waiting on you · 1 reply to you');
+    assert.equal(await mixed.textContent(), '2 Asks');
+    assert.equal(await mixed.getAttribute('title'), '2 Asks waiting on you');
     assert.equal(await topic('combined').locator('.rail-reply').count(), 0);
     assert.equal(await topic('dot').locator('.rail-need,.rail-reply').count(), 0);
     for (const row of [topic('ask'), topic('gray'), topic('dot'), topic('combined'), folded]) await row.locator('.rail-pip').waitFor();
@@ -130,6 +135,7 @@ async function check(width, look) {
     const collapsedAsk = collapsedRow('ask'), collapsedGray = collapsedRow('gray'), collapsedDot = collapsedRow('dot');
     for (const row of [collapsedAsk, collapsedGray, collapsedDot]) await row.locator('.rail-pip').waitFor();
     assert.equal(await collapsedAsk.locator('.rail-need:visible').count(), 1);
+    assert.equal(await collapsedAsk.locator('.rail-need').getAttribute('title'), '1 Ask waiting on you');
     assert.equal(await collapsedAsk.locator('.ol-conversation-waiting:visible').count(), 0);
     assert.equal(await collapsedGray.locator('.rail-reply:visible').count(), 1);
     assert.equal(await collapsedDot.locator('.rail-need:visible,.rail-reply:visible,.ol-conversation-waiting:visible').count(), 0);
@@ -142,6 +148,32 @@ async function check(width, look) {
     }
     assert.notEqual(result.geometry.gray.fill, result.geometry.yellow.fill);
     await page.locator('#rail').screenshot({ path: join(output, label + '-rail.png') });
+
+    // Exercise both menu entry points without navigating or marking the Ask read.
+    const cdp = phone && engine === 'chromium' && await context.newCDPSession(page);
+    const heading = page.locator('.message-menu-list .menu-heading');
+    for (const [badge, words] of [[yellow, '1 Ask waiting on you'], [mixed, '2 Asks waiting on you']]) {
+      await badge.scrollIntoViewIfNeeded();
+      if (cdp) {
+        const box = await badge.boundingBox();
+        const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+        try { await heading.waitFor(); }
+        finally { await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
+      } else if (phone) {
+        // WebKit has native taps but no separate touch-down command.
+        await badge.locator('..').focus();
+        await page.keyboard.press('Shift+F10');
+      } else await badge.click({ button: 'right' });
+      await heading.waitFor();
+      assert.equal(await heading.textContent(), words);
+      assert.equal(new URL(page.url()).searchParams.get('topic'), 't1');
+      await page.screenshot({ path: join(output, label + (badge === yellow ? '-menu.png' : '-plural.png')) });
+      await page.keyboard.press('Escape');
+      await heading.waitFor({ state: 'hidden' });
+      await openRail();
+    }
+    result.menu = cdp ? 'touch hold' : phone ? 'Shift+F10' : 'secondary click';
 
     async function waitForReply(name, id, body, targetPage = page) {
       await targetPage.waitForFunction(({ name, id, body }) => {
@@ -159,6 +191,38 @@ async function check(width, look) {
       result.clicks.push({ topic: name, message: id });
       await openRail();
     }
+    const contrast = [];
+    async function measure(badge, mode) {
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        const style = await badge.evaluate(badgeGeometry);
+        contrast.push({ mode, colorScheme, ...style });
+        assert.equal(style.line, '1px');
+        assert.equal(style.border, style.ink);
+        assert.equal(style.fill, 'rgba(0, 0, 0, 0)');
+        assert.ok(style.contrast >= 3, JSON.stringify(style));
+        await page.locator('#rail').screenshot({ path: join(output, label + '-' + colorScheme + '-' + mode + '.png') });
+      }
+      await page.emulateMedia({ colorScheme: look === 'paper' ? 'light' : 'dark' });
+    }
+    result.contrast = contrast;
+    await page.mouse.move(width - 2, 2);
+    await measure(yellow, 'rest');
+    if (!phone) {
+      await yellow.hover();
+      await measure(yellow, 'hover');
+    }
+    await press(mixed);
+    await page.waitForFunction(id => {
+      const target = document.querySelector('#reader[open] #source-body') ||
+        document.querySelector(`#messages .waiting-landing:is(.message-card[data-id="${id}"], [data-question-source="${id}"])`);
+      return new URL(location.href).searchParams.get('topic') === 'badges-combined' &&
+        target?.textContent.includes('A separate question');
+    }, oldestAsk.message_id);
+    await openRail();
+    await topic('combined').and(page.locator('[aria-current=page]')).waitFor();
+    await measure(mixed, 'selected');
+    result.clicks.push({ topic: 'combined', message: oldestAsk.message_id });
     await land(direct, 'gray', gray.message_id, 'Direct topic reply');
     await land(folderBadge, 'first', first.message_id, 'Oldest reply in the folder');
     await page.waitForFunction(id => document.querySelector(`.ol-folder[data-folder-id="${id}"] .rail-reply`)?.textContent === '1', folder.id);
@@ -220,6 +284,11 @@ async function check(width, look) {
       await waitForReply('folded-tile', oldest.message_id, body, monogramPage);
       result.monogram.url = monogramPage.url();
     }
+    await commit({ method: 'stack_act', kind: 'message.withdraw', sender: agent,
+      message_id: readAsk.message_id, args: {} });
+    await yellow.waitFor({ state: 'detached' });
+    assert.equal(await topic('ask').locator('.rail-reply').count(), 0);
+    await page.locator('#rail').screenshot({ path: join(output, label + '-withdrawn.png') });
     assert.deepEqual(pageErrors, []);
     console.log(engine, label, 'PASS', result.clicks.map(entry => entry.topic).join(', '));
   } catch (error) {

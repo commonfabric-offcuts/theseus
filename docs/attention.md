@@ -891,6 +891,10 @@ windows include this list, including paged Answers. Only `release_only`
 reads omit it. The earliest previews that fit the remaining response
 budget are included. The count covers every visible snooze.
 
+The topic header shows **For you** for waiting items, unread answers,
+Checking, due comment deadlines and completed or failed actions in this
+outcome. Future schedules and snoozes alone leave the header clear.
+
 The Web window and phone sheet share a **Coming up** fold. It keeps the
 reader's saved fold preference and shows the first 50 entries from the
 [reader projection](dossier-covers.md#coming-up), with its full count.
