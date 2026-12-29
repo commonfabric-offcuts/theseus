@@ -5,6 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
+import { watchWikiPageErrors } from './wiki_navigation_errors.mjs';
 import { instrument } from '../tools/release_speed_probe.mjs';
 
 const [engine, out] = process.argv.slice(2);
@@ -69,6 +70,12 @@ try {
       storageState: phone ? undefined : { cookies: [], origins: [{ origin, localStorage: legacy }] },
       viewport: { width, height: 560 }, isMobile: phone, hasTouch: phone,
       reducedMotion: 'reduce', colorScheme: phone ? 'dark' : 'light' });
+    // The linked tab may already be loading when the page event arrives.
+    // Cover startup and child windows until a page has its own listener.
+    const watched = new WeakSet();
+    context.on('weberror', event => {
+      if (!watched.has(event.page())) report.faults.push(['context', event.error().stack || event.error().message]);
+    });
     const sample = { width, reads: [], steps: [], messages: [] };
     report.cases.push(sample);
     const press = el => phone ? el.tap() : el.click();
@@ -112,8 +119,18 @@ try {
       } else p = await context.newPage();
       current = p;
       p.setDefaultTimeout(12000);
-      p.on('pageerror', e => report.faults.push([name, e.message]));
+      // Record every read or send fault. Only a stack-labelled performance
+      // upload from the departing document may be cancelled in WebKit.
+      const faults = { push: detail => report.faults.push([name, detail]) };
+      let navigating = false;
+      const main = r => r.isNavigationRequest() && r.frame() === p.mainFrame();
+      p.on('requestfailed', r => { if (main(r)) navigating = false; });
+      p.on('framenavigated', frame => { if (frame === p.mainFrame()) navigating = false; });
+      await watchWikiPageErrors(p, { engine, origin, leaving: () => navigating,
+        errors: faults, cancelledReads: faults });
+      watched.add(p);
       p.on('request', r => {
+        if (main(r)) navigating = true;
         if (new URL(r.url()).pathname !== '/api/view') return;
         const { name: view, args } = r.postDataJSON();
         sample.reads.push({ name, view, workspace: args?.workspace_id, topic: args?.topic_id, limit: args?.limit, cursor: !!args?.cursor });
@@ -216,11 +233,13 @@ try {
     if (phone && await a.locator('#rail.open').count()) await a.keyboard.press('Escape');
     for (const round of [1, 2]) {
       current = a;
+      // Opening the composer closes the phone's Dossiers drawer each time.
+      if (phone) await set(a.locator('#things-open'), true);
       await press(a.locator('#new-message'));
       const field = a.locator('#new-message-sheet #inline-writing-body');
       const body = 'Garden report ' + width + ' round ' + round;
       await field.fill(body);
-      const sent = a.waitForResponse(r => r.url().endsWith('/api/command') && r.request().postDataJSON()?.kind === 'message.send');
+      const sent = a.waitForResponse(r => new URL(r.url()).pathname === '/api/command' && r.request().postDataJSON()?.kind === 'message.send');
       if (phone) await a.locator('#new-message-sheet #inline-send').tap();
       else await field.press('Meta+Enter');
       const receipt = await (await sent).json();
@@ -254,7 +273,6 @@ try {
         const [child] = await Promise.all([context.waitForEvent('page', { timeout: 10000 }), choice(action).click()]);
         current = child;
         child.setDefaultTimeout(12000);
-        child.on('pageerror', e => report.faults.push([action, e.message]));
         await child.waitForURL(target);
         await shown(child);
         verify(action + ' destination', await opened(child), ['w1']);
