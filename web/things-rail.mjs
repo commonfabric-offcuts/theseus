@@ -46,7 +46,7 @@ import { OutlineMenus } from './outline-menus.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
 import { dismissMenuIn } from './message-menu.mjs';
 import { revealSelection } from './reveal.mjs';
-import { nearest } from './arrow-reach.mjs';
+import { controls, nearest } from './arrow-reach.mjs';
 import { glyph, tagMark } from './glyphs.mjs';
 import { lineText } from './lines.mjs';
 
@@ -433,7 +433,7 @@ export class ThingsRail {
       };
       disclosure.onkeydown = event => this.sectionKey(event, part);
       summary.onkeydown = event => {
-        if (!this.knowledgeResources?.contains(details) && keyAction(event) === 'left') this.sectionKey(event, part);
+        if (event.target !== disclosure && !this.knowledgeResources?.contains(details)) this.sectionKey(event, part);
       };
       paintDisclosure();
       // What the person folds or opens is kept; the rail sets a fold only as its section appears (paint).
@@ -458,6 +458,19 @@ export class ThingsRail {
   sectionKey(event, part) {
     const action = keyAction(event), { details, summary, disclosure } = part;
     const consume = () => { event.preventDefault(); event.stopPropagation(); };
+    // Walk the Dock's heading buttons before the tree steps into its rows.
+    const dock = (action === 'left' || action === 'right') && event.target.closest?.('.dossier-dock-controls');
+    if (dock) {
+      const stops = [disclosure, ...controls(dock)];
+      const index = stops.indexOf(event.target);
+      const next = index < 0 ? null : stops[index + (action === 'left' ? -1 : 1)];
+      if (next) {
+        consume();
+        next.focus({ preventScroll: true, focusVisible: true });
+        revealSelection(next);
+        return;
+      }
+    }
     if (action === 'left') { consume(); panes.step('things', 'left', this.doc); return; }
     if (event.target !== disclosure) return;
     if (!event.defaultPrevented && !event.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && ['Enter', ' '].includes(event.key)) {
