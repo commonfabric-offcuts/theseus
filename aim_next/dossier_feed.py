@@ -572,6 +572,19 @@ def _cover_waits_on(cover, actor):
     return any((wait.get("actor_id") or cover.get("owner")) == actor for wait in cover.get("waiting", []))
 
 
+def chat_reply_totals(db, actor, dossiers):
+    """Count visible members once for Chat cursors, never by topic sequence gaps."""
+    roots = [d["root_id"] for d in dossiers if d["view"] == "chat" and d["message_cursor"] is not None]
+    if not roots:
+        return
+    totals = dict(db.execute(
+        NOTICE_MEMBERS + " SELECT root,count(*)-1 FROM members GROUP BY root",
+        {"roots": json.dumps(roots), "actor": actor}))
+    for dossier in dossiers:
+        if dossier["root_id"] in totals:
+            dossier["reply_total"] = totals[dossier["root_id"]]
+
+
 def recent_members(db, actor, topic_id, roots):
     """Read the newest replies, looking beyond the topic tip only where needed."""
     replies = {root["id"]: [] for root in roots}

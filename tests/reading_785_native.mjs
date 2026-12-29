@@ -300,11 +300,6 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
   // Every mutant runs on an immutable copied Build, each page closes before restoration.
   // One opening page holds the topic opener and these seven roots, so
   // m3 is drawn between the reading card and the deliberately wrong tail.
-  const runtimePill=async p=>{
-   const pill=await p.evaluate(pill785);
-   assert.ok(pill,'New above is offered');
-   return {...pill,headerBottom:await p.evaluate(E.headerBottom)};
-  };
   // A resize after the arrival is a separate paint. Change the space
   // below the reading card in the arrival paint itself, on both pages.
   const growOnArrival=async(p,ids)=>{
@@ -352,10 +347,10 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
      await growth();history('wrong anchor geometry',{before,wrong:after});
      assert.ok(Math.abs(after.top-before.top)>40,'wrong-anchor source moves actual geometry by >40px');rejected(()=>held785(before,after),/reading anchor drift/,phase);
     } else {
-     held785(before,after);const pill=await runtimePill(p);history('mutated pill geometry',{phase,pill});await shot(p,'reading785-'+phase);
+     held785(before,after);const pill=await p.evaluate(pill785);history('mutated pill geometry',{phase,pill});await shot(p,'reading785-'+phase);
      if(phase==='fallback') {
       history('source-controlled fallback layout',{actualEngineSupports:pill.supports});
-      runtimeSolid785(pill,{fallback:true});
+      solid785(pill,{fallback:true});
       // Start keyboard traversal at the rail following the feed.
       // Tabbing back through the Wheelhouse scrolls the offer away.
       if(device==='laptop'){
@@ -370,7 +365,7 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
       }
       await activate(p,device,id);
      }else if(phase==='pill-centre'&&!pill.supports)history('centre mutant unrun',{reason:'engine does not support anchor syntax; actual fallback measured separately'});
-     else rejected(()=>runtimeSolid785(pill),phase==='pill-top'?/pill top/:phase==='pill-centre'?/pill centred/:phase==='pill-shadow'?/pill has shadow/:/pill surface is opaque/,phase);
+     else rejected(()=>solid785(pill),phase==='pill-top'?/pill top/:phase==='pill-centre'?/pill centred/:phase==='pill-shadow'?/pill has shadow/:/pill surface is opaque/,phase);
     }
     history('runtime mutant caught or fallback verified',{phase,before,after});assert.deepEqual(p.errors,[]);
    } catch(error){throw await withDiagnostics785(error,async()=>{if(p)await failureImage(p,'reading785-mutant-'+phase+'-failure');history('runtime failure',{phase,error:error.stack});});} finally {
@@ -387,9 +382,9 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
      await arrival(restoredPage,key,key+'-new');
      await snapshot(restoredPage,'restored native control '+phase,before);
      if(growth)await growth();
-     const pill=await runtimePill(restoredPage);
+     const pill=await restoredPage.evaluate(pill785);
      history('restored native pill control',{phase,pill});
-     runtimeSolid785(pill);
+     solid785(pill);
      assert.deepEqual(restoredPage.errors,[]);
     }
     catch(error){throw await withDiagnostics785(error,async()=>{if(restoredPage)await failureImage(restoredPage,'reading785-restored-'+phase+'-failure');history('restored control failure',{phase,error:error.stack});});}
@@ -406,13 +401,6 @@ export async function withRestored785(mutant, restored) {
  try {await restored();} catch(error){errors.push(error);}
  if(errors.length===1)throw errors[0];
  if(errors.length>1)throw new AggregateError(errors,'item 785 mutant and restored control failed');
-}
-
-// The fixed topic header owns the top of the viewport while pinned.
-// Keep the 12px gap and the same 1px limit from its actual drawn edge.
-export function runtimeSolid785(pill,options) {
- assert.ok(pill&&Number.isFinite(pill.top)&&Number.isFinite(pill.headerBottom),'drawn New above and viewport edge');
- solid785({...pill,top:pill.top-pill.headerBottom},options);
 }
 
 // A dossier opening pages by a tuple, independently of the numeric

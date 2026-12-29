@@ -462,18 +462,26 @@ test('the open picture menu mutes an in-flight update and rechecks the outcome o
     row.panel.querySelector('.topic-pin-menu').onclick();
     return choices.find(item => item.label === 'Ask for update');
   };
+  const face = row.head.querySelector('.topic-pin-update');
+  assert.equal(face.text, 'Ask for update');
   const stale = ask();
   open = false;
+  await face.onclick();
   assert.equal(ask(), undefined);
   await stale.act();
   assert.equal(sent.length, 0);
   open = true;
   const sending = ask().act();
+  assert.equal(face.disabled, true);
+  assert.match(face.text, /^Asked · /);
+  await face.onclick();
   assert.equal(sent.length, 1);
   assert.equal(ask().awaiting, true);
   finish({ ...sent[0], status: 'rejected', recorded: true, error: { message: 'The outcome is closed.' } });
   await sending;
   assert.equal(ask().awaiting, false);
+  assert.equal(face.disabled, false);
+  assert.equal(face.text, 'Not sent · Try again');
 });
 
 test('a failed picture reread keeps only Fold through a repaint and restores actions on recovery', async t => {

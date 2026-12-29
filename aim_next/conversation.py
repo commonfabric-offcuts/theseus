@@ -4,7 +4,7 @@ from .people import reader_title
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_words, words_intent
 from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
                              records_for as outside_records, require_admission, local_path_notes)
-from . import delegation, dossier_exchanges, mail_delivery, media_removal, message_design
+from . import delegation, dossier_defaults, dossier_exchanges, mail_delivery, media_removal, message_design
 from . import agent_prose, agent_tldr, ask_guidance, reply_passages
 from . import action_notices, addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions
@@ -1541,7 +1541,7 @@ class Conversation:
     def _topic_dossiers(self, db, actor, args, *, opening_budget, opening_attention):
         from .dossier_feed import (
             ATTENTION_PREVIEW_BYTES, OPENING_CARDS, PAGE_SIZE, REPLIES, attention_preview_ids, collect_unread_preview,
-            cursor_key, key, page_roots, recent_members,
+            chat_reply_totals, cursor_key, key, page_roots, recent_members,
         )
         from .edit_placement import latest_moved_reply
         topic = self._topic(db, actor, args.get("topic_id"))
@@ -1577,8 +1577,19 @@ class Conversation:
         row_limit = min(OPENING_CARDS, LIMITS["page_max"]) if opening_budget is not None else LIMITS["page_max"]
         room = max(0, row_limit - len(preview_ids))
         attention_ids = dict.fromkeys(islice(attention_preview_ids(preview_waits, preview_unread, known), room))
+        # Only Cards groups exchange labels. Expanding those groups for a
+        # Chat would bypass the reader's chosen tail and erase its cursor.
+        sequences = {row["id"]: row["seq"] for row in roots[:limit]}
+
+        def use_exchange_layout(root):
+            acts = current_acts(db, actor, [root], context=context, page_lookup=True).get(root, {})
+            view = acts.get("view") or dossier_defaults.resolve(
+                dossier_defaults.preferences(db, actor, topic["id"], context), sequences[root])
+            return view == "cards"
+
         layouts = (dossier_exchanges.feed_layouts(
-            self, db, actor, topic, members, preview_ids, attention_ids, row_limit, cache_pass=cache_pass)
+            self, db, actor, topic, members, preview_ids, attention_ids, row_limit,
+            cache_pass=cache_pass, include=use_exchange_layout)
                    if self._actor_kind(db, actor) == "human" else {})
         expanded_ids = preview_ids + list(attention_ids) + [
             mid for extras, _ in layouts.values() for mid in extras if mid not in attention_ids
@@ -1619,7 +1630,13 @@ class Conversation:
                         all(mid in handed for mid in layouts[root][0]))
             if not complete and len(shown) < len(replies):
                 earlier = min(shown) if shown else replies[0]["seq"] + 1
-            dossiers.append({"root_id": root, "message_cursor": earlier})
+            dossiers.append({"root_id": root, "message_cursor": earlier,
+                             "view": handed[root]["stack_position"]["view"]})
+        chat_reply_totals(db, actor, dossiers)
+        for row in dossiers:
+            if "reply_total" in row:
+                recent = members[row["root_id"]][:REPLIES]
+                row["earlier_count"] = row["reply_total"] - sum(r["id"] in handed for r in recent)
         if roots and not dossiers:
             raise Refusal("VIEW_TOO_LARGE", "A dossier preview cannot fit in the bounded response")
         newest = db.execute("SELECT max(m.seq) FROM messages m WHERE m.topic_id=:topic AND " + whispers.VISIBLE,
@@ -1725,8 +1742,10 @@ class Conversation:
                     raise Refusal("INVALID_ARGUMENT", "The message must belong to the named dossier")
             if args.get("exchanges") or args.get("exchange_layout"):
                 dossier_context = {"roots": roots}
+                bounds = {}
                 ids, exchanges, limit = dossier_exchanges.page(
-                    self, db, actor, topic, dossier, args.get("cursor"), limit + 1, layout=args.get("exchange_layout", False))
+                    self, db, actor, topic, dossier, args.get("cursor"), limit + 1,
+                    layout=args.get("exchange_layout", False), bounds=bounds)
                 rows = db.execute("SELECT " + columns + " FROM json_each(:ids) window "
                                   "CROSS JOIN messages m ON m.id=window.value" + parent +
                                   " ORDER BY window.key", {"ids": _json(ids), "actor": actor}).fetchall()
@@ -1921,6 +1940,13 @@ class Conversation:
         from .dossier_move import membership_revision
         answer = {"membership_revision": membership_revision(db, topic["id"], actor), "instance_id": self.instance_id, "items": items, "next_cursor": last if len(rows) > len(items) else None,
                   "relevant_versions": {"topic": topic["version"]}, **self._new_line(db, actor, topic["id"])}
+        if exchanges is not None and args.get("exchange_layout"):
+            # A dossier switched from Cards may not have a count yet. This
+            # is the same reader-visible membership already used for paging.
+            answer["reply_total"] = bounds["total"]
+            # Count from this page's own upper bound. Newer arrivals can
+            # change the total without moving anything before this cursor.
+            answer["earlier_count"] = bounds["end"] - sum(item["id"] != dossier for item in items)
         if sent_placement and len(rows) > 1:
             # The normal limit+1 lookahead already found the previous visible
             # message. Global sequence numbers alone cannot prove continuity.
@@ -1934,6 +1960,10 @@ class Conversation:
         # envelope too, dropping only the far end of this traversal. Markers
         # from dropped rows never reach the shared exposure boundary.
         if dossier_preview_ids is not None:
+            # Positions and this summary share one preference read, including
+            # on an empty feed. Charge the public fields to the preview budget.
+            defaults = dossier_defaults.preferences(db, actor, topic["id"], dossier_context)
+            answer.update(dossier_defaults.public(defaults))
             # Final handover annotates removals too. Include those fields when
             # sizing both the feed page and the sparse replies it carries.
             media_removal.project(db, items)
