@@ -168,7 +168,7 @@ import { MeasurementsPage, OutcomeTargets, paintTopicTarget } from './targets.mj
 import { ToolPage, OutcomeTools, ToolsRail, TopicTools } from './skills.mjs';
 import { openDossierMove } from './dossier-move.mjs';
 import { MovedDossiers } from './moved-dossiers.mjs';
-import { MessageMenu, openMessageMenu, refreshOpenBringBackLabel, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
+import { MessageMenu, openMessageMenu, touchMenuSheet, refreshOpenBringBackLabel, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
 import { openDossierTagPicker, railTagRowSelector } from './dossier-tag-picker.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
@@ -8422,7 +8422,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   const inReader = Boolean(presentation), phone = Boolean(window.matchMedia?.('(max-width: 760px)').matches);
   const available = remote ? Boolean(item.stack_position) : !topicUnavailable, ended = remote ? false : outcomeReached;
   const rights = remote ? { ...editRights(), unavailable: !available, reached: false } : editRights();
-  const stack = remote ? stackMenuItems(remote.stack, () => {}) : stackFeed && !topicUnavailable && item.topic_id === topic?.id ? stackFeed.menuItems(item, { messageOnly, phone: phone && !dossier, single: dossier && singleDossier?.enabled, reader: inReader, readerView: inReader ? reader : null, at: inReader ? anchor : null, sourceAnchor: anchor,
+  const stack = remote ? stackMenuItems(remote.stack, () => {}) : stackFeed && !topicUnavailable && item.topic_id === topic?.id ? stackFeed.menuItems(item, { messageOnly, phone: dossier ? touchMenuSheet(window) : phone, single: dossier && singleDossier?.enabled, reader: inReader, readerView: inReader ? reader : null, at: inReader ? anchor : null, sourceAnchor: anchor,
     more: moves => anchor && openMessageMenu({ anchor, items: cardMenuActs(item, moves, anchor), label: 'Move or join', sheet: true }) }) : { first: [], last: [] };
   const move = [];
   if (!messageOnly && !personPage && available && !ended && (remote || !topic?.archived) && (item.stack_position?.can_move || item.dossier?.can_move)) {

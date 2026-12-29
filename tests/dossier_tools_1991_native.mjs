@@ -1,4 +1,4 @@
-// Run from either checkout with node /path/to/this/file OUT webkit|chromium.
+// Run from either checkout with node /path/to/this/file OUT webkit|chromium [--sheets].
 // Use real touches on a byline and then the tool it reveals. Focusing a card
 // first would keep the tools visible and mask the lost click in WebKit.
 import assert from 'node:assert/strict';
@@ -11,7 +11,8 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [out, engine] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
 const driver = (await import(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'))[engine];
-const report = { build: pencilBuild(['reply-stacks.mjs', 'stack-look.css']), cases: [], errors: [] };
+const report = { build: pencilBuild(['reply-stacks.mjs', 'stack-look.css', 'menu-palette.css', 'notebook-menu.css',
+  'message-menu.mjs', 'message-palette.mjs', 'stack-menu-items.mjs']), cases: [], sheets: [], errors: [] };
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const topic = 'garden-workshop';
@@ -203,11 +204,104 @@ async function otherInputs(browser, origin, id, phone) {
   } finally { await page.close(); }
 }
 
+// 2095. Exercise the same menu in a short Safari viewport and on a narrow phone.
+async function checkSheet(page, menu, name, touch) {
+  await menu.waitFor();
+  await settle(page);
+  const box = await menu.evaluate(el => {
+    const { top, bottom } = el.getBoundingClientRect();
+    return { strip: top - visualViewport.offsetTop, bottom: bottom - visualViewport.offsetTop - visualViewport.height,
+      overflow: el.scrollHeight - el.clientHeight, width: el.scrollWidth - el.clientWidth,
+      scroll: getComputedStyle(el).overflowY, page: document.querySelector('#messages').scrollTop };
+  });
+  await page.screenshot({ path: join(out, name + '.png') });
+  assert.ok(box.strip >= 48 && Math.abs(box.bottom) < 1 && box.width === 0, JSON.stringify(box));
+  const hints = await menu.locator('.menu-keys:not([aria-hidden=true]):visible').count();
+  const keys = await menu.locator('.palette-keys:visible').count();
+  if (touch) assert.deepEqual([hints, keys], [0, 0]);
+  else assert.ok(hints && keys, 'a narrow mouse window keeps its keyboard hints');
+  if (box.overflow > 0) {
+    assert.equal(box.scroll, 'auto');
+    await menu.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await settle(page);
+    const end = await menu.evaluate(el => ({
+      top: el.scrollTop, page: document.querySelector('#messages').scrollTop,
+      last: [...el.querySelectorAll('button')].at(-1).getBoundingClientRect().bottom - el.getBoundingClientRect().bottom,
+    }));
+    assert.ok(end.top > 0 && end.last <= 0 && end.page === box.page, JSON.stringify(end));
+    await page.screenshot({ path: join(out, name + '-end.png') });
+  }
+  return box;
+}
+
+async function sheetCases(browser, origin, ids) {
+  for (const look of ['black', 'paper']) {
+    for (const [width, height, touch = true] of [[390, 844], [390, 664], [320, 664], [390, 664, false]]) {
+      for (const shape of width === 320 || !touch ? ['three'] : Object.keys(ids)) {
+        const key = [look, width, height, shape, touch ? 'touch' : 'mouse'].join('-');
+        const id = ids[shape], row = { key };
+        report.sheets.push(row);
+        const page = await browser.newPage({ viewport: { width, height }, hasTouch: touch, isMobile: touch,
+          reducedMotion: 'reduce' });
+        page.setDefaultTimeout(5000);
+        page.on('pageerror', error => report.errors.push(error.message));
+        try {
+          await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+          await page.goto(origin + '/?topic=' + topic + (shape === 'archived' ? '&message=' + id + '&land=dossier' : ''));
+          await page.locator('body[data-ready=true]').waitFor();
+          await page.evaluate(() => document.fonts.ready);
+          assert.equal(await page.locator('html').getAttribute('data-look'), look);
+          report.served ??= await verifyPencilBuild(page, report.build);
+          const section = page.locator(stack(id));
+          const tool = section.locator(':scope > .stack-tools > [data-tool=menu]');
+          const menu = page.getByRole('menu', { name: 'This dossier', exact: true });
+          if (touch) {
+            await reveal(page, section);
+            await tool.tap();
+          } else {
+            await tool.focus();
+            await page.keyboard.press('Enter');
+          }
+          row.sheet = await checkSheet(page, menu, key, touch);
+          if (shape === 'three' && height === 664 && touch) assert.ok(row.sheet.overflow > 0);
+          const dismiss = async target => {
+            if (touch) await page.touchscreen.tap(7, 24);
+            else await page.mouse.click(7, 24);
+            await target.waitFor({ state: 'hidden' });
+          };
+          await dismiss(menu);
+          if (shape === 'three' && touch) {
+            if (await tool.evaluate(el => getComputedStyle(el).opacity === '0')) await reveal(page, section);
+            await tool.tap();
+            await menu.waitFor();
+            const moves = menu.locator('.palette-rows > button[data-menu-key=moves][aria-haspopup=menu]');
+            assert.equal(await moves.locator('.glyph[data-glyph=move]').count(), 1);
+            assert.equal(await moves.locator('.menu-keys[aria-hidden=true]').innerText(), '▸');
+            assert.equal((await moves.boundingBox()).height, (await menu.locator('[data-menu-key=aside]').boundingBox()).height);
+            await moves.tap();
+            const next = page.getByRole('menu', { name: 'Move or join', exact: true });
+            row.moves = await checkSheet(page, next, key + '-moves', touch);
+            for (const action of ['move-up', 'move-down', 'join-up', 'join-down'])
+              assert.equal(await next.locator('button[data-menu-key=' + action + ']').count(), 1);
+            await dismiss(next);
+          }
+          console.log(key, 'passed');
+        } catch (error) {
+          row.error = String(error);
+          console.error(key, row.error);
+          await page.screenshot({ path: join(out, key + '-failure.png') });
+        } finally { await page.close(); }
+      }
+    }
+  }
+}
+
 let browser;
 try {
   const facts = await control({ method: 'ready' });
   const ids = await seed(facts);
   browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  if (process.argv.includes('--sheets')) await sheetCases(browser, facts.origin, ids);
   for (const shape of ['single', 'three', 'archived']) {
     for (const inset of shape === 'archived' ? [null] : [null, 12]) {
       const id = ids[shape], key = shape + '-' + (inset ?? 'center');
@@ -232,6 +326,7 @@ try {
   }
   for (const phone of [false, true]) await otherInputs(browser, facts.origin, ids.three, phone);
   assert.deepEqual(report.errors, []);
+  assert.deepEqual(report.sheets.filter(r => r.error).map(r => r.key), []);
   assert.deepEqual(report.cases.filter(r => r.error).map(r => r.key), []);
 } finally {
   await browser?.close();

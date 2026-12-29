@@ -1579,6 +1579,10 @@ export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet
   Object.assign(root.style, { position: 'fixed', top: `${Math.round(Math.max(8, y))}px`, left: `${Math.round(Math.max(8, Math.min(x, W - width - 8)))}px` });
 }
 
+export function touchMenuSheet(win) {
+  return Boolean(win.matchMedia?.('(max-width: 760px) and (hover: none) and (pointer: coarse)').matches);
+}
+
 // anchor: a ⋯ button, or the card a right-click landed on; at: where the
 // pointer was for a right-click, else the menu sits under the anchor. items:
 // [{ label, glyph, act, keys }] in order; glyph, the name of the glyph shown
@@ -1590,6 +1594,7 @@ export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet
 export function openMessageMenu({ anchor, at = null, items, label = 'Message', card = false, reader = false, showRename = false, heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, wrapStatus = false, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
+  const touchSheet = sheet && touchMenuSheet(win);
   const railSelection = sheet && phoneRailSelection(anchor);
   const select = selectRow && railSelection && railSelection.phoneItem(anchor);
   if (select) items = [...items, select];
@@ -1639,7 +1644,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     }
     // The glyph follows the words in the document and is drawn before them (aim.css), so the row reads as its words.
     button.append(glyphs[index]);
-    if (item.keys || item.submenu) {
+    if (item.submenu || (item.keys && !touchSheet)) {
       const keys = element(doc, 'span', { className: 'menu-keys', textContent: item.submenu ? '▸' : item.keys });
       if (item.submenu) keys.setAttribute('aria-hidden', 'true');
       button.append(keys);
@@ -1648,7 +1653,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     return button;
   };
   const dossier = label === 'This dossier';
-  const palette = dossier || label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton, dossier, card, reader,
+  const palette = dossier || label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton, dossier, card, reader, touchSheet,
     glyphFor: item => glyphs[items.indexOf(item)], showRename: showRename || Boolean(anchor.closest?.('.reply-stack[data-unframed=true]')) }) : null;
   const swatches = new Map();
   const buttons = palette?.buttons ?? items.map((item, index) => {

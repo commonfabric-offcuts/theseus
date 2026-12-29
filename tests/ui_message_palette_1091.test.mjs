@@ -266,3 +266,31 @@ test('1650 a pending cover cannot be requested from the dossier menu again', t =
   press(row);
   assert.ok(menu.root.isConnected);
 });
+
+test('2095 touch sheets keep the Move or join action in the rows and skip shortcut buttons during navigation', t => {
+  const calls = [];
+  const moves = item('moves', 'Move or join…', 'move', { submenu: true, act: () => calls.push('moves') });
+  const win = { matchMedia: () => ({ matches: true }) };
+  for (const label of ['This message', 'This dossier']) {
+    const { menu, doc } = opening(t, { win, label, sheet: true, items: [...offered(), moves] });
+    const root = menu.root;
+    assert.equal(root.querySelector('.palette-keys'), null);
+    assert.deepEqual(root.querySelectorAll('.menu-keys').map(el => el.textContent), ['▸']);
+    const button = buttons(root.querySelector('.palette-rows')).find(el => el.dataset.menuKey === 'moves');
+    assert.equal(button.getAttribute('aria-haspopup'), 'menu');
+    key(root, 'End');
+    assert.equal(doc.activeElement, button);
+    press(button);
+  }
+  assert.deepEqual(calls, ['moves', 'moves']);
+});
+
+test('2095 a narrow mouse sheet and an anchored touch menu keep shortcut groups', t => {
+  for (const sheet of [true, false]) {
+    const win = { matchMedia: query => ({ matches: !sheet || query === '(max-width: 760px)' }) };
+    const { menu } = opening(t, { win, sheet });
+    assert.equal(menu.root.classList.contains('menu-sheet'), sheet);
+    assert.deepEqual(names(menu.root.querySelector('.palette-keys')), ['Fold', 'Move its stack up', 'Join the stack below']);
+    menu.close(false);
+  }
+});

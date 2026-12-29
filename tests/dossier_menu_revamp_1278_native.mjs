@@ -136,7 +136,8 @@ try {
             assert.ok(next > prior, label + ' order in ' + labels.join(' | '));
             prior = next;
           }
-          assert.equal(await menu.locator('.palette-keys').count(), Number(!single));
+          assert.equal(await menu.locator('.palette-keys').count(), Number(!single && !phone));
+          assert.equal(await menu.locator('.palette-rows button[data-menu-key=moves]').count(), Number(!single && phone));
           assert.equal(await menu.locator('[data-menu-key=aside]').getAttribute('data-menu-keys'), '⌃⌘→');
           assert.equal(await menu.locator('[data-menu-key="File to wiki…"] svg[data-glyph=knowledge]').count(), 1);
           assert.equal(await choice('Open in Reader').count(), 0);

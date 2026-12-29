@@ -111,12 +111,19 @@ export function messagePaletteParts(items, { showRename = false } = {}) {
     rows: groupRows(rows, rows.some(item => keyOf(item) === 'pin-dossier') ? [pin, quote, move] : [quote, move])};
 }
 
-export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false,card=false,reader=false}) {
+export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false,card=false,reader=false,touchSheet=false}) {
   const arranged = dossier || card || reader;
   // A rail link comes before the message actions, including Reply and the marks.
   const tab = !arranged && items[0]?.key === 'open-link-tab' ? items[0] : null;
   const parts = reader || card ? cardPaletteParts(items, { reader }) :
     dossier ? dossierPaletteParts(items, showRename) : messagePaletteParts(tab ? items.slice(1) : items, { showRename });
+  if (touchSheet) {
+    // Keep the phone's second sheet reachable as a full row. Omit shortcut
+    // buttons from the keyboard focus order as well as the visible menu.
+    const moves = parts.keys.find(item => item.key === 'moves');
+    if (moves) (parts.sections?.at(-1) ?? parts.rows).push(moves);
+    parts.keys = [];
+  }
   const element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
   const buttonFor=item=>{
     const button=makeButton(item,items.indexOf(item));button.dataset.menuKey=keyOf(item);
@@ -128,7 +135,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   };
   const separator=()=>{const node=element('div','palette-sep');node.setAttribute('role','separator');return node;};
   const marksRow=element('div','palette-marks'),markButtons=parts.marks.map(item=>{
-    const button=buttonFor(item),on=pressed.has(item.label)||keyOf(item)==='aside'&&item.glyph==='back',name=item.label+(item.keys?' '+item.keys:'');
+    const button=buttonFor(item),on=pressed.has(item.label)||keyOf(item)==='aside'&&item.glyph==='back',name=item.label+(item.keys && !touchSheet?' '+item.keys:'');
     button.classList.add('palette-icon');
     if (!arranged || ['star', 'Mark read', 'Mark unread'].includes(keyOf(item))) {
       button.setAttribute('role','menuitemcheckbox');
