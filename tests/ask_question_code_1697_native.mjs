@@ -43,7 +43,7 @@ try {
     page.setDefaultTimeout(10000);
     page.on('pageerror', error => failures.push(error.message));
     await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
-    await page.goto(origin + '/?topic=' + topic + (reader ? '&message=' + id : ''));
+    await page.goto(origin + '/?topic=' + topic + '&message=' + id + (reader ? '' : '&land=ask'));
     await page.locator('body[data-ready=true]').waitFor();
     await verifyPencilBuild(page, build);
     const card = page.locator(reader ? '#reader[open]' : '#messages .message-card[data-id="' + id + '"]');

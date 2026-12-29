@@ -39,6 +39,10 @@ try {
     const url = new URL(origin);
     url.searchParams.set('topic', topic);
     if (message) url.searchParams.set('message', message);
+    else if (topic === 'ask-question-emphasis') {
+      url.searchParams.set('message', root);
+      url.searchParams.set('land', 'ask');
+    }
     await page.goto(url.href);
     await page.locator('body[data-ready=true]').waitFor();
     return page;

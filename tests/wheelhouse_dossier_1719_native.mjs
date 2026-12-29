@@ -162,6 +162,11 @@ try {
         assert.equal(visible.split(question).length, 2);
         if (wrapped || heading) assert.ok(visible.includes(details));
         if (wrapped) assert.ok(visible.includes('@reader,'));
+        if (wrapped) {
+          const weights = await preview.locator(':scope > .md-p').evaluateAll(nodes =>
+            nodes.map(n => getComputedStyle(n.querySelector('strong') ?? n).fontWeight));
+          assert.deepEqual(weights, ['400', before ? '400' : '600', '400']);
+        }
         assert.equal(await preview.getByRole('link', { name: 'the map', exact: true }).getAttribute('href'), map);
         const choices = card.locator(':scope > .message-ask-choices');
         const prefix = heading ? '## ' : '';

@@ -2,7 +2,7 @@ import { pairFeedFence } from './feed-fence-copy.mjs';
 import { onLayout } from './after-paint.mjs';
 import { detailParts, detailRanges, stripDetails } from './card-details.mjs';
 import { applyTextDisplayRules } from './text-display-rules.mjs';
-import { replyBasisPresentation, replyBasisMark } from './reply-basis.mjs';
+import { replyBasisPresentation, replyBasisMark, replyWords } from './reply-basis.mjs';
 // A message's words as they were written to be read: headings, lists and task
 // lists, tables (with a dash row, as an agent types them without one, or drawn
 // in box lines), quotes holding blocks, code and rules, with bold, italics,
@@ -874,7 +874,7 @@ export function inlineLinkNodes(input, { limit, ...options }) {
 
 // Code displays each newline as one space. Preserve all other whitespace
 // and literal @names there before a caller processes individual prose lines.
-export function joinInlineCodeLines(text) {
+function joinInlineCodeLines(text) {
   if (!text.includes('\n') || !text.includes('`')) return text;
   const source = Mapped.of(text);
   const chars = source.text.split('');
@@ -882,6 +882,56 @@ export function joinInlineCodeLines(text) {
     for (let i = span.start; i < span.end; i++) if (chars[i] === '\n') chars[i] = ' ';
   }
   return chars.join('');
+}
+
+// Use the same complete source block for the card's emphasis and its
+// decision to omit a redundant choice heading. Offsets include reply context.
+const leadingAddresses = /^(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u;
+export function matchingAskBlock(ask, row) {
+  if (!row?.text || !ask?.body) return null;
+  const body = replyWords(ask.body, ask.reply_basis, ask.author_kind === 'agent' && Boolean(ask.reply_to));
+  const offset = ask.body.length - body.length;
+  const range = block => ({ start: offset + block.start, end: offset + block.end });
+  const prompt = row.text.trim();
+  const partial = ask.preview === true;
+  if (!partial && body.trim() === prompt) return { start: offset, end: ask.body.length };
+  // Never discard a destination only the heading supplies, even when
+  // the label matches the body's words.
+  const question = withoutInlineEmphasis(prompt);
+  const matches = words => withoutInlineEmphasis(words) === question ||
+    words.includes('](') && withoutInlineEmphasis(words, { linkLabels: true }) === question;
+  // aim_next.cli._ask_wait_text joins adjacent lines, even a heading
+  // and its details. Only the first block needs emphasis in that case.
+  const lines = [];
+  let first, end = 0;
+  const finishParagraph = () => {
+    const match = lines.length && matches(lines.join(' ')) ? range(first) : null;
+    lines.length = 0;
+    return match;
+  };
+  for (const block of parseBlocks(body, { partial })) {
+    if (block.kind !== 'paragraph' && block.kind !== 'heading') continue;
+    if (!/^\r?\n$/.test(body.slice(end, block.start))) {
+      const match = finishParagraph();
+      if (match) return match;
+    }
+    // The last line can be cut even when the visible prefix matches.
+    if (partial && block.end === body.length) return null;
+    end = block.end;
+    const raw = body.slice(block.start, end).trim();
+    if (matches(block.words.text.trim()) || block.kind === 'heading' && matches(raw)) return range(block);
+    for (const line of joinInlineCodeLines(raw).split('\n')) {
+      const words = line.trim().replace(leadingAddresses, '');
+      if (words && !words.startsWith('>')) {
+        if (!lines.length) first = block;
+        lines.push(words);
+      } else {
+        const match = finishParagraph();
+        if (match) return match;
+      }
+    }
+  }
+  return finishParagraph();
 }
 
 // The reply classifier keeps links verbatim. A card's accessible question
@@ -1183,7 +1233,18 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
     }), span);
   }
   if (block.kind === 'table') return tableNode(block, doc, meter, true, linkLabelRanges, renderLink);
-  return sentencePart(el(doc, 'span', 'md-block md-p', inline(block.words), span), block);
+  let children;
+  if (block.askQuestion) {
+    // Split the mapped source before formatting so links and code keep
+    // their original offsets. The address stays at normal body weight.
+    const prefix = leadingAddresses.exec(block.words.text)?.[0].length ?? 0;
+    const question = block.words.slice(prefix);
+    children = prefix ? inline(block.words.slice(0, prefix), false) : [];
+    const words = inline(question);
+    if (words.length === 1 && words[0].tagName === 'STRONG') children.push(words[0]);
+    else if (words.length) children.push(el(doc, 'strong', 'ask-body-question', words, { start: question.left, end: question.end() }));
+  } else children = inline(block.words);
+  return sentencePart(el(doc, 'span', 'md-block md-p', children, span), block);
 }
 
 export function tableSourceSpan(node) { return SOURCE.get(node); }
@@ -1293,12 +1354,16 @@ function basisMark(presentation, doc) {
   decorate(mark); return mark;
 }
 
-export function formatNodes(text, { doc = globalThis.document, partial = false, meter, copyFences = false, displayRules = [], interactiveHTML: html = false, replyBasis, agentReply = false, linkLabelRanges = false } = {}) {
+export function formatNodes(text, { doc = globalThis.document, partial = false, meter, copyFences = false, displayRules = [], interactiveHTML: html = false, replyBasis, agentReply = false, linkLabelRanges = false, askBlock } = {}) {
   const basis = replyBasisPresentation(text, { replyBasis, agentReply });
   const parsed = basis?.headingEnd ? blocksOf(Mapped.of(String(text)).slice(basis.headingEnd), partial, 0, meter) : parseBlocks(text, { partial, meter });
   const blocks = displayBlocks(parsed, displayRules, { partial, meter });
   if (!blocks.length) return wordNodes(String(text ?? ''), { doc, partial });
-  const nodes = blocks.map((block, n) => blockNode(block, doc, partial && n === blocks.length - 1, meter, copyFences, html ? { source: String(text ?? '') } : false, linkLabelRanges));
+  const nodes = blocks.map((block, n) => {
+    if (askBlock && block.kind === 'paragraph' && block.start >= askBlock.start && block.end <= askBlock.end)
+      block = { ...block, askQuestion: true };
+    return blockNode(block, doc, partial && n === blocks.length - 1, meter, copyFences, html ? { source: String(text ?? '') } : false, linkLabelRanges);
+  });
   return basis ? [basisMark(basis, doc), ...nodes] : nodes;
 }
 

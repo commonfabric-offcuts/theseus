@@ -6,8 +6,7 @@ import { clock, spokenNode, timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
 import { canSnooze, snoozeChip, snoozeTime } from './ask-snooze.mjs';
 import { glyph } from './glyphs.mjs';
-import { joinInlineCodeLines, literalWords, parseBlocks, withoutInlineEmphasis } from './message-format.mjs';
-import { replyWords } from './reply-basis.mjs';
+import { literalWords, matchingAskBlock, parseBlocks, withoutInlineEmphasis } from './message-format.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit, watchAskReviewAge } from './ask-check-age.mjs';
 import { choiceUndo, confirmDone } from './mark-done.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
@@ -783,48 +782,8 @@ function choicePrompt(text, messageCard) {
   return blocks.length === 1 && blocks[0].kind === 'heading' ? blocks[0].words.text : text;
 }
 
-// Only the extra heading can be omitted. The card keeps its original words,
-// including the reply context, other paragraphs, links and quote offsets.
-function cardHasQuestion(ask, row) {
-  if (!row?.text || !ask?.body) return false;
-  const body = replyWords(ask.body, ask.reply_basis, ask.author_kind === 'agent' && Boolean(ask.reply_to));
-  const prompt = row.text.trim();
-  const partial = ask.preview === true;
-  if (!partial && body.trim() === prompt) return true;
-  // Compare complete prose blocks. A matching quote, list item or code
-  // example is not the question. Never discard a destination only the
-  // heading supplies, even when its label matches the body's words.
-  const question = withoutInlineEmphasis(prompt);
-  const matches = words => withoutInlineEmphasis(words) === question ||
-    words.includes('](') && withoutInlineEmphasis(words, { linkLabels: true }) === question;
-  // aim_next.cli._ask_wait_text joins consecutive lines, including heading
-  // marks, but drops leading addresses. Never join across a missing block.
-  const lines = [];
-  const finishParagraph = () => {
-    const found = lines.length > 0 && matches(lines.join(' '));
-    lines.length = 0;
-    return found;
-  };
-  let end = 0;
-  for (const block of parseBlocks(body, { partial })) {
-    if (block.kind !== 'paragraph' && block.kind !== 'heading') continue;
-    if (!/^\r?\n$/.test(body.slice(end, block.start)) && finishParagraph()) return true;
-    // The last line can be cut even when the visible prefix matches.
-    if (partial && block.end === body.length) return false;
-    end = block.end;
-    const raw = body.slice(block.start, end).trim();
-    if (matches(block.words.text.trim()) || block.kind === 'heading' && matches(raw)) return true;
-    for (const line of joinInlineCodeLines(raw).split('\n')) {
-      const words = line.trim().replace(/^(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u, '');
-      if (words && !words.startsWith('>')) lines.push(words);
-      else if (finishParagraph()) return true;
-    }
-  }
-  return finishParagraph();
-}
-
 export function paintChoiceRows(host, rows, context, { showQuestion = true, messageCard = false, ask = null, checks = [] } = {}) {
-  if (messageCard && rows.length === 1 && cardHasQuestion(ask, rows[0])) showQuestion = false;
+  if (messageCard && rows.length === 1 && matchingAskBlock(ask, rows[0])) showQuestion = false;
   const now = clock.now();
   const times = checks.map(check => check.closed_ms == null
     ? askCheckTier({ wait: { ...ask, ...check, ask_id: ask.id } }, now) : now - check.closed_ms >= checkDayLimit);

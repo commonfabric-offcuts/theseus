@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AskChoices, paintChoiceRows } from '../web/ask-choice-controls.mjs';
+import { cardWordOptions, paintCardWords } from '../web/message-card-content.mjs';
 import { drawnRevision, drawnText, sourcePosition, sourceSpan } from '../web/message-format.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
@@ -35,6 +36,25 @@ test('2063 card keeps the linked question in the authored words and the named an
 // These are the waits derived by aim_next.cli._ask_wait_text, including
 // the Markdown heading marks that are absent from a parsed heading's words.
 const mapQuestion = 'Use [the map](https://example.test/map) for the visitor guide?';
+test('2063 the linked question stays strong in place without styling addresses, context or details', () => {
+  const card = choiceHost();
+  for (const address of ['', '@reader,\n\n', '@reader, ', '@reader\r\n']) {
+    const body = '> Context.\n\n' + address + mapQuestion.replace(' for', '\nfor') + '\n\nDetails.';
+    const ask = { id: row.ask_id, body, author_kind: 'agent', reply_to: 'root',
+      question: { choice_rows: [{ ...row, text: mapQuestion }] } };
+    const paint = item => paintCardWords(card, item, cardWordOptions(item, { revision: 4 }));
+    const preview = paint(ask);
+    const marked = preview.querySelectorAll('strong');
+    assert.deepEqual(marked.map(n => n.text), ['Use the map\nfor the visitor guide?']);
+    assert.equal(drawnText(preview), body);
+    const link = marked[0].querySelector('a');
+    assert.equal(sourceSpan(link).start, body.indexOf('['));
+    assert.equal(sourcePosition(marked[0].children[0], 1), body.indexOf('Use') + 1);
+    assert.equal(paint({ ...ask, question: null }).querySelector('strong'), null);
+    assert.equal(paint({ ...ask, question: { choice_rows: [{ ...row, text: 'Another question?' }] } }).querySelector('strong'), null);
+  }
+});
+
 for (const [name, body, text] of [
   ['wrapped question', mapQuestion.replace(' for', '\nfor'), mapQuestion],
   ['leading mention', '@reader, ' + mapQuestion, mapQuestion],
@@ -53,6 +73,21 @@ for (const [name, body, text] of [
   const label = host.querySelector('.ask-choice-group').getAttribute('aria-label');
   assert.equal(label, text.replace(/^## /, '').replace('[the map](https://example.test/map)', 'the map'));
   assert.deepEqual(host.querySelectorAll('.ask-choice-label').map(label => label.text), row.options);
+});
+
+test('2063 emphasis preserves existing strong text, headings and inline code', () => {
+  const card = choiceHost();
+  const paint = (body, text) => {
+    const ask = { body, question: { choice_rows: [{ ...row, text }] } };
+    return paintCardWords(card, ask, cardWordOptions(ask, { revision: 4 }));
+  };
+  assert.equal(paint('**Map?**', 'Map?').querySelectorAll('strong').length, 1);
+  const heading = paint('## Map?\nDetails.', '## Map? Details.');
+  assert.equal(heading.querySelector('.md-heading').text, 'Map?');
+  assert.equal(heading.querySelector('strong'), null);
+  const text = 'Open `Pier 7` today?';
+  const code = paint(text, text).querySelector('strong').querySelector('code');
+  assert.equal(sourcePosition(code.children[0], 1), text.indexOf('Pier') + 1);
 });
 
 test('2063 CLI comparisons preserve different destinations, code, prose and cut blocks', () => {
