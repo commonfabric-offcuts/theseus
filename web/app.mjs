@@ -8387,7 +8387,10 @@ function openWindowMenu(item, anchor, at = null) {
 function cardMenuActs(item, items, anchor) {
   const feed = stackFeed;
   return feed ? items.map(choice => ({ ...choice, act: () => {
-    if (choice.key === 'dossier-view') return keepListAnchor(choice.act, null, { chatChange: true });
+    if (choice.dossierView) {
+      if (!choice.checked) return keepListAnchor(choice.act, null, { chatChange: true });
+      return;
+    }
     const folding = choice.key === 'fold' && choice.glyph === 'fold';
     const result = feed.cardAct(item.id, choice.act, anchor, { folding }), mark = listActAnchor;
     // Show full message can grow/scroll the card after its source read.
