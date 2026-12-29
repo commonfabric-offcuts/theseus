@@ -2212,7 +2212,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                 "candidate_group": row["candidate_group"],
                 "glyph": outcome_rules.glyph(row["section"], shipped, open_asks, in_stage),
                 # held: the asks that hold its piece until they are answered (item 259), for a listing of items.
-                "piece": {"id": piece["id"], "kind": piece["kind"], "held": piece.get("held", [])} if piece else None,
+                "piece": {key: piece[key] for key in ("id", "kind", "held", "lane", "occupies_lane")
+                          if key in piece} if piece else None,
                 "stage": piece["stage"] if piece else None,
                 "needs": needs, "asks": open_asks,
                 "sources": self._sources_view(db, actor, workspace["id"], number, 10 ** 6 if full else outcome_rules.SOURCES_SHOWN),
@@ -2299,6 +2300,16 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         return pipeline, stages, releases, asks, pieces, by_item, cache
 
     def _pipeline_head(self, db, actor, workspace, pipeline, stages, releases, asks, pieces, cache):
+        # All open pieces are in every Now header. Resolve the lane once for the whole
+        # header, including contenders outside the current slice of item summaries.
+        if pieces:
+            by_id = {piece["id"]: piece for piece in pieces}
+            for piece in pieces:
+                piece.update(lane=None, occupies_lane=False)
+            page = {"pieces": by_id, "pipeline": pipeline, "completions": releases,
+                    "member_needs": cache["member_needs"], "finished": {}}
+            for row, occupies in self._piece_lane_states(db, workspace["id"], page=page):
+                by_id[row["id"]].update(lane=row["lane"], occupies_lane=occupies)
         live = db.execute("SELECT number,deployed_ms,items FROM releases ORDER BY number DESC LIMIT 1").fetchone() if pipeline["ships_in_releases"] else None
         release_piece = next((piece for piece in pieces if piece["kind"] == "release"), None)
         work_pieces = [piece for piece in pieces if piece["kind"] == "piece"]
