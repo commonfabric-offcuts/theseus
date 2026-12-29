@@ -94,7 +94,7 @@ function decorate(entry, item, run, nameOf, root) {
   mark(card, 'chatOpening', opening ? (hidePrefix ? 'prefix' : 'plain') : null);
   mark(card, 'chatBubble', run?.side);
   mark(card, 'chatRun', run && (run.start ? run.end ? 'only' : 'first' : run.end ? 'last' : 'middle'));
-  mark(card, 'chatFace', run?.end ? initials(nameOf(item.author_id) || item.author_id) : null);
+  mark(card, 'chatFace', run?.end && run.side !== 'own' ? initials(nameOf(item.author_id) || item.author_id) : null);
   if (entry !== card) chatFold(entry, Boolean(run));
 }
 

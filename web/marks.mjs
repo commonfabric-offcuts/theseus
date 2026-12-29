@@ -281,9 +281,14 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   if (sent !== null) {
     const at = document.createElement('span'), time = timeNode(sent, document);
     at.className = 'message-time';
-    at.append(...unread);
-    if (held) { const together = document.createElement('span'); together.className = 'together'; together.append(time, held); at.append(' · ', together); }
-    else at.append(' · ', time);
+    // Chat can hide the outgoing name and its separator without replacing
+    // the timestamp or the marks that share this line.
+    const separator = document.createElement('span');
+    separator.className = 'message-time-separator';
+    separator.textContent = ' · ';
+    at.append(...unread, separator);
+    if (held) { const together = document.createElement('span'); together.className = 'together'; together.append(time, held); at.append(together); }
+    else at.append(time);
     content.append(at);
   } else {
     content.append(...unread);

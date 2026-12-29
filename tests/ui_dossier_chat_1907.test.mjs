@@ -55,6 +55,25 @@ test('1907 keeping an editor open preserves the outgoing bubble and source on re
   assert.equal(card.dataset.chatBubble, undefined);
 });
 
+test('2097 only other speakers keep a face when a reused Chat row changes sides', () => {
+  const item = { id: 'last', author_id: 'me', body: 'See you there.' };
+  const state = { viewer: 'someone', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set() };
+  const context = { state, messages: new Map([[item.id, item]]), nameOf: () => 'Mira Ellis' };
+  const card = { dataset: { id: item.id },
+    ownerDocument: { createElement: () => ({ setAttribute() {}, remove() {} }) },
+    append(child) { child.parentElement = this; } };
+  paintChatReplies([card], context, true);
+  assert.equal(card.dataset.chatFace, 'ME');
+  state.viewer = 'me';
+  paintChatReplies([card], context, true);
+  assert.equal(card.dataset.chatBubble, 'own');
+  assert.equal(card.dataset.chatRun, 'only');
+  assert.ok(!('chatFace' in card.dataset));
+  state.viewer = 'someone';
+  paintChatReplies([card], context, true);
+  assert.equal(card.dataset.chatFace, 'ME');
+});
+
 test('1907 six kinds of changes match a fresh walk after every paint and do no redundant writes', () => {
   let seed = 1907, sequence = 0, writes = 0;
   const random = size => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 8) % size;
@@ -92,7 +111,7 @@ test('1907 six kinds of changes match a fresh walk after every paint and do no r
       group.forEach(({ id, author_id }, i) => expected.set(id, {
         chatBubble: author_id === 'me' ? 'own' : 'peer',
         chatRun: group.length === 1 ? 'only' : i === 0 ? 'first' : i === group.length - 1 ? 'last' : 'middle',
-        ...(i === group.length - 1 && { chatFace: author_id.slice(0, 2).toUpperCase() }),
+        ...(author_id !== state.viewer && i === group.length - 1 && { chatFace: author_id.slice(0, 2).toUpperCase() }),
       }));
       group = [];
     };
