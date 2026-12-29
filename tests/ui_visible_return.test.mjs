@@ -114,7 +114,7 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
 }
 
 for (const landing of ['title', 'author', 'metadata', 'section']) {
-  test('1907 both capture listeners keep Chat selected for fold and reopen after a tap lands on ' + landing, () => {
+  test('1907 all capture listeners keep Chat selected for fold and reopen after a tap lands on ' + landing, () => {
     const { doc, section, h, make, menu, pointerDown, clickCapture, focusIn } = fixture();
     Object.assign(section.dataset, { view: 'chat', fold: 'open', headOpen: 'true' });
     const tab = make('span', 'stack-head', h);
@@ -130,7 +130,7 @@ for (const landing of ['title', 'author', 'metadata', 'section']) {
       if (first) focusIn(h);
       const event = { target, detail: 1, preventDefault() { this.defaultPrevented = true; },
         stopPropagation() { this.stopped = true; } };
-      // Both listeners see the same event even when the first stops propagation.
+      // All listeners see the same event even when the first stops propagation.
       for (const capture of clickCapture) capture(event);
       return !event.stopped && !event.defaultPrevented && Boolean(target.closest('.stack-head'));
     };
@@ -144,6 +144,25 @@ for (const landing of ['title', 'author', 'metadata', 'section']) {
     assert.equal(tap(author, author), true, 'next tap reaches the reopen handler');
   });
 }
+
+test('1907 Chat touch selection leaves other header focus alone', () => {
+  for (const [view, fold, pointer, detail] of [
+    ['cards', 'open', 'touch', 1], ['chat', 'folded', 'touch', 1],
+    ['chat', 'open', 'mouse', 1], ['chat', 'open', 'touch', 0],
+  ]) {
+    const { doc, section, h, make, menu, pointerDown, clickCapture, focusIn } = fixture();
+    Object.assign(section.dataset, { view, fold });
+    const tab = make('span', 'stack-head', h);
+    const author = make('span', 'stack-who', tab);
+    tab.focus = () => focusIn(tab);
+    focusIn(h);
+    pointerDown(author, pointer);
+    const event = { target: author, detail };
+    for (const capture of clickCapture) capture(event);
+    assert.equal(doc.activeElement === tab, true);
+    assert.equal(menu.lit === null, true, [view, fold, pointer, detail].join(' '));
+  }
+});
 
 test('1907 a phone press on a Chat author that lands on header metadata selects without folding', () => {
   const { section, h, make, menu, pointerDown, clickCapture } = fixture();

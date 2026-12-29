@@ -340,16 +340,19 @@ export class MessageMenu {
     // A click or tap in a message or a dossier also moves the keys' place there
     // (item 386): it runs before the control pressed acts, so whatever that
     // control focuses itself (a menu, the Reader, a field) still takes the focus.
-    host.addEventListener('click', cardClick, true);
+    // Focusing the Chat tab clears its light. Carry this tap's selection
+    // across focus, even when cardClick stops propagation on the same host.
+    const chatSelection = new WeakMap();
     host.addEventListener('click', event => {
-      // Both capture listeners run even when cardClick stops propagation.
-      // Focusing the Chat tab clears its light. Keep the selected head so
-      // the next touch can fold or reopen it without an extra selection tap.
-      const selected = this.lit;
-      this.claim(event.target);
-      if (this.touch && event.detail > 0 && selected && !this.lit &&
+      cardClick(event);
+      if (this.touch && event.detail > 0 && this.lit &&
           event.target.closest?.('.stack-head')?.closest('.reply-stack[data-view=chat][data-fold=open]') &&
-          this.entryOf(event.target) === selected) this.light(selected);
+          this.entryOf(event.target) === this.lit) chatSelection.set(event, this.lit);
+    }, true);
+    host.addEventListener('click', event => this.claim(event.target), true);
+    host.addEventListener('click', event => {
+      const selected = chatSelection.get(event);
+      if (selected && !this.lit) this.light(selected);
     }, true);
     cardLayer?.addEventListener('click', cardClick, true);
     cardLayer?.addEventListener('click', event => this.claim(event.target), true);
