@@ -343,7 +343,7 @@ try {
           await dashboard.screenshot({ path: join(out, width + '-keyboard-' + state + '.png') });
           await dashboard.keyboard.press('Enter');
           await dashboard.locator('#messages .reply-stack[data-dossier="' + subject.root +
-            '"] [data-question-source="' + subject.id + '"]:focus.waiting-landing').waitFor();
+            '"] .message-card[data-id="' + subject.id + '"]:focus.waiting-landing').waitFor();
           assert.equal(await dashboard.locator('#reader[open]').count(), 0);
           console.log(width, state, 'Tab and Enter reached the waiting question', subject.id);
           await dashboard.close();
