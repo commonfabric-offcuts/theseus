@@ -429,7 +429,7 @@ test('open, control: a Record that is empty in the release too gains no offer', 
 
 // Ruling d. Opened, the Record lists its cards in the dossier's order; a message that names the reader
 // sits whole in its own place among them.
-const inOrder = page => page.lines().split(' ').filter(part => /^m\d+(\(f\))?$/.test(part)).map(part => part.replace('(f)', '')).join(' ');
+const inOrder = page => page.lines().replace(/\[[^\]]*\]/g, '').split(' ').filter(part => /^m\d+(\(f\))?$/.test(part)).map(part => part.replace('(f)', '')).join(' ');
 test('open: the opened Record lists the messages that name the reader whole in their places, never after later replies', () => {
   const page = dossier(12, 'open', tells);
   page.arrive();
@@ -505,7 +505,7 @@ test('a held tell keeps its time slot without opening the rest of its settled ex
   assert.equal(page.shown('m2'), true);
   assert.equal(page.shown('m3'), false);
   assert.equal(page.shown('m4'), false);
-  assert.ok(inOrder(page).startsWith('m1 m2 m5'));
+  assert.equal(inOrder(page), 'm1 m2 m5 m6 m7');
 });
 test('open: inside a settled exchange a message that names the reader stays shown, and its neighbour does not', () => {
   const page = byExchange('open', { 2: toReader });
@@ -557,6 +557,8 @@ test('open, by exchange: in the opened Record a message that names the reader si
   assert.equal(byRow(), '[8 earlier messages] m1 m3 m9 m12 m13');
   page.rows('.stack-record-toggle')[0].onclick();
   assert.equal(byRow(), '[8 earlier messages] m1 [Access] m3 [Supplies] [Schedule] m8 m9 m10 m11 m12 m13');
+  assert.equal(page.cards.get('m3').dataset.dossierExchange, 'm2');
+  assert.equal(page.cards.get('m9').dataset.dossierExchange, 'm8');
   for (const id of page.messages.keys()) if (id !== 'm1') assert.equal(drawn(page.list, id), page.shown(id), id);
 });
 // Every read reply is its author's newest, so the arrival folds nothing; it follows up a settled exchange.

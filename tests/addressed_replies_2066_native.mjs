@@ -41,9 +41,10 @@ async function geometry(node, names) {
       expanded: el.getAttribute('aria-expanded'), ...rect });
   }
   const pill = document.querySelector('.new-below:not([hidden])');
-  const moving = [...document.querySelectorAll('.wh-moving-row')].find(row => row.textContent.includes('orchard walk'));
+  const moving = [...document.querySelectorAll('.wh-moving-row')].find(row => row.dataset.whFocus === 'moving:' + root);
+  const loaded = state.stacks.find(stack => stack.id === root).replies.map(item => names[item.id] ?? item.id);
   const fold = state.arrivalFolds.get(root);
-  return { fold: node.dataset.fold, bound: state.sections.get(root) === node, shown,
+  return { fold: node.dataset.fold, bound: state.sections.get(root) === node, loaded, shown,
     scroll: scrollY, height: innerHeight, section: box(node), deferred: state.deferredArrivalFolds.has(root),
     filed: fold ? [...fold.ids].map(id => names[id]) : null, pill: box(pill), label: pill?.textContent,
     moving: box(moving), movingUnread: moving?.hasAttribute('data-unread') };
@@ -67,7 +68,7 @@ async function sceneAt({ origin, actor, agent }, width, pass, scene) {
   const all = sending || scene === 'tells';
   const count = long ? 20 : all ? 4 : scene === 'exchange' ? 0 : 6;
   const names = n => all || (scene === 'long' || scene === 'defer' ? n === 4 || n === 9 : scene === 'dense' ? n % 2 === 0
-    : scene === 'edge' ? true : ['live', 'closed'].includes(scene) && [4, 5].includes(n));
+    : scene === 'edge' ? true : ['live', 'closed', 'reopen'].includes(scene) && [4, 5].includes(n));
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Orchard walk' }] });
   const post = (label, body, fields) => control({ method: 'agent_message', operation_id: key + '-' + label,
     topic_id: topic, whole_topic: true, body, ...fields }).then(committed);
@@ -142,6 +143,17 @@ async function sceneAt({ origin, actor, agent }, width, pass, scene) {
       return;
     }
     const opened = await step('open', () => sending ? waitLevel(true) : changeLevel(true));
+    if (scene === 'reopen') {
+      const closed = await step('close', () => changeLevel(false));
+      const reopened = await step('reopen', () => changeLevel(true));
+      if (side === 'head') {
+        assert.deepEqual(closed.shown.map(r => r.card), ['root', 'r6']);
+        for (const state of [opened, reopened]) {
+          assert.ok(state.shown.some(r => r.card === 'tell-r5' && !r.folded && r.drawn));
+        }
+      }
+      return;
+    }
     if (scene === 'exchange') {
       await step('arrival', () => arrive(1));
       const row = dossier.locator('.stack-exchange-toggle').filter({ hasText: 'Access' }).first();
@@ -240,7 +252,13 @@ async function sceneAt({ origin, actor, agent }, width, pass, scene) {
     const reopened = await step('reopen', () => changeLevel(true));
     if (side === 'head' && scene === 'live') {
       assert.deepEqual(closed.shown.map(r => r.card), ['root', 'note-3']);
-      assert.ok(reopened.shown.some(r => r.card === 'tell-r4' && !r.folded));
+      assert.ok(opened.shown.some(r => r.card === 'tell-r5' && !r.folded && r.drawn));
+      assert.ok(!reopened.shown.some(r => r.card === 'tell-r5' && !r.folded));
+      // The opening page can contain just the last two replies. Only loaded
+      // messages can stay visible while earlier replies wait behind the row.
+      if (reopened.loaded.includes('tell-r4')) {
+        assert.ok(reopened.shown.some(r => r.card === 'tell-r4' && !r.folded && r.drawn));
+      }
     }
   } catch (error) {
     await shot('error').catch(() => {});
@@ -259,7 +277,7 @@ try {
     report.version = browser.version();
   }
   for (const width of browser ? [390, 1280] : [390]) for (const pass of browser ? [1, 2] : [1]) {
-    for (const scene of ['closed', 'pair', 'long', 'send', 'send1', 'tells', 'live', 'edge', 'plain', 'dense', 'defer', 'exchange']) {
+    for (const scene of ['closed', 'pair', 'long', 'send', 'send1', 'tells', 'live', 'reopen', 'edge', 'plain', 'dense', 'defer', 'exchange']) {
       try { await sceneAt(setup, width, pass, scene); }
       catch (err) {
         const record = report.cases.at(-1);
