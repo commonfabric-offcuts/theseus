@@ -112,6 +112,34 @@ class ActionTimingCase(fixtures.StoreCase):
                     receipt = self.command("performance.record", {"records": [dict(row, **leak)]})
                     self.assertEqual(receipt.get("error", {}).get("code"), "INVALID_ARGUMENT", receipt)
 
+    def test_document_phases_round_trip_alongside_older_openings(self):
+        self.create_topic()
+        phases = dict(document_dns_ms=0, document_connect_ms=1.25, document_tls_ms=None,
+                      document_request_start_ms=1.5, document_response_start_ms=2, document_response_end_ms=2)
+        rows = [opening(1), opening(2, **phases), opening(3, document_tls_ms=0),
+                opening(4, opening="switch", document_ms=None)]
+        self.record(rows)
+        saved = self.store.view("owner", "topic_open_timings", {})["items"]
+        self.assertEqual(len(saved), len(rows))
+        for observed, expected in zip(saved, reversed(rows)):
+            self.assertEqual(observed.pop("workspace_id"), "w1")
+            self.assertIsInstance(observed.pop("received_ms"), int)
+            self.assertEqual(observed, expected)
+
+    def test_invalid_document_phases_refuse_the_whole_batch(self):
+        self.create_topic()
+        for key in ("document_dns_ms", "document_connect_ms", "document_tls_ms", "document_request_start_ms",
+                    "document_response_start_ms", "document_response_end_ms"):
+            for value in (True, -1, 21, "1"):
+                with self.subTest(key=key, value=value):
+                    result = self.command("performance.record", {"records": [opening(1), opening(2, **{key: value})]})
+                    self.assertEqual((result.get("error") or {}).get("code"), "INVALID_ARGUMENT", result)
+        for row in (opening(2, document_dns_ms=0, document_unknown_ms=1),
+                    opening(3, opening="switch", document_ms=None, document_connect_ms=0)):
+            result = self.command("performance.record", {"records": [opening(1), row]})
+            self.assertEqual((result.get("error") or {}).get("code"), "INVALID_ARGUMENT", result)
+        self.assertEqual(self.store.view("owner", "topic_open_timings", {})["items"], [])
+
     def test_startup_resources_preserve_unknown_zero_and_older_cold_openings(self):
         self.create_topic()
         build = "1234567890abcdef1234"
@@ -184,34 +212,6 @@ class ActionTimingCase(fixtures.StoreCase):
             topic_open_timing.validate(row)
         del row["startup"]
         self.assertIs(topic_open_timing.validate(row), row)
-
-    def test_document_phases_round_trip_alongside_older_openings(self):
-        self.create_topic()
-        phases = dict(document_dns_ms=0, document_connect_ms=1.25, document_tls_ms=None,
-                      document_request_start_ms=1.5, document_response_start_ms=2, document_response_end_ms=2)
-        rows = [opening(1), opening(2, **phases), opening(3, document_tls_ms=0),
-                opening(4, opening="switch", document_ms=None)]
-        self.record(rows)
-        saved = self.store.view("owner", "topic_open_timings", {})["items"]
-        self.assertEqual(len(saved), len(rows))
-        for observed, expected in zip(saved, reversed(rows)):
-            self.assertEqual(observed.pop("workspace_id"), "w1")
-            self.assertIsInstance(observed.pop("received_ms"), int)
-            self.assertEqual(observed, expected)
-
-    def test_invalid_document_phases_refuse_the_whole_batch(self):
-        self.create_topic()
-        for key in ("document_dns_ms", "document_connect_ms", "document_tls_ms", "document_request_start_ms",
-                    "document_response_start_ms", "document_response_end_ms"):
-            for value in (True, -1, 21, "1"):
-                with self.subTest(key=key, value=value):
-                    result = self.command("performance.record", {"records": [opening(1), opening(2, **{key: value})]})
-                    self.assertEqual((result.get("error") or {}).get("code"), "INVALID_ARGUMENT", result)
-        for row in (opening(2, document_dns_ms=0, document_unknown_ms=1),
-                    opening(3, opening="switch", document_ms=None, document_connect_ms=0)):
-            result = self.command("performance.record", {"records": [opening(1), row]})
-            self.assertEqual((result.get("error") or {}).get("code"), "INVALID_ARGUMENT", result)
-        self.assertEqual(self.store.view("owner", "topic_open_timings", {})["items"], [])
 
     def test_topic_open_is_private_capped_and_readable_by_the_workspace_owner_designee(self):
         self.create_topic()
