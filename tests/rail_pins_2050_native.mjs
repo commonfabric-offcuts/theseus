@@ -284,21 +284,25 @@ try {
             style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
         };
         const whileChecking = async mutate => {
-          const pinRead = request => request.method() === 'POST' && request.url().endsWith('/api/view') &&
-            request.postDataJSON().name === 'topic_pins';
-          let release;
-          const gate = new Promise(resolve => { release = resolve; });
-          const routeRead = async route => {
-            if (pinRead(route.request())) await gate;
+          const entered = Promise.withResolvers(), release = Promise.withResolvers();
+          await page.route('**/api/view', async route => {
+            const request = route.request();
+            const body = request.method() === 'POST' && request.postDataJSON();
+            if (body?.name === 'topic_pins' && body.args?.topic_id === 'garden') {
+              entered.resolve();
+              await release.promise;
+            }
             await route.continue();
-          };
-          await page.route('**/api/view', routeRead);
+          });
+          const timer = setTimeout(() => entered.reject(new Error('No garden pin read reached the gate')), 15000);
           try {
-            await Promise.all([page.waitForRequest(pinRead), post('garden', 'Another orchard note.', garden)]);
+            await Promise.all([entered.promise, post('garden', 'Another orchard note.', garden)]);
             await mutate();
           } finally {
-            release();
-            await page.unroute('**/api/view', routeRead);
+            clearTimeout(timer);
+            release.resolve();
+            // Drain the paused handler before removing network interception.
+            await page.unrouteAll({ behavior: 'wait' });
           }
         };
         await buttons.nth(1).focus();
