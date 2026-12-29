@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { bubbleReply, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
 import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from '../web/dossier-fill.mjs';
 import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault, readingSettings, receiveDefault, settingsRequest } from '../web/dossier-settings.mjs';
+import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
 import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { laterActs } from '../web/stack-order.mjs';
@@ -435,6 +436,13 @@ test('1907 topic choices use a single revision, retain an unanswered operation, 
   const paging = { topicId: 'topic' }, authority = { authority_id: 'a', authority_epoch: 2 };
   const initial = { default_revision: 0, default_view: 'cards', reply_count: 7 };
   assert.ok(learnDefaults(paging, initial));
+  for (const view of ['cards', 'chat']) for (const count of [5, 7, 15, 30]) {
+    const rows = defaultChoices({ default_view: view, reply_count: count }, assert.fail);
+    assert.deepEqual(rows.map(row => row.key), ['new-cards', 'new-chat', 'recent-5', 'recent-7', 'recent-15', 'recent-30']);
+    for (const row of rows) assert.ok(GLYPH_NAMES.includes(row.glyph), row.key + ' needs a registered glyph');
+    assert.deepEqual(rows.map(row => row.glyph), ['stack', 'conversation', 'latest', 'latest', 'latest', 'latest']);
+    assert.deepEqual(rows.filter(row => row.checked).map(row => row.key), ['new-' + view, 'recent-' + count]);
+  }
   const selected = [];
   const choices = defaultChoices(paging.preferences, value => selected.push(value));
   for (const choice of choices) choice.act();

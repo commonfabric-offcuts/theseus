@@ -1358,7 +1358,8 @@ MESSAGE_READS = {
     "aim_next/dossier_feed.py": ("Feed candidates, ancestry and waits are scoped to visible messages or admitted roots. "
                                  "The aside lookup groups admitted roots by topic and tests the recent visible window "
                                  "before the full visible member walk. Health admits public rows and the reader's own "
-                                 "whispers, then uses the same visible sequences for root and archive walks.", 16),
+                                 "whispers, then uses the same visible sequences for root and archive walks. "
+                                 "The last sent reply comes only from the reader's own visible dossier members.", 17),
     "aim_next/dossier_order.py": ("position reads use a canonical root already checked by visible(); publication touches only its message readers, and its numeric topic ceiling returns no message identity or words; the explicit migration enumerates readers internally, groups messages under VISIBLE and resolves only visible roots; return detection uses MEMBERS under VISIBLE; frozen48 migration alone additionally reads each reached message parent/topic, admits each parent only in that topic and under its original whisper rule, and reads only the visible canonical root sequence, never words", 14),
     "aim_next/source_item_covers.py": ("Topic and owner metadata follow admitted roots. VISIBLE gates source, subject, "
                                        "release and sequence rows. StackRoots checks ancestry. Refresh queries route "
