@@ -110,10 +110,16 @@ class HostedPrompts:
                     return {'status': 'unconfirmed'}, False
                 del state['pending']
                 repaired = True
+            superseded = recovered and wake and builder_wake.supersede_recovered_checks(db, wake, pending)
             if wake and builder_wake.was_delivered(db, actor, wake['source']):
                 if repaired:
                     _write(db, actor, thread, state)
                 return {'status': 'wake_recorded', **recovered}, repaired
+            if superseded:
+                # A different result now leads the batch. Discard the stale
+                # plan without claiming that the new lead was delivered.
+                _write(db, actor, thread, state)
+                return {'status': 'stale', **recovered}, True
             version = latest['version'] if latest and latest['version'] > state.get('applied_version', 0) else None
             if observation['active'] or (version is None and not wake):
                 if repaired:

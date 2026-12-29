@@ -280,7 +280,7 @@ class ChecksWatchCase(RecordedQueueFixture):
         def prompt(current, **history):
             observed = dict(turn_id="original", active=False, clients=[], settled_client=None)
             observed.update(history)
-            return self.store.hosted_prompt_for_start(self.guard, self.token, self.builder,
+            return self.store.hosted_prompt_for_start(self.guard, self.token, current["recipient_id"],
                                                       self.destination["thread_id"], current["claim_token"],
                                                       child, observed)
 
@@ -391,7 +391,7 @@ class ChecksWatchCase(RecordedQueueFixture):
         self.committed(self.command("workspace.coordinator_set", {"actor_id": self.reviewer},
                                     self.workspace, {"workspace_revision": version}))
 
-    def test_older_watch_taken_over_after_failure_does_not_bypass_retry(self):
+    def successor_claim(self):
         first = self.complete(765)
         self.change_coordinator()
         self.destination = dict(self.destination, thread_id="a0ff6768-c1f0-43dd-ab8a-7ceb70a936e8")
@@ -406,16 +406,48 @@ class ChecksWatchCase(RecordedQueueFixture):
         second = watch(766)
         self.assertEqual(self.store.record_checks_poll(self.guard, self.token, second, "success")["status"],
                          "recorded")
-        failed, = self.claims(routed=routes)
-        self.assert_notice(failed, "checks", [dict(second, conclusion="success")])
+        claim, = self.claims(routed=routes)
+        second = dict(second, conclusion="success")
+        self.assert_notice(claim, "checks", [second])
+        return routes, watch, first, second, claim
+
+    def test_older_watch_taken_over_after_failure_does_not_bypass_retry(self):
+        routes, watch, first, second, failed = self.successor_claim()
         self.store.finish_wake(self.guard, self.token, failed["claim_token"], "error")
         self.now += 1000
         self.assertEqual(watch(765), dict(first, actor=self.reviewer))
         self.assertEqual(self.claims(routed=routes), [])
         self.assertEqual(self.claims(delivery.REWAKE_MS - 1001, routed=routes), [])
         retry, = self.claims(1, routed=routes)
-        self.assert_notice(retry, "checks", [first, dict(second, conclusion="success")])
+        self.assert_notice(retry, "checks", [first, second])
         self.hand(retry, "combined")
+        self.assertEqual(self.active(), {})
+
+    def test_takeover_during_recovery_leaves_only_the_unsent_lead_ready(self):
+        routes, watch, first, second, prior = self.successor_claim()
+        _, prompt = self.reserve(prior)
+        self.now += 21000
+        moved = watch(765)
+        self.assertEqual(moved, dict(first, actor=self.reviewer))
+        replacement, = self.claims(routed=routes)
+        self.assert_notice(replacement, "checks", [moved, second])
+        self.assertEqual(replacement["builder_wake"]["run_id"], 765)
+        recovered = prompt(replacement, turn_id="actual", clients=["theseus:" + prior["attempt_id"]],
+                           turn_status="completed")
+        self.assertEqual(recovered["recovered_start"]["client_id"], "theseus:" + prior["attempt_id"])
+        self.assertEqual(self.active(), {"765": moved})
+        self.assertEqual(watch(766)["delivered"], {"success": prior["attempt_id"]})
+        status = self.store.begin_hosted_observation(self.guard, self.token, self.reviewer, self.destination,
+                                                     replacement["claim_token"], False)
+        self.assertEqual(status["status"], "stale")
+        settled = self.store.finish_wake(self.guard, self.token, replacement["claim_token"],
+                                         "unavailable", reason="observation_stale")
+        self.assertEqual(settled["status"], "settled")
+        self.assertLessEqual(self.store.runner_schedule(list(routes), queue_hint=True)["next_due_ms"], self.now)
+        ready, = self.claims(routed=routes)
+        self.assert_notice(ready, "checks", [moved])
+        self.assertEqual(recovered["status"], "stale")
+        self.hand(ready, "first-only")
         self.assertEqual(self.active(), {})
 
     def test_successor_can_take_an_unsent_reservation(self):

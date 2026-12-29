@@ -455,7 +455,7 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
             due = max(due, assignment_ms) + QUIET_MS
         # A refused or expired dispatch did not necessarily start a turn.
         # Its exact native start is reconciled before another is sent.
-        if previous and previous["source"] == ended["source"]:
+        if previous and previous["source"] == ended["source"] and not previous.get("checks_superseded"):
             finished = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
                                   (previous["attempt"],)).fetchone()
             if finished is not None:
@@ -488,12 +488,11 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
         previous = queue_wake._record(db, CLAIM + actor)
         # Taking over an older watch can change the first result. A retry
         # must still wait for any failed result carried in this notice.
-        if previous and checks_watch.overlaps(previous, batch):
-            finished = db.execute("SELECT outcome,finished_ms FROM wake_results WHERE attempt_id=?",
+        if previous and not previous.get("checks_superseded") and checks_watch.overlaps(
+                batch, checks_watch.results(previous["notice"]), previous["source"]):
+            finished = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
                                   (previous["attempt"],)).fetchone()
-            # A claim that reconciled an earlier start never tried to send
-            # its extra results. They are ready for their first delivery.
-            if finished and not (finished["outcome"] == "queued" and was_delivered(db, actor, previous["source"])):
+            if finished:
                 check["due"] = max(check["due"], finished["finished_ms"] + delivery.REWAKE_MS)
         if existing and existing["notice"]["kind"] == "restart":
             # Keep the interrupted turn's identity, release gate and retry delay.
@@ -522,6 +521,21 @@ def selected_claim(db, actor, token):
     return claim if claim and claim["token"] == token else None
 
 
+def supersede_recovered_checks(db, claim, pending):
+    """The replacement cannot send a batch containing an already recovered result."""
+    batch = checks_watch.results(claim["notice"])
+    if not batch:
+        return False
+    source = pending["wake_source"]
+    prior = pending.get("wake_checks", ())
+    if claim["source"] != source and not checks_watch.overlaps(batch, prior, source):
+        return False
+    # An unsent replacement imposes no retry delay, even if its lease
+    # expires before the host settles it. Keep its source for validation.
+    queue_wake._save(db, CLAIM + claim["actor"], dict(claim, checks_superseded=True))
+    return True
+
+
 def start_status(store, db, actor, token, now):
     claim = selected_claim(db, actor, token)
     if not claim:
@@ -532,6 +546,8 @@ def start_status(store, db, actor, token, now):
         # the old runner's open turn. Give that newly known continuation
         # the fresh start, with the original inbox work carried along.
         return "restart_pending" if offers(store, db, store._runner_state(db), (actor,), now) else "current"
+    if claim.get("checks_superseded"):
+        return "stale"
     state = store._runner_state(db)
     current = offers(store, db, state, (actor,), now)
     # A verified release can arrive while native start is being prepared.
