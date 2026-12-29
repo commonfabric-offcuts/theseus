@@ -40,14 +40,18 @@ try {
       await card.waitFor();
       const activate = locator => phone ? locator.tap() : locator.click();
       const more = page.locator('.message-bar:visible [data-act=more]');
-      if (phone) {
-        // Tapping our own words opens the editor. The header reveals the actions.
-        if (!await lit.isVisible() || !await more.isVisible()) await card.locator('.message-author').tap();
-      } else await card.locator('.message-preview').hover();
-      await lit.waitFor();
-      assert.equal(await page.locator('#messages').getAttribute('data-last-message'), id);
-      await activate(more);
-      await page.locator('.message-menu-list:visible').waitFor();
+      const menu = page.locator('.message-menu-list:visible');
+      const openCardMenu = async () => {
+        if (phone) {
+          // Tapping our own words opens the editor. The header reveals the actions.
+          if (!await lit.isVisible() || !await more.isVisible()) await card.locator('.message-author').tap();
+        } else await card.locator('.message-preview').hover();
+        await lit.waitFor();
+        assert.equal(await page.locator('#messages').getAttribute('data-last-message'), id);
+        await activate(more);
+        await menu.waitFor();
+      };
+      await openCardMenu();
       assert.equal(await page.getByRole('menuitem', { name: 'Tags…', exact: true }).count(), 0);
       await page.screenshot({ path: join(out, label + '-menu.png'), animations: 'disabled' });
       await page.keyboard.press('Escape');
@@ -164,8 +168,11 @@ try {
 
       // The same event during real writing leaves the character to the browser.
       const editor = page.locator('#reply-' + id + '-writing-body');
-      // A second press in the preview can select the author's words.
-      if (!await editor.isVisible()) await activate(dossier.locator(':scope > .stack-tools > [data-tool=reply]'));
+      // Dossier Reply can target the newest reply. Use this message's own action.
+      if (!await editor.isVisible()) {
+        await openCardMenu();
+        await activate(menu.locator('[data-menu-key=reply]'));
+      }
       await editor.waitFor();
       await editor.focus();
       await editor.fill('Reading ');
