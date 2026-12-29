@@ -192,6 +192,15 @@ struct GroupBoundary: Codable {
     let identifier: String
 }
 
+// Resume below an unreadable bubble without losing an earlier text or
+// opening an unbounded number of bodies during one lease.
+struct ReadSearch: Codable {
+    let highest: Int64
+    let read: Int64
+    let sent: Int64
+    let row: Int64
+}
+
 struct Checkpoint: Codable {
     var generation: Int64
     var policy: String
@@ -208,6 +217,7 @@ struct Checkpoint: Codable {
     // Old checkpoints decode with nil and keep their text-only grant. Only
     // activation of a new generation installs a feedback cursor.
     var read_ns: Int64?
+    var readSearch: ReadSearch?
 
     // Save with the same cursor and renewal pair. A retry keeps the original
     // boundary. A stop and re-approval between scans changes since_ms.

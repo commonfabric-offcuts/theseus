@@ -108,15 +108,15 @@ def check_notice(store, db, actor, operation, topic_id, snapshot):
             and snapshot == _notice(binding["assistant"], guid) and snapshot["whisper"] is True)
 
 
-def _record(store, db, actor, kind, payload, result, affected=None):
-    op = operation_id(actor, payload["source_guid"])
+def _record(store, db, actor, kind, payload, result, affected=None, *, op=None):
+    op = op or operation_id(actor, payload["source_guid"])
     envelope = {"operation_id": op, "kind": kind, "args": payload}
     receipt = store._receipt(envelope, "committed", True, result, affected)
     record_operation(db, actor, op, operation_fingerprint(envelope), kind, receipt, _now_ms())
 
 
-def _previous(db, actor, kind, payload):
-    op = operation_id(actor, payload["source_guid"])
+def _previous(db, actor, kind, payload, *, op=None):
+    op = op or operation_id(actor, payload["source_guid"])
     row = db.execute("SELECT fingerprint FROM operations WHERE actor_id=? AND id=?", (actor, op)).fetchone()
     if not row:
         return None
@@ -273,9 +273,6 @@ class Intake:
         event, digest = self.spool.payload(guid, stamp)
         checked, (route, ready, mixed) = self._checked("assistant", guid, digest=digest, event=event)
         require(checked == stamp)
-        # The first digest write can wait past revocation or lease expiry.
-        # Reopen the lease and check the same file after that transaction.
-        require(self.spool.stamp(guid) == stamp)
         feedback = {}
         if include_context and route:
             from . import imessage_feedback
@@ -283,10 +280,18 @@ class Intake:
 
             def context(db, binding):
                 wake = _wake(db, binding, guid)
+                pin = _metadata(db, PIN + guid)
+                require(pin and not pin["quarantined"] and pin["digest"] == digest)
                 require(wake and wake["stamp"] == stamp and event_route(self.store, db, binding, wake, event) == route)
-                return imessage_feedback.context(db, route)
+                result = imessage_feedback.context(db, route)
+                if result:
+                    from .imessage_chats import _direct
+                    _direct(self.store, db, binding)
+                return result
 
             feedback = self._read("assistant", context)
+        # Both the digest write and the context read can wait past revocation.
+        require(self.spool.stamp(guid) == stamp)
         if include_context and (mixed or feedback):
             payload = {"event": event, "reply_context": read_context(guid, route, feedback)}
         else:

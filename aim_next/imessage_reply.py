@@ -182,7 +182,8 @@ def status(consumer, guid, lookup):
             item["after_check"] = "Couldn't confirm it went out. Ask again in the group chat if it didn't arrive."
         else:
             item["after_check"] = "Couldn't confirm it went out. Ask again in Messages if you didn't get it."
-        item.update(feedback[record["n"]])
+        if outcome != "refused":
+            item.update(feedback[record["n"]])
         messages.append(item)
     return dict(_summary(guid, pin["sent_ms"], messages, total, route), **extra)
 
@@ -234,7 +235,7 @@ def reply(consumer, guid, text, paths, send):
         require(_metadata(db, slot) == record and _metadata(db, used) == record["n"])
         db.execute("DELETE FROM metadata WHERE key IN (?,?)", (slot, used))
         if match_key:
-            db.execute("DELETE FROM metadata WHERE key=?", (match_key,))
+            db.execute("DELETE FROM metadata WHERE key IN (?,?)", (match_key, f"imsg-order:{guid}:{record['n']}"))
         # A concurrent reply can already have published a later number. Never
         # recycle its sender ID or renumber it to fill an earlier gap.
         tail = _metadata(db, key)
@@ -267,7 +268,7 @@ def reply(consumer, guid, text, paths, send):
 
     def finish(db):
         if match_key and outcome == "refused":
-            db.execute("DELETE FROM metadata WHERE key=?", (match_key,))
+            db.execute("DELETE FROM metadata WHERE key IN (?,?)", (match_key, f"imsg-order:{guid}:{record['n']}"))
         db.execute("UPDATE metadata SET value=? WHERE key=?", (_json(record), slot))
         return True
 

@@ -151,3 +151,158 @@ class FeedbackCase(IntakeFixture):
                 self.receiver.receive(self.enqueue(event, 1))
         self.assertFalse(list(self.acks.iterdir()))
         self.assertFalse(self.sql("SELECT id FROM messages WHERE author_id=?", (RELAY,)))
+
+    def test_cross_route_and_stopped_group_do_not_leak(self):
+        self.bind_group()
+        self.reserve(GUID, 0)
+        self.inbound(OTHER, group=True)
+        stamp = self.data["sent_ms"]
+        with patch.object(reply, "_now_ms", return_value=stamp):
+            reply.reply(self.assistant, OTHER, WORDS, [], lambda *a, **kw: "sent")
+        change = self.reaction(identifier(), 0, alias=GROUP_ALIAS, target_sent_ms=stamp + 1,
+                               **{"from": GUEST_MEMBER})
+        self.receiver.receive(self.enqueue(change, 16))
+        self.assertIn("reactions", self.status_for(OTHER)["messages"][0])
+        self.assertNotIn("reactions", self.status_for(GUID)["messages"][0])
+        self.assertNotIn("reactions", self.inbound(identifier())["reply_context"])
+        self.assertEqual(self.inbound(identifier(), group=True)["reply_context"]["reactions"][0]["reply_to"], OTHER)
+        with self.assertRaises(Refusal):
+            self.receiver.receive(self.enqueue(self.receipt_event(0, alias=GROUP_ALIAS), 0))
+        with self.assertRaises(Refusal):
+            self.receiver.receive(self.enqueue(dict(change, guid=identifier(), **{"from": "m-000000000000"}), 17))
+        self.bind_group()  # New epoch. Names and membership can be identical.
+        self.assertNotIn("reactions", self.inbound(identifier(), group=True)["reply_context"])
+        with self.assertRaises(Refusal):
+            self.status_for(OTHER)
+
+    def test_quiet_commit_rechecks_lease_and_replays_exact_identity(self):
+        event = self.reaction(identifier(), 10)
+        name = self.enqueue(event, 1)
+        original = type(self.store)._operator_write
+
+        def changed(store, *args):
+            self.put(self.status, dict(self.lease, enabled=False))
+            return original(store, *args)
+
+        with patch.object(type(self.store), "_operator_write", changed), self.assertRaises(Refusal):
+            self.receiver.receive(name)
+        self.assertFalse(self.sql("SELECT id FROM operations WHERE kind='imessage.feedback'"))
+        self.assertFalse(list(self.acks.iterdir()))
+        self.put(self.status, self.lease)
+        self.receiver.receive(name)
+        ack = self.acks / event["guid"]
+        ack.unlink()
+        self.receiver.receive(name)
+        self.assertEqual(ack.read_text(), event["guid"])
+        ack.unlink()
+        (self.replies / name).unlink()
+        self.enqueue(event, 1)
+        with self.assertRaises(Refusal):
+            self.receiver.receive(name)
+        self.assertFalse(ack.exists())
+        self.assertEqual(len(self.sql("SELECT id FROM operations WHERE kind='imessage.feedback'")), 1)
+
+    def test_inbound_before_pin_and_quiet_reaction_never_becomes_a_request(self):
+        self.receiver.receive(GUID)
+        reaction = self.reaction(GUID, 0, target_from_me=False, target_digest=None,
+                                 target_sent_ms=self.data["sent_ms"], reaction="emoji", emoji="👍🏽")
+        self.receiver.receive(self.enqueue(reaction, 1))
+        self.assertEqual(self.assistant.fetch(GUID), self.data)
+        self.assertEqual(self.assistant.read(GUID)["reply_context"]["reactions"][0]["emoji"], "👍🏽")
+        self.assertEqual(self.status_for(GUID)["reactions"][0]["target_guid"], GUID)
+        with self.assertRaises(Refusal):
+            self.assistant.process(reaction["guid"])
+        with self.assertRaises(Refusal):
+            reply.reply(self.assistant, reaction["guid"], WORDS, [], self.fail)
+        self.assertEqual(len(self.sql("SELECT id FROM messages WHERE author_id=?", (RELAY,))), 1)
+
+    def test_cumulative_read_marks_only_through_the_newest_confirmed_target(self):
+        self.reserve(GUID, 0)
+        self.reserve(OTHER, 180_000)
+        last = identifier()
+        self.reserve(last, 360_000)
+        when = _now_ms() - 1000
+        for anchor, read in [(181_000, when), (1000, when - 1), (361_000, when - 2)]:
+            self.receiver.receive(self.enqueue(self.receipt_event(anchor, read_ms=read), 0))
+        for key in (GUID, OTHER):
+            self.assertIn("read", self.status_for(key)["messages"][0])
+        self.assertNotIn("read", self.status_for(last)["messages"][0])
+        self.receiver.receive(self.enqueue(self.receipt_event(361_000, read_ms=when + 1), 0))
+        self.assertIn("read", self.status_for(last)["messages"][0])
+
+    def test_released_reservation_does_not_leave_a_false_match(self):
+        self.inbound(GUID)
+
+        def canceled(*args, **kwargs):
+            self.put(self.status, dict(self.lease, enabled=False))
+            kwargs["before_publish"]()
+
+        with patch.object(reply, "_now_ms", return_value=self.start), self.assertRaises(Refusal):
+            reply.reply(self.assistant, GUID, WORDS, [], canceled)
+        self.assertFalse(self.sql("SELECT key FROM metadata WHERE key GLOB 'imsg-match:*'"))
+        self.put(self.status, self.lease)
+        self.reserve(OTHER, 100)
+        self.receiver.receive(self.enqueue(self.reaction(identifier(), 200), 1))
+        self.assertEqual(self.status_for(OTHER)["messages"][0]["reactions"][0]["reply_to"], OTHER)
+
+    def test_review_removals_only_clear_their_own_reaction_in_any_order(self):
+        from itertools import permutations
+        self.reserve(GUID, 0)
+        for n, order in enumerate(permutations(range(3))):
+            target = identifier()
+            events = [self.reaction(target, 1), self.reaction(target, 1, reaction="like"),
+                      self.reaction(target, 1, removed=True)]
+            for i in order:
+                self.receiver.receive(self.enqueue(events[i], 10 + n * 3 + i))
+            visible = self.status_for(GUID)["messages"][0].get("reactions", [])
+            self.assertEqual([r["reaction"] for r in visible if r["target_guid"] == target], ["like"], order)
+
+    def test_review_read_ties_and_repeated_updates(self):
+        self.reserve(GUID, 0)
+        when = _now_ms() - 1000
+        earlier = self.receipt_event(1, read_ms=when)
+        self.receiver.receive(self.enqueue(earlier, 0))
+        self.inbound(OTHER)
+        with patch.object(reply, "_now_ms", return_value=self.start):
+            reply.reply(self.assistant, OTHER, "second", [], lambda *a, **k: "sent")
+        later = self.receipt_event(2, read_ms=when, digest=hashlib.sha256(b"second").hexdigest())
+        self.receiver.receive(self.enqueue(later, 0))
+        self.assertIn("read", self.status_for(OTHER)["messages"][0])
+        self.assertIn("read", self.status_for(GUID)["messages"][0])
+        (self.replies / (later["guid"] + ".0.quiet")).unlink()
+        self.receiver.receive(self.enqueue(dict(later, read_ms=when + 1), 0))
+        marker = json.loads(self.sql("SELECT value FROM metadata WHERE key='imsg-read:synthetic'")[0][0])
+        self.assertEqual(marker["read_ms"], when + 1)
+
+    def test_review_status_does_not_mark_a_reconciled_refusal_as_read(self):
+        self.inbound(GUID)
+        with patch.object(reply, "_now_ms", return_value=self.start):
+            reply.reply(self.assistant, GUID, "first", [], lambda *a, **k: "no receipt")
+        self.reserve(OTHER, 30_000)
+        self.receiver.receive(self.enqueue(self.receipt_event(31_000), 0))
+        result = reply.status(self.assistant, GUID, lambda *a, **k: "refused")
+        self.assertNotIn("read", result["messages"][0])
+
+    def test_review_receive_only_enrollment_releases_quiet_files_without_granting_access(self):
+        self.sql("DELETE FROM metadata WHERE key=?", (reply.intake.REPLIES,))
+        event = self.reaction(identifier(), 1)
+        name = self.enqueue(event, 1)
+        self.receiver.receive(name)
+        self.assertTrue((self.acks / event["guid"]).exists())
+        reply.configure(self.store, person="owner", alias="synthetic", recipient=ADDRESS)
+        self.receiver.receive(name)
+        self.assertNotIn("reply_context", self.inbound(GUID))
+        self.assertFalse(self.sql("SELECT key FROM metadata WHERE key GLOB 'imsg-reaction:*'"))
+
+    def test_review_recheck_consent_after_feedback_context(self):
+        from aim_next import imessage_feedback
+        self.inbound(GUID)
+        original = imessage_feedback.context
+
+        def expired(*args):
+            result = original(*args)
+            self.put(self.status, dict(self.lease, enabled=False))
+            return result
+
+        with patch.object(imessage_feedback, "context", expired), self.assertRaises(Refusal):
+            self.assistant.read(GUID)

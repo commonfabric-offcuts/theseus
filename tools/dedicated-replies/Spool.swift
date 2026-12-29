@@ -110,23 +110,36 @@ final class Spool {
         let id = event.guid
         let hash = event.v < 3 ? digest(data) : String(row) + ":" + digest(data)
         let name = try Self.filename(id, hash)
-        if let old = try db.scalar("SELECT hash FROM events WHERE guid=?", [id]) {
-            if old != hash {
-                try db.execute("UPDATE events SET conflict=1 WHERE guid=?", [id])
-                report = .conflict
-                return true
-            }
+        let old = try db.scalar("SELECT hash FROM events WHERE guid=?", [id])
+        if let old, old == hash {
             guard try db.scalar("SELECT pending FROM events WHERE guid=?", [id]) == "1" else { return true }
         } else {
+            if let old {
+                // A later read of the same sent GUID reuses its bare receipt
+                // only after the prior publication is gone. No other field
+                // may change, even during recovery from a lost publication.
+                var priorEvent = event
+                if event.v == 4, let time = try db.scalar("SELECT sent FROM events WHERE guid=?", [id]) {
+                    priorEvent.read_ms = Int64(time)
+                }
+                guard event.v == 4, priorEvent.expiryAnchor < event.expiryAnchor,
+                      old == "0:" + digest(try priorEvent.encoded()) else {
+                    try db.execute("UPDATE events SET conflict=1 WHERE guid=?", [id])
+                    report = .conflict
+                    return true
+                }
+                if try replies.read(name, limit: recordLimit) != nil { return false }
+                if try db.scalar("SELECT pending FROM events WHERE guid=?", [id]) == "1" { count -= 1 }
+            }
             if count >= capacity { report = .full; return false }
             // A pre-existing receipt cannot acknowledge a future event.
             var prior = ""
             if let file = try acks.openFile(id) {
                 defer { close(file) }
                 prior = try fileIdentity(checkFD(file, owner: acks.owner, group: acks.group, mode: acks.fileMode))
-                report = .invalidReceipt
+                if old == nil { report = .invalidReceipt }
             }
-            try db.execute("INSERT INTO events(guid,hash,sent,pending,prior_receipt,group_alias) VALUES(?,?,?,1,?,?)",
+            try db.execute("INSERT OR REPLACE INTO events(guid,hash,sent,pending,prior_receipt,group_alias) VALUES(?,?,?,1,?,?)",
                            [id, hash, String(event.expiryAnchor), prior, event.groupAlias])
             #if OFFLINE
             interruptFixture("after_reservation")

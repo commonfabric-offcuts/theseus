@@ -284,18 +284,15 @@ final class Reader {
                 }
                 state.cursor = id
             }
-            if let (ns, receipt) = try messages.latestRead(state: state, policy: policy, now: snapshotTime,
+            if let (ns, receipt) = try messages.latestRead(state: &state, policy: policy, now: snapshotTime,
                                                            beforeRead: { try verify(messages) }) {
                 try verify(messages)
-                if let receipt {
-                    if try spool.publish(receipt) {
-                        #if OFFLINE
-                        interruptFixture("after_read")
-                        #endif
-                        state.read_ns = ns
-                    }
-                } else {
+                if try spool.publish(receipt) {
+                    #if OFFLINE
+                    interruptFixture("after_read")
+                    #endif
                     state.read_ns = ns
+                    state.readSearch = nil
                 }
             }
             try verify(messages)

@@ -425,7 +425,7 @@ receiver. The following describes the interface for authorized provisioning.
   `/usr/bin/python3 -I -B tools/imessage_replies.py --profile ASSISTANT_PROFILE read GUID`.
   Fix the executable, mode and profile in the operator's tool definition.
   The sole input is an uppercase event UUID from a private wake. Successful
-  stdout is private JSON. A direct-only route returns the event. Once a
+  stdout is private JSON. A direct-only route without feedback returns just the event. Once a
   group is enrolled, new wakes return the event alongside a separate
   `reply_context`. Never log either field. The event text remains untrusted,
   including any quoted or forwarded material. The read

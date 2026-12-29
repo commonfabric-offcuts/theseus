@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """Quiet Messages feedback. Never publish a wake or store the target body."""
 
+import hashlib
 import json
 
 from . import imessage_intake as intake
@@ -31,7 +32,8 @@ def index_reply(db, route, guid, record):
     seq = (_metadata(db, "imsg-match-seq") or 0) + 1
     _put(db, "imsg-match-seq", seq)
     key = f"imsg-match:{_scope(db, route)}:{digest}:{record['at_ms']:019d}:{seq:019d}"
-    _put(db, key, [guid, record["n"]])
+    _put(db, f"imsg-order:{guid}:{record['n']}", seq)
+    _put(db, key, [guid, record["n"], seq])
     return key
 
 
@@ -41,11 +43,11 @@ def _candidates(db, scope, digest, anchor):
                       (prefix + f"{max(0, anchor - WINDOW):019d}:", prefix + f"{anchor:019d}:~"))
     found = []
     for value, in rows:
-        guid, n = json.loads(value)
+        guid, n, seq = json.loads(value)
         record = _metadata(db, f"{reply.SEND}{guid}:{n}")
         if (record and record.get("text_digest") == digest
                 and record["at_ms"] <= anchor <= record["at_ms"] + WINDOW):
-            found.append(dict(guid=guid, n=n, at_ms=record["at_ms"]))
+            found.append(dict(guid=guid, n=n, at_ms=record["at_ms"], seq=seq))
     return found
 
 
@@ -56,7 +58,8 @@ def _read_receipt(db, scope, event):
     key = "imsg-read:" + scope
     previous = _metadata(db, key)
     first = matches[0]
-    if previous and (first["at_ms"] < previous["at_ms"] or event["read_ms"] <= previous["read_ms"]):
+    if previous and ((first["at_ms"], first["seq"]) < (previous["at_ms"], previous["seq"])
+                     or event["read_ms"] < previous["read_ms"]):
         return
     _put(db, key, dict(first, read_ms=event["read_ms"]))
 
@@ -67,17 +70,27 @@ def _reaction(db, scope, event, order):
     key = f"imsg-reaction:{target}:{sender}"
     previous = _metadata(db, key)
     version = [event["generation"], order]
-    if previous and previous["version"] >= version:
+    # An older add may arrive after a removal of a different reaction.
+    # Keep the newest add and each matching removal independently. Removing
+    # an add never restores the reaction that it originally replaced.
+    latest = previous["add"] if previous else []
+    if version <= latest:
         return
-    if previous and previous["item"]:
-        old = previous["item"]
-        if event["removed"] and (old["reaction"], old["emoji"]) != (event["reaction"], event["emoji"]):
-            _put(db, key, dict(previous, version=version))
+    symbol = hashlib.sha256((event["emoji"] or "").encode()).hexdigest()
+    removal = f"imsg-remove:{target}:{sender}:{event['reaction']}:{symbol}"
+    removed = _metadata(db, removal) or []
+    old = previous and previous["item"]
+    if event["removed"]:
+        if version <= removed:
             return
+        _put(db, removal, version)
+        if old and (old["reaction"], old["emoji"]) != (event["reaction"], event["emoji"]):
+            return
+    if old:
         _put(db, previous["shown"], None)
         _put(db, previous["recent"], None)
-    state = dict(version=version, item=None)
-    if not event["removed"]:
+    state = dict(add=latest if event["removed"] else version, item=None)
+    if not event["removed"] and version > removed:
         item = dict(reaction=event["reaction"], emoji=event["emoji"], sender=sender, target_guid=target)
         if event["target_from_me"]:
             matches = _candidates(db, scope, event["target_digest"], event["target_sent_ms"])
@@ -103,12 +116,17 @@ def receive(consumer, name):
     consumer.check_relay()
     event, digest, stamp = consumer.spool.feedback(name)
     guid, order = event["guid"], stamp["order"]
+    # A reaction has its own GUID. The same outgoing GUID can acquire a
+    # later Read timestamp, distinct from an identical retry of this one.
+    op = intake.operation_id(consumer.actor, guid)
+    if event["v"] == 4:
+        op = intake.operation_id(f"{consumer.actor}:read:{event['read_ms']}", guid)
 
     def payload(binding):
         return dict(binding, source_guid=guid, digest=digest, order=order)
 
     def recorded(db, binding):
-        prior = intake._previous(db, consumer.actor, KIND, payload(binding))
+        prior = intake._previous(db, consumer.actor, KIND, payload(binding), op=op)
         if prior and prior["stamp"] != stamp:
             intake.mismatch()
         return prior
@@ -121,20 +139,25 @@ def receive(consumer, name):
             binding, _ = intake._route(consumer.store, db, consumer.actor, "relay")
             if recorded(db, binding):
                 return False
-            direct = chats._direct(consumer.store, db, binding)
-            if event.get("from") is None:
-                require(event["alias"] == direct["alias"])
-                route = direct
-            else:
-                route = chats.route(db, direct, chats.wake_scope(db), event)
-            scope = _scope(db, route)
+            enrolled = _metadata(db, intake.REPLIES) is not None
+            if enrolled:
+                direct = chats._direct(consumer.store, db, binding)
+                if event.get("from") is None:
+                    require(event["alias"] == direct["alias"])
+                    route = direct
+                else:
+                    route = chats.route(db, direct, chats.wake_scope(db), event)
+                scope = _scope(db, route)
             require(consumer.spool.stamp(guid, order) == stamp)
-            if event["v"] == 4:
-                _read_receipt(db, scope, event)
-            else:
-                _reaction(db, scope, event, order)
+            # Intake may be enabled without reply enrollment. A durable skip
+            # keeps the bounded reader queue usable without granting access.
+            if enrolled:
+                if event["v"] == 4:
+                    _read_receipt(db, scope, event)
+                else:
+                    _reaction(db, scope, event, order)
             intake._record(consumer.store, db, consumer.actor, KIND, payload(binding),
-                           dict(stamp=stamp, prior_receipt=receipt))
+                           dict(stamp=stamp, prior_receipt=receipt, skipped=not enrolled), op=op)
             return True
 
         consumer.store._operator_write(write, "recorded", "private reply feedback")
@@ -186,7 +209,8 @@ def status(db, route, guid, records):
         for record in records:
             if record["status"] == "refused":
                 continue
-            if (record["at_ms"] < marker["at_ms"]
-                    or (guid, record["n"]) == (marker["guid"], marker["n"])):
+            same_time = record["at_ms"] == marker["at_ms"]
+            seq = _metadata(db, f"imsg-order:{guid}:{record['n']}") if same_time else None
+            if record["at_ms"] < marker["at_ms"] or (seq and seq <= marker["seq"]):
                 by_number[record["n"]]["read"] = "Read at " + reply._time(marker["read_ms"])
     return extra, by_number

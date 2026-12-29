@@ -101,7 +101,7 @@ final class Messages {
             try require(kind == "table", .unsupportedSchema)
             // Metadata qualification and body extraction must address the same
             // unique row. A user-defined ROWID can shadow SQLite's row key.
-            if ["message", "chat", "handle"].contains(table) {
+            if ["message", "chat", "handle", "chat_message_join"].contains(table) {
                 let shadow = try db.scalar("""
                     SELECT 1 FROM pragma_table_xinfo(?) WHERE lower(name)='rowid' AND
                         (upper(type)<>'INTEGER' OR pk<>1 OR hidden<>0 OR
@@ -295,7 +295,7 @@ final class Messages {
         AND m.date_edited=0 AND m.date_retracted=0 AND m.item_type=0 AND m.is_system_message=0
         AND typeof(m.cache_has_attachments)='integer' AND typeof(m.date)='integer' AND m.date>0
         AND typeof(m.guid)='text' AND length(CAST(m.guid AS BLOB))=36
-        AND (SELECT count(*) FROM chat_message_join WHERE message_id=m.ROWID)=1 \(extra)
+        AND (SELECT count(*) FROM chat_message_join membership WHERE membership.message_id=m.ROWID)=1 \(extra)
         """
     }
 
@@ -341,8 +341,8 @@ final class Messages {
 
     // Read state changes in place, independently of the ROWID batch. Pick
     // just the newest eligible advance, then open only its body by ROWID.
-    func latestRead(state: Checkpoint, policy: Policy, now: Int64,
-                    beforeRead: () throws -> Void) throws -> (Int64, Event?)? {
+    func latestRead(state: inout Checkpoint, policy: Policy, now: Int64,
+                    beforeRead: () throws -> Void) throws -> (Int64, Event)? {
         guard receipts, let cursor = state.read_ns else { return nil }
         let since = max(state.activation, now - 7 * retentionMS)
         let cutoff = (since - epochMS) * 1_000_000
@@ -365,30 +365,59 @@ final class Messages {
               AND m.date_read>CAST(? AS INTEGER) AND m.date_read>CAST(? AS INTEGER)
               AND m.date_read<CAST(? AS INTEGER) AND \(textConditions)
             """
-        // Do not walk all messages if the join has no date index. In the
-        // fallback both the join window and source row window are bounded.
-        var indexed = false
-        try db.rows("EXPLAIN QUERY PLAN " + query, arguments) { row in
-            let plan = String(cString: sqlite3_column_text(row, 3)).lowercased()
-            if plan.hasPrefix("search j ") && plan.contains("message_date>") { indexed = true }
+        let resume = state.readSearch
+        let below = resume.map {
+            " AND (m.date_read,m.date,m.ROWID)<(\($0.read),\($0.sent),\($0.row))"
+        } ?? ""
+        let order = " ORDER BY m.date_read DESC,m.date DESC,m.ROWID DESC LIMIT 1"
+        func plan(_ sql: String) throws -> [String] {
+            var steps = [String]()
+            try db.rows("EXPLAIN QUERY PLAN " + sql, arguments) { row in
+                steps.append(String(cString: sqlite3_column_text(row, 3)).lowercased())
+            }
+            return steps
         }
-        let window = indexed ? "" : """
-             AND j.ROWID > (SELECT max(ROWID) FROM chat_message_join) - 4096
-             AND m.ROWID > \(max(0, high - 4096))
-            """
-        var latest: (Int64, Event?)?
-        try db.rows(query + "\n" + window + " ORDER BY m.date_read DESC,m.date DESC,m.ROWID DESC LIMIT 1",
-                    arguments) { row in
+
+        var sql = query + below + order
+        var steps = try plan(sql)
+        if !steps.contains(where: { $0.hasPrefix("search j ") && $0.contains("message_date>") }) {
+            // An index on chat_id alone can still walk the entire conversation.
+            // Force the recent row-key window, then check the final ordered plan.
+            sql = query.replacingOccurrences(of: "join j ON", with: "join j NOT INDEXED ON") + "\n" + """
+                 AND j.ROWID > (SELECT max(ROWID) FROM chat_message_join) - 4096
+                 AND m.ROWID > \(max(0, high - 4096))
+                """ + below + order
+            steps = try plan(sql)
+        }
+        guard steps.contains(where: { $0.hasPrefix("search j ") }),
+              steps.contains(where: { $0.hasPrefix("search m ") && $0.contains("rowid=") }) else { return nil }
+        if !steps.contains(where: { $0.hasPrefix("search membership ") && $0.contains("message_id=") }) {
+            // Without a reverse lookup we can only prove chat uniqueness on
+            // a small table. Do not run a correlated scan against full history.
+            guard try db.scalar("SELECT 1 FROM chat_message_join LIMIT 1 OFFSET 4096") == nil
+                else { return nil }
+        }
+        var latest: (Int64, Event)?
+        var skipped: ReadSearch?
+        try db.rows(sql, arguments) { row in
             let ns = sqlite3_column_int64(row, 3)
-            latest = (ns, nil)
-            let sent = sqlite3_column_int64(row, 2) / 1_000_000 + epochMS
+            let sentNS = sqlite3_column_int64(row, 2)
+            let id = sqlite3_column_int64(row, 0)
+            let highest = resume?.highest ?? ns
+            skipped = ReadSearch(highest: highest, read: ns, sent: sentNS, row: id)
+            let sent = sentNS / 1_000_000 + epochMS
             let read = ns / 1_000_000 + epochMS
             guard sent > since, read > now - retentionMS, let key = string(row, 1, limit: 36),
                   validGUID(key) else { return }
             try beforeRead()
-            guard let words = try body(sqlite3_column_int64(row, 0), placeholder: false) else { return }
-            latest = (ns, Event(v: 4, guid: key, alias: policy.alias, from: nil, generation: policy.generation,
-                                sent_ms: sent, kind: "read", digest: hexHash(words), read_ms: read))
+            guard let words = try body(id, placeholder: false) else { return }
+            latest = (highest, Event(v: 4, guid: key, alias: policy.alias, from: nil,
+                                     generation: policy.generation, sent_ms: sent, kind: "read",
+                                     digest: hexHash(words), read_ms: read))
+        }
+        if latest == nil {
+            state.readSearch = skipped
+            if skipped == nil, let resume { state.read_ns = resume.highest }
         }
         return latest
     }

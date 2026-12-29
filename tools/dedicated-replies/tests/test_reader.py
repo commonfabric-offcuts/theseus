@@ -333,6 +333,142 @@ class Intake(unittest.TestCase):
         self.tick("expired", delta=DAY, expired=eligible, recovered=True, metadata=True)
         self.assertFalse(self.feedback())
 
+    def test_review_more_recent_photo_does_not_swallow_a_receipt(self):
+        self.enable_receipts()
+        self.activate()
+        key = self.outgoing(self.now + 1, self.now + 2)
+        self.outgoing(self.now + 3, self.now + 4, body="\ufffc", attachment=True, cache_has_attachments=1)
+        self.tick("ready")
+        self.assertFalse(self.feedback())
+        self.assertEqual(self.checkpoint()["read_ns"], 0)
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [key])
+        self.tick("ready", metadata=True)
+
+    def test_review_read_advance_on_same_guid_waits_for_prior_ack(self):
+        self.enable_receipts()
+        self.activate()
+        start = self.now + 2
+        key = self.outgoing(self.now + 1, start)
+        self.tick("ready")
+        later = self.now + 1
+        self.db.execute("UPDATE message SET date_read=? WHERE guid=?", (apple(later), key))
+        self.db.commit()
+        self.tick("ready")
+        self.assertEqual(self.checkpoint()["read_ns"], apple(start))
+        self.assertEqual(self.feedback()[key]["read_ms"], start)
+        write(self.acks / key, key.encode())
+        self.tick("ready")
+        self.assertEqual(self.feedback()[key]["read_ms"], later)
+        self.assertEqual(self.checkpoint()["read_ns"], apple(later))
+        self.tick("invalidReceipt", metadata=True)
+        self.assertEqual(list(self.feedback()), [key])
+        (self.acks / key).unlink()
+        write(self.acks / key, key.encode())
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.feedback())
+
+    def test_feedback_reader_to_hosted_status_and_next_wake(self):
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        repo = Path(__file__).resolve().parents[3]
+        with patch.object(sys, "path", [str(repo), str(repo / "tests"), *sys.path]):
+            import test_imessage_intake as fixture
+            from aim_next import imessage_reply as reply
+            from tools import imessage_reply_spool as wire
+
+        core = fixture.IntakeFixture()
+        self.addCleanup(core.doCleanups)
+        core.setUp()
+        reply.configure(core.store, person="owner", alias="sailor", recipient=HANDLE)
+        core.spool = replace(core.spool, root=self.queue.parent, group=self.queue.stat().st_gid)
+        relay = core.intake(fixture.RELAY)
+        assistant = core.intake(fixture.ASSISTANT)
+
+        self.enable_receipts()
+        self.activate()
+        source = self.append()
+        self.tick("ready")
+        words = "synthetic 👋🏽 reply"
+        with patch.object(wire, "_now_ms", lambda: self.now), patch.object(reply, "_now_ms", lambda: self.now):
+            relay.receive(source)
+            self.assertEqual(assistant.read(source), self.records()[source])
+            reply.reply(assistant, source, words, [], lambda *a, **k: "sent")
+            target = self.outgoing(self.now + 1, self.now + 2, body=words)
+            heart = self.react(target, date=apple(self.now + 3))
+            self.tick("ready", stop="after_event")
+            self.tick("ready")
+            self.assertEqual(set(self.feedback()), {heart, target})
+            before = core.sql("SELECT id FROM messages")
+            for _ in range(2):
+                with core.spool.directory("replies") as directory:
+                    fixture.scan(relay, directory)
+            self.assertEqual(core.sql("SELECT id FROM messages"), before)
+            self.tick("ready", metadata=True)
+            self.assertFalse(self.feedback())
+            self.assertEqual(list(self.records()), [source])
+            result = reply.status(assistant, source, lambda *a, **k: "sent")["messages"][0]
+            self.assertEqual(result["reactions"][0]["reaction"], "love")
+            self.assertIn("Read at ", result["read"])
+            another = self.append()
+            self.tick("ready")
+            relay.receive(another)
+            context = assistant.read(another)["reply_context"]
+            self.assertEqual(context["reactions"], result["reactions"])
+            self.assertEqual(context["read"], result["read"])
+            self.assertNotIn(words, str(core.sql("SELECT * FROM metadata")))
+
+    def test_feedback_old_checkpoint_stays_text_only_until_new_grant(self):
+        self.enable_receipts()
+        self.activate()
+        state = self.checkpoint()
+        self.assertEqual(state.pop("read_ns"), 0)
+        with sqlite3.connect(self.private / "state.sqlite3") as db:
+            db.execute("UPDATE state SET value=?", (json.dumps(state),))
+        target = self.outgoing(self.now + 1, self.now + 2)
+        self.react(target)
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.feedback())
+        self.assertNotIn("read_ns", self.checkpoint())
+        self.configure(generation=2)
+        self.activate()
+        self.react(target)
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.feedback())
+        fresh = self.outgoing(self.now + 1, self.now + 2)
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [fresh])
+
+    def test_feedback_large_join_needs_reverse_lookup_for_chat_uniqueness(self):
+        self.enable_receipts()
+        self.db.execute("DROP INDEX by_message")
+        self.db.executemany("INSERT INTO chat_message_join(chat_id,message_id) VALUES(2,?)",
+                            ((i,) for i in range(10000, 14097)))
+        self.db.commit()
+        self.activate()
+        key = self.outgoing(self.now + 1, self.now + 2)
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.feedback())
+        self.assertEqual(self.checkpoint()["read_ns"], 0)
+        self.db.execute("CREATE INDEX by_message ON chat_message_join(message_id)")
+        self.db.commit()
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [key])
+
+    def test_feedback_receipt_fallback_limits_rows_without_date_index(self):
+        self.enable_receipts()
+        self.db.execute("DROP INDEX recent")
+        self.activate()
+        self.outgoing(self.now + 1, self.now + 10)
+        # A gap in both ROWID windows simulates unrelated history without
+        # running a full catch-up or filling the private queue.
+        self.db.execute("INSERT INTO message(ROWID,service) VALUES(5000,'unrelated')")
+        self.db.execute("INSERT INTO chat_message_join(ROWID,chat_id,message_id) VALUES(5000,2,5000)")
+        fresh = self.outgoing(self.now + 2, self.now + 3)
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [fresh])
+
     def test_direct_and_group_share_cursor_and_distinguish_senders(self):
         chat = self.group_chat(members=(2, 1))
         self.approve(GROUP)
