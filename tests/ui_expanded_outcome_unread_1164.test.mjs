@@ -307,14 +307,14 @@ function badgeFixture(t, total, phone = false) {
   const { rail, outcome } = f, root = rail.ownRail(outcome);
   const topic = (id, n, extra) => ({ id, title: id, workspace_id: 'w1', list_position: 1, wait_counts: waits(n), ...extra });
   const page = (items, extra) => ({ instance_id: '1164-fixture', items, next_cursor: null, ...extra });
-  const check = n => {
+  const check = (n, header = total) => {
     const { waitingBadge, balloon } = outcome;
     const title = n === 1 ? '1 Ask waiting on you' : n + ' Asks waiting on you';
     assert.equal(waitingBadge.hidden, !n);
     assert.equal(waitingBadge.textContent, !n ? '' : n === 1 ? 'Ask' : n + ' Asks');
     assert.equal(waitingBadge.getAttribute('title'), n ? title : null);
     assert.equal(balloon.getAttribute('aria-label'), 'Trips, its page' + (n ? ', ' + title : ''));
-    assert.equal(rail.waitingCount.textContent, String(total));
+    assert.equal(rail.waitingCount.textContent, String(header));
     assert.deepEqual(f.reads, []);
   };
   return { ...f, root, topic, page, check };
@@ -401,5 +401,69 @@ test('2056 answering a visible Ask leaves the unseen one counted until its row l
     assert.equal(outcome.waitingBadge.textContent, 'Ask');
     finishAnswerFeedback(record, 'refused');
     rail.paintWaitingCount(); check(1);
+  }
+});
+
+for (const remaining of [0, 1]) test('2056 failed alias reopen keeps the Conversation Ask when home drops to ' + remaining, async t => {
+  const { rail, root, outcome, topic, page, check, data } = badgeFixture(t, remaining + 2);
+  const { folders } = outcome;
+  rail.refreshFolders = () => {};
+  folders.createActions = () => {};
+  const tree = [{ id: 'alias', name: 'Also', parent_id: null }];
+  const row = n => topic('a', n, { home: null, aliases: ['alias'] });
+  const home = n => {
+    root.pages.accept(page([row(n)], { folders: tree, conversation_topic: topic('chat', 1, { kind: 'conversation' }) }));
+    root.paint();
+    data[0] = { ...data[0], wait_counts: { questions: n + 1, to_accept: 0 } };
+    rail.paint();
+  };
+  home(remaining + 1);
+  const alias = folders.rows.get('alias');
+  alias.rail = rail.folderRail(outcome, alias);
+  let fail = false;
+  alias.rail.read = async () => {
+    if (fail) throw Error('Failed reopen.');
+    return page([{ ...row(remaining + 1), unread: 1 }]);
+  };
+  const open = async success => {
+    fail = !success;
+    folders.setOpen(alias, true);
+    assert.equal(await alias.rail.loading, success);
+    assert.equal(alias.rail.retry.hidden, success);
+  };
+  for (let pass = 0; pass < 2; pass++) {
+    await open(true);
+    check(1);
+    folders.setOpen(alias, false);
+    home(remaining);
+    check(1, remaining + 1);
+    await open(false);
+    assert.equal(alias.rail.links.get('a').querySelector('.rail-need').textContent, remaining ? '2 Asks' : 'Ask');
+    check(1, remaining + 1);
+    alias.rail.paint(); // A repaint of retained data is not a fresh read.
+    rail.filter = 'new'; rail.paint(); check(1, remaining + 1);
+    rail.filter = null;
+    folders.setOpen(alias, false);
+    home(remaining + 1);
+  }
+});
+
+test('2056 a fresh alias can raise or lower the count despite a later paint of older home data', t => {
+  const { rail, root, outcome, topic, page, check } = badgeFixture(t, 3);
+  const { folders } = outcome;
+  rail.refreshFolders = () => {};
+  folders.load = folders.createActions = () => {};
+  const tree = [{ id: 'alias', name: 'Also', parent_id: null }];
+  const copy = (n, version) => page([topic('a', n, { home: null, aliases: ['alias'] })], { folders: tree, commit_seq: version });
+  root.pages.accept(copy(0, 2)); root.paint();
+  const alias = folders.rows.get('alias');
+  alias.rail = rail.folderRail(outcome, alias);
+  folders.setOpen(alias, true);
+  for (const version of [3, 6]) {
+    alias.rail.pages.accept(copy(2, version)); alias.rail.paint(); check(1);
+    root.pages.accept(copy(0, version - 1)); root.paint(); check(1);
+    alias.rail.pages.accept(copy(1, version + 1)); alias.rail.paint(); check(2);
+    root.pages.accept(copy(2, version)); root.paint(); check(2);
+    root.pages.accept(copy(0, version + 2)); root.paint(); check(3);
   }
 });

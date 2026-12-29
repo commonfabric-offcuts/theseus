@@ -48,7 +48,7 @@ import { displayRead } from './read-notices.mjs';
 // it is still the page, and a run that has gone draws nothing.
 import { readTopicList, revealTopicGroup, bindPencilLink, isPencilClick, pencilTarget, TopicRail, TopicPages,
   WorkspacePages, reread, routeHref, topicTarget, paintRailPip, paintRailMarks, landsOnUnread, landsOnReply,
-  railBadges, validRailBadges, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR,
+  railBadges, validRailBadges, topicAskSnapshot, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR,
   hasReaderWait, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
@@ -87,20 +87,27 @@ export const waitingIn = item => validWaitCounts(item?.wait_counts)
 // Count the links actually drawn, including held rows and visible aliases.
 // Match the New filter in rails.css without forcing a style or layout read.
 function visibleTopicAsks(topics, onlyNew, feedback) {
-  const seen = new Map();
-  for (const link of topics.querySelectorAll('a[data-topic-asks]')) {
-    if (onlyNew && !link.querySelector('.rail-pip[data-lands],.unread-count')) continue;
+  const latest = new Map(), visible = new Map();
+  for (const link of topics.querySelectorAll('a[data-topic-id]')) {
+    const copy = topicAskSnapshot(link);
+    if (!copy) continue;
+    const id = link.dataset.topicId, prior = latest.get(id);
+    // A fresh zero can invalidate an old Ask even if New hides the home row.
+    // Some list responses have no watermark. Compare read order in that case.
+    const byVersion = prior?.version && copy.version && copy.version !== prior.version;
+    if (!prior || (byVersion ? copy.version > prior.version : copy.order > prior.order)) latest.set(id, copy);
+    if (!copy.asks || onlyNew && !link.querySelector('.rail-pip[data-lands],.unread-count')) continue;
     let node = link;
     while (node && node !== topics && !node.hidden &&
         !(node.tagName === 'DETAILS' && (!node.open || onlyNew))) node = node.parentElement;
-    if (node !== topics) continue;
-    const id = link.dataset.topicId;
-    // An optimistic answer can reach the aggregate before its row repaints.
-    const asks = Math.min(Number(link.dataset.topicAsks), feedback?.topicId === id ? feedback.remaining : Infinity);
-    seen.set(id, Math.max(seen.get(id) ?? 0, asks));
+    if (node === topics) visible.set(id, Math.max(visible.get(id) ?? 0, copy.asks));
   }
   let total = 0;
-  for (const n of seen.values()) total += n;
+  for (const [id, shown] of visible) {
+    // Never subtract more than a visible row shows or the latest read confirms.
+    const pending = feedback?.topicId === id ? feedback.remaining : Infinity;
+    total += Math.min(shown, latest.get(id).asks, pending);
+  }
   return total;
 }
 

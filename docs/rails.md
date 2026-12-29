@@ -65,8 +65,9 @@ stays beside the shortened name.
 A folded outcome shows its full Ask count beside the name. When the outcome
 is open, the balloon counts only Asks that no visible topic row shows. That
 includes Conversation, topics hidden by a filter or fold, and topics yet to
-load. A topic shown in several folders counts once. The pill disappears at
-zero. The header still counts all Asks.
+load. A topic shown in several folders counts once. If a folder fails to
+refresh, its old badge cannot subtract more than the latest topic count.
+The pill disappears at zero. The header still counts all Asks.
 
 With **One outcome at a time** on in Prefs, a reader with multiple outcomes
 can press initials to show just that tree. ⌘-click toggles one tree. A long touch opens
