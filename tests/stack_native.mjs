@@ -8532,7 +8532,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
           return longest?{x,y}:null;
         };
       })()`);
-      const down = { type:'pointerdown', trusted:true, root:ids.root, tab:true, pointer:'touch', metadata:true };
+      const down = { type:'pointerdown', trusted:true, root:ids.root, tab:true, metadata:true, pointer:'touch' };
       const click = { type:'click', trusted:true, root:ids.root, tab:true, metadata:true };
       const pair = [down, click, { ...down, count:true }, { ...click, count:true }];
       const tapDetails = async (preferred, expected) => {
