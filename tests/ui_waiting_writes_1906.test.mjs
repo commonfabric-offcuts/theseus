@@ -377,7 +377,12 @@ test('1906 message edits refuse a downgraded write before sending', async () => 
   const commands = [];
   const editing = new MessageEditWriting({ ...editOptions, store: await open(), api: { command: row => commands.push(row) } });
   editing.value = 'New words';
-  await editing.save();
+  const saving = editing.save();
+  // The fixture holds every put. Detect an unexpected write before waiting
+  // for the save, since no one will complete a downgraded transaction.
+  await tick();
+  assert.equal(writes.length, 0, 'a downgraded transaction must never reach put');
+  await saving;
   assert.match(editing.journalError, /Strict recovery durability/);
   assert.equal(editing.pending, null);
   assert.deepEqual(writes, []);
