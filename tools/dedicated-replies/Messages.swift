@@ -391,9 +391,13 @@ final class Messages {
         }
         guard steps.contains(where: { $0.hasPrefix("search j ") }),
               steps.contains(where: { $0.hasPrefix("search m ") && $0.contains("rowid=") }) else { return nil }
-        if !steps.contains(where: { $0.hasPrefix("search membership ") && $0.contains("message_id=") }) {
-            // Without a reverse lookup we can only prove chat uniqueness on
-            // a small table. Do not run a correlated scan against full history.
+        // An automatic index still scans every join row to build the lookup.
+        // Require a direct seek on a persistent index, or bound the whole table.
+        let reverseLookup = steps.contains { step in
+            (step.hasPrefix("search membership using covering index ") ||
+             step.hasPrefix("search membership using index ")) && step.hasSuffix(" (message_id=?)")
+        }
+        if !reverseLookup {
             guard try db.scalar("SELECT 1 FROM chat_message_join LIMIT 1 OFFSET 4096") == nil
                 else { return nil }
         }

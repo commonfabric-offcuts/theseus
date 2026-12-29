@@ -513,6 +513,31 @@ class Intake(unittest.TestCase):
         self.tick("ready")
         self.assertEqual(list(self.feedback()), [key])
 
+    def test_feedback_receipt_rejects_automatic_membership_index(self):
+        self.enable_receipts()
+        self.db.execute("DROP INDEX by_message")
+        # A populated history with planner statistics can turn a correlated
+        # scan into SEARCH ... USING AUTOMATIC COVERING INDEX. Building that
+        # temporary index still visits the whole join table.
+        self.db.executemany("INSERT INTO message(ROWID,date) VALUES(?,1)", ((i,) for i in range(1, 4098)))
+        self.db.execute("INSERT INTO chat_message_join SELECT 1,ROWID,date FROM message")
+        self.db.commit()
+        self.activate()
+        read = self.now + 2
+        key = self.outgoing(self.now + 1, read)
+        self.db.execute("ANALYZE")
+        self.db.commit()
+        self.tick("ready")
+        self.assertEqual(self.checkpoint()["read_ns"], 0)
+        self.assertFalse(self.feedback())
+        self.db.execute("CREATE INDEX by_message ON chat_message_join(message_id)")
+        self.db.commit()
+        self.tick("ready")
+        self.assertEqual(self.checkpoint()["read_ns"], apple(read))
+        self.assertEqual(list(self.feedback()), [key])
+        self.tick("ready", metadata=True)
+        self.assertEqual(list(self.feedback()), [key])
+
     def test_feedback_receipt_fallback_limits_rows_without_date_index(self):
         self.enable_receipts()
         self.db.execute("DROP INDEX recent")
