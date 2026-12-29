@@ -24,7 +24,11 @@
     --op-lift-low:0 6px 10px -6px rgb(0 0 0/.7);
     --op-notes:#000;--op-notes-ink:#e3eae7;--op-notes-hair:#1c2224;--op-notes-soft:#11181a;
   }
-  @media(prefers-color-scheme:light){#outcome-page[data-outcome-wide]{
+  /* Black owns all three sheets even when the system prefers light. */
+  :root[data-look=black] #outcome-page[data-outcome-wide]{
+    --op-sheet:var(--stack-sheet);--op-sheet-2:var(--stack-folder);--op-sheet-3:var(--stack-folder-deep);
+  }
+  @media(prefers-color-scheme:light){:root:not([data-look=black]) #outcome-page[data-outcome-wide]{
     --op-sheet:#fff;--op-sheet-2:#efede6;--op-sheet-3:#e6e3da;
     --op-lift:0 1px 0 rgb(84 70 42/.10),0 10px 18px -10px rgb(84 70 42/.28);
     --op-lift-up:0 1px 0 rgb(84 70 42/.12),0 14px 22px -10px rgb(84 70 42/.32);--op-lift-low:0 4px 8px -5px rgb(84 70 42/.25);
@@ -45,7 +49,15 @@
   #outcome-page[data-outcome-wide] #loop-panel{grid-area:loop}
   #outcome-page[data-outcome-wide] #problems-panel{grid-area:problems}
   #outcome-page[data-outcome-wide] #page-here:not([hidden]){grid-column:1/-1;grid-row:3;z-index:1;background:var(--paper)}
-  #outcome-page[data-outcome-wide] :is(#outcome-standing,#also-waiting){display:none!important}
+  /* The owner’s ended line occupies the former Complete / Archive slot.
+     The ended card can also offer a retry if the light could not be read. */
+  #outcome-page[data-outcome-wide] :is(#outcome-standing,#also-waiting){display:none}
+  #outcome-page[data-outcome-wide] .tg-card > #outcome-standing[data-standing-row]:not([hidden]){
+    display:block;margin:.1rem 0 .6rem;padding:0;border:0;border-radius:0;background:none}
+  #outcome-page[data-outcome-wide] #outcome-standing .standing-last.with-end{
+    margin:0;align-items:center;gap:0 .35em;font-size:.85rem;overflow-wrap:anywhere}
+  #outcome-page[data-outcome-wide] #outcome-standing .end-summary::before{content:attr(data-words) ' ·'}
+  #outcome-page[data-outcome-wide] #outcome-standing .end-word{max-width:100%;white-space:normal}
   #outcome-page[data-outcome-wide] :is(#topic-navigation,#outcome-tools,#outcome-agents,#outcome-tags,#outcome-references)>.rail-heading{display:flex;align-items:center;justify-content:space-between;min-height:1.6rem;margin:0 0 .45rem;padding:0 .1rem}
   #outcome-page[data-outcome-wide] :is(#topics-heading,#tools-heading,#outcome-agents-heading,#outcome-tags-heading){margin:0;font-size:.66rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--op-quiet)}
   #outcome-page[data-outcome-wide] .rail-heading .notebook-create:not(.notebook-window-create){width:1.6rem;height:1.6rem;min-height:0;min-width:0;opacity:.7}
@@ -54,7 +66,7 @@
   #outcome-page[data-outcome-wide] .rail-heading .notebook-create svg{width:.85rem;height:.85rem}
   #outcome-page[data-outcome-wide] .outcome-topic-cards{padding-top:.1rem}
   #outcome-page[data-outcome-wide] .outcome-topic-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,15.5rem),1fr));gap:1.15rem .95rem;isolation:isolate}
-  #outcome-page[data-outcome-wide] .outcome-topic-card{position:relative;display:flex;flex-direction:column;gap:.45rem;min-height:8.2rem;padding:.8rem .9rem .7rem;border:0;border-radius:.6rem;background:var(--op-sheet);box-shadow:var(--op-lift);overflow-wrap:anywhere;transition:transform .12s,box-shadow .12s,opacity .15s}
+  #outcome-page[data-outcome-wide] .outcome-topic-card{--op-quiet:color-mix(in srgb,var(--ink) 66%,transparent);position:relative;display:flex;flex-direction:column;gap:.45rem;min-height:8.2rem;padding:.8rem .9rem .7rem;border:0;border-radius:.6rem;background:var(--op-sheet);box-shadow:var(--op-lift);overflow-wrap:anywhere;transition:transform .12s,box-shadow .12s,opacity .15s}
   #outcome-page[data-outcome-wide] .outcome-topic-card:hover{transform:translateY(-1px);box-shadow:var(--op-lift-up)}
   #outcome-page[data-outcome-wide] .outcome-topic-card:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
   #outcome-page[data-outcome-wide] .outcome-topic-card[data-sheets="1"]{margin-bottom:.3rem}
@@ -62,11 +74,13 @@
   #outcome-page[data-outcome-wide] .outcome-topic-card:is([data-sheets="1"],[data-sheets="2"])::after{content:"";position:absolute;z-index:-1;left:.5rem;right:.5rem;bottom:-.38rem;height:1rem;border-radius:0 0 .55rem .55rem;background:var(--op-sheet-2);box-shadow:var(--op-lift-low)}
   #outcome-page[data-outcome-wide] .outcome-topic-card[data-sheets="2"]::before{content:"";position:absolute;z-index:-2;left:1rem;right:1rem;bottom:-.72rem;height:1rem;border-radius:0 0 .5rem .5rem;background:var(--op-sheet-3)}
   #outcome-page[data-outcome-wide] .outcome-topic-title{display:block;font-size:.92rem;font-weight:620;line-height:1.32;color:var(--ink)}
-  #outcome-page[data-outcome-wide] .outcome-topic-card:has(.unread-count) .outcome-topic-title{font-weight:700}
+  #outcome-page[data-outcome-wide] .outcome-topic-card[data-unread] .outcome-topic-title{font-weight:700}
   #outcome-page[data-outcome-wide] .outcome-topic-title :is(.topic-work,.topic-state){display:none}
   #outcome-page[data-outcome-wide] .outcome-topic-title .unread-count{margin-left:.35rem;vertical-align:.08rem}
   #outcome-page[data-outcome-wide] .outcome-topic-latest:not([hidden]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:.78rem;line-height:1.42;color:var(--op-quiet)}
-  #outcome-page[data-outcome-wide] .outcome-topic-latest .who{font-weight:650;color:var(--op-author,var(--ink))}
+  #outcome-page[data-outcome-wide] .outcome-topic-latest .who{font-weight:650;color:color-mix(in srgb,var(--op-author,var(--ink)) 75%,var(--ink))}
+  :root[data-look=black] #outcome-page[data-outcome-wide] .outcome-topic-latest .who,
+  #outcome-page[data-outcome-wide] .outcome-topic-card[data-folder-selected] .who{color:var(--ink)}
   #outcome-page[data-outcome-wide] .outcome-topic-latest.person .who{color:var(--ink)}
   #outcome-page[data-outcome-wide] .outcome-topic-latest .who:has(>.delegated-for){color:var(--ink)}
   #outcome-page[data-outcome-wide] .outcome-topic-latest:not(.person) .who>.delegated-for{background:var(--agent-tag);border-color:transparent}

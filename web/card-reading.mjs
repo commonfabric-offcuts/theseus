@@ -154,8 +154,12 @@ function placeReplyTip(arrow) {
 // the arrow is a part of it that the card's own click handler sends to go; a
 // screen reader hears the words with the card's.
 export function paintReading(card, item, { read, quiet, go }) {
-  if (read) card.dataset.read = ''; else delete card.dataset.read;
-  if (quiet) card.dataset.talk = 'agents'; else delete card.dataset.talk;
+  if (read) {
+    if (card.dataset.read !== '') card.dataset.read = '';
+  } else if (Object.hasOwn(card.dataset, 'read')) delete card.dataset.read;
+  if (quiet) {
+    if (card.dataset.talk !== 'agents') card.dataset.talk = 'agents';
+  } else if (Object.hasOwn(card.dataset, 'talk')) delete card.dataset.talk;
   let arrow = card.querySelector('.replied-mark');
   if (!item.replied) { arrow?.remove(); return; }
   if (!arrow) {
@@ -173,7 +177,7 @@ export function paintReading(card, item, { read, quiet, go }) {
     line.insertBefore(arrow, update);
   }
   const sent = item.replied.sent_ms ?? null, words = repliedWords(sent);
-  arrow.dataset.reply = item.replied.id;
+  if (arrow.dataset.reply !== item.replied.id) arrow.dataset.reply = item.replied.id;
   const shown = arrow.querySelector('.replied-words');
   if (shown.textContent !== words) shown.textContent = words;
   arrow.onpointerdown = event => { arrow.dataset.pointer = event.pointerType; };

@@ -38,7 +38,12 @@ export const GLYPH_OF = Object.freeze({
   'People settings': 'settings', 'Agent settings': 'settings',
 });
 // Items whose words carry a number or a section's name.
-const NAMED = [[/^Awaiting .+’s new cover$/, 'refresh'], [/^Copy Link to Revision \d+$/, 'link'], [/^Move to \S.*$/, 'moveto'], [/^Set aside to \S.*…$/, 'moveto']];
+const NAMED = [
+  [/^Archive dossier$/, 'archive'],
+  [/^Bring back(?: dossier|: (?:1 message|(?:[2-9]|[1-9]\d+) messages))$/, 'back'],
+  [/^Awaiting .+’s new cover$/, 'refresh'], [/^Copy Link to Revision \d+$/, 'link'],
+  [/^Move to \S.*$/, 'moveto'], [/^Set aside to \S.*…$/, 'moveto'],
+];
 
 // The glyph the item with these words carries, or null for words no menu offers.
 export const glyphOf = label => (Object.hasOwn(GLYPH_OF, label) ? GLYPH_OF[label] : NAMED.find(([words]) => words.test(label))?.[1] ?? null);
@@ -252,7 +257,7 @@ export const misplaced = rows => rows.flatMap(row => {
     const name=row.key==='Copy Link'?'Copy link':row.label+(row.keys?' '+row.keys:'');
     if(row.ariaLabel!==name||row.title!==name)wrong.push('missing mark name or key');
     if(row.key!=='Copy Link'){
-      const on=String(['Unstar','Mark read','Bring back'].includes(row.label));
+      const on=String(['Unstar','Mark read','Bring back'].includes(row.label)||row.key==='aside'&&expectedGlyph(row)==='back');
       if(row.pressed!==on||row.checked!==on)wrong.push('incorrect offered mark state');
     }
     if(row.coarse&&r.height<44)wrong.push('undersized coarse mark');

@@ -53,6 +53,28 @@ class SnoozeCase(ReaderCase):
                 del rows[key]
         return rows
 
+    def test_exposure_rereads_an_ask_when_its_snooze_expires_without_a_commit(self):
+        ask = self.ask(asked=["owner"])
+        self.committed(self.snooze(ask))
+        seen = []
+        read = self.store._view_topic_messages
+
+        def capture(db, actor, args):
+            page = read(db, actor, args)
+            question = next(item["question"] for item in page["items"] if item["id"] == ask)
+            seen.append("snoozed" in question)
+            return page
+
+        def expire():
+            clock.time.return_value = (self.until + 1) / 1000
+
+        with patch("aim_next.delivery.time") as clock, patch.object(self.store, "_view_topic_messages", capture):
+            clock.time.return_value = (self.until - 1) / 1000
+            page = self.store._view("agent-b", "topic_messages", {"topic_id": "t1"}, between=expire)
+        self.assertNotIn("error", page, page)
+        self.assertEqual(seen, [True, False])
+        self.assertNotIn("snoozed", next(item["question"] for item in page["items"] if item["id"] == ask))
+
     def test_only_a_waiting_human_can_snooze_with_a_bounded_deadline(self):
         ask = self.ask(asked=["owner", "agent-b"])
         self.rejected(self.snooze(ask, "agent-b"), "NOT_WAITING")

@@ -3,6 +3,8 @@ import test from 'node:test';
 import { ReadThrough, sightingArgs } from '../web/read-through.mjs';
 import { paintCardWords } from '../web/message-card-content.mjs';
 import { configureCoverRefresh } from '../web/cover-refresh.mjs';
+import { clock } from '../web/times.mjs';
+import { returnIntent } from '../web/pane-keys.mjs';
 import { TopicPins } from '../web/topic-pins.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
@@ -242,6 +244,181 @@ function renderedPins(t, records, messages) {
     : read(name, args, options);
   return f;
 }
+
+async function updatePin(t, kind = 'cover') {
+  const at = new Date(2026, 10, 19, 14, 14).getTime();
+  const now = clock.now;
+  clock.now = () => at;
+  const cover = { writer: 'guide', by: 'guide', root_id: 'one', revision: 1, stands: 'Open at ten.', waiting: [] };
+  const item = { id: 'one', topic_id: topic, revision: 1, body: 'A walk', author_kind: kind === 'cover' ? 'human' : 'agent',
+    author_id: kind === 'cover' ? 'reader' : 'guide', stack_position: { root_id: 'one' }, acts: { cover } };
+  const f = renderedPins(t, [source('one', { kind, agent_writer: 'guide' })], () => ({ items: [item] }));
+  const { pins } = f, doc = pins.doc, sent = [], kept = new Map();
+  const bootstrap = { ...pins.bootstrap, instance_id: crypto.randomUUID(), authority: { authority_id: 'local', authority_epoch: 1 } };
+  doc.defaultView = { requestAnimationFrame() {}, localStorage: {
+    getItem: key => kept.get(key), setItem: (key, value) => kept.set(key, value), removeItem: key => kept.delete(key),
+  } };
+  doc.querySelectorAll = selector => pins.host.querySelectorAll(selector);
+  let choices;
+  pins.openMenu = ({ items }) => { choices = items; };
+  configureCoverRefresh(() => ({ bootstrap, changed() {}, api: { command: envelope => {
+    const wait = Promise.withResolvers();
+    sent.push({ envelope, ...wait });
+    return wait.promise;
+  } } }));
+  t.after(() => { clock.now = now; configureCoverRefresh(null); });
+  await pins.start();
+  const [row] = pins.rows.values();
+  assert.equal(row.host.querySelector('.topic-pin-update'), null);
+  await row.button.onclick();
+  const more = row.head.querySelector('.topic-pin-menu');
+  const menu = () => {
+    pins.menu(row, more);
+    return choices.find(choice => choice.label === 'Ask for update');
+  };
+  const face = () => row.head.querySelector('.topic-pin-update');
+  const button = face();
+  assert.ok(button, 'an eligible panel exposes the action on its face');
+  assert.equal(row.head.children[row.head.children.indexOf(more) - 1], button);
+  // The same store also keeps the panel's fold preference.
+  const saved = () => JSON.parse(kept.get(button.dataset.coverRefresh) ?? 'null');
+  return { ...f, doc, row, button, face, menu, cover, item, sent, saved, at };
+}
+
+for (const kind of ['cover', 'message']) test('2051 ' + kind + ' pin shares a timed request and exact retry with its menu twice', async t => {
+  const { pins, row, button, face, menu, cover, item, sent, saved, at, calls } = await updatePin(t, kind);
+  const isCover = kind === 'cover', revision = isCover ? 'cover_revision' : 'message_revision';
+  const reads = calls.length;
+  for (const pass of [1, 2]) {
+    assert.equal(button.text, 'Ask for update');
+    assert.equal(button.disabled, false);
+    assert.equal(menu().awaiting, false);
+    const start = pass === 1 ? button.onclick() : menu().act();
+    assert.equal(button.text, 'Asked · 2:14 PM');
+    assert.equal(button.disabled, true);
+    assert.equal(menu().awaiting, true);
+    await button.onclick();
+    await menu().act();
+    assert.equal(sent.length, 2 * pass - 1);
+    const { envelope, reject } = sent.at(-1);
+    assert.equal(envelope.kind, isCover ? 'stack.cover_refresh' : 'message.refresh');
+    assert.equal(envelope.expected[revision], pass);
+    assert.deepEqual(envelope.target, { message_id: 'one' });
+    reject(Error('Interrupted'));
+    await start;
+    assert.equal(button.text, 'Not sent · Try again');
+    assert.equal(button.disabled, false);
+    assert.deepEqual(saved(), envelope);
+    const retry = pass === 1 ? menu().act() : button.onclick();
+    assert.deepEqual(sent.at(-1).envelope, envelope);
+    assert.equal(button.disabled, true);
+    const refresh = { by: 'reader', recipient: 'guide', operation_id: envelope.operation_id, request_id: 'request-' + pass,
+      observed_revision: pass, state: 'pending', at_ms: at + 60000 };
+    sent.at(-1).resolve({ ...envelope, status: 'committed', recorded: true, result: { refresh, refresh_revision: 2 * pass - 1 } });
+    await retry;
+    assert.equal(saved(), null);
+    assert.equal(button.text, 'Asked · 2:15 PM', 'Core time supersedes the local press time');
+    assert.equal(button.disabled, true);
+    pins.paintPanel(row, null, () => true);
+    assert.equal(face(), button);
+    assert.equal(button.text, 'Asked · 2:15 PM', 'a stale panel read does not revive the action');
+    const done = { ...refresh, state: 'completed', completed_by: 'guide', completed_ms: at + 120000, completed_revision: pass + 1 };
+    if (isCover) Object.assign(cover, { revision: pass + 1, refresh: done, refresh_revision: 2 * pass });
+    else {
+      item.revision++;
+      item.acts = { message_refresh: done, message_refresh_revision: 2 * pass };
+    }
+    pins.paintPanel(row, null, () => true);
+    assert.equal(face(), button);
+    assert.equal(button.text, 'Ask for update');
+    assert.equal(button.disabled, false);
+    assert.equal(sent.length, 2 * pass);
+  }
+  assert.equal(calls.length, reads, 'no additional reads to paint or send');
+});
+
+test('2051 a completed cover arriving before its receipt frees the control and a late answer cannot clear the next send', async t => {
+  const { pins, row, button, sent, cover, at } = await updatePin(t);
+  const first = button.onclick();
+  const refresh = { state: 'pending', operation_id: sent[0].envelope.operation_id, request_id: 'first', by: 'reader',
+    recipient: 'guide', observed_revision: 1, at_ms: at };
+  Object.assign(cover, { refresh_revision: 2, revision: 2, refresh: { ...refresh, state: 'completed',
+    completed_by: 'guide', completed_revision: 2, completed_ms: at + 1000 } });
+  pins.paintPanel(row, null, () => true);
+  assert.equal(button.text, 'Ask for update');
+  assert.equal(button.disabled, false);
+  const second = button.onclick();
+  assert.equal(sent.length, 2);
+  sent[0].resolve({ ...sent[0].envelope, status: 'committed', recorded: true, result: { refresh, refresh_revision: 1 } });
+  await first;
+  assert.equal(button.disabled, true);
+  assert.equal(button.text, 'Asked · 2:14 PM');
+  await button.onclick();
+  assert.equal(sent.length, 2);
+  sent[1].reject(Error('Interrupted'));
+  await second;
+  assert.equal(button.text, 'Not sent · Try again');
+});
+
+test('2051 Return activates the focused pin update button even after pointer use', () => {
+  const target = { matches: query => query.split(', ').includes('.topic-pin-update'), closest: () => null };
+  const doc = { activeElement: target, querySelector: () => null };
+  const feed = { contains: () => false, querySelectorAll: () => [] };
+  assert.equal(returnIntent({ key: 'Enter', target }, doc, feed, undefined, false), null);
+});
+
+test('2051 an ordinary message edit keeps an unverified send busy through a late refusal', async t => {
+  const { pins, row, button, menu, sent, item, saved } = await updatePin(t, 'message');
+  const first = button.onclick();
+  item.revision++;
+  item.acts = {};
+  pins.paintPanel(row, null, () => true);
+  assert.equal(button.disabled, true);
+  assert.equal(button.text, 'Asked · 2:14 PM');
+  assert.equal(menu().awaiting, true);
+  await button.onclick();
+  await menu().act();
+  assert.equal(sent.length, 1);
+  const { envelope, resolve } = sent[0];
+  assert.deepEqual(saved(), envelope);
+  resolve({ ...envelope, status: 'rejected', recorded: true, error: { message: 'Edited' } });
+  await first;
+  assert.equal(button.disabled, false);
+  assert.equal(button.text, 'Not sent · Try again');
+  assert.equal(menu().awaiting, false);
+  assert.equal(saved(), null);
+  const retry = button.onclick();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].envelope.expected.message_revision, 2);
+  assert.notEqual(sent[1].envelope.operation_id, envelope.operation_id);
+  sent[1].reject(Error('Interrupted'));
+  await retry;
+});
+
+test('2051 a refused pin request retries with a new operation and a stale button cannot send', async t => {
+  const { pins, button, face, sent, saved, row } = await updatePin(t);
+  const first = button.onclick();
+  sent[0].resolve({ ...sent[0].envelope, status: 'rejected', recorded: true, error: { message: 'Closed' } });
+  await first;
+  assert.equal(button.text, 'Not sent · Try again');
+  assert.equal(saved(), null);
+  const retry = button.onclick();
+  assert.notEqual(sent[0].envelope.operation_id, sent[1].envelope.operation_id);
+  sent[1].reject(Error('Interrupted'));
+  await retry;
+  pins.canUpdate = () => false;
+  await button.onclick();
+  pins.updatePermissions();
+  assert.equal(face(), null);
+  pins.canUpdate = () => true;
+  pins.updatePermissions();
+  assert.equal(face().text, 'Not sent · Try again');
+  const stale = face();
+  pins.changed();
+  assert.deepEqual(row.head.children, [row.fold]);
+  await stale.onclick();
+  assert.equal(sent.length, 2);
+});
 
 test('the cover update action follows its writer even when a person opened the dossier', async t => {
   const cover = { writer: 'guide', by: 'guide', root_id: 'one', revision: 3, stands: 'Open at ten.', waiting: [] };
@@ -961,4 +1138,185 @@ test('1665 alias Unpin shares the strip request and notice, and Undo uses the ne
   assert.equal(notices[0].querySelector('[role=status]').text, 'Unpinned.');
   await notices[0].querySelector('button').onclick();
   assert.deepEqual(writes.at(-1), [8, true]);
+});
+
+test('2077 only affected arrivals and private delivery or mark changes schedule a pin read', async t => {
+  const { pins } = setup(t, [source('pinned')]);
+  await pins.start();
+  assert.ok(pins.watchMessages());
+  for (const item of [
+    { resource_kind: 'file_carriers', resource_id: 'another' },
+    { resource_kind: 'edit_session', resource_id: 'different' },
+    { resource_kind: 'reaction', resource_id: 'different', pin_hit: false },
+    { resource_kind: 'delivery', resource_id: 'd1', version: 1, pin_hit: false },
+    { resource_kind: 'delivery', resource_id: 'd1', version: 2, pin_hit: false },
+    { resource_kind: 'mark', resource_id: 'other', topic_id: topic, pin_hit: false },
+    { resource_kind: 'acts', resource_id: topic, pin_hit: false },
+    { resource_kind: 'delivery', resource_id: 'd2', topic_id: 'another', pin_hit: true },
+    { resource_kind: 'topic', resource_id: topic },
+    { resource_kind: 'waiting', resource_id: topic },
+    { resource_kind: 'whisper', resource_id: topic },
+    { resource_kind: 'workspace', resource_id: 'another' },
+  ]) pins.changed(item);
+  pins.arrived([{ id: 'elsewhere', stack_position: { root_id: 'other' } }]);
+  assert.ok(!pins.timer);
+  for (const kind of ['delivery', 'mark', 'question', 'acts', 'reaction']) {
+    pins.changed({ resource_kind: kind, resource_id: kind === 'acts' ? topic : 'off-page', pin_hit: true });
+    assert.ok(pins.timer);
+    clearTimeout(pins.timer);
+    pins.timer = null;
+  }
+  pins.arrived([{ id: 'own-reply', stack_position: { root_id: 'pinned' } }]);
+  assert.ok(pins.timer);
+});
+
+test('2077 an older summary cannot restore a masked rail after a move or access change', async t => {
+  const { pins } = setup(t, [source('one')]);
+  const updates = [];
+  pins.rail = { update: items => updates.push(items.map(pin => pin.id)), mask: () => updates.push('masked'), clear() {} };
+  await pins.start();
+  const original = pins.read;
+  for (const kind of ['participation', 'dossier_move']) {
+    let complete;
+    pins.read = () => new Promise(resolve => { complete = resolve; });
+    const stale = pins.refresh();
+    pins.changed({ resource_kind: kind, resource_id: topic });
+    assert.equal(updates.at(-1), 'masked');
+    complete({ instance_id: instance, topic_id: topic, pins: [source('older')] });
+    assert.equal(await stale, false);
+    assert.equal(updates.at(-1), 'masked');
+    clearTimeout(pins.timer);
+    pins.timer = null;
+    pins.read = original;
+    await pins.refresh();
+    assert.deepEqual(updates.at(-1), ['one']);
+  }
+});
+
+test('2077 an overflow rail action targets its original identity only while both pins are current', async t => {
+  const { pins, host, calls } = setup(t, Array.from({ length: 8 }, (_, i) => source(String(i))));
+  await pins.start();
+  const row = [...pins.rows.values()].at(-1);
+  assert.equal(row.host.hidden, true);
+  const opening = source(row.pin.id, { kind: 'message' });
+  pins.rows.set(JSON.stringify([opening.id, 'message', null]), { pin: opening });
+  let actions, active = true;
+  pins.openMenu = ({ items }) => { actions = items; };
+  pins.railMenu(row.pin, host, null, { opening, open() {}, current: () => active });
+  assert.deepEqual(actions.slice(-2).map(item => item.label), ['Unpin dossier', 'Unpin message']);
+  active = false;
+  for (const item of actions.slice(-2)) await item.act();
+  assert.equal(calls.length, 1);
+  pins.rows.delete(JSON.stringify([opening.id, 'message', null]));
+  active = true;
+  await actions.at(-1).act();
+  assert.equal(calls.length, 1);
+});
+
+test('2077 a removal during the first read discards stale rows and schedules a replacement', async t => {
+  const { pins, calls } = setup(t, [source('survivor')]);
+  const read = pins.read;
+  let finish;
+  pins.read = () => new Promise(resolve => { finish = resolve; });
+  const first = pins.start();
+  pins.changed({ resource_kind: 'removal', resource_id: 'gone' });
+  pins.read = read;
+  finish({ instance_id: instance, topic_id: topic, pins: [source('gone')] });
+  assert.equal(await first, false);
+  assert.equal(pins.rows.size, 0);
+  await new Promise(resolve => setTimeout(resolve, 220));
+  assert.equal(calls.length, 1);
+  assert.deepEqual([...pins.rows.values()].map(row => row.pin.id), ['survivor']);
+});
+
+test('2077 a masked read can be retried and a refusal clears both surfaces', async t => {
+  const { RailPins } = await import('../web/rail-pins.mjs');
+  const { pins, items } = setup(t, [source('old')]);
+  const doc = pins.doc, create = doc.createElement;
+  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc, style: {} });
+  const rail = pins.rail = new RailPins({ doc, current: pins.current, changed() {} });
+  await pins.start();
+  assert.equal(rail.items[0].pin.id, 'old');
+  const read = pins.read;
+  pins.changed({ resource_kind: 'withdrawal', resource_id: 'old' });
+  assert.equal(rail.rows.size, 0);
+  clearTimeout(pins.timer);
+  pins.timer = null;
+  pins.read = async () => { throw new TypeError('Offline'); };
+  assert.equal(await pins.refresh(), false);
+  assert.equal(rail.list.children.length, 0);
+  assert.equal(rail.more.textContent, 'Pinned rows did not load. Try again.');
+  assert.equal(rail.more.hidden, false);
+  items.clear();
+  items.set('current', source('current'));
+  pins.read = read;
+  assert.ok(await rail.more.onclick());
+  assert.equal(rail.items[0].pin.id, 'current');
+  assert.equal(rail.more.hidden, true);
+  pins.read = async () => ({ error: { code: 'FORBIDDEN' } });
+  await pins.refresh();
+  assert.equal(rail.section.hidden, true);
+  assert.equal(rail.rows.size, 0);
+  assert.equal(pins.rows.size, 0);
+  assert.ok(pins.abort.signal.aborted);
+});
+
+test('2077 a hidden attachment can return on its own edit closing without watching unrelated drafts', async t => {
+  const { pins } = setup(t);
+  const read = pins.read;
+  pins.read = async (...args) => ({ ...await read(...args), has_attachment_pins: true });
+  await pins.start();
+  assert.ok(pins.watchMessages());
+  pins.changed({ resource_kind: 'edit_session', resource_id: 'other', pin_hit: false });
+  pins.changed({ resource_kind: 'file_carriers', resource_id: 'other-topic' });
+  assert.ok(!pins.timer);
+  pins.changed({ resource_kind: 'edit_session', resource_id: 'carrier', pin_hit: true });
+  assert.ok(pins.timer);
+});
+
+test('2077 an unclassified thumb or receipt cannot refresh a page-only topic', async t => {
+  const page = { id: 'note', kind: 'page', title: 'Notes', scope_kind: 'topic', scope_id: topic,
+    revision: 1, excerpt: 'First draft', edited_ms: 12345 };
+  const { pins, calls } = setup(t, [page]);
+  assert.ok(await pins.start());
+  assert.equal(pins.watchMessages(), false);
+  for (const kind of ['reaction', 'delivery', 'mark', 'edit', 'removal', 'withdrawal', 'question']) {
+    pins.changed({ resource_kind: kind, resource_id: 'elsewhere', version: 1 });
+    assert.ok(!pins.timer, kind);
+  }
+  await new Promise(resolve => setTimeout(resolve, 220));
+  assert.equal(calls.length, 1);
+  pins.changed({ resource_kind: 'memory', resource_id: page.id });
+  assert.ok(pins.timer, 'the page itself must stay current');
+});
+
+test('2077 Wiki archive and restore recheck open receipt cards without reading the rail', async t => {
+  const receipt = { wiki_id: 'routes', topic_id: topic, name: 'Routes' };
+  let wiki = receipt;
+  const reads = [];
+  const { pins, calls } = renderedPins(t, [source('a', { kind: 'message' }), source('folded')], args => {
+    reads.push(args.message_ids);
+    return { items: [{ id: 'a', topic_id: topic, body: 'Routes', author_id: 'writer', revision: 1,
+      stack_position: { root_id: 'a' }, ...(wiki && { wiki_done: wiki }) }] };
+  });
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  const change = { resource_kind: 'topic_knowledge', resource_id: topic };
+  pins.changed({ ...change, resource_id: 'other' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reads.splice(0), [['a']]);
+  for (wiki of [undefined, receipt]) {
+    pins.changed(change);
+    pins.changed(change);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(reads.splice(0), [['a']]);
+    assert.equal(row.items.get('a').wiki_done, wiki);
+  }
+  pins.changed(change);
+  pins.close(row);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reads, []);
+  assert.equal(calls.length, 1);
+  assert.ok(!pins.timer);
 });

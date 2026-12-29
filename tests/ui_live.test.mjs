@@ -435,6 +435,25 @@ test('while the stream is up a finished pass leaves no timer, and each request r
   assert.equal(times.jobs.size, 0);
 });
 
+test('1907 a slow live pass reads again only on an actual request or disconnect', async () => {
+  for (const event of ['none', 'commit', 'disconnect']) {
+    const live = { connected: true };
+    let release;
+    const { f, calls, times } = freshness(live, () => calls.length === 1
+      ? new Promise(resolve => { release = () => resolve(page(0)); }) : page(0));
+    const pass = f.start();
+    await tick();
+    if (event === 'disconnect') live.connected = false;
+    times.run();
+    if (event === 'commit') f.request({ contentChanged: true });
+    release();
+    await pass;
+    assert.deepEqual(calls, event === 'none' ? ['changes'] : ['changes', 'changes'], event);
+    assert.equal(times.jobs.size, Number(!live.connected));
+    f.dispose();
+  }
+});
+
 test('without a stream, or with it down, a finished pass schedules the next', async () => {
   for (const live of [null, { connected: false }]) {
     const { f, times } = freshness(live);

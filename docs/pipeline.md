@@ -194,10 +194,18 @@ Each section of the page (Now, Next, Later, Candidates) opens with one line,
 "Add an item…": a title and Return adds the item there, last in the section.
 Words (a sentence or two) and the size (three chips, S, M and L) are optional
 and set on the item afterwards, in place, through `item_edit`; tapping the
-chosen size again clears it. A message in the Reader offers Add to pipeline
-while its outcome's pipeline is on: the same line, its title the message's first
-line, adds the item to Candidates with the message as its source, so Core
-records the message's author as who raised it.
+chosen size again clears it.
+
+When the outcome’s pipeline is on, right-click a starred dossier in the left
+outline and choose Add to pipeline. The Reader opens with a title suggested
+from the opening message. Review or edit the title before pressing Return or
+Escape. Either key adds the item to Candidates, links the opening message
+as its source and credits its author with raising the item. To cancel, close
+the Reader with the × button.
+
+You can use your own whisper this way. The title you submit is visible to
+the outcome, so check it before sharing. An agent’s whisper cannot start an
+item.
 
 ## Now's order
 
@@ -219,6 +227,21 @@ own in the order it holds them, as its card names them), then the items in Now
 not in a piece. Those keep their placed order after the pieces, as
 Next, Later and Candidates keep theirs; the order of Now's pieces is read, never
 stored, so an older store reads the same way.
+
+### Current lane occupancy
+
+On every Now page, each entry in `pieces` and the corresponding
+`items[].piece` summary show the same two fields. `lane` is the actor ID
+most recently bound on the piece clock, or null when unbound.
+`occupies_lane` is true only for the piece that would make `--take-next`
+refuse that lane as busy in this outcome. The release has no lane.
+
+The newest eligible open Build entry wins, even when a different piece
+appears first on the page. A question that waits only on the builder
+keeps the lane occupied. A wait on someone else, an unmet prerequisite,
+a freeze handoff for this entry and lane, or a closed or archived topic
+lets another piece use it. Review retains the assignment and frees the
+lane. These fields describe the current read, independent of past refusals.
 
 ## Who changes what
 

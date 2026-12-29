@@ -164,11 +164,16 @@ effect uses one overlay with up to three reusable marks, and its visual count
 steps on contact. A wait that arrives after a fall begins goes into the next
 batch. The animation makes no additional reads and does not move the feed.
 
-On desktop, press the For you title to fold or reopen the window. The corner
-button and Escape minimize an open window and close a folded bar. After the
-last answer is saved, the window folds or the phone sheet closes in about
-600 ms. A new ask or an open reply keeps it open. The phone sheet still has
-its own Close button.
+On desktop, press the For you title to fold or reopen the window. Drag the
+header to move it or the strip above the header to resize from the top.
+The bottom edge stays put. Focus the strip and use Up or Down for 24 px
+steps. Double-click to use the available height or return to the previous
+height, even after a reload. The strip and corner grip share the height
+saved on this device.
+The corner button and Escape minimize an open window and close a folded
+bar. After the last answer is saved, the window folds or the phone sheet
+closes in about 600 ms. A new ask or an open reply keeps it open. The
+phone sheet still has its own Close button.
 
 In the For you window and phone sheet, each wait shows up to three distinct
 links, then up to three pictures, a count of any additional pictures, and
@@ -197,6 +202,21 @@ reader is found by its key and counted row by row, so that part of every
 count follows the number of pending messages that name the reader.
 `latest_addressed` reads the newest five of them in index order, passing over
 any in archived topics of outcomes the reader owns or belongs to.
+
+Topic rows, folder rollups and outcome counts include `rail_badges`. Its
+`asks` is the sum of the row's current `wait_counts`. Its `replies` counts
+pending direct replies to the reader's own messages, excluding Asks already
+counted, individually snoozed cards and replies at or before a current
+archive or snooze boundary for that reader.
+`oldest_reply_id` and `oldest_reply_topic_id` name the first eligible reply
+in message order, or are both null. The original topic `asks` records,
+`unread`, `addressed` and `needs_you` keep their meanings.
+
+The outline paints the Ask count in yellow, or the direct reply count in gray
+when there is no Ask. The gray badge opens the oldest matching reply. An
+unread item without an Ask or a direct reply shows the left half-dot alone.
+The additional read uses the pending group and topic index and resolves
+dossier roots only for candidate direct replies.
 
 Each waiting row keeps a copy of its topic's state time and archive flag, so
 what waits on a reader is read from one index on (reader, archived, state
@@ -701,7 +721,10 @@ Page-made and personal scrolls become the new reading place immediately;
 the sheet, Reader and composer never trigger arrival compensation.
 
 A message arriving above the window leaves a solid, shadowed "New above ↑"
-pill centred over the message column, 12px below the window's top edge.
+pill centred over the message column. It sits 8px below the phone header
+tabs as they scroll and pin. On desktop the gap is 12px from the pinned
+bar or the top of the window. Browsers without CSS anchors measure
+the phone tabs in the existing layout and scroll handler.
 Pressing it scrolls to the new message. The pill goes away once the
 reader reaches it, or scrolls up past it. It offers arrivals from others,
 not the reader's own sends or older messages loaded with More. Opening a
@@ -875,6 +898,10 @@ and uses its payload title for `line`. Both plain and release-aware
 windows include this list, including paged Answers. Only `release_only`
 reads omit it. The earliest previews that fit the remaining response
 budget are included. The count covers every visible snooze.
+
+The topic header shows **For you** for waiting items, unread answers,
+Checking, due comment deadlines and completed or failed actions in this
+outcome. Future schedules and snoozes alone leave the header clear.
 
 The Web window and phone sheet share a **Coming up** fold. It keeps the
 reader's saved fold preference and shows the first 50 entries from the

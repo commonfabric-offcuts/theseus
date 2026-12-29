@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import ExitStack
 import json
 import sqlite3
 from threading import Thread
@@ -49,21 +50,31 @@ class StartupReads(unittest.TestCase):
         return json.loads(body)
 
     def test_one_checked_connection_per_read_without_loading_tool_files(self):
+        opened = []
+        connect, check = core._connect, core.Store._check_instance
+
+        def observe(*args, **kwargs):
+            db, runtime = connect(*args, **kwargs)
+            opened.append(db)
+            return db, runtime
+
+        def closed_after_shutdown():
+            if opened:
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    opened[0].execute("SELECT 1")
+
+        self.addCleanup(closed_after_shutdown)  # Runs after the server cleanups in launch.
         self.launch()
         for revision in ("10", "11"):
             self.sql("INSERT OR REPLACE INTO metadata VALUES ('outcome_list:owner', ?)", (revision,))
             expected = self.store.view("owner", "capabilities", {})
             for payload in (None, {"name": "capabilities", "args": {}}):
                 with self.subTest(revision=revision, payload=payload):
-                    opened = []
-                    connect = core._connect
-
-                    def observe(*args, **kwargs):
-                        db, runtime = connect(*args, **kwargs)
-                        opened.append(db)
-                        return db, runtime
-
-                    with patch.object(core, "_connect", observe), patch.object(core, "ToolRecords", wraps=core.ToolRecords) as tools:
+                    with ExitStack() as stack:
+                        stack.enter_context(patch.object(core, "_connect", observe))
+                        read = stack.enter_context(patch.object(core, "_read_connect", wraps=core._read_connect))
+                        checked = stack.enter_context(patch.object(core.Store, "_check_instance", autospec=True, side_effect=check))
+                        tools = stack.enter_context(patch.object(core, "ToolRecords", wraps=core.ToolRecords))
                         answer = self.local_request(payload)
                     self.assertEqual(answer["outline_version"], revision)
                     if payload:
@@ -73,9 +84,12 @@ class StartupReads(unittest.TestCase):
                         for key in ("limits", "authority", "attention", "actor_kind", "read_formats", "steady_dossier_order", "prose"):
                             self.assertEqual(answer[key], expected[key])
                     self.assertEqual(len(opened), 1)
+                    read.assert_called_once()
+                    checked.assert_called_once()
+                    self.assertIs(checked.call_args.args[1], opened[0])
+                    self.assertIsNone(opened[0].owner)
+                    self.assertFalse(opened[0].in_transaction)
                     tools.assert_not_called()
-                    with self.assertRaises(sqlite3.ProgrammingError):
-                        opened[0].execute("SELECT 1")
 
     def test_agent_and_invalid_arguments_still_use_core_rules(self):
         self.launch("agent-a")

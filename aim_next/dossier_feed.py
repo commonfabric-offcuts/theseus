@@ -206,9 +206,10 @@ def _archived(db, actor, topic, root, through, context, *, pending=None):
     if pending is not None:
         pending[root] = through
         return None
-    latest, newest_other, _ = _dossier_totals(db, actor, root, return_after=through if human else None)
+    latest, newest_other, count = _dossier_totals(db, actor, root, return_after=through if human else None)
     if human:
         context.setdefault("dossiers", {})[root] = (latest, newest_other)
+        context.setdefault("dossier_member_counts", {})[root] = count
     return newest_other is None or newest_other <= through
 
 
@@ -420,7 +421,7 @@ def addressed_open_roots(db, actor, topic, recipient):
 
 
 def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None,
-               tag=None, binding=None, collect_open=None, collect_snoozed=None):
+               tag=None, binding=None, collect_open=None, collect_snoozed=None, cache_pass=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     cache_key = None
     now = _now_ms()
@@ -431,6 +432,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         cached = _get_front_page(cache_key)
         if (cached is not None and (collect_open is None or cached[3] is not None)
                 and (not cached[4] or cached[4][0][0] > now)):
+            if cache_pass is not None:
+                cache_pass.front = "hit"
             open_rows, listed_rows, counts, open_ids, sleeping = cached
             if collect_snoozed is not None:
                 collect_snoozed.extend(sleeping)
@@ -441,6 +444,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                 selected = ([dict(row, kept=kept) for row, kept in listed_rows[:limit + 1]]
                             if include_kept else list(open_rows[:limit + 1]))
             return selected, dict(counts), []
+        if cache_pass is not None:
+            cache_pass.front = "miss"
 
     rows = _topic_root_rows(db, actor, topic, tag, count_trashed=tag is None)
     context = {} if context is None else context
@@ -565,6 +570,19 @@ def quiet_roots(db, actor, topic, ask_waits):
 
 def _cover_waits_on(cover, actor):
     return any((wait.get("actor_id") or cover.get("owner")) == actor for wait in cover.get("waiting", []))
+
+
+def chat_reply_totals(db, actor, dossiers):
+    """Count visible members once for Chat cursors, never by topic sequence gaps."""
+    roots = [d["root_id"] for d in dossiers if d["view"] == "chat" and d["message_cursor"] is not None]
+    if not roots:
+        return
+    totals = dict(db.execute(
+        NOTICE_MEMBERS + " SELECT root,count(*)-1 FROM members GROUP BY root",
+        {"roots": json.dumps(roots), "actor": actor}))
+    for dossier in dossiers:
+        if dossier["root_id"] in totals:
+            dossier["reply_total"] = totals[dossier["root_id"]]
 
 
 def recent_members(db, actor, topic_id, roots):

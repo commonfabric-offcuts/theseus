@@ -1055,6 +1055,7 @@ class WhisperCLICase(verbs.AgentVerbCase):
 # Every view, and how a whisper is kept from anyone outside it (spec §6). A new
 # view is classified here before it ships; until then this audit fails.
 VIEW_PATHS = {
+    "rail_pins": "only the signed-in person's keys, then _topic, VISIBLE and local target and root checks before counts, titles or unread destinations",
     "id_links": "the prefix query selects IDs only. A unique message goes through _message_access before returning any link or title",
     "cover_review": "topic access and reader Feed visibility, then active public roots only. No message or cover words.",
     "agent_roles": "recorded agent owner reads paged role revisions, with no message or whisper references",
@@ -1131,6 +1132,7 @@ VIEW_PATHS = {
     "cover_trial": "the outcome owner or coordinator reads aggregate counts for an agent on that team; only public replies are counted and no message words or references are returned",
     "image_stars": "the reader's private index, checked against _topic and visible() for each message before paging",
     "outline_star_pages": "batches the same scoped dossier, notebook and picture star views for the reader",
+    "jump_today": "journal window under READABLE and VISIBLE, visible ancestry and current words for that reader",
     "stars": "the reader's own stars on messages they may see: the whisper rule and READABLE in the query",
     "tools": "no message words: the records, what each check found and which outcomes said they use each",
     "tool": "no message words; a went-back line names its topic's title only when READABLE to the reader",
@@ -1139,7 +1141,7 @@ VIEW_PATHS = {
     "health": "each agent's waiting work on the record for every reader but that agent, as wakes; what is red counts the record only",
     "health_light": "the keys of what is red, counted on the record only",
     "hosted_seat_templates": "owner-only actor names and host settings; no message or whisper words",
-    "hosted_seat_refresh": "outcome human-owner-only bounded actor/control/pin and recovery metadata; no message or whisper words",
+    "hosted_seat_refresh": "outcome human owner or named refresh delegate, bounded actor/control/pin and recovery metadata; no message or whisper words",
     "memory_items": "Notebook revisions; a whisper is refused as evidence",
     "memory_current": "a Notebook page as it stands, read as the source view reads a revision; a whisper is refused as evidence",
     "capabilities": "no message", "operation": "the reader's own operation", "workspace": "no message",
@@ -1160,6 +1162,132 @@ VIEW_PATHS = {
                       "one; the loop's account is a message on the record",
     "check_readings": "readings and their fix topics, and check asks (through _check_view), which a whisper never is",
     "outcome_live": "checks, readings, fix topics and the release; no message",
+    "agent_invitation": "Inviter's own invitation and sign-in state only.",
+    "agent_prompt": "Prompt details use _because_view to omit citations the reader cannot access. An agent's whisper "
+                    "cannot authorize a change.",
+    "agent_prompt_history": "Each version uses _because_view to recheck access to the authorizing message, including a "
+                            "person's private Tell.",
+    "coming_up": "Actions and snoozes use public messages. _payload_waits checks preview visibility for the reader.",
+    "dossier_archive": "archive_page checks VISIBLE in the readable topic. Unread comes from the reader's deliveries.",
+    "dossier_move_targets": "_move_root checks access. Visible members supply counts and files. Moving to a new topic "
+                            "requires a public root.",
+    "dossier_moves": "READABLE and VISIBLE precede paging. Each move also checks visible() and _message_access.",
+    "dossier_selection": "_acted_message admits roots and dossier_members checks visibility before the reader's star "
+                         "and tag state is returned.",
+    "dossier_tag_names": "The reader's own tag names, after checking any specified root, file or page.",
+    "dossier_tagged": "Only the reader's tags on READABLE, VISIBLE messages contribute excerpts or waits.",
+    "dossier_topic_tags": "Counts the reader's own applied tags in an accessible topic.",
+    "dossier_trash": "The reader's Trash acts supply candidates. Only VISIBLE eligible roots supply names, excerpts "
+                     "and unread state.",
+    "dossier_wake": "Outcome organiser's wake preference only.",
+    "dossier_wake_audience": "_message_access checks the reply target. A whisper supplies no audience. Public members "
+                             "supply people and counts.",
+    "folder_topic_count": "Counts topic placements in an accessible folder subtree, without reading messages.",
+    "for_you": "Reader-scoped waits, snoozes, releases and discussion answers check visibility. Action notices require "
+               "public replies.",
+    "hosted_seat": "Outcome membership gates the hosted seat record. No message content.",
+    "hosted_seats": "Outcome members get seat summaries only.",
+    "imessage_chats": "Only the bound person sees their imported chat metadata. No Theseus messages.",
+    "internal_link": "Message and image links require _message_access and topic access. Images also check media reach. "
+                     "Other targets use their own records.",
+    "knowledge": "Fact lists use _knowledge_read_sources to check citations, including _message_access for messages.",
+    "knowledge_fact": "Citations pass _knowledge_source. Both message and dossier must be readable and VISIBLE in the "
+                      "uses list.",
+    "knowledge_kept": "The reader's kept Wiki and topic records, without message data.",
+    "knowledge_page": "Citations pass _knowledge_read_sources. Discussion counts use visible threads for this reader.",
+    "knowledge_page_destination": "Wiki membership and Notes page IDs after outcome access. No message data.",
+    "knowledge_page_dossiers": "Public, readable sources seed ORIGIN_DOSSIERS. Only visible parents lead to public "
+                               "roots.",
+    "knowledge_page_duplicates": "Matches page names and fact words inside the permitted outcome.",
+    "knowledge_page_kinds": "Lists page kinds in the accessible outcome only.",
+    "knowledge_page_linked_from": "Reads fact links to this page inside the outcome, without message rows.",
+    "knowledge_page_mentions_in": "Notebook links from readable topics or accessible outcomes only.",
+    "knowledge_page_note_facts": "The page's own Notes excerpts and fact placements, without message rows.",
+    "knowledge_page_note_mentions": "Both the mention and its reply require VISIBLE, active, unheld messages.",
+    "knowledge_page_photos": "SOURCE_VISIBLE gates attachments and file sources require a visible carrier.",
+    "knowledge_page_sources": "Each cited revision passes _knowledge_source before counting. Documents use admitted "
+                              "sources or visible carriers.",
+    "knowledge_page_view": "Page access gates view settings and facts. Chart and fact citations pass "
+                           "_knowledge_read_sources for this reader.",
+    "knowledge_proposed": "Public requests and instructions only. Dossier scope requires _public_wiki_dossier.",
+    "knowledge_reading_mode": "Keeper mode for the topic only.",
+    "knowledge_recall": "The reader's own receipt, with fact access rechecked by RECALL_READABLE.",
+    "knowledge_research": "SOURCE_VISIBLE gates citations. Reader-visible discussions supply counts and unread. Digest "
+                          "Asks and Find out links must be public.",
+    "knowledge_subject_destination": "check_subject admits the target. File labels need an active, visible carrier. "
+                                     "Other labels come from Wiki records.",
+    "knowledge_task_history": "Task completion history for a fact the reader can open.",
+    "knowledge_wiki": "Topic and outcome access gate Wiki details, including the generated public keeper Tell receipt.",
+    "knowledge_wiki_check": "Reports the opening answer's first-line length from a fact in an accessible Wiki.",
+    "knowledge_wiki_setup": "Keeper and researcher candidates in an accessible outcome only.",
+    "knowledge_wiki_suggestions": "Groups facts from an accessible Wiki, without message rows.",
+    "memory_selection": "Star and deletion state for Notebook pages in a readable topic.",
+    "memory_stars": "The reader's own Notebook page stars and titles only.",
+    "memory_status": "_memory_identity gates Notebook deletion, star and write flags.",
+    "my_operator_grants": "Owner's own delegation grants only.",
+    "old_asks": "Only the requesting agent's public Asks, with held words suppressed and waits scoped to those Asks.",
+    "onboarding_prompt": "Built from outcome details and team names, without message history.",
+    "operator_delegation": "Operator-only lookup of delegation grants by outcome and principal.",
+    "outcome_knowledge_facts": "Outcome access gates facts. Each message citation requires _message_access and a check "
+                               "for held words.",
+    "outcome_knowledge_pages": "_memory_scope checks outcome access before listing Notebook pages.",
+    "outcome_knowledge_wikis": "Membership gates outcome Wiki cards and counts, without message rows.",
+    "outside_agent": "Owner's outside-agent card and connection state only.",
+    "people_admin": "Operator-only directory of people, without messages.",
+    "people_passkeys": "Operator-only passkey metadata for one person.",
+    "people_sessions": "Operator-only session metadata for one person.",
+    "pipeline_audit_window": "Outcome membership gates the review window. Review and landing signals come from public "
+                             "writing.",
+    "pipeline_clock": "Piece access gates clock data and message evidence must be public.",
+    "pipeline_day_cover": "The selected public message must pass _acted_message for the reader.",
+    "pipeline_freeze": "Piece access gates freeze metadata. Design approval uses public reviewer messages.",
+    "pipeline_landing_path": "Piece access gates landing and release state, without message rows.",
+    "pipeline_predictions": "Piece access for each requested clock summary, without message words.",
+    "pipeline_report": "Outcome members see a report derived from releases, stages and forecasts.",
+    "rail_dimming": "The reader's own preferences for accessible outcomes, folders and topics.",
+    "reply_destination": "_topic checks access before returning topic identity, title and archive state.",
+    "reply_draft_history": "Retired view always refuses with DRAFT_HISTORY_RETIRED.",
+    "retirement": "Owner-only retirement and undo status, without message rows.",
+    "schedule_definition": "_schedule_reach checks each cited message for both the owner and the scheduled agent.",
+    "submission_mention_reach": "The writer's own posted submission must pass _message_access and be public to supply "
+                                "mentions.",
+    "topic_dossier_counts": "page_roots counts visible roots. Attention, discussion answers and knowledge unread use "
+                            "this reader's scope.",
+    "topic_dossiers": "Topic access followed by reader-visible roots and members in dossier_feed.",
+    "topic_files": "FILE_CARRIER_VISIBLE gates the file window and totals before carrier details are returned.",
+    "topic_membership": "Checks topic access and VISIBLE for each requested message ID.",
+    "topic_mention_recipients": "Resolves typed names against the accessible topic roster, without reading messages.",
+    "topic_open_dossiers": "After topic access, page_roots and open_list_items select reader-visible dossiers.",
+    "topic_open_timings": "The reader's own timing samples for accessible topics. Counts come from the client.",
+    "topic_opening": "A landing message passes _message_access. Topic and dossier reads use their usual visibility "
+                     "checks and editor state belongs to the reader.",
+    "topic_pins": "The reader's own pins resolve through visible targets and carriers. Reply counts walk visible "
+                  "dossier members.",
+    "unfollow_preview": "The reader's own settings and current visible waiting Asks.",
+    "unfollowed_outcomes": "Only the reader's saved choices for outcomes they can access.",
+    "visual_parts": "Part catalogue and usage counters for the writer or organiser, without message history.",
+    "wiki_dossier_offer": "_public_wiki_dossier checks the opening before returning an offer and readable proposal "
+                          "counts.",
+    "wiki_dossier_wikis": "Requires a readable public dossier and limits Wiki choices and proposals to accessible "
+                          "records.",
+    "wiki_totals": "Membership gates counts of Wiki pages, facts and proposals.",
+    "workspace_counts": "RailCounts checks the reader's deliveries, waits and visible ancestry within admitted "
+                        "outcomes.",
+    "workspace_team_agent_dossiers": "Public writing and reader-addressed roots supply visible titles. Waits use "
+                                     "public sources or the reader's own cards. through_seq is a global cursor.",
+    "workspace_team_agent_setup": "Roles, runtime and membership for the selected team agent only.",
+    "workspace_team_agent_topics": "Readable topics where the agent participates, without message words.",
+    "workspace_team_card_calendar": "Counts public posts in readable topics. Hourly write activity uses CHANGED_WRITE.",
+    "workspace_team_card_day": "READABLE_POST and CARD_TOPIC_ROWS limit daily activity to readable public posts.",
+    "workspace_team_card_messages": "Recent writing and waiting Asks must be public and readable.",
+    "workspace_team_card_output_history": "Operation hints supply candidates only. Public, readable posts and public "
+                                          "payload roots gate message outputs.",
+    "workspace_team_card_outputs": "Only public, readable posts, payloads and release destinations supply message "
+                                   "outputs.",
+    "workspace_team_card_topics": "CARD_POSTS reads words only for public publication sequences from readable "
+                                  "CARD_TOPIC_ROWS.",
+    "workspace_team_cards": "Topic summaries use readable public posts. VISIBLE_TURN excludes activity based on hidden "
+                            "deliveries.",
 }
 # Each read of the messages table outside the visibility rule, and why it shows no whisper to anyone outside it.
 MESSAGE_READS = {
@@ -1171,8 +1299,10 @@ MESSAGE_READS = {
                                  "and source or destination access before returning a pointer", 14),
     "aim_next/reminder_proposals.py": ("due index limited to public roots in the bound topic, then rechecked "
                                        "by _action_context for the original human setter", 1),
-    "aim_next/action_schedules.py": ("internal sequence cursor only. The bounded poll ignores whispers, "
-                                      "then check the setter's dossier root before triggering", 2),
+    "aim_next/action_schedules.py": ("The internal cursor advances over all posts, but only public IDs enter the "
+                                     "setter's StackRoots check. Parent operations exclude generated confirmations.", 3),
+    "aim_next/desktop_jump.py": ("timed messages under VISIBLE and READABLE, same-topic public parents only, "
+                                  "current words recheck VISIBLE for those admitted IDs", 3),
     "aim_next/people.py": ("recipient deliveries grouped by visible author; bounded author index windows hold only "
                            "IDs and the scan boundary; message rows require READABLE and VISIBLE, previews use "
                            "those admitted IDs and VISIBLE again for their visible roots, and unread probes use "
@@ -1187,94 +1317,109 @@ MESSAGE_READS = {
     "aim_next/topic_pulse.py": ("VISIBLE and recipient check before the activity cap, visible effective parents "
                                 "for births, no projection of the old cutoff row, visible Course messages and parents. "
                                 "A legacy notice collision check selects no content", 5),
-    "aim_next/team.py": ("card topic reads recheck topic access and choose public, visible posts before the page limit; excerpts use only selected sequence IDs; last-writing and delivery holds use readable public messages; captured delivery range fences private or unreadable hosted turns", 7),
+    "aim_next/team.py": ("Public, readable publications supply topic and card detail IDs. Hidden deliveries suppress "
+                         "turn details. Holds and waits revisit eligible sources. Dossier titles use VISIBLE. Checks "
+                         "revisit the reader's Asks or check records. The global maximum sequence is a cursor only.", 18),
     "aim_next/media.py": ("reattachment needs a readable, visible and unheld carrier in the destination outcome", 1),
-    "aim_next/file_tags.py": ("carrier bookkeeping uses already recorded attachment sources; tag writes apply topic access and visible carriers; availability notifications reach only current public readers or the exact authorized whisper pair", 8),
+    "aim_next/file_tags.py": ("Carrier indexing and tag refresh are internal. Tagging and file pages check topic "
+                              "access and visible carriers. Change notices reach public readers or the whisper pair.", 10),
     "aim_next/dossier_tags.py": ("tag views admit the person and topic and use only the reader's visible dossier roots; "
                                "a Conversation checks reopening only within the root's visible membership; "
                                "writer-only source checks settle stored tag assignments and counts", 5),
-    "aim_next/search.py": ("indexed search candidates are scoped by READABLE and VISIBLE before projection", 1),
-    "aim_next/knowledge.py": ("dispute fan-out scopes keys to members who can read the cited message under READABLE and VISIBLE; the actor change page checks both scopes again and exposes only the admitted dossier ID", 2),
-    "aim_next/data_subjects.py": ("subject and file admission precede discussion reads; tags, reply and join ancestry, "
-                                "and counts apply VISIBLE, and reader participation walks only visible members. "
-                                "The addressed probe only tests whether the reader authored the exact parent. "
-                                "Unread begins with the reader's own active pending deliveries and returns counts or visible identities. "
-                                "For you checks the exact parent under VISIBLE and requires the reader to be its author. "
-                                "The rank, revision and excerpt lookups only revisit those admitted replies and parents. "
-                                "The selected reply receipt is used internally to remove its protected quote or reason", 22),
-    "aim_next/knowledge_pages.py": ("attachment metadata for a cited message already admitted by _knowledge_source and _message_access in this read; FILE_AVAILABLE filters the files and no message words are returned", 1),
+    "aim_next/search.py": ("READABLE and VISIBLE gate matches and knowledge references. Tagged results use visible "
+                           "members and admitted roots, resources and file carriers from search_tags before fetching "
+                           "excerpts.", 6),
+    "aim_next/knowledge.py": ("Both the source and the dossier in a use must be READABLE and VISIBLE. Dispute notices "
+                              "recheck reach. Research records a cover for its own newly posted message.", 4),
+    "aim_next/data_subjects.py": ("Subject access and visible file carriers precede discussion reads. VISIBLE gates "
+                                  "seeds, joins, ancestry, members and counts. Unread uses the reader's deliveries and "
+                                  "checks parent authorship. Ranking, revision and excerpt reads revisit admitted "
+                                  "replies and parents. Receipts strip protected quotes.", 23),
+    "aim_next/knowledge_pages.py": ("After _knowledge_source admits the message, file details require FILE_AVAILABLE. "
+                                    "Wiki documents use the admitted source or a visible file carrier to resolve the "
+                                    "topic.", 2),
     "aim_next/search_index.py": ("the derived internal index uses current message facts inside the write transaction; only the search view may return its words", 6),
-    "aim_next/changes.py": ("bounded topic-id lookup only for message ids from this reader's private mark/source-cover changes; returns no words, and projected topic rows additionally require a named authorized workspace and current topic access", 1),
+    "aim_next/changes.py": ("bounded topic-id lookup only for message ids from this reader's private mark/source-cover changes; returns no words, and projected topic rows additionally require a named authorized workspace and current topic access. New delivery hints require recipient, VISIBLE and current topic access. No message id or text returned", 2),
     "aim_next/current_rule.py": ("source metadata after _message_access, selecting private_to and outcome only to refuse private or cross-outcome policy sources; current public words are read through the existing source guard afterward", 1),
     "aim_next/cover_refresh.py": ("first-cover recipient lookup follows _acted_message and current-root admission, then walks only requester-visible MEMBERS and reads the last agent reply's author; candidate enabled/access/root checks remain; the existing completion lookup follows the guarded changed-write path and reads only immutable message metadata", 2),
-    "aim_next/drafts.py": ("the actor-owned submission and submission list exclude a published unsent message by the same actor and exact send operation; existence-only checks return no message identity or words; private unsent draft/prepared content remains its owner's", 2),
-    "aim_next/removal.py": ("migration horizon and trigger constraints return no content; first exposure reads only bounded final-projection ids, human non-author rows beyond both horizons; eligibility reads only the checked human author's message and existence of indexed replies; removal starts through _editable/_message_access; notice history and decision receipt lookup use that exact owned message, its original operation and still-current answer revision; wait recovery walks only the removing actor's earlier addressed asks in the same topic, which cannot be whispers; summary repair reads only public surviving messages; no SQL read here returns message words", 14),
+    "aim_next/drafts.py": ("The prior reply and unsent checks match the exact send operation of an actor-owned "
+                           "submission. No other writer's drafts are exposed.", 3),
+    "aim_next/removal.py": ("Horizons and exposure tracking stay internal. _editable checks the author's message. "
+                            "Unsend checks replies and quoting messages under whispers.VISIBLE for the author. "
+                            "Receipts follow the owned answer. Wait recovery uses addressed Asks and summary "
+                            "repair uses surviving public posts.", 17),
     "aim_next/withdrawal.py": ("one ask's id/topic/sequence/author/intent/addressees/private status only, after _editable "
                                 "uses canonical _message_access (visible plus topic/delivered reach), checks its author "
                                 "and open outcome; private messages are then refused as NOT_A_QUESTION, no words read "
                                 "and no hidden identity returned; wait and change recipients derive from this guarded row", 1),
+    "aim_next/dossier_defaults.py": ("The authorized reader's default records an internal sequence boundary over current "
+                                     "and moved topic members. The two maxima and history stay in Core. These reads "
+                                     "return no message IDs or words.", 2),
     "aim_next/dossier_feed.py": ("Feed candidates, ancestry and waits are scoped to visible messages or admitted roots. "
                                  "The aside lookup groups admitted roots by topic and tests the recent visible window "
                                  "before the full visible member walk. Health admits public rows and the reader's own "
                                  "whispers, then uses the same visible sequences for root and archive walks.", 16),
     "aim_next/dossier_order.py": ("position reads use a canonical root already checked by visible(); publication touches only its message readers, and its numeric topic ceiling returns no message identity or words; the explicit migration enumerates readers internally, groups messages under VISIBLE and resolves only visible roots; return detection uses MEMBERS under VISIBLE; frozen48 migration alone additionally reads each reached message parent/topic, admits each parent only in that topic and under its original whisper rule, and reads only the visible canonical root sequence, never words", 14),
-    "aim_next/source_item_covers.py": ("projection starts from indexed source candidates, filters their message visibility, then verifies canonical ancestry and destination membership; actor-scoped change candidates use the same visibility/ancestry admission; the already-admitted root topic lookup returns no content; the root owner lookup follows that admitted root; notify reads sources, including the bounded incoming-ID query, only to send opaque keys to _message_readers and retains all addressed-only recipients in bulk, additionally filtered by destination membership (or the affected membership-change reader), never to expose message text", 7),
+    "aim_next/source_item_covers.py": ("Topic and owner metadata follow admitted roots. VISIBLE gates source, subject, "
+                                       "release and sequence rows. StackRoots checks ancestry. Refresh queries route "
+                                       "opaque keys by _message_readers, addressed delivery and destination "
+                                       "membership.", 13),
     "aim_next/hosted_control.py": ("waiting and pending work filtered by VISIBLE and topic/addressed access before LIMIT, then _message_access checks the link again", 2),
     "aim_next/answer_delivery.py": ("receipt insertion guard binds an agent's public question and recipient; admission reads only the actor's "
                                      "pending deliveries in this topic, then checks exact asked-recipient membership and private_to before "
                                      "returning an actual reply identity; current dossier roots use StackRoots under visibility", 3),
     "aim_next/answer_recovery.py": ("only the indexed answer's sequence, after source and answer both pass _message_access; "
                                     "the answer must be the reader's own and neither source nor answer may be withheld", 1),
-    "aim_next/delivery.py": ("migration backfill or settling, before any whisper exists or of the reader's own deliveries", 8),
-    "aim_next/conversation.py": ("the topic page and its images to pick (VISIBLE, open items included), the reader's own deliveries, a reply checked by visible(), migrations, "
-                                 "and the messages a page names to refresh, each reached through _message_access and read under VISIBLE; "
-                                 "the newly published root read by id to record its initial cover inside the same command transaction, never shown; "
-                                 "the scoped dossier page admits its canonical root only after _message_access and walks stacks.MEMBERS, "
-                                 "which applies whispers.VISIBLE to every member; author-history reply IDs are read after _message_access", 25),
+    "aim_next/delivery.py": ("Backfills, invalidation and acknowledgements maintain delivery state. Reader-specific "
+                             "ancestry checks visibility. Unread, oldest, addressed and item reads use that "
+                             "recipient's groups, deliveries or marks. Retirement copies require public messages.", 19),
+    "aim_next/conversation.py": ("Backfills, delivery and initial cover writes stay internal. Reply targets pass "
+                                 "visible(). Sources, refresh IDs, history and landing roots pass _message_access. "
+                                 "Topic and image pages use VISIBLE. Preview and exchange reads use IDs from visible "
+                                 "member walks. Hidden parent details are stripped.", 34),
     "aim_next/root_posts.py": ("candidate roots in the destination topic under VISIBLE before LIMIT; effective parent existence "
                                "in that same topic checked for visibility (public, author or private recipient) before suppressing a root; "
                                "only readable current root ids, sequences and bounded names are returned, no bodies or hidden counts", 2),
     "aim_next/health_watchers.py": ("public post watches and public answer links checked for reader access, "
                                     "refresh and edit watch metadata, and public reply identity after linked answer "
                                     "removal, with no private message words returned", 17),
-    "aim_next/operation_records.py": ("generated Run identity, addressees and parent only, after the caller checked "
-                                      "message access for an edit, update or answer link, or visible reply context in Conversation", 1),
-    "aim_next/message_edit.py": ("one message's words, a revision of them or every revision, and its attachments, each read for a message "
-                                 "the caller reached through _message_access; the horizon the version 41 step sets, a number; the stored "
-                                 "quotes of messages whose marked words an answer already carries, read only to record what was handed; "
-                                 "the author kind and sequence of messages so marked, to record an exposure; and an edited message's "
-                                 "sequence and its author's kind against the horizon or the first post recording agents' messages; "
-                                 "and, for an agent's edit (item 614), the edited message's addressees and the author of the message it "
-                                 "answers, to leave a message between others as it was; none of them shown; the edit hint reads "
-                                 "only the revision of a message checked by _editable, or bounded own public ids and send times "
-                                 "in the topic of an admitted public reply target", 12),
+    "aim_next/operation_records.py": ("Internal operation matching, Run parent and addressee checks, and spent status "
+                                      "for public confirmation Asks. No message body is projected.", 4),
+    "aim_next/message_edit.py": ("Horizons, exposure of handed revisions and quotes, and edits affecting other "
+                                 "recipients are checked internally. _editable or _message_access gates revisions, "
+                                 "attachments and edit metadata. Prior-post hints are public. Ask additions exclude "
+                                 "whispers. Corrections follow original recipients.", 18),
     "aim_next/standing_conversation.py": ("a conversation's items and asks, which a whisper never is, the about links of a page already read through VISIBLE, a pipeline item's message sources, which _source_rows read through _message_access, the message a person's whisper replies to, to see that it goes to that message's author, and an answer take's reply, shown through visible(); removal follows only the checked owned reply's exact parent id to recompute its indexed surviving takes; that internal update returns no message words or hidden identity", 11),
-    "aim_next/marks.py": ("the reader's own marks, or a row checked by visible()", 4),
-    "aim_next/reactions.py": ("a row checked by visible() before a reaction or its view, the occupied probe, and go-ahead flags of messages the caller checked; "
-                              "exact replies by the addressed actor on the record or by whisper to the asker, earlier public writing within the compatibility boundary, and the actor's next public ask; "
-                              "answer existence is used only for wait state and returns no private message id or words; "
-                              "an explicit acknowledgement reads the one public ambiguous Ask joined by its exact marker, then checks its addressed agent and topic before clearing its wait; suggestions count only public messages in a topic the reader may read", 11),
+    "aim_next/marks.py": ("Marks belong to the reader. Writes and state checks use visible(). Duplicate delivery "
+                          "checks pair that reader's marks with their own deliveries.", 5),
+    "aim_next/reactions.py": ("Migration checks stay internal. _message_access gates reaction targets and callers "
+                              "supply visible batch IDs. Waits and acknowledgements revisit public Asks. Answer checks "
+                              "count only the addressee's public replies or whispers to the asker, returning no "
+                              "private IDs. Legacy answers and suggestions are public.", 12),
     "aim_next/snoozes.py": ("reader timer IDs for topic cleanup, public Ask metadata checked against readable waits at wake, "
                             "and Snoozed previews under READABLE, VISIBLE and ACTIVE", 3),
-    "aim_next/blocking.py": ("the message just posted, and asks that name what they block, which only an ask can and a whisper never is", 3),
+    "aim_next/blocking.py": ("Only Asks can hold work. The write rejects any other intent and timer checks revisit "
+                             "only Asks addressed to the reader.", 4),
     "aim_next/store.py": ("the latest message on the record from topic_summaries; the exposure boundary additionally reads ids/revisions only for bounded content identities actually returned by admitted projections, after unsent refusal and excluding held ids; no new words or identities are projected by this read", 2),
     "aim_next/topic_preview.py": ("only the returned topics' public summary messages, additionally private_to IS NULL and removal.VISIBLE; current words use the edit/hold helper and final opening words mark their exact revision", 1),
-    "aim_next/topic_reading.py": ("the reader's own replies (author_id is the reader) to messages on a page already read through VISIBLE; "
-                                  "whether the reader's own prepared reply was sent, an EXISTS over their own messages by the send's "
-                                  "operation id that shows nothing of any message", 2),
-    "aim_next/topic_state.py": ("asks, an ask an open record still holds, public author and sequence metadata for an active wait, "
-                                "the conversation asks to someone who can no longer read it, and the latest message on the record; "
-                                "item 372 reader/topic-scoped eligible ask metadata under READABLE and VISIBLE, followed by current public preview words only for those eligible ids, private words empty", 8),
-    "aim_next/ask_cover.py": ("public ask and source metadata used to admit or update wait links and find the next indexed active link, plus the owning person's compatible topic wait; these reads return no message words", 5),
+    "aim_next/topic_reading.py": ("Ancestry checks visibility or tests structure and reader authorship only. Page "
+                                  "flags use the reader's deliveries and own replies. Prepared sends match the "
+                                  "author's operation for the reader's submissions.", 8),
+    "aim_next/topic_state.py": ("Activity follows the public topic summary. Wait maintenance uses recorded Ask IDs. "
+                                "READABLE and VISIBLE gate addressed Asks. Previews suppress private words and waiting "
+                                "destinations check reader visibility.", 9),
+    "aim_next/ask_cover.py": ("Linked Asks and their roots are public. Undo and reopen require the reader's public "
+                              "reply. Link revisions and attention use those recorded roots and Ask sequences.", 8),
     "aim_next/checks.py": ("held asks and the owner's ask about the target, which a whisper never is; a problem's message, refused "
                            "when it is an agent's whisper, and shown through _message_access; the loop's account on the record only", 7),
-    "aim_next/outcome_asks.py": ("asks an open target or owner-gated stage still holds, plus the topic id of the exact released record Ask; these read no message words", 5),
+    "aim_next/outcome_asks.py": ("Target, stage and release wait checks follow recorded Asks and their addressees. "
+                                 "Whispers cannot be Asks.", 6),
     "aim_next/outcome_kind.py": ("the conversation's asks, cleared when the outcome is reached", 1),
     "aim_next/sources.py": ("the latest message on the record from topic_summaries", 1),
     "aim_next/wake_health.py": ("on the record, or the reader's own whispers (whispers.READ_BY)", 1),
-    "aim_next/health.py": ("on the record or the reader's own whispers (whispers.READ_BY), but an agent's own count for that agent, as wakes; "
-                           "the step back's check for Theseus's notices, which are never whispers; and the upgrade's "
-                           "reads of when an agent wrote, its own acts, of which only a time is kept, as live keeps any act", 5),
+    "aim_next/health.py": ("Schema checks and action-time backfill stay internal. Wait and parent recovery use public "
+                           "writing. Reports use _acted_message and check delivery reach with READ_BY or the agent's "
+                           "own deliveries.", 7),
     "aim_next/stacks.py": ("a message acted on, and a join's message, checked by visible() before anything is recorded; a reply's parent "
                            "id, read only to refuse a join that would loop, never shown; the message a person's reply or thumbs-up "
                            "folds for them, checked by visible() before the fold is recorded; the acts and stars views, under the whisper rule; "
@@ -1307,22 +1452,121 @@ MESSAGE_READS = {
                            "the reader's Feed sample to active public roots before projecting cover metadata. Rail and For You "
                            "payloads admit only active public roots in owned topics. Overflow intersects owned openings "
                            "and joins with authored cover keys before checking the current act.", 22),
-    "aim_next/cover_values.py": ("the owner's own reply to a payload's message, by its author: one the owner wrote, which they always "
-                                 "read, its writer's reach checked by covers.py; its id is shown only to a reader the next read finds it "
-                                 "VISIBLE to (item 624). The payload image lookup uses READABLE and VISIBLE for each source.", 3),
+    "aim_next/cover_values.py": ("An owner's own reply can mark Done. VISIBLE gates its ID and sequence, wait sources "
+                                 "and go-ahead links. Chart Asks must also be public and readable. Pictures and "
+                                 "payload images require visible, readable carriers.", 7),
     "aim_next/workspace_waits.py": ("reader-addressed Asks under READABLE, VISIBLE and ACTIVE, then their roots "
                                     "through StackRoots with visible parents only. Cover sources use VISIBLE and ACTIVE. "
                                     "The reply probe checks only the reader's own active reply, without returning its words. "
                                     "The conversation boundary uses only the sequence of the reader's waiting Ask.", 5),
     "aim_next/work.py": ("summaries on the record, and turn_handed on the record only", 6),
-    "aim_next/pipeline_events.py": ("outcome-scoped message metadata under VISIBLE before the page limit; the first dossier reply "
-                                    "uses StackRoots and MEMBERS with public visibility in the same topic", 2),
-    "aim_next/pipeline.py": ("an owner's gate needs an ask, and asks about items, which a whisper never is; a source found by its "
-                             "number then read through _message_access; sources and gathering shown through _message_access; "
-                             "the operator's import of the hand-kept page, which refuses an agent's whisper and a person's outside it; "
-                             "the word a move is made on (item 170), read after _because refused an agent's whisper, the message it replies to read on the record "
-                             "only, and its place shown through _message_access; that word's parent id, read only to refuse a move on a "
-                             "held message, never shown", 10),
+    "aim_next/pipeline_events.py": ("VISIBLE gates event messages and contributions from delivery-linked turns. First "
+                                    "replies use StackRoots and public MEMBERS in the topic.", 3),
+    "aim_next/pipeline.py": ("Gates, waits and item questions follow public Asks. Numbered sources, gathering and "
+                             "decision citations pass _message_access. Imports and moves reject agent whispers. The "
+                             "proposal parent is public. The hold check uses the parent ID internally.", 12),
+    "aim_next/action_confirmations.py": ("Only a readable, active, public Ask can project a confirmation wait.", 1),
+    "aim_next/action_notices.py": ("Notice and read-through queries require readable public replies to action runs. "
+                                   "Other reads maintain the setter's watch keys or check their prior read receipt.", 10),
+    "aim_next/agent_prompts.py": ("_message_access admits the authorizing message before reading its metadata. "
+                                  "private_source_refused rejects an agent's whisper.", 1),
+    "aim_next/archive_projection.py": ("Reader-owned acts and VISIBLE select roots before excerpts. Unread uses "
+                                       "visible MEMBERS and the reader's deliveries or marks.", 3),
+    "aim_next/audit_handoff.py": ("Review messages and parents are public. The system's own Ask lookup and review "
+                                  "departure sequence are internal bookkeeping.", 4),
+    "aim_next/choice_context.py": ("Only an active public message under READABLE and VISIBLE supplies context.", 1),
+    "aim_next/coming_up.py": ("Confirmation Asks, action roots and snoozed messages must be public and active. The "
+                              "parent check uses VISIBLE_STACK_PARENT.", 4),
+    "aim_next/day_cover_history.py": ("Quote references pin historical cover revisions for retention. No reply, draft "
+                                      "or submission content is returned.", 1),
+    "aim_next/design_approval.py": ("Only on-record writing by a reviewer can supply the Design verdict.", 1),
+    "aim_next/dossier_batch.py": ("Stars, hide and trash walk visible dossier_members. Clearing New uses the reader's "
+                                  "marks and pending deliveries for those members.", 4),
+    "aim_next/dossier_exchanges.py": ("Labels attach to a published message. Grouping and answers use the reader's "
+                                      "MEMBERS, waits use public Asks, and continuation titles revisit public, "
+                                      "readable destinations.", 7),
+    "aim_next/dossier_selection.py": ("_acted_message admits each root before dossier_members selects visible members "
+                                      "for the reader's selection state.", 1),
+    "aim_next/dossier_wakes.py": ("Only public MEMBERS contribute authors, named recipients and revision deliveries to "
+                                  "the audience.", 3),
+    "aim_next/edit_placement.py": ("The edit timeline joins only members admitted by the reader's MEMBERS walk.", 1),
+    "aim_next/for_you_checks.py": ("The reader's check identifies the original asker. Only that author's active public "
+                                   "reply supplies the confirmation time and sequence.", 2),
+    "aim_next/for_you_releases.py": ("Candidate authors and roots are internal. Notice and filed sources must be "
+                                     "readable, VISIBLE, active and unheld, with ancestry checked by the reader's "
+                                     "StackRoots.", 5),
+    "aim_next/media_removal.py": ("Internal attachment removal checks ownership of all affected outcomes. No message "
+                                  "words are projected.", 1),
+    "aim_next/mention_reach.py": ("Only the writer's submitted public message supplies recipients, after "
+                                  "_message_access.", 1),
+    "aim_next/move_approvals.py": ("Citations pass _message_access and public authorship checks. Proposal Asks and "
+                                   "their approvals must be on the record.", 4),
+    "aim_next/no_response.py": ("Eligible Asks and closing replies must be public. Removal recovery revisits the "
+                                "reader's own closing receipt.", 3),
+    "aim_next/ordinary_landing.py": ("Reviewer messages are public. The generated offer lookup uses its own operation "
+                                     "key. Advancement refuses private messages.", 3),
+    "aim_next/outside_agents.py": ("_message_in_topic requires the invited topic and VISIBLE for the authenticated "
+                                   "agent, so the scope refusal is the same for hidden and missing messages.", 1),
+    "aim_next/owner_signal.py": ("Wait timing follows an existing Ask. Notices require public, readable messages in "
+                                 "active topics for this recipient.", 2),
+    "aim_next/piece_clock.py": ("Clock and handoff sources must be public. Source access precedes the author lookup "
+                                "for an accepted message.", 3),
+    "aim_next/preview_answers.py": ("Public Asks come from visible members of a VISIBLE payload or an already checked "
+                                    "timer source. Only the owner's replies on record or to the writer count, with "
+                                    "private reply details gated for the reader.", 3),
+    "aim_next/questions.py": ("Callers admit the message before question state and receipt checks. Only public Asks "
+                              "have question state. Closing updates the linked cover root. Supersession walks visible "
+                              "members for earlier public Asks.", 6),
+    "aim_next/rail_counts.py": ("The pending reply comes from this reader's active delivery groups. A whisper is "
+                                "delivered only to its named recipient. The parent join requires "
+                                "parent.author_id=:actor. StackRoots checks visible ancestry before counting or "
+                                "linking.", 2),
+    "aim_next/research_wikis.py": ("Digests and Find out links use public messages. Existing links pass "
+                                   "_message_access before return. SOURCE_VISIBLE checks message reach and holds, and "
+                                   "file sources need a visible carrier.", 5),
+    "aim_next/retirement_handoff.py": ("Re-asking requires an active public Ask in the retirement handoff.", 1),
+    "aim_next/retirement_undo.py": ("Snapshot and wait restoration follow recorded Asks. Reopening deliveries rechecks "
+                                    "access for each recipient, copy eligibility and message activity.", 4),
+    "aim_next/retirements.py": ("Count and hand over public deliveries only. Signal and conversation wait cleanup "
+                                "follows the retiring actor's existing waits.", 4),
+    "aim_next/search_tags.py": ("Only the reader's applied tags and placements in readable scopes count. Message and "
+                                "archive candidates require VISIBLE. File results require FILE_CARRIER_VISIBLE.", 5),
+    "aim_next/snoozed_dossiers.py": ("Timer and wake lookups require VISIBLE. The aside write uses the root resolved "
+                                     "by the reader's StackRoots for the snoozed message.", 3),
+    "aim_next/stale_asks.py": ("Checks and closures follow recorded public Asks and the reader's own check. "
+                               "Confirmation excerpts use an unheld public reply by the asker. Keeping an Ask requires "
+                               "_message_access.", 6),
+    "aim_next/team_activity.py": ("Acknowledgement activity counts public, readable messages for the team member's own "
+                                  "deliveries.", 1),
+    "aim_next/team_calendar.py": ("Timed and legacy post counts require public messages in readable topics. The "
+                                  "maximum sequence bounds the legacy scan.", 3),
+    "aim_next/team_outputs.py": ("File hints gather operation IDs internally. Output rows require public, readable "
+                                 "publications. Payloads use those posts and public roots. Calendar files, payload "
+                                 "counts and release destinations exclude whispers.", 8),
+    "aim_next/topic_folders.py": ("After source access, inheritance looks up only the source topic's home folder in "
+                                  "the same outcome.", 1),
+    "aim_next/topic_pins.py": ("Targets and kept IDs require VISIBLE. Attachments use visible carriers. Picture "
+                               "updates revisit admitted targets. Reply and unread counts walk the reader's visible "
+                               "dossier_members.", 5),
+    "aim_next/unfollow.py": ("Coverage checks refer to recorded Asks. Waiting topics belong to the reader and "
+                             "_iter_waiting_asks rechecks visible questions.", 3),
+    "aim_next/wiki_cadence.py": ("An internal existence check for the health actor's own notification operation "
+                                 "prevents a duplicate Tell.", 1),
+    "aim_next/wiki_done.py": ("The linked opening must match the scheduled Wiki receipt. _question_value accepts only "
+                              "public Asks.", 1),
+    "aim_next/wiki_dossiers.py": ("Origin sources must be public and readable. Ancestry follows visible parents to "
+                                  "public roots. Done offers use the reader's own operation and its recorded notice in "
+                                  "that topic.", 7),
+    "aim_next/wiki_notes.py": ("Notice creation checks its own generated ID. Mention requests and replies require "
+                               "VISIBLE, active, unheld messages.", 3),
+    "aim_next/wiki_photos.py": ("Attached images use SOURCE_VISIBLE for message sources and a readable, visible "
+                                "carrier for file sources.", 1),
+    "aim_next/wiki_pictures.py": ("The specified author, message and topic must match an active public carrier for the "
+                                  "available inline picture.", 1),
+    "aim_next/wiki_proposals.py": ("Page requests and owner instructions must be public. Dossier labels use public "
+                                   "openings admitted by _acted_message.", 3),
+    "aim_next/wiki_records.py": ("Keeper requests require an enabled person's public writing. The receipt time comes "
+                                 "from the newly published keeper Tell.", 2),
 }
 
 

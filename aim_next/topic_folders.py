@@ -126,10 +126,9 @@ class TopicFolders:
                                   (workspace_id, limit + 1)))
         if len(parents) > limit:
             return None
-        result = {}
         topics = rail.by_workspace[workspace_id]
         if not parents or not topics:
-            return result
+            return {}
         reached = {}
         for topic, folder in db.execute(
                 "SELECT t.id,e.folder_id FROM json_each(?) counted "
@@ -141,17 +140,11 @@ class TopicFolders:
             while folder in parents and folder not in folders:
                 folders.add(folder)
                 folder = parents[folder]
+        folder_topics = {}
         for topic, folders in reached.items():
-            row = rail.topic(topic)
             for folder in folders:
-                total = result.setdefault(folder, {
-                    "unread": 0, "addressed": 0, "needs_you": 0, "wait_counts": {"questions": 0, "to_accept": 0},
-                })
-                for field in ("unread", "addressed", "needs_you"):
-                    total[field] += row[field]
-                for kind in total["wait_counts"]:
-                    total["wait_counts"][kind] += row["wait_counts"][kind]
-        return result
+                folder_topics.setdefault(folder, []).append(topic)
+        return {folder: rail.outline_totals(topics) for folder, topics in folder_topics.items()}
 
     def _folder_ancestors(self, db, workspace_id, folder_id):
         seen = set()

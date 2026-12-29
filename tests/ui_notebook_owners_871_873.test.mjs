@@ -97,7 +97,8 @@ test('873 only page menu joins fixed title controls; toolbar and Add image leave
   const tools=f.page.host.querySelector('.notebook-tools');
   assert.equal(tools.hidden,true);assert.ok(tools.contains(f.page.views));assert.ok(tools.contains(f.page.draft));
   assert.equal(f.page.addImage.isConnected,false);assert.ok(f.sheet.status.children[0]===f.page.status);
-  assert.ok(f.page.host.children[0]===f.sheet.status);assert.ok(f.page.host.contains(f.page.pageNotice));
+  assert.deepEqual(f.sheet.body.children,[f.page.host,f.sheet.status]);
+  assert.ok(f.page.host.contains(f.page.pageNotice));
   f.page.status.textContent='Could not save. Retry';f.page.pageNotice.textContent='Action refused';
   f.sheet.close();await f.sheet.open('p');assert.equal(f.page.status.textContent,'Could not save. Retry');assert.equal(f.page.pageNotice.textContent,'Action refused');
 });
