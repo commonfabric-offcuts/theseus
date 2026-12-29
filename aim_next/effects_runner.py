@@ -164,6 +164,8 @@ class EffectsLoop:
         self.hosted = frozenset(hosted)
         self.published_hosted = frozenset()
         self.restart_skips = {}
+        self.idle_refreshes = {}
+        self.refresh_retry = {}
         self.host = None
         if self.hosted:
             configs = {actor: broker_routes.preflight_hosted(self.routes[actor], actor, profile) for actor in self.hosted}
@@ -383,6 +385,9 @@ class EffectsLoop:
             runner_sources.start(self, value.get('source_pins'))
         if self.host is not None:
             self.host.apply_controls(value.get('hosted_controls', {}))
+            self.idle_refreshes = value.get('idle_refreshes', {})
+            self.refresh_retry = {key: until for key, until in self.refresh_retry.items()
+                                  if self.idle_refreshes.get(key[0]) == key[1]}
             skips = {decision["lane"]: decision for decision in value.get("restart_skips", ())}
             for lane, decision in skips.items():
                 if self.restart_skips.get(lane) != decision:
@@ -729,6 +734,26 @@ class EffectsLoop:
             return 'route_binding_changed'
         return 'storage_failure'
 
+    def _refresh_idle(self, now):
+        # Do not manufacture a delivery. A schedule hint permits only a
+        # preflight and a guarded read of that same active recovery intent.
+        while self.idle_refreshes:
+            actor, intent_id = self.idle_refreshes.popitem()
+            key = (actor, intent_id)
+            if actor not in self.hosted or now < self.refresh_retry.get(key, 0):
+                continue
+            self.refresh_retry[key] = now + 30
+            try:
+                config = self._storage(lambda: broker_routes.preflight_hosted(self.routes[actor], actor, self.profile),
+                                       retry_while_leased=True)
+            except (wake_adapter.RouteUnavailable, ProfileError, RoutePinError, broker_routes.BrokerBindingError) as error:
+                self.host.log.write('recovery_waits', actor=actor, intent=intent_id,
+                                    reason=_hosted_binding_code(error) or 'route_unavailable')
+                return
+            if not self.watch.stopped:
+                self.host.refresh_idle(config, intent_id)
+            return
+
     def _claim(self):
         options = {'queue_hint': True} if self.hosted else {}
         try:
@@ -991,11 +1016,17 @@ class EffectsLoop:
                     result = self._machine_tick(now)
                     if result: return result
                     continue
+                # The host has one dispatch slot, shared with idle replacement.
+                maintaining = self.host is not None and self.host.current is not None and self.host.current.claim is None
+                available = self.outstanding is None and not maintaining and not self.watch.stopped
                 if (self.token is not None and not renew and self.due is not None and self.due <= wall
-                        and self.outstanding is None and not self.watch.stopped
+                        and available
                         and now >= max(self.gates['claim'],self.short_at)):
                     result = self._claim()
                     if result: return result
+                    continue
+                if self.token is not None and not renew and available and self.idle_refreshes:
+                    self._refresh_idle(now)
                     continue
                 deadlines = [self._read_at(), self._signal_at(now, wall)]
                 if not renew:
@@ -1012,7 +1043,7 @@ class EffectsLoop:
                 else:
                     deadlines.append(now+max(0,(self.lease-wall)/1000))
                     deadlines.append(max(now if renew else self.renew_at,self.gates['renew'],self.short_at))
-                    if self.due is not None and not renew and self.outstanding is None and not self.watch.stopped:
+                    if self.due is not None and not renew and available:
                         deadlines.append(max(now+max(0,(self.due-wall)/1000),self.gates['claim'],self.short_at))
                     if self.outstanding is not None:
                         deadlines.append(now+max(0,(self.outstanding['lease_until_ms']-wall)/1000))

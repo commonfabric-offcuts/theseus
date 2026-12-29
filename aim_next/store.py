@@ -1518,6 +1518,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             # Topic participation held separately is unchanged. Removing the coordinator
             # leaves the role vacant until a new agent joins or a reader chooses one.
             db.execute("DELETE FROM workspace_members WHERE workspace_id=? AND actor_id=?", (workspace["id"], member))
+            self._remove_refresh_grant(db, workspace["id"], member)
             db.execute("UPDATE workspaces SET version=version+1,coordinator_id=NULLIF(coordinator_id,?) WHERE id=?",
                        (member, workspace["id"]))
             self._sync_participants(db, workspace["id"])
@@ -1560,6 +1561,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         # Creation and member_set keep the owner on the team, so this adds no one a command could reach.
         db.execute("INSERT OR IGNORE INTO workspace_members VALUES (?,?)", (workspace["id"], workspace["owner_id"]))
         db.execute("UPDATE workspaces SET version=version+1,owner_id=? WHERE id=?", (owner, workspace["id"]))
+        self._remove_refresh_grant(db, workspace["id"])
         self._refresh_cover_wait_roots(db, workspace=workspace["id"])
         version = workspace["version"] + 1
         self._outcome_change(db, workspace["id"], version)
