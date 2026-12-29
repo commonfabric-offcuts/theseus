@@ -161,6 +161,8 @@ longer, the sheet also asks for a case-insensitive match against the complete
 current text with the optional `search` argument (up to 256 characters).
 That request returns the same permitted rows with a match flag. Changing
 the query cancels the previous search. Closing the sheet cancels all reads.
-A removal of a listed message or its dossier opener closes the sheet.
-A removal during paging or a gap in the actor change stream also closes
-it because the remaining results may be stale. Reopening reads fresh data.
+When a result is removed, the list keeps the current search and level.
+If the selected result disappears, the next result takes its place, or the
+previous result at the end. A gap in updates, a removed dossier title or
+a removal during a read clears stale results and reloads them in place.
+If the refresh fails, the sheet closes and restores focus to the opener.

@@ -11583,7 +11583,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       } else desktopTopicBar?.setKnowledgeCount(null);
     },
     changeGap: () => {
-      desktopJump?.dismiss();
+      desktopJump?.actorChanges(null);
       views.forgetArchiveCounts();
       topicPins?.changed();
       refreshRunReplies(document);

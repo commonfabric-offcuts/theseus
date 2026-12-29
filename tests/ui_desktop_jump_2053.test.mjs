@@ -80,7 +80,8 @@ function openSheet(read) {
     requestAnimationFrame:setImmediate, cancelAnimationFrame:clearImmediate,
     setTimeout:fn => setImmediate(fn), clearTimeout:clearImmediate,
   });
-  const landed = [];
+  const landed = [], opener = document.byId('opener');
+  opener.focus();
   const owner = installDesktopJump({win, current:() => true, read, open:m => landed.push(m.message_id)});
   function key(key, mods = {}) {
     let handled = false;
@@ -95,62 +96,145 @@ function openSheet(read) {
     input.selectionStart = input.selectionEnd = text.length;
     input.oninput();
   }
-  return {owner, key, type, input, find, landed, win, desktop};
+  return {owner, key, type, input, find, landed, win, desktop, opener};
 }
 const painted = async () => {
   // Network continuation, deferred search and animation frame.
   for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
 };
 
-test('2053 removal of a message, star or dossier closes the sheet and aborts late reads', async () => {
-  for (const id of ['second', 's3', 's1']) {
-    const h = openSheet(async name => ({items:name === 'stars' ? stars : messages}));
-    await painted();
-    h.type('agreed');
-    h.key('Enter');
-    assert.ok(h.find('.jump-line'));
-    h.owner.actorChanges([{resource_kind:'removal', resource_id:'unrelated'}]);
-    assert.ok(h.find('dialog'));
-    h.owner.actorChanges([{resource_kind:'removal', resource_id:id}]);
-    assert.equal(h.find('dialog'),null);
-    assert.equal(h.key('Enter'),false);
-    assert.deepEqual(h.landed,[]);
-  }
+test('2053 removal preserves the query, level and selection or chooses next then previous', async () => {
+  const notes = ['one','two','three','four'].map((id,i) => note(id,[ann],'sent',id,i));
+  const h = openSheet(async name => ({items:name === 'stars' ? stars : notes}));
+  await painted();
+  h.type('Annie');
+  h.key('Enter');
+  h.key('ArrowDown');
+  const selected = () => h.find('[aria-selected="true"]');
+  const old = selected();
+  const drop = id => h.owner.actorChanges([{resource_kind:'removal',resource_id:id}]);
+  drop('unrelated');
+  assert.equal(selected(),old);
+  drop('four');
+  assert.match(selected().text,/three/);
+  drop('three');
+  old.onclick();
+  assert.deepEqual(h.landed,[]);
+  assert.match(selected().text,/two/);
+  drop('two');
+  assert.match(selected().text,/one/);
+  drop('one');
+  assert.equal(h.find('.jump-status').textContent,'No matches');
+  assert.equal(h.win.document.activeElement,h.input);
+  assert.equal(h.input.value,'Annie');
+  assert.equal(h.find('.jump-back').hidden,false);
+  h.key('Enter');
+  assert.deepEqual(h.landed,[]);
+  h.key('Escape');
+  h.type('milk');
+  h.key('ArrowDown');
+  h.owner.removed('s1');
+  await painted();
+  assert.doesNotMatch(h.find('.jump-results').text,/Groceries|Milk/);
+  h.key('Escape');
+  assert.equal(h.win.document.activeElement,h.opener);
+  const end = openSheet(async name => ({items:name === 'stars' ? [] : notes}));
+  await painted();
+  end.key('Enter');
+  for (let i=0; i<3; ++i) end.key('ArrowDown');
+  end.owner.removed('one');
+  assert.match(end.find('[aria-selected="true"]').text,/two/);
+});
+
+test('2053 a removal during either page restarts the reads in place and rejects late words', async () => {
   for (const pending of ['stars', 'jump_today']) {
-    let finish, signal;
+    let finish, signal, count = 0;
     const h = openSheet(async (name, args, s) => {
-      if (name !== pending) return {items:[]};
-      signal = s;
-      return new Promise(resolve => { finish = resolve; });
+      if (name === pending && ++count === 1) {
+        signal = s;
+        return new Promise(resolve => { finish = resolve; });
+      }
+      return {items:name === 'stars' ? [] : [messages[2]]};
     });
+    h.type('tonight');
     h.owner.actorChanges([{resource_kind:'removal',resource_id:'second'}]);
     assert.equal(signal.aborted,true);
     finish({items:pending === 'stars' ? stars : messages});
     await painted();
-    assert.equal(h.find('dialog'),null);
-    assert.deepEqual(h.landed,[]);
+    assert.equal(count,2);
+    assert.equal(h.win.document.activeElement,h.input);
+    assert.equal(h.input.value,'tonight');
+    assert.match(h.find('.jump-results').text,/Bet/);
+    h.type('');
+    assert.doesNotMatch(h.find('.jump-results').text,/Annie|Milk/);
   }
 });
 
-test('2053 removal cancels a pending full-text search and an actor checkpoint gap clears the snapshot', async () => {
-  let finish, signal;
+test('2053 a pending search and change gap refresh in place, failed reread restores focus', async () => {
+  let finish, signal, fail = false;
   const h = openSheet(async (name, args, s) => {
-    if (!args.search) return {items:name === 'stars' ? [] : [{...messages[0],truncated:true}]};
-    signal = s;
-    return new Promise(resolve => { finish = resolve; });
+    if (fail) throw Error('unavailable');
+    if (name === 'stars') return {items:[]};
+    if (!args.search) return {items:[{...messages[1],truncated:true}]};
+    if (!finish) {
+      signal = s;
+      return new Promise(resolve => { finish = resolve; });
+    }
+    assert.equal(args.search,'old words');
+    return {items:[]};
   });
   await painted();
+  h.key('Enter');
   h.type('old words');
   await painted();
-  h.owner.removed('first');
+  h.owner.removed('second');
   assert.equal(signal.aborted,true);
-  assert.equal(h.find('dialog'),null);
-  assert.ok(h.key('k',{metaKey:true,shiftKey:true}));
-  finish({items:[{...messages[0],matches:true}]});
+  finish({items:[{...messages[1],matches:true}]});
   await painted();
-  assert.ok(h.find('dialog'));
+  assert.equal(h.find('.jump-status').textContent,'No matches');
   h.owner.actorChanges(null);
+  await painted();
+  assert.equal(h.find('.jump-back').hidden,false);
+  assert.equal(h.input.value,'old words');
+  assert.equal(h.find('.jump-status').textContent,'No matches');
+  fail = true;
+  h.owner.actorChanges(null);
+  await painted();
   assert.equal(h.find('dialog'),null);
+  assert.equal(h.win.document.activeElement,h.opener);
+});
+
+test('2053 overlapping gap reads preserve selection and respect typing during refresh', async () => {
+  const pending = [];
+  const notes = ['one','two','three'].map((id,i) => note(id,[ann],'received',id,i));
+  const h = openSheet(async (name, args, signal) => {
+    if (name === 'stars') return {items:[]};
+    if (!args.search) return {items:notes};
+    return new Promise(resolve => pending.push({resolve,signal,query:args.search}));
+  });
+  await painted();
+  h.type('Annie');
+  h.key('Enter');
+  h.key('ArrowDown');
+  h.owner.actorChanges(null);
+  h.owner.actorChanges(null);
+  assert.equal(pending[0].signal.aborted,true);
+  assert.equal(pending[1].query,'Annie');
+  pending[1].resolve({items:[...notes,note('four',[ann],'sent','four',4)]});
+  await painted();
+  pending[0].resolve({items:[notes[0]]});
+  await painted();
+  assert.match(h.find('[aria-selected="true"]').text,/two/);
+  h.owner.actorChanges(null);
+  h.type('one');
+  pending[2].resolve({items:notes.map(m => ({...m,matches:true}))});
+  await painted();
+  assert.equal(h.input.value,'one');
+  assert.equal(h.win.document.activeElement,h.input);
+  assert.equal(h.find('.jump-back').hidden,false);
+  assert.doesNotMatch(h.find('.jump-results').text,/two|three/);
+  h.key('Enter');
+  assert.deepEqual(h.landed,['one']);
 });
 
 test('2053 preserves the chosen filtered reply when the last page arrives', async () => {

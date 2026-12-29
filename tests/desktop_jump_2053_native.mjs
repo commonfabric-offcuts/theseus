@@ -224,13 +224,19 @@ try {
             kind:'message.unsend', target:{message_id:id}, expected:{authority:{authority_id, authority_epoch}}, args:{}});
           assert.equal(receipt.status,'committed',JSON.stringify(receipt));
           assert.equal(receipt.result.removal.kind,'unsent');
-          await sheet.waitFor({state:'detached'});
+          await sheet.locator('.jump-status').filter({hasText:'No matches'}).waitFor();
+          assert.equal(await input.inputValue(),phrase);
+          assert.ok(await focus(input) && await sheet.locator('.jump-back').isVisible());
+          assert.equal(await rows.count(),0);
+          await press('Escape');
+          assert.ok(await focus(input));
+          await press('Escape');
           await show(true);
           await input.fill(phrase);
           assert.equal(await rows.count(),0);
           assert.equal(await sheet.locator('.jump-status').textContent(),'No matches');
           await press('Escape');
-          result.checks.push('remote Unsend, dismiss and reopen ' + key);
+          result.checks.push('remote Unsend, preserve search and reopen ' + key);
         }
       }
     }

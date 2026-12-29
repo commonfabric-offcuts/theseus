@@ -53,11 +53,12 @@ export function installDesktopJump({win, current, read, open}) {
   const desktop = win.matchMedia('(min-width: 761px) and (pointer: fine)');
   let sheet;
   function dismiss() { sheet?.close(); }
-  function removed(id) { sheet?.removed(id); }
+  function removed(id) { sheet?.invalidate([id]); }
   function actorChanges(items) {
     if (!sheet) return;
-    if (!items) return dismiss();
-    for (const item of items) if (item.resource_kind === 'removal') removed(item.resource_id);
+    if (!items) return sheet.invalidate(null);
+    const ids = items.filter(item => item.resource_kind === 'removal').map(item => item.resource_id);
+    if (ids.length) sheet.invalidate(ids);
   }
   function keydown(event) {
     if (event.isComposing || event.defaultPrevented || event.keyCode === 229) return;
@@ -122,7 +123,8 @@ function jumpSheet(win, read, open, current, release) {
 
   const day = {time_zone:Intl.DateTimeFormat().resolvedOptions().timeZone};
   const time = new Intl.DateTimeFormat(undefined, {hour:'numeric', minute:'2-digit'});
-  const request = new AbortController(), messages = [], stars = [], extra = new Set();
+  const extra = new Set(), removed = new Set();
+  let request = new AbortController(), messages = [], stars = [], preferred;
   let search, timer, agent, active, frame, todayDone = false, starsDone = false, failed = false, searchFailed = false;
   let rows = [], shown = 80, moved = false;
   function close() {
@@ -136,14 +138,57 @@ function jumpSheet(win, read, open, current, release) {
     dialog.remove();
     if (current() && opener?.isConnected) opener.focus({preventScroll:true});
   }
-  function removed(id) {
-    // A pending page can still supply a removed message or its dossier title.
-    // Discard the entire snapshot before that response can paint.
-    const affected = m => m.message_id === id || m.dossier_id === id;
-    if (!todayDone || !starsDone || messages.some(affected) || stars.some(affected)) close();
+  function invalidate(ids) {
+    // Keep keys only. If the selected result goes, try its successors before
+    // its predecessors. A second change can overtake the replacement read.
+    const changes = new Set(ids?.filter(id => !removed.has(id)));
+    if (ids && !changes.size) return;
+    for (const id of changes) removed.add(id);
+    const matches = m => changes.has(m.message_id);
+    const needsTitle = m => m.dossier_id !== m.message_id && changes.has(m.dossier_id);
+    const reload = !ids || !todayDone || !starsDone || search || messages.some(needsTitle) || stars.some(needsTitle);
+    if (!reload && !messages.some(matches) && !stars.some(matches)) return;
+    const index = rows.findIndex(row => row.key === active);
+    if (index >= 0) preferred = rows.slice(index).concat(rows.slice(0,index).reverse()).map(row => row.key);
+    if (reload) return reread();
+    messages = messages.filter(m => !matches(m));
+    stars = stars.filter(m => !matches(m));
+    for (const id of changes) extra.delete(id);
+    draw();
+  }
+  async function reread() {
+    request.abort();
+    request = new AbortController();
+    const {signal} = request;
+    cancelSearch();
+    messages = [];
+    stars = [];
+    todayDone = starsDone = failed = false;
+    draw();
+    const query = input.value.trim(), nextMessages = [], nextStars = [];
+    try {
+      await Promise.all([
+        jumpPages(read, 'jump_today', query ? {...day,search:query} : day, signal, items => nextMessages.push(...items)),
+        jumpPages(read, 'stars', {jump:true}, signal, items => nextStars.push(...items)),
+      ]);
+    } catch {
+      if (!signal.aborted) close();
+      return;
+    }
+    if (signal.aborted) return;
+    // Never restore a removed message or its old title from a delayed page.
+    const fresh = items => items.filter(m => !removed.has(m.message_id))
+      .map(m => removed.has(m.dossier_id) ? {...m,dossier_title:'Dossier'} : m);
+    messages = fresh(nextMessages);
+    stars = fresh(nextStars);
+    todayDone = starsDone = true;
+    if (query === input.value.trim()) {
+      for (const m of messages) if (m.matches) extra.add(m.message_id);
+    } else searchLongMessages();
+    draw();
   }
   function choose(row) {
-    if (request.signal.aborted) return;
+    if (request.signal.aborted || !row || !rows.includes(row)) return;
     if (!current()) return close();
     if (row?.agent) {
       agent = row.agent;
@@ -158,6 +203,7 @@ function jumpSheet(win, read, open, current, release) {
     }
   }
   function unwind() {
+    preferred = null;
     if (!agent) return close();
     moved = true;
     active = 'agent:' + agent.id;
@@ -207,6 +253,12 @@ function jumpSheet(win, read, open, current, release) {
   function draw(scroll = true) {
     if (!current() || request.signal.aborted) return close();
     rows = jumpRows(messages, stars, input.value, agent, extra);
+    if (preferred && todayDone && starsDone) {
+      const available = new Set(rows.map(row => row.key));
+      active = preferred.find(key => available.has(key));
+      moved = Boolean(active);
+      preferred = null;
+    }
     const index = moved ? Math.max(0, rows.findIndex(row => row.key === active)) : 0;
     shown = Math.max(shown, index + 1);
     back.hidden = !agent;
@@ -222,7 +274,7 @@ function jumpSheet(win, read, open, current, release) {
     if (!scroll) list.scrollTop = top;
     status.textContent = failed || searchFailed ? 'Some results couldn’t load. Reopen to retry.'
       : !todayDone || !starsDone || search ? 'Looking for messages…'
-      : rows.length ? '' : input.value.trim() ? 'No matches' : 'No exchanges today or starred items';
+      : rows.length ? '' : agent || removed.size || input.value.trim() ? 'No matches' : 'No exchanges today or starred items';
     hints.textContent = '↑ ↓  Select     ' + (agent ? '←  Back     ' : '') + '↵  Open     Esc  ' + (agent ? 'Back' : 'Close');
     select(index, scroll);
   }
@@ -230,13 +282,15 @@ function jumpSheet(win, read, open, current, release) {
     if (frame || request.signal.aborted) return;
     frame = win.requestAnimationFrame(() => { frame = null; draw(false); });
   }
-  function failedRead() { failed = true; update(); }
-  function searchLongMessages() {
+  function cancelSearch() {
     search?.abort();
     search = null;
     searchFailed = false;
     win.clearTimeout(timer);
     extra.clear();
+  }
+  function searchLongMessages() {
+    cancelSearch();
     const query = input.value.trim();
     if (query && todayDone && messages.some(m => m.truncated)) {
       const controller = search = new AbortController();
@@ -252,6 +306,7 @@ function jumpSheet(win, read, open, current, release) {
     }
   }
   function filter() {
+    preferred = null;
     searchLongMessages();
     moved = false;
     active = null;
@@ -295,15 +350,17 @@ function jumpSheet(win, read, open, current, release) {
   back.hidden = true;
   dialog.showModal();
   draw();
-  jumpPages(read, 'jump_today', day, request.signal, items => { messages.push(...items); update(); })
+  const initial = request.signal;
+  function failedRead() { if (!initial.aborted) { failed = true; update(); } }
+  jumpPages(read, 'jump_today', day, initial, items => { messages.push(...items); update(); })
     .then(() => {
-      if (request.signal.aborted) return;
+      if (initial.aborted) return;
       todayDone = true;
       // Completing a page is not a new keystroke. Keep the chosen ID and scroll position.
       if (input.value) searchLongMessages();
       update();
     }, failedRead);
-  jumpPages(read, 'stars', {jump:true}, request.signal, items => { stars.push(...items); update(); })
-    .then(() => { starsDone = true; update(); }, failedRead);
-  return {close, removed, keydown, focus:() => input.focus()};
+  jumpPages(read, 'stars', {jump:true}, initial, items => { stars.push(...items); update(); })
+    .then(() => { if (!initial.aborted) { starsDone = true; update(); } }, failedRead);
+  return {close, invalidate, keydown, focus:() => input.focus()};
 }
