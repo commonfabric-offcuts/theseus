@@ -814,7 +814,8 @@
 /* Keep the badge's 44px hit area below the title controls. The details can
    use the space under the chevron when the tools leave a narrow tab. */
 @media (pointer:coarse){
-  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action){
+  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action),
+  #feed-wheelhouse[data-fixed-feed-summary] ~ #messages .reply-stack[data-stack-new-room]:not([data-compact=true],[data-unframed=true]){
     --stack-tab-h:calc(var(--stack-name-lh) + .7rem + 44px);--stack-tab-pad:.4rem .4rem 0}
   .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){
     flex-basis:44px;align-items:center;margin-top:.3rem}
@@ -827,7 +828,8 @@
 /* In the narrowest tabs the star and a multi-digit badge alone can exceed
    the available width. Give New its own row inside the tab. */
 @media (max-width:23rem) and (pointer:coarse){
-  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action){
+  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action),
+  #feed-wheelhouse[data-fixed-feed-summary] ~ #messages .reply-stack[data-stack-new-room]:not([data-compact=true],[data-unframed=true]){
     --stack-tab-h:calc(var(--stack-name-lh) + .7rem + var(--stack-meta-lh) + 44px)}
   .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){flex-basis:var(--stack-meta-lh)}
   .reply-stack:not([data-compact=true]) .stack-tab-details .stack-new-action{

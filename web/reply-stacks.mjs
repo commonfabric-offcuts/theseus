@@ -1546,7 +1546,7 @@ const replies = n => (n === 1 ? 'reply' : 'replies');
 // image, the reader's own note and saved reply: marks.mjs, item 127), how many
 // replied and who, and what is new. The 646 star toggles its actual first message.
 const headDetails = new WeakMap();
-function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = false, moreReplies = false, hasRecord = false }) {
+function paintHead(card, stack, section, { open, state, unread, nameOf, doc, separate = false, moreReplies = false, hasRecord = false }) {
   let row = headRows.get(card);
   if (!row) { row = element(doc, 'span', 'stack-head'); headRows.set(card, row); }
   if (card.firstElementChild !== row) card.prepend(row);
@@ -1687,6 +1687,9 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   };
   const fresh = checking?.kind === 'fresh' || (!checking && (forYou ?? head.fresh))
     ? newMark('stack-fresh', checking ? '✓' : forYou === null ? ' · ' + head.fresh + ' new' : ' · ' + forYou + ' for you') : null;
+  // Reading New can remove the badge before the next touch. Keep the room
+  // the badge occupied on this head for the rest of the phone Feed visit.
+  if (fresh) section.dataset.stackNewRoom = '';
   detailChildren(meta, [count, ...(repliers ? [repliers] : []), ...(fresh ? [fresh] : [])]);
   const minted = head.mintedBy ? piece('minted', () => element(doc, 'span', 'stack-named')) : null;
   if (minted) {
@@ -1798,7 +1801,7 @@ export function paintHeadReading(card, messages, unread, nameOf) {
   const current = { ...stack, head: messages.get(stack.head.id) ?? stack.head,
     replies: stack.replies.map(item => messages.get(item.id) ?? item) };
   const host = row.parentElement;
-  paintHead(host, current, { state, unread, nameOf, doc: card.ownerDocument,
+  paintHead(host, current, section, { state, unread, nameOf, doc: card.ownerDocument,
     open: Boolean(row.querySelector('.stack-hide')), separate: host.classList.contains('stack-frame-head'),
     hasRecord: hasDossierRecord(state, current) });
 }
@@ -2627,7 +2630,7 @@ function paintStack(section, stack, byId, context) {
     ? null : paintAnswerPair(section, answer, context);
   if (answerPair) answerPair.firstElementChild.hidden = heldQuestion(answer.reply_to);
   const answerPeek = answerPair && state.peeked.has(answer.id) ? exchangeEntryOf(byId, answer, true, context) : null;
-  const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: (arrival ? whole : open) && !separate, state, unread, nameOf, doc, separate,
+  const shown = paintHead(separate ? p.header : cardIn(head), stack, section, { open: (arrival ? whole : open) && !separate, state, unread, nameOf, doc, separate,
     moreReplies: Boolean(earlierReplies), hasRecord });
   const coverContext = { viewer: state.viewer, nameOf, topicId: stack.head.topic_id, rootId,
     namer: shown.typed?.by, dossierName: shown.name,

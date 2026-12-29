@@ -2175,7 +2175,7 @@ async function checkReplyTarget(editor, presentation, host,
 }
 // Own editable words act on a plain mouse release. Foreign and read-only
 // cards keep their reply and Reader gestures.
-let editBodyClick = null, editPointer = null, openingWordEdit = null;
+let phoneReplyTap = null, phoneReplyGesture = 0, editPointer = null, openingWordEdit = null;
 const editClickControl = target => {
   const control = target?.closest?.('a, button, input, textarea, select, img, [contenteditable], [role="button"], .image-thumb, .feed-fence-copy, .message-bar, .stack-head, .fold-line, .replied-mark, .note-corner, .cover-refresh-glyph, .stack-new-action');
   // The card itself has role=button for Space; its body is still the body.
@@ -2271,15 +2271,24 @@ function editAfterClicks(runEdit, words, abandoned) {
     else abandoned?.();
   }, editClickDelay);
 }
-const editClickMatches = event => {
-  const first = editBodyClick;
-  return first && !retired && !event.defaultPrevented && event.button === 0 && event.detail > 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
-    !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
-    (event.detail >= 2 || event.timeStamp >= first.time && event.timeStamp - first.time <= 400) &&
-    Math.hypot(event.clientX - first.x, event.clientY - first.y) <= 6 &&
-    !editClickControl(event.target) && event.target?.closest?.('.message-preview')?.parentElement === first.card &&
-    (!first.shown || cardReplies?.shown(first.id));
-};
+const phoneReplyWords = (target, card) => !editClickControl(target) &&
+  !target?.closest?.('.inline-code-click') &&
+  (target?.closest?.('.message-preview')?.parentElement === card ||
+    target?.closest?.('[data-designed-words]')?.closest('.message-card') === card);
+const phoneReplyTapMatches = (event, first) => first && first.gesture === phoneReplyGesture && !retired && !event.defaultPrevented &&
+  plainPointerClick(event) && event.detail > 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
+  phoneReplyWords(event.target, first.card) && (!first.shown || cardReplies?.shown(first.id));
+for (const kind of ['pointerdown', 'touchstart', 'keydown', 'wheel']) {
+  document.addEventListener(kind, event => {
+    phoneReplyGesture++;
+    if (!phoneReplyTap) return;
+    // Same-card contact can finish the pair while the first read is pending.
+    if ((kind === 'touchstart' || kind === 'pointerdown' && event.pointerType === 'touch') &&
+        phoneReplyWords(event.target, phoneReplyTap.card))
+      phoneReplyTap.gesture = phoneReplyGesture;
+    else phoneReplyTap = null;
+  }, { capture: true, passive: true });
+}
 document.addEventListener('pointerdown', event => {
   finishSecondEditPress(false);
   // The link form closes on focusout, before click. That first surface
@@ -2288,26 +2297,29 @@ document.addEventListener('pointerdown', event => {
   editPointer = { type: event.pointerType, id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false,
     editSurface: !dismissingLink && messageEditSurface(activeMessageField(), event.target),
     hadSelection: window.getSelection?.()?.isCollapsed === false };
-  if (event.pointerType !== 'touch') editBodyClick = null;
 }, true);
 for (const kind of ['pointermove', 'pointerup']) document.addEventListener(kind, event => {
   if (editPointer?.id !== event.pointerId) return;
   if (Math.hypot(event.clientX - editPointer.x, event.clientY - editPointer.y) > 4) editPointer.dragged = true;
   const pending = openingWordEdit;
-  if (editPointer.dragged) finishSecondEditPress(false);
+  if (editPointer.dragged) {
+    if (phoneReplyTap) phoneReplyTap.gesture = null;
+    phoneReplyTap = null;
+    finishSecondEditPress(false);
+  }
   else if (kind === 'pointerup' && pending?.press) {
     const accept = plainPointerClick(event) && pending.words.contains(event.target) && !editClickControl(event.target);
     finishSecondEditPress(accept);
   }
 }, true);
 document.addEventListener('pointercancel', event => {
-  editBodyClick = null;
+  if (phoneReplyTap) phoneReplyTap.gesture = null;
+  phoneReplyTap = null;
   if (editPointer?.id !== event.pointerId) return;
   editPointer.dragged = true;
   finishSecondEditPress(false);
 }, true);
 document.addEventListener('keydown', () => {
-  editBodyClick = null;
   finishSecondEditPress(false);
 }, true);
 window.addEventListener('blur', () => finishSecondEditPress(false));
@@ -2339,7 +2351,7 @@ document.addEventListener('click', event => {
     return;
   }
   if (event.target?.closest?.('.inline-code-click') && plainPointerClick(event)) {
-    editBodyClick = null;
+    phoneReplyTap = null;
     return;
   }
   const desktop = desktopTextClick(event);
@@ -2364,27 +2376,25 @@ document.addEventListener('click', event => {
       return;
     }
   }
-  const first = editBodyClick, choice = editClickMatches(event);
-  editBodyClick = null;
-  if (!choice) return;
+  const first = phoneReplyTap;
+  phoneReplyTap = null;
+  if (!phoneReplyTapMatches(event, first)) return;
   event.preventDefault(); event.stopImmediatePropagation();
   // Only the accepted click replaces word selection; a drag stays a drag.
   document.defaultView.getSelection?.()?.removeAllRanges();
+  const gesture = phoneReplyGesture;
   run(async () => {
     const p = await first.opened;
-    if (retired || !p || p.sourceUnavailable || !first.card.isConnected) return;
+    if (retired || phoneReplyGesture !== gesture || !p || p.sourceUnavailable || !first.card.isConnected) return;
     if (registry.current === p && reader.dialog.open) return;
     if (!cardReplies?.shown(first.id)) return;
     return openMessageReader(first.id, first.card);
   });
 }, true);
-function rememberEditBodyClick(id, card, event, opened) {
-  if (event?.detail > 0 && event.button === 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
-      !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
-      event.target?.closest?.('.message-preview')?.parentElement === card && !editClickControl(event.target)) {
-    const first = editBodyClick = { id, card, x: event.clientX, y: event.clientY, time: event.timeStamp, opened, shown: null };
-    opened.then(p => { first.shown = p; if (!p && editBodyClick === first) editBodyClick = null; });
-  }
+function beginPhoneReplyTap(id, card, event) {
+  if (!(event?.detail > 0) || !plainPointerClick(event) || editPointer?.type !== 'touch' || editPointer.dragged ||
+      !phoneReplyWords(event.target, card)) return null;
+  return phoneReplyTap = { id, card, gesture: phoneReplyGesture, opened: null, shown: null };
 }
 // act: what the person's act of reading captured (Marks.capture), for a card
 // or Read it; every other open passes none and clears nothing.
@@ -4150,9 +4160,9 @@ const messageCards = {
       // A reply can live in the card: its controls must not be inside a
       // native button. Return remains the message menu's; Space opens it.
       const card = adoption?.card ?? node('div'); card.tabIndex = 0; card.setAttribute('role', 'button');
-      card.onclick = (_event, timing) => run(() => {
+      card.onclick = (_event, timing, canOpen) => run(() => {
         if (!cardReplies?.shown(item.id) && !isDismissOnlyMessage(feedMessages().get(item.id) ?? item, bootstrap.actor))
-          return replyInCard(item.id, card, timing);
+          return replyInCard(item.id, card, timing, null, canOpen);
         timingCall(timing, 'retire', false);
         return openMessageReader(item.id, card);
       });
@@ -4223,8 +4233,15 @@ const messageCards = {
         }
         // Space activates the card itself. Pointer shortcuts belong only to its words.
         if (event?.detail > 0 && (!inSource(event.target) || editClickControl(event.target))) return;
-        const opened = open(event, timing);
-        rememberEditBodyClick(item.id, card, event, opened);
+        const first = beginPhoneReplyTap(item.id, card, event);
+        const opened = open(event, timing, first ? () => first.gesture === phoneReplyGesture : undefined);
+        if (first) {
+          first.opened = opened;
+          opened.then(p => {
+            first.shown = p;
+            if (!p && phoneReplyTap === first) phoneReplyTap = null;
+          });
+        }
         return opened;
       };
       // On its card first, so a whisper's words name the card for a screen reader.
@@ -7793,7 +7810,7 @@ async function openMessageReader(id, card) {
   const fromCardReply = cardReplies?.from(id) ?? false;
   return openSource({ kind: 'message', id }, card, marks.capture(id), 'reply', null, { fromCardReply });
 }
-async function replyInCard(id, card, timing = beginTiming('reply_open'), opener = null) {
+async function replyInCard(id, card, timing = beginTiming('reply_open'), opener = null, canOpen) {
   if (isDismissOnlyMessage(feedMessages().get(id), bootstrap.actor)) { timingCall(timing, 'retire'); return; }
   const center = stackFeed?.singleDossierWorkflow?.view;
   const docked = center?.enabled && center.root === id;
@@ -7808,13 +7825,18 @@ async function replyInCard(id, card, timing = beginTiming('reply_open'), opener 
   const act = marks.capture(id);
   clearVisitNew(id);
   let p;
-  try { p = await (timing || opener ? cardReplies.open(id, card, { timing, opener }) : cardReplies.open(id, card)); }
+  try {
+    p = await (timing || opener || canOpen ? cardReplies.open(id, card, { timing, opener, canOpen }) : cardReplies.open(id, card));
+  }
   catch {
     // The Reader can show a source refusal alongside authorized kept writing.
     // An old failed click must not replace a newer card or Reader opening.
-    if (request !== cardReplyRequest || readerRequest !== opening || retired || !card.isConnected || registry.disposed) return;
+    if (request !== cardReplyRequest || readerRequest !== opening || retired || !card.isConnected || registry.disposed || canOpen?.() === false) {
+      timingCall(timing, 'retire');
+      return;
+    }
     timingCall(timing, 'finish', 'failed', 'unknown');
-    return openSource({ kind: 'message', id }, card, act);
+    return openSource({ kind: 'message', id }, card, act, 'reply', null, { still: canOpen });
   }
   if (p && docked && opener && request === cardReplyRequest && center.root === id &&
       inline?.hostedReplyField === document.activeElement && cardReplies.surface(p)?.field === document.activeElement) {
@@ -13979,6 +14001,9 @@ async function initialize() {
     // previous unscrolled selection returns to the top of the page.
     const top = !anchored && !pageAnchor && !route.act && !atUnread && !atLatest && !atWaiting &&
       !hasSavedPlace && (single ? place?.single && place.atTop : place?.atTop || !messageAnswer.oldest_unread);
+    const unreadFeed = !anchored && !pageAnchor && !route.act && !atLatest && !atWaiting &&
+      (atUnread || !hasSavedPlace && Boolean(messageAnswer.oldest_unread));
+    const summaryKind = topic.coordinator_id ? 'coordinator' : 'plain';
     // The opening counts can predict the compact, caught-up Feed before
     // the deferred headline, Dock and schedule arrive. A measured visit wins.
     const counts = messageAnswer.counts;
@@ -13990,8 +14015,9 @@ async function initialize() {
     // opening can only reveal the real button once that response arrives.
     const pendingNote = shell.inPlaceRun && (opening || memoryAnswer?.reader_may_write === true) &&
       !partner && !outcomeReached ? headerNote : null;
-    shell.topicPanels?.open(bootstrap, topic.id, { single, top, session: shell.peopleMoveEpoch,
-      quietFeed: caughtUp && (topic.coordinator_id ? 'coordinator' : 'plain'), pendingNote,
+    shell.topicPanels?.open(bootstrap, topic.id, { single, top, unreadFeed, session: shell.peopleMoveEpoch,
+      summaryEstimate: !here.conversation && topic.kind === 'topic' && summaryKind,
+      quietFeed: caughtUp && summaryKind, pendingNote,
       noteIntent: pendingNote && shell.topicPreview?.noteFor?.(bootstrap, topic.id, api.token),
       captureNote: () => {
         const gesture = readingGesture, landing = landingSerial;

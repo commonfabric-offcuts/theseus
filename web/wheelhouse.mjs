@@ -561,12 +561,23 @@ function cardFor(doc, data, context) {
   if (!rich) {
     if (workspaceId) return { card };
     const section = node('section', 'wh-moving');
+    const actions = context.visit.fixedSummary ? node('div', 'wh-moving-actions') : null;
+    const body = actions && node('div', 'wh-summary-body');
     const paint = movingList(section, { node, link, current, openDock: context.openDock,
-      more: context.mapOpener, visit: context.visit, expand: context.feedRows, failed: context.status });
+      more: context.mapOpener, visit: context.visit, expand: context.feedRows, failed: context.status, actions, body });
     const updateMap = list => { if (list) paint(list); };
     updateMap(rows);
     card.append(section);
     coming();
+    if (actions) {
+      // Keep the heading and controls in the same rows when details open.
+      // Collapsing a tall summary can otherwise require scrolling above the
+      // top of the page to keep Show less under the finger.
+      const status = card.querySelector(':scope > .wh-status');
+      status.remove();
+      body.append(...card.children);
+      card.append(status, actions, body);
+    }
     return { card, updateMap };
   }
   if (!pulse) return { card };
@@ -764,11 +775,14 @@ export class TopicWheelhouse {
     try { looked = Number(localStorage.getItem(this.key)); } catch {}
     let rich = Boolean(this.options.workspaceId);
     const canChangeDepth = feed || !this.options.workspaceId;
-    if (canChangeDepth) {
+    const fixedSummary = feed && host.dataset?.fixedFeedSummary !== undefined;
+    // A phone Feed opens compact even after the reader has dived deeper.
+    if (canChangeDepth && !fixedSummary) {
       const depth = this.savedDepth();
       if (depth === 'rich' || depth === 'light') rich = depth === 'rich';
     }
-    this.visit = { host, looked, feed, rich, canChangeDepth, opening, showAll: false, disclosures: new Map(), fallback: [...host.childNodes] };
+    this.visit = { host, looked, feed, rich, canChangeDepth, opening, showAll: false, fixedSummary,
+      disclosures: new Map(), fallback: [...host.childNodes] };
     this.refresh();
   }
 
@@ -882,7 +896,10 @@ export class TopicWheelhouse {
     visit.pending = true;
     const pin = pair(this.options.authority());
     const place = card => {
-      if (feed || this.options.workspaceId) host.replaceChildren(card);
+      if (visit.fixedSummary) {
+        this.card?.remove();
+        host.append(card);
+      } else if (feed || this.options.workspaceId) host.replaceChildren(card);
       else {
         // The caught-up controls own the host. Only replace their sibling.
         const { fallback } = visit;

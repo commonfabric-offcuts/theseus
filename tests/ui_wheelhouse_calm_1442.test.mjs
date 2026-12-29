@@ -88,6 +88,72 @@ test('Show all survives refills, keeps the Dock opener and moves focus to the se
   assert.equal(section.childElementCount, 0);
 });
 
+test('2034 the fixed Feed shows both actions and focuses the first newly exposed title', async () => {
+  const doc = miniDocument(), card = doc.byId('summary'), section = doc.byId('moving');
+  section.ownerDocument = doc;
+  const node = (tag, className, textContent) => Object.assign(doc.createElement(tag), { className, textContent });
+  const body = node('div', 'wh-summary-body'), actions = node('div', 'wh-moving-actions');
+  card.append(body, actions);
+  body.append(section);
+  const rows = working.slice(0, 5).concat({ root_id: 'quiet', title: 'Quiet report' });
+  const links = () => section.querySelectorAll('.wh-moving-row');
+  let opened;
+  const draw = movingList(section, { node, link: (id, words, style) => node('a', style, words),
+    visit: {}, actions, body, current: () => true, openDock: anchor => { opened = anchor; } });
+  draw(rows);
+  assert.equal(body.getAttribute('data-summary-expanded'), null);
+  const show = actions.querySelector('.wh-show-all'), more = actions.querySelector('.wh-more');
+  assert.equal(show.hidden, false);
+  assert.equal(show.text, 'Show all');
+  assert.equal(more.text, '1 more in Dossiers ›');
+  assert.equal(show.parent, actions);
+  assert.equal(more.parent, actions);
+  more.onclick();
+  assert.equal(opened, more);
+  await show.onclick();
+  assert.equal(body.getAttribute('data-summary-expanded'), '');
+  assert.equal(links().length, 5);
+  assert.equal(doc.activeElement, links()[0]);
+});
+
+test('2034 Show less collapses a paged phone Feed to the latest bounded rows', async () => {
+  const doc = miniDocument(), card = doc.byId('summary'), section = doc.byId('moving');
+  section.ownerDocument = doc;
+  const node = (tag, className, textContent) => Object.assign(doc.createElement(tag), { className, textContent });
+  const body = node('div', 'wh-summary-body'), actions = node('div', 'wh-moving-actions');
+  actions.getBoundingClientRect = () => ({ top: 440 });
+  card.classList.add('wheelhouse');
+  card.append(body, actions);
+  body.append(section);
+  const all = Array.from({ length: 43 }, (_, i) => ({ root_id: 'm' + i, title: 'Report ' + i, stage: 'Working' }));
+  const page = { total: 43, items: all.slice(0, 40), more: 0, commit_seq: 5 };
+  const draw = movingList(section, { node, visit: { rowVersion: 1 }, actions, body, current: () => true,
+    link: (id, text, style) => node('a', style, text), expand: async () => all });
+  const rows = () => section.querySelectorAll('.wh-moving-row');
+  const action = () => actions.querySelector('.wh-show-all');
+  draw(page);
+  assert.equal(body.getAttribute('data-summary-expanded'), null);
+  assert.equal(rows().length, 6);
+  await action().onclick();
+  draw(page);
+  assert.equal(rows().length, 43);
+  assert.equal(action().text, 'Show less');
+  await action().onclick();
+  assert.equal(rows().length, 6);
+  assert.equal(action().text, 'Show all');
+  assert.equal(body.getAttribute('data-summary-expanded'), null);
+  assert.equal(doc.activeElement, action());
+
+  await action().onclick();
+  const arrival = { root_id: 'new-arrival', title: 'New arrival', unread: true };
+  draw({ ...page, items: [arrival, ...page.items.slice(0, 39)], total: 44, commit_seq: 6 });
+  assert.equal(rows()[0].text, 'New arrival');
+  await action().onclick();
+  assert.equal(rows().length, 6);
+  assert.equal(rows()[0].text, 'New arrival');
+  assert.equal(action().text, 'Show all');
+});
+
 test('Feed coalesces Dock changes, drops stale pages and never repaints a retired visit', async () => {
   const reads = [], painted = [];
   const wheelhouse = new TopicWheelhouse({ topicId: 'a', bootstrap: { authority: {} }, current: feed => feed,

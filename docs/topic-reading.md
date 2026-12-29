@@ -191,6 +191,23 @@ others, so on a person's page it is already folded into one quiet line
 (docs/attention.md); the line and its opened card are both dimmed. A name the
 page cannot place is never taken for an agent.
 
+## Opening the Reader on a phone (2034)
+
+The first tap on a message's words lights the card and starts opening its reply.
+Scrolling or touching elsewhere cancels a reply that is still opening.
+A second tap on those words opens the same message in the Reader, even if
+the reply is still opening. The tap can land on a different word. A drag
+and the card's own controls retain their own actions.
+
+At widths up to 760 px, the Feed reserves one heading line and a 44 px action row above the
+cards before their first paint on a fresh, unread or in-place opening. A
+muted line marks the heading while it loads. The compact summary keeps the
+same height when the read finishes. Show all shares the action row with the
+counted Dossiers action and reveals the whole summary, including questions
+and Moving titles. Details open below the row without scrolling the page.
+The page can scroll in both states. Show less keeps the action row at the
+reader's touch point as the summary folds to the latest rows.
+
 ## You replied (102)
 
 A card the person has replied to shows a reply arrow on its author line,

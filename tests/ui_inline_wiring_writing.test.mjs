@@ -586,11 +586,12 @@ test('907 double click while the reply read waits opens Reader only after that r
   held.resolve(); await settle(); assert.equal(x.opened(), 1); assert.equal(x.edits.length, 0);
 });
 test('907 double-click timing and travel boundaries apply while the first reply read waits', async () => {
-  for (const [props, accepted] of [[{ timeStamp: 1400, clientX: 26 }, true], [{ timeStamp: 1401 }, false],
-    [{ timeStamp: 1800, detail: 2 }, true], [{ clientX: 26.01 }, false]]) {
+  // The old time and distance limits do not split two touches on the same words.
+  for (const props of [{ timeStamp: 1400, clientX: 26 }, { timeStamp: 1401 },
+    { timeStamp: 1800, detail: 2 }, { clientX: 32 }]) {
     const x = await editClick890({ author: 'another-person' }), held = x.hold(); x.click(); const second = x.click(x.words, props);
-    assert.equal(Boolean(second.defaultPrevented), accepted); held.resolve(); await settle();
-    assert.equal(x.opened(), accepted ? 1 : 0);
+    assert.equal(second.defaultPrevented, true); held.resolve(); await settle();
+    assert.equal(x.opened(), 1);
   }
 });
 test('907 another author opens Reader without Edit; touch uses the same click model', async () => {
