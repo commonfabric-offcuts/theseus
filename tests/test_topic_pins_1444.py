@@ -102,6 +102,20 @@ class PicturePagePinsCase(ReaderCase):
             self.committed(self.picture(self.root))
         self.assertEqual([p["attachment_id"] for p in self.pins()], ["photo"])
 
+    def test_edit_session_signal_targets_only_the_saved_carrier_even_while_held(self):
+        self.committed(self.file_pin(self.root, "photo"))
+        other = self.post("Notes")
+        scope = {"kind": "actor", "id": "owner"}
+        for action in ("open", "close"):
+            cursor = self.store.view("owner", "changes", {"scope": scope})["checkpoint"]
+            for mid in (other, self.root):
+                self.committed(self.command("message.edit_" + action, {"holder": "writer"}, {"message_id": mid}))
+            summary = self.store.view("owner", "topic_pins", {"topic_id": "t1"})
+            self.assertTrue(summary["has_attachment_pins"])
+            self.assertEqual(len(summary["pins"]), int(action == "close"))
+            page = self.store.view("owner", "changes", {"scope": scope, "cursor": cursor, "pin_topic": "t1"})
+            self.assertEqual([i["pin_hit"] for i in page["items"] if i["resource_kind"] == "edit_session"], [False, True])
+
     def test_file_pin_kind_is_part_of_identity_and_requires_saved_attachment_id(self):
         self.committed(self.picture(self.root))
         self.committed(self.file_pin(self.root, "photo"))
@@ -292,6 +306,26 @@ class PicturePagePinsCase(ReaderCase):
         updated, = self.pins()
         self.assertEqual(updated["title"], "z" * 512)
         self.assertTrue(updated["title_cut"])
+
+    def test_private_pin_cursor_tracks_only_saved_outcome_pages_including_restore(self):
+        self.committed(self.set_pin(self.root))
+        self.committed(self.memory(item="shared", scope=OUTCOME))
+        self.committed(self.page("shared"))
+        scope = {"kind": "actor", "id": "owner"}
+        cursor = self.store.view("owner", "changes", {"scope": scope})["checkpoint"]
+        self.committed(self.memory(item="different", scope=OUTCOME))
+        self.committed(self.command("memory.delete", {"deleted": True}, {"item_id": "shared"}, {"item_revision": 1}))
+        self.assertEqual([p["id"] for p in self.pins()], [self.root])
+        self.committed(self.command("memory.delete", {"deleted": False}, {"item_id": "shared"}, {"item_revision": 2}))
+        plain = self.store.view("owner", "changes", {"scope": scope, "cursor": cursor})
+        self.assertNotIn("pin_workspace", str(plain))
+        signals = []
+        while cursor:
+            page = self.store.view("owner", "changes", {"scope": scope, "cursor": cursor, "limit": 1, "pin_topic": "t1"})
+            signals.extend(i["resource_id"] for i in page["items"] if i["resource_kind"] == "pin_workspace")
+            self.assertNotIn("shared", str(page))
+            cursor = page["continuation"]
+        self.assertEqual(signals, ["t1", "t1"])
 
     def test_page_delete_restore_and_unpin_after_loss(self):
         self.committed(self.memory(item="page"))

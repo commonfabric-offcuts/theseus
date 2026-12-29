@@ -604,7 +604,7 @@ class HostedThread:
         self.bridge = None
         self.proxy_verified, self.applied_mode = False, None
         self.applied_permissions = None
-        self.attached = self.attaching = False
+        self.attached = self.attaching = self.refresh_attach = False
         self.connectors_needing_sign_in = ()
         self.waiters = []
         self.status = None
@@ -629,12 +629,13 @@ class HostedThread:
 
 
 class Dispatch:
-    def __init__(self, claim, thread, notice, started):
+    def __init__(self, claim, thread, notice, started, *, refresh_id=None):
+        self.refresh_id = refresh_id
         self.claim, self.thread, self.notice, self.started = claim, thread, notice, started
         self.fallback = self.resumed = self.abandoned = self.settled = False
         # The turn this dispatch steers into is known running only from the thread's history.
         self.from_history = False
-        self.client_id = CLIENT_PREFIX + claim["attempt_id"]
+        self.client_id = CLIENT_PREFIX + claim["attempt_id"] if claim is not None else None
         self.prompt_child = None
         self.refused_steer = None
         self.reconciled_recovery = None
@@ -706,6 +707,27 @@ class Host:
         thread.config = replace(config, protected_homes=self.protected_homes)
         self.ensure_thread(thread, lambda: self._prepare(work), lambda reason: self._settle(work, "unavailable", None, reason))
 
+    def refresh_idle(self, config, intent_id):
+        """Run only this recovery, with no wake claim, notice or model turn."""
+        thread = self.threads.get(config.destination['thread_id'])
+        if (thread is None or thread.actor != config.profile.actor_id or thread.ending
+                or thread.config.mcp_servers != config.mcp_servers):
+            return
+        thread.config = replace(config, protected_homes=self.protected_homes)
+        # Recheck the schedule hint before any native work, including after Stop.
+        intent = self._read_recovery(thread)
+        if thread.control_stopped or not self._matches_refresh(intent, intent_id):
+            return
+        work = Dispatch(None, thread, None, self.monotonic(), refresh_id=intent_id)
+        self.current = work
+        self.ensure_thread(thread, lambda: self._prepare(work),
+                           lambda reason: self._settle(work, 'unavailable', None, reason), refresh_only=True)
+
+    @staticmethod
+    def _matches_refresh(intent, intent_id):
+        return (intent and intent['id'] == intent_id and 'grant_id' in intent.get('trigger', {})
+                and intent['phase'] in ('ready', 'created', 'prepared'))
+
     def drain_seat(self, config):
         """Confirm only this context idle; keep it until Core confirms retirement."""
         identity = config.destination['thread_id']
@@ -776,7 +798,11 @@ class Host:
             work, self.current = self.current, None
             work.abandoned = True
             work.thread.uncertain = True
-            self.log.write("dispatch_abandoned", attempt=work.claim["attempt_id"])
+            self.log.write("dispatch_abandoned", attempt=work.refresh_id or work.claim["attempt_id"])
+            # Idle maintenance holds no claim and cannot send a turn. Its
+            # timeout must not count against a child shared by other seats.
+            if work.refresh_id:
+                return
             child = self.children.get(work.thread.home)
             if child is None:
                 return
@@ -827,10 +853,20 @@ class Host:
     def _control_busy(self, thread):
         return thread.active_turn is not None or thread.attaching or (self.current is not None and self.current.thread is thread)
 
+    def _stop_busy(self, thread):
+        # End and home rotation wait for all work. Only a real turn,
+        # ordinary attachment or delivery can warrant killing the child
+        # after Stop. A refresh-only attach can outlive its dispatch slot.
+        work = self.current
+        return (thread.active_turn is not None or (thread.attaching and not thread.refresh_attach)
+                or (work is not None and work.thread is thread and not work.refresh_id))
+
     def next_deadline(self):
         deadlines = [child.kill_at for child in self.children.values() if child.kill_at is not None]
+        if self.current is not None and self.current.refresh_id:
+            deadlines.append(self.current.started + 20)
         deadlines.extend(thread.control_stop_at + STOP_GRACE_SECONDS for thread in self.threads.values()
-                         if thread.control_stop_at is not None and self._control_busy(thread)
+                         if thread.control_stop_at is not None and self._stop_busy(thread)
                          and thread.home in self.children and signal.SIGTERM not in self.children[thread.home].signals)
         if not self.stopping and self.current is None:
             deadlines.extend(child.quota_due for child in self.children.values()
@@ -841,11 +877,14 @@ class Host:
 
     def advance_deadlines(self):
         now = self.monotonic()
+        # No wake lease exists for idle work. Bound it like a real dispatch.
+        if self.current is not None and self.current.refresh_id and now >= self.current.started + 20:
+            self.abandon()
         for thread in self.threads.values():
             if not thread.control_stopped: continue
             self._interrupt_controlled(thread)
             child = self.children.get(thread.home)
-            if child is not None and self._control_busy(thread) and now >= thread.control_stop_at + STOP_GRACE_SECONDS and signal.SIGTERM not in child.signals:
+            if child is not None and self._stop_busy(thread) and now >= thread.control_stop_at + STOP_GRACE_SECONDS and signal.SIGTERM not in child.signals:
                 # One home shares one process. Record every affected turn lost;
                 # other seats' pending work can then resume in its successor.
                 self._end_child(child)
@@ -877,6 +916,8 @@ class Host:
         work.settled = True
         if self.current is work:
             self.current = None
+        if work.refresh_id:
+            return
         if work.abandoned:
             work.thread.uncertain = True
             self.log.write("dispatch_late", attempt=work.claim["attempt_id"], outcome=outcome)
@@ -940,22 +981,33 @@ class Host:
         return self.core('hosted_recovery', thread.actor, thread.config.destination, 'read', {},
                          recovery_fingerprint(thread.config)).get('intent')
 
+    def _refresh_busy(self, thread, intent):
+        # Native turn/started can arrive before Core has its handed row.
+        if 'grant_id' in intent.get('trigger', {}):
+            self.core('hosted_recovery', thread.actor, thread.config.destination, 'refresh_busy',
+                      {'intent_id': intent['id']}, recovery_fingerprint(thread.config))
+
     def _prepare(self, work):
         if work.abandoned:
             return self._settle(work, 'unavailable', None, 'abandoned')
         thread = work.thread
         recovery = self._read_recovery(thread)
+        if work.refresh_id and not self._matches_refresh(recovery, work.refresh_id):
+            return self._settle(work, 'unavailable', None, 'recovery_cancelled')
         if work.reconciled_recovery is not None:
             if recovery is None or recovery['id'] != work.reconciled_recovery or recovery['phase'] == 'cancelled':
                 return self._settle(work, 'unavailable', None, 'recovery_cancelled')
             if thread.status != 'idle' or thread.active_turn is not None:
+                if thread.status == 'active' or thread.active_turn is not None:
+                    self._refresh_busy(thread, recovery)
                 return self._settle(work, 'unavailable', None, 'refresh_turn_open')
             work.reconciled_recovery = None
         if recovery is not None and recovery['phase'] != 'cancelled':
             if thread.uncertain or thread.status not in ('idle', 'active'):
                 thread.attached = False
                 return self.ensure_thread(thread, lambda: self._prepare(work),
-                                          lambda reason: self._settle(work, 'unavailable', None, reason))
+                                          lambda reason: self._settle(work, 'unavailable', None, reason),
+                                          refresh_only=work.refresh_id is not None)
             return self._recover_thread(work, recovery)
         if thread.status in ("systemError", "notLoaded") and not work.resumed:
             # One resume may recover the thread; a second failure is unavailable.
@@ -1190,6 +1242,8 @@ class Host:
             return self.core('hosted_recovery', thread.actor, config.destination, action,
                              dict(identity, **(extra or {})), recovery_fingerprint(config)).get('intent')
         def unavailable(reason):
+            if reason == 'refresh_turn_open' and (thread.status == 'active' or thread.active_turn is not None):
+                self._refresh_busy(thread, intent)
             self.log.write('recovery_waits', actor=thread.actor, intent=intent['id'], reason=reason)
             return self._settle(work, 'unavailable', None, reason)
         def idle():
@@ -1233,12 +1287,15 @@ class Host:
             self.threads[new_thread.id] = new_thread
             work.thread = new_thread
             self.log.write('thread_replaced', actor=thread.actor, old_thread=thread.id,
-                           new_thread=new_thread.id, intent=intent['id'], turns=committed['turns'])
+                           new_thread=new_thread.id, intent=intent['id'], turns=committed['turns'],
+                           requested_by=committed.get('trigger', {}).get('actor_id'))
             # Named workspace permissions include the private socket. Rotate
             # that socket and its child launch policy only with this home idle;
             # another seat's in-flight turn is never interrupted for recovery.
             if config.permission_mode != 'full' and thread.home in self.children:
                 self._end_child(self.children[thread.home])
+            if work.refresh_id:
+                return self._settle(work, 'ok', None, None)
             self.ensure_thread(new_thread, lambda: self._prepare(work),
                                lambda reason: self._settle(work, 'unavailable', None, reason))
         def persist():
@@ -1507,13 +1564,16 @@ class Host:
         for ready, failed in waiters:
             failed(state)
 
-    def ensure_thread(self, thread, ready, failed):
+    def ensure_thread(self, thread, ready, failed, *, refresh_only=False):
         if thread.attached and thread.home in self.children and self.children[thread.home].state == "ready":
             return ready()
         thread.waiters.append((ready, failed))
         if thread.attaching:
+            if not refresh_only:
+                thread.refresh_attach = False
             return None
         thread.attaching = True
+        thread.refresh_attach = refresh_only
         child = self.children.get(thread.home)
         if child is not None and child.state == "stalled":
             # Ended and exiting: the claim waits for the successor rather than
@@ -1532,7 +1592,7 @@ class Host:
             if thread not in replacing.successors:
                 replacing.successors.append(thread)
             return
-        thread.attaching = False
+        thread.attaching = thread.refresh_attach = False
         waiters, thread.waiters = thread.waiters, []
         for ready, failed in waiters:
             failed(reason)
@@ -1695,7 +1755,8 @@ class Host:
                 self._end_turn(thread, turn_id, last["status"], error_code(last.get("error")) if last["status"] != "completed" else None, observed=False)
             elif not (live and last["id"] == turn_id):
                 self._end_turn(thread, turn_id, ORPHANED_IN_PROGRESS, None, observed=False)
-        thread.attached, thread.attaching, thread.uncertain = recovery_id is None, False, False
+        thread.attached = recovery_id is None
+        thread.attaching = thread.refresh_attach = thread.uncertain = False
         if recovery_id is not None:
             self.current.reconciled_recovery = recovery_id
         self._lifecycle_changed()

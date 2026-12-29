@@ -14,7 +14,7 @@ from .database_contention import WriteHold, read_refusals
 from . import work
 from .wake_health import ANSWERING
 from .health import REASON
-from .hosted_recovery import MCP_RETRYABLE_STATES
+from .hosted_recovery import IDLE_REFRESH, MCP_RETRYABLE_STATES
 from . import builder_wake, checks_watch
 from . import route_pins, runner_faults
 from . import wake_diagnostics
@@ -665,7 +665,8 @@ class Runner:
                            (attempt["id"],)).fetchone()
         if known and (known["thread_id"], known["turn_id"]) != (thread, turn["turn_id"]):
             raise RunnerError("INVALID_ARGUMENT", "The reserved builder start names a different turn")
-        builder_wake.record_delivery(db, actor, pending["wake_source"], attempt["id"], pending.get("wake_kind"))
+        builder_wake.record_delivery(db, actor, pending["wake_source"], attempt["id"], pending.get("wake_kind"),
+                                     pending.get("wake_checks", ()))
         ended = db.execute("SELECT final_status,error_code FROM hosted_turns INDEXED BY hosted_turns_turn "
                            "WHERE thread_id=? AND turn_id=? AND final_status IS NOT NULL LIMIT 1",
                            (thread, turn["turn_id"])).fetchone()
@@ -1117,6 +1118,9 @@ class Runner:
                         result["reason_code"] = state["reason_code"]
                     if queue_hint:
                         result.update(checks_watch.schedule(self, db, json.loads(routed)))
+                        result['idle_refreshes'] = dict(db.execute(
+                            'SELECT r.value,m.value FROM json_each(?) r CROSS JOIN metadata m ON m.key=?||r.value',
+                            (routed, IDLE_REFRESH)))
                     if restart_skips:
                         result["restart_skips"] = restart_skips
                     revisions = (signal_sender_revisions if signal_sender_revisions is not None

@@ -31,6 +31,11 @@ export function stackMenuItems(s, act) {
   }
   if (s.cover) items.push({ ...s.cover, key: COVER_REQUEST_KEY });
   if (s.head) items.push(choice('rename', 'Rename', 'pencil'));
+  if (s.head && s.view) {
+    const next = s.view === 'chat' ? 'cards' : 'chat';
+    items.push(choice('dossier-view', next === 'chat' ? 'Show as Chat' : 'Show as Cards', 'all', [next],
+      { dossierView: next, showLabel: true }));
+  }
   if (s.keepDossier) items.push(choice('keep-dossier', 'Close', 'close', [], { keys: s.dockShortcuts ? '⌘→' : '', showLabel: s.phone }));
   const closes = !s.below && Boolean(s.keepOnArchive) && !s.keepDossier;
   const canMarkDone = s.position && !s.trashed && !(s.below && s.asideDone);
