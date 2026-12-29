@@ -35,14 +35,17 @@ try {
       await page.locator('body[data-ready=true]').waitFor();
       const picker = page.getByRole('dialog', { name: 'Tags', exact: true });
       const dossier = page.locator(`#messages .reply-stack[data-stack="${id}"]`);
-      const card = dossier.locator('.message-card').first();
+      const card = dossier.locator(`.message-card[data-id="${id}"]`);
+      const lit = card.and(page.locator('.lit'));
       await card.waitFor();
       const activate = locator => phone ? locator.tap() : locator.click();
       const more = page.locator('.message-bar:visible [data-act=more]');
       if (phone) {
         // Tapping our own words opens the editor. The header reveals the actions.
-        if (!await more.isVisible()) await card.locator('.message-author').tap();
+        if (!await lit.isVisible() || !await more.isVisible()) await card.locator('.message-author').tap();
       } else await card.locator('.message-preview').hover();
+      await lit.waitFor();
+      assert.equal(await page.locator('#messages').getAttribute('data-last-message'), id);
       await activate(more);
       await page.locator('.message-menu-list:visible').waitFor();
       assert.equal(await page.getByRole('menuitem', { name: 'Tags…', exact: true }).count(), 0);
