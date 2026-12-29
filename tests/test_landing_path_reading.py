@@ -134,7 +134,9 @@ class LandingPathReadingCase(unittest.TestCase):
                     out = Path(argv[12])
                     combined.append(out)
                     try:
-                        release_group.compare(folder, out, 5000)
+                        # The real subprocess already holds the combined lane slot.
+                        with patch.object(release_group, "inside_admission", return_value=True):
+                            release_group.compare(folder, out, 5000)
                     except release_group.Refused as error:
                         self.assertIn("items 4 and 7 after both passed separately", str(error))
                         return subprocess.CompletedProcess(argv, 2)
@@ -170,7 +172,10 @@ class LandingPathReadingCase(unittest.TestCase):
                                           for row in receipt["source_comparisons"]], [(4, 1004, 2004), (7, 1007, 2007)])
                         self.assertEqual((receipt["started_ms"], receipt["finished_ms"]), (pair_start, 3000))
                         self.assertEqual(receipt["status"], comparison["status"])
-                        suite.assert_called_once()
+                        self.assertEqual(suite.call_count, 2 if combined_fails else 1)
+                        if combined_fails:
+                            self.assertTrue(suite.call_args.kwargs["fresh"])
+                            self.assertEqual(json.loads((out / "bisect.json").read_text())["culprit_items"], [])
                 if failed or combined_fails:
                     recorder.group.assert_not_called()
                 else:

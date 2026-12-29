@@ -19,6 +19,9 @@ Slot waits are appended to run-slot-waits.jsonl in the lock directory. Each row 
 the seat, first UTC epoch start in milliseconds, and total monotonic slot wait in
 milliseconds. Interrupted admissions are marked abandoned. Use THESEUS_LANE_SEAT
 to identify a seat outside its hosted work directory.
+
+On release, run-slot-holds.jsonl records the admitted duration separately from
+slot waits. A run warns if it held a slot over five minutes or delayed a landing.
 """
 from __future__ import annotations
 
@@ -27,6 +30,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import sys
@@ -39,6 +43,8 @@ from aim_next.host_work import lock_dir, test_environment  # noqa: E402
 
 SLOTS = 3
 WAIT_LOG = 'run-slot-waits.jsonl'
+HOLD_LOG = 'run-slot-holds.jsonl'
+LONG_HOLD_NS = 5 * 60 * 1_000_000_000
 PRIORITY_LOG = 'run-priorities.jsonl'
 BACKGROUND_NICE = 15
 RUN_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
@@ -151,6 +157,34 @@ def record_slot_wait(directory, waits, *, abandoned):
         say('could not record the slot wait: {}'.format(error))
 
 
+def record_slot_hold(directory, label, slot, duration_ns, pending):
+    """Report only after unlocking. Neither a full log nor stderr can change the child's exit."""
+    long_hold = duration_ns > LONG_HOLD_NS
+    duration_ms = duration_ns // 1_000_000
+    try:
+        record = {'seat': run_seat(), 'label': label, 'slot': slot, 'pid': os.getpid(),
+                  'released_ms': time.time_ns() // 1_000_000, 'duration_ms': duration_ms,
+                  'long_hold': long_hold, 'landing_pending': pending}
+        data = (json.dumps(record) + '\n').encode('utf-8')
+        fd = os.open(directory / HOLD_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NONBLOCK, 0o600)
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+    if long_hold or pending:
+        reason = ' with a landing pending' if pending else ''
+        message = (f'lane-lock: warning: {slot} held for {duration_ms} ms{reason}. '
+                   f'Use separate slots for each suite. Run: {label[:80]}\n')
+        try:
+            # A silent child may have inherited a full or closed pipe.
+            if sys.stderr is not None and select.select([], [2], [], 0)[1]:
+                os.write(2, message.encode('utf-8', errors='replace'))
+        except OSError:
+            pass
+
+
 def record_run_priority(directory, label, nice, background):
     try:
         record = {'label': label, 'seat': run_seat(), 'pid': os.getpid(), 'nice': nice,
@@ -252,6 +286,7 @@ def run(label, command, slots=SLOTS, *, background=False):
         signal.signal(error.signum, signal.SIG_DFL)
         signal.raise_signal(error.signum)
         return 128 + error.signum
+    started_ns = time.monotonic_ns()
     try:
         record_slot_wait(directory, waits, abandoned=False)
         with test_environment() as (env, descriptors):
@@ -262,8 +297,16 @@ def run(label, command, slots=SLOTS, *, background=False):
             return run_child(command, [running, slot], env=env, descriptors=descriptors,
                              set_nice=nice if nice != inherited_nice else None)
     finally:
-        slot.release()
-        running.release()
+        # Sample the exclusive pending lock while our shared running lock
+        # still prevents the landing from entering. Never wait on that gate.
+        try:
+            pending = holder(directory / 'landing-pending') is not None
+        except OSError:
+            pending = None
+        finally:
+            slot.release()
+            running.release()
+        record_slot_hold(directory, label, slot.path.name, time.monotonic_ns() - started_ns, pending)
 
 
 @contextmanager

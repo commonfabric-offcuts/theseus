@@ -338,14 +338,19 @@ def bisect_sources(sources, test_subset):
     probes = []
     cache = {}
 
-    def _probe(indices):
+    def _probe(indices, *, recheck=False):
         key = tuple(indices)
-        if key in cache:
+        if not recheck and key in cache:
             return cache[key]
         sub = [items[i] for i in key]
-        ok = bool(test_subset(sub))
+        ok = test_subset(sub)
+        if type(ok) is not bool:
+            raise Refused("A bisect probe must return a complete comparison")
         cache[key] = ok
-        probes.append({"items": [_source_item(s) for s in sub], "passed": ok})
+        observation = {"items": [_source_item(s) for s in sub], "passed": ok}
+        if recheck:
+            observation.update(recheck=True, flake=ok)
+        probes.append(observation)
         return ok
 
     def _isolate(indices):
@@ -356,6 +361,10 @@ def bisect_sources(sources, test_subset):
         left_ok = _probe(left)
         right_ok = _probe(right)
         if left_ok and right_ok:
+            # At depth the parent's failed probe is already cached. Keep the
+            # observation, but only defer the right side if the failure repeats.
+            if _probe(indices, recheck=True):
+                return list(indices), []
             # Cross-half interaction failure: preserve higher-priority left half as verified passing,
             # deferring right half to culprits so the partition stays exact.
             return list(left), list(right)
@@ -376,7 +385,9 @@ def bisect_sources(sources, test_subset):
             rp, rc = _isolate(right)
             passing.extend(rp)
             culprits.extend(rc)
-        if passing and not _probe(passing):
+        # A recursive retry may have recovered an entire half. Reconfirm
+        # the original parent, or a newly failing union of its survivors.
+        if passing and (passing == indices or not _probe(passing)) and not _probe(passing, recheck=True):
             # Both halves produced verified survivors that conflict when combined; `left_surv` is
             # already cached as passing, so retain the higher-priority left survivors and defer right.
             left_set = set(left)
@@ -617,17 +628,25 @@ def resumed_group(folder, spec, recorder, merge):
     return offer, comparison
 
 
-def run_suite(folder, receipts, carry, live):
+def run_suite(folder, receipts, carry, live, *, fresh=False):
     started_ms = time.time_ns() // 1_000_000
     output = subprocess.run(("/bin/bash", str(KIT / "node_suite_check.sh"), str(carry), str(live),
-                             str(receipts), str(folder / "SPEC.json")), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                             str(receipts), str(folder / "SPEC.json"), *(("--fresh",) if fresh else ())),
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     finished_ms = time.time_ns() // 1_000_000
     words = output.stdout.decode("utf-8", errors="replace")
     print(words, end="", flush=True)
     receipts.mkdir(parents=True, exist_ok=True)
     _atomic_write(receipts / "comparison.out", output.stdout)
-    return dict(_result(output.returncode, words), started_ms=started_ms, finished_ms=finished_ms), hashlib.sha256(
-        output.stdout).hexdigest()
+    result = dict(_result(output.returncode, words), started_ms=started_ms, finished_ms=finished_ms)
+    digest = hashlib.sha256(output.stdout).hexdigest()
+    # Only completed comparisons (new failure, changed cause or lost case)
+    # can be bisected. A crash, missing success marker or bad input stops here.
+    if result["status"] != "passed" and output.returncode not in (3, 4, 5):
+        _atomic_write(receipts / "comparison.json", _json_bytes(
+            dict(result, exit=output.returncode, node_output_sha256=digest)))
+        raise Refused(f"Incomplete Node comparison (exit {output.returncode}). See {receipts / 'comparison.out'}.")
+    return result, digest
 
 
 def _format_items(items):
@@ -1018,7 +1037,7 @@ def _keep_bisect(folder, receipts, summary):
 
 
 def _bisect_failed_compare(settings, folder, receipts, spec, recorder, live, carry, base, candidate,
-                           sources, archives, fallback_at_ms, initial_digest):
+                           sources, archives, fallback_at_ms, initial_digest, group_archive, timings):
     """Automatically bisect a failing train on `base` and record the verified passing subset."""
     work = Path(settings["work"]).resolve()
     bisect_root = receipts / "bisect"
@@ -1036,7 +1055,28 @@ def _bisect_failed_compare(settings, folder, receipts, spec, recorder, live, car
         probe_dir = bisect_root / f"probe-{probe_counter:02d}-{'-'.join(map(str, sub_items))}"
         probe_dir.mkdir(parents=True, exist_ok=True)
         probe_wt = probe_dir / "wt"
-        if len(sub) == 1:
+        previous = probe_artifacts.get(sub_key)
+        if sub == sources:
+            # The original candidate already exists. Do not mint a different
+            # commit for the same tree or pick up a different execution policy.
+            label = f"Group confirmation {_format_items(sub_items)} Node comparison"
+            with _probe_admission(label, seat=settings.get("seat")):
+                if json.loads((folder / "SPEC.json").read_text()) != spec:
+                    raise Refused("The original group specification changed before confirmation")
+                result, digest = run_suite(folder, probe_dir, carry, live, fresh=True)
+            if (_head(live), _head(carry)) != (base, candidate):
+                raise Refused("The candidate or live predecessor changed during confirmation")
+            probe_artifacts[sub_key] = {
+                "candidate": candidate, "tree": spec["tree"], "group_startup_archive": group_archive,
+                "comparison": result, "node_digest": digest, "probe_dir": probe_dir,
+            }
+            return result["status"] == "passed"
+        if previous is not None:
+            if "candidate" not in previous:
+                raise Refused("Cannot confirm a subset that could not be folded")
+            sub_commit, sub_tree = previous["candidate"], previous["tree"]
+            sub_group_archive = previous["group_startup_archive"]
+        elif len(sub) == 1:
             sub_commit = sub[0]["carry"]
             sub_tree = git(carry, "rev-parse", sub_commit + "^{tree}")
             sub_group_archive = None
@@ -1067,7 +1107,7 @@ def _bisect_failed_compare(settings, folder, receipts, spec, recorder, live, car
             source=sub_commit,
             tree=sub_tree,
             wt=str(probe_wt),
-            execution_changes=_subset_execution_changes(work, spec, sub),
+            execution_changes=previous["execution_changes"] if previous else _subset_execution_changes(work, spec, sub),
         )
         if len(sub) >= 2:
             probe_spec["source_piece_ids"] = [s["piece_id"] for s in sub]
@@ -1084,8 +1124,11 @@ def _bisect_failed_compare(settings, folder, receipts, spec, recorder, live, car
         try:
             label = f"Group bisect {_format_items(sub_items)} Node comparison"
             with _probe_admission(label, seat=settings.get("seat")):
-                probe_result, probe_node_digest = run_suite(probe_dir, probe_dir, probe_wt, live)
-            if (_head(live), _head(carry)) != (base, candidate):
+                if previous is not None:
+                    probe_result, probe_node_digest = run_suite(probe_dir, probe_dir, probe_wt, live, fresh=True)
+                else:
+                    probe_result, probe_node_digest = run_suite(probe_dir, probe_dir, probe_wt, live)
+            if (_head(live), _head(carry), _head(probe_wt)) != (base, candidate, sub_commit):
                 raise Refused("The candidate or live predecessor changed during group bisect")
         finally:
             subprocess.run(["git", "-C", str(carry), "worktree", "remove", "--force", str(probe_wt)],
@@ -1106,7 +1149,14 @@ def _bisect_failed_compare(settings, folder, receipts, spec, recorder, live, car
         }
         return probe_result["status"] == "passed"
 
-    bisected = bisect_sources(sources, test_subset)
+    if len(sources) == 2 and timings is not None:
+        # The two individual passes are already bound to these exact sources.
+        # Preserve the two-source stop on a reproduced failure (no solo offer).
+        passed = test_subset(sources)
+        bisected = {"passing": sources if passed else [], "culprits": [],
+                    "probes": [{"items": spec["items"], "passed": passed, "recheck": True, "flake": passed}]}
+    else:
+        bisected = bisect_sources(sources, test_subset)
     passing = bisected["passing"]
     culprits = bisected["culprits"]
     passing_items = [s["number"] for s in passing]
@@ -1124,6 +1174,9 @@ def _bisect_failed_compare(settings, folder, receipts, spec, recorder, live, car
 
     if not passing:
         _keep_bisect(folder, receipts, summary)
+        if not culprits:
+            attempt = probe_artifacts[tuple(spec["source_piece_ids"])]
+            require_combined_pass(attempt["comparison"], spec["items"], attempt["probe_dir"] / "comparison.out")
         raise Refused(
             f"Group bisect found no passing subset for items {_format_items(spec['items'])} "
             f"(culprits: {', '.join(map(str, culprit_items))}). See {receipts / 'bisect.json'}."
@@ -1148,25 +1201,25 @@ def _bisect_failed_compare(settings, folder, receipts, spec, recorder, live, car
         sub_member_set = {str(n) for n in sub_items}
         sub_archives = {k: v for k, v in archives.items() if k in sub_member_set}
 
-        try:
-            sub_folder, sub_wt, template_spec, sub_candidate, sub_group_archive, reused_existing = (
-                _prepare_survivor_folder(
-                    settings,
-                    sub_items,
-                    culprit_items,
-                    sub_piece_ids=sub_piece_ids,
-                    expected_topic=spec["topic"],
-                    passing=passing,
-                    base=base,
-                    sub_candidate=sub_candidate,
-                    sub_tree=sub_tree,
-                    sub_group_archive=sub_group_archive,
+        if not culprit_items:
+            # The fresh passing probe already covers this exact checkout.
+            # Reusing the ordinary survivor path would run it a third time.
+            if json.loads((folder / "SPEC.json").read_text()) != spec:
+                raise Refused("The original group specification changed during confirmation")
+            sub_folder, sub_wt, sub_spec, reused_existing = folder, carry, spec, True
+        else:
+            try:
+                sub_folder, sub_wt, template_spec, sub_candidate, sub_group_archive, reused_existing = (
+                    _prepare_survivor_folder(
+                        settings, sub_items, culprit_items, sub_piece_ids=sub_piece_ids, expected_topic=spec["topic"],
+                        passing=passing, base=base, sub_candidate=sub_candidate, sub_tree=sub_tree,
+                        sub_group_archive=sub_group_archive,
+                    )
                 )
-            )
-        except Refused as error:
-            summary.update(mode="group", collision=True, reason=str(error))
-            _keep_bisect(folder, receipts, summary)
-            raise
+            except Refused as error:
+                summary.update(mode="group", collision=True, reason=str(error))
+                _keep_bisect(folder, receipts, summary)
+                raise
         if not reused_existing:
             _create_worktree(carry, sub_wt, sub_candidate)
             lead_source = passing[0]
@@ -1203,7 +1256,7 @@ def _bisect_failed_compare(settings, folder, receipts, spec, recorder, live, car
             if sub_folder != group_folder(work, sub_spec):
                 raise Refused("Prepared survivor folder does not match the passing subset items")
             _atomic_write(sub_folder / "SPEC.json", _json_bytes(sub_spec))
-        else:
+        elif culprit_items:
             sub_spec = template_spec
             reused_dir = bisect_root / f"reused-{'-'.join(map(str, sub_items))}-{sub_candidate[:12]}"
             reused_dir.mkdir(parents=True, exist_ok=True)
@@ -1246,7 +1299,7 @@ def _bisect_failed_compare(settings, folder, receipts, spec, recorder, live, car
             started_ms=sub_comp["started_ms"],
             finished_ms=sub_comp["finished_ms"],
             comparison_sha256=sub_digest,
-            source_comparisons=[],
+            source_comparisons=timings if not culprit_items and timings else [],
         ))
         _keep(sub_folder / f"GROUP-COMPARISON-{sub_digest}.json", sub_evidence)
         sub_timing_digest = hashlib.sha256(sub_timed).hexdigest()
@@ -1392,11 +1445,9 @@ def compare(folder, receipts, fallback_at_ms, *, with_sources=False):
         timing_digest = hashlib.sha256(timed).hexdigest()
         _keep(folder / f"GROUP-TIMING-{timing_digest}.json", timed)
     if comparison["status"] != "passed":
-        if len(sources) == 2 and timings is not None:
-            require_combined_pass(comparison, items, receipts / "comparison.json")
         return _bisect_failed_compare(
             settings, folder, receipts, spec, recorder, live, carry, base, candidate,
-            sources, archives, fallback_at_ms, digest,
+            sources, archives, fallback_at_ms, digest, group_archive, timings,
         )
     _keep(folder / f"GROUP-COMPARISON-{digest}.json", evidence)
     args = {"piece_ids": piece_ids, "sources": sources, "base_commit": base, "candidate_commit": candidate,

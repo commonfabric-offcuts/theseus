@@ -516,6 +516,58 @@ class PackCarriesTest(unittest.TestCase):
 
 
 class BisectSourcesTest(unittest.TestCase):
+    def test_transient_failure_keeps_the_parent_and_records_one_confirmation(self):
+        sources = [{"number": i} for i in range(1, 5)]
+        probe = Mock(return_value=True)
+        result = release_group.bisect_sources(sources, probe)
+        self.assertEqual([c.args[0] for c in probe.call_args_list], [sources[:2], sources[2:], sources])
+        self.assertEqual(result["passing"], sources)
+        self.assertEqual(result["culprits"], [])
+        self.assertEqual(result["probes"][-1], {"items": [1, 2, 3, 4], "passed": True, "recheck": True, "flake": True})
+
+    def test_nested_recheck_replaces_a_cached_failure_but_preserves_both_observations(self):
+        sources = [{"number": i} for i in range(1, 5)]
+        for recovered in (True, False):
+            with self.subTest(recovered=recovered):
+                seen = []
+
+                def probe(sub):
+                    seen.append(sub)
+                    if sub == sources[:2]:
+                        return recovered and seen.count(sub) == 2
+                    return True
+
+                result = release_group.bisect_sources(sources, probe)
+                parent = [row for row in result["probes"] if row["items"] == [1, 2]]
+                self.assertEqual([row["passed"] for row in parent], [False, recovered])
+                self.assertEqual(parent[-1]["flake"], recovered)
+                self.assertEqual(seen.count(sources), int(recovered))
+                self.assertEqual(result["passing"], sources if recovered else sources[:1] + sources[2:])
+                self.assertEqual(result["culprits"], [] if recovered else sources[1:2])
+
+    def test_a_missing_or_refused_confirmation_cannot_count_as_a_flake(self):
+        for refusal in (None, release_group.Refused("predecessor changed")):
+            probe = Mock(side_effect=[True, True, refusal])
+            with self.assertRaises(release_group.Refused):
+                release_group.bisect_sources([{"number": 1}, {"number": 2}], probe)
+            self.assertEqual(probe.call_count, 3)
+
+    def test_only_complete_node_comparisons_may_be_bisected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for code in (0, 1, 2, -9, 3, 4, 5):
+                proc = subprocess.CompletedProcess([], code, b"failed check\n")
+                with patch.object(release_group.subprocess, "run", return_value=proc) as command:
+                    if code in (3, 4, 5):
+                        result, _ = release_group.run_suite(root, root, root, root, fresh=True)
+                        self.assertEqual(result["status"], "failed")
+                    else:
+                        with self.assertRaisesRegex(release_group.Refused, "Incomplete Node comparison"):
+                            release_group.run_suite(root, root, root, root, fresh=True)
+                        self.assertEqual(json.loads((root / "comparison.json").read_bytes())["exit"], code)
+                    self.assertEqual(command.call_args.args[0][-1], "--fresh")
+                    self.assertEqual((root / "comparison.out").read_bytes(), proc.stdout)
+
     def test_single_culprit_in_8_items_has_no_duplicate_probes_and_exact_partition(self):
         sources = [{"number": 100 + i} for i in range(1, 9)]
         seen = set()
@@ -556,7 +608,9 @@ class BisectSourcesTest(unittest.TestCase):
         )
         self.assertEqual([s["number"] for s in inter["passing"]], [101, 102])
         self.assertEqual([s["number"] for s in inter["culprits"]], [103, 104])
-        self.assertEqual(len(inter["probes"]), 2)
+        self.assertEqual(len(inter["probes"]), 3)
+        self.assertEqual(inter["probes"][-1], {"items": [101, 102, 103, 104], "passed": False,
+                                               "recheck": True, "flake": False})
 
         # Single culprit (103) + secondary cross-half interaction (101 + 104)
         def combined_bad(sub):
@@ -1464,6 +1518,62 @@ class CompareAutoBisectTest(unittest.TestCase):
         config_path = root / "config.json"
         config_path.write_text(json.dumps(settings), encoding="utf-8")
         return repo, base, env, settings, config_path, work, live_wt, carry_wt, folder, spec, sources, created
+
+    def test_parent_recovery_keeps_exact_candidate_fresh_receipt_and_original_observation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            items = [101, 102, 103]
+            data = [(n, {f"item-{n}.txt": f"change {n}\n"}) for n in items]
+            _, base, env, settings, _, _, live, carry, folder, spec, sources, _ = self._build_train_fixture(root, data)
+            original = (folder / "SPEC.json").read_bytes()
+            states = {s["piece_id"]: {"release_group_source": s} for s in sources}
+            recorder = Mock()
+            recorder.path_state.side_effect = states.__getitem__
+            recorder.group.return_value = {"changed": True}
+            calls = []
+
+            def suite(where, out, wt, predecessor, *, fresh=False):
+                tested = json.loads((where / "SPEC.json").read_text())
+                self.assertEqual(predecessor, live)
+                self.assertEqual(_git(wt, "rev-parse", "HEAD"), tested["source"])
+                calls.append((tested["items"], fresh, tested["source"]))
+                if tested["items"] == items:
+                    self.assertEqual((where, wt), (folder, carry))
+                    self.assertEqual(fresh, len(calls) > 1)
+                # The original group and its right child each fail once.
+                failed = tested["items"] in (items, [102, 103]) and not fresh
+                return ({"status": "failed" if failed else "passed", "reason": "flaky" if failed else None,
+                         "started_ms": 100, "finished_ms": 200}, f"node-{len(calls)}")
+
+            receipts = root / "receipts"
+            receipts.mkdir()
+            with patch.dict(os.environ, PATH=env["PATH"], THESEUS_LOCK_DIR=str(root / "locks")), \
+                    patch.object(release_group.config, "load", return_value=settings), \
+                    patch.object(release_group, "Recorder", return_value=recorder), \
+                    patch.object(release_group, "current_options", return_value={"revision": 11}), \
+                    patch.object(release_group, "inside_admission", return_value=False), \
+                    patch.object(release_group, "run_suite", side_effect=suite), \
+                    patch.object(release_group, "_prepare_survivor_folder", side_effect=AssertionError("extra survivor")):
+                result = release_group.compare(folder, receipts, 9000)
+
+            self.assertEqual([x[:2] for x in calls], [(items, False), ([101], False), ([102, 103], False),
+                                                       ([102], False), ([103], False), ([102, 103], True), (items, True)])
+            self.assertEqual(calls[2][2], calls[5][2])
+            self.assertEqual((folder / "SPEC.json").read_bytes(), original)
+            summary = result["bisect"]
+            self.assertEqual((summary["passing_items"], summary["culprit_items"]), (items, []))
+            self.assertEqual([p["items"] for p in summary["probes"] if p.get("flake")], [[102, 103], items])
+            initial = json.loads((receipts / "comparison.json").read_bytes())
+            self.assertEqual(initial["comparison_sha256"], summary["original_comparison_sha256"])
+            self.assertEqual((initial["status"], initial["node_output_sha256"]), ("failed", "node-1"))
+            recorder.group.assert_called_once()
+            args = recorder.group.call_args.args[1]
+            self.assertEqual((args["sources"], args["candidate_commit"]), (sources, spec["source"]))
+            digest = args["comparison_sha256"]
+            evidence = (folder / f"GROUP-COMPARISON-{digest}.json").read_bytes()
+            self.assertEqual(hashlib.sha256(evidence).hexdigest(), digest)
+            self.assertEqual(json.loads(evidence)["node_output_sha256"], "node-7")
+            self.assertFalse(summary["needs_pr"])
 
     def test_compare_3_item_combined_failure_bisects_under_lane_and_passes_offered_worker_preflight(self):
         with tempfile.TemporaryDirectory() as tmp:

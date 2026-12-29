@@ -1,5 +1,5 @@
 #!/bin/bash
-# node_suite_check.sh CARRY_WORKTREE [LIVE_CHECKOUT] [OUT_DIR] [SPEC] [--inherit-env]
+# node_suite_check.sh CARRY_WORKTREE [LIVE_CHECKOUT] [OUT_DIR] [SPEC] [--inherit-env|--fresh]
 # Runs the whole node unit suite on the carry tree and on live, and names any failure the carry adds, any shared
 # failure whose cause changed, and any case that passed on live and no longer runs on the carry.
 # Receipts in OUT_DIR (a landing names its sealed attempt folder): binding.txt (each path, head and tree, the Node
@@ -39,12 +39,13 @@ suite_path() {
   printf '%s' "$kept"
 }
 case "${5:-}" in
-  '') for key in PATH HOME TMPDIR TMP TEMP LANG LC_ALL LC_CTYPE TZ USER LOGNAME; do
+  ''|--fresh) for key in PATH HOME TMPDIR TMP TEMP LANG LC_ALL LC_CTYPE TZ USER LOGNAME; do
         if value=$(/usr/bin/printenv "$key"); then
           if [ "$key" = PATH ]; then value=$(suite_path "$value"); fi
           suite_launcher+=("$key=$value")
         fi
-      done ;;
+      done
+      if [ "${5:-}" = --fresh ]; then cache_allowed=fresh; fi ;;
   --inherit-env) cache_allowed=no; suite_launcher=(/usr/bin/env) ;;
   *) echo "unknown suite option: $5"; exit 2 ;;
 esac
@@ -107,6 +108,10 @@ run_side() {
   record=no
   if [ "$cache_allowed" = no ]; then
     detail="diagnostic environment overrides; reuse disabled"
+  elif [ "$cache_allowed" = fresh ]; then
+    clean_tree "$dir" "$tree" || { echo "$tag checkout changed before confirmation"; return 2; }
+    clean=yes
+    detail="group confirmation; reuse disabled"
   elif clean_tree "$dir" "$tree"; then
     clean=yes
     if detail=$(cache restore "$tag" "$tree"); then
@@ -128,7 +133,7 @@ run_side() {
   result=$(check_side "$tag" "$dir") || { echo "$result"; return 2; }
   if [ "$clean" = yes ]; then
     clean_tree "$dir" "$tree" || { echo "$tag checkout changed during the comparison"; return 2; }
-    record=yes
+    if [ "$cache_allowed" = yes ]; then record=yes; fi
   fi
   echo "$result · ran fresh (${detail:-saved result unavailable})"
 }
@@ -149,7 +154,7 @@ if [ "$CF" -gt "$LF" ] && [ -z "$NEW" ]; then echo "the carry fails $CF cases to
 if [ -n "$NEW" ]; then echo "NEW FAILURES on the carry (not on live):"; echo "$NEW"; exit 3; fi
 # A test failing on both trees for different reasons passes a comparison of names; its normalized cause must match too.
 /usr/bin/python3 -I "$K/cause_compare.py" "$OUT/carry.tap" "$OUT/live.tap"; CRC=$?
-[ "$CRC" = 0 ] || exit 4
+[ "$CRC" = 0 ] || exit "$CRC"
 # A case that passed on live must still run on the carry; a skip or a lost body adds no failing name.
 /usr/bin/python3 -I "$K/execution_compare.py" "$OUT/carry.events.jsonl" "$OUT/live.events.jsonl" ${SPEC:+"$SPEC"}; ERC=$?
 [ "$ERC" = 0 ] || exit "$ERC"
