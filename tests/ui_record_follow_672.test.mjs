@@ -116,6 +116,7 @@ test('2027 clearing a selection keeps its end reply as the anchor even if the dr
   context.stackState = () => state;
   context.keepListAnchor = (paint, act, options) => {
     assert.equal(options.replyOpening.node, end);
+    assert.equal(options.replyOpening.selected, true, 'hold the body even when its reply label changes');
     paint();
   };
   context.feedOf = () => ({ arrange() {} });

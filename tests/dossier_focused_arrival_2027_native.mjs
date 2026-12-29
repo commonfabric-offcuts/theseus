@@ -84,6 +84,11 @@ async function check(page, { origin, actor }, engine, width, select = '') {
     }, end);
     const start = await point('r2', false), end = await point('r3', true);
     assert.ok(start.y > 0 && end.y > start.y && end.y < page.viewportSize().height, JSON.stringify({ start, end }));
+    await page.evaluate(() => {
+      document.addEventListener('pointermove', event => {
+        if (event.isTrusted) window.dragPoint = [event.clientX, event.clientY];
+      }, true);
+    });
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
     await page.mouse.move(end.x, end.y, { steps: 14 });
@@ -95,7 +100,7 @@ async function check(page, { origin, actor }, engine, width, select = '') {
     });
     assert.deepEqual([startId, endId], [ids.r2, ids.r3]);
     assert.match(selected, /rrival reply 2[\s\S]+Arrival reply 3/);
-    return selected;
+    return { selected, end };
   };
   const checkSelection = async selected => {
     assert.equal(await record.count(), 0, 'selecting text holds the expanded run');
@@ -108,19 +113,23 @@ async function check(page, { origin, actor }, engine, width, select = '') {
   };
   if (select === 'before') {
     await card('r2').evaluate(node => node.scrollIntoView({ block: 'center' }));
-    const selected = await dragReplies();
-    const endTop = async () => (await snapshot('r3')).rows.at(-1)[1];
+    const { selected } = await dragReplies();
+    const endTop = () => card('r3').evaluate(node => {
+      return { card: node.getBoundingClientRect().top,
+        body: node.querySelector(':scope > .message-preview').getBoundingClientRect().top,
+        label: node.querySelector(':scope > .message-reply-to')?.getBoundingClientRect().height ?? 0, y: window.scrollY };
+    });
     const before = await endTop();
     await arrive('n1');
     const during = await endTop();
-    assert.ok(Math.abs(during - before) <= 1, 'arrival holds the selected reply');
+    assert.ok(Math.abs(during.body - before.body) <= 1, 'arrival holds the selected reply');
     await checkSelection(selected);
     await record.waitFor();
     assert.equal(await record.getAttribute('aria-expanded'), 'false');
     for (const item of ['r2', 'r3']) assert.ok(await card(item).isVisible(), item + ' stays visible after release');
     const after = await endTop();
     console.log(topic, 'selection end', before, during, after, await record.getAttribute('aria-label'));
-    assert.ok(Math.abs(after - during) <= 1, 'the selection end stays in place on release');
+    assert.ok(Math.abs(after.body - during.body) <= 1, 'the selection end stays in place on release');
     assert.deepEqual(errors, []);
     return;
   }
@@ -155,10 +164,13 @@ async function check(page, { origin, actor }, engine, width, select = '') {
     if (dragAfter) {
       // The two read replies were both eligible for the saved fold. A
       // gesture after arrival must not hide either end of the live range.
-      const selected = await dragReplies();
+      const { selected, end } = await dragReplies();
+      // Finish with a real, button-up move. WebKit can keep :hover on the
+      // press target during a drag. Check the hit at the delivered point.
       if (select === 'after') await page.mouse.move(1, 1);
+      else await page.mouse.move(end.x - 3, end.y);
       await page.waitForTimeout(600);
-      const parked = await card('r3').evaluate(node => node.matches(':hover'));
+      const parked = await card('r3').evaluate(node => node.contains(document.elementFromPoint(...window.dragPoint)));
       assert.equal(parked, select === 'parked');
       const focusedId = await checkSelection(selected);
       // The native drag can leave keyboard focus on one of the two

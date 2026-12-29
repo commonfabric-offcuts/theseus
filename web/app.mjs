@@ -2930,7 +2930,12 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     const chatReading = place?.node || !interaction?.writing && !interaction?.selection &&
       (chatChange || revised.length && list.querySelector('.reply-stack[data-view="chat"]')) &&
       firstWholeReply(list);
-    const hold = chatReading ? { node: chatReading, writing: false } : interaction;
+    // Filing the parent can restore a reply label above the words. Hold
+    // the selected body across that change, unless the reader moved on.
+    const body = replyOpening?.selected && (!interaction || !interaction.selection && interaction.node === replyOpening.node)
+      ? cardIn(replyOpening.node).querySelector(':scope > .message-preview') : null;
+    const target = chatReading || (body?.getClientRects().length && body);
+    const hold = target ? { node: target, writing: false } : interaction;
     const saved = captureListAnchor({ closingWriting, reading: replyOpening?.node ?? reading,
       coverChange, recordReading, interaction: hold });
     if (place && saved.interaction?.node === place.node) saved.interaction.top = place.top;
@@ -3773,7 +3778,8 @@ function releaseFocusedRecordFolds(list) {
     keepListAnchor(() => {
       applyDeferredRecordFolds(list, [root]);
       feedOf().arrange();
-    }, null, { recordReading: root, replyOpening: reading && inView(reading) ? { node: reading } : null });
+    }, null, { recordReading: root, replyOpening: reading && inView(reading)
+      ? { node: reading, selected: fold.fromSelection && !moved && reading === prior } : null });
   }
 }
 
