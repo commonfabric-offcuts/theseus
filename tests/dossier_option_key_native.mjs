@@ -42,10 +42,15 @@ try {
       const more = page.locator('.message-bar:visible [data-act=more]');
       const menu = page.locator('.message-menu-list:visible');
       const openCardMenu = async () => {
+        // A new reply can reduce the opening message to one row.
+        const row = card.locator(':scope > .message-earlier:visible, :scope > .message-folded:visible');
+        if (await row.isVisible()) await activate(row);
+        const preview = card.locator(':scope > .message-preview');
+        await preview.waitFor();
         if (phone) {
           // Tapping our own words opens the editor. The header reveals the actions.
           if (!await lit.isVisible() || !await more.isVisible()) await card.locator('.message-author').tap();
-        } else await card.locator('.message-preview').hover();
+        } else await preview.hover();
         await lit.waitFor();
         assert.equal(await page.locator('#messages').getAttribute('data-last-message'), id);
         await activate(more);
