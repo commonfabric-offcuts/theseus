@@ -33,7 +33,7 @@ try {
       { id: topic, title: 'Workshop' }, { id: other, title: 'Travel plans', participants: [agent] },
     ] });
     const note = await control({ method: 'agent_message', operation_id: crypto.randomUUID(),
-      topic_id: other, sender: agent, body: 'The ferry leaves at noon. Shall we meet on the pier?', whole_topic: true,
+      topic_id: other, sender: agent, body: 'The ferry leaves at noon. We can meet on the pier.', whole_topic: true,
       post_args: { intent: 'tell', addressees: [actor], divergence_reason: 'Plan the crossing.' } });
     assert.equal(note.status, 'committed');
     const errors = [];
@@ -146,6 +146,9 @@ try {
       assert.equal(await center.getAttribute('data-id'), id);
       assert.match(await pill.getAttribute('aria-label'), /^Reply to /);
       assert.equal(await edit.getAttribute('aria-label'), 'Edit');
+      await center.locator('.message-reply-slot').evaluate(slot =>
+        Promise.all(slot.getAnimations({ subtree: true }).filter(animation => animation.animationName === 'reply-pill-enter')
+          .map(animation => animation.finished.catch(() => {}))));
       const replyBox = await pill.boundingBox(), editBox = await edit.boundingBox();
       assert.ok(replyBox.x + replyBox.width <= editBox.x && Math.abs(replyBox.y - editBox.y) <= 1);
       if (phone) assert.ok(editBox.height >= 44 && editBox.width >= 44 && replyBox.height >= 44);
