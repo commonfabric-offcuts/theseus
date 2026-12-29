@@ -1922,12 +1922,14 @@ export class OpenDossiers {
 
   paint(hold = this.holdScroll()) {
     this.paintViewMode();
+    this.traceDispose1907?.('dock.viewMode');
     if (this.rail) {
       const { part } = this.rail;
       const count = (this.railPage.tag ? this.railPage.listCount : this.displayCount(this.count)) ?? '';
       if (part.sum.textContent !== String(count)) part.sum.textContent = count;
     }
     this.paintList(this.popList);
+    this.traceDispose1907?.('dock.popup.end');
     if (this.rail) {
       const view = this.rail.list;
       let closed = false;
@@ -2054,10 +2056,14 @@ export class OpenDossiers {
 
   paintList(view, { releaseOrder = false } = {}) {
     const { list, rows, note, more } = view;
+    const trace = this.traceDispose1907;
+    const side = view === this.popList ? 'popup' : 'rail';
+    trace?.(side + '.begin', rows.size);
     const page = this.pageFor(list);
     const count = page.tag ? page.listCount : this.count;
     const label = dockLabel(page.tag ? count : this.displayCount(count));
     const before = this.doc.activeElement;
+    trace?.(side + '.active', before?.nodeName);
     const noticeCount = this.openNotices && !page.tag ? this.noticeCount() : 0;
     const notices = noticeCount >= 2 ? this.noticeRows() : [];
     const grouped = new Set(notices.map(row => row.root_id));
@@ -2066,19 +2072,26 @@ export class OpenDossiers {
     if (list.getAttribute('aria-label') !== label) list.setAttribute('aria-label', label);
     // Remove rows that have left the list before ordering the survivors.
     // Moving the newly focused neighbor past an archived row would blur it.
+    trace?.(side + '.rows.begin');
+    let i1907 = 0;
     for (const [id, { item, button }] of rows) {
       if (shown.has(id)) continue;
       const menu = this.activeMenu?.anchor === button ? this.activeMenu : null;
       lostFocus ||= Boolean(page.tag && (item.contains(before) || menu?.root?.contains(before)));
       menu?.close(false);
+      trace?.(side + '.row.check', i1907);
       if (item.contains(this.doc.activeElement)) {
+        trace?.(side + '.row.focus', i1907);
         if (this.doc.activeElement !== button) button.focus({ preventScroll: true });
         foldDossierRow(button, button, sibling => shown.has(sibling.querySelector(ROW)?.dataset.openDossier));
         this.markRailFocus();
       }
+      trace?.(side + '.row.remove', i1907);
       item.remove();
+      trace?.(side + '.row.removed', i1907++);
       rows.delete(id);
     }
+    trace?.(side + '.rows.end', rows.size);
     const active = this.doc.activeElement;
     const focused = list.contains(active) && active?.matches(ROW_CONTROL) ? active : null;
     let restoreFocus = focused;
@@ -2166,11 +2179,13 @@ export class OpenDossiers {
       (list.querySelector(ROW) ?? this.rail?.part.disclosure)?.focus({ preventScroll: true });
     this.paintNoticesRow(view, noticeCount);
     this.paintSnoozed(view, page.snoozed);
+    trace?.(side + '.notices');
     const { words, hideMore, moreWords } = this.listStatus(page);
     if (view.words !== words) { view.words = words; showLine(note, words); }
     if (more.hidden !== hideMore) more.hidden = hideMore;
     if (!more.hidden && more.textContent !== moreWords) more.textContent = moreWords;
     view.below?.schedule();
+    trace?.(side + '.painted');
   }
 
   paintSnoozed(view, rows) {
@@ -2402,10 +2417,13 @@ export class OpenDossiers {
 
   clear(hold) {
     this.finishAddress();
+    this.traceDispose1907?.('dock.address');
     this.close(false);
     this.activeMenu?.close(false);
+    this.traceDispose1907?.('dock.close');
     this.finishWheel(false);
     this.rail?.list.cancelSwipe();
+    this.traceDispose1907?.('dock.swipes');
     for (const toast of this.undoNotices.values()) toast.dismiss();
     this.dismissMoveNotice?.();
     this.dismissMoveNotice = null;
@@ -2414,7 +2432,9 @@ export class OpenDossiers {
     this.epoch++;
     this.unfiltered = dossierPage();
     this.narrowed = null;
+    this.traceDispose1907?.('dock.reset');
     this.setCurrent(null, true);
+    this.traceDispose1907?.('dock.current');
     this.ringRailDossier(null);
     this.archivedFromRail.clear();
     this.archiveFolds.clear();
@@ -2423,23 +2443,34 @@ export class OpenDossiers {
     this.count = undefined;
     this.countAt = -1;
     this.button.hidden = true;
+    this.traceDispose1907?.('dock.paint.begin');
     this.paint(hold);
+    this.traceDispose1907?.('dock.paint.end');
   }
 
   dispose() {
     // The rail survives the switch, but there is no old row position to restore.
+    const trace = this.traceDispose1907 = globalThis[Symbol.for('theseus.chatTrace1907')];
+    trace?.('dock.begin');
     this.clear({ restore() {} });
     this.pointerListeners.abort();
+    trace?.('dock.abort');
     this.firstWatch?.();
     this.observer?.disconnect();
+    trace?.('dock.observer');
     this.said.remove();
     this.pinnedButton?.remove();
+    trace?.('dock.pins');
     this.newMessage?.remove();
+    trace?.('dock.newMessage');
     this.rail?.viewSwitch?.remove();
     this.rail?.controls?.remove();
+    trace?.('dock.controls');
     this.rail?.list.below.dispose();
+    trace?.('dock.below');
     this.rail?.hideQuiet?.remove();
     this.rail?.list.cancelMenu();
+    trace?.('dock.menu');
     this.doc.removeEventListener('pointerdown', this.onPointer, true);
     this.doc.removeEventListener('keydown', this.onKey, true);
     this.doc.removeEventListener('keydown', this.onEscape);
@@ -2450,5 +2481,7 @@ export class OpenDossiers {
     this.doc.removeEventListener('visibilitychange', this.onVisibility);
     this.win.removeEventListener('resize', this.onResize);
     this.media.removeEventListener?.('change', this.onMedia);
+    trace?.('dock.end');
+    this.traceDispose1907 = null;
   }
 }
