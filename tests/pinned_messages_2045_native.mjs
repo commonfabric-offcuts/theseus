@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { Api } from '../web/api.mjs';
 import { fixtureControl } from './fixture_control.mjs';
+import { watchWikiPageErrors } from './wiki_navigation_errors.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [engine, out, side] = process.argv.slice(2);
@@ -111,8 +112,16 @@ async function scene({ origin, actor, agent, token, instance_id }, width) {
     if (!name.startsWith('unpin')) await page.screenshot({ fullPage: true, path: join(out, width + '-' + name + '.png') });
   }
   try {
-    page.on('pageerror', e => row.errors.push(e.message));
+    // Only the stack-labelled pagehide performance upload may be cancelled.
+    // Route cancelled reads to the same failures as other page errors.
+    let navigating = false;
+    await watchWikiPageErrors(page, { engine, origin, leaving: () => navigating,
+      errors: row.errors, cancelledReads: row.errors });
+    const main = request => request.isNavigationRequest() && request.frame() === page.mainFrame();
+    page.on('requestfailed', request => { if (main(request)) navigating = false; });
+    page.on('framenavigated', frame => { if (frame === page.mainFrame()) navigating = false; });
     page.on('request', request => {
+      if (main(request)) navigating = true;
       if (new URL(request.url()).pathname !== '/api/view') return;
       const { name, args } = request.postDataJSON();
       if (name === 'topic_messages' && args.message_ids?.includes(message_id)) row.reads.push(args);
@@ -152,6 +161,7 @@ async function scene({ origin, actor, agent, token, instance_id }, width) {
     await page.screenshot({ fullPage: true, path: join(out, width + '-failure.png') }).catch(() => {});
     throw error;
   } finally { await page.close(); }
+  assert.deepEqual(row.errors, [], 'No late page faults during close');
 }
 
 try {
