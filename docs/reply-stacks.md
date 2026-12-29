@@ -32,6 +32,11 @@ to the same preview. The choice belongs to that view. Cards and separate
 message windows show their normal content. Questions with choices, designs,
 releases, records, partial previews and the opening card keep their own layouts.
 
+Pictures and files stay inside a Chat reply, below the words and Show more
+when present. They remain available when the words are shortened. A reply
+can contain just an attachment. Pictures and files use the same controls
+as Cards, including the picture viewer and the separate file tab.
+
 The renderer chooses bubbles from message data alone. CSS limits the words
 to twelve line heights. A shared ResizeObserver reads overflow for a batch of
 new, redrawn or resized previews before changing any controls. Scrolling

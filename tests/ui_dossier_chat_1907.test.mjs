@@ -21,11 +21,25 @@ test('1907 classify by the current words and content, never by pixel width', () 
     assert.equal(bubbleReply({ ...item, body }, 'me'), false, body);
     assert.equal(bubbleReply({ ...item, body }, 'other'), true, body);
   }
-  for (const extra of [{ attachments: [{}] }, { record: {} }, { record_card: true }, { design: {} },
+  for (const extra of [{ record: {} }, { record_card: true }, { design: {} },
     { release: {} }, { preview: true }, { question: {} }, { options: ['Yes'] }, { withdrawal: {} },
     { removal: {} }, { withheld: true }])
     assert.equal(bubbleReply({ ...item, ...extra }, 'other'), false);
-  assert.equal(bubbleReply(Object.assign(item, { attachments: [{}] })), false);
+  assert.equal(bubbleReply({ ...item, body: '', attachments: [] }, 'other'), false);
+});
+
+test('2114 pictures and files stay with Chat replies, including a reply with no words', () => {
+  const photo = { name: 'map.png', content_type: 'image/png' };
+  const file = { name: 'notes.txt', content_type: 'text/plain' };
+  for (const attachments of [[photo], [file], [photo, file]]) {
+    for (const body of ['Meet here.', '']) {
+      const row = { author_id: 'me', body, attachments };
+      assert.ok(bubbleReply(row, 'me'));
+      assert.ok(bubbleReply(row, 'other'));
+      for (const extra of [{ design: {} }, { withdrawal: {} }, { options: ['Yes'] }, { record: {} }])
+        assert.equal(bubbleReply({ ...row, ...extra }, 'other'), false);
+    }
+  }
 });
 
 test('1907 addresses, quoted parent and viewer decide the side independently of the speaker run', () => {

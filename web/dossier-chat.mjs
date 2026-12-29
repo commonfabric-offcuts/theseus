@@ -12,9 +12,10 @@ const plain = blocks => blocks.every(block => block.kind === 'paragraph' ||
   (block.kind === 'quote' && block.blocks && plain(block.blocks)));
 
 export function bubbleReply(item, viewer) {
-  if (!item || item.design || item.attachments?.length || item.record || item.record_card ||
+  if (!item || item.design || item.record || item.record_card ||
       item.removal || item.withdrawal || item.withheld || item.preview || item.release ||
-      item.question || item.options?.length || !item.body) return false;
+      item.question || item.options?.length) return false;
+  if (!item.body) return Boolean(item.attachments?.length);
   // The viewer's own editor still requires the short, plain representation.
   if (item.author_id !== viewer) return true;
   if (item.body.length > 1200) return false;
