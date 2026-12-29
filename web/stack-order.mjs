@@ -296,18 +296,13 @@ export function earlierOf(stack, level, { held = null } = {}) {
   return all.length > RECENT ? all.slice(0, all.length - RECENT) : [];
 }
 
-// Whether a message names the reader and the reader has not folded it. The page
-// draws such a message whole in a feed dossier drawn open (reply-stacks.mjs,
-// stayingIn) until the reader folds it: their own fold on it, or Fold through
-// over it, which records the same personal fold (1101). Reading, replying,
-// reacting and Mark read never release it. A message to everyone names no one,
-// and the reader's own messages are not addressed to them; both keep the
-// ordinary rules, and so does a message its author withdrew or that was removed
-// or withheld. No stored set holds the answer: it is asked again at each draw.
+// In an open feed dossier protect incoming messages naming the reader and
+// the reader's own replies. An own root alone must not keep a dossier open.
+// A personal fold (including Fold through) ends protection on the next draw.
 export function staysForReader(item, viewer) {
-  return viewer !== null && viewer !== undefined && item.author_id !== viewer &&
-    item.addressees?.includes(viewer) === true && actsOf(item).folded !== true &&
-    !item.withdrawal && !item.removal && !item.withheld;
+  return viewer !== null && viewer !== undefined &&
+    (item.author_id === viewer ? Boolean(item.reply_to) : item.addressees?.includes(viewer) === true) &&
+    actsOf(item).folded !== true && !item.withdrawal && !item.removal && !item.withheld;
 }
 
 // Item 556: retain the first message and the useful points in the loaded

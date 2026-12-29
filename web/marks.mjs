@@ -254,8 +254,16 @@ export function carriesNode(doc, carries, marks = carryMarks(carries)) {
 export function paintAuthor(author, name, sent, marked, edited = false, carries = null, changes = null, principal = null) {
   const marks = carryMarks(carries);
   const revisedAt = cardRevisionTime(changes?.item);
+  // A previous revision already has its own time and history. Leave a
+  // changes toggle at its natural width so its press target stays intact.
+  const reserve = !edited && Boolean(changes?.reserveRevision);
+  if (reserve) author.dataset.editReservation = 'first';
+  else if (changes?.reserveRevision && !changes.struck) {
+    // An older edit without a timestamp has no Changes button yet.
+    author.dataset.editReservation = revisedAt === null ? 'untimed' : 'revised';
+  } else if (author.dataset.editReservation) delete author.dataset.editReservation;
   const shows = JSON.stringify([marks, name, principal, sent, sent === null ? null : shownTime(sent),
-    marked, edited, changes?.struck, changes?.shown(), revisedAt]);
+    marked, edited, changes?.struck, changes?.shown(), revisedAt, reserve]);
   if (author.dataset.shows === shows) {
     paintCardEditHistory(author, changes?.item, changes?.read);
     return;
@@ -268,7 +276,16 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   const named = document.createElement('span');
   named.className = 'author-name'; named.append(name);
   content.append(named);
-  if (principal) content.append(' ', delegatePill(document, principal));
+  if (principal) {
+    author.dataset.delegated = 'true';
+    // Keep the named principal intact when this card moves in and out of Chat.
+    const forYou = document.createElement('span');
+    forYou.className = 'chat-for-you';
+    forYou.textContent = 'for you';
+    content.append(delegatePill(document, principal), forYou);
+  } else if (author.dataset.delegated) {
+    delete author.dataset.delegated;
+  }
   const unread = [];
   if (marked) {
     const pill = document.createElement('span'), spoken = document.createElement('span');
@@ -281,9 +298,14 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   if (sent !== null) {
     const at = document.createElement('span'), time = timeNode(sent, document);
     at.className = 'message-time';
-    at.append(...unread);
-    if (held) { const together = document.createElement('span'); together.className = 'together'; together.append(time, held); at.append(' · ', together); }
-    else at.append(' · ', time);
+    // Chat can hide the outgoing name and its separator without replacing
+    // the timestamp or the marks that share this line.
+    const separator = document.createElement('span');
+    separator.className = 'message-time-separator';
+    separator.textContent = ' · ';
+    at.append(...unread, separator);
+    if (held) { const together = document.createElement('span'); together.className = 'together'; together.append(time, held); at.append(together); }
+    else at.append(time);
     content.append(at);
   } else {
     content.append(...unread);
@@ -291,6 +313,14 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   }
   const edit = editChangeMark(document, edited, { ...changes, revisedAt }, '·\u00a0');
   if (edit) content.append(edit);
+  else if (reserve) {
+    // Give paintStar the same unbreakable group as the eventual revision,
+    // even when this message has no sent time. No text or control is saved.
+    const space = document.createElement('span');
+    space.className = 'message-edit-revision-space';
+    space.setAttribute('aria-hidden', 'true');
+    content.append(space);
+  }
   // Keep the live press target when a floating header repaints during a press.
   const pills = children.filter(child => child.dataset?.windowAgentTrigger !== undefined);
   const core = [...content.children].map(child => pills.find(pill => pill.className === child.className &&

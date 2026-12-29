@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bubbleReply, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
 import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from '../web/dossier-fill.mjs';
-import { defaultChoices, defaultRequest, learnDefaults, receiveDefault } from '../web/dossier-settings.mjs';
+import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault, readingSettings, receiveDefault, settingsRequest } from '../web/dossier-settings.mjs';
+import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
 import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { laterActs } from '../web/stack-order.mjs';
@@ -55,6 +56,62 @@ test('1907 keeping an editor open preserves the outgoing bubble and source on re
   assert.equal(card.dataset.chatBubble, undefined);
 });
 
+test('a pending edit splits and rejoins Chat runs without changing the saved source', () => {
+  const item = { id: 'own', author_id: 'me', body: 'Meet at ten.' };
+  let preview;
+  const state = { viewer: 'me', recordRows: new Set(), earlierRows: new Set(), folded: new Set(),
+    writing: new Set(['own']), on: { editPreview: id => id === 'own' && preview } };
+  const context = { state, messages: new Map([['own', item]]), nameOf: id => id };
+  const card = { dataset: { id: 'own' }, ownerDocument: { createElement: () => ({ setAttribute() {}, remove() {} }) },
+    append(child) { child.parentElement = this; } };
+  const expect = (edit, side) => {
+    preview = edit;
+    paintChatReplies([card], context, true);
+    assert.equal(card.dataset.chatBubble, side);
+  };
+  expect(null, 'own');
+  expect({ body: '- Bring lunch.' }, undefined);
+  expect({ body: 'Meet at noon.', attachments: [{}] }, undefined);
+  assert.equal(item.body, 'Meet at ten.');
+  expect(null, 'own');
+  item.body = '- Bring lunch.';
+  expect({ body: 'Meet at noon.' }, 'own');
+  assert.equal(item.body, '- Bring lunch.');
+  expect(null, undefined);
+  item.withheld = true;
+  expect({ body: 'Meet at noon.' }, undefined);
+});
+
+test('2097 a handoff starts a new byline without changing whose side the reply is on', () => {
+  const direct = { author_id: 'me' };
+  const a = { ...direct, writer_id: 'guide' }, b = { ...direct, writer_id: 'navigator' };
+  const peer = { ...b, author_id: 'other' };
+  const runs = chatRuns([a, direct, a, a, b, peer, direct, { ...direct, writer_id: null }], 'me');
+  assert.deepEqual(runs.map(({ side, start, end }) => [side, start, end]), [
+    ['own', true, true], ['own', true, true], ['own', true, false], ['own', false, true],
+    ['own', true, true], ['peer', true, true], ['own', true, false], ['own', false, true],
+  ]);
+});
+
+test('2097 only other speakers keep a face when a reused Chat row changes sides', () => {
+  const item = { id: 'last', author_id: 'me', body: 'See you there.' };
+  const state = { viewer: 'someone', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set() };
+  const context = { state, messages: new Map([[item.id, item]]), nameOf: () => 'Mira Ellis' };
+  const card = { dataset: { id: item.id },
+    ownerDocument: { createElement: () => ({ setAttribute() {}, remove() {} }) },
+    append(child) { child.parentElement = this; } };
+  paintChatReplies([card], context, true);
+  assert.equal(card.dataset.chatFace, 'ME');
+  state.viewer = 'me';
+  paintChatReplies([card], context, true);
+  assert.equal(card.dataset.chatBubble, 'own');
+  assert.equal(card.dataset.chatRun, 'only');
+  assert.ok(!('chatFace' in card.dataset));
+  state.viewer = 'someone';
+  paintChatReplies([card], context, true);
+  assert.equal(card.dataset.chatFace, 'ME');
+});
+
 test('1907 six kinds of changes match a fresh walk after every paint and do no redundant writes', () => {
   let seed = 1907, sequence = 0, writes = 0;
   const random = size => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 8) % size;
@@ -92,7 +149,7 @@ test('1907 six kinds of changes match a fresh walk after every paint and do no r
       group.forEach(({ id, author_id }, i) => expected.set(id, {
         chatBubble: author_id === 'me' ? 'own' : 'peer',
         chatRun: group.length === 1 ? 'only' : i === 0 ? 'first' : i === group.length - 1 ? 'last' : 'middle',
-        ...(i === group.length - 1 && { chatFace: author_id.slice(0, 2).toUpperCase() }),
+        ...(author_id !== state.viewer && i === group.length - 1 && { chatFace: author_id.slice(0, 2).toUpperCase() }),
       }));
       group = [];
     };
@@ -297,10 +354,151 @@ test('1907 bound background work, reject stale completions, keep failures manual
   assert.equal(pending.length, 5);
 });
 
+test('2098 topic menu clears matching overrides, including an already checked explicit choice', () => {
+  const paging = { topicId: 'topic' }, selected = [];
+  const settings = { revision: 2, view: 'chat', count: 15 };
+  const opening = { default_revision: 1, default_view: 'cards', reply_count: 15,
+    dossier_overrides: { view: 'cards', count: 15 }, dossier_settings: settings };
+  assert.ok(learnDefaults(paging, opening, settings));
+  assert.equal(matchesDefault(opening, { count: null }, settings), false);
+  assert.equal(matchesDefault({ ...opening, dossier_overrides: { view: 'cards', count: null } }, { count: null }, settings), true);
+  const choices = defaultChoices(paging.preferences, value => selected.push(value));
+  assert.deepEqual(choices.filter(c => c.checked).map(c => c.key), ['new-cards', 'recent-15']);
+  assert.deepEqual(choices.map(choice => choice.glyph), ['stack', 'conversation', 'latest', 'latest', 'latest', 'latest']);
+  for (const choice of choices) choice.act();
+  assert.deepEqual(selected, [{ view: null }, { count: 5 }, { count: 7 }, { count: null }, { count: 30 }]);
+  const request = defaultRequest(paging, selected[0], 'instance', { authority_id: 'a', authority_epoch: 2 }, () => 'op');
+  assert.deepEqual(request.args, { view: null });
+  const answer = { ...request, recorded: true, status: 'committed',
+    result: { default_revision: 2, default_view: 'cards', reply_count: 15, changed: true } };
+  assert.equal(receiveDefault(paging, request, answer, settings), false);
+  answer.result.default_view = 'chat';
+  assert.ok(receiveDefault(paging, request, answer, settings));
+  assert.deepEqual(paging.preferences.dossier_overrides, { view: null, count: 15 });
+  applyReadingSettings(paging, { revision: 3, view: 'cards', count: 30 });
+  assert.deepEqual([paging.preferences.default_view, paging.preferences.reply_count], ['cards', 15]);
+});
+
+test('2098 a late topic page uses the newer Reading settings for following fields only', () => {
+  const paging = { topicId: 'topic' };
+  const settings = { revision: 3, view: 'chat', count: 5 };
+  const old = { default_view: 'cards', reply_count: 7, default_revision: 1,
+    dossier_overrides: { view: 'cards', count: null }, dossier_settings: { revision: 1, view: 'cards', count: 7 } };
+  assert.ok(learnDefaults(paging, old, settings));
+  assert.equal(paging.preferences.default_view, 'cards');
+  assert.equal(paging.preferences.reply_count, 5);
+  assert.equal(paging.preferences.dossier_settings.revision, 3);
+  applyReadingSettings(paging, { ...settings, revision: 2, count: 30 });
+  assert.equal(paging.preferences.reply_count, 5);
+});
+
+test('2098 a topic newer than bootstrap chooses against the same snapshot as the checked rows', () => {
+  const paging = { topicId: 'topic' }, writes = [];
+  const stale = { revision: 1, view: 'cards', count: 7 };
+  const latest = { revision: 2, view: 'chat', count: 5 };
+  assert.ok(learnDefaults(paging, { default_revision: 0, default_view: 'chat', reply_count: 5,
+    dossier_settings: latest, dossier_overrides: { view: null, count: null } }, stale));
+  const items = defaultChoices(paging.preferences, args => writes.push(args));
+  assert.deepEqual(items.filter(c => c.checked).map(c => c.key), ['new-chat', 'recent-5']);
+  for (const key of ['new-cards', 'recent-7']) items.find(c => c.key === key).act();
+  assert.deepEqual(writes, [{ view: 'cards' }, { count: 7 }]);
+});
+
+test('2098 a late topic receipt cannot undo a newer global reply count', () => {
+  const paging = { topicId: 'topic' }, settings = { revision: 1, view: 'chat', count: 5 };
+  const opening = { default_revision: 0, default_view: 'chat', reply_count: 5, dossier_settings: settings,
+    dossier_overrides: { view: null, count: null } };
+  learnDefaults(paging, opening, settings);
+  const request = defaultRequest(paging, { view: 'cards' }, 'instance', { authority_id: 'a', authority_epoch: 1 }, () => 'op');
+  const next = { ...settings, revision: 2, count: 30 };
+  applyReadingSettings(paging, next);
+  const result = { default_revision: 1, default_view: 'cards', reply_count: 5, changed: true };
+  assert.ok(receiveDefault(paging, request, { ...request, recorded: true, status: 'committed', result }, next));
+  assert.equal(paging.preferences.reply_count, 30);
+  assert.equal(paging.preferences.default_view, 'cards');
+  assert.ok(learnDefaults(paging, { ...opening, ...result, dossier_overrides: { view: 'cards', count: null } }, settings));
+  assert.equal(paging.preferences.reply_count, 30);
+});
+
+test('2098 the Reading controls confirm lost replies, ignore stale results and retire with the reader', async () => {
+  const element = () => ({
+    dataset: {}, children: [], attrs: {},
+    append(...children) { this.children.push(...children); },
+    setAttribute(key, value) { this.attrs[key] = value; },
+    querySelector() { return { textContent: 'Choice' }; },
+    remove() { this.removed = true; },
+  });
+  const view = element(), count = element(), requests = [], learned = [];
+  const doc = { createElement: element, querySelector: selector => selector.includes('newDossiers') ? view : count };
+  const bootstrap = { instance_id: 'instance', dossier_settings: { revision: 2, view: 'cards', count: 7 } };
+  let resolve, checked, fresh = { revision: 1, view: 'chat', count: 5 };
+  const controller = readingSettings({ doc, bootstrap, current: () => true, changed: value => learned.push(value),
+    authority: () => ({ authority_id: 'a', authority_epoch: 1 }), operationId: () => String(requests.length + 1),
+    send(request, options) {
+      requests.push(request);
+      checked = options.onChecked;
+      return new Promise(done => { resolve = done; });
+    },
+    refresh: async () => fresh });
+  const [group, notice] = view.children, [cards, chat] = group.children;
+  const five = count.children[0].children[0];
+  const pending = chat.onclick();
+  assert.equal(cards.attrs['aria-pressed'], 'true');
+  await five.onclick();
+  assert.equal(requests.length, 1);
+  resolve({ ...requests[0], status: 'committed', recorded: true, operation_id: 'unrelated',
+    result: { ...fresh, changed: true, revision: 3 } });
+  await pending;
+  assert.equal(learned.length, 0);
+  assert.equal(notice.hidden, false);
+  const retry = chat.onclick();
+  assert.equal(requests[0], requests[1]);
+  fresh = { revision: 3, view: 'chat', count: 7 };
+  resolve(null);
+  await retry;
+  assert.equal(chat.attrs['aria-pressed'], 'true');
+  assert.equal(notice.hidden, true);
+  assert.deepEqual(learned, [fresh]);
+  const lost = five.onclick();
+  resolve(null);
+  await lost;
+  const confirmed = { ...fresh, revision: 4, count: 5 };
+  checked({ ...requests[2], recorded: true, status: 'committed', result: { ...confirmed, changed: true } });
+  assert.equal(five.attrs['aria-pressed'], 'true');
+  assert.equal(count.children[1].hidden, true);
+  const late = cards.onclick();
+  controller.dispose();
+  resolve({ ...requests[3], recorded: true, status: 'committed', result: { ...confirmed, revision: 5, view: 'cards', changed: true } });
+  await late;
+  assert.ok(group.removed);
+  assert.deepEqual(learned.at(-1), confirmed);
+});
+
+test('2098 Reading retries retain the operation only for the same choice, authority and revision', () => {
+  let serial = 0;
+  const authority = { authority_id: 'a', authority_epoch: 3 }, settings = { revision: 1, view: 'cards', count: 7 };
+  const send = (last, args, saved = settings, pin = authority) =>
+    settingsRequest(last, saved, args, 'instance', pin, () => 'op-' + (++serial));
+  const request = send(null, { count: 5 });
+  assert.deepEqual(request, { v: 1, kind: 'dossier_settings.set', operation_id: 'op-1', instance_id: 'instance',
+    args: { count: 5 }, expected: { authority, settings_revision: 1 }, target: {} });
+  assert.equal(send(request, { count: 5 }), request);
+  assert.notEqual(send(request, { view: 'chat' }).operation_id, request.operation_id);
+  assert.notEqual(send(request, { count: 5 }, { ...settings, revision: 2 }).operation_id, request.operation_id);
+  assert.notEqual(send(request, { count: 5 }, settings, { ...authority, authority_epoch: 4 }).operation_id, request.operation_id);
+});
+
 test('1907 topic choices use a single revision, retain an unanswered operation, reject a stale read', () => {
   const paging = { topicId: 'topic' }, authority = { authority_id: 'a', authority_epoch: 2 };
   const initial = { default_revision: 0, default_view: 'cards', reply_count: 7 };
   assert.ok(learnDefaults(paging, initial));
+  for (const view of ['cards', 'chat']) for (const count of [5, 7, 15, 30]) {
+    const rows = defaultChoices({ default_view: view, reply_count: count }, assert.fail);
+    assert.deepEqual(rows.map(row => row.key), ['new-cards', 'new-chat', 'recent-5', 'recent-7', 'recent-15', 'recent-30']);
+    for (const row of rows) assert.ok(GLYPH_NAMES.includes(row.glyph), row.key + ' needs a registered glyph');
+    assert.deepEqual(rows.map(row => row.glyph), ['stack', 'conversation', 'latest', 'latest', 'latest', 'latest']);
+    assert.deepEqual(rows.filter(row => row.checked).map(row => row.key), ['new-' + view, 'recent-' + count]);
+  }
   const selected = [];
   const choices = defaultChoices(paging.preferences, value => selected.push(value));
   for (const choice of choices) choice.act();

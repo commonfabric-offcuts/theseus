@@ -35,6 +35,8 @@ const changes = {
   'topic.read_through': 'marking the topic read', 'topic_pin.set': 'changing the topic pin',
   'outline.order_set': 'reordering the sidebar', 'rail.dimming_set': 'changing sidebar dimming',
   'outcome.color_set': 'changing the outcome color', 'dossier_order.set': 'changing the dossier order',
+  'dossier_rail_view.set': 'saving your Dossiers view',
+  'dossier_settings.set': 'saving your reading settings',
   'dossier_defaults.set': 'saving your dossier views',
   'person.prose_set': 'saving your agent reply preference',
   'folder.create': 'creating the folder', 'folder.rename': 'renaming the folder', 'folder.delete': 'deleting the folder',
@@ -242,7 +244,7 @@ export class CommandChecks {
 
   active(row) {
     return this.current() && !this.api.signedOut && !this.api.peopleChecking &&
-      (row.notebookSave || (row.automaticRead ? row.automaticRead() : this.pending.get(row.operation_id) === row));
+      (row.writerSave || (row.automaticRead ? row.automaticRead() : this.pending.get(row.operation_id) === row));
   }
 
   checksReceipt(request, options = {}) {
@@ -257,10 +259,11 @@ export class CommandChecks {
       return { automaticRead: options.automaticRead, query: lookupArgs(request) };
     }
     if (!this.checksReceipt(request, options)) return null;
-    // The Notebook writer owns recovery beside the text, even if a sheet
-    // closes. Keep the foreground receipt checks without mounting a notice.
-    if (request.kind === 'memory.revise' && options.notebookSave) {
-      return { notebookSave: true, query: lookupArgs(request) };
+    // Journaled writers own recovery beside the text, even after closing.
+    // Keep the foreground receipt checks without mounting a second control.
+    if ((request.kind === 'memory.revise' && options.notebookSave) ||
+        (request.kind === 'message.edit' && options.messageEditSave)) {
+      return { writerSave: true, query: lookupArgs(request) };
     }
     return this.notice(request, options.describe?.() ?? commandAction(request), options.checkAgain, held);
   }
@@ -353,7 +356,7 @@ export class CommandChecks {
     if (matches(request, answer)) return answer;
     const unknown = answer?.instance_id === instance_id && answer.operation_id === operation_id &&
       answer.status === 'unknown' && answer.recorded === false && Object.keys(answer).length === 4;
-    if (row.notebookSave) {
+    if (row.writerSave) {
       failure.checkedUnknown = unknown;
       throw failure;
     }
