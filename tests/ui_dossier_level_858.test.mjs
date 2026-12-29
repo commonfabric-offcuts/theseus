@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { laterActs, rowsOf } from '../web/stack-order.mjs';
 import { StackFeed, stackActEnvelope } from '../web/stack-feed.mjs';
+import { CardScroll } from '../web/card-scroll.mjs';
+import { formatWords, redrawMessageWords } from '../web/message-format.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
 import { arrangeStacks, drawn, stackState, levelOf, reveal, setLevel } from '../web/reply-stacks.mjs';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
@@ -318,6 +320,10 @@ test('1907 switching the actual renderer preserves the opening and a personal re
   assert.equal(first.querySelectorAll('.chat-surface').length, 1);
   messages.get('r3').body = 'p'.repeat(601);
   page.draw();
+  assert.equal(last.dataset.chatBubble, 'peer');
+  assert.equal(last.dataset.chatRun, 'last');
+  messages.get('r3').preview = true;
+  page.draw();
   assert.equal(last.dataset.chatBubble, undefined);
   assert.equal(first.dataset.chatRun, 'only');
   for (const item of messages.values()) item.stack_position.view = 'cards';
@@ -326,6 +332,99 @@ test('1907 switching the actual renderer preserves the opening and a personal re
   assert.ok(state.folded.has('r1'));
   assert.equal(first.dataset.chatBubble, undefined);
   assert.equal(first.querySelectorAll('.chat-surface').length, 0);
+});
+
+test('2113 the Chat cap batches new previews, skips unchanged rows and retires stale controls', () => {
+  const { doc, cards, messages, draw } = renderer('open', 1, 4);
+  let measure;
+  const observed = new Set(), events = [];
+  doc.defaultView = { ResizeObserver: class {
+    constructor(callback) { assert.equal(measure, undefined); measure = callback; }
+    observe(words) { observed.add(words); events.push('observe'); }
+    unobserve(words) { observed.delete(words); }
+  } };
+  const a = cards.get('r2'), b = cards.get('r3');
+  messages.get('r4').author_id = 'reader';
+  for (const item of messages.values()) item.stack_position.view = 'chat';
+  const words = card => card.querySelector('.message-preview');
+  const more = card => card.querySelector('.chat-more');
+  for (const card of [a, b]) Object.defineProperty(words(card), 'scrollHeight', { get() {
+    events.push('read ' + card.dataset.id);
+    assert.equal(more(a), null, 'all reads precede the first button');
+    return card === a ? 265 : 240;
+  } });
+  draw();
+  assert.deepEqual(events, ['observe', 'observe']);
+  assert.deepEqual([...observed], [words(a), words(b)]);
+  measure([...observed].map(target => ({ target, contentRect: { width: 140, height: 240 } })));
+  assert.deepEqual(events.slice(2), ['read r2', 'read r3']);
+  assert.equal(more(b), null);
+  const button = more(a);
+  assert.equal(button.getAttribute('aria-controls'), words(a).id);
+  events.length = 0;
+  for (let i = 0; i < 2; i++) {
+    assert.equal(button.textContent, 'Show more');
+    button.onclick({ stopPropagation() {} });
+    draw();
+    assert.equal(more(a), button);
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    assert.equal(button.textContent, 'Show less');
+    button.onclick({ stopPropagation() {} });
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+  }
+  assert.deepEqual(events, []);
+  messages.get('r2').body = 'Edited.';
+  draw();
+  assert.deepEqual(events, ['observe']);
+  assert.equal(more(a), null);
+  for (const item of messages.values()) item.stack_position.view = 'cards';
+  draw();
+  assert.equal(observed.size, 0);
+  measure([{ target: words(a), contentRect: { width: 140, height: 240 } }]);
+  assert.equal(more(a), null);
+  assert.equal(a.dataset.chatCap, undefined);
+});
+
+test('2113 New opens before measurement and a same-size text redraw rechecks clipping', async () => {
+  const { doc, cards, messages, draw } = renderer('open', 1, 2);
+  const card = cards.get('r2'), item = messages.get('r2'), words = card.querySelector('.message-preview');
+  const scroll = new CardScroll({});
+  let measure, observations = 0;
+  doc.defaultView = { getComputedStyle: () => ({ lineHeight: '20px' }), ResizeObserver: class {
+    constructor(callback) { measure = height => callback([{ target: words, contentRect: { width: 180, height } }]); }
+    observe(target) { assert.equal(target, words); observations++; }
+    unobserve() {}
+  } };
+  for (const message of messages.values()) message.stack_position.view = 'chat';
+  words.ownerDocument = doc;
+  Object.defineProperty(words, 'childNodes', { get() { return this.children; } });
+  formatWords(words, item.body, { displayRules: [] });
+  draw();
+  assert.equal(await scroll.showFull(card, item), true);
+  assert.equal(card.dataset.chatCap, 'open');
+  measure(320);
+  assert.equal(card.querySelector('.chat-more').textContent, 'Show less');
+  measure(240);
+  assert.equal(card.querySelector('.chat-more'), null);
+  redrawMessageWords(words, [], { showChanges: true });
+  assert.equal(observations, 2);
+  Object.defineProperty(words, 'scrollHeight', { value: 260 });
+  measure(240);
+  assert.ok(scroll.clipped(card, item));
+  assert.equal(card.querySelector('.chat-more').textContent, 'Show more');
+  await scroll.showFull(card, item);
+  assert.equal(scroll.clipped(card, item), false);
+  assert.equal(card.querySelector('.chat-more').textContent, 'Show less');
+  for (let i = 0; i < 2; i++) {
+    item.acts = { folded: true, fold_revision: 2 * i + 1 };
+    draw();
+    assert.equal(card.querySelector('.chat-more'), null);
+    assert.equal(card.dataset.chatCap, undefined);
+    item.acts = { folded: false, fold_revision: 2 * i + 2 };
+    draw();
+    measure(240);
+    assert.equal(card.querySelector('.chat-more').textContent, 'Show more');
+  }
 });
 
 test('1907 Reply holds the bubble and omits only the opening context until Cards returns', () => {

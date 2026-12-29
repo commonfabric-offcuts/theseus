@@ -75,7 +75,7 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (!plainReturn(event) || event.defaultPrevented || event.isComposing || writing(event.target) || writing(at) || at?.isContentEditable || doc.querySelector('dialog[open]:not([data-card-reply])')) return null;
   if (at?.matches?.('#feed-wheelhouse a[href], #feed-wheelhouse button, #messages .wheelhouse a[href], #messages .wheelhouse button, ' +
       '#messages > button[data-wh-focus], #messages .one-dossier-caught-up button') && returnShown(at, doc)) return null;
-  if (at?.matches?.('.inline-code-copy, .fence-copy')) return null;
+  if (at?.matches?.('.inline-code-copy, .fence-copy, .chat-more')) return null;
   if (at?.matches?.('a[href]') && at.querySelector('.inline-code-linked')) return null;
   if (at?.closest?.('.agent-card-waits, .agent-card-coordinate, .agent-day-question, .pill-wait-count, [data-topic-agent], [data-window-agent-card], [data-window-agent-trigger]')) return null;
   if (at?.closest?.('.agent-wheelhouse') && at.matches('.agent-wheelhouse-row, button, a[href]')) return null;

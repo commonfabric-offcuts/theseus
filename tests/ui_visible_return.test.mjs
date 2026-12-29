@@ -529,6 +529,19 @@ test('2025 tapping a separate control or the opening message keeps its own actio
   }
 });
 
+test('2113 Show more owns Return even after a pointer click and a tall expansion', () => {
+  const f = fixture(), button = f.make('button', 'chat-more', f.a);
+  f.menu.light(f.a);
+  f.pointerDown(button);
+  f.focusIn(button);
+  assert.deepEqual(f.captureClick(button), [false, false]);
+  button.box.top = 4000;
+  button.box.bottom = 4020;
+  f.press();
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.native(), 1);
+});
+
 test('784 current outlined message wins over stale focus, including a suppressed rail focus ring', () => {
   for (const focus of ['head', 'a', 'link', 'toggle']) {
     const f = fixture(); f.menu.light(f.b); f.doc.activeElement = f[focus];

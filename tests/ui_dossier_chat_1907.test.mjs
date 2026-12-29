@@ -9,18 +9,22 @@ import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { laterActs } from '../web/stack-order.mjs';
 
 test('1907 classify by the current words and content, never by pixel width', () => {
-  const item = { body: '🟢'.repeat(600) };
-  assert.ok(bubbleReply(item));
+  const item = { author_id: 'me', body: '🟢'.repeat(600) };
+  assert.ok(bubbleReply(item, 'me'));
   item.body += 'x';
-  assert.equal(bubbleReply(item), false);
+  assert.equal(bubbleReply(item, 'me'), false);
+  assert.ok(bubbleReply(item, 'other'));
   item.body = '> **quoted**\n\nA [link](https://example.com) and a word.';
-  assert.ok(bubbleReply(item));
+  assert.ok(bubbleReply(item, 'me'));
   for (const body of ['# Title', '- bullet\n- another', '1. numbered\n2. list', '> - nested',
-    '~~~js\nlet a\n~~~', '| Key | Value |\n| --- | --- |\n| a | 1 |'])
-    assert.equal(bubbleReply({ body }), false, body);
-  for (const extra of [{ attachments: [{}] }, { record: {} }, { design: {} }, { preview: true },
-    { question: {} }, { removal: {} }, { withheld: true }])
-    assert.equal(bubbleReply({ ...item, ...extra }), false);
+    '~~~js\nlet a\n~~~', '| Key | Value |\n| --- | --- |\n| a | 1 |', 'Long text '.repeat(200)]) {
+    assert.equal(bubbleReply({ ...item, body }, 'me'), false, body);
+    assert.equal(bubbleReply({ ...item, body }, 'other'), true, body);
+  }
+  for (const extra of [{ attachments: [{}] }, { record: {} }, { record_card: true }, { design: {} },
+    { release: {} }, { preview: true }, { question: {} }, { options: ['Yes'] }, { withdrawal: {} },
+    { removal: {} }, { withheld: true }])
+    assert.equal(bubbleReply({ ...item, ...extra }, 'other'), false);
   assert.equal(bubbleReply(Object.assign(item, { attachments: [{}] })), false);
 });
 
@@ -130,7 +134,7 @@ test('1907 six kinds of changes match a fresh walk after every paint and do no r
     if (open) for (const row of rows) {
       const item = messages.get(row.dataset.id);
       if (state.only && !item.fresh) continue;
-      if (state.folded.has(item.id) || item.body !== 'hello') { flush(); continue; }
+      if (state.folded.has(item.id) || (item.author_id === state.viewer && item.body !== 'hello')) { flush(); continue; }
       if (group.length && group[0].author_id !== item.author_id) flush();
       group.push(item);
     }

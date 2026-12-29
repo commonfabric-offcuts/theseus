@@ -4,16 +4,20 @@ import { drawnDisplayRules, parseBlocks, rangeOf, redrawMessageWords, sourcePosi
 import { cardIn, chatFold } from './fold.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { messageWriter } from './message-attribution.mjs';
+import { watchChatWords } from './chat-disclosure.mjs';
 
 const parsed = new WeakMap();
 const surfaces = new WeakMap();
 const plain = blocks => blocks.every(block => block.kind === 'paragraph' ||
   (block.kind === 'quote' && block.blocks && plain(block.blocks)));
 
-export function bubbleReply(item) {
+export function bubbleReply(item, viewer) {
   if (!item || item.design || item.attachments?.length || item.record || item.record_card ||
       item.removal || item.withdrawal || item.withheld || item.preview || item.release ||
-      item.question || item.options?.length || !item.body || item.body.length > 1200) return false;
+      item.question || item.options?.length || !item.body) return false;
+  // The viewer's own editor still requires the short, plain representation.
+  if (item.author_id !== viewer) return true;
+  if (item.body.length > 1200) return false;
   const cached = parsed.get(item);
   if (cached?.body === item.body) return cached.short;
   const short = Array.from(item.body).length <= 600 && plain(parseBlocks(item.body));
@@ -73,7 +77,7 @@ function mark(element, key, value) {
 export function chatItem(entry, item, state) {
   return !state.recordRows.has(item.id) && !state.folded.has(item.id) && !state.earlierRows.has(item.id) &&
     (!state.writing.has(item.id) || item.author_id === state.viewer ||
-      cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item);
+      cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item, state.viewer);
 }
 
 // Own plain Cards have one literal text node. Only this representation
@@ -128,6 +132,7 @@ function decorate(entry, item, run, nameOf, root) {
     if (words?.classList?.contains('edit-plain-flow')) redrawPlain(words);
     else if (words?.childNodes?.length > 1) spaceChatParagraphs(words, Boolean(run));
   }
+  watchChatWords(card, run && run.side !== 'own' ? item : null);
   mark(card, 'chatRun', run && (run.start ? run.end ? 'only' : 'first' : run.end ? 'last' : 'middle'));
   mark(card, 'chatFace', run?.end && run.side !== 'own' ? initials(nameOf(item.author_id) || item.author_id) : null);
   if (entry !== card) chatFold(entry, Boolean(run));

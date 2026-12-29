@@ -25,6 +25,19 @@ and quoted blocks keep their own lines. Hover tints just the bubble. Return and 
 apply to the whole message unless you select words or use Shift to choose
 a passage. Keyboard focus keeps its outline.
 
+Other speakers’ replies can include headings, lists, fenced code, tables
+and long text in the bubble. The first twelve lines of text show in place.
+When more words follow, the bottom fades into Show more. Show less returns
+to the same preview. The choice belongs to that view. Cards and separate
+message windows show their normal content. Questions with choices, designs,
+releases, records, partial previews and the opening card keep their own layouts.
+
+The renderer chooses bubbles from message data alone. CSS limits the words
+to twelve line heights. A shared ResizeObserver reads overflow for a batch of
+new, redrawn or resized previews before changing any controls. Scrolling
+the feed does not measure bubbles. New opens the full reply, and keyboard
+navigation reveals links and Copy controls below the preview.
+
 The clear space from one dossier's folder edge to the next dossier's tab is
 3.5 rem (56 px at the default text size) in the desktop and phone feed.
 

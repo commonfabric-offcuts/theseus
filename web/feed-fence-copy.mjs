@@ -9,6 +9,11 @@ let nextAnchor = 0;
 export const feedFence = control => fences.get(control);
 export const feedControl = anchor => controls.get(anchor);
 
+function previewBounds(preview, win) {
+  return preview && ['hidden', 'clip'].includes(win.getComputedStyle(preview).overflowY)
+    ? preview.getBoundingClientRect() : null;
+}
+
 export function pairFeedFence(anchor, control) {
   anchor.id = 'feed-fence-' + ++nextAnchor;
   control.setAttribute('aria-controls', anchor.id);
@@ -36,7 +41,7 @@ export function feedCopyBounds(anchor, control) {
     if (!edge) left = beside;
     else {
       const preview = anchor.closest('.message-preview');
-      const clip = preview && win.getComputedStyle(preview).overflowY === 'hidden' ? preview.getBoundingClientRect() : edge;
+      const clip = previewBounds(preview, win) ?? edge;
       const first = Math.max(edge.top, clip.top), last = Math.min(edge.bottom, clip.bottom);
       if (beside >= edge.left && beside + width <= edge.right) {
         left = beside;
@@ -73,7 +78,7 @@ export function mountFeedFences(host) {
       const clip = cards.get(card);
       const preview = anchor.closest('.message-preview');
       if (preview && !previews.has(preview)) {
-        previews.set(preview, win.getComputedStyle(preview).overflowY === 'hidden' ? preview.getBoundingClientRect() : null);
+        previews.set(preview, previewBounds(preview, win));
       }
       const previewClip = previews.get(preview) ?? clip;
       // The control can scroll out while some of its code is still visible.
