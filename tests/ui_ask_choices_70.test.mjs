@@ -32,6 +32,52 @@ test('2063 card keeps the linked question in the authored words and the named an
   }
 });
 
+// These are the waits derived by aim_next.cli._ask_wait_text, including
+// the Markdown heading marks that are absent from a parsed heading's words.
+const mapQuestion = 'Use [the map](https://example.test/map) for the visitor guide?';
+for (const [name, body, text] of [
+  ['wrapped question', mapQuestion.replace(' for', '\nfor'), mapQuestion],
+  ['leading mention', '@reader, ' + mapQuestion, mapQuestion],
+  ['heading above details', '## ' + mapQuestion + '\n\nDetails.', '## ' + mapQuestion],
+  ['heading beside details', '## ' + mapQuestion + '\nDetails.', '## ' + mapQuestion + ' Details.'],
+  ['address and wrap', '@amy: @reader, ' + mapQuestion.replace(' for', '  \r\n   for'), mapQuestion],
+  ['address on its own line', '@reader\n' + mapQuestion + '\n\nDetails.', mapQuestion],
+  ['inline code', '@reader: Use `Pier  7`\ntoday?', 'Use `Pier  7` today?'],
+  ['wrapped code', '@reader Use `Pier\n@west gate`?', 'Use `Pier @west gate`?'],
+  ['heading as decision', '## ' + mapQuestion + '\nDetails.', '## ' + mapQuestion],
+]) test('2063 card recognizes the CLI wait for ' + name, () => {
+  const host = choiceHost();
+  const ask = { id: row.ask_id, body: '> Context.\n\n' + body, author_kind: 'agent', reply_to: 'root' };
+  paintChoiceRows(host, [{ ...row, text }], { viewer: row.actor_id, readOnly: true }, { ask, messageCard: true });
+  assert.equal(host.querySelector('.ask-choice-question'), null);
+  const label = host.querySelector('.ask-choice-group').getAttribute('aria-label');
+  assert.equal(label, text.replace(/^## /, '').replace('[the map](https://example.test/map)', 'the map'));
+  assert.deepEqual(host.querySelectorAll('.ask-choice-label').map(label => label.text), row.options);
+});
+
+test('2063 CLI comparisons preserve different destinations, code, prose and cut blocks', () => {
+  const host = choiceHost();
+  for (const [body, text, preview = false] of [
+    ['@reader ' + mapQuestion.replace('/map)', '/west)'), mapQuestion],
+    ['@reader Use `Pier  7`\ntoday?', 'Use `Pier 7` today?'],
+    ['@reader Use `Pier\n@west gate`?', 'Use `Pier gate`?'],
+    ['@reader Use `Pier  \n  7`?', 'Use `Pier 7`?'],
+    ['@reader Use\n\nthis map?', 'Use this map?'],
+    ['@reader Use\n> Context.\nthis map?', 'Use this map?'],
+    ['@reader Use\n@reader\nthis map?', 'Use this map?'],
+    ['@reader Use\n- a guide\nthis map?', 'Use this map?'],
+    ['@reader Use `Pier 7`\ntoday?', 'Use Pier 7 today?'],
+    ['Send to @reader\ntoday?', 'Send to today?'],
+    ['@reader ' + mapQuestion + ' More in this paragraph.', mapQuestion],
+    ['@reader ' + mapQuestion, mapQuestion, true],
+    ['## ' + mapQuestion, '## ' + mapQuestion, true],
+  ]) {
+    paintChoiceRows(host, [{ ...row, text }], { viewer: row.actor_id, readOnly: true },
+      { ask: { id: row.ask_id, body, preview }, messageCard: true });
+    assert.ok(host.querySelector('.ask-choice-question'), body);
+  }
+});
+
 test('2063 a complete heading or paragraph counts even when later details are cut', () => {
   const host = choiceHost(), choice = { ...row, text: 'Use the map?' };
   const paint = (body, preview) => {

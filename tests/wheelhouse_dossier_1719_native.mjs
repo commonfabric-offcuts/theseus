@@ -9,6 +9,8 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
 const before = process.argv.includes('--control');
+const wrapped = process.argv.includes('--wrapped');
+const heading = process.argv.includes('--heading');
 const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 await mkdir(out, { recursive: true });
 const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-question.mjs', 'wheelhouse.css', 'topic-navigation.mjs', 'topic-opening.mjs',
@@ -30,9 +32,9 @@ try {
   const [seed] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: name, participants: [agent] }] });
   assert.equal(seed.status, 'committed');
   const root = seed.result.message_id;
-  const question = async (text, options, parent) => {
+  const question = async (text, options, parent, body = text) => {
     const { message_id } = await commit({ method: 'agent_message', topic_id: topic, sender: agent,
-      body: text, whole_topic: true, read: true, post_args: { intent: 'ask', addressees: [actor], go_ahead: !options.length,
+      body, whole_topic: true, read: true, post_args: { intent: 'ask', addressees: [actor], go_ahead: !options.length,
         ...(parent ? { reply_to: parent, reply_without_quote: 'This concerns the whole plan.' }
           : { divergence_reason: 'A separate decision about the schedule.' }),
         ask_wait: { root_id: parent, cover_revision: 0, questions: [
@@ -42,7 +44,12 @@ try {
   };
   // Put the Ask outside the opening and member pages. Its cover row is
   // still visible, as is a different question in a second dossier.
-  const ask = await question('**Use [the map](' + map + ') for the visitor guide?**', ['Use it', 'Not yet'], root);
+  const raw = 'Use [the map](' + map + ') for the visitor guide?';
+  const prompt = heading ? '## ' + raw : wrapped ? raw : '**' + raw + '**';
+  const details = 'Keep the route details.';
+  const body = wrapped ? '@reader, ' + raw.replace(' for', '\nfor') + '\n\n' + details :
+    heading ? prompt + '\n\n' + details : prompt;
+  const ask = await question(prompt, ['Use it', 'Not yet'], root, body);
   for (let i = 0; i < 32; i++) await commit({ method: 'agent_message', topic_id: topic, sender: agent,
     body: 'Visitor guide inspection ' + (i + 1) + '.', whole_topic: true, read: true,
     post_args: { reply_to: root, reply_without_quote: 'An inspection update.', intent: 'tell', addressees: [actor] } });
@@ -140,14 +147,17 @@ try {
         // under the linked paragraph. Check each independent route.
         const card = stack.locator('.message-card[data-id="' + ask + '"]:visible');
         const question = 'Use the map for the visitor guide?';
-        const raw = 'Use [the map](' + map + ') for the visitor guide?';
         const preview = card.locator(':scope > .message-preview');
         assert.ok((await preview.innerText()).includes('This concerns the whole plan.'));
-        assert.equal((await preview.textContent()).split(question).length, 2);
+        const visible = (await preview.innerText()).replace(/\s+/gu, ' ');
+        assert.equal(visible.split(question).length, 2);
+        if (wrapped || heading) assert.ok(visible.includes(details));
+        if (wrapped) assert.ok(visible.includes('@reader,'));
         assert.equal(await preview.getByRole('link', { name: 'the map', exact: true }).getAttribute('href'), map);
         const choices = card.locator(':scope > .message-ask-choices');
-        assert.deepEqual(await choices.locator('.ask-choice-question').allTextContents(), before ? [raw] : []);
-        assert.equal(await choices.locator('.ask-choice-group').getAttribute('aria-label'), before ? raw : question);
+        const prefix = heading ? '## ' : '';
+        assert.deepEqual(await choices.locator('.ask-choice-question').allTextContents(), before ? [prefix + raw] : []);
+        assert.equal(await choices.locator('.ask-choice-group').getAttribute('aria-label'), before ? prefix + raw : question);
         assert.deepEqual(await choices.locator('button[data-option]:visible:enabled').evaluateAll(
           buttons => buttons.map(button => button.dataset.option)), ['Use it', 'Not yet']);
         if (gesture === 'click' || gesture === 'row') {
@@ -270,6 +280,6 @@ try {
 } finally {
   await browser?.close();
   fixture.stdin.end();
-  await writeFile(join(out, 'results.json'), JSON.stringify({ head, engine, before, results, failures }, null, 2));
+  await writeFile(join(out, 'results.json'), JSON.stringify({ head, engine, before, wrapped, heading, results, failures }, null, 2));
   assert.equal((await exit).code, 0, errors());
 }

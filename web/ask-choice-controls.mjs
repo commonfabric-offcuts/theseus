@@ -6,7 +6,7 @@ import { clock, spokenNode, timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
 import { canSnooze, snoozeChip, snoozeTime } from './ask-snooze.mjs';
 import { glyph } from './glyphs.mjs';
-import { literalWords, parseBlocks, withoutInlineEmphasis } from './message-format.mjs';
+import { joinInlineCodeLines, literalWords, parseBlocks, withoutInlineEmphasis } from './message-format.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit, watchAskReviewAge } from './ask-check-age.mjs';
 import { choiceUndo, confirmDone } from './mark-done.mjs';
@@ -776,6 +776,13 @@ export function noResponseLine(doc, entry, context, owner) {
   return line;
 }
 
+// A CLI wait can retain the Markdown marks from a one-line heading.
+function choicePrompt(text, messageCard) {
+  if (!messageCard || !text?.trimStart().startsWith('#')) return text;
+  const blocks = parseBlocks(text);
+  return blocks.length === 1 && blocks[0].kind === 'heading' ? blocks[0].words.text : text;
+}
+
 // Only the extra heading can be omitted. The card keeps its original words,
 // including the reply context, other paragraphs, links and quote offsets.
 function cardHasQuestion(ask, row) {
@@ -788,14 +795,32 @@ function cardHasQuestion(ask, row) {
   // example is not the question. Never discard a destination only the
   // heading supplies, even when its label matches the body's words.
   const question = withoutInlineEmphasis(prompt);
-  return parseBlocks(body, { partial }).some(block => {
-    if (block.kind !== 'paragraph' && block.kind !== 'heading') return false;
+  const matches = words => withoutInlineEmphasis(words) === question ||
+    words.includes('](') && withoutInlineEmphasis(words, { linkLabels: true }) === question;
+  // aim_next.cli._ask_wait_text joins consecutive lines, including heading
+  // marks, but drops leading addresses. Never join across a missing block.
+  const lines = [];
+  const finishParagraph = () => {
+    const found = lines.length > 0 && matches(lines.join(' '));
+    lines.length = 0;
+    return found;
+  };
+  let end = 0;
+  for (const block of parseBlocks(body, { partial })) {
+    if (block.kind !== 'paragraph' && block.kind !== 'heading') continue;
+    if (!/^\r?\n$/.test(body.slice(end, block.start)) && finishParagraph()) return true;
     // The last line can be cut even when the visible prefix matches.
     if (partial && block.end === body.length) return false;
-    const words = block.words.text.trim();
-    return withoutInlineEmphasis(words) === question ||
-      words.includes('](') && withoutInlineEmphasis(words, { linkLabels: true }) === question;
-  });
+    end = block.end;
+    const raw = body.slice(block.start, end).trim();
+    if (matches(block.words.text.trim()) || block.kind === 'heading' && matches(raw)) return true;
+    for (const line of joinInlineCodeLines(raw).split('\n')) {
+      const words = line.trim().replace(/^(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u, '');
+      if (words && !words.startsWith('>')) lines.push(words);
+      else if (finishParagraph()) return true;
+    }
+  }
+  return finishParagraph();
 }
 
 export function paintChoiceRows(host, rows, context, { showQuestion = true, messageCard = false, ask = null, checks = [] } = {}) {
@@ -826,7 +851,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, mess
     if (showQuestion) {
       const question = doc.createElement('p');
       question.className = 'ask-choice-question';
-      literalWords(question, withoutInlineEmphasis(row.text), row.revision, { copyCode: true, namedLinks: messageCard });
+      literalWords(question, withoutInlineEmphasis(choicePrompt(row.text, messageCard)), row.revision, { copyCode: true, namedLinks: messageCard });
       panel.append(question);
     }
     if (review?.line && review.position === 'before') panel.append(review.line);
@@ -887,7 +912,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   const edited = replyAfterEdit && row.can_reply_after_edit === true;
   const otherActionable = actionable || (edited && row.actor_id === viewer && !answer && Boolean(owner));
   const defaultOrdinal = optionsOnly ? -1 : row.options.indexOf(row.default), defaultWords = '\u00a0· default';
-  group.setAttribute('role', 'group'); group.setAttribute('aria-label', withoutInlineEmphasis(row.text, { linkLabels: messageCard }));
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', withoutInlineEmphasis(choicePrompt(row.text, messageCard), { linkLabels: messageCard }));
   const key = keyOf(row), settled = owner?.learn(row);
   const controls = [...leadingControls];
   let other, close, reopen, timer;

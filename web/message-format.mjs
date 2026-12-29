@@ -872,6 +872,18 @@ export function inlineLinkNodes(input, { limit, ...options }) {
   return nodes;
 }
 
+// Code displays each newline as one space. Preserve all other whitespace
+// and literal @names there before a caller processes individual prose lines.
+export function joinInlineCodeLines(text) {
+  if (!text.includes('\n') || !text.includes('`')) return text;
+  const source = Mapped.of(text);
+  const chars = source.text.split('');
+  for (const span of readInlineSpans(source)) if (span?.kind === 'code') {
+    for (let i = span.start; i < span.end; i++) if (chars[i] === '\n') chars[i] = ' ';
+  }
+  return chars.join('');
+}
+
 // The reply classifier keeps links verbatim. A card's accessible question
 // can use the labels of accepted links. Code stays literal in either case.
 export function withoutInlineEmphasis(text, { linkLabels = false } = {}) {
