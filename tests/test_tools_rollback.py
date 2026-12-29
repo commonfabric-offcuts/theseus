@@ -138,6 +138,29 @@ class RollbackCase(ReaderCase):
     def rollback(self, *flags):
         return self.invoke(["rollback", "20", "19", str(self.evidence), *flags])
 
+    def test_chart_refresh_preserves_authored_rollback_history(self):
+        label = "Release 21 · Rollback of Release 20 to Release 19"
+        plain = {"version": 4, "projected": [], "releases": [{"release": 21, "deployed_ms": 10, "items": []}]}
+        rollback = dict(plain, releases=[dict(plain["releases"][0], rollback="Rollback of Release 20 to Release 19")])
+        chart = release_chart.update_stands("A note above.", plain)
+        prose = f"\n\n{label}\n\nMore notes\n\n```text\n\n{label}\n\n```\n\n{label}"
+        self.assertEqual(release_chart.update_stands(chart + prose, plain), chart + prose)
+        marked = release_chart.update_stands(chart + prose, rollback, rollback_note=True)
+        after = release_chart._parts(marked)[2]
+        self.assertTrue(after.endswith(prose))
+        fallback = after[:-len(prose)]
+        self.assertIn(label, fallback)
+        self.assertNotEqual(fallback.strip(), label)
+        self.assertEqual(release_chart.update_stands(marked, rollback, rollback_note=True), marked)
+        # An old writer rebuilds just the fence. A new writer must then
+        # retire the generated line but keep copied and edited examples.
+        copies = prose + fallback + "\n\n~~~text" + fallback + "\n~~~"
+        self.assertEqual(release_chart.update_stands(chart + fallback + copies, plain), chart + copies)
+        edited = chart + fallback + " (confirmed)" + prose
+        self.assertEqual(release_chart.update_stands(edited, plain), edited)
+        self.assertEqual(release_chart.update_stands(marked, plain), chart + prose)
+        self.assertEqual(release_chart.update_stands(chart + fallback + "\r\nAfter", plain), chart + "\r\nAfter")
+
     def test_an_emergency_restored_tree_gets_a_rollback_record_and_the_next_release(self):
         self.committed(self.on(ships_in_releases=True))
         self.git("checkout", "-q", "--detach", self.before)

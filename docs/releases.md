@@ -80,7 +80,9 @@ cover marks the new point with the source and target release numbers.
 Pass `--chart COVER /abs/PROFILE` with the authorized cover writer's
 profile to refresh it from the rollback tool, including when the restored
 code predates the marker. In that case a text note beside the chart survives
-the older code's refresh. A refresh by newer code clears the fallback.
+the older code's refresh. The first paragraph immediately after the chart
+is reserved for the **Automatic rollback note** when that marker is present.
+A newer writer clears only that generated line and preserves surrounding notes.
 The rollback ships no pipeline items. Resolve
 any open release before rolling back so it keeps its own release number.
 If deployment verifies but recording or publication fails, rerun the same
