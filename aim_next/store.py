@@ -1384,6 +1384,16 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         self._change(db, "actor", actor, "prose", actor, version)
         return {"prose": mode, "changed": True}, [{"kind": "prose", "id": actor, "version": version}]
 
+    def _command_dossier_defaults_set(self, db, actor, envelope):
+        from . import dossier_defaults
+
+        if self._actor_kind(db, actor) != "human" or "for_actor" in envelope:
+            raise Refusal("FORBIDDEN", "Only a person can choose their own dossier defaults")
+        if set(envelope["target"]) != {"topic_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Name one topic for these dossier defaults")
+        topic = self._topic(db, actor, envelope["target"]["topic_id"])
+        return dossier_defaults.save(db, actor, topic["id"], envelope["args"], envelope["expected"]), []
+
     def _command_dossier_order_set(self, db, actor, envelope):
         if self._actor(db, actor)["kind"] != "human" or "for_actor" in envelope:
             raise Refusal("FORBIDDEN", "Only a person can change their own dossier order preference")

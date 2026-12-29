@@ -35,7 +35,13 @@ test('the page runs all 41 retirement steps plus cleanup of the outgoing feed pi
   const hook = section('retire: ids => {', 'connectionNotice: text =>');
   const run = new Function(...Object.keys(ports),
     'let retired = null; const page = {' + hook + '}; return ids => { page.retire(ids); return { retired, roomy }; };');
-  const ids = new Map([['messages', {}]]);
+  const feed = { hidden: false }, ids = new Map([['messages', feed]]);
+  const disposeDock = ports.openDossiers.dispose;
+  ports.openDossiers.dispose = () => {
+    assert.equal(feed.hidden, true, 'the outgoing feed no longer participates in Dock layout');
+    assert.equal(ids.get('messages'), feed, 'pagehide can still reach the old feed');
+    disposeDock();
+  };
   const state = run(...Object.values(ports))(ids);
   assert.deepEqual(calls.map(call => call.name), expected);
   assert.equal(calls.length + 2, 43); // Original 41, feed pictures and the jump sheet.

@@ -195,6 +195,8 @@ import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './im
 import { PencilResearch } from './pencil-research.mjs';
 import { newestNew, rowFolded, stackCover, stackName } from './stack-order.mjs';
 import { StackFeed, stackActEnvelope } from './stack-feed.mjs';
+import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from './dossier-fill.mjs';
+import { defaultChoices, defaultRequest, learnDefaults, receiveDefault } from './dossier-settings.mjs';
 import { noticeChange, noticeDisabled, noticeRetry, updateNoticeControls } from './notice-actions.mjs';
 import { attachmentTitle, dossierPreview, messagePreview } from './message-preview.mjs';
 import { linkURL } from './workspace-links.mjs';
@@ -241,7 +243,12 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; desktopJump?.dispose(); clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose(); openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; desktopJump?.dispose(); clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose();
+  // The Dock survives an in-place switch. Keep the outgoing nodes for
+  // pagehide, but exclude the old feed from layout as the Dock clears.
+  const feed = ids.get('messages');
+  if (openDossiers && feed) feed.hidden = true;
+  openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   connectionNotice: text => {
     if (!releaseToasts) return false;
     releaseToasts.transport('opening', text, () => {
@@ -1691,6 +1698,7 @@ function loadDossierStars(center) {
 // the Reader's ↑ and ↓, the New line and Earlier messages.
 function stacksRedrawn(center = null) {
   loadDossierStars(center);
+  views?.dossierPaging?.chatFill?.changed();
   if (center) {
     paintDossierEnds(center);
     return;
@@ -2335,6 +2343,9 @@ document.addEventListener('click', event => {
     return;
   }
   const desktop = desktopTextClick(event);
+  // Own Chat bubbles handle both presses on the card, including a mouse
+  // double-click. Keep the desktop Edit shortcut in Cards and the Reader.
+  if (desktop && !reader?.dialog.open && event.target?.closest?.('.message-card[data-chat-bubble="own"]')) return;
   const words = desktop && cardEditWords(event.target);
   if (desktop && editOwnWords(event, words)) return;
   if (words && event.detail > 0) {
@@ -2773,8 +2784,22 @@ function clearScrolledRoom() {
   anchorHold = listEndHold = null;
   anchorWatch?.interaction.rebase();
 }
+function firstWholeReply(list) {
+  let top = readingFeedTop();
+  for (const header of document.querySelectorAll('#main .topic-header, .topic-header-bar, .phone-header-controls')) {
+    const box = header.getBoundingClientRect();
+    if (box.height && getComputedStyle(header).visibility === 'visible') top = Math.max(top, box.bottom);
+  }
+  for (const card of list.querySelectorAll('.stack-replies .message-card[data-id]')) {
+    if (card.dataset.folded === 'true' || card.dataset.earlier === 'true') continue;
+    const box = card.getBoundingClientRect();
+    if (box.height && box.width && box.top >= top && box.bottom <= innerHeight && box.left >= 0 &&
+        box.right <= innerWidth && getComputedStyle(card).visibility === 'visible') return card;
+  }
+  return null;
+}
 function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false, openingActs = null, centerFold = null,
-  replyOpening = null } = {}) {
+  replyOpening = null, chatChange = false } = {}) {
   // The transcript keeps its own top row or follows the bottom.
   if (views?.directMessages) return paint();
   // A refresh can paint after the port moved but before its scroll event.
@@ -2782,7 +2807,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     writingPlaceScrolled();
     clearScrolledRoom();
   }
-  const preserveReading = incoming || coverChange || recordReading !== null;
+  const preserveReading = incoming || coverChange || recordReading !== null || chatChange;
   const list = $('messages'), sourceViews = views, access = listAccessEpoch;
   if (pictureStrip && list.contains(pictureStrip)) {
     const entry = messageEntries.get(pictureStrip.closest('.message-card')?.dataset.id);
@@ -2834,8 +2859,15 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     const olderAnchor = previous?.anchor;
     const reading = olderAnchor?.isConnected && previous.cardSet.has(olderAnchor) &&
       drawn(list, olderAnchor.dataset.id) && inView(olderAnchor) ? olderAnchor : null;
+    const queued = chatChange && !interaction?.writing && !interaction?.selection && views?.dossierPaging?.chatFill?.place;
+    const place = queued && queued.valid() && queued;
+    const chatReading = place?.node || !interaction?.writing && !interaction?.selection &&
+      (chatChange || revised.length && list.querySelector('.reply-stack[data-view="chat"]')) &&
+      firstWholeReply(list);
+    const hold = chatReading ? { node: chatReading, writing: false } : interaction;
     const saved = captureListAnchor({ closingWriting, reading: replyOpening?.node ?? reading,
-      coverChange, recordReading, interaction });
+      coverChange, recordReading, interaction: hold });
+    if (place && saved.interaction?.node === place.node) saved.interaction.top = place.top;
     const opening = openingActs && captureActOpening(list, interaction, openingActs);
     if ((preserveReading || closingWriting) && saved.y > 0) saved.baseline = true;
     const end = listEndHold;
@@ -2855,14 +2887,14 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
         savedDossierHold = { root: centerFold, offset: section.getBoundingClientRect().top, y: window.scrollY,
           serial: landingSerial };
     }
-    const landing = centerFold || !act && !interaction ? savedDossierHold : null;
+    const landing = centerFold || !act && !interaction && !chatReading ? savedDossierHold : null;
     if (landing) {
       if (landing.serial === landingSerial && Math.abs(landing.y - window.scrollY) <= 1 && dossierSection(landing.root))
         saved.dossierLanding = landing;
       else savedDossierHold = null;
     }
     const priorReadingCard = heldReadingCard;
-    if (interaction && !interaction.writing) heldReadingCard = interaction.node;
+    if (hold && !hold.writing) heldReadingCard = hold.node;
     anchorDepth++;
     try { return paint(); }
     finally {
@@ -2875,6 +2907,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
         }
       }
       anchorDepth--; restoreListAnchor(saved, { painted: true });
+      if (place && saved.interaction?.node === place.node) place.restored();
       if (opening) restoreOpeningFrame(opening);
       restoreWindows?.();
       // A passive repaint only needs a baseline for later frames. Keep
@@ -3038,6 +3071,7 @@ const feedDistance = () => Math.max(0, document.scrollingElement.scrollHeight - 
 // height replace temporary space without dropping a bottom-only hold.
 function holdFeedPanel(panel, paint, changingDepth = false) {
   const bounds = panel.getBoundingClientRect();
+  const filling = views?.dossierPaging?.chatFill?.place?.valid();
   const holdHeader = window.scrollY <= 0 || topicHeaderInView() || bounds.height > 0 && bounds.top < innerHeight &&
     (bounds.top >= 0 || changingDepth && bounds.bottom > 0);
   return keepListAnchor(() => {
@@ -3048,7 +3082,7 @@ function holdFeedPanel(panel, paint, changingDepth = false) {
       roomy = null;
     }
     return result;
-  }, null, { incoming: true, holdHeader });
+  }, null, { incoming: true, holdHeader: holdHeader && !filling, chatChange: filling });
 }
 
 function topicHeaderInView() {
@@ -4165,6 +4199,17 @@ const messageCards = {
         // The excerpt cue explicitly opens the full source. Direct messages own their button.
         if (event?.target?.closest?.('.message-preview-cue')?.parentElement === card && !editClickControl(event.target))
           return run(() => openMessageReader(item.id, card));
+        if (card.dataset.chatBubble === 'own' && event?.detail > 0) {
+          if (event.defaultPrevented || !plainPointerClick(event) || editPointer?.dragged ||
+              editPointer?.hadSelection || !cardEditWords(event.target) || card.hasAttribute('data-card-edit')) return;
+          const entry = messageEntries.get(item.id);
+          if (!entry || cardIn(entry) !== card) return;
+          if (menu.pressOwnBubble(entry)) {
+            window.getSelection()?.removeAllRanges();
+            return run(() => openMessageReader(item.id, card));
+          }
+          return;
+        }
         if (mayEdit(feedMessages().get(item.id), editRights())) {
           const keyboard = event?.detail === 0 && event.target === card;
           const tappedWords = event?.detail > 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
@@ -4945,7 +4990,10 @@ function releaseWindowReferences() {
     const entry = messageEntries.get(id), seq = Number(entry?.dataset.seq ?? views.windowHints.get(id)?.seq);
     const pending = arrivalsForFeed?.delete(id);
     const cold = coldReplyIds.delete(id);
-    if (!views.messages.has(id)) views.dossierPaging?.replies.delete(id);
+    if (!views.messages.has(id)) {
+      views.dossierPaging?.replies.delete(id);
+      views.dossierPaging?.earlierCounts.delete(id);
+    }
     if ((newAbove.delete(id) || pending || cold) && Number.isSafeInteger(seq)) coldArrivals = {
       before: Math.max(coldArrivals?.before ?? 0, seq + 1), after: Math.min(coldArrivals?.after ?? seq - 1, seq - 1) };
     if (entry) {
@@ -5763,11 +5811,16 @@ function feedOf() {
     pageEnd: () => views?.dossierPaging ? windowGapHost : null,
     readCoverRevisions: args => readRecordCover('dossier_cover_revisions', args),
     readCoverRevision: args => readRecordCover('dossier_cover_revision', args),
+    chatCount: () => views?.dossierPaging?.preferences?.reply_count ?? 7,
     earlierReplies: root => {
-      const cursor = views?.dossierPaging?.replies.get(root);
+      const paging = views?.dossierPaging, cursor = paging?.replies.get(root);
       if (cursor) return {
-        cursor, waiting: views.dossierPaging.waitingAsks?.get(root),
-        load: () => run(() => loadDossierMembers(root, cursor)),
+        remaining: paging.earlierCounts.get(root),
+        cursor, waiting: paging.waitingAsks?.get(root),
+        load: () => run(() => paging.chatFill.earlier(root, () => {
+          const before = paging.replies.get(root);
+          if (before) return loadDossierMembers(root, before, null, () => paging.replies.get(root) === before);
+        })),
         loadWaiting: (ids, current) => run(() => loadDossierMembers(root, null, ids, current)),
       };
     },
@@ -6118,7 +6171,7 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
         views.paintMessages();
       }
       if (applied && dossier) {
-        views.dossierPaging?.replies.set(id, page.next_cursor);
+        if (views.dossierPaging) rememberEarlier(views.dossierPaging, id, page.next_cursor, page.earlier_count);
         if (grouped) stackState($('messages')).exchangeViews.delete(id);
         if (views.dossierPaging) views.paintMessages();
       }
@@ -8219,6 +8272,7 @@ function openWindowMenu(item, anchor, at = null) {
 function cardMenuActs(item, items, anchor) {
   const feed = stackFeed;
   return feed ? items.map(choice => ({ ...choice, act: () => {
+    if (choice.key === 'dossier-view') return keepListAnchor(choice.act, null, { chatChange: true });
     const folding = choice.key === 'fold' && choice.glyph === 'fold';
     const result = feed.cardAct(item.id, choice.act, anchor, { folding }), mark = listActAnchor;
     // Show full message can grow/scroll the card after its source read.
@@ -9312,7 +9366,7 @@ async function editMessageInCard(id, point = null, surface = null) {
         beforeSave: () => { session.savePlace = captureWritingPlace(card); },
         cancel: () => leaveEdit(session), done: state => run(() => finishEdit(session, state)) });
       const marker = words.querySelector('.reply-echo-marker');
-      if (marker?.getClientRects().length) {
+      if (!card.dataset.chatBubble && marker?.getClientRects().length) {
         const line = words.getBoundingClientRect(), button = marker.getBoundingClientRect();
         const style = window.getComputedStyle(marker);
         const end = style.direction === 'rtl' ? line.right - button.left : button.right - line.left;
@@ -9835,6 +9889,19 @@ function openDossierPage(paging, access) {
   return paging === views?.dossierPaging && access === listAccessEpoch && !retired && !topicUnavailable &&
     !registry.disposed && !authorityReviewPending();
 }
+function chatCandidates(paging) {
+  const state = stackState($('messages')), jobs = new Map();
+  if (state.only) return jobs;
+  for (const stack of state.stacks) {
+    const root = stack.id, cursor = paging.replies.get(root);
+    if (!cursor || root !== stack.dossier || state.savedLevels.get(root)?.view !== 'chat') continue;
+    const section = state.sections.get(root);
+    if (section?.dataset.fold !== 'open' || !section.isConnected || !section.getClientRects().length) continue;
+    const limit = missingReplies(stack.replies, cursor, paging.preferences?.reply_count ?? 7, paging.earlierCounts.get(root));
+    if (limit) jobs.set(root, { cursor, limit });
+  }
+  return jobs;
+}
 function dossierCursor(value) {
   return value === null || Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
 }
@@ -9854,9 +9921,9 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
     initial, anchored: !initial, cursor: Number.MAX_SAFE_INTEGER, sparse: true, draw: false, windowReadStart,
   });
   if (!applied) return false;
-  for (const [root, earlier] of roots) {
-    if (views.messages.has(root) && (earlier === null || !paging.replies.has(root))) paging.replies.set(root, earlier);
-  }
+  learnDefaults(paging, page);
+  for (const row of dossiers) if (views.messages.has(row.root_id))
+    rememberEarlier(paging, row.root_id, row.message_cursor, row.earlier_count);
   if (initial) {
     views.newest = paging.newest = newest;
     paging.topicVersion = page.relevant_versions.topic;
@@ -9904,7 +9971,7 @@ async function loadEarlierDossiers(focus = false, gap = null) {
   }
 }
 async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true,
-  { background = false, pin = null, stopAt = null, keepPage = false, batch = null, keepEarlier = false, stars = false } = {}) {
+  { background = false, pin = null, stopAt = null, keepPage = false, batch = null, keepEarlier = false, stars = false, chatLimit = null } = {}) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
   const returning = keepPage && !background && singleDossier?.returning?.place?.root === root;
@@ -9912,7 +9979,19 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
   const readCurrent = () => current() && openDossierPage(paging, access);
   try {
     const readPage = async args => {
-      const read = options => api.view('topic_messages', args, options);
+      const read = options => {
+        if (chatLimit != null) {
+          if (paging.chatFill.active.size === 1) {
+            const list = $('messages'), gesture = readingGesture, serial = landingSerial;
+            const interaction = feedInteraction(list);
+            paging.chatFill.place = interaction?.writing || interaction?.selection ? null :
+              chatPlace(firstWholeReply(list), () => openDossierPage(paging, access) &&
+                gesture === readingGesture && serial === landingSerial, () => window.scrollY);
+          }
+          globalThis[Symbol.for('theseus.dossierFillQueued')]?.(paging.topicId, root);
+        }
+        return api.view('topic_messages', args, options);
+      };
       // The Dock can succeed before the saved dossier's own page fails.
       // Give each retry a fresh deadline and release the slot between attempts.
       if (returning) return checkedView(await displayRead(api, 'topic_messages', args, async (_, openingRetry) => {
@@ -9930,8 +10009,9 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
     const wantedIds = Array.isArray(wanted) ? wanted : wanted ? [wanted] : [];
     const ids = root && !views.messages.has(root) ? [...new Set([root, ...wantedIds])] : wantedIds;
     const pages = wanted ? await readNamedMessagePages(ids, batch => readPage({ topic_id, message_ids: batch }), readCurrent)
-      : [{ page: await readPage({ topic_id, dossier_id: root, exchange_layout: true, limit: background ? 30 : 12,
+      : [{ page: await readPage({ topic_id, dossier_id: root, exchange_layout: true, limit: chatLimit ?? (background ? 30 : 12),
         ...(cursor === null ? {} : { cursor }) }) }];
+    if (chatLimit != null) await paging.chatFill.group();
     if (background && stackFeed?.singleDossierWorkflow?.flight) await stackFeed.singleDossierWorkflow.flight;
     await pressHold.over();
     if (!readCurrent() || !pages || pages.some(({ batch, page }) => !Array.isArray(page.items) ||
@@ -9951,14 +10031,19 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
       for (const page of admittedPages) {
         const applied = views.messagesPage(page, { anchored: true, cursor: Number.MAX_SAFE_INTEGER, sparse: true,
           draw: false, windowReadStart, reserveArrival: keepPage, ...(background ? { windowEpoch: epoch } : {}) });
-        if (!applied) return false;
+        if (!applied) return chatLimit != null && epoch !== views.windowEpoch ? EVICTED : false;
         // Refreshing the layout for an address must not send Earlier back
         // over pages already read. A null cursor means we reached the start.
-        const earlier = keepEarlier ? paging.replies.get(root) : undefined;
-        if (!wanted && (earlier === undefined || page.next_cursor === null ||
-            earlier !== null && page.next_cursor < earlier)) paging.replies.set(root, page.next_cursor);
+        if (!wanted) {
+          if (!cursor && !keepEarlier) paging.replies.delete(root);
+          rememberEarlier(paging, root, page.next_cursor, page === pages[0].page ? page.earlier_count : null);
+        }
       }
-      paintViews('messages');
+      if (chatLimit != null)
+        await paging.chatFill.repaint(() => keepListAnchor(() => paintViews('messages'), null, { chatChange: true }));
+      else if (cursor && stackState($('messages')).savedLevels.get(root)?.view === 'chat')
+        keepListAnchor(() => paintViews('messages'), null, { chatChange: true });
+      else paintViews('messages');
       return true;
     } finally {
       for (const id of addedPins) windowTargets.delete(id);
@@ -12682,9 +12767,16 @@ async function initialize() {
       (newTopicArrival || shell.outline?.phone ? 'This outcome' : topic.workspace_id), view: null, conversation: topic.kind === 'conversation' };
   document.body.toggleAttribute('data-outcome-conversation', here.conversation);
   const dossierPaging = views.dossierPaging = !partner && ['topic', 'conversation'].includes(topic.kind) ? {
-    topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
+    topicId, cursor: null, replies: new Map(), earlierCounts: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
   } : null;
   if (dossierPaging) {
+    dossierPaging.chatFill = new DossierFill(
+      () => openDossierPage(dossierPaging, listAccessEpoch),
+      () => chatCandidates(dossierPaging),
+      (root, cursor, limit, valid) => loadDossierMembers(root, cursor, null,
+        () => valid() && dossierPaging.replies.get(root) === cursor,
+        { background: true, keepEarlier: true, chatLimit: limit }),
+      error => status(error));
     views.messageTarget = result.summary.latest_message_id;
     openDossiers = new OpenDossiers({ title: $('topic-title'), newMessage: $('new-message'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierRow,
       jump: jumpOpenDossier, jumpUnread: root => followDossierJump(() => jumpOpenDossierUnread(root)), restore: landKeptDossier, menu: menuOpenDossier, snoozeMenu: menuSnoozedDossier,
@@ -13063,6 +13155,8 @@ async function initialize() {
             if (valid()) await changed();
           },
         });
+        if (dossierPaging?.preferences) items.push({ key: 'dossier-defaults', label: 'Dossier views…',
+          glyph: 'all', act: () => valid() && openDossierDefaults(button) });
         conversationMenu = openMessageMenu({ anchor: button, label: 'This outcome', sheet: true, items });
       } finally { cancel(); }
     });
@@ -13915,7 +14009,7 @@ async function initialize() {
   if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
   else views.messagesPage(messageAnswer, { initial: true });
   if (memoryAnswer) views.memoryPage(memoryAnswer, { initial: true });
-  if (messageAnswer.items?.length) openTiming?.cardsShown();
+  if (messageAnswer.items?.length) openTiming?.cardsShown(topicId);
   if (openingBackground) {
     const release = openingBackground.release;
     // Yield the paint callback before starting the deferred work. Otherwise
@@ -14207,7 +14301,10 @@ async function initialize() {
     return true;
   });
   const recordOpening = () => {
-    if (!openTiming) return;
+    if (!openTiming) {
+      void dossierPaging?.chatFill.ready(new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      return;
+    }
     const openApi = api;
     const build = actionTimings?.build ?? 'unversioned';
     openTiming.finish({ topicId, messageCount: result.summary.message_count, build, actions: actionTimings,
@@ -14216,6 +14313,8 @@ async function initialize() {
       starsStarted, starsCurrent: () => !retired && !shell.owed && !shell.leaving && !shell.peopleFenced,
       send: row => actionReporter({ instanceId: bootstrap.instance_id, send: envelope => openApi.command(envelope),
         authority: () => registry.runtime.current })([row], row.id) });
+    void dossierPaging?.chatFill.ready(openTiming.firstCard ??
+      new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
   if (!openingMessageLink) recordOpening();
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
@@ -14327,7 +14426,7 @@ async function initialize() {
               void linkedWriting?.();
               if (!arrivingMessage) return;
               if (openingPeopleLink && !retired) shell.rename(route, location.hash);
-              openTiming?.cardsShown();
+              openTiming?.cardsShown(topicId);
               finishLinkedOpening();
             } : null });
           if (shown && openingPeopleLink && !retired) shell.rename(route, location.hash);
@@ -14382,6 +14481,7 @@ async function initialize() {
 // both topic and outcome pages. The shell owns their lifetime and read queue.
 function runTopicMenuAction(current, key, opener) {
   if (current.workspace_id === 'w-people' || retired || topicUnavailable || topicState?.topic?.id !== current.id) return false;
+  if (key === 'dossier-defaults') return openDossierDefaults(opener);
   if (key === 'state') {
     if (!topicState.says) throw Error('You can no longer change this topic.');
     return topicState.tap('state', () => current.state === 'done' ? 'active' : 'done', true);
@@ -14399,6 +14499,38 @@ function runTopicMenuAction(current, key, opener) {
     return openWikiReadingMode(current, opener);
   }
   return false;
+}
+
+function openDossierDefaults(anchor) {
+  const paging = views?.dossierPaging, access = listAccessEpoch;
+  if (!paging?.preferences) return status('Open this topic again to load your dossier settings.');
+  const current = () => openDossierPage(paging, access) && !shell.peopleFenced;
+  const preferences = paging.preferences;
+  const save = async args => {
+    if (!current() || paging.savingDefault) return;
+    if (preferences.default_revision !== paging.preferences.default_revision)
+      throw Error('Your dossier settings changed. Open the menu again.');
+    const request = defaultRequest(paging, args, bootstrap.instance_id, registry.runtime.current, () => crypto.randomUUID());
+    paging.savingDefault = true;
+    try {
+      let receipt;
+      try { receipt = await api.command(request); }
+      catch (error) { receipt = error.details; }
+      if (!current() || receiveDefault(paging, request, receipt)) return;
+      // A competing tab or a lost response may have changed either field.
+      const page = checkedView(await api.view('topic_dossiers', { topic_id: paging.topicId, limit: 1 }), bootstrap.instance_id);
+      if (!current()) return;
+      if (!learnDefaults(paging, page) || args.view && page.default_view !== args.view ||
+          args.count && page.reply_count !== args.count)
+        throw Error('Your dossier setting could not be confirmed. Open the menu again.');
+    } finally {
+      paging.savingDefault = false;
+      if (current() && paging.preferences?.reply_count !== preferences.reply_count)
+        keepListAnchor(() => paintViews('messages'), null, { chatChange: true });
+    }
+  };
+  return openMessageMenu({ anchor, label: 'My dossier views in this topic', sheet: true,
+    items: defaultChoices(preferences, args => run(() => save(args))) });
 }
 
 async function openWikiReadingMode(record, opener) {

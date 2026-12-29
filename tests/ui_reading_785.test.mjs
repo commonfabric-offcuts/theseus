@@ -46,6 +46,23 @@ function model(s=source) {
     for(const f of events.get(target+':'+kind)??[])f(input);
   },flush:()=>{for(const id of [...frames.keys()]){const callback=frames.get(id);frames.delete(id);callback?.();}}};
 }
+test('1907 the first whole reply owns the Chat switch paint and keeps its position', () => {
+  const m = model(), reply = m.nodes[1];
+  m.document.querySelectorAll = () => [];
+  m.context.readingFeedTop = () => 0;
+  m.context.getComputedStyle = () => ({ visibility: 'visible' });
+  const top = reply.getBoundingClientRect().top;
+  const held = () => vm.runInContext('heldReadingCard', m.context);
+  for (let n = 0; n < 2; n++) {
+    m.api.keepListAnchor(() => {
+      assert.equal(held(), reply);
+      reply.y += 35;
+    }, null, { chatChange: true });
+    assert.equal(reply.getBoundingClientRect().top, top);
+    assert.equal(held(), null);
+  }
+});
+
 function holdControl(s) {const m=model(s),held=m.nodes[0],before=held.getBoundingClientRect().top,saved=m.api.captureListAnchor();m.record(saved,135);m.api.restoreListAnchor(saved);assert.equal(held.getBoundingClientRect().top,before,'actual source absorbs 135px displacement');}
 test('item 785 source geometry: repaint height changes hold real identity and successor',()=>{
  holdControl(source);const m=model(),saved=m.api.captureListAnchor(),successor=m.nodes[1],before=successor.getBoundingClientRect().top;m.nodes[0].hidden=true;m.record(saved,70);m.api.restoreListAnchor(saved);assert.equal(successor.getBoundingClientRect().top,before,'1335: first surviving successor retains its own viewport position');
