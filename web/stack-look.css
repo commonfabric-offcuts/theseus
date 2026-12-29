@@ -3952,7 +3952,6 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 .message-author > .chat-for-you { display:none; }
 #messages .reply-stack[data-view=chat] > .stack-replies {
   --chat-width:68%;
-  --chat-editor-ink:var(--ink); /* Capture the sheet ink before own-message changes it. */
   --chat-gutter:2.25rem;
   /* Leave three rem beyond the opposite face, even for a full line. */
   --chat-max:min(var(--chat-width),100% - 2 * var(--chat-gutter) - 3rem);
@@ -3981,7 +3980,6 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   --chat-face:var(--agent-tag,var(--soft));
   --chat-ring:transparent;
   --chat-ink:var(--dm-text);
-  --message-card-surface:var(--dm-peer);
   --muted:color-mix(in srgb,var(--chat-ink) 82%,transparent);
   --accent:var(--chat-ink);
   --pointer-lit-field:color-mix(in srgb,var(--chat-ink) 14%,var(--message-card-surface));
@@ -4015,13 +4013,12 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   line-height:1.38;
 
   &[hidden] { display:none; }
+  &[data-chat-bubble=peer] { --message-card-surface:var(--dm-peer); }
   &[data-chat-bubble=own] {
-    --message-card-surface:var(--dm-own);
-    --chat-ink:var(--dm-own-text);
-    & > .message-edit-in-card { --ink:var(--chat-editor-ink); }
+    /* Keep the own card's surface and ink in Chat and its editor. */
+    --chat-ink:var(--ink);
     /* Own runs end at the outer edge occupied by a peer’s face. */
     grid-template-columns:minmax(0,1fr) .8rem var(--chat-content) .8rem;
-    --pointer-lit-field:color-mix(in srgb,#000 22%,var(--dm-own));
   }
   &[data-chat-bubble=outline] {
     --message-card-surface:transparent;
@@ -4088,6 +4085,10 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   }
   &:is([data-chat-run=middle],[data-chat-run=last]) > .message-author { display:none; }
   &[data-chat-bubble=own]:is([data-chat-run=only],[data-chat-run=first]) > .message-author {
+    /* The byline sits on the folder. A little folder ink keeps quiet
+       labels and the empty star legible even on Vivid green and cyan. */
+    --muted:color-mix(in srgb,var(--stack-meta-ink) 75%,var(--stack-folder-ink));
+    --ink:var(--stack-folder-ink);
     display:flex;
     flex-wrap:wrap;
     align-items:baseline;
@@ -4112,6 +4113,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     }
     /* The star goes before the entire credit, never between writer and time. */
     & > .message-header-tail {
+      --stack-meta-ink:var(--muted);
       display:contents;
       & > .card-star { order:-1; flex:none; margin-inline:0; }
     }
@@ -4172,11 +4174,13 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     min-width:0;
     contain:inline-size;
   }
-  & > .message-edit-in-card {
-    grid-row:editor;
+  &:not([data-chat-bubble=own]) > .message-edit-in-card {
     --message-card-surface:var(--stack-sheet);
     --accent:var(--stack-cover-accent);
     --muted:var(--stack-meta-ink);
+  }
+  & > .message-edit-in-card {
+    grid-row:editor;
     color:var(--ink);
     background:var(--message-card-surface);
     border-radius:var(--stack-r-sheet);

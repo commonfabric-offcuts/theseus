@@ -11,7 +11,9 @@ and the one layer that decides how a stack looks.
 docs/topic-reading.md says how a card reads inside a stack, and
 docs/interaction.md has the keys.
 
-In Chat, your own replies have no face or name. The first bubble in each
+In Chat, your own replies and their editor use the same black background
+and light text as your cards. Your direct messages stay green.
+Your own Chat replies have no face or name. The first bubble in each
 run shows the time above its right edge. The bubbles use the space that a
 face occupies on the other side. Other speakers keep their name above
 the first bubble and their initials beside the last. When an agent writes
