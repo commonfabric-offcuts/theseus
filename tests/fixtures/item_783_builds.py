@@ -6,10 +6,15 @@ import json
 from pathlib import Path
 import tarfile
 
+# The later panel rule overrides the old folder/inset declarations.
+PANEL = b"background: var(--panel);\n  border: 1px solid var(--line);\n  box-shadow: none;"
+COVER = b"...(coverSlot ? [coverSlot] : []), "
+HEAD = b"...(headEcho ? [headEcho] : []), head, "
 MUTANTS = {
-    "wrong-order": ("reply-stacks.mjs", b"...(p.cover ? [p.cover] : []), head,", b"head, ...(p.cover ? [p.cover] : []),"),
-    "wrong-background": ("stack-look.css", b"background:var(--stack-folder);box-shadow:var(--stack-cover-inset)", b"background:var(--panel);box-shadow:var(--stack-cover-inset)"),
-    "outer-shadow": ("stack-look.css", b"box-shadow:var(--stack-cover-inset)", b"box-shadow:0 8px 12px #0008"),
+    "wrong-order": ("reply-stacks.mjs", [(COVER, b""), (HEAD, HEAD + COVER)]),
+    "wrong-background": ("stack-look.css", [(PANEL, PANEL.replace(b"var(--panel)", b"#ffffff"))]),
+    "wrong-border": ("stack-look.css", [(PANEL, PANEL.replace(b"1px solid", b"2px solid"))]),
+    "outer-shadow": ("stack-look.css", [(PANEL, PANEL.replace(b"none", b"0 8px 12px #0008"))]),
 }
 
 def hashes783(build):
@@ -40,16 +45,19 @@ class Builds783:
                 build = self.loader(destination / "web")
                 assert hashes783(build) == manifest["files"]
             else:
-                name, old, new = MUTANTS[phase]
+                name, changes = MUTANTS[phase]
                 for filename, data in self.candidate.files.items():
                     target = destination / filename
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(data)
                 target = destination / name
                 data = target.read_bytes()
-                assert data.count(old) == 1, (phase, data.count(old))
-                target.write_bytes(data.replace(old, new))
-                assert target.read_bytes() != data
+                for old, new in changes:
+                    assert data.count(old) == 1, (phase, data.count(old))
+                    data = data.replace(old, new)
+                assert data != self.candidate.files[name]
+                target.write_bytes(data)
+                assert target.read_bytes() == data
                 build = self.loader(destination)
                 assert hashes783(build)[name] != hashes783(self.candidate)[name]
         self.server.build = build
