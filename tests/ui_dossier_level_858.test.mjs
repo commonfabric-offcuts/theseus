@@ -427,6 +427,58 @@ test('1907 Chat repeats the words for a shared parent and Cards keeps its compac
   }
 });
 
+test('2110 Chat breaks at one hour before the pointer, ends the sender run and resets in Cards', () => {
+  const { cards, messages, list, draw } = renderer('open', 1, 5);
+  const hour = 3600000, first = Date.UTC(2026, 11, 29, 9);
+  const times = [first - 3 * hour, first, first + hour - 1, first + 2 * hour - 1, first + 2 * hour, first + 4 * hour];
+  for (const item of messages.values()) item.sent_ms = times[item.seq - 1];
+  messages.get('r1').acts = {};
+  Object.assign(messages.get('r3'), { reply_to: 'r1', reply_to_author: 'writer' });
+  const breaks = () => list.querySelectorAll('.chat-time-break');
+  for (const view of ['chat', 'cards', 'chat', 'cards']) {
+    for (const item of messages.values()) item.stack_position.view = view;
+    draw();
+    if (view === 'cards') { assert.equal(breaks().length, 0); continue; }
+    const [stamp, last] = breaks();
+    assert.deepEqual(breaks().map(n => Number(n.dataset.ms)), [times[3], times[5]]);
+    const rows = stamp.parent.children;
+    assert.equal(rows[rows.indexOf(stamp) + 1], list.querySelector('.reply-echo'));
+    assert.equal(rows[rows.indexOf(stamp) + 2], cards.get('r3'));
+    assert.equal(rows[rows.indexOf(last) + 1], cards.get('r5'));
+    assert.equal(cards.get('r2').dataset.chatRun, 'last');
+    assert.equal(cards.get('r3').dataset.chatRun, 'first');
+    draw();
+    assert.equal(breaks()[0], stamp, 'reuse the label on a repaint');
+  }
+});
+
+test('2110 revealing hidden replies recalculates the gap from the preceding visible reply', () => {
+  const page = chatPage(), base = Date.UTC(2026, 11, 27);
+  for (const message of page.messages.values()) message.sent_ms = base + message.seq * 15 * 60000;
+  page.messages.get('r4').acts = { starred: true, star_revision: 1 };
+  const breaks = () => page.list.querySelectorAll('.chat-time-break');
+  page.chat();
+  assert.equal(page.fourth.hidden, false);
+  assert.equal(page.cards.get('r8').hidden, true);
+  assert.deepEqual(breaks().map(n => Number(n.dataset.ms)), [page.messages.get('r9').sent_ms]);
+  page.earlier().onclick();
+  assert.equal(page.cards.get('r8').hidden, false);
+  assert.equal(breaks().length, 0);
+});
+
+test('2110 full Cards in Chat count and a missing or reversed timestamp cannot create a gap', () => {
+  const { messages, list, cards, draw } = renderer('open', 1, 6);
+  const times = [0, 3600000, 7200000, undefined, 18000000, 14400000, 14400001];
+  for (const item of messages.values()) {
+    item.sent_ms = times[item.seq - 1];
+    item.stack_position.view = 'chat';
+  }
+  messages.get('r2').body = '## Full card';
+  draw();
+  assert.equal(cards.get('r2').dataset.chatBubble, undefined);
+  assert.deepEqual(list.querySelectorAll('.chat-time-break').map(n => Number(n.dataset.ms)), [7200000]);
+});
+
 test('1907 a complete Cards layout respects the selected Chat tail and local Earlier pages', () => {
   const page = renderer('open', 1, 20);
   let count = 7;

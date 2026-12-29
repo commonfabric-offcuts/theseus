@@ -3144,6 +3144,8 @@ function paintStack(section, stack, byId, context) {
   if (answerPeek) paintReplyEcho(section, answerPeek, null, replyContext, false, echoParents);
   let previous = headVisible ? head : null;
   const withEchoes = [], openedQuestions = [];
+  const chatRows = chat && !record ? [] : null;
+  let lastChatSent;
   for (const entry of desired) {
     const id = entry.dataset.id, heldOpen = heldQuestion(id);
     if (pendingPair && id === pending.id && !heldOpen) entry.hidden = true;
@@ -3155,6 +3157,24 @@ function paintStack(section, stack, byId, context) {
       if (revision) openedQuestions.push(revision);
       if (entry === pendingPeek) openedQuestions.push(pendingPair);
       continue;
+    }
+    if (chatRows) {
+      // The opening card and non-message lines never start the clock.
+      // Feed the divider to the run painter, but keep the echo with its reply.
+      if (item && !entry.hidden && !('exchangePlaceholder' in entry.dataset) && (!state.only || state.only(item))) {
+        const sent = item.sent_ms;
+        if (Number.isSafeInteger(sent) && Number.isSafeInteger(lastChatSent) && sent - lastChatSent >= 3600000) {
+          const divider = line(section, `chat-time:${id}:${sent}`, () => {
+            const time = spokenNode(sent, 'chatBreak', doc);
+            time.className = 'chat-time-break';
+            return time;
+          });
+          withEchoes.push(divider);
+          chatRows.push(divider);
+        }
+        lastChatSent = sent;
+      }
+      chatRows.push(entry);
     }
     if (entry.dataset.id && !Object.hasOwn(entry.dataset, 'exchangePlaceholder')) {
       if (!grouped) delete entry.dataset.dossierExchange;
@@ -3185,7 +3205,7 @@ function paintStack(section, stack, byId, context) {
     // Reconcile runs from the rows actually shown, including Only new,
     // edits and arrivals. The opening message and Record keep their faces.
     paintChatReplies([head, answerPeek, ...openedQuestions], context, false);
-    paintChatReplies(desired, context, chat && !record, stack.head.id);
+    paintChatReplies(chatRows ?? desired, context, chat && !record, stack.head.id);
   }
   const recordEdits = record && coverRecord
     ? paintRecordRevisions(section, stack, [stack.head, ...stack.replies], context) : null;

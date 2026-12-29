@@ -3994,6 +3994,14 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   /* Leave three rem beyond the opposite face, even for a full line. */
   --chat-max:min(var(--chat-width),100% - 2 * var(--chat-gutter) - 3rem);
 }
+#messages .reply-stack[data-view=chat] .stack-replies > .chat-time-break {
+  margin:.9rem 0 .3rem;
+  color:var(--stack-meta-ink);
+  text-align:center;
+  font:600 .74rem/1.2 system-ui,sans-serif;
+  letter-spacing:.02em;
+  & + :is(.reply-echo, [data-id]) { margin-top:0; }
+}
 #messages .reply-stack[data-view=chat] .stack-replies > .reply-echo[data-chat-side] {
   align-self:flex-start;
   margin-inline:var(--chat-gutter);

@@ -11,6 +11,11 @@ and the one layer that decides how a stack looks.
 docs/topic-reading.md says how a card reads inside a stack, and
 docs/interaction.md has the keys.
 
+Chat shows a centred time above a reply sent at least an hour after the
+previous visible reply. The opening card, hidden replies and the Earlier
+control do not count. A time break starts a new sender run and sits above
+any reply pointer. The first visible reply has no time break.
+
 In Chat, your own replies have no face or name. The first bubble in each
 run shows the time above its right edge. The bubbles use the space that a
 face occupies on the other side. Other speakers keep their name above
