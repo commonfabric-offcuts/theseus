@@ -204,6 +204,23 @@ async function captureSaveDisplay(page, origin, topic, key, edits) {
     await normal.sent;
     await checkPlan(pending, 'Monday');
     await frame('again', pending);
+    await checkReservation(true);
+    // Replay the Chrome rounding case without changing the fixture clock,
+    // the real history or the visible byline.
+    const fit = await card.locator(':scope > .message-author').evaluate(author => {
+      const copy = author.cloneNode(true);
+      copy.style.visibility = 'hidden';
+      copy.style.setProperty('--edit-time', '"10:28 AM"');
+      const time = copy.querySelector('.message-edited time');
+      time.textContent = '10:28 AM';
+      author.after(copy);
+      try {
+        const line = time.parentElement;
+        return { overflow: getComputedStyle(line).overflowX,
+          fits: time.getBoundingClientRect().right <= line.getBoundingClientRect().right };
+      } finally { copy.remove(); }
+    });
+    assert.deepEqual(fit, { overflow: 'visible', fits: true });
     await card.evaluate(node => {
       window.editFrames = [];
       let saved = 0;

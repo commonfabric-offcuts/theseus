@@ -8,6 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { carriesOf, carryWords, paintAuthor } from '../web/marks.mjs';
+import { clock, repaintTimes } from '../web/times.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
 import { Freshness } from '../web/freshness.mjs';
@@ -251,6 +252,7 @@ test('a repeated edit reserves the revised time only while saving and leaves the
   draw(false);
   assert.equal(author.dataset.editReservation, undefined);
   const mark = author.querySelector('.message-edited');
+  assert.equal(mark.children[0].tagName, 'SPAN', 'undated Edited shares the revision grid cell');
   draw(true);
   assert.equal(author.dataset.editReservation, 'revised');
   assert.equal(author.querySelector('.message-edited'), mark, 'the byline can keep the same nodes');
@@ -261,6 +263,35 @@ test('a repeated edit reserves the revised time only while saving and leaves the
   assert.equal(author.dataset.editReservation, undefined);
   draw(true);
   assert.equal(author.dataset.editReservation, 'revised');
+  draw(false);
+  assert.equal(author.dataset.editReservation, undefined);
+});
+
+test('a reserved revision keeps the complete local time until the calendar day changes', t => {
+  const doc = withDocument(t), author = doc.createElement('div');
+  const card = doc.createElement('div');
+  card.append(author);
+  author.ownerDocument = doc;
+  author.after = panel => card.append(panel);
+  const edited = new Date(2026, 11, 29, 10, 28).getTime();
+  let now = edited;
+  t.mock.method(clock, 'now', () => now);
+  const draw = reserveRevision => paintAuthor(author, 'Avery', edited, false, true, null, {
+    reserveRevision, shown: () => true, item: item('own', 1, { revision: 2, edited_ms: edited }),
+  });
+  draw(true);
+  assert.equal(author.dataset.editReservation, 'revised');
+  const history = author.querySelector('.message-edit-history-button');
+  assert.ok(history);
+  const label = author.querySelector('.message-edited').children[0];
+  assert.equal(label.dataset.timeDay, 'today');
+  now = new Date(2026, 11, 30).getTime();
+  repaintTimes(author);
+  assert.equal(label.dataset.timeDay, 'dated');
+  assert.match(label.text, /Yesterday/);
+  draw(true);
+  assert.equal(author.querySelector('.message-edited').children[0].dataset.timeDay, 'dated');
+  assert.equal(author.querySelector('.message-edit-history-button'), history);
   draw(false);
   assert.equal(author.dataset.editReservation, undefined);
 });

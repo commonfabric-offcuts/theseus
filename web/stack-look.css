@@ -1817,10 +1817,15 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
     }
     &::after { content:"Changes"; visibility:hidden; }
   }
+  /* Keep today's actual time at its natural width. Even an equal string
+     can round differently in generated content and lose its AM or PM. */
   &[data-edit-reservation="revised"] .message-edited {
     display:inline-grid; vertical-align:baseline;
     &::after { grid-area:1/1; content:"·\00a0revised " var(--edit-time); visibility:hidden; white-space:nowrap; }
-    & > span { grid-area:1/1; contain:inline-size; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    & > span { grid-area:1/1; white-space:nowrap; }
+  }
+  &[data-edit-reservation="revised"] .message-edited > span[data-time-day="dated"] {
+    contain:inline-size; min-width:0; overflow:hidden; text-overflow:ellipsis;
   }
 }
 .message-edit-history-button,
