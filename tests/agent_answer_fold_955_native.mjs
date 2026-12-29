@@ -60,9 +60,18 @@ try {
       const phone = width === 390;
       const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: phone,
         isMobile: phone, colorScheme, reducedMotion: 'reduce' });
-      const page = await context.newPage(), pageErrors = [], steps = [];
+      const page = await context.newPage(), pageErrors = [], cancelledReads = [], steps = [];
       page.setDefaultTimeout(8000);
-      page.on('pageerror', error => pageErrors.push(error.message));
+      // WebKit can cancel a fixture read as the old document leaves. Record
+      // only this origin's view error up to navigation commit, never a write.
+      const viewError = origin + '/api/view due to access control checks.';
+      let reloading = false;
+      page.on('pageerror', error => {
+        const message = error.message.replace(/^Fetch API cannot load /, '');
+        if (engine === 'webkit' && reloading && (message === viewError || message === viewError.slice('http:/'.length)))
+          cancelledReads.push(error.message);
+        else pageErrors.push(error.message);
+      });
       const stack = page.locator(`#messages .reply-stack[data-stack="${root}"]`);
       const card = stack.locator(`.message-card[data-id="${parent}"]`);
       const words = card.locator(':scope > .message-preview'), line = card.locator(':scope > .message-folded');
@@ -128,7 +137,8 @@ try {
           await arrival('last');
           await check('unfold-preserved', false, start + 2);
         }
-        await page.reload();
+        reloading = true;
+        try { await page.reload({ waitUntil: 'commit' }); } finally { reloading = false; }
         await page.locator('body[data-ready=true]').waitFor();
         await check('reload', false, mode === 'plain' ? (automatic ? 4 : 2) : 0);
         assert.deepEqual(pageErrors, []);
@@ -139,7 +149,7 @@ try {
         if (steps.length) steps.at(-1).failure = await snapshot(page, parent).catch(() => null);
         throw caught;
       } finally {
-        results.push({ key, root, parent, steps, pageErrors, error: error ?? null });
+        results.push({ key, root, parent, steps, pageErrors, cancelledReads, error: error ?? null });
         await context.close();
         await writeFile(`${evidence}/observations.json`, JSON.stringify(results, null, 2));
       }
