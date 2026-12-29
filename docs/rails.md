@@ -154,7 +154,10 @@ thread. Message text and the cards on the outcome page keep ordinary links.
 
 Choose **Open in new tab** from a topic, outcome, Conversation balloon or
 starred dossier in the left rail, or from the topic header. The new tab
-follows the link and the original tab stays in place. The action is absent
+follows the link and the original tab stays in place. A topic opened in
+a fresh tab expands its outcome alone. The desktop rail scrolls to that
+outcome without moving the feed or taking keyboard focus. Scrolling or
+using the rail during loading takes precedence. The action is absent
 when several rows are selected.
 
 The left rail shows activity on topics, folded folders and outcomes.
