@@ -361,6 +361,10 @@ class ChecksWatchCase(RecordedQueueFixture):
         self.assertEqual(result["status"], "wake_recorded", result)
         self.assertEqual(self.active(), {"766": later})
         self.assertEqual(self.register()["delivered"], {"failure": prior["attempt_id"]})
+        settled = self.store.finish_wake(self.guard, self.token, replacement["claim_token"],
+                                         "queued", reason="builder_wake_delivered")
+        self.assertEqual(settled["status"], "settled")
+        self.verify("success", 766)
 
     def test_old_hand_cannot_retire_a_different_head_attempt_or_unsent_result(self):
         self.interrupted()

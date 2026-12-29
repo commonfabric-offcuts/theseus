@@ -489,10 +489,12 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
         # Taking over an older watch can change the first result. A retry
         # must still wait for any failed result carried in this notice.
         if previous and checks_watch.overlaps(previous, batch):
-            failed = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
-                                (previous["attempt"],)).fetchone()
-            if failed:
-                check["due"] = max(check["due"], failed["finished_ms"] + delivery.REWAKE_MS)
+            finished = db.execute("SELECT outcome,finished_ms FROM wake_results WHERE attempt_id=?",
+                                  (previous["attempt"],)).fetchone()
+            # A claim that reconciled an earlier start never tried to send
+            # its extra results. They are ready for their first delivery.
+            if finished and not (finished["outcome"] == "queued" and was_delivered(db, actor, previous["source"])):
+                check["due"] = max(check["due"], finished["finished_ms"] + delivery.REWAKE_MS)
         if existing and existing["notice"]["kind"] == "restart":
             # Keep the interrupted turn's identity, release gate and retry delay.
             existing["notice"]["additional_checks"] = batch
