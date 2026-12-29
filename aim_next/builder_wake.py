@@ -481,8 +481,12 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
         next_offer = _next_offer(store, db, actor)
         if next_offer is not None:
             selected[actor] = next_offer
-    check = checks_watch.ready(store, db, actors)
-    if check and selected.get(check["actor"], {}).get("notice", {}).get("kind") != "restart":
+    for check in checks_watch.ready(store, db, actors):
+        existing = selected.get(check["actor"])
+        if existing and existing["notice"]["kind"] == "restart":
+            # Keep the interrupted turn's identity, release gate and retry delay.
+            existing["notice"]["additional_checks"] = checks_watch.results(check["notice"])
+            continue
         previous = queue_wake._record(db, CLAIM + check["actor"])
         if previous and previous["source"] == check["source"]:
             failed = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
@@ -529,7 +533,11 @@ def start_status(store, db, actor, token, now):
     # current only while it names the same eligible item in the same outcome.
     work_fields = (("kind", "workspace", "next_item", "reason") if claim["notice"]["kind"] in ("ship", "handoff")
                    else ("kind", "item", "topic", "with_deliveries", "reason"))
+    # More results can arrive while preparing the turn. Never send a result
+    # that has since settled or whose coordinator lost authority.
+    captured = checks_watch.results(claim["notice"])
     matches = any(offer["source"] == claim["source"] and offer["piece"] == claim["piece"] and
+                  checks_watch.still_ready(captured, offer["notice"]) and
                   all(offer["notice"].get(key) == claim["notice"].get(key) for key in work_fields) for offer in current)
     return "current" if matches else "stale"
 
@@ -565,9 +573,11 @@ def consume_superseded(db, actor, token):
                            (SUPERSEDED + actor, json.dumps(token))).rowcount)
 
 
-def record_delivery(db, actor, source, attempt, kind=None):
+def record_delivery(db, actor, source, attempt, kind=None, checks=()):
     if isinstance(source, str) and source.startswith(checks_watch.SOURCE):
-        return checks_watch.record_delivery(db, actor, source, attempt)
+        return checks_watch.record_delivery(db, actor, source, attempt, checks)
+    if checks:
+        checks_watch.record_delivery(db, actor, source, attempt, checks)
     next_item = _next_identity(source)
     if next_item is not None:
         workspace, event, number = next_item
@@ -635,4 +645,5 @@ def record_delivery(db, actor, source, attempt, kind=None):
 def record_hand(db, actor, token):
     claim = selected_claim(db, actor, token)
     if claim:
-        record_delivery(db, actor, claim["source"], claim["attempt"], claim["notice"]["kind"])
+        record_delivery(db, actor, claim["source"], claim["attempt"], claim["notice"]["kind"],
+                        checks_watch.results(claim["notice"]))

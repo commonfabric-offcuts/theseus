@@ -78,7 +78,8 @@ def _unsettled(store, db, watch, now):
     if not thread:
         return False
     pending = hosted_prompts._state(db, actor, thread).get("pending")
-    return bool(pending and pending.get("wake_source") == source(watch))
+    return bool(pending and (pending.get("wake_source") == source(watch)
+                             or result(watch) in pending.get("wake_checks", ())))
 
 
 def _authorized(store, db, watch):
@@ -131,25 +132,57 @@ def delivered(db, actor, identity):
     return bool(saved and saved["actor"] == actor and identity.split(":")[2] in saved["delivered"])
 
 
-def record_delivery(db, actor, identity, attempt):
+RESULT_FIELDS = ("run_id", "run_attempt", "head", "conclusion")
+
+
+def result(watch):
+    return {key: watch[key] for key in RESULT_FIELDS}
+
+
+def results(notice):
+    """The exact results announced by a claim, independent of subsequent polls."""
+    first = [result(notice)] if notice["kind"] == "checks" and "run_attempt" in notice else []
+    return first + notice.get("additional_checks", [])
+
+
+def still_ready(captured, notice):
+    available = results(notice)
+    return all(check in available for check in captured)
+
+
+def record_delivery(db, actor, identity, attempt, checks=()):
     active = queue_wake._record(db, ACTIVE) or {}
-    key = identity.split(":")[1]
-    watch = active.get(key)
-    if watch and watch["actor"] == actor and "conclusion" in watch and source(watch) == identity:
+    if not checks and identity.startswith(SOURCE):
+        # A reservation made before batching only named one run and conclusion.
+        watch = active.get(identity.split(":")[1])
+        if watch and "conclusion" in watch and source(watch) == identity:
+            checks = [result(watch)]
+    before = len(active)
+    for check in checks:
+        key = str(check["run_id"])
+        watch = active.get(key)
+        if not watch or watch["actor"] != actor or "conclusion" not in watch or result(watch) != check:
+            continue
         hands = (queue_wake._record(db, HANDED + key) or {}).get("delivered", {})
         hands[watch["conclusion"]] = attempt
         queue_wake._save(db, HANDED + key, dict(active.pop(key), delivered=hands))
+    if len(active) != before:
         queue_wake._save(db, ACTIVE, active)
 
 
 def ready(store, db, actors):
     active = queue_wake._record(db, ACTIVE) or {}
+    groups, authorized = {}, {}
     for watch in active.values():
         actor = watch["actor"]
         if "conclusion" not in watch or actor not in actors:
             continue
-        if not _authorized(store, db, watch):
-            continue
+        owner = actor, watch["workspace"]
+        if owner not in authorized:
+            authorized[owner] = _authorized(store, db, watch)
+        if authorized[owner]:
+            groups.setdefault(actor, []).append(watch)
+    for actor, watches in groups.items():
         try:
             thread = store._hosted_thread(db, actor)
         except RoutePinError:
@@ -157,8 +190,10 @@ def ready(store, db, actors):
         schedule, _ = queue_wake._availability(store, db, actor, allow_pending=True, thread=thread)
         if schedule is None:
             continue
+        first, *rest = sorted(watches, key=lambda watch: watch["due_ms"])
         notice = dict(kind="checks", item=None, topic=None, release=None,
-                      run_id=watch["run_id"], head=watch["head"], conclusion=watch["conclusion"],
-                      with_deliveries=bool(schedule["pending_count"]))
-        return dict(actor=actor, due=max(watch["due_ms"], schedule["claim_until_ms"] or 0),
-                    record_due=0, source=source(watch), piece=None, notice=notice)
+                      with_deliveries=bool(schedule["pending_count"]), **result(first))
+        if rest:
+            notice["additional_checks"] = [result(watch) for watch in rest]
+        yield dict(actor=actor, due=max(first["due_ms"], schedule["claim_until_ms"] or 0),
+                   record_due=0, source=source(first), piece=None, notice=notice)
