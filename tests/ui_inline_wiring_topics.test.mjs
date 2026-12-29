@@ -3806,6 +3806,130 @@ function outcomeReads923({ conversation = false } = {}) {
   return { f, outline, calls };
 }
 
+test('2055 fresh cards and the open outline share one root read per refresh and keep separate pages', async () => {
+  const { f, outline, calls } = outcomeReads923({ conversation: true });
+  const count = name => calls.filter(call => call.name === name).length;
+  await f.initialize(); await drain();
+  const outcome = outline.outcomes.get('w1'), cards = outline.cardRail, tree = outcome.rail;
+  assert.ok(outline.isOpen('w1'));
+  assert.notEqual(cards.pages, tree.pages);
+  for (const rail of [cards, tree]) assert.equal(rail.pages.items[0].id, f.topic.id);
+  assert.deepEqual(['workspace_topics', 'conversation', 'topic'].map(count), [1, 1, 1]);
+  await outline.reload(new Set(['topics']));
+  assert.deepEqual(['workspace_topics', 'conversation', 'topic'].map(count), [2, 2, 2]);
+  await tree.load();
+  assert.deepEqual(['workspace_topics', 'conversation', 'topic'].map(count), [3, 3, 3], 'a later rail retry reads again');
+  tree.updateCurrent(f.topic);
+  await outline.reload(new Set(['topics']));
+  const reads = calls.filter(call => call.name === 'workspace_topics');
+  assert.equal(reads.length, 5, 'selection requires a separate placement read');
+  assert.deepEqual(reads.slice(-2).map(c => c.args.selected_topic_id), [undefined, f.topic.id]);
+});
+
+test('2055 folded and differently sized lists keep their own read budgets', async () => {
+  const { f, outline, calls } = outcomeReads923();
+  await f.initialize(); await drain();
+  const tree = outline.outcomes.get('w1').rail;
+  const reads = () => calls.filter(call => call.name === 'workspace_topics').map(call => call.args.limit);
+  outline.opened.set('w1', false);
+  calls.length = 0;
+  await outline.reload(new Set(['topics']));
+  assert.deepEqual(reads(), [20]);
+  outline.opened.set('w1', true);
+  tree.pageMax = 10;
+  calls.length = 0;
+  await outline.reload(new Set(['topics']));
+  assert.deepEqual(reads(), [20, 10]);
+});
+
+test('2055 the open outline checks the shared root folder tree and recovers on a fresh read', async () => {
+  const { f, outline, calls } = outcomeReads923(), view = f.api.view;
+  // Only the synchronous folder projection is under test, before background counts.
+  f.runObservation('window.requestAnimationFrame = () => 1');
+  const element = Object.getPrototypeOf(f.document.createElement('span'));
+  element.matches = function (selector) { return selector === '.glyph' && this.classList.contains('glyph'); };
+  let parent = 'missing';
+  f.api.view = async (name, args) => {
+    const page = await view(name, args);
+    if (name !== 'workspace_topics') return page;
+    return { ...page, items: [], conversation_topic: null, folders: [
+      { id: 'one', name: 'One', revision: 1, position: 1, parent_id: parent },
+    ] };
+  };
+  await f.initialize(); await drain();
+  const outcome = outline.outcomes.get('w1');
+  assert.equal(outcome.rail.retry.hidden, false);
+  assert.equal(outcome.folders.rows.size, 0);
+  parent = null;
+  await outline.reload(new Set(['topics'])); await drain();
+  assert.equal(outcome.rail.retry.hidden, true);
+  assert.ok(outcome.folders.rows.has('one'));
+  assert.equal(calls.filter(call => call.name === 'workspace_topics').length, 2);
+});
+
+test('2055 invalidating the rail between cards and outcomes requires a new first page', async () => {
+  const { f, outline } = outcomeReads923(), view = f.api.view;
+  let title = 'Initial';
+  f.api.view = async (name, args) => {
+    if (name === 'workspaces' && title === 'Cards') {
+      outline.outcomes.get('w1').rail.invalidate();
+      title = 'Newer';
+    }
+    const answer = await view(name, args);
+    if (name === 'workspace_topics') answer.items[0].title = title;
+    return answer;
+  };
+  await f.initialize(); await drain();
+  title = 'Cards';
+  await outline.reload();
+  assert.deepEqual(outcomeCardTitles(f), ['Cards']);
+  assert.equal(outline.outcomes.get('w1').rail.pages.items[0].title, 'Newer');
+});
+
+for (const source of ['outline', 'cards']) for (const code of ['FORBIDDEN', 'READ_FAILED'])
+test(`2055 a failed ${source} read (${code}) retires the earlier card page before the outline resumes`, async () => {
+  const { f, outline } = outcomeReads923(), view = f.api.view;
+  await f.initialize(); await drain();
+  const outcome = outline.outcomes.get('w1'), own = outline.own.bind(outline);
+  let reads = 0, attempts, refused;
+  f.api.view = async (name, args) => {
+    if (name === 'workspace_topics' && ++reads > 1) throw Object.assign(Error('Access check failed'), { code });
+    return view(name, args);
+  };
+  // Hold the workspaces answer after it releases the foreground read slot.
+  outline.own = handles => {
+    const read = own(handles);
+    return async (name, args) => {
+      const result = await read(name, args);
+      if (name === 'workspaces' && !attempts) {
+        if (source === 'outline') {
+          outline.setOpen(outcome, false);
+          outline.setOpen(outcome, true);
+          await outcome.rail.loading;
+          refused = outcome.rail.denied;
+        } else {
+          await outline.cardRail.load();
+          refused = outline.cardRail.denied;
+        }
+        attempts = reads;
+      }
+      return result;
+    };
+  };
+  await outline.reload(); await drain();
+  assert.equal(attempts, 2, 'cards succeeded, then the independent read failed');
+  assert.equal(refused, code === 'FORBIDDEN');
+  assert.equal(outcome.rail.denied, code === 'FORBIDDEN', 'a refusal keeps the old rows hidden');
+  assert.equal(outcome.rail.retry.hidden, false);
+  assert.equal(reads, 3, 'the outline checked access again instead of reusing the earlier success');
+  f.api.view = view;
+  await outline.reload(new Set(['topics']));
+  for (const rail of [outline.cardRail, outcome.rail]) {
+    assert.equal(rail.denied, false);
+    assert.equal(rail.retry.hidden, true);
+  }
+});
+
 test('923 actual outcome topics are asked before outcomes and paint while team and panels are held', async () => {
   const { f, calls } = outcomeReads923(), gate = defer(), view = f.api.view;
   const withheld = new Set(['wakes', 'workspace_members', 'outcome_checks', 'outcome_light', 'tools', 'memory_items', 'pipeline']);

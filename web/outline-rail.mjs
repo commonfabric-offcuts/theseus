@@ -158,7 +158,7 @@ export function shownUnder(filter, item, following) {
   return true;
 }
 
-// One fold per outcome, kept for this reader and instance on this device.
+// One fold per outcome, kept for this reader and instance in this tab.
 // Before an all command, new outcomes start folded except the current one.
 // Filters open matching outcomes without replacing remembered choices.
 const disclosureKey = (instance, actor) => `aim-next.outline-open.${JSON.stringify([instance, actor])}`;
@@ -179,7 +179,7 @@ export class Opened {
         this.every = marks !== saved && typeof saved.every === 'boolean' ? saved.every : null;
         this.marks = new Map(Object.entries(marks).filter(([, open]) => typeof open === 'boolean'));
       }
-    } catch { /* unavailable or invalid device preference: use the defaults */ }
+    } catch { /* unavailable or invalid disclosure: use the defaults */ }
     // Failed writes still hold on this page, and merge when storage recovers.
     if (this.unsavedAll !== null) { this.every = this.unsavedAll; this.marks.clear(); }
     for (const [id, open] of this.unsaved) this.marks.set(id, open);
@@ -198,7 +198,7 @@ export class Opened {
     catch { /* the choices still hold in this page */ }
   }
   set(id, open) {
-    this.read(); // Merge this key with choices another tab made since our last read.
+    this.read(); // Home and the retained outline share this tab’s choices.
     this.marks.set(id, open); this.unsaved.set(id, open); this.save();
   }
   // Every outcome, including those not loaded yet; later choices are exceptions.
@@ -295,7 +295,7 @@ export class OutlineRail {
   // host: the outline's element (the shell's). open(target, title): through
   // the page's guard (shell.open). read(name, args, readClass): a read for the
   // outline's own lists, through whichever run is up (shell.view).
-  // storage: localStorage, or null.
+  // Device preferences use storage. Navigation and snapshots use tabStorage.
   constructor({ host, open, read, listen, storage = null, tabStorage = null, sessionMarker = () => undefined,
     sessionFenced = () => false, doc = host.ownerDocument }) {
     Object.assign(this, { host, open, read, storage, tabStorage, sessionMarker, sessionFenced, doc });
@@ -315,8 +315,9 @@ export class OutlineRail {
     this.paintWaitingFavicon = waitingFavicon(doc);
     this.build();
     // Navigation Timing describes the document, not later in-place arrivals.
-    this.monogramNavigation = this.oneOutcome
-      ? doc.defaultView.performance?.getEntriesByType?.('navigation')?.[0]?.type ?? 'navigate' : null;
+    const navigation = doc.defaultView.performance?.getEntriesByType?.('navigation')?.[0]?.type ?? 'navigate';
+    this.monogramNavigation = this.oneOutcome ? navigation : null;
+    this.firstLink = navigation === 'navigate';
     // The outline survives in-place moves, but the Prefs panel does not.
     // Observe the same switch for a press, Reset, and Undo.
     const Observer = doc.defaultView.MutationObserver;
@@ -499,13 +500,15 @@ export class OutlineRail {
   // live feed. handles: { view(name, args), live, api, bootstrap, workspaceId,
   // topic (the open topic, or null on a Conversation), route }.
   ready(handles) {
+    const firstLink = this.firstLink;
+    this.firstLink = false;
     if (this.monogramNavigation) {
       this.monogramStart = startMonograms(this, handles, this.monogramNavigation);
       this.monogramNavigation = null;
     }
     if (handles.route?.kind === 'root' && handles.homeOutcomes) {
       const { instance_id, actor } = handles.bootstrap;
-      const opened = new Opened(this.storage, disclosureKey(instance_id, actor));
+      const opened = new Opened(this.tabStorage, disclosureKey(instance_id, actor));
       this.menus.bindHome(handles, opened);
       return;
     }
@@ -523,12 +526,16 @@ export class OutlineRail {
     this.sender = { api: handles.api, bootstrap };
     this.initialize(bootstrap, handles.pageMax ?? PAGE);
     this.folderSelection?.bind(handles);
-    // Only ordinary disclosures read the device’s shared folds on arrival.
+    // Start a fresh linked tab on its destination. Later desktop moves and
+    // reloads keep all manual choices, including a folded current outcome.
     if (this.oneOutcome) {
       this.single?.arrive();
       if (this.here) this.filter = null;
-    } else if (this.here && this.phone) this.opened.set(this.here, true);
-    else this.opened.read();
+    } else {
+      this.opened.read();
+      if (this.here && (this.phone || (firstLink && this.opened.every === null && !this.opened.marks.size)))
+        this.opened.set(this.here, true);
+    }
     this.folderOpened.read();
     this.finishTopicArrival();
     for (const outcome of this.outcomes.values()) {
@@ -820,8 +827,8 @@ export class OutlineRail {
     this.started = true; this.bootstrap = bootstrap; this.pageMax = pageMax; this.identity = identity;
     this.following = bootstrap.actor_kind === 'human' ? new OutcomeFollowing() : null;
     this.listRead = false; this.failed = false;
-    this.opened = new Opened(this.storage, disclosureKey(bootstrap.instance_id, bootstrap.actor));
-    this.folderOpened = new Opened(this.storage, `aim-next.folder-open.${JSON.stringify([bootstrap.instance_id, bootstrap.actor])}`);
+    this.opened = new Opened(this.tabStorage, disclosureKey(bootstrap.instance_id, bootstrap.actor));
+    this.folderOpened = new Opened(this.tabStorage, `aim-next.folder-open.${JSON.stringify([bootstrap.instance_id, bootstrap.actor])}`);
     this.restored = Boolean(this.savedProjection);
     this.pages = this.savedProjection?.outcomes ?? new WorkspacePages(bootstrap.instance_id);
     this.savedTopicPages = this.savedProjection?.topics;
@@ -1058,7 +1065,11 @@ export class OutlineRail {
     const wantsHere = handles.route?.kind === 'workspace' &&
       (wants('cards') || wants('topics') && (!dirty?.topicWorkspaces || dirty.topicWorkspaces.has(here)));
     const first = wantsHere ? this.outcomes.get(here) : null;
-    const firstRead = first ? await (handles.outcomeTopics ? this.cardsFor(first).load() : this.loadTopics(first)) : true;
+    // Only these two loads can share a root page. The cards normally finish
+    // before the outline starts, so sharing just pending requests is insufficient.
+    const sharedRoot = wantsHere && handles.outcomeTopics ? {} : null;
+    const loadCards = outcome => this.cardsFor(outcome).load(false, false, 'initial', sharedRoot);
+    const firstRead = first ? await (handles.outcomeTopics ? loadCards(first) : this.loadTopics(first)) : true;
     if (!mine()) return true;
     this.starting = false;
     const following = this.following, previous = following?.ids;
@@ -1119,7 +1130,7 @@ export class OutlineRail {
     const reads = [];
     // A restored snapshot may omit this outcome until the workspace list arrives.
     const revealed = wantsHere && !first && handles.outcomeTopics ? this.outcomes.get(here) : null;
-    if (revealed) reads.push(this.cardsFor(revealed).load());
+    if (revealed) reads.push(loadCards(revealed));
     // A directly reached outcome can be readable without being in the
     // person's workspaces list. Its provisional outline row owns its topics too.
     for (const item of this.shownItems()) {
@@ -1131,7 +1142,7 @@ export class OutlineRail {
       if (!replay && (!this.isOpen(item.id) || !shownUnder(this.filter, item, this.following))) continue;
       const outcome = this.outcome(item);
       if (outcome === first && !handles.outcomeTopics) continue;
-      reads.push(this.loadTopics(outcome));
+      reads.push(this.loadTopics(outcome, item.id === here ? sharedRoot : null));
     }
     const settled = await Promise.all(reads.map(read => Promise.resolve(read).catch(() => false)));
     const landing = swipeLanding(this.doc?.defaultView);
@@ -1308,7 +1319,7 @@ export class OutlineRail {
     outcome.folders.createActions = row => this.folderCreationActions(outcome, row);
     outcome.fold = new RailTopicFold({ area: own, host, footer, button: foldButton, workspaceId: id,
       scope: () => this.bootstrap ? JSON.stringify([this.bootstrap.instance_id, this.bootstrap.actor]) : null,
-      storage: this.storage, doc, listen: this.listen, afterMeasure: () => {
+      storage: this.tabStorage, doc, listen: this.listen, afterMeasure: () => {
         paintConversationAsks(outcome, this.filter, this.waitCountAtPress);
         this.finishPendingTopicName(outcome);
         if (this.single?.id === id) this.single.restore();
@@ -2116,7 +2127,7 @@ export class OutlineRail {
       };
     };
     return new TopicRail({ reader: this.bootstrap.actor, nameOf: id => this.handles?.displayPerson?.(id) ?? nameForId(id), pageMax: this.pageMax,
-      pages, ...parts, titleLimit: this.bootstrap.limits?.topic_list_title_chars, storage: this.storage, area, outline: !cards,
+      pages, ...parts, titleLimit: this.bootstrap.limits?.topic_list_title_chars, storage: this.tabStorage, area, outline: !cards,
       rootScope: !folderId, readOwner, levelOrder: true,
       foldersAtLevel: cards ? null : (pages, asked) => {
         if (!folderId && outcome.folders.project(pages.folders ?? null, asked)) {
@@ -2169,18 +2180,24 @@ export class OutlineRail {
         this.tree.soon();
         this.scheduleSnapshot();
       },
-      read: async (args, openingTrigger, current) => {
+      read: async (args, openingTrigger, current, sharedRoot) => {
         let conversation;
+        const rootQuery = query => query.workspace_id === outcome.id && query.scope === 'root' &&
+          query.order_scope === 'level' && query.build === false && query.limit > 0 && Object.keys(query).length === 5;
         const view = async (name, query) => {
           if (!current()) throw new Superseded();
           let handles = this.handles;
           if (handles?.topicRail === outcome.rail && handles?.topicReadAllowed?.() === false) throw Error('The runtime changed. Review saved writing before reloading.');
-          // Feed the opening page through the same list, Conversation, folder and
-          // ownership checks as a network response. Never seed the folder tree.
-          if (cards && name === 'workspace_topics' && query.scope === 'root' && query.order_scope === 'level' &&
-              query.build === false && query.limit === PAGE && Object.keys(query).length === 5) {
-            const opening = handles?.takeOpeningTopics?.(query.workspace_id);
-            if (opening) return opening;
+          // Only cards consume the opening. The matching outline read still
+          // validates Conversation, folder structure and paging for itself.
+          if (name === 'workspace_topics' && rootQuery(query)) {
+            if (cards && query.limit === PAGE) {
+              const opening = handles?.takeOpeningTopics?.(query.workspace_id);
+              if (opening) return opening;
+            } else if (!cards && sharedRoot && !outcome.rail?.selected) {
+              const page = sharedRoot.match?.(outcome, query.limit);
+              if (page) return page;
+            }
           }
           const background = openingTrigger === 'folder-sync';
           const answer = await displayRead(() => (handles ??= this.handles)?.api, name, query,
@@ -2193,7 +2210,22 @@ export class OutlineRail {
         const read = query => readTopicList(view, query, value => { conversation = value; });
         const firstRoot = args.scope === 'root' && !args.cursor && !args.done && !args.archived;
         const selected = firstRoot && !cards && outcome.rail?.selected;
-        let answer = await read(canFileCurrent(selected) ? { ...args, selected_topic_id: selected.id } : args);
+        const page = read(canFileCurrent(selected) ? { ...args, selected_topic_id: selected.id } : args);
+        if (cards && sharedRoot && rootQuery(args) && !outcome.rail?.loading && !outcome.rail?.selected) {
+          // Keep the full first response, including a legacy Conversation lookup.
+          // A disclosure, edit or replacement in between needs its own read.
+          const rail = outcome.rail, epoch = rail?.epoch ?? 0, serial = rail?.serial ?? 0;
+          const card = this.cardRail, cardAttempt = card.readAttempt, nextRead = card.serial + 1;
+          const nextAttempt = (rail?.readAttempt ?? 0) + 1;
+          sharedRoot.match = (owner, limit) => {
+            if (owner !== outcome || args.limit !== limit || !current() || card !== this.cardRail) return null;
+            if (rail && owner.rail !== rail || card.pages.readAt > nextRead) return null;
+            if (card.denied || owner.rail.denied) return null;
+            if (card.readAttempt !== cardAttempt || owner.rail.readAttempt !== nextAttempt) return null;
+            return owner.rail.epoch === epoch && owner.rail.serial === serial ? page : null;
+          };
+        }
+        let answer = await page;
         if (firstRoot) {
           if (answer.folders_truncated === true) {
             const { scope, order_scope, ...flat } = args;
@@ -2376,9 +2408,9 @@ export class OutlineRail {
     const rail = folder ? outcome?.folders.rows.get(folder)?.rail : outcome?.rail;
     return rail?.rowItems.get(row);
   }
-  loadTopics(outcome) {
+  loadTopics(outcome, sharedRoot = null) {
     const rail = this.ownRail(outcome);
-    return this.handles?.topicRail === rail && this.replayTopic !== rail ? Promise.resolve(true) : rail.load();
+    return this.handles?.topicRail === rail && this.replayTopic !== rail ? Promise.resolve(true) : rail.load(false, false, 'initial', sharedRoot);
   }
   // The outcomes in the outline: those listed, and the outcome being read
   // even before the list is read, or when it is not one the list holds (a
