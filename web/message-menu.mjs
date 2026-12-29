@@ -339,6 +339,9 @@ export class MessageMenu {
     // The compatibility mouse press would focus the opening card (and
     // move the tab) before click. Let claim focus the tab on the click.
     host.addEventListener('mousedown', event => {
+      // Focusing the dots before the touch click opens the Chat toolbar
+      // directly above them, moving the button out from under the finger.
+      if (this.touch && event.target.closest?.('[data-chat-ask] .waiting-silence')) event.preventDefault();
       if (tabPress?.tab.contains(event.target) && !writing(doc.activeElement) &&
           doc.getSelection?.()?.isCollapsed !== false) event.preventDefault();
     }, true);

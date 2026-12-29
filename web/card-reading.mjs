@@ -100,14 +100,27 @@ export const AWAITING_WORDS = 'Waiting for a reply';
 export function paintAwaiting(card, item, doc = card.ownerDocument) {
   const row = card.querySelector(':scope > .reply-wait');
   const unwatched = item.no_agent_notified === true;
+  const ask = card.dataset.chatAsk;
+  // A reply elsewhere in the dossier can end the general wait before
+  // this particular question has an answer.
+  const waiting = item.awaiting_reply === true || Boolean(ask && item.awaiting_ask_reply === true);
   const key = item.id ?? card;
-  if (item.awaiting_reply !== true || unwatched) waitingEnded(doc, key);
-  if (item.awaiting_reply !== true && !unwatched) { row?.remove(); return; }
-  if (row?.dataset.unwatched === String(unwatched)) return;
+  if (!waiting || unwatched) waitingEnded(doc, key);
+  if (!waiting && !unwatched && !ask) { row?.remove(); return; }
+  if (row?.dataset.unwatched === String(unwatched) && row.dataset.waiting === String(waiting) &&
+      row.dataset.askTo === ask) return;
   row?.remove();
   const host = doc.createElement('span'); host.className = 'item-tags reply-wait';
-  const group = doc.createElement('span'); group.className = 'item-tag-group';
   host.dataset.unwatched = String(unwatched);
+  host.dataset.waiting = String(waiting);
+  if (ask) {
+    const label = doc.createElement('span'); label.className = 'chat-ask-to';
+    label.textContent = ask;
+    host.dataset.askTo = ask;
+    host.append(label);
+  }
+  if (!waiting && !unwatched) { card.append(host); return; }
+  const group = doc.createElement('span'); group.className = 'item-tag-group';
   if (unwatched) {
     const mark = doc.createElement('span'); mark.className = 'no-agent-notified';
     mark.textContent = 'No agent notified';

@@ -5,6 +5,7 @@ import { touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
 import { StarredFoldFeedback, starredFoldDrag } from './starred-fold-feedback.mjs';
 import { checkedView } from './freshness.mjs';
 import { dossierReplyMenuItem, stackMenuItems, STARRED_FOLD_REASON } from './stack-menu-items.mjs';
+import { paintAwaiting } from './card-reading.mjs';
 import { archiveReadConfirmed } from './archive-new.mjs';
 import { answerFeedback } from './answer-feedback.mjs';
 import { matchesDone, readDonePosition, restoreDone } from './mark-done.mjs';
@@ -558,7 +559,7 @@ export class StackFeed {
       exchangeEntry: this.exchangeEntry, entryFor: id => this.entryFor(id),
       floatingEntry: this.floatingEntry,
       openCover: this.openCover, coverSlot: this.coverSlot,
-      earlierReplies: this.earlierReplies, chatCount: this.chatCount,
+      earlierReplies: this.earlierReplies, chatCount: this.chatCount, paintAwaiting,
       revealChat: paint => this.hold(paint, null, { chatChange: true }),
       readCoverRevisions: this.readCoverRevisions,
       readCoverRevision: this.readCoverRevision,

@@ -24,6 +24,18 @@ test('1907 classify by the current words and content, never by pixel width', () 
   assert.equal(bubbleReply(Object.assign(item, { attachments: [{}] })), false);
 });
 
+test('2112 own replies keep rich content, files and questions without exposing unavailable messages', () => {
+  const mine = { author_id: 'me', body: '# Heading' };
+  for (const extra of [{}, { body: 'x'.repeat(3000) }, { preview: true },
+    { attachments: [{}], body: '' }, { intent: 'ask', question: {}, options: ['Yes'] }]) {
+    assert.ok(bubbleReply({ ...mine, ...extra }, 'me'));
+  }
+  for (const extra of [{ record: {} }, { record_card: {} }, { removal: {} }, { withdrawal: {} }, { withheld: true }])
+    assert.equal(bubbleReply({ ...mine, ...extra }, 'me'), false);
+  for (const viewer of ['someone', undefined])
+    assert.equal(bubbleReply({ ...mine, question: {} }, viewer), false);
+});
+
 test('1907 addresses, quoted parent and viewer decide the side independently of the speaker run', () => {
   const to = { author_id: 'agent', author_kind: 'agent', addressees: ['peer'] };
   const result = chatRuns([to, { ...to, reply_to_author: 'me' }, null, { ...to, addressees: ['me'] },
@@ -130,7 +142,7 @@ test('1907 six kinds of changes match a fresh walk after every paint and do no r
     if (open) for (const row of rows) {
       const item = messages.get(row.dataset.id);
       if (state.only && !item.fresh) continue;
-      if (state.folded.has(item.id) || item.body !== 'hello') { flush(); continue; }
+      if (state.folded.has(item.id) || (item.author_id !== state.viewer && item.body !== 'hello')) { flush(); continue; }
       if (group.length && group[0].author_id !== item.author_id) flush();
       group.push(item);
     }

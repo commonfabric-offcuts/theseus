@@ -21,6 +21,12 @@ for you, the run stays on your side and shows the agent’s name followed
 by “for you” and the time. On a narrow screen only the writer’s name
 shortens. A different writer starts a new run.
 
+Your own replies stay in bubbles even for long or formatted text, files
+and questions. An Ask shows “Asks” and the recipients under the bubble.
+An unrelated reply can arrive while your question still waits for an
+answer. The waiting dots keep their Silence menu, and Withdraw question
+remains in the message menu.
+
 The clear space from one dossier's folder edge to the next dossier's tab is
 3.5 rem (56 px at the default text size) in the desktop and phone feed.
 

@@ -10,9 +10,10 @@ const surfaces = new WeakMap();
 const plain = blocks => blocks.every(block => block.kind === 'paragraph' ||
   (block.kind === 'quote' && block.blocks && plain(block.blocks)));
 
-export function bubbleReply(item) {
-  if (!item || item.design || item.attachments?.length || item.record || item.record_card ||
-      item.removal || item.withdrawal || item.withheld || item.preview || item.release ||
+export function bubbleReply(item, viewer) {
+  if (!item || item.record || item.record_card || item.removal || item.withdrawal || item.withheld) return false;
+  if (viewer && item.author_id === viewer) return true;
+  if (item.design || item.attachments?.length || item.preview || item.release ||
       item.question || item.options?.length || !item.body || item.body.length > 1200) return false;
   const cached = parsed.get(item);
   if (cached?.body === item.body) return cached.short;
@@ -73,10 +74,10 @@ function mark(element, key, value) {
 export function chatItem(entry, item, state) {
   return !state.recordRows.has(item.id) && !state.folded.has(item.id) && !state.earlierRows.has(item.id) &&
     (!state.writing.has(item.id) || item.author_id === state.viewer ||
-      cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item);
+      cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item, state.viewer);
 }
 
-function decorate(entry, item, run, nameOf, root) {
+function decorate(entry, item, run, { nameOf, state, messages }, root) {
   const card = cardIn(entry);
   if (!run && !card.dataset.chatBubble) return;
   // The row and its words stay in place. A grid layer behind the content
@@ -100,19 +101,27 @@ function decorate(entry, item, run, nameOf, root) {
   const hidePrefix = ownWords && ownWords !== item.body;
   mark(card, 'chatOpening', opening ? (hidePrefix ? 'prefix' : 'plain') : null);
   mark(card, 'chatBubble', run?.side);
+  // The reading pass can run before a view switch. Reconcile the same wait
+  // row here too, including when this card goes back to Cards or folds.
+  const ask = run?.side === 'own' && item.intent === 'ask' && item.addressees?.length;
+  if (ask || card.dataset.chatAsk) {
+    mark(card, 'chatAsk', ask ? 'Asks ' + item.addressees.map(id => nameOf(id) || id).join(', ') : null);
+    state.on?.paintAwaiting?.(card, item ?? messages.get(entry.dataset.id) ?? {});
+  }
   mark(card, 'chatRun', run && (run.start ? run.end ? 'only' : 'first' : run.end ? 'last' : 'middle'));
   mark(card, 'chatFace', run?.end && run.side !== 'own' ? initials(nameOf(item.author_id) || item.author_id) : null);
   if (entry !== card) chatFold(entry, Boolean(run));
 }
 
-export function paintChatReplies(entries, { state, messages, nameOf }, active, root) {
+export function paintChatReplies(entries, context, active, root) {
+  const { state, messages } = context;
   const items = [], rows = [];
   for (const entry of entries) {
     const id = entry?.dataset.id;
     const item = id && active && !entry.hidden && !('exchangePlaceholder' in entry.dataset) &&
       (!state.only || state.only(messages.get(id))) && messages.get(id);
     if (!item) {
-      if (id) decorate(entry, null, null, nameOf);
+      if (id) decorate(entry, null, null, context);
       if (active && entry && !entry.hidden && !id) { rows.push(null); items.push(null); }
       continue;
     }
@@ -120,5 +129,5 @@ export function paintChatReplies(entries, { state, messages, nameOf }, active, r
     items.push(chatItem(entry, item, state) ? item : null);
   }
   const runs = chatRuns(items, state.viewer);
-  for (let i = 0; i < rows.length; i++) if (rows[i]) decorate(rows[i], items[i], runs[i], nameOf, root);
+  for (let i = 0; i < rows.length; i++) if (rows[i]) decorate(rows[i], items[i], runs[i], context, root);
 }
