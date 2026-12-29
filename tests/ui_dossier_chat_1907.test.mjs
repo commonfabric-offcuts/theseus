@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bubbleReply, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
 import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from '../web/dossier-fill.mjs';
-import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, readingSettings, receiveDefault, settingsRequest } from '../web/dossier-settings.mjs';
+import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault, readingSettings, receiveDefault, settingsRequest } from '../web/dossier-settings.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
 import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { laterActs } from '../web/stack-order.mjs';
@@ -301,9 +301,11 @@ test('2098 topic menu clears matching overrides, including an already checked ex
   const paging = { topicId: 'topic' }, selected = [];
   const settings = { revision: 2, view: 'chat', count: 15 };
   const opening = { default_revision: 1, default_view: 'cards', reply_count: 15,
-    dossier_overrides: { view: 'cards', count: 15 }, settings_revision: 2 };
+    dossier_overrides: { view: 'cards', count: 15 }, dossier_settings: settings };
   assert.ok(learnDefaults(paging, opening, settings));
-  const choices = defaultChoices(paging.preferences, value => selected.push(value), settings);
+  assert.equal(matchesDefault(opening, { count: null }, settings), false);
+  assert.equal(matchesDefault({ ...opening, dossier_overrides: { view: 'cards', count: null } }, { count: null }, settings), true);
+  const choices = defaultChoices(paging.preferences, value => selected.push(value));
   assert.deepEqual(choices.filter(c => c.checked).map(c => c.key), ['new-cards', 'recent-15']);
   for (const choice of choices) choice.act();
   assert.deepEqual(selected, [{ view: null }, { count: 5 }, { count: 7 }, { count: null }, { count: 30 }]);
@@ -323,18 +325,30 @@ test('2098 a late topic page uses the newer Reading settings for following field
   const paging = { topicId: 'topic' };
   const settings = { revision: 3, view: 'chat', count: 5 };
   const old = { default_view: 'cards', reply_count: 7, default_revision: 1,
-    dossier_overrides: { view: 'cards', count: null }, settings_revision: 1 };
+    dossier_overrides: { view: 'cards', count: null }, dossier_settings: { revision: 1, view: 'cards', count: 7 } };
   assert.ok(learnDefaults(paging, old, settings));
   assert.equal(paging.preferences.default_view, 'cards');
   assert.equal(paging.preferences.reply_count, 5);
-  assert.equal(paging.preferences.settings_revision, 3);
+  assert.equal(paging.preferences.dossier_settings.revision, 3);
   applyReadingSettings(paging, { ...settings, revision: 2, count: 30 });
   assert.equal(paging.preferences.reply_count, 5);
 });
 
+test('2098 a topic newer than bootstrap chooses against the same snapshot as the checked rows', () => {
+  const paging = { topicId: 'topic' }, writes = [];
+  const stale = { revision: 1, view: 'cards', count: 7 };
+  const latest = { revision: 2, view: 'chat', count: 5 };
+  assert.ok(learnDefaults(paging, { default_revision: 0, default_view: 'chat', reply_count: 5,
+    dossier_settings: latest, dossier_overrides: { view: null, count: null } }, stale));
+  const items = defaultChoices(paging.preferences, args => writes.push(args));
+  assert.deepEqual(items.filter(c => c.checked).map(c => c.key), ['new-chat', 'recent-5']);
+  for (const key of ['new-cards', 'recent-7']) items.find(c => c.key === key).act();
+  assert.deepEqual(writes, [{ view: 'cards' }, { count: 7 }]);
+});
+
 test('2098 a late topic receipt cannot undo a newer global reply count', () => {
   const paging = { topicId: 'topic' }, settings = { revision: 1, view: 'chat', count: 5 };
-  const opening = { default_revision: 0, default_view: 'chat', reply_count: 5, settings_revision: 1,
+  const opening = { default_revision: 0, default_view: 'chat', reply_count: 5, dossier_settings: settings,
     dossier_overrides: { view: null, count: null } };
   learnDefaults(paging, opening, settings);
   const request = defaultRequest(paging, { view: 'cards' }, 'instance', { authority_id: 'a', authority_epoch: 1 }, () => 'op');
@@ -344,7 +358,7 @@ test('2098 a late topic receipt cannot undo a newer global reply count', () => {
   assert.ok(receiveDefault(paging, request, { ...request, recorded: true, status: 'committed', result }, next));
   assert.equal(paging.preferences.reply_count, 30);
   assert.equal(paging.preferences.default_view, 'cards');
-  assert.equal(learnDefaults(paging, { ...opening, ...result }, settings), false);
+  assert.ok(learnDefaults(paging, { ...opening, ...result, dossier_overrides: { view: 'cards', count: null } }, settings));
   assert.equal(paging.preferences.reply_count, 30);
 });
 

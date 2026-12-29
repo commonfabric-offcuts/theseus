@@ -53,7 +53,7 @@ The topic's Dossier views menu sends `dossier_defaults.set` with
 value sends null for that field to follow Settings again. An omitted field
 keeps its previous choice. The dossier preview in `topic_opening` and
 `topic_dossiers` contains the effective `default_view` and `reply_count`,
-the topic's `default_revision`, the reader's `settings_revision` and
+the topic's `default_revision`, the same snapshot's public `dossier_settings` and
 `dossier_overrides` with the nullable topic `view` and `count`. This lets the
 client apply changes immediately even if a topic choice happens to equal
 the old Settings value. Device reset leaves these account choices alone.

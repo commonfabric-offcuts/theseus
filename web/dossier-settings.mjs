@@ -1,26 +1,29 @@
 const views = ['cards', 'chat'];
 const counts = [5, 7, 15, 30];
 
+// Bootstrap and the topic read can arrive in either order. Resolve following
+// fields with the newest confirmed Settings, even on a late page or receipt.
 export function learnDefaults(paging, value, settings) {
   const previous = paging.preferences;
   if (!value || !views.includes(value.default_view) || !counts.includes(value.reply_count) ||
       !Number.isSafeInteger(value.default_revision) ||
-      value.default_revision < (previous?.default_revision ?? 0) ||
-      Math.max(value.settings_revision ?? 0, settings?.revision ?? 0) < (previous?.settings_revision ?? 0)) return false;
-  const { default_view, default_revision, reply_count } = value;
+      value.default_revision < (previous?.default_revision ?? 0)) return false;
+  const { default_view, default_revision, reply_count, dossier_overrides } = value;
   paging.preferences = { default_view, default_revision, reply_count };
-  if (value.dossier_overrides) {
-    paging.preferences.dossier_overrides = value.dossier_overrides;
-    paging.preferences.settings_revision = value.settings_revision;
-    if (applyReadingSettings(paging, settings)) return true;
+  if (dossier_overrides) {
+    paging.preferences.dossier_overrides = dossier_overrides;
+    let latest = value.dossier_settings;
+    for (const next of [settings, previous?.dossier_settings])
+      if (validSettings(next) && next.revision > (latest?.revision ?? -1)) latest = next;
+    if (applyReadingSettings(paging, latest)) return true;
   }
   paging.chatFill?.changed();
   return true;
 }
 
-export function defaultChoices({ default_view, reply_count, dossier_overrides }, save, settings) {
+export function defaultChoices({ default_view, reply_count, dossier_overrides, dossier_settings }, save) {
   const choose = (field, choice, effective) => {
-    const follows = choice === settings?.[field];
+    const follows = choice === dossier_settings?.[field];
     if (choice !== effective || (follows && dossier_overrides?.[field] != null))
       save({ [field]: follows ? null : choice });
   };
@@ -48,8 +51,14 @@ export function defaultRequest(paging, args, instance_id, { authority_id, author
 }
 
 export function matchesDefault(value, args, settings) {
-  return (!('view' in args) || value.default_view === (args.view ?? settings?.view)) &&
-    (!('count' in args) || value.reply_count === (args.count ?? settings?.count));
+  // A reread can show the requested effective value while the old explicit
+  // override is still present. Confirm the actual choice when available.
+  const overrides = value.dossier_overrides;
+  return Object.keys(args).every(field => {
+    if (overrides && overrides[field] !== args[field]) return false;
+    const effective = field === 'view' ? value.default_view : value.reply_count;
+    return effective === (args[field] ?? settings?.[field]);
+  });
 }
 
 export function receiveDefault(paging, request, receipt, settings) {
@@ -61,11 +70,7 @@ export function receiveDefault(paging, request, receipt, settings) {
   if (!result || result.default_revision !== request.expected.default_revision + Number(result.changed) ||
       !matchesDefault(result, request.args, settings)) return false;
   const prefs = paging.preferences;
-  // An in-flight topic command can finish after a change in Reading. A
-  // partial receipt must never roll back the other field in that case.
-  const effective = prefs.dossier_overrides ? { ...result, settings_revision: prefs.settings_revision,
-    default_view: 'view' in request.args ? result.default_view : prefs.default_view,
-    reply_count: 'count' in request.args ? result.reply_count : prefs.reply_count,
+  const effective = prefs.dossier_overrides ? { ...result, dossier_settings: prefs.dossier_settings,
     dossier_overrides: { ...prefs.dossier_overrides, ...request.args } } : result;
   if (!learnDefaults(paging, effective, settings)) return false;
   paging.pendingDefault = null;
@@ -81,9 +86,9 @@ function validSettings(value) {
 // with Settings. Picking the Settings value again clears just that override.
 export function applyReadingSettings(paging, settings) {
   const prefs = paging?.preferences;
-  if (!prefs?.dossier_overrides || !validSettings(settings) || prefs.settings_revision >= settings.revision) return;
+  if (!prefs?.dossier_overrides || !validSettings(settings) || prefs.dossier_settings?.revision >= settings.revision) return;
   const { view, count } = prefs.dossier_overrides;
-  paging.preferences = { ...prefs, settings_revision: settings.revision,
+  paging.preferences = { ...prefs, dossier_settings: settings,
     default_view: view ?? settings.view, reply_count: count ?? settings.count };
   if (prefs.reply_count !== paging.preferences.reply_count) {
     paging.chatFill?.changed();
@@ -101,7 +106,7 @@ export function settingsRequest(last, settings, args, instance_id, { authority_i
     expected: { settings_revision: settings.revision, authority: { authority_id, authority_epoch } } };
 }
 
-// Only capabilities and an exact command receipt may change the selected
+// Only Core snapshots and an exact command receipt may change the selected
 // buttons. In particular, a lost response must not silently invert a choice.
 export function readingSettings({ doc, bootstrap, current, authority, send, refresh, changed, operationId }) {
   let value = bootstrap.dossier_settings, pending, saving = false, closed = false;
@@ -115,7 +120,7 @@ export function readingSettings({ doc, bootstrap, current, authority, send, refr
     }
   };
   const learn = next => {
-    if (!active() || !validSettings(next) || next.revision < value.revision) return;
+    if (!active() || !validSettings(next) || next.revision <= value.revision) return;
     value = { revision: next.revision, view: next.view, count: next.count };
     paint();
     changed(value);
@@ -182,5 +187,5 @@ export function readingSettings({ doc, bootstrap, current, authority, send, refr
     row.append(group, notice);
   }
   paint();
-  return { get value() { return value; }, dispose() { closed = true; groups.forEach(element => element.remove()); } };
+  return { get value() { return value; }, observe: learn, dispose() { closed = true; groups.forEach(element => element.remove()); } };
 }

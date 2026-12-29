@@ -29,9 +29,12 @@ def _settings(db, actor):
     return json.loads(row[0])
 
 
-def settings(db, actor):
-    value = _settings(db, actor)
+def _public_settings(value):
     return {field: value[field] for field in ("revision", "view", "count")}
+
+
+def settings(db, actor):
+    return _public_settings(_settings(db, actor))
 
 
 def _read(db, actor, topic):
@@ -72,7 +75,7 @@ def _effective(value, reader):
 
 def public(preferences):
     value, reader = preferences
-    return dict(_effective(value, reader), settings_revision=reader["revision"],
+    return dict(_effective(value, reader), dossier_settings=_public_settings(reader),
                 dossier_overrides={"view": value["view"], "count": value["count"]})
 
 
@@ -147,4 +150,4 @@ def save_settings(db, actor, args, expected):
     value = _settings(db, actor)
     _revision(expected, "settings_revision", value["revision"])
     changed = _save(db, settings_key(actor), value, args)
-    return {"revision": value["revision"], "view": value["view"], "count": value["count"], "changed": changed}
+    return dict(_public_settings(value), changed=changed)

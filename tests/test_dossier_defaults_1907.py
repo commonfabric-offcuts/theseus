@@ -31,6 +31,10 @@ class DossierDefaultsCase(StackCase):
                      {"count": 7.0}, {"count": True}, {"count": 8}, {"view": "chat", "history": []}):
             self.rejected(self.settings(0, args), "INVALID_ARGUMENT")
         self.rejected(self.settings(0, {"view": "chat"}, actor="agent-a"), "FORBIDDEN")
+        delegated = self.envelope("dossier_settings.set", {}, {"view": "chat"}, {"settings_revision": 0})
+        with patch("aim_next.delegation.enabled", return_value=True):
+            self.rejected(self.store.command("agent-a", dict(delegated, for_actor="owner", for_workspace="w1")),
+                          "DELEGATION_SCOPE")
         self.rejected(self.settings(0, {"view": "chat"}, target={"topic_id": "t1"}), "INVALID_ARGUMENT")
         self.rejected(self.command("dossier_settings.set", {"count": 5}), "INVALID_ARGUMENT")
         self.assertEqual(self.sql("SELECT value FROM metadata WHERE key=?", (key,)), [])
@@ -42,6 +46,8 @@ class DossierDefaultsCase(StackCase):
         self.assertEqual(capabilities("other-reader")["dossier_settings"], initial)
         self.assertEqual(capabilities()["dossier_settings"], dict(view="chat", count=5, revision=1))
         self.assertFalse(self.committed(self.settings(1, {"view": "chat"}))["changed"])
+        self.assertEqual(self.sql("SELECT scope_kind,scope_id,resource_id FROM changes WHERE resource_kind='dossier_settings'"),
+                         [("actor", "owner", "owner")])
         self.committed(self.settings(1, {"count": 15}))
         self.assertEqual(len(json.loads(self.sql("SELECT value FROM metadata WHERE key=?", (key,))[0][0])["history"]), 1)
 
@@ -74,7 +80,8 @@ class DossierDefaultsCase(StackCase):
         with patch.object(dossier_defaults, "_settings", wraps=dossier_defaults._settings) as lookup:
             feed = self.read("topic_opening")["feed"]
             self.assertEqual(lookup.call_count, 1)
-        self.assertEqual((feed["default_view"], feed["reply_count"], feed["settings_revision"]), ("cards", 5, 4))
+        self.assertEqual((feed["default_view"], feed["reply_count"]), ("cards", 5))
+        self.assertEqual(feed["dossier_settings"], {"view": "cards", "count": 5, "revision": 4})
         self.assertEqual(feed["dossier_overrides"], {"view": None, "count": None})
         rendered = {d["root_id"]: d["view"] for d in feed["dossiers"]}
         self.assertEqual([rendered[r] for r in roots], modes)

@@ -10035,7 +10035,7 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
     initial, anchored: !initial, cursor: Number.MAX_SAFE_INTEGER, sparse: true, draw: false, windowReadStart,
   });
   if (!applied) return false;
-  learnDefaults(paging, page, readingChoices?.value);
+  learnTopicDefaults(paging, page);
   for (const row of dossiers) if (views.messages.has(row.root_id))
     rememberEarlier(paging, row.root_id, row.message_cursor, row.earlier_count);
   if (initial) {
@@ -14662,6 +14662,12 @@ function runTopicMenuAction(current, key, opener) {
   return false;
 }
 
+function learnTopicDefaults(paging, page) {
+  if (!learnDefaults(paging, page, readingChoices?.value)) return false;
+  readingChoices?.observe(page.dossier_settings);
+  return true;
+}
+
 function openDossierDefaults(anchor) {
   const paging = views?.dossierPaging, access = listAccessEpoch;
   if (!paging?.preferences) return status('Open this topic again to load your dossier settings.');
@@ -14681,7 +14687,7 @@ function openDossierDefaults(anchor) {
       // A competing tab or a lost response may have changed either field.
       const page = checkedView(await api.view('topic_dossiers', { topic_id: paging.topicId, limit: 1 }), bootstrap.instance_id);
       if (!current()) return;
-      if (!learnDefaults(paging, page, readingChoices?.value) || !matchesDefault(paging.preferences, args, readingChoices?.value))
+      if (!learnTopicDefaults(paging, page) || !matchesDefault(paging.preferences, args, readingChoices?.value))
         throw Error('Your dossier setting could not be confirmed. Open the menu again.');
     } finally {
       paging.savingDefault = false;
@@ -14690,7 +14696,7 @@ function openDossierDefaults(anchor) {
     }
   };
   return openMessageMenu({ anchor, label: 'My dossier views in this topic', sheet: true,
-    items: defaultChoices(preferences, args => run(() => save(args)), settings) });
+    items: defaultChoices(preferences, args => run(() => save(args))) });
 }
 
 async function openWikiReadingMode(record, opener) {
