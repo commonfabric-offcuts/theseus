@@ -569,6 +569,25 @@ test('item 785 fresh wheel touch scrollbar keys and explicit landing release the
  const m=model();m.api.watchListAnchor();m.arrive(80);
  m.win.scrollY+=120;const wanted=m.win.scrollY;m.api.rememberListAnchor(true);m.dispatch('window','scroll');assert.equal(m.win.scrollY,wanted,'explicit landing keeps its destination');m.api.stop();
 });
+test('1869 only the landing’s own scroll can keep the rail Ask hold through a reader action', () => {
+ for (const kind of ['wheel', 'keydown', 'click', 'pointerdown', 'touchstart', 'focusin', 'scroll', 'nested']) {
+  const m = model(), composer = {};
+  m.context.landingSerial = 1;
+  m.context.typingField = target => target === composer;
+  m.win.setTimeout = () => {};
+  m.api.watchListAnchor();
+  m.api.rememberListAnchor(true, m.nodes[1]);
+  const held = () => vm.runInContext('anchorWatch.waitingLanding', m.context);
+  m.dispatch('window', 'scroll');
+  m.dispatch('document', 'focusin', { target: m.nodes[0] });
+  assert.ok(held(), 'same position and non-editing focus keep the hold');
+  if (kind === 'scroll') { m.win.scrollY += 1; m.dispatch('window', 'scroll'); }
+  else if (kind === 'nested') m.dispatch('main', 'scroll', { target: m.nodes[0] });
+  else m.dispatch('document', kind, { target: kind === 'focusin' ? composer : m.nodes[0] });
+  assert.equal(held(), null, kind);
+  m.api.stop();
+ }
+});
 test('item 785 composed acted card survives redraw during the captured personal action frame',()=>{
  const m=model();m.api.watchListAnchor();m.dispatch('document','pointerdown');
  const acted=m.nodes[1],top=acted.getBoundingClientRect().top;

@@ -355,6 +355,8 @@ function deferredReaders() {
     const bootstrap = { instance_id: 'i' }, topic = { id: 't-private' }, stackFeed = null;
     const views = {}, listAccessEpoch = 1, openDossierPage = () => true, pressHold = { over() {} };
     const validDossierCounts = () => {}, dossierCursor = value => value === null;
+    const anchorWatch = null;
+    ${code('function trackFeedPanel(', 'function finishWaitingLanding(')}
     ${code('async function readRecordCover(', 'function feedOf()')}
     ${code('async function readOpenDossiers(', 'function leaveDockNotices()')}
     ${code('const pipelineView = async', '// The pipeline page names')}

@@ -31,6 +31,7 @@ test('only canonical topic and unread destinations use the opening snapshot', ()
   const route = { kind: 'topic', id };
   assert.equal(openingTopic(route), id);
   assert.equal(openingTopic({ ...route, at: 'unread' }), id);
+  assert.equal(openingTopic({ ...route, at: 'waiting' }), id);
   for (const destination of [{ ...route, id: 'By name' }, { ...route, message: '' },
     { ...route, page: 'p', revision: '2' }, { ...route, act: 'topic-settings' }, { kind: 'conversation', id }]) {
     assert.equal(openingTopic(destination), null);
@@ -200,11 +201,12 @@ test('a receipt or live read ahead of the first draw retires old opening data', 
 
 test('1831 message, landing-only and starred addresses share a read bound to that message', async () => {
   const message = 'm-' + '1'.repeat(32), route = { kind: 'topic', id, message };
-  for (const fields of [{}, { land: true }, { land: 'dossier' }, { land: 'ask' }]) {
+  for (const fields of [{}, { land: true }, { land: 'dossier' }, { land: 'ask' }, { land: 'waiting' }, { land: 'preview' },
+    { land: 'question' }, { land: 'cover' }]) {
     assert.equal(openingTopic({ ...route, ...fields }), id);
   }
-  for (const fields of [{ id: 'label' }, { act: 'discussion-answer' }, { land: 'waiting' }, { land: 'preview' },
-    { land: 'question' }, { land: 'cover' }, { page: 'p' }, { at: 'latest' }, { view: 'agents' }]) {
+  for (const fields of [{ id: 'label' }, { act: 'discussion-answer' }, { land: 'other' }, { land: false },
+    { page: 'p' }, { at: 'latest' }, { view: 'agents' }]) {
     assert.equal(openingTopic({ ...route, ...fields }), null);
   }
   const answer = { ...fixture(), commit_seq: 16, landing: { instance_id: 'instance', topic_id: id,
@@ -224,10 +226,10 @@ test('1831 message, landing-only and starred addresses share a read bound to tha
 });
 
 test('1831 incompatible linked reads fall back without accepting an access refusal', async () => {
-  for (const code of ['UNKNOWN_VIEW', 'VIEW_TOO_LARGE', 'INVALID_ARGUMENT', 'FORBIDDEN']) {
+  for (const code of ['UNKNOWN_VIEW', 'VIEW_TOO_LARGE', 'DATABASE_BUSY', 'INVALID_ARGUMENT', 'FORBIDDEN', 'NOT_FOUND']) {
     const api = { view: async () => ({ instance_id: 'instance', error: { code } }) };
     const read = readTopicOpening(api, bootstrap, id, undefined, null, 'm');
-    if (code === 'FORBIDDEN') await assert.rejects(read, error => error.details.error.code === code);
+    if (code === 'FORBIDDEN' || code === 'NOT_FOUND') await assert.rejects(read, error => error.details.error.code === code);
     else assert.equal(await read, null);
   }
 });
