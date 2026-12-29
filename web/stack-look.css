@@ -3959,6 +3959,8 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 @media (max-width:760px) {
   #messages .reply-stack[data-view=chat] > .stack-replies { --chat-width:80%; }
 }
+/* Match the resting rule in aim.css without outranking its wake states. */
+.message-card[data-talk=agents]:where([data-chat-bubble=outline]) { opacity:.75; }
 #messages .reply-stack[data-view=chat] .stack-replies .message-card[data-chat-bubble] {
   --chat-face:var(--agent-tag,var(--soft));
   --chat-ring:transparent;
@@ -4008,6 +4010,10 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     --message-card-surface:transparent;
     --chat-ink:var(--ink);
     --chat-ring:color-mix(in srgb,var(--chat-face) 70%,var(--ink));
+    /* A grey card's pale ink assumes a dark fill. Outlines show the folder. */
+    @media (prefers-color-scheme:light) {
+      :root[data-agent-cards=grey]:not([data-look=black]) & { --chat-ink:var(--stack-folder-ink); }
+    }
   }
   /* The first visible reply shares the Cards landing position. */
   & + [data-chat-bubble] { margin-top:.55rem; }
