@@ -4092,6 +4092,16 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     color:var(--stack-folder-ink);
     font-size:.78rem;
   }
+  /* The byline sits on the folder above the bubble. Vivid folders need
+     a little more contrast, and the star's hover fill is deeper still. */
+  &[data-chat-bubble=own] > .message-author {
+    --ink:var(--stack-folder-ink);
+    --muted:color-mix(in srgb,var(--stack-meta-ink) 75%,var(--ink));
+    color:var(--muted);
+    & > .delegated-for { background:transparent; border-color:var(--muted); }
+    & .card-star[aria-pressed=false] { color:var(--muted); }
+    & .card-star:not([aria-disabled=true]):hover { color:var(--ink); }
+  }
   & > .message-author > .author-name:first-child {
     margin:0;
     padding:0;
