@@ -2400,7 +2400,7 @@ export class OpenDossiers {
     for (const [node] of this.sections) this.observer.observe(node);
   }
 
-  clear(hold) {
+  clear(hold, { disposing = false } = {}) {
     this.finishAddress();
     this.close(false);
     this.activeMenu?.close(false);
@@ -2423,12 +2423,23 @@ export class OpenDossiers {
     this.count = undefined;
     this.countAt = -1;
     this.button.hidden = true;
+    if (disposing) {
+      // WebKit pays for each removal against the outgoing page. Empty just
+      // the row lists in one operation each. If a row still has focus, let
+      // paintList move focus before it removes that row as usual.
+      for (const view of [this.popList, this.rail?.list]) {
+        if (!view?.rows.size || view.list.contains(this.doc.activeElement)) continue;
+        view.list.replaceChildren();
+        view.rows.clear();
+        view.calendarHeadings?.clear();
+      }
+    }
     this.paint(hold);
   }
 
   dispose() {
     // The rail survives the switch, but there is no old row position to restore.
-    this.clear({ restore() {} });
+    this.clear({ restore() {} }, { disposing: true });
     this.pointerListeners.abort();
     this.firstWatch?.();
     this.observer?.disconnect();
