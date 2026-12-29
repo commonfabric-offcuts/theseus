@@ -2720,13 +2720,16 @@ function paintStack(section, stack, byId, context) {
   const moreNew = new Set();
   let moreNewButton = null;
   if (receipt && folded) {
-    const fresh = stack.replies.filter(item => item.seq > receipt.seq && wholeReply(item) && state.headerUnread(item))
+    // The visible three can earn read receipts while the dossier is still
+    // closed. Keep their places until the reader changes the fold.
+    const newHere = item => state.unreadKept.has(item.id) || state.headerUnread(item);
+    const fresh = stack.replies.filter(item => item.seq > receipt.seq && wholeReply(item) && newHere(item))
       .sort((a, b) => a.seq - b.seq);
     const snapshot = earlierReplies?.newAfterSent;
     // Loaded replies can overlap the sparse preview or arrive after it.
     // Subtract only members already accounted for at the opening boundary.
     const missing = snapshot?.sent_id === receipt.id ? Math.max(0, snapshot.count - stack.replies.filter(item =>
-      item.seq > receipt.seq && item.seq <= snapshot.through && (item.unread || state.headerUnread(item))).length) : 0;
+      item.seq > receipt.seq && item.seq <= snapshot.through && (item.unread || newHere(item))).length) : 0;
     const selection = fresh.length > 3 && doc.getSelection?.();
     for (const item of fresh.slice(0, -3)) {
       const entry = byId.get(item.id);

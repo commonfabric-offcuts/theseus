@@ -652,15 +652,14 @@ def collect_unread_preview(db, actor, topic_id, ancestry, known, preview, *, sen
             key = (row["seq"], row["id"])
             if root in sent and row["seq"] > sent[root]["seq"]:
                 # Count through the same reader-scoped scan, even for replies
-                # already in the contiguous tail. Retain only the first key.
-                count, first = followups.get(root, (0, key))
-                followups[root] = (count + 1, min(first, key))
+                # already in the contiguous tail. The groups can arrive out
+                # of order. Keep just the landing target and newest three.
+                count, first, newest = followups.get(root, (0, key, []))
+                followups[root] = (count + 1, min(first, key), sorted([*newest, key])[-3:])
             if replies is not None and row["id"] not in known:
                 replies.add(key)
                 if len(replies) > ATTENTION_REPLIES:
-                    # Keep the start of the unread run for navigation, but
-                    # reserve its newest three cards after a reader's send.
-                    replies.remove(sorted(replies)[-4] if root in followups else max(replies))
+                    replies.remove(max(replies))
         yield from batch
 
 

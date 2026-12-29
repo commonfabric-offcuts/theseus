@@ -985,6 +985,15 @@ for (const covered of [false, true]) {
   });
 }
 
+test('2046 automatic receipts for visible replies do not move the hidden reply into view', () => {
+  const f = closedAfterSend(4);
+  for (const id of ['m5', 'm6', 'm7']) {
+    f.fresh.delete(id);
+    f.draw();
+    assert.deepEqual(f.visible(), ['m3', '··· 1 more new', 'm5', 'm6', 'm7']);
+  }
+});
+
 test('2046 three or fewer new replies leave no more row, even after reading', () => {
   for (const n of [1, 2, 3]) {
     const f = closedAfterSend(n);

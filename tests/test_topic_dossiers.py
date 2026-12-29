@@ -239,6 +239,58 @@ class TopicDossiersCase(StackCase):
                 "topic_id": "t1", "dossier_id": root, "cursor": cursor, "limit": 8})
             self.assertEqual([item["id"] for item in earlier["items"]], [previous, sent, *replies[:2]])
 
+    def test_full_opening_keeps_each_sent_row_and_the_right_three_new_replies(self):
+        self.archive(self.opening["id"])
+        groups = {}
+        for n in range(8):
+            root = self.post("Repairs %d" % n)
+            self.committed(self.command("stack.level", {"level": "folded"}, {"message_id": root},
+                                        {"level_revision": 0}))
+            sent = self.post("My reply", actor="owner", reply_to=root)
+            replies = [self.post("Report %d" % i, reply_to=root, addressees=["owner"], intent="tell")
+                       for i in range(3 + n % 2)]
+            groups[root] = (sent, replies)
+        page = self.store.view("owner", "topic_opening", {"topic_id": "t1"})["feed"]
+        self.assertLessEqual(len(page["items"]), 32)
+        self.assertIsNotNone(page["next_cursor"])
+        seen = []
+        for batch in (page, self.page(cursor=page["next_cursor"], limit=8)):
+            for row in batch["dossiers"]:
+                root = row["root_id"]
+                seen.append(root)
+                sent, replies = groups[root]
+                ids = [item["id"] for item in batch["items"] if item["stack_position"]["root_id"] == root]
+                self.assertIn(sent, ids)
+                self.assertEqual(ids[-3:], replies[-3:])
+                if len(replies) == 4:
+                    self.assertIn(replies[0], ids)
+        self.assertCountEqual(seen, groups.keys())
+
+    def test_byte_limit_defers_a_partial_sent_group_without_skipping_it(self):
+        from aim_next.conversation import _bounded_topic_messages, _json_bytes, plain
+
+        self.archive(self.opening["id"])
+        groups = {}
+        for n in range(2):
+            root = self.post("Track %d" % n)
+            sent = self.post("Reader reply", actor="owner", reply_to=root)
+            replies = [self.post("Report %d" % i, reply_to=root, addressees=["owner"], intent="tell")
+                       for i in range(3)]
+            groups[root] = [root, sent, *replies]
+
+        def one_byte_short(answer, args, byte_limit, **scope):
+            self.assertEqual(len(answer["items"]), 10)
+            return _bounded_topic_messages(answer, args, _json_bytes(plain(answer)) - 1, **scope)
+
+        with patch("aim_next.conversation._bounded_topic_messages", one_byte_short):
+            first = self.store.view("owner", "topic_opening", {"topic_id": "t1"})["feed"]
+        self.assertIsNotNone(first["next_cursor"])
+        for batch in (first, self.page(first["next_cursor"])):
+            self.assertEqual(len(batch["dossiers"]), 1)
+            root = batch["dossiers"][0]["root_id"]
+            self.assertEqual([item["id"] for item in batch["items"]], groups.pop(root))
+        self.assertFalse(groups)
+
     def test_long_new_run_after_a_send_keeps_the_first_and_newest_three(self):
         root = self.post("A long run")
         sent = self.post("My reply", actor="owner", reply_to=root)
