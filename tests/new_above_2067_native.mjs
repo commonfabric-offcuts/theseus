@@ -8,7 +8,7 @@ import { seedAsk, seedMessage } from './posting_seed.mjs';
 
 const [output, engine = 'chromium', side = 'src'] = process.argv.slice(2);
 assert.ok(['chromium', 'webkit'].includes(engine));
-assert.ok(['src', 'control'].includes(side));
+assert.ok(['src', 'control', 'fallback'].includes(side));
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const browser = await (engine === 'webkit' ? webkit.launch() : chromium.launch({ executablePath: process.env.AIM_CHROME }));
 try {
@@ -41,16 +41,22 @@ try {
         const asked = await seedAsk(control, { ...next(), sender: agent, body }, actor, ['North', 'South']);
         assert.equal(asked.status, 'committed', JSON.stringify(asked));
       }
-      await page.addInitScript(theme => {
+      await page.addInitScript(({ theme, fallback }) => {
         localStorage.setItem('theseus-look', theme);
+        if (fallback) {
+          // Exercise the old-engine measurement path on both current engines.
+          const supports = CSS.supports.bind(CSS);
+          CSS.supports = (...args) => args[0] !== 'top: anchor(bottom)' && supports(...args);
+        }
         // Keep the offer until activation, independent of passive read receipts.
         document.hasFocus = () => false;
-      }, look);
+      }, { theme: look, fallback: side === 'fallback' });
       await page.goto(origin + '/?topic=' + topic_id);
       await page.locator('body[data-ready=true]').waitFor();
       const chip = page.locator('#phone-for-you'), above = page.locator('.new-above');
       const sheet = page.locator('#for-you-sheet');
       await chip.waitFor();
+      await page.locator('#feed-wheelhouse .wh-depth').waitFor();
       await page.locator('[data-stack="' + lower + '"]').first().waitFor();
       const top = async () => {
         await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
@@ -60,7 +66,14 @@ try {
         const box = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
         const chip = box('#phone-for-you'), pill = box('.new-above'), column = box('#messages');
         const centre = document.elementFromPoint(chip.x + chip.width / 2, chip.y + chip.height / 2);
+        const button = document.querySelector('.new-above');
+        const covered = [...document.querySelectorAll('#main :is(button, a[href], [role="button"])')]
+          .filter(node => node !== button && getComputedStyle(node).visibility === 'visible' &&
+            [...node.getClientRects()].some(r => r.width && r.height && r.left < pill.right && r.right > pill.left &&
+              r.top < pill.bottom && r.bottom > pill.top))
+          .map(node => node.id || node.textContent.trim().slice(0, 60));
         return { chip, pill, bar: box('.topic-header-bar'), columnCentre: column.left + column.width / 2,
+          covered, measured: button.style.getPropertyValue('--phone-bar-bottom'),
           intercepted: Boolean(centre?.closest('.new-above')) };
       });
       const checkHits = async () => {
@@ -117,6 +130,8 @@ try {
           await activate(id, { x: target.width / 2, y: target.height - 5 });
         } else {
           assert.ok(Math.abs(pill.top - bar.bottom - 8) <= 1, 'Keep eight pixels below the header');
+          assert.deepEqual(sample.covered, [], 'Clear the chip, tabs and all underlying links and buttons');
+          assert.equal(sample.measured, side === 'fallback' ? bar.bottom + 'px' : '');
           await checkHits();
           if (!i) await checkMotion();
           await activate(id);

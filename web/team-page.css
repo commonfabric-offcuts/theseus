@@ -1336,14 +1336,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
    Paired arrivals keep their own bottom dock. */
 .topic-header-bar[data-phone]:not([hidden]) ~ .new-above:not([data-arrival-dock]) {
   position-anchor: --phone-bar;
-  top: calc(anchor(bottom) + 8px);
-}
-/* Without anchors, use the clear composer edge until the tabs pin. */
-@supports not (top: anchor(bottom)) {
-  .topic-header-bar[data-phone]:not([hidden], [data-pinned]) ~ .new-above:not([data-arrival-dock]) {
-    top: auto;
-    bottom: var(--arrival-dock-bottom);
-  }
+  top: calc(var(--phone-bar-bottom, anchor(bottom)) + 8px);
 }
 .topic-header-compact {
   display: none;

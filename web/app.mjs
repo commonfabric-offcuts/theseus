@@ -2437,6 +2437,7 @@ let savedDossierHold = null, listEndHold = null, readingGesture = 0, dossierInte
 let scrollIntent = null;
 const newAbove = new Set();
 let newAboveButton = null;
+const measurePhoneBar = window.CSS?.supports('top: anchor(bottom)') === false;
 // A later gesture owns its own place (including More and keyboard navigation).
 // Reads/settlement have no gesture, so keep the acted identity until then.
 for (const kind of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
@@ -3333,6 +3334,13 @@ function jumpToNewArrival(list) {
 }
 
 function paintNewBelow() {
+  // This painter already runs on layout and scroll, even with only an upper
+  // offer. Older engines need the same moving edge as CSS anchor(bottom).
+  if (newAboveButton && !newAboveButton.hidden && measurePhoneBar && desktopTopicBar?.phone && desktopTopicBar.visible) {
+    const bottom = desktopTopicBar.bar.getBoundingClientRect().bottom + 'px';
+    const style = newAboveButton.style;
+    if (style.getPropertyValue('--phone-bar-bottom') !== bottom) style.setProperty('--phone-bar-bottom', bottom);
+  }
   if (!newBelowButton && !newBelow.size) return;
   const list = $('messages'), main = $('main');
   const available = canJumpNew(list) && (newBelow.size || main.hasAttribute('data-arrivals-merged'));
