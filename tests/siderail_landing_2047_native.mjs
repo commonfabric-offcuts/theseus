@@ -108,18 +108,27 @@ try {
       const hasUnread = choice !== 'latest';
       const topic = outcome.locator('a[data-topic-id="' + id + '"]');
       const star = outcome.locator('a[data-dossier-id="' + root + '"]');
+      const dot = topic.locator('.rail-pip[data-lands=unread]');
+      const count = star.locator('.unread-count');
+      const prepareUnread = async () => {
+        // The topic and its stars refresh independently. A star count alone
+        // does not mean the topic row has received the unread mark yet.
+        await mark(oldest, true);
+        await Promise.all([dot.waitFor(), count.waitFor()]);
+        return topic.getAttribute('data-href');
+      };
       const paths = [['topic', topic.locator('.topic-rail-title')], ['star', star.locator('.ol-dossier-words')]];
-      if (hasUnread) paths.push(['dot', topic.locator('.rail-pip[data-lands=unread]')], ['count', star.locator('.unread-count')]);
+      if (hasUnread) paths.push(['dot', dot], ['count', count]);
       if (choice === 'wait') paths.push(['ask', topic.locator('.rail-need')]);
       for (const [label, node] of paths) {
         await visit('t1');
-        if (hasUnread) await mark(oldest, true);
         await star.waitFor();
-        if (hasUnread) await star.locator('.unread-count').waitFor();
         const dossier = label === 'star' || label === 'count';
         const expected = ask ?? (hasUnread ? oldest : dossier ? newest : last);
         const rec = { width, choice, label, expected };
         report.visits.push(rec);
+        if (hasUnread) rec.topicLink = await prepareUnread();
+        if (choice === 'unread') assert.equal(rec.topicLink, '?topic=' + id + '&at=unread');
         // The old drawer cancels the native click on the off-row dot.
         // Capture the actual event so the control can test the rest of the rail.
         if (before && phone && label === 'dot') await node.evaluate(dot => {
@@ -152,8 +161,8 @@ try {
             // An unread jump consumes the mark. Restore the same input for
             // the second click without letting the open feed read it again.
             await visit('t1');
-            await mark(oldest, true);
-            await star.locator('.unread-count').waitFor();
+            rec.repeatTopicLink = await prepareUnread();
+            assert.equal(rec.repeatTopicLink, rec.topicLink);
           } else {
             await page.evaluate(() => window.scrollTo(0, window.scrollY ? 0 : document.body.scrollHeight));
             await show();
