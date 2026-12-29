@@ -607,7 +607,7 @@
    that draws a part of a card (the excerpt a finger reads, aim.css) shows it here, as no rule shows what is [hidden].
    A folded card in a dossier is a fixed 44px or 56px strip, so a part drawn would paint over the cards below (546). */
 .message-card[data-folded=true]{display:flex;align-items:baseline;gap:.5rem;min-height:2.75rem;padding:.3rem 1.15rem;cursor:pointer}
-.message-card[data-folded=true]>:not(.message-folded,.stack-head,[data-chat-bubble] > :is(.chat-surface,.message-author)){display:none!important}
+.message-card[data-folded=true]>:not(.message-folded,.stack-head){display:none!important}
 .message-folded{display:flex;align-items:baseline;gap:.5rem;min-width:0;width:100%;color:var(--muted);font-size:.85rem;font-weight:400;white-space:nowrap}
 .folded-author{flex:none;color:var(--ink);font-weight:650}
 /* Keep the complete sender in the row's accessible text while it gives the cue room. */
@@ -4097,6 +4097,10 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   &[data-folded=true] {
     gap:0;
     cursor:pointer;
+    /* Restore just the bubble and the run's byline over the folded-card
+       rule. The full preview and its controls must stay hidden on touch. */
+    & > .chat-surface { display:block!important; }
+    &:is([data-chat-run=only],[data-chat-run=first]) > .message-author:not([hidden]) { display:flex!important; }
     & > .message-folded {
       grid-column:3;
       grid-row:words;
