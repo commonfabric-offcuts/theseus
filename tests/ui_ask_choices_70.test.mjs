@@ -78,6 +78,21 @@ for (const displayRules of [[], ['break-out-paragraphs']]) test('2063 an address
   }
 });
 
+test('2063 a mention in a later sentence stays part of the question', () => {
+  const card = choiceHost();
+  const text = 'Check the plan? @alice should confirm?';
+  for (const prefix of ['', '@reader, ']) for (const displayRules of [[], ['break-out-paragraphs']]) {
+    const body = prefix + text;
+    const ask = { id: row.ask_id, body, question: { choice_rows: [{ ...row, text }] } };
+    const preview = paintCardWords(card, ask, cardWordOptions(ask, { revision: 4, displayRules }));
+    const marked = preview.querySelectorAll('strong');
+    assert.equal(marked.map(n => n.text).join(''), text);
+    assert.equal(drawnText(preview), body);
+    assert.equal(sourceSpan(marked[0]).start, prefix.length);
+    if (displayRules.length) assert.equal(sourceSpan(marked[1]).start, body.indexOf('@alice'));
+  }
+});
+
 test('2063 each displayed sentence gets only its share of a multi-sentence question', () => {
   const card = choiceHost();
   const body = 'Earlier.\r\n@reader,\r\nOne. Two? Three?\r\n@reader,\r\nAfter.';

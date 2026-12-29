@@ -1265,9 +1265,10 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
     // Display rules can split the paragraph into several mapped sentences.
     // Intersect the source range with this fragment before reading its links.
     const { start, end } = block.askQuestion;
-    const prefix = start > block.start ? block.words.indexAt(start)
-      : leadingAddresses.exec(block.words.text)?.[0].length ?? 0;
     const to = end < block.end ? block.words.indexAt(end) : block.words.text.length;
+    // An @name on a continuation belongs to the question.
+    const address = start === block.start ? leadingAddresses.exec(block.words.text)?.[0].length ?? 0 : 0;
+    const prefix = Math.min(to, start > block.start ? block.words.indexAt(start) : address);
     const question = block.words.slice(prefix, to);
     children = prefix ? inline(block.words.slice(0, prefix), false) : [];
     const words = inline(question, cut && to === block.words.text.length);
