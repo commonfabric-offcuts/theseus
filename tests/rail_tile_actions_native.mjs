@@ -192,19 +192,24 @@ try {
 
       const heading = second.locator('#topic-title');
       const conversationTitle = await heading.textContent();
+      const viewRoute = url => url.pathname === '/api/view';
+      const affected = ({ scope }) => scope?.kind === 'topic' && scope.id === otherTopic;
+      const denials = current.denials = [];
       const denyConversation = async route => {
         const { name, args } = route.request().postDataJSON();
-        if (name !== 'changes' || args.scope?.kind !== 'topic' || args.scope.id !== otherTopic)
-          return route.fallback();
+        // A denied window group falls back to a separate read for each scope.
+        if (name !== 'changes' || !(args.windows ?? [args]).some(affected)) return route.fallback();
+        denials.push(args.windows ? 'group' : 'topic');
         return route.fulfill({ json: { instance_id,
           error: { code: 'FORBIDDEN', message: 'Fixture access denied', retryable: false } } });
       };
-      await second.route('**/api/view', denyConversation);
+      await second.route(viewRoute, denyConversation);
       await setup({ method: 'agent_message', operation_id: 'conversation-access-' + label,
         topic_id: otherTopic, sender: 'person', whole_topic: true, body: 'Update while access is checked.' });
       await second.waitForFunction(() => document.querySelector('#topic-title')?.textContent === 'Topic unavailable');
       assert.equal(await otherTile.count(), 0);
-      await second.unroute('**/api/view', denyConversation);
+      await second.unroute(viewRoute, denyConversation);
+      assert.ok(denials.includes('topic'), 'the topic itself was denied');
       if (phone) await activate(second.locator('#things-close'));
       await activate(second.getByRole('button', { name: 'Retry updates' }));
       await second.waitForFunction(title => document.querySelector('#topic-title')?.textContent === title, conversationTitle);

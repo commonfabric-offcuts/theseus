@@ -148,7 +148,8 @@ try {
   }
 } finally {
   await browser?.close();
-  fixture.kill();
+  fixture.stdin.end();
   report.fixture = await exit;
   await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
 }
+assert.deepEqual(report.fixture, { code: 0, signal: null });

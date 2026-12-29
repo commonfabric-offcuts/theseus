@@ -133,18 +133,23 @@ try {
       await archivedRows.nth(23).waitFor({ state: 'attached' });
       if (phone) await activate(page.locator('#things-close'));
 
+      const viewRoute = url => url.pathname === '/api/view';
+      const affected = ({ scope }) => scope?.kind === 'topic' && scope.id === topic;
+      const denials = current.denials = [];
       const denyTopic = async route => {
         const { name, args } = route.request().postDataJSON();
-        if (name !== 'changes' || args.scope?.kind !== 'topic' || args.scope.id !== topic)
-          return route.continue();
+        // A denied window group falls back to a separate read for each scope.
+        if (name !== 'changes' || !(args.windows ?? [args]).some(affected)) return route.fallback();
+        denials.push(args.windows ? 'group' : 'topic');
         return route.fulfill({ json: { instance_id: instanceId,
           error: { code: 'FORBIDDEN', message: 'Fixture access denied', retryable: false } } });
       };
-      await page.route('**/api/view', denyTopic);
+      await page.route(viewRoute, denyTopic);
       await command({ method: 'agent_message', sender: 'fixture-notebook-agent', reply_to: unrelated,
         reply_without_quote: 'Fixture update to provoke the topic read.', body: 'Update during access check ' + label });
       await animateCount('#topic-title', 'Topic unavailable');
-      await page.unroute('**/api/view', denyTopic);
+      await page.unroute(viewRoute, denyTopic);
+      assert.ok(denials.includes('topic'), 'the topic itself was denied');
       assert.equal(await openRows.count(), 0, 'denied access removes the open rows');
       assert.equal(await archivedRows.count(), 0, 'denied access removes the archived rows');
 
@@ -182,7 +187,8 @@ try {
   }
 } finally {
   await browser?.close();
-  fixture.kill();
+  fixture.stdin.end();
   report.fixture = await exit;
   await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
 }
+assert.deepEqual(report.fixture, { code: 0, signal: null });
