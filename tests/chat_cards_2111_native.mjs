@@ -143,12 +143,46 @@ async function check(facts, width, look, scheme) {
     await card(ids.peerBubble).locator('.chat-surface').waitFor();
     result.returned = await stack.evaluate(measure, ids);
     checkLayout(result.returned);
-    await press(card(ids.ownCard).locator('.message-preview'));
+    // A touch on the author's own words opens Edit. Use the card's padding
+    // to inspect its toolbar without racing that transition.
+    const light = async row => {
+      await row.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      if (phone) await row.tap({ position: { x: 8, y: 60 } });
+      else await row.hover();
+    };
+    const own = card(ids.ownCard), peer = card(ids.peerCard);
+    await light(own);
     const toolbar = page.locator('.message-bar:visible');
     await toolbar.waitFor();
     result.tools = await toolbar.boundingBox();
-    assert.ok(result.tools.x >= -1 && result.tools.x + result.tools.width <= width + 1);
+    assert.ok(result.tools && result.tools.x >= -1 && result.tools.x + result.tools.width <= width + 1);
     await shot('tools');
+    const writing = async (row, field, phase) => {
+      await field.waitFor();
+      result[phase] = await row.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        const column = el.closest('.stack-replies').getBoundingClientRect();
+        return { left: rect.left, right: rect.right, end: column.right, overflow: el.scrollWidth - el.clientWidth };
+      });
+      await shot(phase);
+      const { left, right, end, overflow } = result[phase];
+      const start = !before && phase === 'reply' ? result.rest.peerBubble.visible.left : result.rest.column.left;
+      assert.ok(Math.abs(left - start) <= 1 && Math.abs(right - end) <= 1 && overflow <= 1, phase);
+    };
+    await press(toolbar.getByRole('button', { name: 'More for this message' }));
+    await press(page.getByRole('menuitem', { name: 'Edit', exact: true }));
+    const editor = own.locator('.message-edit-field[contenteditable=true]');
+    await writing(own, editor, 'edit');
+    await press(own.getByRole('button', { name: 'Cancel', exact: true }));
+    await editor.waitFor({ state: 'detached' });
+    await light(peer);
+    await press(peer.locator(':scope > .message-reactions [data-reply-pill]'));
+    const reply = peer.locator('.card-reply-composer').getByRole('textbox', { name: 'Reply', exact: true });
+    await writing(peer, reply, 'reply');
+    await press(peer.getByRole('button', { name: 'Close reply, keeping the writing' }));
+    await reply.waitFor({ state: 'hidden' });
+    result.closed = await stack.evaluate(measure, ids);
+    checkLayout(result.closed);
     assert.deepEqual(result.errors, []);
     result.passed = true;
   } catch (e) {

@@ -3998,6 +3998,11 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   min-width:0;
   margin-inline:var(--chat-gutter) auto;
   &[data-chat-card=own] { margin-inline:auto 0; }
+  /* Give writing tools the available row, keeping the sender's edge. */
+  &:is([data-card-edit],[data-card-reply]) {
+    width:calc(100% - var(--chat-gutter));
+    &[data-chat-card=own] { width:100%; }
+  }
   /* Offset the card's border so the face shares the bubble gutter. */
   &[data-chat-face]::before {
     inset-inline-start:calc(-1 * var(--chat-gutter) - 1px);

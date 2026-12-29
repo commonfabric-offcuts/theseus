@@ -15,7 +15,8 @@ In Chat, your own replies and their editor use the same black background
 and light text as your cards. Your direct messages stay green.
 Replies that stay as cards in Chat line up with the bubbles. Each other
 sender’s card has their initials beside it. Your cards sit on the right
-without a face. Each card ends the preceding run of bubbles.
+without a face. Each card ends the preceding run of bubbles. Editing or
+replying expands the card into the available space until you close the field.
 Your own Chat bubbles have no face or name. The first bubble in each
 run shows the time above its right edge. The bubbles use the space that a
 face occupies on the other side. Other speakers keep their name above
