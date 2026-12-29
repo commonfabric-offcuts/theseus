@@ -266,9 +266,9 @@ async function exercise(key, width, look) {
     }
     await panel.waitFor();
     assert.equal(await panel.locator('.for-you-list-row').count(), 0);
-    await fold.locator('h3').filter({ hasText: 'Coming up · 5' }).waitFor();
+    await fold.locator('h3 button[aria-expanded=true]').filter({ hasText: 'Coming up · 5' }).waitFor();
     assert.equal(await header.isHidden(), true);
-    assert.equal(await fold.locator('.snoozed-row').count(), 5);
+    assert.equal(await fold.locator('.snoozed-row:visible').count(), 5);
     await shot('all-snoozed');
     assert.deepEqual(report.commands.map(cmd => cmd.kind), ['ask.snooze', 'ask.unsnooze', 'ask.snooze',
       'ask.unsnooze', 'ask.snooze', 'ask.unsnooze', 'ask.snooze', 'ask.snooze']);

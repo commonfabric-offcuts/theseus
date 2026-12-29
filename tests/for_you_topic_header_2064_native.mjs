@@ -124,8 +124,9 @@ async function check(width, scenario, owner, ids) {
         await press(page.locator('.wh-upcoming-more').first());
       }
       const panel = page.locator(phone ? '#for-you-sheet[open]' : '.for-you-window[role=dialog]');
-      await panel.locator('.for-you-snoozed h3 button').filter({ hasText: 'Coming up · 5' }).waitFor();
-      assert.equal(await panel.locator('.for-you-snoozed .snoozed-row').count(), 5);
+      const fold = panel.locator('.for-you-snoozed');
+      await fold.locator('h3 button[aria-expanded=true]').filter({ hasText: 'Coming up · 5' }).waitFor();
+      assert.equal(await fold.locator('.snoozed-row:visible').count(), 5);
       assert.equal(await panel.locator('.for-you-list-row').count(), 0);
       if (!before) assert.equal(await chip.isHidden(), true);
       await shot('coming-up');
