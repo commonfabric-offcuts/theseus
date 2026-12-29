@@ -1235,6 +1235,34 @@ test('a change read while a session command is out is compared once it answers: 
   assert.equal(next.w.elsewhere, true, 'its resend answered: the change was above it');
 });
 
+test('a broken save preview keeps the field visible and journals and sends the edit once', async t => {
+  const doc = withDocument(t), host = doc.createElement('div');
+  const { w, core, store } = await opened();
+  let painted = 0, attempted = 0;
+  const view = new MessageEdit({ host, writing: w, doc, previewDrawn: () => painted++ });
+  view.field.value = 'Updated **plan**';
+  view.field.listeners.input();
+  await w.serial;
+  const writes = [], put = store.put;
+  store.put = row => { writes.push(copy(row)); return put(row); };
+  view.savingWords.replaceChildren = () => { attempted++; throw Error('preview unavailable'); };
+  const saving = view.save.onclick();
+  const repeated = view.save.onclick();
+  assert.equal(view.savingWords.hidden, true);
+  assert.equal(host.getAttribute('data-showing-save'), null);
+  assert.equal(view.field.value, 'Updated **plan**');
+  assert.equal(view.field.readOnly, true);
+  assert.equal(view.status.textContent, SAY.saving);
+  await Promise.all([saving, repeated]);
+  assert.equal(attempted, 1);
+  assert.equal(painted, 0);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(core.saves, [writes[0].pending]);
+  assert.deepEqual(store.at[1].pending, core.saves[0]);
+  assert.equal(w.state, 'saved');
+  assert.equal(core.current.body, 'Updated **plan**');
+});
+
 test('the edit mode paints each state: its words, its controls and what it says', async t => {
   const doc = withDocument(t);
   const host = doc.createElement('div'), ended = [];

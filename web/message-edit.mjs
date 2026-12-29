@@ -225,14 +225,19 @@ export class MessageEdit {
     const w = this.writing, state = w.state;
     if (ENDED.has(state)) { if (!this.ended) { this.ended = true; this.done(state); } return; }
     const preview = state === 'saving' ? w.pending?.args.body ?? w.result?.body : undefined;
-    const showingPreview = typeof preview === 'string';
+    if (state !== 'saving') this.previewFailed = false;
+    if (typeof preview === 'string' && !this.previewFailed && drawnText(this.savingWords) !== preview) {
+      // This paint runs before the journal write. On failure leave the typed
+      // words and saving status visible for the rest of this attempt.
+      try { formatWords(this.savingWords, preview, { editablePlain: Boolean(this.tools) }); }
+      catch { this.previewFailed = true; }
+    }
+    const showingPreview = typeof preview === 'string' && !this.previewFailed && drawnText(this.savingWords) === preview;
     const resuming = !showingPreview && !this.savingWords.hidden;
     if (showingPreview && this.savingWords.hidden) {
       const focus = this.doc.activeElement;
       this.restoreSaveFocus = focus === this.doc.body || this.host.contains(focus);
     }
-    if (showingPreview && drawnText(this.savingWords) !== preview)
-      formatWords(this.savingWords, preview, { editablePlain: Boolean(this.tools) });
     this.savingWords.hidden = !showingPreview;
     this.host.toggleAttribute('data-showing-save', showingPreview);
     if (this.chips) this.chips.inert = showingPreview;
