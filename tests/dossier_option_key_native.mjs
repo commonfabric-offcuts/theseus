@@ -37,11 +37,13 @@ try {
       const dossier = page.locator(`#messages .reply-stack[data-stack="${id}"]`);
       const card = dossier.locator('.message-card').first();
       await card.waitFor();
-      const preview = card.locator('.message-preview');
       const activate = locator => phone ? locator.tap() : locator.click();
-      if (phone) await preview.tap();
-      else await preview.hover();
-      await activate(page.locator('.message-bar:visible [data-act=more]'));
+      const more = page.locator('.message-bar:visible [data-act=more]');
+      if (phone) {
+        // Tapping our own words opens the editor. The header reveals the actions.
+        if (!await more.isVisible()) await card.locator('.message-author').tap();
+      } else await card.locator('.message-preview').hover();
+      await activate(more);
       await page.locator('.message-menu-list:visible').waitFor();
       assert.equal(await page.getByRole('menuitem', { name: 'Tags…', exact: true }).count(), 0);
       await page.screenshot({ path: join(out, label + '-menu.png'), animations: 'disabled' });
