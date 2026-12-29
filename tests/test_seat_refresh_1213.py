@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import signal
 import sqlite3
 import concurrent.futures
 from pathlib import Path
@@ -35,6 +36,204 @@ class RefreshCore(unittest.TestCase):
         return self.command('workspace.hosted_seat_refresh', {'seats': seats},
                             {'workspace_id': 'w1'},
                             {'workspace_revision': snapshot['workspace_revision']}, actor, op)
+
+    def invite_operator(self, name='Operator'):
+        result = self.command('workspace.agent_invite', {'name': name, 'harness': 'codex'},
+                              {'workspace_id': 'w1'}, {'workspace_revision': self.snapshot()['workspace_revision']})
+        self.assertEqual(result['status'], 'committed', result)
+        return result['result']['agent']['id']
+
+    def grant(self, agent, present=True, actor='owner', op=None):
+        return self.command('workspace.hosted_seat_refresh_delegate_set',
+                            {'actor_id': agent, 'present': present}, {'workspace_id': 'w1'}, actor=actor, op=op)
+
+    def grant_operator(self):
+        operator = self.invite_operator()
+        result = self.grant(operator)
+        self.assertEqual(result['status'], 'committed', result)
+        return operator
+
+    def clear_pending(self):
+        for item in self.pending()['items']:
+            self.assertTrue(self.ack(item['id'])['result']['acknowledged'])
+
+    def test_delegate_is_individual_and_owner_can_replace_and_revoke(self):
+        self.assertIsNone(self.snapshot()['delegate'])
+        agent = self.grant_operator()
+        other = self.invite_operator('Other operator')
+        self.assertEqual(self.command('agent_roles.set', {'roles': ['operate']}, {'actor_id': other},
+                                      {'role_revision': 0})['status'], 'committed')
+        def status(actor):
+            return self.store.view(actor, 'hosted_seat_refresh', {'workspace_id': 'w1', 'actor_ids': ['agent-a']})
+        self.assertEqual(status(agent)['delegate'], agent)
+        self.assertEqual(self.snapshot()['delegate'], agent)
+        for actor in ('agent-a', other, 'agent-b'):
+            self.assertEqual(status(actor)['error']['code'], 'FORBIDDEN')
+            self.assertEqual(self.refresh(actor=actor)['error']['code'], 'FORBIDDEN')
+        for actor in (agent, 'agent-a'):
+            self.assertEqual(self.grant(other, actor=actor)['error']['code'], 'FORBIDDEN')
+            self.assertEqual(self.grant(agent, False, actor)['error']['code'], 'FORBIDDEN')
+        self.assertEqual(self.grant(agent, 1)['error']['code'], 'INVALID_ARGUMENT')
+        self.assertEqual(self.grant('owner')['error']['code'], 'FORBIDDEN')
+        self.assertEqual(self.grant(other)['status'], 'committed')
+        self.assertEqual(status(agent)['error']['code'], 'FORBIDDEN')
+        self.grant(agent, False)  # A late revoke for the prior agent cannot revoke its successor.
+        self.assertEqual(status(other)['delegate'], other)
+        self.assertEqual(self.grant(other, False)['status'], 'committed')
+        self.assertIsNone(self.snapshot()['delegate'])
+        self.assertEqual(status(other)['error']['code'], 'FORBIDDEN')
+        self.assertEqual(self.refresh(actor=other)['error']['code'], 'FORBIDDEN')
+
+    def test_delegate_requires_current_ownership_and_membership_and_cannot_manage_seats(self):
+        agent = self.grant_operator()
+        self.store.register_actor('someone', 'human', 'Other owner')
+        for verb in ('retry', 'end'):
+            result = self.command('workspace.hosted_seat_' + verb, {},
+                                  {'workspace_id': 'w1', 'seat_request_id': 'seat-1'},
+                                  {'seat_revision': 1}, agent)
+            self.assertEqual(result['error']['code'], 'FORBIDDEN')
+        result = self.command('workspace.hosted_seat_add', {'name': 'Extra', 'role': 'Read'},
+                              {'workspace_id': 'w1'}, {'workspace_revision': self.snapshot()['workspace_revision']}, agent)
+        self.assertEqual(result['error']['code'], 'FORBIDDEN')
+        self.sql("UPDATE agent_invitations SET inviter_id='someone' WHERE agent_id=?", (agent,))
+        self.assertEqual(self.grant(agent)['error']['code'], 'FORBIDDEN')
+        self.assertEqual(self.refresh(actor=agent)['error']['code'], 'FORBIDDEN')
+        self.sql("UPDATE agent_invitations SET inviter_id='owner' WHERE agent_id=?", (agent,))
+        self.sql("DELETE FROM workspace_members WHERE workspace_id='w1' AND actor_id=?", (agent,))
+        self.assertEqual(self.grant(agent)['error']['code'], 'FORBIDDEN')
+        self.assertEqual(self.refresh(actor=agent)['error']['code'], 'FORBIDDEN')
+        self.assertEqual(self.grant(agent, False)['status'], 'committed')
+        self.assertIsNone(self.snapshot()['delegate'])
+
+    def test_delegate_does_not_return_after_rejoining_the_team_or_an_owner_handoff(self):
+        agent = self.grant_operator()
+        def change(kind, args, actor='owner'):
+            revision = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]
+            result = self.command('workspace.' + kind, args, {'workspace_id': 'w1'},
+                                  {'workspace_revision': revision}, actor)
+            self.assertEqual(result['status'], 'committed', result)
+        for present in (False, True):
+            change('member_set', {'actor_id': agent, 'present': present})
+        self.assertIsNone(self.snapshot()['delegate'])
+        self.assertEqual(self.grant(agent)['status'], 'committed')
+        self.store.register_actor('new-owner', 'human', 'New owner')
+        change('member_set', {'actor_id': 'new-owner', 'present': True})
+        change('owner_set', {'owner_id': 'new-owner'})
+        change('owner_set', {'owner_id': 'owner'}, 'new-owner')
+        self.assertIsNone(self.snapshot()['delegate'])
+
+    def test_delegate_idle_batch_is_atomic_exactly_once_and_excludes_self(self):
+        agent = self.grant_operator()
+        self.provision_other()
+        result = self.refresh(['agent-b', 'agent-a'], actor=agent)
+        self.assertEqual(result['status'], 'rejected', result)
+        self.assertEqual(result['error']['code'], 'HOSTED_SEAT_BUSY')
+        self.assertEqual(result['error']['message'], 'This seat has a turn open or messages waiting; refresh it when idle')
+        self.assertIsNone(self.snapshot(['agent-b'])['seats'][0]['intent'])
+        self.clear_pending()
+        self.store.provision_route_pin(self.g, agent, dict(self.dest, thread_id=str(uuid.uuid4())), owner_id='owner')
+        self.assertEqual(self.refresh([agent], actor=agent)['error']['code'], 'FORBIDDEN')
+        result = self.refresh(['agent-b', 'agent-a'], actor=agent, op='idle-refresh')
+        self.assertEqual(result['status'], 'committed', result)
+        self.assertEqual(self.refresh(['agent-b', 'agent-a'], actor=agent, op='idle-refresh'), result)
+        self.assertNotIn('codex_home', json.dumps(result))
+        self.assertEqual([i['trigger']['actor_id'] for i in result['result']['intents']], [agent, agent])
+        self.assertEqual(self.sql("SELECT count(*) FROM metadata WHERE key LIKE 'hosted_recovery_intent.v1:%'"), [(2,)])
+        self.assertEqual(self.store.runner_schedule(['agent-a'], queue_hint=True)['idle_refreshes'],
+                         {'agent-a': result['result']['intents'][1]['id']})
+
+    def test_delegate_open_turn_without_messages_refuses(self):
+        agent = self.grant_operator()
+        claim, turn = self.activity_turn('busy')
+        self.store.finish_wake(self.g, self.t, claim['claim_token'], 'handed', turn)
+        self.clear_pending()
+        self.assertEqual(self.refresh(actor=agent)['error']['code'], 'HOSTED_SEAT_BUSY')
+        self.assertIsNone(self.recovery()['intent'])
+
+    def test_delegate_rechecked_at_activation_and_old_grant_never_revives(self):
+        agent = self.grant_operator()
+        self.clear_pending()
+        for race in ('revoke', 'regrant', 'delivery', 'acknowledged', 'native', 'turn'):
+            with self.subTest(race=race):
+                self.assertEqual(self.grant(agent)['status'], 'committed')
+                self.assertEqual(self.refresh(actor=agent)['status'], 'committed')
+                intent = self.recovery()['intent']['id']
+                self.assertTrue(self.recovery('creating', intent_id=intent)['create'])
+                self.recovery('created', intent_id=intent, thread_id=str(uuid.uuid4()))
+                self.assertEqual(self.recovery('persisted', intent_id=intent)['intent']['phase'], 'prepared')
+                if race in ('revoke', 'regrant'):
+                    self.assertEqual(self.grant(agent, False)['status'], 'committed')
+                    if race == 'regrant':
+                        self.assertEqual(self.grant(agent)['status'], 'committed')
+                elif race == 'native':
+                    self.assertEqual(self.recovery('refresh_busy', intent_id=intent)['intent']['phase'], 'cancelled')
+                else:
+                    self.send_next()
+                    if race == 'acknowledged':
+                        self.clear_pending()
+                    if race == 'turn':
+                        claim, turn = self.activity_turn('late')
+                        self.store.finish_wake(self.g, self.t, claim['claim_token'], 'handed', turn)
+                        self.clear_pending()
+                self.assertEqual(self.recovery('activate', intent_id=intent)['intent']['phase'], 'cancelled')
+                self.assertEqual(self.store.read_route_pin('agent-a', self.dest)['destination'], self.dest)
+                self.assertFalse(self.store.runner_schedule(['agent-a'], queue_hint=True).get('idle_refreshes'))
+                self.clear_pending()
+
+    def test_delegate_foreign_host_control_denies_grant_and_access(self):
+        agent = self.grant_operator()
+        self.store.register_actor('someone', 'human', 'Other owner')
+        self.store.provision_route_pin(self.g, agent, dict(self.dest, thread_id=str(uuid.uuid4())), owner_id='someone')
+        self.assertEqual(self.grant(agent)['error']['code'], 'FORBIDDEN')
+        self.assertEqual(self.refresh(actor=agent)['error']['code'], 'FORBIDDEN')
+        self.assertIsNone(self.snapshot()['delegate'])
+
+    def test_delegate_stop_before_dispatch_cancels_on_guarded_read(self):
+        agent = self.grant_operator()
+        self.clear_pending()
+        self.assertEqual(self.refresh(actor=agent)['status'], 'committed')
+        self.command('agent.execution', {'desired': 'stopped'}, {'actor_id': 'agent-a'}, {'execution_revision': 1})
+        self.assertEqual(self.recovery()['intent']['phase'], 'cancelled')
+        self.assertFalse(self.store.runner_schedule(['agent-a'], queue_hint=True).get('idle_refreshes'))
+
+    def test_delegate_replaced_while_offline_keeps_old_journal_and_fences_late_start(self):
+        agent = self.grant_operator()
+        other = self.invite_operator('Successor')
+        self.clear_pending()
+        old = self.refresh(actor=agent)['result']['intents'][0]['id']
+        self.assertEqual(self.grant(other)['status'], 'committed')
+        replacement = self.refresh(actor=other)
+        self.assertEqual(replacement['status'], 'committed', replacement)
+        current = replacement['result']['intents'][0]['id']
+        self.assertNotEqual(current, old)
+        self.assertEqual(self.recovery('creating', intent_id=old)['status'], 'late')
+        self.assertEqual(self.recovery()['intent']['id'], current)
+        self.assertEqual(self.grant(other, False)['status'], 'committed')
+        owner = self.refresh()
+        self.assertEqual(owner['status'], 'committed', owner)
+        self.assertFalse(self.store.runner_schedule(['agent-a'], queue_hint=True).get('idle_refreshes'))
+        for intent in (old, current):
+            [(raw,)] = self.sql("SELECT value FROM metadata WHERE key=?", ('hosted_recovery_intent.v1:' + intent,))
+            self.assertEqual(json.loads(raw)['phase'], 'cancelled')
+        self.assertEqual(self.recovery()['intent']['id'], owner['result']['intents'][0]['id'])
+
+    def test_delegate_expired_batch_never_partly_supersedes_or_reuses_a_stale_generation(self):
+        agent = self.grant_operator()
+        self.provision_other()
+        self.clear_pending()
+        first = self.refresh(actor=agent)['result']['intents'][0]['id']
+        self.send_next()
+        self.clear_pending()
+        self.assertEqual(self.refresh(['agent-b'])['status'], 'committed')
+        result = self.refresh(['agent-a', 'agent-b'], actor=agent)
+        self.assertEqual(result['error']['code'], 'HOSTED_RECOVERY_IN_PROGRESS')
+        self.assertEqual(self.snapshot()['seats'][0]['intent']['phase'], 'ready')
+        [(raw,)] = self.sql("SELECT value FROM metadata WHERE key=?", ('hosted_recovery_intent.v1:' + first,))
+        self.assertEqual(json.loads(raw)['phase'], 'ready')
+        second = self.refresh(actor=agent)['result']['intents'][0]['id']
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.store.runner_schedule(['agent-a'], queue_hint=True)['idle_refreshes'],
+                         {'agent-a': second})
 
     def test_manual_request_is_exactly_once_without_qualifying_turns(self):
         pin = self.store.read_route_pin('agent-a', self.dest)
@@ -399,6 +598,141 @@ class CachedRefreshHost(unittest.TestCase):
         self.host.core.assert_not_called()
         self.host._settle.assert_called_once_with(self.work, 'unavailable', None, 'refresh_turn_open')
 
+    def test_delegate_stopped_control_never_acquires_the_dispatch_slot(self):
+        self.host.protected_homes = (self.thread.home,)
+        self.host.monotonic = lambda: 0
+        self.host.current = None
+        self.thread.control_stopped = True
+        self.thread.config.profile = SimpleNamespace(actor_id='one')
+        self.host.ensure_thread = mock.Mock()
+        self.host._read_recovery = mock.Mock(return_value=dict(self.intent, trigger={'grant_id': 'grant'}))
+        with mock.patch('aim_next.codex_host.replace', return_value=self.thread.config):
+            self.host.refresh_idle(self.thread.config, 'refresh')
+        self.host.ensure_thread.assert_not_called()
+        self.assertIsNone(self.host.current)
+        self.assertFalse(self.host._control_busy(self.thread))
+
+    def delayed_refresh(self, *, attached=True):
+        self.now = 0
+        self.host.monotonic = lambda: self.now
+        self.host.current = self.host.stop_started = self.host.replacing = None
+        self.host.stopping = False
+        self.host.protected_homes = (self.thread.home,)
+        self.thread.config.profile = SimpleNamespace(actor_id='one')
+        self.thread.attached = attached
+        self.peer = HostedThread('two', SimpleNamespace(destination={
+            'thread_id': 'peer', 'codex_home': self.thread.home}))
+        self.peer.active_turn = 'peer-turn'
+        self.host.threads[self.peer.id] = self.peer
+        self.child = SimpleNamespace(state='ready', pid=22, signals=set(), kill_at=None,
+                                     ready_waiters=[], quota_due=None, signal=mock.Mock(),
+                                     request=mock.Mock(), close_input=mock.Mock(), outbox=[],
+                                     waiting={}, quota_request=None, suspect=None)
+        self.host.children = {self.thread.home: self.child}
+        self.host._attach = mock.Mock()
+        del self.host._settle
+        self.host.settle = mock.Mock()
+        self.host._read_recovery = mock.Mock(return_value={
+            'id': 'refresh', 'phase': 'ready', 'trigger': {'grant_id': 'grant'}})
+        self.host.core.return_value = {'create': True}
+        with mock.patch('aim_next.codex_host.replace', return_value=self.thread.config), \
+             mock.patch('aim_next.codex_host.thread_settings', return_value={'developerInstructions': ''}), \
+             mock.patch('aim_next.codex_host.recovery_fingerprint', return_value='f' * 64):
+            self.host.refresh_idle(self.thread.config, 'refresh')
+        self.assertEqual(self.host.current.refresh_id, 'refresh')
+        self.now = 1
+        self.host.apply_controls({'one': {'desired': 'stopped'}})
+
+    def test_delegate_stop_during_thread_start_spares_shared_child_and_peer_turn(self):
+        self.delayed_refresh()
+        self.assertEqual(self.child.request.call_args[0][0], 'thread/start')
+        started = self.child.request.call_args[0][2]
+        self.assertTrue(self.host._control_busy(self.thread))  # End must still drain.
+        deadline = self.host.next_deadline()
+        self.now = 6
+        self.host.advance_deadlines()
+        self.child.signal.assert_not_called()
+        self.assertEqual(self.child.state, 'ready')
+        self.assertEqual(self.peer.active_turn, 'peer-turn')
+        self.assertEqual(deadline, 20)
+        # The delayed native answer can update its cancelled journal only.
+        self.host.core.return_value = {'intent': dict(self.intent, phase='cancelled')}
+        with mock.patch('aim_next.route_pins._destination'), \
+             mock.patch('aim_next.codex_host.recovery_fingerprint', return_value='f' * 64):
+            started({'thread': {'id': 'candidate'}}, None)
+        self.assertEqual(self.host.core.call_args[0][3], 'created')
+        self.assertEqual(self.child.request.call_count, 1)
+        self.assertIsNone(self.host.current)
+        self.assertIsNone(self.host.next_deadline())
+        self.assertIs(self.host.threads['old'], self.thread)
+        self.host.settle.assert_not_called()
+
+    def test_delegate_stop_during_attach_and_after_expiry_never_terminates_peer(self):
+        self.delayed_refresh(attached=False)
+        self.host._attach.assert_called_once_with(self.thread)
+        self.child.outbox = [b'pending']
+        self.now = 21
+        self.host.advance_deadlines()
+        self.assertIsNone(self.host.current)
+        self.assertIsNone(self.host.next_deadline())
+        self.assertTrue(self.host._control_busy(self.thread))
+        self.host.advance_deadlines()
+        self.child.signal.assert_not_called()
+        self.assertEqual(self.peer.active_turn, 'peer-turn')
+        self.host._attach_failed(self.thread, 'unavailable')
+        self.assertFalse(self.host._control_busy(self.thread))
+        self.child.request.assert_not_called()
+
+    def test_delegate_stop_keeps_ordinary_waiters_and_delivery_deadlines(self):
+        self.delayed_refresh(attached=False)
+        self.assertEqual(self.host.next_deadline(), 20)
+        self.host.ensure_thread(self.thread, mock.Mock(), mock.Mock())
+        self.assertEqual(self.host.next_deadline(), 6)
+        self.host._attach_failed(self.thread, 'unavailable')
+        self.assertIsNone(self.host.next_deadline())
+        self.host.current = self.work  # Real delivery awaiting its turn/start reply.
+        self.assertEqual(self.host.next_deadline(), 6)
+
+    def test_delegate_stop_still_interrupts_and_escalates_a_real_turn(self):
+        self.delayed_refresh()
+        self.thread.active_turn = 'real-turn'
+        self.host.apply_controls({'one': {'desired': 'stopped'}})
+        self.assertEqual(self.child.request.call_args[0][:2],
+                         ('turn/interrupt', {'threadId': 'old', 'turnId': 'real-turn'}))
+        self.assertEqual(self.host.next_deadline(), 6)
+        self.now = 6
+        self.host.advance_deadlines()
+        self.child.signal.assert_called_once_with(signal.SIGTERM)
+
+    def test_delegate_unloaded_reconcile_keeps_the_request_for_retry(self):
+        self.intent['trigger'] = {'kind': 'seat_refresh', 'grant_id': 'grant'}
+        self.work.refresh_id = self.work.reconciled_recovery = 'refresh'
+        self.host._read_recovery = mock.Mock(return_value=self.intent)
+        self.host._refresh_busy = mock.Mock()
+        for status in ('notLoaded', 'systemError'):
+            self.thread.status = status
+            self.host._prepare(self.work)
+            self.host._refresh_busy.assert_not_called()
+            self.host._settle.assert_called_with(self.work, 'unavailable', None, 'refresh_turn_open')
+
+    def test_delegate_native_activity_cancels_instead_of_waiting(self):
+        self.thread.active_turn = 'racing'
+        self.intent['trigger'] = {'kind': 'seat_refresh', 'grant_id': 'grant'}
+        with mock.patch('aim_next.codex_host.recovery_fingerprint', return_value='f' * 64):
+            self.host._recover_thread(self.work, self.intent)
+        self.host.core.assert_called_once_with('hosted_recovery', 'one', self.thread.config.destination,
+                                               'refresh_busy', {'intent_id': 'refresh'}, 'f' * 64)
+
+    def test_delegate_stale_schedule_cannot_send_or_take_an_owner_request(self):
+        self.work.refresh_id = 'refresh'
+        self.host._send = mock.Mock()
+        self.host._recover_thread = mock.Mock()
+        for successor in (None, self.intent, dict(self.intent, id='different', trigger={'grant_id': 'new'})):
+            self.host._read_recovery = mock.Mock(return_value=successor)
+            self.host._prepare(self.work)
+        self.host._recover_thread.assert_not_called()
+        self.host._send.assert_not_called()
+
     def test_native_turn_start_during_candidate_check_blocks_pin_change(self):
         def request(work, method, params, handler):
             self.assertEqual((method, params['threadId']), ('thread/resume', 'candidate'))
@@ -594,6 +928,42 @@ class RefreshHost(HostCase):
         starts = [row['in']['params'] for row in self.wire() if row.get('in', {}).get('method') == 'thread/start']
         self.assertEqual(len(starts), 2)
         self.assertEqual(starts[-1]['config']['mcp_servers'], servers)
+
+    def test_delegate_cli_idle_switch_starts_no_turn_then_handles_next_real_delivery(self):
+        from aim_next.profile import write_profile
+        self.act('workspace.create', {'id': 'w1', 'title': 'Idle refresh', 'team': [AGENT]}, {})
+        state = self.store.view('lead', 'workspace', {'workspace_id': 'w1'})['workspace']
+        operator = self.act('workspace.agent_invite', {'name': 'Operator', 'harness': 'codex'},
+                            {'workspace_id': 'w1'}, {'workspace_revision': state['version']})['agent']['id']
+        profile = self.lead_profile.parent / 'operator.json'
+        write_profile(profile, self.db, self.store.instance_id, operator, binding=self.binding)
+
+        def cli(who, *args):
+            answer = subprocess.run([str(self.cli), '--profile', str(who), *args],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(answer.returncode, 0, answer.stdout + answer.stderr)
+            return answer.stdout
+
+        grant = ('seat-refresh-delegate', 'w1', operator)
+        request = ('seat-refresh', 'w1', AGENT)
+        runner = self.runner()
+        runner.event('host_resume', thread=self.thread)
+        self.assertIn('Granted seat refresh for %s in w1' % operator, cli(self.lead_profile, *grant))
+        self.assertIn(operator, cli(profile, *request, '--status'))
+        first = cli(profile, *request, '--operation', 'idle-switch')
+        replaced = runner.event('host_thread_replaced')
+        self.assertEqual(replaced['requested_by'], operator)
+        self.assertEqual(replaced['old_thread'], self.thread)
+        self.assertIn(replaced['intent'], first)
+        self.assertEqual(cli(profile, *request, '--operation', 'idle-switch'), first)
+        self.assertEqual(self.sql('SELECT count(*) FROM wake_attempts'), [(0,)])
+        self.assertEqual(self.fake_state()['threads'][replaced['new_thread']]['turns'], [])
+        self.assertIn('Revoked seat refresh for %s in w1' % operator, cli(self.lead_profile, *grant, '--off'))
+        self.open_topic('First real notice after idle switch')
+        runner.event('host_turn_end', status='completed', thread=replaced['new_thread'])
+        self.assertEqual(self.fake_state()['threads'][self.thread]['turns'], [])
+        self.assertFalse(self.pending())
+        self.stopped_cleanly(runner)
 
     def test_zero_pending_intent_waits_for_real_delivery_then_intercepts_it(self):
         self.act('workspace.create', {'id': 'w1', 'title': 'Idle refresh', 'team': [AGENT]}, {})
