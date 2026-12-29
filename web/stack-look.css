@@ -1809,22 +1809,22 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
    break before Changes. Reserve both widths without publishing either one.
    The byline can also have a previous, longer date. Size that cell to today's
    time while keeping its actual text and the existing history control. */
-#messages .message-card:has(> .message-edit-in-card[data-showing-save]) > .message-author:not(.message-window-header) {
-  &:not(:has(.message-edited)) {
+#messages .message-card > .message-author:not(.message-window-header)[data-edit-reservation] {
+  &[data-edit-reservation="first"] {
     & .message-edit-revision-space::before {
       content:"·\00a0revised " var(--edit-time);
       visibility:hidden; margin-inline-start:.25em;
     }
     &::after { content:"Changes"; visibility:hidden; }
   }
-  & .message-edited:not(:has(.message-changes-toggle)) {
+  &[data-edit-reservation="revised"] .message-edited {
     display:inline-grid; vertical-align:baseline;
     &::after { grid-area:1/1; content:"·\00a0revised " var(--edit-time); visibility:hidden; white-space:nowrap; }
     & > span { grid-area:1/1; contain:inline-size; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   }
 }
 .message-edit-history-button,
-#messages .message-card:has(> .message-edit-in-card[data-showing-save]) > .message-author:not(.message-window-header):not(:has(.message-edited))::after {
+#messages .message-card > .message-author:not(.message-window-header)[data-edit-reservation="first"]::after {
   display:inline-block; margin-inline-start:.45rem; font-size:.78rem;
 }
 .message-edit-history-button{color:var(--ink);text-decoration:underline;text-underline-offset:.14em;cursor:pointer}

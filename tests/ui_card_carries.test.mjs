@@ -231,13 +231,36 @@ test('the first pending revision shares its line with the star, including on an 
     };
     draw(false);
     draw(true);
+    assert.equal(author.dataset.editReservation, 'first');
     const tail = author.querySelector('.message-header-tail');
     assert.deepEqual(parts(tail), ['message-edit-revision-space', 'card-star']);
     assert.equal(tail.children[0].getAttribute('aria-hidden'), 'true');
     assert.equal(Boolean(author.querySelector(':scope > .message-time')), sent !== null);
     assert.equal(author.querySelector('.message-edited'), null);
     draw(false);
+    assert.equal(author.dataset.editReservation, undefined);
     assert.equal(author.querySelector('.message-edit-revision-space'), null);
     assert.equal(author.querySelectorAll('.card-star').length, 1);
   }
+});
+
+test('a repeated edit reserves the revised time only while saving and leaves the changes toggle alone', t => {
+  const author = withDocument(t).createElement('div');
+  const draw = (reserveRevision, struck = false) =>
+    paintAuthor(author, 'Avery', 1234, false, true, null, { reserveRevision, struck, shown: () => true });
+  draw(false);
+  assert.equal(author.dataset.editReservation, undefined);
+  const mark = author.querySelector('.message-edited');
+  draw(true);
+  assert.equal(author.dataset.editReservation, 'revised');
+  assert.equal(author.querySelector('.message-edited'), mark, 'the byline can keep the same nodes');
+  draw(false);
+  assert.equal(author.dataset.editReservation, undefined);
+  draw(true, true);
+  assert.ok(author.querySelector('.message-changes-toggle'));
+  assert.equal(author.dataset.editReservation, undefined);
+  draw(true);
+  assert.equal(author.dataset.editReservation, 'revised');
+  draw(false);
+  assert.equal(author.dataset.editReservation, undefined);
 });

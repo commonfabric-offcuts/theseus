@@ -254,7 +254,12 @@ export function carriesNode(doc, carries, marks = carryMarks(carries)) {
 export function paintAuthor(author, name, sent, marked, edited = false, carries = null, changes = null, principal = null) {
   const marks = carryMarks(carries);
   const revisedAt = cardRevisionTime(changes?.item);
+  // A previous revision already has its own time and history. Leave a
+  // changes toggle at its natural width so its press target stays intact.
   const reserve = !edited && Boolean(changes?.reserveRevision);
+  if (reserve) author.dataset.editReservation = 'first';
+  else if (changes?.reserveRevision && !changes.struck) author.dataset.editReservation = 'revised';
+  else if (author.dataset.editReservation) delete author.dataset.editReservation;
   const shows = JSON.stringify([marks, name, principal, sent, sent === null ? null : shownTime(sent),
     marked, edited, changes?.struck, changes?.shown(), revisedAt, reserve]);
   if (author.dataset.shows === shows) {

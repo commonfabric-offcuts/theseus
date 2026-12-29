@@ -9613,7 +9613,7 @@ async function showCardEditor(id, point, surface, clock) {
           const attachments = writing.pending?.args.attachments ?? shown.attachments;
           session.preview = body === null ? null : { body, attachments };
           const author = card.querySelector(':scope > .message-author');
-          if (author && !wasEdited(shown)) paintCardAuthor(author, shown);
+          if (author) paintCardAuthor(author, shown);
           // A list, photo or long edit can split or join a run of bubbles.
           if (card.closest('.reply-stack[data-view=chat] .stack-replies')) {
             const bubble = card.dataset.chatBubble;

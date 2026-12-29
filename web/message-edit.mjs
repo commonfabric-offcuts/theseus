@@ -216,8 +216,14 @@ export class MessageEdit {
     writing.changed = () => this.paint();
     this.paint();
   }
+  releaseRevisionSpace() {
+    if (!this.byline) return;
+    this.byline.style.removeProperty('--edit-time');
+    delete this.byline.dataset.editReservation;
+    this.byline = null;
+  }
   dispose() {
-    this.byline?.style.removeProperty('--edit-time');
+    this.releaseRevisionSpace();
     this.cancelReveal?.();
     this.marks?.dispose();
     this.mentions?.dispose();
@@ -252,7 +258,7 @@ export class MessageEdit {
     this.savingWords.hidden = !showingPreview;
     this.host.toggleAttribute('data-showing-save', showingPreview);
     if (this.chips) this.chips.inert = showingPreview;
-    if (resuming) this.byline?.style.removeProperty('--edit-time');
+    if (resuming) this.releaseRevisionSpace();
     if (starting || resuming) {
       // Layout work must never prevent the journal write or receipt lookup.
       try { this.previewLayout?.(starting ? preview : null, this.savingWords); } catch {}

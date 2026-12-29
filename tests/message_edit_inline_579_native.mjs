@@ -107,6 +107,13 @@ async function captureSaveDisplay(page, origin, topic, key, edits) {
     const confirmed = await frame('confirmed', preview);
     return { editing, confirmed, toolbarMotion: Math.abs(confirmed.top - editing.top) };
   }
+  const checkReservation = async expected => {
+    const actual = await card.locator(':scope > .message-author').evaluate(author => ({
+      reservation: author.getAttribute('data-edit-reservation'),
+      hasTime: Boolean(author.style.getPropertyValue('--edit-time')),
+    }));
+    assert.deepEqual(actual, { reservation: expected, hasTime: expected !== null });
+  };
   const prior = edits.length;
   const held = await holdCommand(page, 'message.edit', { loseReply: 'manual' });
   const since = Date.now();
@@ -123,6 +130,7 @@ async function captureSaveDisplay(page, origin, topic, key, edits) {
     await held.sent;
     await pending.waitFor();
     done = await frame('done', pending);
+    await checkReservation('first');
     await checkPlan(pending, 'Friday');
     assert.equal(await card.locator('.message-edited, .message-edit-history-button').count(), 0,
       'a first save cannot show a revision or Changes before confirmation');
@@ -134,6 +142,7 @@ async function captureSaveDisplay(page, origin, topic, key, edits) {
     held.release();
   }
   await retry.waitFor();
+  await checkReservation(null);
   assert.equal(await page.locator('#page-notices .command-check').count(), 0, 'only the editor offers retry');
   assert.equal(await retry.evaluate(node => node === document.activeElement), true);
   await frame('retry', field);
@@ -149,6 +158,7 @@ async function captureSaveDisplay(page, origin, topic, key, edits) {
     await pending.waitFor();
     assert.equal(await page.locator('#page-notices .command-check').count(), 0);
     retrying = await frame('retrying', pending);
+    await checkReservation('first');
   } finally { receiptGate.resolve(); }
   await field.waitFor({ state: 'detached' });
   assert.ok(held.reads > blocked, 'Retry reads the receipt for this operation again');
@@ -157,6 +167,7 @@ async function captureSaveDisplay(page, origin, topic, key, edits) {
   await card.locator(':scope > .message-author .message-edited time').waitFor();
   await card.locator(':scope > .message-author .message-edit-history-button').waitFor();
   const confirmed = await frame('confirmed', preview);
+  await checkReservation(null);
   for (const heldFrame of [done, retrying]) {
     const delta = heldFrame === done ? confirmed.cardTop - done.cardTop : 0;
     const detail = JSON.stringify({ done, retrying, confirmed });
@@ -219,6 +230,7 @@ async function captureSaveDisplay(page, origin, topic, key, edits) {
     assert.ok(row.image && row.image.every((v, i) => Math.abs(v - frames[0].image[i]) <= 1));
   }
   await frame('again-confirmed', preview);
+  await checkReservation(null);
   return { editing, done, retrying, confirmed, blocked, reads: held.reads, frames, shownMs: shown[0].at_ms, toolbarMotion: Math.abs(done.top - editing.top) };
 }
 
