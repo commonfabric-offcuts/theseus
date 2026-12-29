@@ -307,6 +307,7 @@ test('2098 topic menu clears matching overrides, including an already checked ex
   assert.equal(matchesDefault({ ...opening, dossier_overrides: { view: 'cards', count: null } }, { count: null }, settings), true);
   const choices = defaultChoices(paging.preferences, value => selected.push(value));
   assert.deepEqual(choices.filter(c => c.checked).map(c => c.key), ['new-cards', 'recent-15']);
+  assert.deepEqual(choices.map(choice => choice.glyph), ['stack', 'conversation', 'latest', 'latest', 'latest', 'latest']);
   for (const choice of choices) choice.act();
   assert.deepEqual(selected, [{ view: null }, { count: 5 }, { count: 7 }, { count: null }, { count: 30 }]);
   const request = defaultRequest(paging, selected[0], 'instance', { authority_id: 'a', authority_epoch: 2 }, () => 'op');

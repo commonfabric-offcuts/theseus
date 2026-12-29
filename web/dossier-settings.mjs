@@ -29,9 +29,10 @@ export function defaultChoices({ default_view, reply_count, dossier_overrides, d
   };
   return [
     ...views.map(view => ({ key: 'new-' + view, label: view === 'chat' ? 'New dossiers as Chat' : 'New dossiers as Cards',
-      checked: view === default_view, act: () => choose('view', view, default_view) })),
+      glyph: view === 'chat' ? 'conversation' : 'stack', checked: view === default_view,
+      act: () => choose('view', view, default_view) })),
     ...counts.map(count => ({ key: 'recent-' + count, label: 'Show ' + count + ' recent replies in Chat',
-      checked: count === reply_count, act: () => choose('count', count, reply_count) })),
+      glyph: 'latest', checked: count === reply_count, act: () => choose('count', count, reply_count) })),
   ];
 }
 

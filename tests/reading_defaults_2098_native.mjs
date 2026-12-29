@@ -17,7 +17,7 @@ let browser, serial = 0;
 const stack = root => '#messages > .reply-stack[data-dossier="' + root + '"]';
 async function exercise({ origin, agent, actor }, look) {
   const topic = 'reading-' + look;
-  const row = { look, openings: [], writes: [], tails: [] };
+  const row = { look, openings: [], writes: [], tails: [], navigation: [] };
   report.cases.push(row);
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'The garden' }] });
   const post = async (body, root) => {
@@ -37,7 +37,15 @@ async function exercise({ origin, agent, actor }, look) {
       isMobile: phone, reducedMotion: 'reduce', colorScheme: look === 'black' ? 'dark' : 'light' });
     devices.push(page);
     page.setDefaultTimeout(6500);
-    page.on('pageerror', error => report.errors.push(String(error)));
+    let reloading = false;
+    page.on('pageerror', error => {
+      // WebKit reports requests cancelled by navigation as access checks.
+      const viewError = origin + '/api/view due to access control checks.';
+      const message = error.message.replace(/^Fetch API cannot load /, '');
+      if (engine === 'webkit' && reloading && (message === viewError || message === viewError.slice('http:/'.length)))
+        row.navigation.push({ width, error: error.message });
+      else report.errors.push(String(error));
+    });
     await page.addInitScript(theme => {
       localStorage.setItem('theseus-look', theme);
       window.readingFrames = {};
@@ -69,6 +77,7 @@ async function exercise({ origin, agent, actor }, look) {
       await press(page.locator('#settings-open'));
       await press(panel.locator('[data-section="Reading"]'));
       await button('newDossiers', view).waitFor();
+      assert.match(await panel.locator('.prefs-footer').textContent(), /Dossier defaults sync across devices/);
       const keys = await panel.locator('[aria-label=Reading] .pref-row').evaluateAll(rows => rows.map(r => r.dataset.pref));
       assert.deepEqual(keys.slice(keys.indexOf('paragraphs'), keys.indexOf('paragraphs') + 3),
         ['paragraphs', 'newDossiers', 'chatReplies']);
@@ -102,11 +111,16 @@ async function exercise({ origin, agent, actor }, look) {
       const item = label => menu.getByRole('menuitemcheckbox', { name: label, exact: true });
       await menu.waitFor();
       assert.equal(await item(checked).getAttribute('aria-checked'), 'true');
+      if (!row.menu) {
+        await page.screenshot({ path: join(out, look + '-' + width + '-menu.png') });
+        row.menu = await menu.innerText();
+      }
       await write(item(choice), 'dossier_defaults.set', args);
       await menu.waitFor({ state: 'hidden' });
     };
     const reload = async expected => {
-      await page.reload();
+      reloading = true;
+      try { await page.reload(); } finally { reloading = false; }
       await ready();
       for (const root of Object.keys(expected)) await page.locator(stack(root)).waitFor();
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
