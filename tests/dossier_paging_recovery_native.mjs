@@ -96,21 +96,45 @@ try {
       for (const name of ['topic_open_dossiers', 'dossier_archive'])
         assert.ok(reads.some(read => read.name === name && read.cursor), name + ' must page with a cursor');
 
+      const header = page.locator('#open-dossiers-count'), popup = page.locator('#open-dossiers-popup[open]');
       if (!phone) {
-        await openRows.nth(1).focus();
-        await page.keyboard.press('Shift+ArrowDown');
-        await page.keyboard.press('Shift+F10');
         const menu = page.getByRole('menu', { name: '2 dossiers selected' });
-        await menu.waitFor();
-        assert.equal(await menu.getByRole('menuitem', { name: /^Tags/ }).count(), 0);
+        const selection = selected.locator('[data-open-dossier][aria-selected=true]');
+        const expectPair = async () => {
+          assert.equal(await rail.getAttribute('aria-multiselectable'), 'true');
+          assert.equal(await rail.locator('[data-dossier-selection-count]').getAttribute('data-dossier-selection-count'), '2 selected');
+          assert.deepEqual(await selection.evaluateAll(rows => rows.map(row => row.dataset.openDossier)), allOpen.slice(1, 3));
+        };
+        const openSelectionMenu = async () => {
+          await openRows.nth(1).focus();
+          await page.keyboard.press('Shift+ArrowDown');
+          await expectPair();
+          await page.keyboard.press('Shift+F10');
+          await menu.waitFor();
+          assert.equal(await menu.getByRole('menuitem', { name: /^Tags/ }).count(), 0);
+        };
+        const endSelection = async () => {
+          await page.keyboard.press('Escape');
+          assert.equal(await rail.getAttribute('aria-multiselectable'), null);
+          assert.equal(await rail.locator('[aria-selected], [data-dossier-selection-count]').count(), 0);
+          await rail.locator('.things-selection-bar').waitFor({ state: 'hidden' });
+        };
+        await openSelectionMenu();
         await page.keyboard.press('Escape');
         await menu.waitFor({ state: 'hidden' });
-        await page.keyboard.press('Escape');
-        await rail.locator('.things-selection-bar').waitFor({ state: 'hidden' });
+        await expectPair();
+        await endSelection();
+
+        await openSelectionMenu();
+        // The first outside click dismisses the menu without opening the header popup.
+        await activate(header);
+        await menu.waitFor({ state: 'hidden' });
+        assert.equal(await popup.count(), 0);
+        await expectPair();
+        await endSelection();
       }
 
       if (phone) await activate(page.locator('#things-close'));
-      const header = page.locator('#open-dossiers-count'), popup = page.locator('#open-dossiers-popup[open]');
       await activate(header);
       await popup.locator('[data-open-dossier="' + unrelated + '"]').waitFor();
       assert.equal(await header.textContent(), headerCount);

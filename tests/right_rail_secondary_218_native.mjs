@@ -690,6 +690,8 @@ try {
     assert.equal(batches.at(-1).target.operation_id, firstStar);
     assert.equal(batches.at(-1).kind, 'stack.batch_undo');
     await page.getByText('Put back the dossier set.', { exact: true }).waitFor();
+    assert.equal(await undo.count(), 0);
+    await expectSelection(3);
     await page.locator(`#messages .message-card[data-id="${ids[1]}"]`).focus();
     await unfoldBy(() => page.keyboard.press('Meta+z'));
 

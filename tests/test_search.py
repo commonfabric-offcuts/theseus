@@ -377,6 +377,33 @@ class SearchCase(ReaderCase):
             cursor = {'more': page['more']}
         self.assertIsNone(cursor['more'])
 
+    def test_topic_dossier_results_end_after_last_page_for_each_reader(self):
+        root = self.post('Greenhouse inspection')
+        matched_reply = self.post('Greenhouse invoice', reply_to=root)
+        schedule = self.post('Greenhouse schedule')
+        self.participation('other-reader', True)
+
+        first = self.group('greenhouse', topic_id='t1', limit=1)
+        self.assertEqual(first['total'], 2)
+        self.assertEqual([row['id'] for row in first['results']], [schedule])
+        self.assertIsNotNone(first['more'])
+        second = self.group('greenhouse', topic_id='t1', limit=1, more=first['more'])
+        self.assertEqual([row['id'] for row in second['results']], [root])
+        self.assertEqual(second['results'][0]['match']['message_id'], matched_reply)
+        self.assertIsNone(second['more'])
+
+        for reader in ('other-reader', 'agent-a'):
+            with self.subTest(reader=reader):
+                hits = self.group('greenhouse', reader, topic_id='t1')
+                self.assertEqual([row['id'] for row in hits['results']], [schedule, root])
+                self.assertEqual(hits['results'][1]['match']['message_id'], matched_reply)
+                self.assertIsNone(hits['more'])
+                for row in hits['results']:
+                    self.assertNotIn('tags', row)
+                    self.assertNotIn('more_tags', row)
+        self.assertEqual(self.group('inspection', 'other-reader', topic_id='t1')['total'], 1)
+        self.assertEqual(self.group('summer', topic_id='t1')['total'], 0)
+
     def test_groups_dossier_matches_and_uses_a_scoped_cursor(self):
         a = self.post('Garden violet')
         b = self.post('Garden violet', reply_to=a)
@@ -388,6 +415,7 @@ class SearchCase(ReaderCase):
         next_page = self.group('garden viol', limit=1, more=cursor)
         self.assertEqual(next_page['total'], 2)
         self.assertEqual([hit['id'] for hit in next_page['results']], [a])
+        self.assertIsNone(next_page['more'])
         hit = next_page['results'][0]
         self.assertEqual(hit['match']['count'], 2)
         self.assertEqual(hit['match']['message_id'], b)
