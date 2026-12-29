@@ -32,7 +32,7 @@ function bounds(home) {
     height: Math.min(...tiles.map(tile => tile.getBoundingClientRect().height)),
     lines: Math.max(...labels.map(label => label.getBoundingClientRect().height / parseFloat(getComputedStyle(label).lineHeight))),
     borders: ['.knowledge-home-head', '.knowledge-search-field', '.topic-wiki-choice', '.knowledge-new-wiki',
-      '.knowledge-all-facts', ...(find('.outcome-tag') ? ['.outcome-tag'] : [])].map(sel => css(sel).borderTopWidth),
+      '.knowledge-all-facts'].map(sel => css(sel).borderTopWidth),
     overflow: document.documentElement.scrollWidth - innerWidth,
   };
 }
@@ -150,10 +150,8 @@ try {
       await add.waitFor();
       await facts.waitFor();
       await home.locator('.knowledge-summary').filter({ hasText: /facts · [34] wikis/ }).waitFor();
-      if (outcome) {
-        await home.locator('.outcome-tag').first().waitFor();
-        await home.locator('.outcome-knowledge-page-row').first().waitFor();
-      } else await tell.waitFor();
+      if (outcome) await home.locator('.outcome-knowledge-page-row').first().waitFor();
+      else await tell.waitFor();
       result.assets = await verifyPencilBuild(page, build);
       await page.evaluate(() => document.fonts.ready);
       await page.screenshot({ path: join(output, key + '.png'), animations: 'disabled', fullPage: true });
@@ -163,6 +161,7 @@ try {
         assert.ok(layout.facts.bottom <= layout.materials.top);
         assert.equal(layout.shadow, 'none');
       } else {
+        assert.equal(await home.locator('#outcome-knowledge-tags, .outcome-tag').count(), 0);
         assert.match(layout.summary, outcome ? /^3 facts · 4 wikis$/ : /^3 facts · 3 wikis$/);
         assert.ok(layout.search.bottom <= layout.shelf.top && layout.shelf.bottom <= layout.materials.top);
         assert.ok(layout.materials.bottom <= layout.facts.top + 1);
@@ -198,6 +197,7 @@ try {
         await page.getByRole('button', { name: '‹ Wikis', exact: true }).click();
         await long.waitFor();
         assert.ok(await long.evaluate(el => el === document.activeElement));
+        assert.deepEqual(result.reads.filter(name => name === 'dossier_topic_tags' || name === 'dossier_tag_names'), []);
       }
       assert.deepEqual(result.errors, []);
       console.log(key, layout.summary, layout.widths.length, 'tiles');
