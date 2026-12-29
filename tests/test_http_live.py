@@ -10,7 +10,6 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
-import tempfile
 import textwrap
 import threading
 import time
@@ -22,6 +21,7 @@ from aim_next import live as live_module
 from aim_next import server as server_module
 from aim_next.effects_watch import WatchError
 from aim_next.server import create_server
+from live_feed_fixture import LiveFeedDirectory
 
 
 class LiveClient:
@@ -69,7 +69,8 @@ class LiveStreamTests(unittest.TestCase):
     """GET /api/live: a WebSocket message per new commit number, over real files and a real native watch."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = LiveFeedDirectory()
+        self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name).resolve()
         self.db = self.root / "records.sqlite3"
         self.authority = self.root / "authority.json"
@@ -85,8 +86,14 @@ class LiveStreamTests(unittest.TestCase):
         self.server = create_server(lambda: Store(self.db, "isolated-test", expected_binding=self.binding),
                                     "isolated-test", "test-human", self.root, token="live-session",
                                     live=(self.db, (self.authority,), streams) if live else None)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
+        self.tmp.remember(self.server.live_feed)
+        try:
+            self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+            self.thread.start()
+        except BaseException:
+            # shutdown() needs a running serve_forever loop.
+            self.server.server_close()
+            raise
 
     def stop(self):
         self.server.shutdown()
@@ -95,11 +102,12 @@ class LiveStreamTests(unittest.TestCase):
         self.assertFalse(self.thread.is_alive())
 
     def tearDown(self):
-        for connection in self.connections:
-            connection.close()
-        if self.thread.is_alive():
-            self.stop()
-        self.tmp.cleanup()
+        try:
+            for connection in self.connections:
+                connection.close()
+        finally:
+            if self.thread.is_alive():
+                self.stop()
 
     def open(self, token="live-session", origin=None, protocols=None, upgrade=True, headers=None):
         """A live WebSocket, or the JSON refusal (status, body) when the server refuses one.
@@ -747,7 +755,8 @@ class LiveStreamTests(unittest.TestCase):
                 stopper.join()
         # The read the lock held ends when the lock goes, and the feed's thread
         # then closes its watch and its stop pipe.
-        feed.thread.join()
+        feed.thread.join(5)
+        self.assertFalse(feed.thread.is_alive(), "live read outlived the released writer")
         self.assertIsNone(feed.watch)
         for descriptor in (feed.stop_read, feed.stop_write):
             with self.assertRaises(OSError):
