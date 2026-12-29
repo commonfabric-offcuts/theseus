@@ -1024,7 +1024,11 @@ export class OutlineRail {
     const wantsHere = handles.route?.kind === 'workspace' &&
       (wants('cards') || wants('topics') && (!dirty?.topicWorkspaces || dirty.topicWorkspaces.has(here)));
     const first = wantsHere ? this.outcomes.get(here) : null;
-    const firstRead = first ? await (handles.outcomeTopics ? this.cardsFor(first).load() : this.loadTopics(first)) : true;
+    // Only these two loads can share a root page. The cards normally finish
+    // before the outline starts, so sharing just pending requests is insufficient.
+    const sharedRoot = wantsHere && handles.outcomeTopics ? {} : null;
+    const loadCards = outcome => this.cardsFor(outcome).load(false, false, 'initial', sharedRoot);
+    const firstRead = first ? await (handles.outcomeTopics ? loadCards(first) : this.loadTopics(first)) : true;
     if (!mine()) return true;
     this.starting = false;
     const following = this.following, previous = following?.ids;
@@ -1085,7 +1089,7 @@ export class OutlineRail {
     const reads = [];
     // A restored snapshot may omit this outcome until the workspace list arrives.
     const revealed = wantsHere && !first && handles.outcomeTopics ? this.outcomes.get(here) : null;
-    if (revealed) reads.push(this.cardsFor(revealed).load());
+    if (revealed) reads.push(loadCards(revealed));
     // A directly reached outcome can be readable without being in the
     // person's workspaces list. Its provisional outline row owns its topics too.
     for (const item of this.shownItems()) {
@@ -1097,7 +1101,7 @@ export class OutlineRail {
       if (!replay && (!this.isOpen(item.id) || !shownUnder(this.filter, item, this.following))) continue;
       const outcome = this.outcome(item);
       if (outcome === first && !handles.outcomeTopics) continue;
-      reads.push(this.loadTopics(outcome));
+      reads.push(this.loadTopics(outcome, item.id === here ? sharedRoot : null));
     }
     const settled = await Promise.all(reads.map(read => Promise.resolve(read).catch(() => false)));
     const landing = swipeLanding(this.doc?.defaultView);
@@ -2132,18 +2136,24 @@ export class OutlineRail {
         this.tree.soon();
         this.scheduleSnapshot();
       },
-      read: async (args, openingTrigger, current) => {
+      read: async (args, openingTrigger, current, sharedRoot) => {
         let conversation;
+        const rootQuery = query => query.workspace_id === outcome.id && query.scope === 'root' &&
+          query.order_scope === 'level' && query.build === false && query.limit > 0 && Object.keys(query).length === 5;
         const view = async (name, query) => {
           if (!current()) throw new Superseded();
           let handles = this.handles;
           if (handles?.topicRail === outcome.rail && handles?.topicReadAllowed?.() === false) throw Error('The runtime changed. Review saved writing before reloading.');
-          // Feed the opening page through the same list, Conversation, folder and
-          // ownership checks as a network response. Never seed the folder tree.
-          if (cards && name === 'workspace_topics' && query.scope === 'root' && query.order_scope === 'level' &&
-              query.build === false && query.limit === PAGE && Object.keys(query).length === 5) {
-            const opening = handles?.takeOpeningTopics?.(query.workspace_id);
-            if (opening) return opening;
+          // Only cards consume the opening. The matching outline read still
+          // validates Conversation, folder structure and paging for itself.
+          if (name === 'workspace_topics' && rootQuery(query)) {
+            if (cards && query.limit === PAGE) {
+              const opening = handles?.takeOpeningTopics?.(query.workspace_id);
+              if (opening) return opening;
+            } else if (!cards && sharedRoot && !outcome.rail?.selected) {
+              const page = sharedRoot.match?.(outcome, query.limit);
+              if (page) return page;
+            }
           }
           const background = openingTrigger === 'folder-sync';
           const answer = await displayRead(() => (handles ??= this.handles)?.api, name, query,
@@ -2156,7 +2166,19 @@ export class OutlineRail {
         const read = query => readTopicList(view, query, value => { conversation = value; });
         const firstRoot = args.scope === 'root' && !args.cursor && !args.done && !args.archived;
         const selected = firstRoot && !cards && outcome.rail?.selected;
-        let answer = await read(canFileCurrent(selected) ? { ...args, selected_topic_id: selected.id } : args);
+        const page = read(canFileCurrent(selected) ? { ...args, selected_topic_id: selected.id } : args);
+        if (cards && sharedRoot && rootQuery(args) && !outcome.rail?.loading && !outcome.rail?.selected) {
+          // Keep the full first response, including a legacy Conversation lookup.
+          // A disclosure, edit or replacement in between needs its own read.
+          const rail = outcome.rail, epoch = rail?.epoch ?? 0, serial = rail?.serial ?? 0;
+          const card = this.cardRail, nextRead = card.serial + 1;
+          sharedRoot.match = (owner, limit) => {
+            if (owner !== outcome || args.limit !== limit || !current() || card.pages.readAt > nextRead) return null;
+            if (rail && owner.rail !== rail) return null;
+            return owner.rail.epoch === epoch && owner.rail.serial === serial ? page : null;
+          };
+        }
+        let answer = await page;
         if (firstRoot) {
           if (answer.folders_truncated === true) {
             const { scope, order_scope, ...flat } = args;
@@ -2339,9 +2361,9 @@ export class OutlineRail {
     const rail = folder ? outcome?.folders.rows.get(folder)?.rail : outcome?.rail;
     return rail?.rowItems.get(row);
   }
-  loadTopics(outcome) {
+  loadTopics(outcome, sharedRoot = null) {
     const rail = this.ownRail(outcome);
-    return this.handles?.topicRail === rail && this.replayTopic !== rail ? Promise.resolve(true) : rail.load();
+    return this.handles?.topicRail === rail && this.replayTopic !== rail ? Promise.resolve(true) : rail.load(false, false, 'initial', sharedRoot);
   }
   // The outcomes in the outline: those listed, and the outcome being read
   // even before the list is read, or when it is not one the list holds (a

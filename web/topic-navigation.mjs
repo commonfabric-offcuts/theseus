@@ -1147,7 +1147,7 @@ export class TopicRail {
   // reads its list from the start, as a reload does. Settles true when the
   // lists were read, false when they were not. more is true for the first
   // list's More, or the list whose More or line was pressed.
-  load(more = false, asked = more !== false, openingTrigger = 'initial') {
+  load(more = false, asked = more !== false, openingTrigger = 'initial', sharedRoot = null) {
     const target = more === true ? this.lists[0] : more || null, first = target !== null && !target.pages.started;
     if (this.loading) {
       if (target && (!first || target.reading)) return this.loading;
@@ -1158,6 +1158,7 @@ export class TopicRail {
       this.queued ??= this.loading.then(() => {
         const again = this.queuedAsked, trigger = this.queuedTrigger;
         this.queued = null; this.queuedAsked = false; this.queuedTrigger = null;
+        // A queued refresh may follow a newer commit. It must read its own root.
         return this.load(false, again, trigger);
       });
       return this.queued;
@@ -1178,7 +1179,7 @@ export class TopicRail {
       const scoped = folder ? { folder_id: folder } : this.rootScope &&
         (mode === 'root' || list === this.lists[0] && !args.cursor) ? { scope: 'root' } : {};
       const order = this.levelOrder && (folder || scoped.scope) ? { order_scope: 'level' } : {};
-      const answer = await this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...scoped, ...order, ...args }, openingTrigger, current);
+      const answer = await this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...scoped, ...order, ...args }, openingTrigger, current, sharedRoot);
       if (!this.rootScope || folder) return answer;
       const outlineScope = answer.outline_scope ?? (scoped.scope ? 'root' : 'flat');
       if (list === this.lists[0] && !args.cursor) mode = outlineScope;
