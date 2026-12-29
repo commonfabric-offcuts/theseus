@@ -986,10 +986,10 @@ function makeTools(doc) {
     if (event.button !== 0 || !doc.documentElement.hasAttribute('data-touch-card-tools')) return;
     const cover = tools.parentElement?.querySelector(':scope > .dossier-cover.scroll-in-place');
     // A touch sends mousedown between pointerup and click. Moving focus
-    // off the cover (or the chevron on a bare dossier) in that gap clips
-    // the selected tools before WebKit delivers the click.
+    // off the cover or selected tab in that gap clips the buttons before
+    // WebKit delivers the click, even when we ignore a quick second tap.
     if (cover?.contains(doc.activeElement) ||
-        (event.target.closest?.('[data-tool=update]') && tools.parentElement?.contains(doc.activeElement))) event.preventDefault();
+        (event.target.closest?.('[data-tool=update], [data-tool=archive]') && tools.parentElement?.contains(doc.activeElement))) event.preventDefault();
   });
   for (const name of ['reply', 'archive', 'menu', 'keep']) {
     const button = element(doc, 'button', 'stack-tool'); button.type = 'button'; button.dataset.tool = name;
