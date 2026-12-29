@@ -817,6 +817,14 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   color: inherit;
   padding: 12px;
 }
+/* A long list of outcomes can make the draft taller than the phone.
+   Keep the card below the pinned tabs and let its contents scroll. */
+.topic-agents-page .team-card[data-agent-draft] {
+  align-self: start;
+  max-block-size: calc(var(--vv-height, 100dvh) - var(--topic-bar-clearance, 48px) - 1.5rem);
+  overflow-y: auto;
+  scroll-padding-block: .75rem;
+}
 /* Dark tinted cards keep their light accent. Black uses its own neutral accent. */
 @media (prefers-color-scheme: light) {
   .team-card.team-agent-card.agent-creation-card { --accent: inherit; }
@@ -1004,6 +1012,52 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   text-transform: none;
 }
 .topic-roster-toggle:is(:hover, :focus-visible) { background: var(--row-hover); color: var(--knowledge-ink); }
+.topic-roster-summary, .topic-roster-faces { display: flex; align-items: center; }
+.topic-roster-faces { gap: 5px; }
+.topic-roster-faces[data-divider]::after {
+  content: '';
+  block-size: 1.15rem;
+  border-inline-end: 1px solid var(--line);
+  margin-inline-start: 4px;
+}
+.topic-roster-faces .topic-roster-picture { width: 26px; height: 26px; border-radius: 6px; }
+.topic-roster-faces .topic-roster-picture[data-person] {
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 13%, var(--panel));
+}
+.topic-roster-faces .topic-roster-picture.own-pill {
+  background: #000;
+  color: #e0e8e5;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+.topic-roster-shortcut {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--knowledge-muted);
+}
+.topic-roster-shortcut > span {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  border: 1.5px dashed;
+  border-radius: 6px;
+  font: 700 1rem/1 system-ui, sans-serif;
+}
+.topic-roster-shortcut[data-add=person] > span { border-radius: 50%; }
+.topic-roster-shortcut:disabled { opacity: .6; cursor: default; }
+.topic-roster-shortcut:enabled:is(:hover, :focus-visible) > span,
+.topic-roster-chip[aria-disabled=false]:is(:hover, :focus-visible) {
+  border-style: solid;
+  color: var(--knowledge-ink);
+}
+.topic-agent-roster :is(.topic-roster-summary, .topic-roster-shortcut, .topic-roster-preview)[hidden] { display: none; }
 .topic-roster-heading[data-pick-topic-agents] > button {
   margin-inline-start: auto;
   min-block-size: 1.75rem;
@@ -1028,10 +1082,56 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   margin: 0;
   padding: .55rem .4rem .45rem;
 }
-.topic-agent-roster .topic-roster-disclosure { padding: 0; min-inline-size: 0; }
+.topic-roster-disclosure {
+  grid-column: 1 / -1;
+  flex: 0 0 100%;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: .35rem;
+  border-radius: .45rem;
+}
+.topic-agent-roster .topic-roster-disclosure > h3 { flex: none; padding: 0; }
+/* Wrapped names can use the whole next line, including the space under the heading. */
+.topic-roster-preview { display: contents; }
+.topic-roster-chip, .topic-roster-more {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  min-width: 44px;
+  max-width: 100%;
+  padding: .12rem .6rem;
+  color: var(--knowledge-muted);
+  background: transparent;
+  font-size: .8rem;
+  line-height: 1.2;
+  border: 1.5px dashed;
+  border-radius: 2rem;
+}
+.topic-agent-roster .topic-roster-chip {
+  position: relative;
+  box-sizing: border-box;
+  min-block-size: 26px;
+  margin-block: 9px;
+}
+/* The 44 px target stays inside its own row even when the names wrap. */
+.topic-roster-chip::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  block-size: 44px;
+}
+.topic-roster-cross { font-weight: 750; }
+.topic-roster-name { color: var(--knowledge-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topic-roster-chip[aria-disabled=true] { opacity: .6; cursor: default; }
+.topic-roster-more { border: 0; }
+.topic-roster-more:is(:hover, :focus-visible) { color: var(--knowledge-ink); text-decoration: underline; }
 .topic-roster-other {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: .45rem;
   width: 100%;
   min-width: 0;
@@ -1053,7 +1153,6 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   transition: transform 300ms cubic-bezier(.3,.7,.2,1);
 }
 :is(.topic-roster-other, .topic-roster-toggle)[aria-expanded=true] .topic-roster-chevron { transform: rotate(90deg); }
-.topic-roster-preview,
 .topic-roster-state {
   min-inline-size: 0;
   max-inline-size: 100%;
@@ -1194,7 +1293,10 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   white-space: nowrap;
 }
 @media (max-width: 760px), (pointer: coarse), (hover: none) {
-  .topic-roster-toggle, .topic-roster-heading[data-pick-topic-agents] > button { min-block-size: 44px; }
+  .topic-roster-toggle, .topic-roster-heading[data-pick-topic-agents] > button,
+  .topic-roster-other, .topic-roster-more { min-block-size: 44px; align-items: center; }
+  .topic-roster-summary { flex-basis: 100%; padding-inline-start: .25rem; }
+  .topic-roster-disclosure { column-gap: .25rem; }
   .topic-agent-roster .knowledge-shelf { padding: .65rem .5rem .55rem; }
   .topic-agent-roster .knowledge-resource-group { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; }
   .topic-agent-roster .knowledge-resource-group > :is(h3, .topic-roster-none) { grid-column: 1 / -1; }

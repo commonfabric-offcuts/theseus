@@ -2,6 +2,7 @@ import { showFeed, showWorkspace, showSheetCards, chooseSheetAction, pageAction,
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { sameNotebookButtons } from './notebook_button_geometry.mjs';
+import { notebookMenuPressChecks } from './notebook_menu_press_native.mjs';
 import { notebookPageTitle1159Checks } from './notebook_page_title_1159_native.mjs';
 
 // A Notebook page in the composer over the feed (item 396, docs/decks.md "Where it opens"), in the real browser
@@ -73,7 +74,7 @@ export const sheetHead = p => p.evaluate(`(()=>{const d=document.querySelector('
     small:touch?controls.filter(q=>q.r-q.x<43.5||q.b-q.y<43.5).map(q=>q.name+' '+Math.round(q.r-q.x)+'×'+Math.round(q.b-q.y)):[],
     cut:words&&words.scrollWidth>words.clientWidth+1?words.textContent:null,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
 
-export async function notebookSheetChecks({ check, page, until, control, view, facts, shot }) {
+export async function notebookSheetChecks({ check, page, until, control, view, facts, shot, observations, engine }) {
   await notebookPageTitle1159Checks({ check, page, until, control, view, facts, shot });
   const SHEET = sheet, PAGE = sheetPage;
   // What the sheet shows: whether it is open as a Notebook page, whether it is on screen (drawn, and a press on its
@@ -1512,5 +1513,8 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
       }
     });
     await p.close();
+  });
+  if (engine === 'webkit') await notebookMenuPressChecks({
+    check, page, until, control, view, facts, shot, observations, listed, card, prepareTile, cardsBody, tap,
   });
 }
