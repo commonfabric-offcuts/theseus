@@ -445,6 +445,38 @@ Its Record opens in the window, groups named exchanges and keeps a visible
 reading anchor in the window's scroller. A popped-out message window keeps
 its own Earlier replies control.
 
+In an open feed dossier, a message addressed to the reader stays whole until
+the reader folds it, individually or with Fold through. Reading, marking
+read, reacting and replying leave it whole. Messages by the reader, messages
+to everyone or to others, and withdrawn, removed or withheld messages keep
+their usual treatment. Folding the message returns it to the ordinary rules
+for runs, one-line rows and the Record.
+
+The feed checks the current addressees and personal folds on each draw. It
+keeps these cards out of folded runs and shows them even under a settled
+exchange. They do not enter the set of cards kept for the visit just because
+they address the reader. The rule is limited to paged topic and conversation
+feeds that supply `headerUnread`. Closing the dossier, viewing Only new,
+centering a dossier or using a separate dossier window turns the rule off.
+Dossiers beside the centered one also use their ordinary selection.
+
+An arrival still files read cards in the same order. In an open dossier the
+Record counts only the messages it hides. Opening it puts whole addressed
+replies in their time slots among the earlier messages, including replies
+also held by a star or a note. When an arrival would file only addressed
+cards that must stay whole, it creates no new Record. A new reply to a
+settled exchange stays visible under its heading without expanding the other
+members. The dossier keeps its earlier-replies row, and closing it shows
+the first and newest messages.
+An existing Record still updates. If it hides nothing, the “··· earlier
+replies” row still offers any older history waiting to load.
+
+Sending a reply leaves the dossier open while it holds such a card. This
+also applies for the rest of this visit if an arrival reached the dossier
+while it held one. The extra visible cards can change whether the page
+defers the fold to hold the reading position. That layout decision must
+not change what happens on send.
+
 The visible reading position holds as those earlier cards fade for 140 ms
 and their space closes over 260 ms. On a phone, when a reply arrives at
 a framed dossier whose opening is in view, the feed holds that opening
