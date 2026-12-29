@@ -61,6 +61,50 @@ test('pinned rows keep their own order, destinations and focus through badge cha
   assert.equal(opened.length, 4);
 });
 
+test('Show fewer keeps focus across badge refreshes and only Show all focuses the ninth pin', async () => {
+  const { pins, rows, doc, opened } = setup();
+  await pins.load();
+  for (const unread of [4, 5]) {
+    pins.more.focus();
+    await pins.more.onclick();
+    assert.equal(doc.activeElement, pins.list.querySelectorAll('button')[8]);
+    pins.more.focus();
+    rows[0] = { ...rows[0], unread };
+    await pins.load();
+    assert.match(pins.list.querySelector('button').getAttribute('aria-label'), new RegExp(unread + ' new'));
+    assert.equal(doc.activeElement === pins.more, true, 'a new reply must not redirect Enter to pin nine');
+    await doc.activeElement.onclick();
+    assert.deepEqual(opened, []);
+    assert.equal(pins.list.children.length, 8);
+  }
+});
+
+test('a whisper removes unverified pins immediately and a fresh read restores the expanded list', async () => {
+  const { TopicPins } = await import('../web/topic-pins.mjs');
+  const { pins, opened } = setup();
+  const strip = Object.assign(Object.create(TopicPins.prototype), {
+    topicId: 'current', rows: new Map(), schedule() {},
+    railChanged: lost => pins.invalidate(lost),
+  });
+  await pins.load();
+  await pins.more.onclick();
+  pins.visible = () => false;
+  for (let cycle = 0; cycle < 2; cycle++) {
+    const stale = pins.list.querySelectorAll('button')[8];
+    strip.changed({ resource_kind: 'whisper', resource_id: 'another' });
+    assert.ok(pins.section.hidden);
+    assert.equal(pins.list.children.length, 0);
+    await stale.onclick();
+    assert.deepEqual(opened, []);
+    await pins.load();
+    assert.equal(pins.list.children.length, 11);
+    assert.equal(pins.more.textContent, 'Show fewer');
+  }
+  pins.clear();
+  await pins.load();
+  assert.equal(pins.list.children.length, 8, 'retiring the rail resets expansion');
+});
+
 test('permission loss and retirement discard already painted rows and late replies', async () => {
   let resolve;
   const { pins, rows, opened } = setup(() => new Promise(done => { resolve = done; }));

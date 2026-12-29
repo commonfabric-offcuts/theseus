@@ -127,12 +127,15 @@ try {
         await buttons.nth(8).waitFor();
         assert.equal(await buttons.count(), 9);
         await section.getByRole('treeitem', { name: 'Show fewer', exact: true }).waitFor();
-        await press(more);
-        await section.getByRole('treeitem', { name: 'Show all 9', exact: true }).waitFor();
+        await more.focus();
         await post('harbor', 'Trip update ' + visit, first);
         const expected = (await view('rail_pins')).items[1];
         await page.waitForFunction(n => document.querySelectorAll('#things .rail-pins li button')[1]
           ?.getAttribute('aria-label').includes(n + ' new'), expected.unread);
+        assert.equal(await buttons.count(), 9);
+        assert.ok(await more.evaluate(button => document.activeElement === button), 'reply must leave Enter on Show fewer');
+        await page.keyboard.press('Enter');
+        await section.getByRole('treeitem', { name: 'Show all 9', exact: true }).waitFor();
         assert.deepEqual(await ids(), before);
         if (!visit) {
           await buttons.first().scrollIntoViewIfNeeded();

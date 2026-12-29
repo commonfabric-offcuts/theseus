@@ -32,22 +32,24 @@ export class RailPins {
     this.more.dataset.railPin = 'more';
     this.more.onclick = () => {
       if (!this.current() || this.loading) return;
-      if (!this.error) this.expanded = !this.expanded;
-      return this.load();
+      const expanding = !this.error && !this.expanded;
+      if (!this.error) this.expanded = expanding;
+      return this.load({ expanding });
     };
     this.section.append(label, this.list, this.more);
   }
 
-  clear() {
+  clear({ keepExpansion = false } = {}) {
     this.cancel?.();
     this.cancel = this.request = null;
     this.dirty = false;
-    this.expanded = false;
+    if (!keepExpansion) this.expanded = false;
     this.paint([], 0);
   }
 
   invalidate(lost = false) {
-    if (lost) this.clear();
+    // Revalidate access before showing any pins, preserving only the reader's display choice.
+    if (lost) this.clear({ keepExpansion: true });
     this.dirty = true;
     this.shown();
   }
@@ -60,7 +62,7 @@ export class RailPins {
     });
   }
 
-  async load() {
+  async load({ expanding = false } = {}) {
     if (!this.current() || this.loading) return;
     const request = this.request = {};
     const still = () => this.request === request && this.current();
@@ -98,17 +100,17 @@ export class RailPins {
       if (items.length !== (this.expanded ? total : Math.min(folded, total)))
         throw Error('Pinned rows are incomplete.');
     } catch (error) {
-      if (still()) this.paint([], 0, !['authority', 'forbidden', 'resync'].includes(readFailure(error).kind));
+      if (still()) this.paint([], 0, { error: !['authority', 'forbidden', 'resync'].includes(readFailure(error).kind) });
       return;
     } finally {
       this.section.removeAttribute('aria-busy');
       this.loading = false;
       if (this.dirty) this.shown();
     }
-    this.paint(items, total);
+    this.paint(items, total, { expanding });
   }
 
-  paint(items, total, error = false) {
+  paint(items, total, { error = false, expanding = false } = {}) {
     const previous = this.doc.activeElement, next = new Map();
     for (const row of items) {
       const id = key(row), message = row.kind === 'message';
@@ -141,7 +143,7 @@ export class RailPins {
     this.more.hidden = total <= folded && !error;
     this.more.textContent = error ? 'Pinned rows did not load. Try again.' : this.expanded ? 'Show fewer' : 'Show all ' + total;
     this.more.setAttribute('aria-expanded', String(Boolean(this.expanded)));
-    if (previous === this.more && this.expanded && items.length > folded)
+    if (expanding && previous === this.more && items.length > folded)
       this.list.children[folded].querySelector('button').focus();
     else if (previous?.isConnected && this.list.contains(previous) && previous !== this.doc.activeElement)
       previous.focus({ preventScroll: true });
