@@ -23,7 +23,7 @@ async function committed(request) {
 async function holdCommand(page, kind, { loseReply = false } = {}) {
   const resume = Promise.withResolvers();
   let operation, receiptGate, reads = 0, block = loseReply === 'manual';
-  if (loseReply) await page.route('**/api/view*', route => {
+  if (loseReply) await page.route('**/api/view*', async route => {
     const view = route.request().postDataJSON();
     // Losing the response alone lets CommandChecks recover the real receipt.
     // For manual Retry, also lose only this edit's automatic receipt checks.
