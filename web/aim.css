@@ -246,8 +246,9 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
   --pointer-lit-field:var(--light-field,color-mix(in srgb,var(--accent) 22%,var(--paper)));
   --reader-lit-ink:var(--ink);
 }
+:root { --own-message-ink: #e0e8e5; }
 .message-card.own-message {
-  --ink: #e0e8e5;
+  --ink: var(--own-message-ink);
   --muted: #9aaba8;
   --accent: #79c7ab;
   --message-card-surface: #000;
@@ -1509,6 +1510,10 @@ button.sent-file-tile{display:inline-flex;flex-direction:column;justify-content:
 button.sent-file-tile:hover{border-color:var(--muted)}
 .sent-file-tile .file-kind{display:flex;align-items:center;gap:.25rem;font-size:.68rem;letter-spacing:.06em}
 .sent-file-tile .file-kind svg{width:14px;height:14px;flex:none;color:var(--muted)}
+@media (prefers-color-scheme: light) {
+  /* The file tile stays light on a black card. Its glyph shares the label's ink. */
+  :root[data-look=paper] .message-card.own-message:not(.dm-bubble) .sent-file-tile .file-kind svg { color:inherit; }
+}
 .sent-file-tile .file-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
   width:100%;white-space:normal;font-size:.75rem;line-height:1.25;overflow-wrap:anywhere}
 .tile{min-height:2.5rem;padding:.35rem .9rem;border-radius:1.2rem;font-size:.85rem}
@@ -2171,6 +2176,9 @@ textarea.message-edit-field:focus-visible{outline:none}
 
 .feed-fence-controls{position:relative;z-index:2;height:0;pointer-events:none}
 .feed-fence-copy{position:fixed;inset-inline-end:auto;transform:none;z-index:2}
+@media (prefers-color-scheme: light) {
+  :root[data-look=paper] .feed-fence-copy.fence-copy[data-own-message] { --ink:var(--own-message-ink); }
+}
 .feed-fence-copy[hidden]{display:none}
 .feed-fence-copy.fence-copy:is([data-hover],:hover,:focus-visible),.feed-fence-copy[data-label="Copy failed"]{opacity:1;pointer-events:auto;color:var(--tip-ink);background:var(--tip-bg)}
 .feed-fence-copy.inline-code-copy:is([data-editable][data-hover],:focus-visible){opacity:1;pointer-events:auto}

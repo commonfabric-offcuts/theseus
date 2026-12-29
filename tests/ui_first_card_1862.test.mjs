@@ -136,7 +136,9 @@ test('1862 repeated inline and fenced Copy controls share clip reads and never m
   const calls = [], anchors = [];
   let edge = 100, inert = false;
   const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
-  const card = { dataset: { id: 'm' }, getBoundingClientRect() { calls.push('card'); return rect(0, 0, 400, 300); } };
+  const classes = new Set(['own-message']);
+  const card = { dataset: { id: 'm' }, classList: { contains: name => classes.has(name) },
+    getBoundingClientRect() { calls.push('card'); return rect(0, 0, 400, 300); } };
   const preview = { getBoundingClientRect() { calls.push('preview'); return rect(0, 0, 400, edge); } };
   const layer = { append() {}, addEventListener() {}, remove() {} };
   doc.createElement = () => layer;
@@ -146,10 +148,11 @@ test('1862 repeated inline and fenced Copy controls share clip reads and never m
   };
   for (let i = 0; i < 12; i++) {
     const bounds = () => { calls.push('anchor'); return rect(12, 10 + i * 10, 100, 20); };
-    const anchor = { ownerDocument: doc, classList: { add() {}, contains: cls => cls === 'md-code' && i % 2 },
+    const anchor = { ownerDocument: doc, classList: { add() {}, contains: cls => cls === (i % 2 ? 'md-code' : 'md-fence') },
       closest: selector => selector === '.message-card' ? card : selector === '.message-preview' ? preview : inert ? card : null,
       getClientRects: () => [rect(0, 0, 70, 20), bounds()], getBoundingClientRect: bounds };
     const control = { dataset: {}, classList: { add() {} }, setAttribute(name, value) { this[name] = value; },
+      toggleAttribute(name, enabled) { if (enabled) this[name] = ''; else delete this[name]; },
       get hidden() { return this.off; }, set hidden(value) { calls.push('write'); this.off = value; },
       style: new Proxy({}, { set(target, key, value) { calls.push('write'); target[key] = value; return true; } }) };
     pairFeedFence(anchor, control);
@@ -176,6 +179,15 @@ test('1862 repeated inline and fenced Copy controls share clip reads and never m
     calls.length = 0;
   }
   check();
+  // Only a fenced Copy button outside its own black card needs that card's ink.
+  const own = () => anchors.map(anchor => 'data-own-message' in feedControl(anchor));
+  assert.deepEqual(own(), anchors.map((_, i) => i % 2 === 0));
+  classes.add('dm-bubble'); listeners.get('mutation')(); check();
+  assert.ok(!own().some(Boolean));
+  classes.delete('dm-bubble'); listeners.get('mutation')(); check();
+  assert.deepEqual(own(), anchors.map((_, i) => i % 2 === 0));
+  classes.clear(); listeners.get('mutation')(); check();
+  assert.ok(!own().some(Boolean));
   edge = 150; listeners.get('scroll')(); check();
   inert = true; listeners.get('mutation')(); frame(); layout();
   assert.ok(anchors.every(anchor => feedControl(anchor).hidden));

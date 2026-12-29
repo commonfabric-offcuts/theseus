@@ -98,6 +98,10 @@ export function mountFeedFences(host) {
       if (!control) continue;
       const card = anchor.closest('.message-card');
       if (!card) continue;
+      // The external button cannot inherit its card's ink. Direct messages
+      // have their own bubble colors, and inline Copy uses the tooltip fill.
+      if (anchor.classList.contains('md-fence'))
+        control.toggleAttribute('data-own-message', card.classList.contains('own-message') && !card.classList.contains('dm-bubble'));
       cards.add(card);
       seen.add(anchor);
       if (!active.has(anchor)) {
