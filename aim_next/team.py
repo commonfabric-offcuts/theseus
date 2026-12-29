@@ -31,6 +31,7 @@ from .for_you_releases import acknowledge_release, release_notice_words, release
 from .for_you_wiki_deadlines import acknowledge_deadline, deadline_notices, deadline_zone
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
 from .message_edit import current_words, edited, mark, plain, revision, withheld, words
+from .withdrawal import OWN_WITHDRAWN_ASK
 from .outcome_asks import record_asks_read
 from .outcome_end import ENDED
 from .removal import ACTIVE, VISIBLE
@@ -627,7 +628,7 @@ class Team(TeamOutputs):
     def _team_agent_titles(self, db, actor, roots):
         found = {row["id"]: dict(row) for row in db.execute(
             "SELECT m.id,m.author_id,m.sent_ms,m.attachments,t.workspace_id,r.kind AS removal," + revision("m") + " AS revision,"
-            + wordless_sql() + " AS wordless,"
+            + OWN_WITHDRAWN_ASK + " AS own_withdrawn," + wordless_sql() + " AS wordless,"
             + words("m", chars=AGENT_DOSSIER_OPENING_CHARS + 1, plain=True) + " AS body,"
             "(SELECT json_extract(a.value,'$.name') FROM message_acts a "
             "WHERE a.message_id=m.id AND a.kind='name' AND a.owner='' ORDER BY a.revision DESC LIMIT 1) AS name "
@@ -635,7 +636,7 @@ class Team(TeamOutputs):
             "JOIN topics t ON t.id=m.topic_id LEFT JOIN message_removals r ON r.message_id=m.id WHERE " + VISIBLE,
             {"actor": actor, "roots": _json(roots)})}
         wordless = {root: json.loads(row["attachments"]) for root, row in found.items()
-                    if row["wordless"] and not (row["name"] or row["removal"] or withheld(root))}
+                    if row["wordless"] and not (row["name"] or row["removal"] or row["own_withdrawn"] or withheld(root))}
         titles = AttachmentTitles(db, wordless.values())
         for root, attachments in wordless.items():
             row = found[root]
@@ -645,6 +646,8 @@ class Team(TeamOutputs):
     def _team_agent_title(self, source):
         if source["name"]:
             return source["name"]
+        if source["own_withdrawn"]:
+            return "Dossier"
         opening_text, _ = card_first_line(source["body"], limit=AGENT_DOSSIER_OPENING_CHARS)
         return mark(source["id"], source["revision"], opening_text) or source.get("attachment_name", "")
 
@@ -1642,7 +1645,8 @@ class Team(TeamOutputs):
             roots = list(dict.fromkeys(summary["first"]["root_id"] for summary in waiting.values()))
             sources = self._team_agent_titles(db, actor, roots)
             titles = {root: (dossier_title(root, row["revision"], row["name"],
-                                           "" if row["removal"] == "retracted" else row["body"])
+                                           "" if row["removal"] == "retracted" else row["body"],
+                                           own_withdrawn=row["own_withdrawn"])
                               or row.get("attachment_name") or "Untitled dossier")
                       for root, row in sources.items()}
             for summary in waiting.values():

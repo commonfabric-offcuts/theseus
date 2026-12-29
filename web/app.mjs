@@ -5581,7 +5581,7 @@ function registerOneDossierWorkflow(view) {
         resting = field.value === '' && reply.editor?.draft?.attachments?.length === 0;
         // The reply can open before the dock loads. Keep the name through
         // subsequent composer paints without putting it in the empty field.
-        const title = openDossiers?.titleOf(root) || feed.dossierName(root) || dossierPreview(p.source);
+        const title = openDossiers?.titleOf(root) || feed.dossierName(root) || dossierPreview(p.source, { viewer: bootstrap.actor });
         reply.callbacks.replyLabel = title ? `Reply in ${title}` : 'Write a reply';
         field.placeholder = 'Write a reply…';
         field.setAttribute('aria-label', reply.callbacks.replyLabel);
@@ -7412,8 +7412,11 @@ async function readReaderDossier(presentation, read, current = () => true) {
       root = page.items.find(item => item.id === position.root_id);
       if (!root) throw Error('The dossier first message could not be confirmed.');
     }
-    name = attachmentTitle(root) || (grouped ? dossierPreview(root) : null);
-    if (name) titleFrom = root.title_from;
+    if (root?.own_withdrawn || ownWithdrawnQuestion(root, bootstrap.actor)) name = grouped ? 'Dossier' : null;
+    else {
+      name = attachmentTitle(root) || (grouped ? dossierPreview(root) : null);
+      if (name) titleFrom = root.title_from;
+    }
   }
   registry.current.dossierName = name;
   registry.current.dossierTitleFrom = titleFrom;
@@ -7441,7 +7444,9 @@ function readerDossierName(source) {
   }
   const dossier = source.dossier;
   if (!dossier) return null;
-  const named = dossier.name?.text || attachmentTitle(dossier.first);
+  if (dossier.name?.text) return dossier.name.text;
+  if (dossier.first?.own_withdrawn) return dossier.alone ? null : 'Dossier';
+  const named = attachmentTitle(dossier.first);
   if (named) return named;
   if (dossier.first?.attachments?.length && !dossier.alone) return dossierPreview(dossier.first) || null;
   return (dossier.alone ? '' : messagePreview(dossier.first)) || null;
@@ -7470,7 +7475,7 @@ async function searchDossierTitles(rows, current) {
       for (const { batch, page } of pages) for (const item of page.items) {
         const position = item.stack_position;
         if (item.topic_id === topicId && batch.includes(item.id) && position?.root_id === item.id && !item.withheld) {
-          titles.set(item.id, position.name?.text || dossierPreview(item));
+          titles.set(item.id, position.name?.text || dossierPreview(item, { viewer: bootstrap.actor }));
         }
       }
     } catch { /* A moved or unavailable root cannot supply its title. */ }
@@ -8660,7 +8665,7 @@ function tagDossierFrom(item, { anchor, trigger = anchor, focusTarget = anchor }
   dossierTags?.close();
   dossierTags = openDossierTagPicker({
     anchor, trigger, focusTarget, ...lifecycle, isCurrent: current, outcomeName: here?.title || 'this outcome',
-    dossierName: feed.dossierName(item.id) || dossierPreview(item) || 'Dossier',
+    dossierName: feed.dossierName(item.id) || dossierPreview(item, { viewer: bootstrap.actor }) || 'Dossier',
     async loadTags() {
       const answer = await read('topic_messages', { topic_id: item.topic_id, message_ids: [item.id] });
       const chosen = answer.items?.[0];
@@ -8669,7 +8674,7 @@ function tagDossierFrom(item, { anchor, trigger = anchor, focusTarget = anchor }
         throw Error('This dossier is unavailable or has moved.');
       }
       return { tags: chosen.acts?.tags ?? [],
-        name: chosen.stack_position.name?.text || dossierPreview(chosen) || 'Dossier' };
+        name: chosen.stack_position.name?.text || dossierPreview(chosen, { viewer: bootstrap.actor }) || 'Dossier' };
     },
     readNames: prefix => readDossierTagNames(openedTopic.workspace_id, item.id, prefix),
     writeTag: (tag, applied, callbacks) => feed.tagDossier(item, tag, applied, callbacks),
@@ -9352,6 +9357,16 @@ function learnQuestionWithdrawal({ message_id, withdrawal }) {
   if (source?.source_ref?.kind === 'message' && source.source_ref.id === message_id) {
     learnWithdrawal(source, withdrawal); reader.paintOrigin(source);
   }
+  // The open Reader may be showing a reply even when its root is off-page.
+  const p = registry.current;
+  if (source?.dossier?.root_id === message_id && withdrawal.by === bootstrap.actor) {
+    if (source.dossier.first) source.dossier.first.own_withdrawn = true;
+    if (p.dossierPosition?.root_id === message_id && !p.dossierPosition.name) {
+      p.dossierTitleFrom = null;
+      p.dossierName = p.dossierPosition.has_other_messages ? 'Dossier' : null;
+    }
+    paintReaderTitle();
+  }
 }
 function learnMessageRemoval({ message_id, removal }) {
   desktopJump?.removed(message_id);
@@ -9681,7 +9696,7 @@ async function messageEdited(key, version, read, current) {
     const position = p.dossierPosition;
     const root = position?.root_id ?? p.source.dossier?.root_id;
     const currentRoot = latest.stack_position?.root_id ?? latest.dossier?.root_id ?? root;
-    const refreshTitle = root === id && currentRoot === id && (attachments?.length || p.source.attachments?.length);
+    const refreshTitle = root === id && currentRoot === id && !ownWithdrawnQuestion(latest, bootstrap.actor) && (attachments?.length || p.source.attachments?.length);
     Object.assign(p.source, { body: latest.body, revision: revisionOf(latest), edited_ms: latest.edited_ms ?? null,
       struck: latest.struck ?? null, acts: latest.acts ?? p.source.acts, release_card: latest.release_card,
       question: latest.question, added_edit_asks: latest.added_edit_asks, attachments });

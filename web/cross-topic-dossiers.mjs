@@ -1,3 +1,4 @@
+import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { AgentDayReplies } from './agent-day-replies.mjs';
 import { changesPage, checkedView, readFailure } from './freshness.mjs';
 import { coverOf, coverSheet } from './dossier-cover.mjs';
@@ -290,7 +291,8 @@ export class CrossTopicDossiers {
       const cover = coverOf(root), pane = remote.replies;
       remote.origin.data = `From ${state.title} · `;
       index.byline.textContent = cover ? 'Dossier' : this.nameOf(root.writer_id ?? root.author_id);
-      const title = root.stack_position.name?.text || root.body.trim().split('\n')[0].slice(0, 100) || 'Opening message';
+      const title = root.stack_position.name?.text || (ownWithdrawnQuestion(root, this.bootstrap.actor)
+        ? 'Dossier' : root.body.trim().split('\n')[0].slice(0, 100) || 'Opening message');
       index.preview.textContent = `· ${title}`;
       index.panel.setAttribute('aria-label', `${title} from ${state.title}`);
       index.panel.toggleAttribute('data-cross-topic-cover', Boolean(cover));

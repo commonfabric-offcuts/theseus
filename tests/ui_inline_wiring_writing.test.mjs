@@ -2170,6 +2170,18 @@ for (const [kind, name, expected] of [
   assert.deepEqual(p.ids(), [['r891', 'r891b']]);
 });
 
+for (const [viewer, expected] of [['fixture-person', 'Dossier'], ['dan', 'WITHDRAWN QUESTION WORDS']])
+  test('2091 Reader outside the loaded Feed names the original dossier for ' + viewer, async () => {
+    const [root, reply] = dossier891B2();
+    reply.dossier = { root_id: root.id, alone: false,
+      first: { body: root.body, own_withdrawn: viewer === root.author_id } };
+    const p = await questionPage891B2([], { viewer, heads: [root, reply] });
+    await p.open(reply.id);
+    assert.equal(p.title(), expected);
+    assert.equal(p.f.views.messages.has(root.id), false);
+    assert.equal(p.sources.get(root.id).body, root.body);
+  });
+
 test('891 B2 other reader keeps the question-derived dossier title and visible question', async () => {
   const p = await questionPage891B2(dossier891B2(), { viewer: 'dan' });
   await p.open('r891'); assert.equal(p.title(), 'WITHDRAWN QUESTION WORDS');

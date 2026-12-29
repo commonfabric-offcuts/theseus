@@ -1489,7 +1489,7 @@ export class MessageWindows {
     else if (index.first) {
       const item = this.messages().get(index.id);
       if (!item) return;
-      const name = item.stack_position?.name?.text || dossierPreview(item) || 'Dossier';
+      const name = item.stack_position?.name?.text || dossierPreview(item, { viewer: this.viewer }) || 'Dossier';
       index.panel.setAttribute('aria-label', `Dossier: ${name}`);
       index.byline.textContent = 'Dossier';
       const count = index.coverReplies.length;

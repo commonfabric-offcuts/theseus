@@ -6,7 +6,11 @@ import json
 
 from .contract import Refusal
 from .delivery import _now_ms
-from .standing_conversation import is_conversation
+
+# Match the Feed's viewer-specific title rule in the existing opening reads.
+# Only the reader's own Asks need a lookup by the withdrawal primary key.
+OWN_WITHDRAWN_ASK = ("CASE WHEN m.author_id=:actor AND m.intent='ask' THEN "
+                     "EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id) ELSE 0 END")
 
 WITHDRAWAL_SCHEMA = [
     "CREATE TABLE message_withdrawals (message_id TEXT PRIMARY KEY REFERENCES messages(id), "
@@ -62,6 +66,8 @@ class Withdrawal:
 
     def _record_withdrawal(self, db, actor, topic, ask, *, expired_at_ms=None):
         """Apply an authorized withdrawal, including every linked wait and projection."""
+        from .standing_conversation import is_conversation
+
         # When Core retires a verified scheduled question, its former author
         # might no longer have access. Notify only the remaining readers.
         automatic = expired_at_ms is not None

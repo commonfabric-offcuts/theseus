@@ -61,6 +61,7 @@ from .delivery import _now_ms
 from .dossier_attachment_titles import AttachmentTitles, wordless_sql
 from .whispers import VISIBLE, visible
 from .message_edit import current_words, words, words_at, withheld
+from .withdrawal import OWN_WITHDRAWN_ASK
 from .topic_reading import message_key, sent_to_person, unread_delivery, unread_groups
 from .marks import MARKED_BY_MESSAGE
 from . import cover_values, dossier_defaults, dossier_order, media_removal
@@ -929,15 +930,18 @@ def source_dossier(db, actor, message_id):
     root = StackRoots(db, actor).root(message_id)
     name = current_acts(db, actor, [root]).get(root, EMPTY)["name"]
     first = db.execute("SELECT " + words("m", chars=OPENING) + " AS body,m.attachments,m.author_id,m.sent_ms,t.workspace_id,"
-                       + wordless_sql() + " AS wordless"
-                       " FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?", (root,)).fetchone()
+                       + wordless_sql() + " AS wordless," + OWN_WITHDRAWN_ASK + " AS own_withdrawn"
+                       " FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=:root",
+                       {"root": root, "actor": actor}).fetchone()
     count = db.execute(MEMBERS + " SELECT count(*) FROM (SELECT id FROM members LIMIT 2)", {"root": root, "actor": actor}).fetchone()[0]
     from .dossier_move import move_fields
     from .removal import value
     hidden, removal = withheld(root), value(db, root)
     attachments = [] if hidden else json.loads(first["attachments"])
     opening = {"body": first["body"], "attachments": attachments, "withheld": hidden, "removal": removal}
-    if attachments and first["wordless"] and not (name or removal):
+    if first["own_withdrawn"]:
+        opening["own_withdrawn"] = True
+    elif attachments and first["wordless"] and not (name or removal):
         opening.update(AttachmentTitles(db, [attachments]).fields(
             first["workspace_id"], first["author_id"], first["sent_ms"], attachments))
     return {**move_fields(db, actor, root), "root_id": root, "name": name, "first": opening, "alone": count < 2}
@@ -2021,13 +2025,16 @@ class Stacks:
             for message_id, root in page_roots.items():
                 if root not in dossiers:
                     first = db.execute("SELECT m.id,m.attachments,m.author_id,m.sent_ms," + wordless_sql() + " AS wordless,"
-                                       + words("m", chars=1024) + " AS preview FROM messages m WHERE m.id=?", (root,)).fetchone()
+                                       + OWN_WITHDRAWN_ASK + " AS own_withdrawn," + words("m", chars=1024) +
+                                       " AS preview FROM messages m WHERE m.id=:root", {"root": root, "actor": actor}).fetchone()
                     name = acts.get(root, {}).get("name")
                     hidden, removal = withheld(root), value(db, root)
                     attachments = [] if hidden else json.loads(first["attachments"])
                     dossiers[root] = {"id": root, "name": name["text"] if name else "", "body": first["preview"], "removal": removal,
                                       "withheld": hidden, "attachments": [{"name": a.get("name", "a file")} for a in attachments]}
-                    if attachments and first["wordless"] and not (name or removal):
+                    if first["own_withdrawn"]:
+                        dossiers[root]["own_withdrawn"] = True
+                    elif attachments and first["wordless"] and not (name or removal):
                         openings[root] = (first, attachments)
                 dossiers[message_id] = dossiers[root]
             titles = AttachmentTitles(db, (attachments for _, attachments in openings.values()))
