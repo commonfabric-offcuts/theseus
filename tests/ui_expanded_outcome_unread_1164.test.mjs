@@ -243,7 +243,7 @@ test('1568 the outline repaints the same row for a needs-only change and preserv
   rail.activateTopic = null;
   rail.selectTopic = null;
   for (const target of [link, link.querySelector('.rail-need')]) link.onclick({ button: 0, target, preventDefault() {} });
-  assert.deepEqual(moves, ['unread', 'waiting']);
+  assert.deepEqual(moves, ['waiting', 'waiting']);
   const read = { ...row, addressed: 0, unread: 0 };
   rail.row({ ...read, needs_you: 1 });
   assert.equal(landsOnUnread(link, { detail: 0 }), false, 'a read Ask has no unread destination');

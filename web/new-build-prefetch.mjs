@@ -52,7 +52,7 @@ function warmAsset(doc, path, type, signal) {
 }
 
 export function prefetchNewBuild(doc, win, fetcher = (...args) => globalThis.fetch(...args)) {
-  const attempted = new Set();
+  const outcomes = new Map();
   const eligible = () => {
     const connection = win.navigator?.connection;
     return doc.visibilityState === 'visible' && win.navigator?.onLine !== false &&
@@ -60,12 +60,18 @@ export function prefetchNewBuild(doc, win, fetcher = (...args) => globalThis.fet
       !['slow-2g', '2g', '3g'].includes(connection?.effectiveType) &&
       !win.matchMedia?.('(prefers-reduced-data: reduce)').matches;
   };
-  return async build => {
-    if (!buildStamp.test(build) || attempted.has(build) || !eligible()) return;
-    attempted.add(build);
+  const prefetch = async build => {
+    if (!buildStamp.test(build) || (outcomes.has(build) && outcomes.get(build) !== 'skipped')) return;
+    if (!eligible()) { outcomes.set(build, 'skipped'); return; }
+    outcomes.set(build, 'pending');
+    const chunks = new Set(['app.mjs', 'startup-app.mjs'].map(file => '/b/' + build + '/' + file));
     const controller = new AbortController();
-    const limit = win.setTimeout(() => controller.abort(), 15000);
-    const stopIfRestricted = () => { if (!eligible()) controller.abort(); };
+    const stop = outcome => {
+      if (outcomes.get(build) === 'pending') outcomes.set(build, outcome);
+      controller.abort();
+    };
+    const limit = win.setTimeout(() => stop('timed-out'), 15000);
+    const stopIfRestricted = () => { if (!eligible()) stop('failed'); };
     const connection = win.navigator?.connection;
     doc.addEventListener('visibilitychange', stopIfRestricted);
     connection?.addEventListener?.('change', stopIfRestricted);
@@ -78,17 +84,69 @@ export function prefetchNewBuild(doc, win, fetcher = (...args) => globalThis.fet
       const assets = [...assetsFromHead(doc, await page.text(), win.location.origin, build)];
       // Start in document order, with a small batch so the current page can keep reading.
       for (let offset = 0; offset < assets.length && eligible() && !controller.signal.aborted; offset += 3) {
-        await Promise.all(assets.slice(offset, offset + 3).map(([path, type]) =>
-          warmAsset(doc, path, type, controller.signal)));
+        await Promise.all(assets.slice(offset, offset + 3).map(async ([path, type]) => {
+          await warmAsset(doc, path, type, controller.signal);
+          if (type === 'module' && chunks.delete(path) && !chunks.size) outcomes.set(build, 'completed');
+        }));
       }
     } catch {
       // Reload uses the normal navigation if any part of this background fetch fails.
     } finally {
-      controller.abort();
+      stop('failed');
       win.clearTimeout(limit);
       doc.removeEventListener('visibilitychange', stopIfRestricted);
       connection?.removeEventListener?.('change', stopIfRestricted);
       win.removeEventListener('offline', stopIfRestricted);
     }
   };
+  prefetch.status = build => outcomes.get(build) ?? null;
+  return prefetch;
+}
+
+// sessionStorage can be copied into a new tab. Only the navigation whose
+// previous entry actually departed can claim this short-lived observation.
+const handoffKey = 'aim-next.startup-prefetch.v1';
+export function watchPrefetchDeparture(win, listen, snapshot) {
+  if (!win.navigation) return;
+  // Back can restore the whole shell, including its in-memory warmup results.
+  const handedOff = new Set();
+  let departing;
+  // WebKit can dispatch navigate after location.reload() returns. Sample at
+  // the actual navigation, before hiding the tab can cancel the warmup.
+  listen(win.navigation, 'navigate', event => {
+    departing = null;
+    if (event.destination.sameDocument || !event.destination.url.startsWith(win.location.origin + '/')) return;
+    const request = snapshot();
+    if (request?.status && buildStamp.test(request.build) && !handedOff.has(request.build))
+      departing = { ...request, from: win.navigation.currentEntry?.id, at: Date.now(), signal: event.signal };
+  });
+  listen(win, 'pagehide', () => {
+    const attempt = departing;
+    departing = null;
+    try {
+      // Back may have restored a page whose destination never ran takePrefetch.
+      win.sessionStorage.removeItem(handoffKey);
+      if (attempt?.signal?.aborted !== false) return;
+      const { from, build, status, at } = attempt;
+      if (from && from === win.navigation.currentEntry?.id) {
+        win.sessionStorage.setItem(handoffKey, JSON.stringify({ from, build, status, at }));
+        handedOff.add(build);
+      }
+    } catch { /* Navigation must also work without storage. */ }
+  });
+}
+
+export function takePrefetch(win, build) {
+  try {
+    const raw = win.sessionStorage.getItem(handoffKey);
+    if (!raw) return null;
+    win.sessionStorage.removeItem(handoffKey);
+    const record = JSON.parse(raw);
+    const from = win.navigation?.activation?.from?.id;
+    const age = Date.now() - record.at;
+    if (from && record.from === from && record.build === build && buildStamp.test(build) &&
+        Number.isSafeInteger(record.at) && age >= 0 && age <= 60000 &&
+        ['completed', 'pending', 'failed', 'timed-out', 'skipped'].includes(record.status)) return record.status;
+  } catch { /* Missing or blocked evidence is unknown. */ }
+  return null;
 }
