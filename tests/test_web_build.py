@@ -368,8 +368,8 @@ class WebBuildTests(unittest.TestCase):
             self.assertEqual(compress.call_count, 2)
 
 
-class ServedBuildTests(unittest.TestCase):
-    def setUp(self):
+class _ServedBuildCase(unittest.TestCase):
+    def start(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.web = Path(self.tmp.name)
@@ -379,15 +379,13 @@ class ServedBuildTests(unittest.TestCase):
         self.compressible = b"export const repetitions = '" + b"Workshop " * 80000 + b"';\n"
         (self.web / "large.mjs").write_bytes(self.compressible)
         self.server = create_server(lambda: None, "new-test", "test-owner", self.web, token="test-session")
-        self.addCleanup(self.server.server_close)
-
-    def start(self):
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
         self.thread.start()
         self.addCleanup(self.stop)
 
     def stop(self):
         self.server.shutdown()
+        self.server.server_close()
         self.thread.join(2)
 
     def get(self, path, headers=None):
@@ -399,7 +397,9 @@ class ServedBuildTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_open_page_renews_its_session_without_building_the_cold_html(self):
+
+class IndexWarmupTests(_ServedBuildCase):
+    def test_racing_request_shares_the_build_while_probes_remain_responsive(self):
         building, requested, release = threading.Event(), threading.Event(), threading.Event()
         preloads, asset = web_build.modulepreloads, web_build.Build.asset
 
@@ -419,13 +419,9 @@ class ServedBuildTests(unittest.TestCase):
             try:
                 self.assertTrue(building.wait(3), "the server starts building before the first request")
                 self.assertEqual(self.get("/api/build")[0], 200)
-                for mode in ("active", "passive"):
-                    status, headers, body = self.get("/", {"X-AIM-Session-Check": mode, "Accept-Encoding": "gzip"})
-                    self.assertEqual(status, 200)
-                    self.assertEqual(headers["Cache-Control"], "no-store")
-                    self.assertNotIn("Content-Encoding", headers)
-                    self.assertIn(b'<meta name="aim-next-session" content="test-session">', body)
-                    self.assertNotIn(b"app.mjs", body)
+                status, _, probe = self.get("/", {"X-AIM-Session-Check": "passive"})
+                self.assertEqual(status, 200)
+                self.assertIn(b'content="test-session"', probe)
                 self.assertFalse(requested.is_set())
                 page = pool.submit(self.get, "/", {"Accept-Encoding": "gzip"})
                 self.assertTrue(requested.wait(3), "the handler reached the shared index during warmup")
@@ -469,8 +465,24 @@ class ServedBuildTests(unittest.TestCase):
             self.assertIn(b"app.mjs", self.get("/")[2])
             self.assertEqual(build.call_count, 2)
 
+
+class ServedBuildTests(_ServedBuildCase):
+    setUp = _ServedBuildCase.start
+
+    def test_open_page_renews_its_session_without_building_the_cold_html(self):
+        with mock.patch.object(web_build.Build, "asset") as asset:
+            for mode in ("active", "passive"):
+                status, headers, body = self.get("/", {"X-AIM-Session-Check": mode, "Accept-Encoding": "gzip"})
+                self.assertEqual(status, 200)
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertNotIn("Content-Encoding", headers)
+                self.assertIn(b'<meta name="aim-next-session" content="test-session">', body)
+                self.assertNotIn(b"app.mjs", body)
+            asset.assert_not_called()
+        self.assertIn(b"app.mjs", self.get("/")[2])
+        self.assertTrue(self.server.build._index_cache)
+
     def test_static_gzip_negotiates_without_changing_immutable_assets(self):
-        self.start()
         path = "/b/%s/large.mjs" % self.server.build.stamp
         for accept in ("gzip", "br, GZip;q=0.5", "*;q=0.4"):
             with self.subTest(accept=accept):
@@ -490,7 +502,6 @@ class ServedBuildTests(unittest.TestCase):
                 self.assertEqual(headers["Vary"], "Accept-Encoding")
 
     def test_index_gzip_matches_the_rendered_document_and_its_script_policy(self):
-        self.start()
         status, plain, html = self.get("/")
         self.assertEqual(status, 200)
         self.assertNotIn("Content-Encoding", plain)
@@ -512,7 +523,6 @@ class ServedBuildTests(unittest.TestCase):
                     self.assertEqual(gzip.decompress(raw) if encoded else raw, html)
 
     def test_the_server_says_its_build_serves_under_it_and_refuses_another(self):
-        self.start()
         stamp = self.server.build.stamp
         status, headers, raw = self.get("/api/build")
         self.assertEqual((status, json.loads(raw)), (200, {"build": stamp}), "read without a session: the files are public")
