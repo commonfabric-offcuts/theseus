@@ -86,7 +86,7 @@ function afterFixture(t, release) {
 function fixtureTasks() {
   const scheduled = new Set(), listeners = [];
   let closed = false;
-  const cancel = id => { scheduled.delete(id); clearImmediate(id); };
+  const cancel = id => { if (scheduled.delete(id)) clearImmediate(id); };
   return {
     schedule(callback, ...args) {
       if (closed) return;
@@ -142,6 +142,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   class Element {
     constructor(id = '') { this.id = id; this.children = []; this.dataset = {}; this.hidden = false; this.disabled = false; this.value = ''; this.textContent = ''; this.handlers = {}; this.isConnected = true;
       this.style = {
+        getPropertyValue(name) { return this[name] ?? ''; },
         setProperty(name, value) { this[name] = String(value); },
         removeProperty(name) { const previous = this[name] ?? ''; delete this[name]; return previous; },
       }; this.scrollTop = 0; this.scrollHeight = 600; this.clientHeight = 600; }
@@ -271,7 +272,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     addEventListener(name, fn, options) { events.push(['document-handler', name, fn, options]); },
     removeEventListener(name, fn) { const at = events.findIndex(([kind, n, f]) => kind === 'document-handler' && n === name && f === fn); if (at >= 0) events.splice(at, 1); },
     // The page's window, as a test may replace it, with the size watch the message bar keeps (message-menu.mjs).
-    get defaultView() { return { navigator: { platform: 'MacIntel' }, ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
+    get defaultView() { return { navigator: { platform: 'MacIntel' }, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
   }));
   // Mount the actual Settings initializer against the parts of index.html
   // it binds at startup. This fixture's default selector list is the inline
@@ -373,7 +374,9 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
       requestAnimationFrame: callback => tasks.schedule(callback), cancelAnimationFrame: tasks.cancel,
       getComputedStyle: el => ({ overflowY: 'visible', position: 'static', scrollPaddingTop: '0px', scrollPaddingBottom: '0px', ...el.style, getPropertyValue: () => '' }),
       scrollBy(options) { scope.window.scrollY += options.top; events.push(['scroll', 'window', options]); },
-      addEventListener(name,fn) { events.push(['window-handler',name,fn]); }, matchMedia: () => ({ matches: false, addEventListener() {} }), get location() { return scope.location; }, get history() { return scope.history; } }, location: { href,assign:url=>events.push(['navigate',url]),reload:()=>events.push(['reload']) },
+      addEventListener(name,fn) { events.push(['window-handler',name,fn]); },
+      removeEventListener(name, fn) { const at = events.findIndex(([kind, n, f]) => kind === 'window-handler' && n === name && f === fn); if (at >= 0) events.splice(at, 1); },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), get location() { return scope.location; }, get history() { return scope.history; } }, location: { href,assign:url=>events.push(['navigate',url]),reload:()=>events.push(['reload']) },
     // A page that loads another asks Theseus nothing more until it stays (api.mjs depart, stay); here each fixture's page says
     // so in its events, and the module every fixture shares goes on answering.
     depart: () => events.push(['depart']), stay: () => events.push(['stay']),
