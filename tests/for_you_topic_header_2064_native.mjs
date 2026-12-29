@@ -70,12 +70,14 @@ async function check(width, scenario, owner, ids) {
     await route.fulfill({ response, json });
   });
   try {
-    const upcoming = page.waitForResponse(r => r.url().endsWith('/api/view') &&
-      r.request().postDataJSON().name === 'coming_up' && r.request().postDataJSON().args.scope === 'reader');
-    await page.goto(owner + '/?topic=t1');
+    const [upcoming] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/view') &&
+        r.request().postDataJSON().name === 'coming_up' && r.request().postDataJSON().args.scope === 'reader'),
+      page.goto(owner + '/?topic=t1'),
+    ]);
     await page.locator('body[data-ready=true]').waitFor();
     await chip.waitFor({ state: 'attached' });
-    const data = await (await upcoming).json();
+    const data = await upcoming.json();
     assert.equal(data.total > 0, future);
     if (future) assert.equal(data.items[0].kind, scenario === 'scheduled' ? 'action' : 'snooze');
     if (future && visible) assert.equal(data.items.at(-1).kind, 'action');
@@ -121,14 +123,21 @@ async function check(width, scenario, owner, ids) {
       } else {
         await press(page.locator('.wh-upcoming-more').first());
       }
-      await page.locator('.for-you-snoozed h3 button').filter({ hasText: 'Coming up · 5' }).waitFor();
+      const panel = page.locator(phone ? '#for-you-sheet[open]' : '.for-you-window[role=dialog]');
+      await panel.locator('.for-you-snoozed h3 button').filter({ hasText: 'Coming up · 5' }).waitFor();
+      assert.equal(await panel.locator('.for-you-snoozed .snoozed-row').count(), 5);
+      assert.equal(await panel.locator('.for-you-list-row').count(), 0);
+      if (!before) assert.equal(await chip.isHidden(), true);
       await shot('coming-up');
     }
   } catch (error) {
     await shot('failure');
     throw error;
   } finally {
-    await page.close();
+    // Closing For you can refresh its reader page. Let the intercepted reads
+    // finish while the response bodies still belong to a live browser context.
+    try { await page.unrouteAll({ behavior: 'wait' }); }
+    finally { await page.close(); }
   }
 }
 
