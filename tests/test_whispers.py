@@ -1055,6 +1055,7 @@ class WhisperCLICase(verbs.AgentVerbCase):
 # Every view, and how a whisper is kept from anyone outside it (spec §6). A new
 # view is classified here before it ships; until then this audit fails.
 VIEW_PATHS = {
+    "rail_pins": "only the signed-in person's keys, then _topic, VISIBLE and local target and root checks before counts, titles or unread destinations",
     "id_links": "the prefix query selects IDs only. A unique message goes through _message_access before returning any link or title",
     "cover_review": "topic access and reader Feed visibility, then active public roots only. No message or cover words.",
     "agent_roles": "recorded agent owner reads paged role revisions, with no message or whisper references",
@@ -1131,6 +1132,7 @@ VIEW_PATHS = {
     "cover_trial": "the outcome owner or coordinator reads aggregate counts for an agent on that team; only public replies are counted and no message words or references are returned",
     "image_stars": "the reader's private index, checked against _topic and visible() for each message before paging",
     "outline_star_pages": "batches the same scoped dossier, notebook and picture star views for the reader",
+    "jump_today": "journal window under READABLE and VISIBLE, visible ancestry and current words for that reader",
     "stars": "the reader's own stars on messages they may see: the whisper rule and READABLE in the query",
     "tools": "no message words: the records, what each check found and which outcomes said they use each",
     "tool": "no message words; a went-back line names its topic's title only when READABLE to the reader",
@@ -1139,7 +1141,7 @@ VIEW_PATHS = {
     "health": "each agent's waiting work on the record for every reader but that agent, as wakes; what is red counts the record only",
     "health_light": "the keys of what is red, counted on the record only",
     "hosted_seat_templates": "owner-only actor names and host settings; no message or whisper words",
-    "hosted_seat_refresh": "outcome human-owner-only bounded actor/control/pin and recovery metadata; no message or whisper words",
+    "hosted_seat_refresh": "outcome human owner or named refresh delegate, bounded actor/control/pin and recovery metadata; no message or whisper words",
     "memory_items": "Notebook revisions; a whisper is refused as evidence",
     "memory_current": "a Notebook page as it stands, read as the source view reads a revision; a whisper is refused as evidence",
     "capabilities": "no message", "operation": "the reader's own operation", "workspace": "no message",
@@ -1173,6 +1175,8 @@ MESSAGE_READS = {
                                        "by _action_context for the original human setter", 1),
     "aim_next/action_schedules.py": ("internal sequence cursor only. The bounded poll ignores whispers, "
                                       "then check the setter's dossier root before triggering", 2),
+    "aim_next/desktop_jump.py": ("timed messages under VISIBLE and READABLE, same-topic public parents only, "
+                                  "current words recheck VISIBLE for those admitted IDs", 3),
     "aim_next/people.py": ("recipient deliveries grouped by visible author; bounded author index windows hold only "
                            "IDs and the scan boundary; message rows require READABLE and VISIBLE, previews use "
                            "those admitted IDs and VISIBLE again for their visible roots, and unread probes use "

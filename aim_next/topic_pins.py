@@ -3,9 +3,10 @@ from __future__ import annotations
 """The signed-in reader's ordered pins and the summary shown above a topic feed."""
 
 import json
-from collections import Counter
+from collections import Counter, defaultdict
+from hashlib import sha256
 
-from .contract import READABLE, Refusal, _identifier, _json
+from .contract import READABLE, Refusal, _bounded_page, _identifier, _json, _page_size
 from .delivery import _now_ms
 from .dossier_attachment_titles import IMAGE_TYPES
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
@@ -109,6 +110,45 @@ def _targets(db, actor, topic, ids):
         "LEFT JOIN message_withdrawals x ON x.message_id=m.id "
         "WHERE " + VISIBLE + " AND r.kind IS NOT 'unsent'",
         {"actor": actor, "topic": topic, "ids": _json(sorted(ids))})}
+
+
+def _pin_title(source, kind):
+    if source["removal"]:
+        return "Retracted message"
+    if source["withdrawn"]:
+        return "Withdrawn message"
+    if kind != "message" and source["name"]:
+        return source["name"]
+    title = opening(source["excerpt"] or "", first_line=True)[0]
+    return title or ("Message" if kind == "message" else "Untitled dossier")
+
+
+def _rail_rows(db, actor, topic, pins, roots):
+    from .conversation import _topic_display_title
+
+    pins = [pin for pin in pins if pin["kind"] in ("message", "dossier")]
+    tid = topic["id"]
+    targets = _targets(db, actor, tid, {pin["id"] for pin in pins})
+    local = {mid for mid, row in targets.items() if row["topic_id"] == tid and not row["trashed"]}
+    if not local:
+        return
+    roots.prefetch(local, minimum=1)
+    root_ids = {mid: roots.root(mid) for mid in local}
+    targets.update(_targets(db, actor, tid, set(root_ids.values()) - targets.keys()))
+    title = _topic_display_title(db, actor, topic)
+    for pin in reversed(pins):
+        mid = pin["id"]
+        if mid not in local:
+            continue
+        root = root_ids[mid]
+        source = targets.get(root)
+        if source is None or source["topic_id"] != tid or source["trashed"]:
+            continue
+        item = dict(pin, topic_id=tid, topic_title=title, root_id=root)
+        if pin["kind"] == "message":
+            source = targets[mid]
+            item["author_name"] = source["author_name"]
+        yield dict(item, title=_pin_title(source, pin["kind"]))
 
 
 def _attachments(db, actor, pins, *, keep_held=False):
@@ -380,6 +420,60 @@ class TopicPins:
                 _save_pins(db, key, kept)
         return dict(target, kind=kind, pinned=pinned, changed=changed), []
 
+    def _view_rail_pins(self, db, actor, args):
+        if self._actor(db, actor)["kind"] != "human":
+            raise Refusal("FORBIDDEN", "Only a signed-in person can read their pins")
+        limit = _page_size({"limit": args.get("limit", 8)})
+        # The encoded actor includes its closing quote. Comma and the next
+        # ASCII character bound precisely this reader's metadata index range.
+        prefix = PREFIX + _json([actor])[:-1]
+        keys = db.execute("SELECT key FROM metadata WHERE key>=? AND key<? ORDER BY key",
+                          (prefix + ",", prefix + "-"))
+        rows, roots = [], StackRoots(db, actor)
+        for (key,) in keys:
+            try:
+                reader, tid = json.loads(key[len(PREFIX):])
+                if reader != actor or key != _key(actor, tid):
+                    continue
+                topic = self._pin_topic(db, actor, tid)
+            except (ValueError, TypeError, RecursionError):
+                continue
+            except Refusal as error:
+                if error.code not in ("FORBIDDEN", "INVALID_ARGUMENT"):
+                    raise
+                continue
+            rows.extend(_rail_rows(db, actor, topic, _saved(db, key), roots))
+
+        # Stable ties retain topic key order and newest saved position.
+        rows.sort(key=lambda row: -row["pinned_ms"])
+        stamp = sha256(_json(rows).encode()).hexdigest()
+        cursor = args.get("cursor")
+        start = 0
+        if cursor is not None:
+            if cursor[0] != stamp or cursor[1] >= len(rows):
+                raise Refusal("INVALID_ARGUMENT", "Read pinned rows from the beginning")
+            start = cursor[1]
+
+        # Only displayed dossiers need pending deliveries and current waits.
+        # A pinned message never needs the history of its reply branch.
+        page = rows[start:start + limit + 1]
+        wanted = defaultdict(set)
+        for item in page[:limit]:
+            if item["kind"] == "dossier":
+                wanted[item["topic_id"]].add(item["root_id"])
+        unread = {tid: dossier_unread_for_roots(db, actor, tid, roots, ids) for tid, ids in wanted.items()}
+        counts = {}
+        waits = self._dossier_wait_kinds(db, actor, None, counts, topics=list(wanted)) if wanted else {}
+        for item in page[:limit]:
+            if item["kind"] == "dossier":
+                root = item["root_id"]
+                kind = waits.get(root)
+                item.update(unread[item["topic_id"]][root], waits=kind in ("questions", "to_accept"))
+                if item["waits"]:
+                    item["wait_counts"] = dict(questions=counts.get(root, 0), to_accept=int(kind == "to_accept"))
+        return _bounded_page(dict(instance_id=self.instance_id, total=len(rows)), page, limit,
+                             lambda item: item, lambda item: [stamp, start + page.index(item) + 1])
+
     def _view_topic_pins(self, db, actor, args):
         scope = self._pin_topic(db, actor, args.get("topic_id"))
         topic = scope["id"]
@@ -477,15 +571,7 @@ class TopicPins:
                 answer["pins"].append(summary)
                 continue
             source = row if kind == "message" else root_row
-            if source["removal"]:
-                title = "Retracted message"
-            elif source["withdrawn"]:
-                title = "Withdrawn message"
-            elif kind != "message" and source["name"]:
-                title = source["name"]
-            else:
-                title = opening(source["excerpt"] or "", first_line=True)[0]
-                title = title or ("Message" if kind == "message" else "Untitled dossier")
+            title = _pin_title(source, kind)
             summary = dict(pin, root_id=root, title=title,
                            dimmed=root_row["through_seq"] is not None and not counts[root]["reopened"],
                            unread=counts[mid]["unread"] if kind == "message" else unread[root]["unread"])

@@ -550,6 +550,20 @@ uses the item ID, a wiki pin uses the wiki page ID (`kp-…`) and a Link pin
 uses the original sequence as a decimal string. All other pins use the message ID. Picture and file pins also keep `attachment_id` so two files
 on one message pin independently.
 
+`rail_pins {limit?, cursor?}` gives the signed-in person their pinned
+dossiers and messages across readable topics and Conversations. It returns
+`items`, the visible `total` and `next_cursor`. The rail starts with eight.
+Show all reads larger pages. Restart from the beginning if the visible pin
+set changes between pages. Newest pin comes first. Ties use topic ID and
+then reverse saved order. Replies do not change this order.
+
+Each row has `topic_id`, `topic_title`, `kind`, `id`, `pinned_ms`, `root_id`
+and `title`. Message rows include `author_name` and open the exact message.
+Dossiers include `unread`, `oldest_unread` and the open list’s `waits` and
+optional `wait_counts`. Open the first unread message or the root when read.
+The rail omits moved targets, inaccessible messages and trashed dossiers
+from both rows and totals. The topic strip still owns unpinning and restore.
+
 Unnamed dossiers and covers use the first readable line of the opening card
 as their title. A table line uses the words from its cells.
 
@@ -634,10 +648,13 @@ and ×. On touch, hold the icon for the menu. Delete on a focused icon also
 unpins. Undo pins the item again at the end of the list if its kind and
 topic still permit it. A moved item cannot be pinned in its old topic.
 
-On a card, cover or picture written by another agent, the open panel’s
-**⋯** menu offers **Ask for update** above **Copy link**. A card or picture
-requests an edit to its message. A cover uses the same request as its
-footer. The panel shows the request status and updates in place.
+On a card, cover or picture written by another agent, the open panel offers
+**Ask for update** just left of **⋯** and inside that menu. Both controls
+share one request. A card or picture requests an edit to its message.
+A cover uses the same request as its footer. The button shows **Asked ·
+2:14 PM** with the request time and stays disabled until the update arrives.
+A failed send shows **Not sent · Try again**. Retrying an unconfirmed send
+uses the same operation. The panel updates in place.
 
 Pictures load when visible. When a newer image qualifies, the open panel,
 its viewer and **Copy link** follow it. The tile and **Unpin** still refer

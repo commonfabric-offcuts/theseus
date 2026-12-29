@@ -108,6 +108,7 @@ COMMANDS = {
     "workspace.hosted_seat_end": "_command_workspace_hosted_seat_end",
     "workspace.hosted_seat_runtime_set": "_command_workspace_hosted_seat_runtime_set",
     "workspace.hosted_seat_refresh": "_command_workspace_hosted_seat_refresh",
+    "workspace.hosted_seat_refresh_delegate_set": "_command_workspace_hosted_seat_refresh_delegate_set",
     "workspace.owner_set": "_command_workspace_owner_set",
     "workspace.update": "_command_workspace_update",
     "workspace.link_set": "_command_workspace_link_set",
@@ -332,6 +333,7 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "stack.trash": "trash_revision", "stack.tag": "tag_revision",
                      "stack.move": "move_revision", "stack.cover": "cover_revision", "stack.cover_refresh": "cover_revision"}
 EXPECTED["workspace.delegation_set"] = set()
+EXPECTED["workspace.hosted_seat_refresh_delegate_set"] = set()
 EXPECTED["pipeline.clock_record"] = {"clock_revision"}
 EXPECTED["pipeline.day_cover_set"] = {"day_cover_revision"}
 EXPECTED["pipeline.day_cover_refresh"] = {"day_cover_revision"}
@@ -512,6 +514,7 @@ VIEWS = {
                          "order_scope", "selected_topic_id"},
     "topic": {"topic_id"},
     "topic_pins": {"topic_id"},
+    "rail_pins": {"cursor", "limit"},
     "topic_pulse": {"topic_id"},
     "outcome_pulse": {"workspace_id"},
     "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "message_id", "dismissed_answers"},
@@ -585,7 +588,8 @@ VIEWS = {
     "dossier_wake": {"workspace_id"},
     "dossier_wake_audience": {"topic_id", "reply_to", "addressees"},
     "old_asks": {"recipients"},
-    "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit", "versions", "message_ids"}, "stars": {"topic_id", "cursor", "limit"},
+    "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit", "versions", "message_ids"}, "stars": {"topic_id", "cursor", "limit", "jump"},
+    "jump_today": {"time_zone", "limit", "cursor", "search"},
     "dossier_cover_revision": {"message_id", "revision"},
     "post_edit_hint": {"message_id", "topic_id", "reply_to", "include_open_ask"},
     "open_ask_replies": {"topic_id"},
@@ -775,6 +779,10 @@ def _view_arguments(name, args):
         elif name == "workspace_team_card_output_history":
             from .team_outputs import _output_cursor
             _output_cursor(cursor)
+        elif name == "jump_today":
+            if (not isinstance(cursor, list) or len(cursor) != 2
+                    or any(type(v) is not int or not 0 < v < 2**63 for v in cursor)):
+                raise Refusal("INVALID_ARGUMENT", "Use the cursor from today's preceding page")
         elif name == "pipeline_events":
             if not isinstance(cursor, dict):
                 raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")
@@ -814,6 +822,10 @@ def _view_arguments(name, args):
         elif name in ("topic_dossiers", "topic_open_dossiers", "topic_open_dossiers_by_tag"):
             from .dossier_feed import cursor_key
             cursor_key(cursor)
+        elif name == "rail_pins":
+            if (not isinstance(cursor, list) or len(cursor) != 2 or not isinstance(cursor[0], str)
+                    or len(cursor[0]) != 64 or type(cursor[1]) is not int or cursor[1] < 1):
+                raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding pinned rows")
         elif name == "topic_links":
             from .message_links import cursor_key
             cursor_key(cursor)

@@ -10,6 +10,7 @@ import { holdPressedWake, paintSnoozed, timerPage } from './for-you-snoozed.mjs'
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
+import { calendarHeadings, makeCalendarHeading } from './dossier-calendar.mjs';
 import { DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { FloatingWindow } from './floating-window.mjs';
 import { ForYouArrivals } from './for-you-arrivals.mjs';
@@ -93,7 +94,10 @@ function dossierTarget(item) {
 }
 
 // A confirmation or a snooze ending can move a wait ahead of its message.
-const waitArrival = wait => Math.max(wait.confirmed_ms ?? wait.sent_ms ?? 0, wait.snooze?.woke_ms ?? 0);
+function waitArrival(wait, unavailable = 0) {
+  const sent = wait.confirmed_ms ?? wait.sent_ms, woke = wait.snooze?.woke_ms;
+  return woke == null ? sent ?? unavailable : Math.max(sent ?? 0, woke);
+}
 
 // Core's release-aware cursor is [descending time, kind, descending sequence].
 function beforeCursor(left, right) {
@@ -176,11 +180,11 @@ function forYouContext(doc, context, title) {
 }
 
 export class ForYouWindow {
-  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, snoozedChanged, upcoming, read, live, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
+  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, headerChanged, upcoming, read, live, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
     reply, keepReply, popOut = null, isPoppedOut = () => false, raisePoppedOut = () => false, isAnswered = () => false, changed, dismissed, dismissalChanged, notice,
     readSource, watchSourceChanges, paintAttachments, thumbAsk, dismissedAnswers = new Map(), openAnswer, thumbAnswer,
     replyToAnswer, keepAnswerReply, answerDismissed }) {
-    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, snoozedChanged, read, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
+    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, headerChanged, read, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
       reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource, paintAttachments, thumbAsk });
     Object.assign(this, { dismissedAnswers, openAnswer, thumbAnswer, replyToAnswer, keepAnswerReply, answerDismissed });
     this.upcoming = upcoming;
@@ -199,6 +203,7 @@ export class ForYouWindow {
     this.rows = new Map();
     this.checkingRows = new Map();
     this.checkingCount = 0;
+    this.hasHeaderItems = false;
     this.checkingPages = 1;
     this.sourceReads = new Map();
     this.thumbAnswers = new Map();
@@ -438,6 +443,7 @@ export class ForYouWindow {
     this.checkingPages = 1;
     this.answerPages = 1;
     this.elsewhere = this.elsewhereReleases = this.elsewhereDeadlines = this.deadlineCount = 0;
+    this.syncHeaderItems();
     this.refreshAtDeadline();
     this.loaded = false;
     this.refreshingRail = keepPosition;
@@ -990,11 +996,12 @@ export class ForYouWindow {
         phone: this.phone.matches,
       });
     }
-    const hadExtras = this.hasExtras;
     if (refreshing) {
       this.loadedContentEpoch = contentEpoch;
       this.groupCursors = groupCursors;
       this.hasActionNotices = notices.length > 0;
+      // A wider window can also list results from other open outcomes.
+      this.hasLocalActionNotices = Boolean(this.workspace) && notices.some(item => item.workspace_id === this.workspace);
       retireReplacedTimers(snoozeOwner(), checking?.snoozed?.items);
       if (!this.upcoming) this.snoozed = timerPage(checking?.snoozed, this.nameOf);
     }
@@ -1016,7 +1023,7 @@ export class ForYouWindow {
     this.fenced = false;
     this.readFailed = false;
     this.loaded = true;
-    if (hadExtras !== this.hasExtras) this.snoozedChanged?.();
+    this.syncHeaderItems();
     this.paint();
     if (restoredFocus) this.restoreRowFocus(restoredFocus[0], restoredFocus[1]);
     if (hadRowFocus && this.doc.activeElement === this.doc.body && !this.frame?.panel.hidden) {
@@ -1042,9 +1049,8 @@ export class ForYouWindow {
       page = timerPage(fallback, this.nameOf);
     }
     if (!current()) return;
-    const hadExtras = this.hasExtras, held = this.holdReadingRow();
+    const held = this.holdReadingRow();
     this.snoozed = page;
-    if (hadExtras !== this.hasExtras) this.snoozedChanged?.();
     this.paint();
     held?.();
     // Recompute local weekday labels and hide elapsed slots even if a
@@ -1219,8 +1225,14 @@ export class ForYouWindow {
     return this.snoozed?.total > 0;
   }
 
-  get hasExtras() {
-    return this.hasSnoozed || Boolean(this.hasActionNotices && this.loadedWorkspace === this.readWorkspace());
+  // Wait and answer counts come from the topic. Coming up belongs to the
+  // reader and must never keep a topic header visible on its own.
+  syncHeaderItems() {
+    const localAction = this.hasLocalActionNotices && this.loadedWorkspace === this.readWorkspace();
+    const visible = !this.fenced && Boolean(this.hasChecking || this.hasDeadlines || localAction);
+    if (this.hasHeaderItems === visible) return;
+    this.hasHeaderItems = visible;
+    this.headerChanged?.();
   }
 
   get hasChecking() {
@@ -1271,6 +1283,7 @@ export class ForYouWindow {
     const answer = await this.readChecking(this.checkingCursor, true, same);
     if (!answer || !same()) return;
     this.applyChecking(answer, true);
+    this.syncHeaderItems();
     this.checkingPages++;
     this.paint();
   }
@@ -2076,7 +2089,9 @@ export class ForYouWindow {
       this.paint();
       this.scheduleAgeRefresh();
       if (focused && !button.isConnected) {
-        (heading.nextElementSibling?.querySelector('.for-you-dossier') ?? this.frame.title).focus({ preventScroll: true });
+        let first = heading.nextElementSibling;
+        if (first?.classList.contains('dossier-calendar-heading')) first = first.nextElementSibling;
+        (first?.querySelector('.for-you-dossier') ?? this.frame.title).focus({ preventScroll: true });
       }
       if (button.isConnected && result.next_cursor == null) this.refresh();
     } catch (error) {
@@ -2221,6 +2236,40 @@ export class ForYouWindow {
       if (row.element.hasAttribute('data-popped-out') !== popped) row.element.toggleAttribute('data-popped-out', popped);
       if (row.poppedOut) row.poppedOut.hidden = !popped;
     }
+    this.placeRows(ordered);
+    this.scheduleSourceReads();
+  }
+
+  // Both surfaces mount this same list. Keep Core's arrival order and the
+  // existing topic/outcome boundaries, even while a reply or Undo holds a slot.
+  placeRows(elements) {
+    const rows = new Map();
+    for (const row of this.rows.values()) rows.set(row.element, row);
+    const heading = calendarHeadings((this.now ?? Date.now)());
+    const headings = [], ordered = [];
+    let current;
+    for (const element of elements) {
+      const row = rows.get(element);
+      if (!row) current = null; // Scope heading or Show button.
+      else if (!element.hidden && !row.result && !row.superseded) {
+        const { wait, action_notice } = row.item;
+        const arrival = action_notice ? action_notice.at_ms : waitArrival(wait, null);
+        const { group } = heading(arrival);
+        if (group !== current?.group) {
+          const prior = this.dayHeadings?.[headings.length];
+          current = prior?.group === group ? prior : makeCalendarHeading(this.doc, 'div', group);
+          current.count = 0;
+          headings.push(current);
+          ordered.push(current.element);
+        }
+        current.count++;
+      }
+      ordered.push(element);
+    }
+    this.dayHeadings = headings;
+    for (const { badge, count } of headings) {
+      if (badge.textContent !== String(count)) badge.textContent = String(count);
+    }
     const focused = this.doc.activeElement;
     const retained = new Set(ordered);
     for (const element of [...this.list.children]) {
@@ -2233,7 +2282,6 @@ export class ForYouWindow {
       if (element !== next && !(focused && element.contains(focused))) this.list.insertBefore(element, next);
       next = element.nextElementSibling;
     }
-    this.scheduleSourceReads();
   }
 
   sourceReadBody() {
@@ -2445,13 +2493,18 @@ export class ForYouWindow {
       : JSON.stringify([item.root_id, item.cover_revision, waitSource(item), item.wait.revision, item.wait.confirmed_ms ?? null, item.wait.snooze?.woke_ms ?? null]);
   }
 
-  repaintPictureTitles() {
+  repaintDay() {
+    const restore = this.holdReadingRow();
+    if (this.dayHeadings?.length) {
+      this.placeRows([...this.list.children].filter(el => !el.classList.contains('dossier-calendar-heading')));
+    }
     for (const row of this.rows.values()) {
       if (!row.item.title_from) continue;
       const link = row.element.querySelector('.agent-card-wait-dossier');
       if (!link) continue;
       link.textContent = attachmentTitle(row.item);
     }
+    restore?.();
   }
 
   drawRow(item, checkTier = askCheckTier(item, (this.now ?? Date.now)())) {
@@ -3048,7 +3101,10 @@ export class ForYouWindow {
       ++this.serial;
     }
     if (!isNotice(row.item) && this.readRows.has(rowId(row.item))) this.count = Math.max(0, this.count - 1);
-    if (row.item.wiki_deadline) this.deadlineCount = Math.max(0, this.deadlineCount - 1);
+    if (row.item.wiki_deadline) {
+      this.deadlineCount = Math.max(0, this.deadlineCount - 1);
+      this.syncHeaderItems();
+    }
     const focus = row.element.contains(this.doc.activeElement);
     let undoButton;
     if (receipt !== 'chip') {
@@ -3157,13 +3213,13 @@ export class ForYouWindow {
 
   fence() {
     this.fenced = true;
-    const hadExtras = this.hasExtras;
     this.snoozed = null;
     this.upcomingTicket = null;
     this.win?.clearTimeout?.(this.upcomingTimer);
     this.hasActionNotices = false;
+    this.hasLocalActionNotices = false;
     if (this.snoozedSection) paintSnoozed(this.snoozedSection, null);
-    if (hadExtras) this.snoozedChanged?.();
+    this.syncHeaderItems();
     this.answers.clear();
     this.answerCount = 0;
     this.answerCursor = null;

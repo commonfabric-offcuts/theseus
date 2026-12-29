@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { rememberEarlier } from '../web/dossier-fill.mjs';
 import { stackState } from '../web/reply-stacks.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
+import { parseRoute, routeHref, topicTarget } from '../web/topic-navigation.mjs';
 
 // Exercise the app's real handlers. Native tests cover focus and geometry.
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
@@ -60,8 +61,33 @@ function fixture({ row = true, visible = true, height = 330, projected = 'ask', 
   const [land, settle, move] = run(handlers + `
     return [landOnMessage, () => settleFeedAddress(), () => windowReadSerial++];`, env);
   const source = { topic_id: 'topic', seq: 4, source_ref: { kind: 'message', id: 'ask' }, dossier: { root_id: 'root' } };
-  return { calls, settle, move, document, jump: (foldCover = false) => land('ask', { source, exact: true, question: true, foldCover }) };
+  return { calls, settle, move, document, jump: (foldCover = false, askCard = false) =>
+    land('ask', { source, exact: true, question: true, foldCover, askCard }) };
 }
+
+test('2041 a Wheelhouse link round trips separately from a saved cover link', () => {
+  for (const land of ['ask', 'cover']) {
+    const route = { ...topicTarget('topic +&', 'reply #1'), land };
+    assert.deepEqual(parseRoute(new URL(routeHref(route), 'https://example.test/')), route);
+  }
+  assert.throws(() => routeHref({ ...topicTarget('topic'), land: 'ask' }));
+});
+
+test('2041 two visits focus the exact older reply even with a visible cover question', async () => {
+  const f = fixture({ resident: false });
+  const landing = [['open', { full: true, landing: true, record: true, loadCoverHistory: false }],
+    'focus card', 'reveal card', ['anchor', true], 'light card'];
+  assert.equal(await f.jump(false, true), true);
+  assert.deepEqual(f.calls.splice(0), [['page', 'root', null, null, true], ['page', 'root', null, 'ask', undefined], ...landing]);
+  assert.equal(await f.jump(false, true), true);
+  assert.deepEqual(f.calls, landing);
+});
+
+test('2041 neither the cover nor a projected neighbor can substitute for the Ask', async () => {
+  const f = fixture({ projected: 'other' });
+  assert.equal(await f.jump(false, true), true);
+  assert.deepEqual(f.calls, [['reader', 'ask']]);
+});
 
 test('1719 a folded visit targets the cover, an uncovered visible Ask, or the header for a missing Ask', async () => {
   for (const [options, name] of [[{}, 'cover'], [{ row: false }, 'card'],
@@ -141,7 +167,7 @@ test('1482 a hidden card or substitute projected message cannot receive the ques
   }
 });
 
-for (const land of ['question', 'dossier']) test('1482 ' + land + ' owns the initial reading and yields to a newer move', async () => {
+for (const land of ['question', 'dossier', 'ask']) test('1482 ' + land + ' owns the initial reading and yields to a newer move', async () => {
   const addresses = between("  const anchored = route.kind === 'topic'", '  const menuArrival =');
   const opening = between('  const initialLanding = async () =>', '  let openingNotebook =');
   const arrival = between('    if (anchored && anchoredLand) {', '    } else if (anchored) {');
@@ -153,7 +179,7 @@ for (const land of ['question', 'dossier']) test('1482 ' + land + ' owns the ini
       calls.push([root, options.restore, options.focus]); view.root = root;
     } };
     const env = {
-      route: { kind: 'topic', message: land === 'question' ? 'ask' : 'root', land },
+      route: { kind: 'topic', message: land === 'dossier' ? 'root' : 'ask', land },
       anchoredSource: { dossier: { root_id: 'root' } }, views: { messages: new Map() },
       singleDossier: view, singleDossierStarted: false, canReadOpenDossiers: () => true,
       openDossiers: { openBeforeRail: fn => fn() }, document: { visibilityState: 'visible' },
@@ -163,7 +189,10 @@ for (const land of ['question', 'dossier']) test('1482 ' + land + ' owns the ini
       arrivalNavigation: 9, landingSerial: 9, readingGesture: 0, listAccessEpoch: 1, still: () => current,
       loadMarks: () => reading, laidOut: false, noteRead() {}, menuArrival: null, retired: false,
       topicUnavailable: false, notebookReturning: () => false, run: fn => { const p = fn(); tasks.push(p); return p; },
-      landOnMessage: (id, options) => { calls.push([id, options.serial, options.current(), options.dossier, options.question]); return true; },
+      landOnMessage: (id, options) => {
+        calls.push([id, options.serial, options.current(), options.dossier, options.question, !!options.askCard]);
+        return true;
+      },
       finishDossierArrival: () => calls.push('finished'),
     };
     const gesture = run(addresses + opening + arrival + '}\nreturn () => readingGesture++;', env);
@@ -174,6 +203,6 @@ for (const land of ['question', 'dossier']) test('1482 ' + land + ' owns the ini
     release();
     await Promise.all(tasks);
     assert.deepEqual(calls.slice(1), cancel ? ['finished'] :
-      [[env.route.message, 9, true, land === 'dossier', land === 'question'], 'finished']);
+      [[env.route.message, 9, true, land === 'dossier', land !== 'dossier', land === 'ask'], 'finished']);
   }
 });

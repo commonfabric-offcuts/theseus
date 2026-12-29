@@ -465,6 +465,14 @@
 .message-card[data-reply-echo]>.message-reply-to,
 :is(.message-card[data-dossier-exchange], [data-dossier-exchange] .message-card)[data-reply-parent-visible]>.message-reply-to,
 .message-card:is([data-reply-echo],[data-reply-parent-visible])>.message-preview>.reply-basis-mark{display:none}
+/* Let the arrow share the first line without changing the reason's source or the Reader. */
+.message-card:not([data-reply-echo],[data-reply-parent-visible])>.message-preview{
+  >.reply-basis-mark:has(+.md-quote){
+    float:inline-start;display:grid;align-items:center;width:1em;height:1lh;margin:0;
+    >svg{width:1em;height:1em}
+  }
+  >.reply-basis-mark+.md-quote{padding-inline-start:1.3em}
+}
 @media(max-width:640px),(pointer:coarse){.reply-echo{min-height:44px}}
 /* Later faces paint above earlier ones in DOM order. The root stays static:
    its absolutely positioned tab still belongs to the folder, not the card. */
@@ -1549,7 +1557,7 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
 .cover-answer:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
 .cover-answer:disabled { opacity:.55; cursor:wait; }
 .cover-answer-status:empty { display:none; }
-.ask-choice-group { display:flex; align-items:center; flex-wrap:wrap; gap:.35rem; min-width:0; inline-size:100%; margin-block:.2rem; }
+.ask-choice-group { cursor:default; display:flex; align-items:center; flex-wrap:wrap; gap:.35rem; min-width:0; inline-size:100%; margin-block:.2rem; }
 .ask-choice-lines {
   --ask-close-space:30px; position:relative; box-sizing:border-box; min-block-size:24px;
   display:flex; align-items:center; flex-wrap:wrap; gap:.35rem; min-width:0; inline-size:100%;
@@ -1731,7 +1739,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .ask-choice-panel { min-width:0; }
 #reader-ask-choices>.ask-choice-panel { padding:.45rem 0; margin-block:.12rem .5rem; border-bottom:1px solid var(--line); }
 .ask-choice-question { display:block; margin-block:1em; color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; }
-.message-ask-choices { margin-block-start:.5rem; cursor:auto; }
+.message-ask-choices { margin-block-start:.5rem; cursor:default; }
 .message-ask-choices .ask-choice-question { margin-block:.35rem; }
 :is(#messages, #message-windows) :is(.message-card,.cover-wait,.cover-payload).waiting-landing { outline:2px solid var(--focus); outline-offset:2px; }
 @media (prefers-reduced-motion:no-preference) {
@@ -2320,9 +2328,23 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-card.scroll-in-place:not([data-dossier-end])>.message-reactions:has(>.message-card-tools){
   position:sticky;inset-block-end:0;background:transparent
 }
-#messages .message-card.scroll-in-place:not([data-dossier-end])>[data-reading-fade]{
+#messages .message-card[data-tall-dossier-end]:not([data-card-reply],[data-card-edit])>.message-reactions{
+  position:sticky;z-index:1;
+  inset-block-end:calc(.45rem + max(env(safe-area-inset-bottom),100dvh - var(--vv-top,0px) - var(--vv-height,100dvh)));
+  background:transparent
+}
+#messages .message-card[data-tall-dossier-end][data-footer-near-byline]>.message-reactions{
+  position:static
+}
+body:has(#new-message-sheet[open]) #messages .message-card[data-tall-dossier-end]>.message-reactions{
+  position:static
+}
+#messages .message-card:is(.scroll-in-place:not([data-dossier-end]),[data-tall-dossier-end])>[data-reading-fade]{
   mask-image:linear-gradient(to bottom,#000 calc(var(--reading-edge) - 16px),transparent var(--reading-edge));
   clip-path:inset(0 0 max(0px,calc(100% - var(--reading-edge))) 0)
+}
+body:has(#new-message-sheet[open]) #messages .message-card[data-tall-dossier-end]>[data-reading-fade]{
+  mask-image:none;clip-path:none
 }
 .message-card.scroll-in-place:not([data-dossier-end])>.message-reactions:has(>.message-card-tools)
   >:is(.reaction-first,.reaction-count,.reaction-choice:not([data-result=chosen]),.reaction-pending,
@@ -2366,6 +2388,12 @@ a.cover-wait-source:hover{text-decoration:underline}
   box-shadow:0 6px 18px -10px rgb(0 0 0/.8);font-size:.8rem;line-height:1;
   visibility:hidden;opacity:0
 }
+#messages .message-reply-slot[data-reply-pair]{
+  display:flex;flex:1 0 auto;justify-content:center;gap:.4rem
+}
+#messages .message-reply-slot[data-reply-pair]>[data-reply-pill]{
+  width:auto;min-inline-size:44px;margin-inline:0;white-space:nowrap;padding-inline:.65rem
+}
 #messages .message-reply-label{position:relative}
 #messages [data-reply-pill][data-edit-pill] .message-reply-label::after{display:none}
 #messages [data-reply-pill][data-edit-pill]>[data-glyph=pencil]{transform:translateY(-1px)}
@@ -2396,7 +2424,7 @@ a.cover-wait-source:hover{text-decoration:underline}
   #messages .message-card:not([data-card-reply]):hover [data-reply-pill]{
     visibility:visible;opacity:1;animation:reply-pill-enter .18s ease-out
   }
-  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-edit-pill],
+  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot:not([data-reply-pair])>[data-edit-pill],
   #messages .message-reply-slot>[data-reply-pill]:hover{
     color:#e5edeb;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent),0 6px 18px -10px rgb(0 0 0/.8)
   }
@@ -3661,6 +3689,31 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   color: var(--muted);
 }
 .topic-pin-head button:hover { background: var(--row-hover); color: var(--ink); }
+.topic-pin-panel:has(> .topic-pin-head > .topic-pin-update) { container: pin-panel / inline-size; }
+.topic-pin-head .topic-pin-update {
+  display: inline-block;
+  width: auto;
+  height: auto;
+  min-height: 1.9rem;
+  padding: .3rem .5rem;
+  color: var(--ink);
+  background: var(--row-hover);
+  font-weight: 500;
+  white-space: normal;
+}
+.topic-pin-head .topic-pin-update:disabled { color: var(--muted); opacity: 1; background: transparent; }
+@media (max-width: 760px), (hover: none) {
+  .topic-pin-head .topic-pin-update { min-height: 44px; }
+}
+/* Keep the actions together above the full title in a narrow feed. */
+@container pin-panel (max-width: 25rem) {
+  .topic-pin-head {
+    display: grid;
+    grid-template-columns: minmax(1.2rem, 1fr) auto minmax(0, max-content) auto auto;
+  }
+  .topic-pin-head-icon { justify-self: start; }
+  .topic-pin-heading { grid-row: 2; grid-column: 1 / -1; }
+}
 .topic-pin-fold .glyph { transform: rotate(180deg); }
 .topic-pin-picture:not([hidden]) { display: block; width: 100%; border: 0; padding: 0; background: transparent; }
 .topic-pin-picture[data-loading] { height: 0; min-height: 0; overflow: hidden; visibility: hidden; }
@@ -3846,7 +3899,8 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 .agent-card-wait-source.ask-prompt,
 :is(.ask-opening,.for-you-context):focus-within {overflow:visible;-webkit-line-clamp:unset}
 .ask-opening:not(.ask-expanded, .ask-includes-question, :has(.md-fence), :focus-within),
-.ask-opening:not(.ask-expanded, :focus-within) .ask-excerpt {
+.ask-opening:not(.ask-expanded, :focus-within) .ask-excerpt,
+.wh-question .ask-opening:not(.ask-expanded) .ask-excerpt {
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden;
 }
 
@@ -4064,4 +4118,10 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 }
 #messages .reply-stack[data-view=chat] .stack-replies .message-fold.lit > [data-chat-bubble] > .chat-surface {
   box-shadow:0 0 0 2px var(--focus);
+}
+
+/* WebKit can paint past the third line when a clamped link is an inline grid. */
+.wh-question .ask-excerpt .for-you-link {display:inline-flex}
+.wh-question .ask-opening .ask-excerpt.wh-revealed {
+  display:block; -webkit-line-clamp:unset; overflow:visible;
 }

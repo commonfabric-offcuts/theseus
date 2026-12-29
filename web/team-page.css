@@ -1321,6 +1321,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 /* Sticky positioning can precede the pin observer by a frame. Keep the
    phone tabs on the page color until the compact title and panel appear. */
 .topic-header-bar[data-phone] {
+  anchor-name: --phone-bar;
   background-color: var(--look-floor, var(--look-bench, var(--panel)));
 }
 .topic-header-bar[data-pinned] {
@@ -1331,6 +1332,12 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .topic-header-bar[data-pinned] .topic-header-roster,
 .topic-header-bar[data-pinned] .topic-header-actions::after { display: none; }
 .topic-header-bar[data-pinned] ~ .new-above { top: calc(var(--topic-bar-clearance) + 12px); }
+/* Follow the phone header through title wrapping and the sticky transition.
+   Paired arrivals keep their own bottom dock. */
+.topic-header-bar[data-phone]:not([hidden]) ~ .new-above:not([data-arrival-dock]) {
+  position-anchor: --phone-bar;
+  top: calc(var(--phone-bar-bottom, anchor(bottom)) + 8px);
+}
 .topic-header-compact {
   display: none;
   min-inline-size: 0;
