@@ -349,7 +349,7 @@ const arrival = between('    if (anchored && anchoredLand) {', '    } else if (a
 const wait = between('async function landOnTopicWait(', '// The header New act');
 const message = 'm-' + '8'.repeat(32);
 async function openLanding(land, { prepared = false, code, checking = false, newer = false, replaced = false, seq = 16,
-  interruptAt, action, remaining = true, conversation = null } = {}) {
+  interruptAt, action, remaining = true, conversation = null, during } = {}) {
   const bootstrap = { instance_id: 'instance', actor: 'reader', transport: { live: { seq } } };
   const header = (checking, replacement = false) => {
     const asks = [{ actor_id: bootstrap.actor, message_id: message, checking, since_ms: 1 }];
@@ -358,7 +358,9 @@ async function openLanding(land, { prepared = false, code, checking = false, new
   };
   const route = { kind: 'topic', id, message, land }, calls = [], landed = [], tasks = [];
   const document = { activeElement: null }, moves = {};
+  const live = { seq: newer ? 17 : seq };
   const pause = async step => {
+    if (during) return during(step, { live, moves, document });
     if (interruptAt !== step) return;
     await Promise.resolve();
     if (action === 'gesture') moves.bump();
@@ -370,9 +372,10 @@ async function openLanding(land, { prepared = false, code, checking = false, new
     calls.push([name, args]);
     if (name === 'source') return landing;
     assert.equal(name, 'topic_dossier_counts');
-    await pause('counts');
-    return { instance_id: bootstrap.instance_id, waiting_by_author: !remaining ? {} : {
-      agent: { first_message_id: 'replacement', first_is_question: true } } };
+    const reply = await pause('counts');
+    const waits = !remaining ? {} : { agent: { first_message_id: 'replacement', first_is_question: true } };
+    return { instance_id: bootstrap.instance_id, topic_id: id, commit_seq: reply?.commit_seq ?? live.browserVersions?.content ?? live.seq,
+      counts: { open: 1, archived: 0, waiting_by_author: reply?.waiting_by_author ?? waits } };
   } };
   // The view's binding checks and error classification are covered in ui_topic_opening.
   const readTopicOpening = async (_api, _bootstrap, topic_id, _options, _dismissals, message_id) => {
@@ -389,10 +392,11 @@ async function openLanding(land, { prepared = false, code, checking = false, new
     firstReading: { then(resolve, reject) { pause('reading').then(resolve, reject); } },
     arrivalNavigation: 1, landingSerial: 1, still: () => true,
     run: fn => tasks.push(fn()), finishDossierArrival() {},
-    topic: null, live: { seq: newer ? 17 : seq },
+    topic: null, live,
     readTopic: async () => {
       calls.push(['topic', { topic_id: id }]);
-      await pause('header');
+      const reply = await pause('header');
+      if (reply) return { topic: reply.topic };
       if (conversation) return { topic: { id, kind: 'conversation', asks: conversation.after } };
       return header(true, remaining);
     },
@@ -403,14 +407,20 @@ async function openLanding(land, { prepared = false, code, checking = false, new
     },
     listAccessEpoch: 0, topicUnavailable: false, authorityReviewPending: () => false, reader: null,
     registry: { cleanup: { list: fn => fn({}) } }, views: {}, showLine() {}, $() {},
-    validDossierCounts: answer => answer, firstActiveQuestionOf, topicQuestionOf,
-    dossierRootForMessage: async key => { calls.push(['lookup', key]); await pause('lookup'); return 'original'; },
+    validDossierCounts: run(between('function validDossierCounts(', 'function paintDossierCounts(') +
+      'return validDossierCounts;', {}), firstActiveQuestionOf, topicQuestionOf,
+    dossierRootForMessage: async key => { calls.push(['lookup', key]); return await pause('lookup') ?? 'original'; },
     singleDossier: { enabled: true }, prepareSingleDossier: async () => true, releaseTopArrivals() {},
     feedMessages: () => new Map(), pendingPayload: () => true,
     coverOf: () => ({ owner: 'reader', payload: { message_id: 'other' } }),
     messageWindows: { landCoverWait: (root, key) => replaced ? null : ({ focus() { landed.push({ root, key }); } }),
       restoreForLanding() {} }, lightWaitingCard() {},
-    landOnMessage: (key, options) => { landed.push({ key, ...options }); return true; },
+    landOnMessage: async (key, options) => {
+      if (during) await pause('position');
+      if (!options.current()) return false;
+      landed.push({ key, ...options });
+      return true;
+    },
     stayedWhy: error => { throw error.cause ?? error; },
   };
   if (replaced) env.views.dossierPaging = {};
@@ -418,6 +428,7 @@ async function openLanding(land, { prepared = false, code, checking = false, new
     agent: { first_message_id: message, first_is_question: true } } } };
   const opening = await run('return (async () => {\n' + wait + admission + freshness +
     installHeader + '\nmoves.bump = () => readingGesture++;\n' +
+    'moves.revoke = () => listAccessEpoch++; moves.leave = () => landingSerial++;\n' +
     'if (conversation?.repaint) topic = views.topic = { ...topic, asks: conversation.after };\n' +
     arrival + '\nreturn opening; })()', env);
   await Promise.all(tasks);
@@ -487,6 +498,93 @@ test('1869 a live change before header repaint rechecks the Ask and ignores cach
     assert.equal(landed[0].source, null);
     await assert.rejects(openLanding('waiting', { prepared, newer: true, remaining: false }), /no longer available/);
   }
+});
+
+test('1869 an unrelated update already covered by counts keeps the new Ask without another read', async () => {
+  for (const prepared of [false, true]) {
+    const { calls, landed } = await openLanding('waiting', { prepared, checking: true, during(at, { live }) {
+      if (at === 'counts') return { commit_seq: ++live.seq };
+    } });
+    assert.deepEqual(calls.map(([name]) => name), ['topic_opening', 'topic_dossier_counts']);
+    assert.deepEqual(landed.map(target => [target.key, target.source]), [['replacement', null]]);
+  }
+});
+
+test('1869 newer empty counts recheck the header even before the live cursor catches up', async () => {
+  for (const prepared of [false, true]) for (const caughtUp of [false, true]) {
+    const visit = remaining => openLanding('waiting', { prepared, checking: true, remaining, during(at, { live }) {
+      if (at !== 'counts') return;
+      if (caughtUp) live.seq = 17;
+      return { commit_seq: 17, waiting_by_author: {} };
+    } });
+    const { calls, landed } = await visit(true);
+    assert.deepEqual(calls.map(([name]) => name), ['topic_opening', 'topic_dossier_counts', 'topic']);
+    assert.deepEqual(landed.map(target => [target.key, target.source]), [['replacement', null]]);
+    await assert.rejects(visit(false), /no longer available/);
+  }
+});
+
+test('1869 an overtaken wait read discards both the previous choice and its position', async () => {
+  for (const prepared of [false, true]) for (const step of ['header', 'counts', 'position']) {
+    const visit = remaining => {
+      let changed = false;
+      return openLanding('waiting', { prepared, remaining, checking: step === 'counts', newer: step === 'header',
+        during(at, { live }) {
+          if (at !== step || changed) return;
+          changed = true;
+          live.browserVersions = { content: live.seq + 1 };
+          if (step === 'header') return { topic: { id, asks: [
+            { actor_id: 'reader', message_id: 'stale', since_ms: 1 }] } };
+          if (step === 'counts') return { commit_seq: live.seq, waiting_by_author: {
+            agent: { first_message_id: 'stale', first_is_question: true } } };
+        } });
+    };
+    const { calls, landed } = await visit(true);
+    const firstRead = step === 'position' ? [] : [step === 'header' ? 'topic' : 'topic_dossier_counts'];
+    assert.deepEqual(calls.map(([name]) => name), ['topic_opening', ...firstRead, 'topic']);
+    assert.deepEqual(landed.map(target => [target.key, target.source]), [['replacement', null]]);
+    await assert.rejects(visit(false), /no longer available/);
+  }
+});
+
+test('1869 an overtaken preview lookup resolves only its own source and checks for replacement', async () => {
+  for (const prepared of [false, true]) {
+    const visit = replaced => openLanding('preview', { prepared, newer: true, replaced, during(at, { live }) {
+      if (at === 'lookup' && live.seq === 17) { live.seq++; return 'stale'; }
+    } });
+    const { calls, landed } = await visit(false);
+    assert.deepEqual(calls.slice(1), [['lookup', message], ['lookup', message]]);
+    assert.deepEqual(landed, [{ root: 'original', key: message }]);
+    await assert.rejects(visit(true), /preview is no longer waiting/);
+  }
+});
+
+test('1869 an update cannot revive a cancelled jump or replay a refused read', async () => {
+  for (const prepared of [false, true]) {
+    for (const action of ['bump', 'typing', 'leave', 'revoke']) {
+      const { calls, landed } = await openLanding('waiting', { prepared, checking: true, during(at, { live, moves, document }) {
+        if (at !== 'counts') return;
+        live.seq++;
+        if (action === 'typing') document.activeElement = { tagName: 'TEXTAREA' };
+        else moves[action]();
+      } });
+      assert.deepEqual(calls.map(([name]) => name), ['topic_opening', 'topic_dossier_counts']);
+      assert.deepEqual(landed, []);
+    }
+    let reads = 0;
+    await assert.rejects(openLanding('waiting', { prepared, newer: true, during(at, { live }) {
+      if (at === 'header') { reads++; live.seq++; throw Error('FORBIDDEN'); }
+    } }), /FORBIDDEN/);
+    assert.equal(reads, 1);
+  }
+});
+
+test('1869 continual updates during resolution end with a visible retry and bounded reads', async () => {
+  let reads = 0;
+  await assert.rejects(openLanding('preview', { newer: true, during(at, { live }) {
+    if (at === 'lookup') { assert.ok(++reads <= 3); live.seq++; }
+  } }), /Try the question badge again/);
+  assert.equal(reads, 3);
 });
 
 test('1869 a stale Conversation link inspects only the exact confirmed Ask for another reader', async () => {

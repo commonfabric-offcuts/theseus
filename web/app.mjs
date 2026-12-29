@@ -6438,10 +6438,12 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
 // An explicit wait jump can need the current bounded summary.
 async function landOnTopicWait(message, serial = ++landingSerial, {
   fromHeader = false, preview = false, position = null, still = () => true, refresh = null, prior = topic,
+  fresh = () => true,
 } = {}) {
   const id = topic.id, access = listAccessEpoch;
-  const current = () => !retired && !topicUnavailable && !registry.disposed && !authorityReviewPending() &&
+  const owned = () => !retired && !topicUnavailable && !registry.disposed && !authorityReviewPending() &&
     serial === landingSerial && topic?.id === id && listAccessEpoch === access && still();
+  const current = () => owned() && fresh();
   try {
     if (!current()) return false;
     if (reader?.dialog.open) await reader.close('parent');
@@ -6477,8 +6479,9 @@ async function landOnTopicWait(message, serial = ++landingSerial, {
         isChecking(waits[0].first_message_id))) {
       const answer = checkedView(await registry.cleanup.list(options =>
         api.view('topic_dossier_counts', { topic_id: id }, options)), bootstrap.instance_id);
-      if (!current()) return false;
       waits = Object.values(validDossierCounts(answer, id).waiting_by_author ?? {});
+      if (!owned() || !fresh(answer.commit_seq, waits.length > 0)) return false;
+      position = null;
     }
     const wait = coverWait || (!ask && waits[0]);
     if (!ask && wait?.first_is_question) ask = wait.first_message_id;
@@ -6539,7 +6542,7 @@ async function landOnTopicWait(message, serial = ++landingSerial, {
       }
     }
   } catch (error) {
-    if (current()) stayedWhy(Error('The wait could not be opened. Try the question badge again.', { cause: error }));
+    if (owned()) stayedWhy(Error('The wait could not be opened. Try the question badge again.', { cause: error }));
     return false;
   }
   if (current()) stayedWhy(Error('The question or cover wait is no longer available to open.'));
@@ -12780,14 +12783,38 @@ async function initialize() {
   const freshOpening = () => !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending() &&
     listAccessEpoch === openingAccess && Number.isSafeInteger(opening?.commit) &&
     opening.commit >= Math.max(bootstrap.transport?.live?.seq ?? 0, latestContentCommit()) ? opening : null;
-  const openWaitingAddress = () => {
-    const preview = anchoredLand === 'preview', snapshot = freshOpening(), commit = latestContentCommit();
-    const still = () => ownsWait() && listAccessEpoch === openingAccess && !shell.peopleFenced && latestContentCommit() === commit;
-    // A preview always resolves its named source. A stale badge needs both a
-    // fresh wait identity and a fresh position, even if its old card is loaded.
-    const stale = !snapshot && (Boolean(opening) || (result.commit_seq ?? bootstrap.transport?.live?.seq ?? 0) < commit);
-    return landOnTopicWait(anchored, arrivalNavigation, { preview, still, prior: result.topic,
-      position: snapshot?.landing, refresh: !preview && stale ? readTopic : null });
+  const openWaitingAddress = async () => {
+    const preview = anchoredLand === 'preview';
+    const still = () => ownsWait() && listAccessEpoch === openingAccess && !shell.peopleFenced && topic?.id === topicId;
+    // A content update can overtake a lookup without superseding the click.
+    // Use a reply that covers the update, otherwise resolve again without the
+    // opening's position. Bound repeated reads on a continually changing feed.
+    const headerCommit = opening?.commit ?? bootstrap.transport?.live?.seq ?? 0;
+    let required = headerCommit;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const snapshot = attempt ? null : freshOpening();
+      required = Math.max(required, latestContentCommit());
+      const stale = attempt > 0 || !snapshot && (Boolean(opening) || headerCommit < required);
+      // The topic view has no commit stamp. A fresh read covers changes known
+      // at dispatch. Only counts naming a destination can advance that bound:
+      // newer empty counts require a new header before falling back to its Asks.
+      let through = required, overtaken = false;
+      const fresh = (countsCommit, hasWait) => {
+        if (Number.isSafeInteger(countsCommit)) {
+          required = Math.max(required, countsCommit);
+          through = hasWait ? countsCommit : Math.min(through, countsCommit);
+        }
+        if (through < Math.max(required, latestContentCommit())) overtaken = true;
+        return !overtaken;
+      };
+      const landed = await landOnTopicWait(anchored, arrivalNavigation, { preview, still, fresh, prior: result.topic,
+        position: snapshot?.landing, refresh: !preview && stale ? readTopic : null });
+      if (landed || !overtaken) return landed;
+      if (!still() || retired || topicUnavailable || registry.disposed || authorityReviewPending() ||
+          arrivalNavigation !== landingSerial) return false;
+    }
+    stayedWhy(Error('The wait could not be opened. Try the question badge again.'));
+    return false;
   };
   let noteThrough = opening?.commit;
   // Reuse the confirmed page only while its owning Notebook is at the same
