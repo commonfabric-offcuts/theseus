@@ -215,15 +215,14 @@ class OutsideAgentCase(test_agent_cli.AgentCLIBase):
                     self.assertEqual(self.act(listener, key, "message.post", field + "-" + case, topic,
                                               {"body": "A follow-up", **args}), refused)
 
-    def test_http_accepts_public_messages_and_whispers_to_the_outside_agent(self):
+    def test_http_preserves_public_reads_and_thumbs_for_the_outside_agent(self):
         _, listener, key = self.external_fixture()
-        private = self.committed(self.command("message.post", {
+        self.rejected(self.command("message.post", {
             "body": "For Morgan", "whisper": True, "addressees": ["morgan-agent"],
-        }, {"topic_id": "t1"}))["message_id"]
-        for source, words in ((self.opening, "Opening message"), ({"kind": "message", "id": private}, "For Morgan")):
-            status, result, _ = self.call(listener, key, "view", name="source", args={"source_ref": source})
-            self.assertEqual(status, 200, result)
-            self.assertEqual(result["result"]["body"], words)
+        }, {"topic_id": "t1"}), "FORBIDDEN")
+        status, result, _ = self.call(listener, key, "view", name="source", args={"source_ref": self.opening})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["result"]["body"], "Opening message")
         status, result, _ = self.act(listener, key, "message.thumb", "thumb-opening",
                                      {"message_id": self.opening["id"]}, {"thumbed": True}, {"thumb_revision": 0})
         self.assertEqual(status, 200, result)
