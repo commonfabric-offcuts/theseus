@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MessageMenu } from '../web/message-menu.mjs';
+import { stackState } from '../web/reply-stacks.mjs';
 import { DossierHeads } from '../web/stack-order.mjs';
 import { Element } from './fixtures/mini_dom.mjs';
 import { shell } from '../web/in-place-navigation.mjs';
@@ -102,15 +103,30 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
     for (const l of listeners.filter(l => l.type === 'pointermove')) l.fn({ target, pointerType: 'mouse', screenX: ++move.x, screenY: 10, buttons: 0 });
   };
   move.x = 0;
-  const pointerDown = (target, pointerType = 'mouse', cancel = false) => {
-    for (const type of cancel ? ['pointerdown', 'pointercancel'] : ['pointerdown'])
-      for (const l of listeners.filter(l => l.type === type)) l.fn({ target, pointerType, screenX: 10, screenY: 10 });
-  };
   const focusIn = target => {
     doc.activeElement = target;
     for (const l of listeners.filter(l => l.type === 'focusin')) l.fn({ target });
   };
-  return { doc, focusIn, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, clickCapture, make, move, native: () => native };
+  function pointerDown(target, pointerType = 'mouse', pointerId = 1, isPrimary = true) {
+    for (const l of listeners.filter(l => l.type === 'pointerdown')) l.fn({ target, pointerType, pointerId, isPrimary, screenX: 10, screenY: 10 });
+  }
+  function pointerCancel(pointerId) {
+    for (const l of listeners.filter(l => l.type === 'pointercancel')) l.fn({ pointerId, pointerType: 'touch' });
+  }
+  function mouseDown(target) {
+    let prevented = false;
+    host.listeners.mousedown?.({ target, preventDefault() { prevented = true; } });
+    return prevented;
+  }
+  function captureClick(target, detail = 1, pointerId, pointerType) {
+    const event = { target, detail, pointerId, pointerType, defaultPrevented: false, stopped: false,
+      preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; },
+      stopImmediatePropagation() { this.stopped = true; this.immediate = true; } };
+    for (const fn of clickCapture) { fn(event); if (event.immediate) break; }
+    if (!event.stopped) target.onclick?.(event);
+    return [event.defaultPrevented, event.stopped];
+  }
+  return { doc, focusIn, clickCapture, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, pointerCancel, mouseDown, captureClick, make, move, native: () => native };
 }
 
 for (const landing of ['title', 'author', 'metadata', 'section']) {
@@ -150,34 +166,32 @@ test('1907 Chat touch selection leaves other header focus alone', () => {
     ['cards', 'open', 'touch', 1], ['chat', 'folded', 'touch', 1],
     ['chat', 'open', 'mouse', 1], ['chat', 'open', 'touch', 0],
   ]) {
-    const { doc, section, h, make, menu, pointerDown, clickCapture, focusIn } = fixture();
+    const { doc, section, h, make, menu, pointerDown, captureClick, focusIn } = fixture();
     Object.assign(section.dataset, { view, fold });
     const tab = make('span', 'stack-head', h);
     const author = make('span', 'stack-who', tab);
     tab.focus = () => focusIn(tab);
     focusIn(h);
     pointerDown(author, pointer);
-    const event = { target: author, detail };
-    for (const capture of clickCapture) capture(event);
+    captureClick(author, detail);
     assert.equal(doc.activeElement === tab, true);
     assert.equal(menu.lit === null, true, [view, fold, pointer, detail].join(' '));
   }
 });
 
 test('1907 a phone press on a Chat author that lands on header metadata selects without folding', () => {
-  const { section, h, make, menu, pointerDown, clickCapture } = fixture();
+  const { doc, section, h, make, menu, pointerDown, pointerCancel, captureClick } = fixture();
   Object.assign(section.dataset, { view: 'chat', fold: 'open', headOpen: 'true' });
   const tab = make('span', 'stack-head', h);
   const author = make('span', 'stack-who', tab), meta = make('span', 'stack-meta', tab);
   const press = (down, target, type = 'touch', detail = 1, cancel = false) => {
     // Even a lit head would otherwise pass the click through to headClick.
     menu.light(h);
-    pointerDown(down, type, cancel);
-    const event = { target, detail, preventDefault() { this.defaultPrevented = true; },
-      stopPropagation() { this.stopped = true; } };
-    for (const capture of clickCapture) capture(event);
-    assert.equal(Boolean(event.defaultPrevented), Boolean(event.stopped));
-    return Boolean(event.stopped);
+    pointerDown(down, type);
+    if (cancel) pointerCancel(1);
+    const [prevented, stopped] = captureClick(target, detail);
+    assert.equal(prevented, stopped);
+    return stopped;
   };
   assert.equal(press(author, meta), true);
   assert.equal(press(author, author), false);
@@ -188,7 +202,10 @@ test('1907 a phone press on a Chat author that lands on header metadata selects 
   section.dataset.fold = 'folded';
   assert.equal(press(author, meta), false);
   Object.assign(section.dataset, { fold: 'open', view: 'cards' });
-  assert.equal(press(author, meta), false);
+  h.focus();
+  assert.equal(press(author, meta), true, 'Cards consumes the first tap to select only its tab');
+  assert.equal(doc.activeElement === tab, true);
+  assert.equal(menu.lit, null);
 });
 
 test('1972 opening reactions, deferred clipping and window repaint each read one fresh feed map', async () => {
@@ -299,6 +316,163 @@ test('1331 a click on tab metadata selects the whole dossier and its Reply', () 
   assert.equal(f.doc.activeElement === tab, true);
   f.press();
   assert.deepEqual(f.calls, [['reply', 'H', 'H']]);
+});
+
+function openTab(f) {
+  Object.assign(f.section.dataset, { view: 'cards', fold: 'open' });
+  const tab = f.make('span', 'stack-head', f.h);
+  const state = stackState(f.host), levels = [];
+  state.stacks = [{ id: 'H', head: { id: 'H' }, replies: [{ id: 'R' }] }];
+  state.sections.set('H', f.section);
+  state.on = { level: (stack, level) => levels.push([stack.id, level]) };
+  return { tab, levels };
+}
+
+test('2025 touches on two parts of the open tab select the dossier then fold it without lighting a card', () => {
+  const f = fixture(), { tab, levels } = openTab(f);
+  const details = f.make('span', 'stack-head stack-tab-details', tab);
+  const who = f.make('span', 'stack-who', details), count = f.make('span', 'stack-count', details);
+  const lit = [], light = f.menu.light.bind(f.menu);
+  f.menu.light = entry => { if (entry) lit.push(entry.dataset.id); light(entry); };
+  f.pointerDown(who, 'touch');
+  assert.equal(f.mouseDown(who), true, 'the compatibility mouse press cannot focus the opening');
+  assert.deepEqual(f.captureClick(who), [true, true], 'first touch stops before the card click');
+  assert.equal(f.doc.activeElement === tab, true);
+  f.pointerDown(count, 'touch');
+  f.doc.body.focus(); // Focus can change between pointerdown and click.
+  assert.deepEqual(f.captureClick(count), [true, true]);
+  assert.deepEqual(levels, [['H', 'folded']]);
+  assert.deepEqual(lit, [], 'neither touch lit the opening, even transiently');
+});
+
+test('2025 a WebKit compatibility click belongs to the touch even when the mouse ID differs', () => {
+  const f = fixture(), { tab, levels } = openTab(f);
+  const count = f.make('span', 'stack-count', tab), star = f.make('span', 'stack-act stack-star', tab);
+  f.pointerDown(count, 'touch', 0);
+  assert.deepEqual(f.captureClick(star, 1, 1, 'mouse'), [true, true]);
+  assert.equal(f.doc.activeElement === tab, true);
+  assert.deepEqual(levels, []);
+  f.pointerDown(count, 'touch', 0);
+  assert.deepEqual(f.captureClick(star, 1, 1, 'mouse'), [true, true]);
+  assert.deepEqual(levels, [['H', 'folded']]);
+  f.pointerDown(count, 'touch', 0);
+  f.pointerDown(star, 'mouse', 1);
+  assert.deepEqual(f.captureClick(star, 1, 1, 'mouse'), [false, false], 'a real mouse press owns the star');
+  assert.equal(levels.length, 1);
+});
+
+test('2025 a different tab or a lit opening does not count as selecting this tab', () => {
+  const f = fixture(), { tab, levels } = openTab(f);
+  const count = f.make('span', 'stack-count', tab);
+  const other = f.make('span', 'stack-head', f.a);
+  other.focus(); f.pointerDown(count, 'touch');
+  tab.focus(); // Native focus on the new tab cannot count as the previous selection.
+  assert.deepEqual(f.captureClick(count), [true, true], 'another tab cannot arm this tab');
+  f.h.focus(); f.menu.light(f.h);
+  f.pointerDown(count, 'touch');
+  assert.deepEqual(f.captureClick(count), [true, true], 'a selected message is not a selected tab');
+  assert.equal(f.menu.lit, null);
+  assert.deepEqual(levels, []);
+  f.head.focus(); f.pointerDown(count);
+  assert.equal(f.mouseDown(count), false, 'normal mouse focus is unchanged');
+  assert.deepEqual(f.captureClick(count), [false, false], 'a mouse click acts immediately');
+});
+
+test('2025 a metadata touch redirected to a control on that tab folds once without activating the control', () => {
+  for (const cls of ['stack-name', 'stack-act stack-star', 'stack-act stack-pen', 'stack-act stack-new-action']) {
+    const f = fixture(), { tab, levels } = openTab(f);
+    const control = f.make('span', cls, tab), count = f.make('span', 'stack-count', tab);
+    f.pointerDown(count, 'touch');
+    assert.equal(f.mouseDown(control), true, cls);
+    assert.deepEqual(f.captureClick(control), [true, true], cls);
+    assert.deepEqual(levels, [], cls);
+    assert.equal(f.doc.activeElement === tab, true, cls);
+    f.pointerDown(count, 'touch');
+    assert.deepEqual(f.captureClick(control), [true, true], cls);
+    assert.deepEqual(levels, [['H', 'folded']], cls);
+    assert.equal(f.menu.lit, null, cls);
+  }
+});
+
+test('2025 a second finger on the tab cannot take the first finger’s star click', () => {
+  const f = fixture(), { tab, levels } = openTab(f);
+  const star = f.make('button', 'stack-act stack-star', tab), count = f.make('span', 'stack-count', tab);
+  tab.focus();
+  f.pointerDown(star, 'touch', 7);
+  f.pointerDown(count, 'touch', 8, false);
+  f.pointerCancel(8);
+  assert.equal(f.mouseDown(star), false);
+  assert.deepEqual(f.captureClick(star, 1, 7), [false, false]);
+  assert.deepEqual(levels, []);
+});
+
+test('2025 only the initiating finger can cancel or complete a tab tap', () => {
+  const f = fixture(), { tab, levels } = openTab(f);
+  const star = f.make('button', 'stack-act stack-star', tab), count = f.make('span', 'stack-count', tab);
+  tab.focus();
+  f.pointerDown(count, 'touch', 7);
+  f.pointerCancel(7);
+  assert.equal(f.mouseDown(star), false);
+  assert.deepEqual(f.captureClick(star), [false, false], 'a cancelled press cannot intercept a compatibility click');
+  f.pointerDown(count, 'touch', 9);
+  f.pointerDown(star, 'touch', 10, false);
+  f.pointerCancel(10);
+  assert.deepEqual(f.captureClick(star, 0), [false, false], 'a keyboard click keeps its own action');
+  assert.deepEqual(f.captureClick(star, 1, 11), [false, false], 'another pointer keeps its own click');
+  assert.deepEqual(levels, []);
+  assert.deepEqual(f.captureClick(star, 1, 9), [true, true], 'the primary tap still belongs to the tab');
+  assert.deepEqual(levels, [['H', 'folded']]);
+});
+
+test('2025 a tab that folds during a metadata press still protects its star from the redirected click', () => {
+  const f = fixture(), { tab, levels } = openTab(f);
+  const star = f.make('button', 'stack-act stack-star', tab), count = f.make('span', 'stack-count', tab);
+  let stars = 0;
+  star.onclick = () => stars++;
+  f.toggle.onclick = () => { f.section.dataset.fold = 'folded'; };
+  tab.focus();
+  f.pointerDown(count, 'touch', 7);
+  f.toggle.focus();
+  f.captureClick(f.toggle, 0);
+  assert.equal(f.section.dataset.fold, 'folded');
+  assert.deepEqual(f.captureClick(star, 1, 7), [true, true]);
+  assert.equal(stars, 0);
+  assert.deepEqual(levels, [], 'no second fold or reopen');
+  assert.equal(f.doc.activeElement === f.toggle, true);
+  f.pointerDown(star, 'touch', 8);
+  f.captureClick(star, 1, 8);
+  assert.equal(stars, 1, 'a direct press still activates the star');
+});
+
+test('2025 switching to Chat during a selected tab press cannot fold Chat or activate a nearby star', () => {
+  const f = fixture(), { tab, levels } = openTab(f);
+  const count = f.make('span', 'stack-count', tab), star = f.make('button', 'stack-star', tab);
+  star.onclick = () => assert.fail('redirected click activated the star');
+  tab.focus();
+  f.pointerDown(count, 'touch');
+  f.section.dataset.view = 'chat';
+  assert.deepEqual(f.captureClick(star), [true, true]);
+  assert.deepEqual(levels, []);
+});
+
+test('2025 tapping a separate control or the opening message keeps its own action', () => {
+  const f = fixture();
+  f.section.dataset.fold = 'open';
+  const tab = f.make('span', 'stack-head', f.h);
+  for (const target of [f.make('span', 'stack-name', tab), f.make('span', 'stack-act stack-star', tab),
+      f.make('button', 'stack-act stack-pen', tab), f.make('span', 'stack-act stack-new-action', tab), f.toggle]) {
+    f.head.focus(); f.pointerDown(target, 'touch');
+    assert.equal(f.mouseDown(target), false, target.className);
+    assert.deepEqual(f.captureClick(target), [false, false], target.className);
+  }
+  for (const cls of ['message-author', 'message-body']) {
+    const target = f.make('span', cls, f.h);
+    tab.focus(); f.menu.light(null); f.pointerDown(target, 'touch');
+    assert.deepEqual(f.captureClick(target), [true, true], cls);
+    assert.equal(f.menu.lit === f.h, true, 'the message can still take its own light');
+    f.pointerDown(target, 'touch');
+    assert.deepEqual(f.captureClick(target), [false, false], cls);
+  }
 });
 
 test('784 current outlined message wins over stale focus, including a suppressed rail focus ring', () => {
