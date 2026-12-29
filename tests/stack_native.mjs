@@ -7593,6 +7593,23 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     let previous;
     for (const [stop, delta] of stops) {
       const position = await scrolled(p, selector, true, 'el.scrollTop+' + delta);
+      // On the first scroll after resizing, WebKit can give back space
+      // above the stack during the screenshot. Two frames with the same
+      // card box can precede that scroll. Require a stable page and card
+      // through the feed's 150ms rest interval before taking the pair.
+      if (stop === 'top') {
+        await until(() => p.evaluate(`new Promise(done=>{
+          const c=document.querySelector(${JSON.stringify(selector)});
+          const position=()=>{const b=c.getBoundingClientRect();return [scrollY,b.top,b.bottom].join()};
+          const first=position(),start=performance.now();
+          const frame=()=>{
+            if(!c.isConnected||position()!==first||window.fetchesOut)return done(false);
+            if(performance.now()-start>=150)return done(true);
+            requestAnimationFrame(frame);
+          };
+          requestAnimationFrame(frame);
+        })`), `${at}: the page and card have stopped moving`);
+      }
       const read = await ringRead(p, selector, `${at} page at ${stop}`, key, {inWindow:false}, wrong);
       const b = read.box;
       assert.ok(b.end && b.maxHeight === 'none' && b.overflow <= 1 && b.scrollTop === 0,
@@ -7780,9 +7797,15 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
             const middle = await ringRead(p, selector, `${at} scrolled inside to its middle`, key, {}, wrong);
             assert.ok(middle.box.scrollTop > 0, `${at}: scrolled inside: ${JSON.stringify(middle.box)}`);
             await scrolled(p, selector, false, 'el.scrollHeight');
-            await ringRead(p, selector, `${at} scrolled inside to its end`, key, {}, wrong);
+            // Start with the bottom ring just inside the window. A 48px
+            // scroll from centre hides the top edge under the phone header.
+            const start = await scrolled(p, selector, true, 'el.scrollTop+c.getBoundingClientRect().bottom-innerHeight+8');
+            const end = await ringRead(p, selector, `${at} scrolled inside to its end`, key, {}, wrong);
             const moved = await scrolled(p, selector, true, 'el.scrollTop+48');
-            await ringRead(p, selector, `${at} with the page scrolled (${moved})`, key, {}, wrong);
+            const after = await ringRead(p, selector, `${at} with the page scrolled (${moved})`, key, {}, wrong);
+            assert.ok(Math.abs(moved - start - 48) <= 1, `${at}: the page scrolled 48px`);
+            assert.ok(Math.abs(end.box.top - after.box.top - 48) <= 1, `${at}: the whole card moved with the page`);
+            assert.equal(after.box.scrollTop, end.box.scrollTop, `${at}: the card stayed at its end`);
             await shot(p, `stack-ring-scroll-${key}-${device}-${width}-${theme}`);
             await scrolled(p, selector, false, '0'); await centre(p, selector);
           }
@@ -7992,10 +8015,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // name and the reader's folds as Core held them. At a laptop's width and at 390, 375 and 320 on a phone, light
   // and dark. A dossier of seven or fewer shows no such row.
   const earlierReplyReason = 'Synthetic reply count for an isolated fold scenario; no source passage is under test.';
-  const earlierSeed = topic => seed(topic, [
+  // Direct replies stay whole. Use ordinary topic replies when the test
+  // needs a collapsed earlier page, preserving the other callers' setup.
+  const earlierSeed = (topic, addressees = [facts.actor]) => seed(topic, [
     ['root', { sender: other, join: true, addressees: [facts.actor], body: 'Cabin week: the plan.\nEverything we settled.',
       divergence_reason: 'Isolated earlier-message folding scenario, separate from the fixture primer.' }],
-    ...Array.from({ length: 14 }, (_, n) => [`r${n + 1}`, { sender: n % 2 ? 'aim-ux' : other, join: n === 1, reply_to: 'root', addressees: [facts.actor],
+    ...Array.from({ length: 14 }, (_, n) => [`r${n + 1}`, { sender: n % 2 ? 'aim-ux' : other, join: n === 1, reply_to: 'root', addressees,
       reply_without_quote: earlierReplyReason,
       body: `Reply ${n + 1} about the cabin.`, ...(n === 2 ? { attachments: [{ name: 'screen.png', image: 'screen.png' }] } : {}), read: n === 13 }]),
     ['lone', { sender: other, addressees: [facts.actor], body: 'Another message on its own.', read: true,
@@ -8210,7 +8235,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // Reader by presses alone, as a person reaches it: the earlier-messages row, then the message as it shows, each
   // press showing more of it until one opens it. On a laptop, by the mouse, in Chrome and Safari's engine.
   await check('reading stacks an earlier message the reader folded opens in the Reader from a press on the earlier-messages row and then presses on the message, each showing more of it until one opens it', async () => {
-    const topic = 'stack-earlier-reader', ids = await earlierSeed(topic);
+    const topic = 'stack-earlier-reader', ids = await earlierSeed(topic, []);
     await dossierFold(topic, ids.r5);
     const p = await open(topic, 'laptop', topic, ids.root);
     await dossierOpen(p, 'laptop', ids.root);
@@ -8233,7 +8258,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
 
   await check('reading stacks the earlier-messages row is reached by Tab and opened by Return, the keys going on to the first earlier message; a link to an earlier message opens the row and shows it whole; a dossier of seven or fewer shows none', async () => {
     const seven = await seed('stack-earlier-seven', [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Seven in all.' }],
-      ...Array.from({ length: 6 }, (_, n) => [`s${n + 1}`, { sender: other, reply_to: 'root', addressees: [facts.actor], body: `Seven, reply ${n + 1}.`, read: n === 5 }])]);
+      ...Array.from({ length: 6 }, (_, n) => [`s${n + 1}`, { sender: other, reply_to: 'root', addressees: [], body: `Seven, reply ${n + 1}.`, read: n === 5 }])]);
     for (const device of Object.keys(DEVICES)) {
       const q = await open(`stack-earlier-seven-${device}`, device, 'stack-earlier-seven', seven.root);
       await dossierOpen(q, device, seven.root);
@@ -8246,7 +8271,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await earlierBoundary(q, device, shot, dossierTheme);
       assert.deepEqual(q.errors, []); await q.close();
     }
-    const topic = 'stack-earlier-keys', ids = await earlierSeed(topic);
+    const topic = 'stack-earlier-keys', ids = await earlierSeed(topic, []);
     const p = await open(topic, 'laptop', topic, ids.root);
     await dossierOpen(p, 'laptop', ids.root);
     await initialRun(p, ids, 'r14');
@@ -8472,7 +8497,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // closed. The tab selects the dossier, separate from lighting a message.
   await check('reading stacks on a phone the first tap on an open dossier\'s tab lights it, whether its first message shows whole, as the tab alone behind the earlier-messages row, or as that row opened; the next tap folds it', async () => {
     const tabSeed = (topic, n) => seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Tab root.' }],
-      ...Array.from({ length: n - 1 }, (_, k) => [`r${k + 1}`, { sender: other, reply_to: 'root', addressees: [facts.actor], body: `Tab reply ${k + 1}.`, read: true }])]);
+      ...Array.from({ length: n - 1 }, (_, k) => [`r${k + 1}`, { sender: other, reply_to: 'root', addressees: [], body: `Tab reply ${k + 1}.`, read: true }])]);
     // The second tap saves a fold. Every pair needs a fresh dossier so no
     // previous width or view can change the opening for the next pair.
     for (const width of [390, 375, 320]) for (const state of ['seven', 'closed', 'opened']) {
@@ -8511,10 +8536,15 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
             ...(window.tabTaps.length>=2?{count:!!e.target.closest('.stack-count')}:{})});
         },true);
         window.tabPoint=preferred=>{
-          const line=document.querySelector(details), b=line.getBoundingClientRect(), y=Math.floor(b.bottom-2);
-          if(!b.width||!b.height||y<1||y>=innerHeight-1)return null;
+          const line=document.querySelector(details), b=line.getBoundingClientRect();
           const label=line.querySelector(preferred), r=label?.getBoundingClientRect();
           const count=preferred==='.stack-count';
+          // Stay low to avoid native touch retargeting to nearby controls.
+          // A shorter count can end above that point on a narrow phone.
+          let y=Math.floor(b.bottom-2);
+          if(count&&r?.height&&!label.contains(document.elementFromPoint(Math.floor(r.right-4),y)))
+            y=Math.floor((r.top+r.bottom)/2);
+          if(!b.width||!b.height||y<1||y>=innerHeight-1)return null;
           const clear=x=>{
             if(x<1||x>=innerWidth-1)return false;
             const hit=document.elementFromPoint(x,y);
