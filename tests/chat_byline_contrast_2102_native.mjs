@@ -136,8 +136,10 @@ async function visit(origin, ids, width, look, scheme) {
       if (kind === 'delegated') {
         await capture('credit');
       } else {
-        // Focusing the card reveals the star without editing the message.
-        await card.focus();
+        // A touch on the words puts the toolbar below the bubble. Keyboard
+        // focus alone can put it across the byline on a narrow screen.
+        if (phone) await card.locator('.message-preview strong').tap();
+        else await card.focus();
         const star = label.locator('.card-star');
         await star.waitFor();
         await capture('empty');
@@ -155,8 +157,10 @@ async function visit(origin, ids, width, look, scheme) {
           assert.equal(reply.request().postDataJSON().target.message_id, id);
           assert.equal((await reply.json()).status, 'committed');
           await label.locator('.card-star[aria-pressed="' + pressed + '"]').waitFor({ state: 'attached' });
-          await card.focus();
-          if (!phone) await page.mouse.move(0, 0);
+          if (!phone) {
+            await card.focus();
+            await page.mouse.move(0, 0);
+          }
           await capture(pressed ? 'starred' : 'restored');
         }
       }
