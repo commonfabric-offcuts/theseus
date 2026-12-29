@@ -209,18 +209,19 @@ class LandingPathCase(PipelineCase):
         self.verdict("hold", head="d" * 40)
         self.assertEqual(self.view_reading()["offer"]["status"], "held")
 
-    def pair_offer_fixture(self, carry="b" * 40):
+    def multi_offer_fixture(self, count=2, carry="b" * 40):
         self.build_topic("landing-pair")
-        first = self.add("Switch on scoped tags", section="now", size="small")
-        second = self.add("Retire folded tags", section="now", size="small")
-        self.number = first
+        items = [self.add(f"Scoped tags {index}", section="now", size="small") for index in range(count)]
+        if count > 2:
+            items[-2:] = reversed(items[-2:])  # Piece order can differ from numeric order.
+        self.number = items[0]
         self.piece = self.committed(self.command("pipeline.piece_start",
-            {"numbers": [first, second], "topic_id": "landing-pair", "stage_id": "build"},
+            {"numbers": items, "topic_id": "landing-pair", "stage_id": "build"},
             {"workspace_id": "w1"}))["piece_id"]
         self.offer_fixture()
         self.committed(self.record(carry_commit=carry))
         self.committed(self.compare(self.view_reading()["landing_path"]))
-        return first, second
+        return items
 
     def pair_verdict(self, status, items, head="b" * 40, round_number=1, actor="agent-b"):
         words = " and ".join(str(number) for number in items)
@@ -228,7 +229,7 @@ class LandingPathCase(PipelineCase):
                          actor=actor, topic="landing-pair", divergence_reason="Independently reviewed landing pair")
 
     def test_one_exact_audit_can_offer_and_transfer_both_members(self):
-        first, second = self.pair_offer_fixture()
+        first, second = self.multi_offer_fixture()
         self.pair_verdict("ship", [first])
         self.pair_verdict("ship", [second, second + 1])
         self.assertIsNone(self.view_reading()["offer"])
@@ -248,7 +249,7 @@ class LandingPathCase(PipelineCase):
         first_view = self.item(first)
         self.assertIsNone(ordinary_offer_refusal(first_view, "b" * 40, "a" * 40))
         first_view["piece"]["landing_offer"]["items"] = [first]
-        self.assertIn("both bound items", ordinary_offer_refusal(first_view, "b" * 40, "a" * 40))
+        self.assertIn("bound items", ordinary_offer_refusal(first_view, "b" * 40, "a" * 40))
         merge = "d" * 40
         combine = {"piece_ids": [self.piece], "commit_sha": merge, "topic_id": "landing-pair"}
         proof = {"offer_message_id": sent["message_id"], "parents": ["a" * 40, "b" * 40], "merge_commit": merge}
@@ -280,8 +281,71 @@ class LandingPathCase(PipelineCase):
         self.pair_verdict("ship", [second])
         self.assertNotIn("landing_offer", self.item(first)["piece"], "the transferred pair cannot adopt a changed audit")
 
+    def test_five_item_offer_requires_every_verdict_and_transfers_in_piece_order(self):
+        carry, merge = "c" * 40, "d" * 40
+        items = self.multi_offer_fixture(5, carry)
+        first = self.pair_verdict("ship", items[:2])
+        middle = self.pair_verdict("ship", items[2:4])
+        self.assertIsNone(self.view_reading()["offer"])
+        self.pair_verdict("ship", items[-1:], head=carry)
+        self.assertIsNone(self.view_reading()["offer"], "mixed frozen and carried approvals")
+        self.pair_verdict("hold", items[-1:])
+        self.assertEqual(self.view_reading()["offer"]["status"], "held")
+        last = self.pair_verdict("ship", items[-1:])
+        audit = [{"item": n, "message_id": ref, "revision": 1}
+                 for n, ref in zip(items, [first, first, middle, middle, last])]
+        self.assertEqual(self.view_reading()["offer"]["audit"], audit)
+        self.rejected(self.offer(first, audit=audit[:-1], carry_commit=carry), "REVISION_CONFLICT")
+        sent = self.committed(self.offer(first, audit=audit, carry_commit=carry))
+        spec = {"piece": self.piece, "topic": "landing-pair", "items": items, "release": 252,
+                "source": carry, "base": "a" * 40}
+        current = self.item(items[0])
+        self.assertIsNone(ordinary_offer_refusal(current, carry, spec["base"], items))
+        self.assertIsNotNone(ordinary_offer_refusal(current, carry, spec["base"], sorted(items)))
+        combine = {"piece_ids": [self.piece], "commit_sha": merge, "topic_id": spec["topic"]}
+        proof = {"offer_message_id": sent["message_id"], "parents": [spec["base"], carry], "merge_commit": merge}
+        target = {"workspace_id": "w1"}
+        self.rejected(self.command("pipeline.combine", dict(combine, ordinary_group=proof), target), "ORDINARY_GROUP_MERGE")
+        self.rejected(self.command("pipeline.combine", combine, target), "ORDINARY_PAIR_MERGE")
+        for missing in (dict(combine, commit_sha=carry), {k: v for k, v in combine.items() if k != "commit_sha"}):
+            self.rejected(self.command("pipeline.combine", missing, target), "ORDINARY_PAIR_MERGE")
+        for parent in proof["parents"]:
+            circular = dict(combine, commit_sha=parent, ordinary_merge=dict(proof, merge_commit=parent))
+            self.rejected(self.command("pipeline.combine", circular, target), "ORDINARY_PAIR_MERGE")
+        for bad in (dict(proof, merge_commit=carry), dict(proof, parents=[spec["base"], "b" * 40]),
+                    dict(proof, offer_message_id=last)):
+            self.rejected(self.command("pipeline.combine", dict(combine, ordinary_merge=bad), target), "ORDINARY_PAIR_MERGE")
+        release = self.committed(self.command("pipeline.combine", dict(combine, ordinary_merge=proof), target))
+        self.assertEqual(release["numbers"], items)
+        for number in items:
+            observed = self.item(number)
+            self.assertEqual(observed["piece"]["landing_offer"]["items"], items)
+            self.assertIsNone(ordinary_pair_transfer_refusal(observed, spec, merge, sent["message_id"]))
+        self.assertIsNotNone(ordinary_pair_transfer_refusal(observed, dict(spec, items=sorted(items)), merge, sent["message_id"]))
+        self.pair_verdict("hold", items[2:3])
+        self.assertIn("Audit hold", ordinary_pair_transfer_refusal(self.item(items[0]), spec, merge, sent["message_id"]))
+        self.pair_verdict("ship", items[2:3])
+        self.assertNotIn("landing_offer", self.item(items[0])["piece"], "a new verdict cannot reuse the transfer")
+
+    def test_eight_items_can_receive_one_offer(self):
+        items = self.multi_offer_fixture(8)
+        for number in items:
+            self.pair_verdict("ship", [number])
+        offer = self.view_reading()["offer"]
+        self.assertEqual(offer["items"], items)
+        self.committed(self.offer(None, audit=offer["audit"]))
+
+    def test_nine_items_cannot_receive_or_transfer_one_offer(self):
+        items = self.multi_offer_fixture(9)
+        for number in items:
+            self.pair_verdict("ship", [number])
+        self.assertIsNone(self.view_reading()["offer"])
+        receipt = {"offer_message_id": "m-none", "parents": ["a" * 40, "b" * 40], "merge_commit": "d" * 40}
+        self.rejected(self.command("pipeline.combine", {"piece_ids": [self.piece], "commit_sha": "d" * 40,
+            "topic_id": "landing-pair", "ordinary_merge": receipt}, {"workspace_id": "w1"}), "ORDINARY_PAIR_MERGE")
+
     def test_separate_item_approvals_must_name_the_same_head_and_live_base(self):
-        first, second = self.pair_offer_fixture(carry="c" * 40)
+        first, second = self.multi_offer_fixture(carry="c" * 40)
         one = self.pair_verdict("ship", [first])
         self.pair_verdict("ship", [second], head="c" * 40)
         self.assertIsNone(self.view_reading()["offer"])

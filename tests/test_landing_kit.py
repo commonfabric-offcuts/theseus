@@ -234,6 +234,19 @@ class CarryRefusal(unittest.TestCase):
         offer.update(status='held', reason='an Audit hold')
         self.assertIn('Audit hold', decisions.ordinary_offer_refusal(item, CARRY, BASE))
 
+    def test_multi_item_preflight_requires_the_same_ordered_members_as_the_spec_and_offer(self):
+        items = [1300, 1302, 1305, 1301, 1304]
+        offer = {'status': 'ready', 'head': CARRY, 'base': BASE, 'message_id': 'm-tell', 'items': items}
+        piece = {'items': items, 'landing_offer': offer}
+        self.assertIsNone(decisions.ordinary_offer_refusal({'piece': piece}, CARRY, BASE, items))
+        self.assertIsNotNone(decisions.ordinary_offer_refusal({'piece': piece}, CARRY, BASE, items[:1]))
+        for bad in ([], items[:1], items[:-1], sorted(items), items + items[:1], list(range(1, 10))):
+            with self.subTest(bad=bad):
+                observed = {'piece': dict(piece, items=bad, landing_offer=dict(offer, items=bad))}
+                self.assertIsNotNone(decisions.ordinary_offer_refusal(observed, CARRY, BASE, items))
+                observed['piece']['items'] = items
+                self.assertIsNotNone(decisions.ordinary_offer_refusal(observed, CARRY, BASE, items))
+
 
 class Proof(unittest.TestCase):
     SPEC = {'piece': 'p-1', 'approved_head': A, 'carry': CARRY}
@@ -346,6 +359,13 @@ class Landing(Seat):
         self.assertIn('holds no successful deploy', out.stdout)
 
     def test_macos_bash_preserves_ordinary_and_group_arguments(self):
+        self.exercise_publication([1300])
+
+    def test_five_item_piece_needs_every_draft_and_publishes_each_card(self):
+        self.exercise_publication([1300, 1302, 1305, 1301, 1304])
+
+    def exercise_publication(self, items):
+        multi = len(items) > 1
         # Exercise both real shell entry points with an isolated landing and publisher.
         self.env['LANDING_LOCK_HELD'] = '1'
         self.env['PATH'] = '/bin:' + self.env['PATH']
@@ -370,7 +390,7 @@ class Landing(Seat):
         (self.kit / 'dossier_evidence.py').write_text(
             "import json, sys\nprint(json.dumps(sys.argv[1:]))\nprint('Evidence: fixture')\n")
         (self.kit / 'post_dossier.sh').write_text("printf 'posted fixture\\n'\n")
-        (self.kit / 'cards_add.py').write_text("print('on the page: fixture')\n")
+        (self.kit / 'cards_add.py').write_text("import sys\nprint('on the page:', sys.argv[1])\n")
         (self.kit / 'verify_published_release.py').write_text("print('verified published release fixture')\n")
         (self.kit / 'cleanup_released_work.py').write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
         posts = Path(self.settings['posts'])
@@ -380,19 +400,33 @@ class Landing(Seat):
         worktree = self.root / 'carry with spaces'
         worktree.mkdir()
 
-        for group in (False, True):
+        for group in ((False,) if multi else (False, True)):
             with self.subTest(group=group):
                 folder = self.folder('1300-1301' if group else '1300')
                 specification = folder / 'SPEC.json'
-                specification.write_text(json.dumps(dict(json.loads(specification.read_text()), release=9)))
+                spec = dict(json.loads(specification.read_text()), release=9)
+                if not group:
+                    spec['items'] = items
+                specification.write_text(json.dumps(spec))
                 (folder / 'MERGE-BODY.txt').write_text('Fixture merge body\n')
                 argv = ['/bin/bash', str(self.kit / 'land_ordinary.sh'), '1300', str(worktree)]
                 if group:
                     argv.append(str(folder))
+                if multi:
+                    for number in items[:-1]:
+                        (posts / f'card-{number}.md').write_text('Fixture draft\n')
+                    refused = subprocess.run(argv, env=self.env, capture_output=True, text=True)
+                    self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                    self.assertIn(f'card-{items[-1]}.md before landing', refused.stdout)
+                    self.assertFalse((folder / 'attempts').exists())
+                    (posts / f'card-{items[-1]}.md').write_text('Fixture draft\n')
                 out = subprocess.run(argv, env=self.env, capture_output=True, text=True)
                 self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
                 attempt, = (folder / 'attempts').iterdir()
                 publication, = folder.glob('publish-*')
+                for number in spec['items']:
+                    phase = 'card' if number == 1300 else f'card-{number}'
+                    self.assertEqual((publication / f'{phase}.out').read_text().strip(), f'on the page: {number}')
                 land_args = json.loads((attempt / 'land.out').read_text().splitlines()[0])
                 evidence_args = json.loads((publication / 'evidence.out').read_text().splitlines()[0])
                 self.assertEqual(land_args, [str(folder), '--attempt', str(attempt)])
@@ -410,6 +444,8 @@ class Landing(Seat):
                     evidence_args = json.loads((publication / 'evidence.out').read_text().splitlines()[0])
                     self.assertEqual(evidence_args, expected + ['--verified-group'])
 
+        if multi:
+            return
         self.env['STUB_VIEWPORT_FAIL'] = '1'
         folder = Path(self.settings['work']) / '1300-land'
         before = set((folder / 'attempts').iterdir())
@@ -1561,10 +1597,16 @@ class Publication(Seat):
                 self.assertEqual(dossier.read_text(), self.DOSSIER)
 
     def test_pair_publication_reads_members_from_the_live_release(self):
+        self.check_publication_members([1300, 1301])
+
+    def test_five_item_publication_reads_members_from_the_live_release(self):
+        self.check_publication_members([1300, 1302, 1305, 1301, 1304])
+
+    def check_publication_members(self, items):
         folder = self.folder()
         attempt = folder / 'attempts' / '1'
         attempt.mkdir(parents=True)
-        items, merge = [1300, 1301], 'd' * 40
+        merge = 'e' * 40
         spec = {'items': items, 'piece': 'p-source', 'approved_head': A,
                 'source': CARRY, 'base': BASE, 'release': 9, 'topic': 't-release'}
         (folder / 'SPEC.json').write_text(json.dumps(spec))
@@ -1581,21 +1623,54 @@ class Publication(Seat):
         release = {'id': 'p-release', 'kind': 'release', 'items': items, 'commit': merge}
         before_deploy = dict(release, release_number=9, topic={'id': 't-release'}, landing_offer=offer)
         (folder / 'ITEM-STAGE-PREDEPLOY.json').write_text(json.dumps({'item': {'piece': before_deploy}}))
-        (folder / 'ORDINARY-MERGE.json').write_text(json.dumps({'merge_commit': merge, 'offer_message_id': 'm-offer'}))
+        receipt = {'merge_commit': merge, 'offer_message_id': 'm-offer', 'parents': [BASE, CARRY]}
+        merge_path = folder / 'ORDINARY-MERGE.json'
+        merge_path.write_text(json.dumps(receipt))
         source = {'id': 'p-source', 'kind': 'piece', 'items': [],
                   'freeze': {'head_commit': A, 'at_ms': 2000}, 'approval': {'at_ms': 3000}}
         cli = Path(self.settings['live']) / 'bin' / 'aim-next'
         dossier = self.posts_dir / 'dossier-1300.txt'
 
-        for current, expected in ((dict(release, items=[1300]), 2), (release, 0)):
+        for current, expected in ((dict(release, items=items[:-1]), 2), (dict(release, items=items[::-1]), 2),
+                                  (dict(release, commit=B), 2), (release, 0)):
             record = {'item': {'pieces': [source, current]}}
             cli.write_text(f'print({json.dumps(record)!r})\n')
+            if current == release:
+                merge_path.write_text(json.dumps(dict(receipt, parents=[BASE, B])))
+                out = self.run_kit('dossier_evidence.py', '1300', dossier, attempt)
+                self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+                self.assertEqual(dossier.read_text(), self.DOSSIER)
+                merge_path.write_text(json.dumps(receipt))
             out = self.run_kit('dossier_evidence.py', '1300', dossier, attempt)
             self.assertEqual(out.returncode, expected, out.stdout + out.stderr)
             if expected:
                 self.assertEqual(dossier.read_text(), self.DOSSIER)
             else:
                 self.assertIn('approved in Review', dossier.read_text())
+
+        # A saved dossier must not let a changed folder skip a card on retry.
+        if len(items) > 2:
+            (attempt / 'land.exit').write_text('0\n')
+            saved = self.posts_dir / 'release-9.post.txt'
+            saved.write_bytes(dossier.read_bytes())
+            for changed in (items[:-1], items[:1]):
+                (folder / 'SPEC.json').write_text(json.dumps(dict(spec, items=changed)))
+                out = self.run_kit('publish.sh', '1300', attempt)
+                self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+                self.assertIn('NOT PUBLISHED 1300: evidence', out.stdout)
+                self.assertFalse(list(folder.glob('publish-*/dossier.cmd')))
+                self.assertFalse(list(folder.glob('publish-*/card*.cmd')))
+                self.assertFalse(list(folder.glob('publish-*/published-release')))
+            (folder / 'SPEC.json').write_text(json.dumps(spec))
+            (self.kit / 'post_dossier.sh').write_text("echo posted\n")
+            (self.kit / 'cards_add.py').write_text("import sys\nprint('on the page:', sys.argv[1])\n")
+            (self.kit / 'verify_published_release.py').write_text("print('verified published release')\n")
+            (self.kit / 'cleanup_released_work.py').write_text("print('cleanup complete')\n")
+            out = self.run_kit('publish.sh', '1300', attempt)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertEqual(saved.read_bytes(), dossier.read_bytes())
+            marker, = folder.glob('publish-*/published-release')
+            self.assertEqual((marker.parent / f'card-{items[-1]}.out').read_text().strip(), f'on the page: {items[-1]}')
 
     def test_a_post_whose_answer_was_lost_is_finished_without_a_second_post(self):
         first = self.post(STUB_LOSE_ANSWER='1')

@@ -1767,15 +1767,16 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         if multiple and missing:
             raise Refusal("FREEZE_REQUIRED", "Freeze every selected piece before combining several items: %s" % ", ".join(missing))
         judged = [bool(freeze and freeze["judged"]) for _, _, _, freeze in selected]
-        paired_merge = args.get("ordinary_merge")
-        if "ordinary_merge" in args and (len(selected) != 1 or len(selected[0][2]) != 2 or judged[0]
-                or not isinstance(paired_merge, dict) or set(paired_merge) != {"offer_message_id", "parents", "merge_commit"}
-                or not isinstance(paired_merge["merge_commit"], str) or SHA.fullmatch(paired_merge["merge_commit"]) is None
-                or paired_merge["merge_commit"] != args.get("commit_sha")):
-            raise Refusal("ORDINARY_PAIR_MERGE", "An ordinary merge receipt names one exact two-item piece and its verified merge")
+        ordinary_merge = args.get("ordinary_merge")
+        if "ordinary_merge" in args and (len(piece_ids) != 1 or judged[0]
+                or not MIN_GROUP_PIECES <= len(selected[0][2]) <= MAX_GROUP_PIECES
+                or not isinstance(ordinary_merge, dict) or set(ordinary_merge) != {"offer_message_id", "parents", "merge_commit"}
+                or not isinstance(ordinary_merge["merge_commit"], str) or SHA.fullmatch(ordinary_merge["merge_commit"]) is None
+                or ordinary_merge["merge_commit"] != args.get("commit_sha")):
+            raise Refusal("ORDINARY_PAIR_MERGE", "An ordinary merge receipt names one exact multi-item piece and its verified merge")
         ordinary_group = None
         if "ordinary_group" in args:
-            if (paired_merge is not None or not (MIN_GROUP_PIECES <= len(selected) <= MAX_GROUP_PIECES)
+            if (ordinary_merge is not None or not (MIN_GROUP_PIECES <= len(selected) <= MAX_GROUP_PIECES)
                     or any(judged) or any(len(members) != 1 for _, _, members, _ in selected)):
                 raise Refusal("ORDINARY_GROUP_MERGE",
                               f"An ordinary group transfers {MIN_GROUP_PIECES} to {MAX_GROUP_PIECES} independent ordinary pieces")
@@ -1836,19 +1837,20 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             reading = self._shown_landing_path(db, source, freeze, approval, cache)
             offer = offer_state(self, db, workspace, source, freeze, reading, members, entry, cache)
             offered = bool(offer and offer["status"] == "ready" and offer["message_id"])
-            if paired_merge is not None and (not offered
-                    or paired_merge["parents"] != [offer["base"], offer["head"]]
-                    or paired_merge["offer_message_id"] != offer["message_id"]):
-                raise Refusal("ORDINARY_PAIR_MERGE", "The verified merge must name the current pair offer and its exact parents")
-            if offered and len(members) == 2 and paired_merge is None and args.get("commit_sha") not in (None, offer["head"]):
-                raise Refusal("ORDINARY_PAIR_MERGE", "Bind the verified merge to the audited pair offer")
-            if offered and (paired_merge is not None or args.get("commit_sha") in (None, offer["head"])):
+            if ordinary_merge is not None and (not offered
+                    or ordinary_merge["parents"] != [offer["base"], offer["head"]]
+                    or ordinary_merge["merge_commit"] in (offer["base"], offer["head"])
+                    or ordinary_merge["offer_message_id"] != offer["message_id"]):
+                raise Refusal("ORDINARY_PAIR_MERGE", "The verified merge must name the current piece offer and its exact parents")
+            if offered and len(members) > 1 and ordinary_merge is None:
+                raise Refusal("ORDINARY_PAIR_MERGE", "Bind the verified merge to the audited piece offer")
+            if offered and (ordinary_merge is not None or args.get("commit_sha") in (None, offer["head"])):
                 payload["ordinary_offer"] = {key: offer[key] for key in ("item", "head", "key", "message_id")}
                 payload["ordinary_offer"].update(source=source["id"], entry=entry["seq"], observation=reading["observation"])
                 if "items" in offer:
                     payload["ordinary_offer"]["items"] = offer["items"]
-                if paired_merge is not None:
-                    payload["ordinary_offer"]["merge_commit"] = paired_merge["merge_commit"]
+                if ordinary_merge is not None:
+                    payload["ordinary_offer"]["merge_commit"] = ordinary_merge["merge_commit"]
         if ordinary_group or payload.get("ordinary_offer"):
             record = read_plan(db, workspace["id"])
             choice = record["selected"]

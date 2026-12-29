@@ -1218,6 +1218,17 @@ class LandingScriptsMultiItemTest(unittest.TestCase):
             self.assertIn("Install a release guard supporting 3-item ordinary groups", combined)
             self.assertIn("supports at most 2", combined)
 
+            # The same old guard also lacks ordered single-piece support, regardless of group capacity.
+            single = work / "101-land"
+            single.mkdir()
+            spec.pop("source_piece_ids")
+            spec.update(items=[101, 102, 103, 105, 104], approved_head=spec["source"], review_head=spec["source"])
+            (single / "SPEC.json").write_text(json.dumps(spec), encoding="utf-8")
+            res = subprocess.run([sys.executable, "-I", str(kit / "land.py"), str(single), "--preflight"],
+                                 env=env, capture_output=True, text=True)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("Install a release guard supporting ordered multi-item pieces", res.stdout + res.stderr)
+
     def test_land_preflight_refuses_missing_none_or_blank_review_before_merge(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

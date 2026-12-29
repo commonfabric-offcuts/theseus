@@ -21,22 +21,10 @@ case "$K/" in "$LIVE"/*) echo "STOP: run the kit from your clone, not from the l
 # The folder's input contract, checked before the suite so a missing or changed input costs nothing.
 /usr/bin/python3 -I "$K/check_inputs.py" "$F" || exit 2
 CARD_DRAFTS=("$POSTS/card-$ITEM.md")
-if [ "$#" -eq 3 ]; then
-  OTHERS=$(/usr/bin/python3 -I -c '
-import json, sys
-spec = json.load(open(sys.argv[1]))
-items = spec.get("items")
-if (
-    "source_piece_ids" not in spec
-    or not isinstance(items, list)
-    or not (2 <= len(items) <= 8)
-    or any(type(n) is not int or n < 1 for n in items)
-    or len(set(items)) != len(items)
-    or str(items[0]) != sys.argv[2]
-):
-    sys.exit(2)
-print(" ".join(map(str, items[1:])))
-' "$F/SPEC.json" "$ITEM") || exit 2
+CARD_MODE=piece
+if [ "$#" -eq 3 ]; then CARD_MODE=group; fi
+OTHERS=$(other_card_items "$F" "$ITEM" "$CARD_MODE") || exit 2
+if [ -n "$OTHERS" ]; then
   IFS=' ' read -r -a OTHER_ITEMS <<< "$OTHERS"
   for OTHER in "${OTHER_ITEMS[@]}"; do
     [[ "$OTHER" =~ ^[1-9][0-9]*$ ]] || exit 2

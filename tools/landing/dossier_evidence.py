@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""dossier_evidence.py ITEM DOSSIER ATTEMPT_DIR [--verified-group]
+"""dossier_evidence.py ITEM DOSSIER ATTEMPT_DIR [--verified-group | --saved-request RELEASE EXTRA_ITEMS]
 
 The Evidence paragraph of an ordinary (page-only) landing, written from that landing's own receipts in ATTEMPT_DIR,
 never kept from a draft: node-suite.out (node-suite-check.sh: each side's counts and its no-new-failure verdict, which
@@ -55,9 +55,7 @@ if schema[0] != schema[1]:
 items = spec.get('items')
 group = 'source_piece_ids' in spec
 if not (isinstance(spec.get('piece'), str) and (group or isinstance(spec.get('approved_head'), str))
-        and isinstance(items, list) and ((2 <= len(items) <= 8) if group else len(items) in (1, 2))
-        and all(type(number) is int and number > 0 for number in items)
-        and len(set(items)) == len(items) and items[0] == int(item)):
+        and decisions.valid_ordinary_items(items, group=group) and items[0] == int(item)):
     refuse('SPEC.json does not name this landing with its piece and approved head')
 out = subprocess.run(AN + ['item', config.get('workspace'), item, '--json'], capture_output=True, text=True)
 if out.returncode != 0 or not out.stdout.strip():
@@ -75,7 +73,7 @@ if len(mine) == 1 and mine[0].get('kind') == 'release':
     observed = json.JSONDecoder().raw_decode(premerge.read_text())[0]['item']
     offered_piece = observed.get('piece') or {}
     if (offered_piece.get('id') != spec['piece']
-            or (len(items) == 2 and offered_piece.get('items') != items)
+            or (len(items) > 1 and offered_piece.get('items') != items)
             or decisions.ordinary_offer_refusal(observed, spec['source'], spec['base'])):
         refuse('the pre-merge receipt does not name the combined landing and its exact offer')
     source = observed['piece']['landing_offer'].get('source_piece_id')
@@ -138,14 +136,14 @@ def read_group_proofs():
     return ', '.join(proofs[:-1]) + ', and ' + proofs[-1]
 
 
-if len(items) == 2 and not group:
+if not group and (len(items) > 1 or (folder / 'ORDINARY-MERGE.json').exists()):
     transferred = folder / 'ITEM-STAGE-PREDEPLOY.json'
     merge_receipt = folder / 'ORDINARY-MERGE.json'
     if not transferred.is_file() or not merge_receipt.is_file():
-        refuse('the audited pair lacks its exact offer transfer')
+        refuse('the audited piece lacks its exact offer transfer')
     observed = json.JSONDecoder().raw_decode(transferred.read_text())[0]['item']
     merge = json.loads(merge_receipt.read_text())
-    problem = decisions.ordinary_pair_transfer_refusal(observed, spec, merge['merge_commit'], merge['offer_message_id'])
+    problem = decisions.ordinary_receipt_refusal(observed, spec, merge, merge['merge_commit'])
     if problem or re.search(r'^DEPLOY EXIT0 ' + re.escape(merge['merge_commit']) + r'$', land, re.M) is None:
         refuse(problem or 'the deploy receipt does not name the verified merge')
     # Combine moves the members off the source piece. Read their current
@@ -153,7 +151,7 @@ if len(items) == 2 and not group:
     release_id = observed['piece']['id']
     released = next((piece for piece in record.get('pieces', ()) if piece.get('id') == release_id), {})
     if (released.get('kind'), released.get('items'), released.get('commit')) != ('release', items, merge['merge_commit']):
-        refuse('the live release does not contain both members of the verified pair')
+        refuse('the live release does not contain every member of the verified piece in order')
 
 try:
     if group:
@@ -163,6 +161,16 @@ try:
         proof = decisions.proof(spec, mine[0], board_read(spec['carry_read']) if 'carry_read' in spec and not frozen else None)
 except (ValueError, OSError, KeyError) as error:
     refuse(str(error))
+
+if sys.argv[4:5] == ['--saved-request']:
+    if sys.argv[5:] != [str(spec['release']), ' '.join(map(str, items[1:]))]:
+        refuse('the saved publication and the checked card list differ')
+    # The operation already has a saved body. Never rewrite it during recovery.
+    saved = next((line for line in dossier.read_text().splitlines() if line.startswith('Evidence:')), None)
+    if not saved:
+        refuse('the saved request has no Evidence line')
+    print(saved)
+    sys.exit(0)
 
 c, l = (tuple(int(x) for x in side[k].groups()) for k in ('carry', 'live'))
 parts = [proof,

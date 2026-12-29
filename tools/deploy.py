@@ -689,6 +689,13 @@ def release_plan(config, head, sha, measured, number, no_items, live_since=None,
     restart = sha == head
     require(group is None or not flagged, "a verified group cannot change its approved items with --revert")
     items, commits = shipped_between(config, head, sha, group=group) if not restart else ([], [])
+    train = measured.get("train") or {}
+    if not restart and train.get("ordinary_piece"):
+        require(group is None and not flagged, "a verified piece cannot change its approved items")
+        try:
+            items = releases.approved_piece_items(commits, sha, [row["item"] for row in train["items"]])
+        except releases.Malformed as error:
+            raise Refused(str(error)) from error
     require(not set(flagged) - set(items), "--revert names %s, which no commit from %s to %s ships (a Pipeline trailer it "
             "has not reverted by trailer)" % (sorted(set(flagged) - set(items)), head[:12], sha[:12]))
     items = [item for item in items if item not in flagged]

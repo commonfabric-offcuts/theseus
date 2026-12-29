@@ -27,6 +27,41 @@ attempt() {
 seal() { chmod -R a-w "$1" 2>/dev/null; }
 # spec FOLDER KEY → one field of FOLDER/SPEC.json.
 spec() { /usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1/SPEC.json" "$2"; }
+# Check the same ordered card list before landing and during publication, including retries.
+other_card_items() {
+  /usr/bin/python3 -I - "$K" "$1/SPEC.json" "$2" "$3" <<'PYTHON'
+import json, sys
+from pathlib import Path
+kit, path, first, mode = sys.argv[1:]
+sys.path.insert(0, kit)
+from decisions import valid_ordinary_items
+
+spec = json.load(open(path))
+items = spec.get("items")
+group = "source_piece_ids" in spec
+if mode == "--judged" and not group:
+    valid = (isinstance(items, list) and items and all(type(n) is int and n > 0 for n in items)
+             and len(set(items)) == len(items))
+else:
+    valid = valid_ordinary_items(items, group=group)
+if (not valid or str(items[0]) != first or (mode == "piece" and group)
+        or (mode in ("group", "--verified-group") and not group)):
+    sys.exit("STOP: the landing specification names different items")
+if mode in ("", "--judged", "--verified-group"):
+    folder = Path(path).parent
+    receipt = (folder / "ORDINARY-MERGE.json").is_file()
+    if receipt and (group or mode == "--judged"):
+        sys.exit("STOP: a single ordinary piece must publish its own offer transfer")
+    train_path = folder / "TRAIN.json"
+    if train_path.exists():
+        train = json.loads(train_path.read_text())
+        if ([row["item"] for row in train["items"]] != items
+                or (train["kind"] == "judged-first") != (mode == "--judged")
+                or (train.get("ordinary_piece") and not receipt)):
+            sys.exit("STOP: the publication does not match the deployed train")
+print(" ".join(map(str, items[1:])))
+PYTHON
+}
 # phases DIR NAME... → DIR/phases.txt: each phase with its exit, or "not reached" when the attempt stopped before it.
 phases() {
   local dir="$1" name; shift

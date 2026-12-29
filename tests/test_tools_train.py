@@ -286,6 +286,45 @@ class DeployGroup(TrainCase):
         self.trained(self.host(), self.train(merge, [candidate, candidate]), merge, self.hub())
         self.assertEqual(self.evidence_of("02-release")["record"]["items"], [481, 482])
 
+    def test_one_ordinary_piece_keeps_five_approved_items_in_merge_order(self):
+        items = [1875, 1877, 1885, 1906, 1894]
+        self.write("edit", "Recovery\n")
+        self.commit("Recover Save\n\nPipeline: 1894")
+        self.write("edit", "Retry\n")
+        source = self.commit("Retry Save\n\nPipeline: 1894")
+        merge = self.merge(source, trailer="Pipeline: " + ", ".join(map(str, items)))
+        log = subprocess.check_output(releases.log_argv(self.live, self.L, merge), text=True)
+        chronological, commits = releases.shipped(log)
+        self.assertEqual(chronological, [1894, *items[:-1]])
+        self.assertEqual(releases.approved_piece_items(commits, merge, items), items)
+        for bad in (sorted(items), items[:-1], items + items[:1]):
+            with self.assertRaises(releases.Malformed):
+                releases.approved_piece_items(commits, merge, bad)
+        for bad in (dict(commits[0], items=[900]), dict(commits[0], reverts=[1894])):
+            with self.assertRaises(releases.Malformed):
+                releases.approved_piece_items([bad, *commits[1:]], merge, items)
+        rows = [{"item": n, "approved_head": source, "review": "m-reviewed"} for n in items]
+        train = self.train(merge, [], items=rows, ordinary_piece=True)
+        for attempt in ("original", "retry"):
+            with self.subTest(attempt=attempt):
+                self.trained(self.host(), train, merge, self.hub())
+                record = self.evidence_of("02-release")["record"]
+                self.assertEqual(record["items"], items)
+                self.assertTrue(record["measurements"]["train"]["ordinary_piece"])
+        self.assertEqual(self.git(self.live, "rev-parse", "HEAD"), self.L)
+
+    def test_ordinary_piece_refuses_a_different_member_head_or_merge_order(self):
+        self.write("edit", "Edit\n")
+        source = self.commit("Edit\n\nPipeline: 481")
+        merge = self.merge(source, trailer="Pipeline: 481, 483, 482")
+        self.refused_train(self.train(merge, [source, source, self.L], ordinary_piece=True), merge, self.hub(),
+                           "one approved pull request head")
+        train = self.train(merge, [source] * 3, ordinary_piece=True)
+        with self.assertRaisesRegex(deploy.Refused, "exactly the approved Pipeline items in order"):
+            self.deployed(self.host(), train, merge, self.hub())
+        self.assertNotIn("02-release", self.records())
+        self.assertEqual(self.kills, [])
+
     def test_group_requires_the_live_parent_and_unchanged_candidate_tree(self):
         _, train = self.group(("Pipeline: 481", "Pipeline: 482"), "Pipeline: 481, 482")
         candidate = self.pull["head"]["sha"]

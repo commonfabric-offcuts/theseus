@@ -105,8 +105,8 @@ def load(path):
         raise Refused("no readable train at %s: %s" % (path, error))
     if not isinstance(train, dict) or set(train) not in (
             set(KEYS), set(KEYS) | {"base_move"}, set(KEYS) | {"scoped"}, set(KEYS) | {"lookahead"},
-            set(KEYS) | {"ordinary_group"}):
-        raise Refused("the train is a JSON object with exactly %s, optionally base_move, scoped, lookahead or ordinary_group "
+            set(KEYS) | {"ordinary_group"}, set(KEYS) | {"ordinary_piece"}):
+        raise Refused("the train is a JSON object with exactly %s, optionally base_move, scoped, lookahead, ordinary_piece or ordinary_group "
                       "(mutually exclusive)" % ", ".join(KEYS))
     if not _number(train["pr"]):
         raise Refused("pr is the pull request's number, not %r" % (train["pr"],))
@@ -123,11 +123,12 @@ def load(path):
                 or not _sha(item["approved_head"]) or not _words(item["review"])):
             raise Refused("each item is {item, approved_head, review}: a number, a full commit and the review that "
                           "approved it, not %r" % (item,))
-    if "ordinary_group" in train and (train["ordinary_group"] is not True or train["kind"] != "ordinary"
-                                      or not (2 <= len(items) <= MAX_ORDINARY_GROUP_ITEMS)
-                                      or len({item["item"] for item in items}) != len(items)):
-        raise Refused("ordinary_group is true for 2 to %d distinct approved ordinary items in group order"
-                      % MAX_ORDINARY_GROUP_ITEMS)
+    for mode in ("ordinary_group", "ordinary_piece"):
+        if mode in train and (train[mode] is not True or train["kind"] != "ordinary"
+                              or not (2 <= len(items) <= MAX_ORDINARY_GROUP_ITEMS)
+                              or len({item["item"] for item in items}) != len(items)):
+            raise Refused("%s is true for 2 to %d distinct approved ordinary items in approval order"
+                          % (mode, MAX_ORDINARY_GROUP_ITEMS))
     if train["hosted_run"] is not None and not _number(train["hosted_run"]):
         raise Refused("hosted_run is the merged head's run id, or null until GitHub lists it, not %r" % (train["hosted_run"],))
     judgment = train["judgment"]
@@ -298,6 +299,11 @@ def judge(path, sha, live, release_branch, repository, git, github):
     if tree != train["merged_tree"]:
         raise Refused("the merge commit's tree is %s, not the merged_tree %s" % (tree, train["merged_tree"]))
     merged_pull = pull_merge(git, github, repository, train["pr"], merge, release_branch)
+    if train.get("ordinary_piece"):
+        source = merged_pull["head"]["sha"]
+        if (any(item["approved_head"] != source for item in train["items"])
+                or tree_of(git, source) != tree or (merge != live and parents_of(git, merge)[0] != live)):
+            raise Refused("an ordinary piece must merge one approved pull request head unchanged on the live predecessor")
     if train.get("ordinary_group"):
         group_head = merged_pull["head"]["sha"]
         carries = parents_of(git, group_head)
@@ -364,6 +370,8 @@ def judge(path, sha, live, release_branch, repository, git, github):
     if train.get("ordinary_group"):
         result["group_head"] = group_head
         result["group_carries"] = carries
+    if train.get("ordinary_piece"):
+        result["ordinary_piece"] = True
     return result
 
 

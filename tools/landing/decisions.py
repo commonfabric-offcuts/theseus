@@ -57,31 +57,50 @@ def carry_refusal(spec, source_parents):
     return None
 
 
-def ordinary_offer_refusal(observed, source, base):
+def valid_ordinary_items(items, *, group=False):
+    return (isinstance(items, list) and (2 if group else 1) <= len(items) <= 8
+            and all(type(number) is int and number > 0 for number in items)
+            and len(set(items)) == len(items))
+
+
+def ordinary_offer_refusal(observed, source, base, expected_items=None):
     piece = observed.get('piece') or {}
     offer = piece.get('landing_offer') or {}
     if offer.get('status') == 'held':
         return 'This ordinary landing waits on ' + offer['reason']
     if (offer.get('status'), offer.get('head'), offer.get('base')) != ('ready', source, base) or not offer.get('message_id'):
         return 'The ordinary landing offer is not current for this carry and live base'
-    items = piece.get('items') or []
-    if len(items) > 1 and offer.get('items') != items:
-        return 'The ordinary landing offer does not name both bound items'
+    items = piece.get('items')
+    if expected_items is not None and (not valid_ordinary_items(expected_items) or items != expected_items):
+        return 'The ordinary landing piece does not match the ordered items in SPEC.json'
+    if items is not None and not valid_ordinary_items(items):
+        return 'The ordinary landing piece has invalid item numbers'
+    if (len(items or []) > 1 or 'items' in offer) and (
+            not valid_ordinary_items(offer.get('items')) or offer['items'] != items):
+        return 'The ordinary landing offer does not name the bound items in order'
     return None
 
 
 def ordinary_pair_transfer_refusal(observed, spec, merge, offer_message):
-    refusal = ordinary_offer_refusal(observed, spec["source"], spec["base"])
+    """Check the single-piece merge receipt, including pieces larger than the original pair."""
+    refusal = ordinary_offer_refusal(observed, spec["source"], spec["base"], spec["items"])
     if refusal:
         return refusal
     piece = observed.get("piece") or {}
     offer = piece["landing_offer"]
     if ((piece.get("kind"), str(piece.get("release_number")), piece.get("commit")) != ("release", str(spec["release"]), merge)
-            or piece.get("items") != spec["items"] or (piece.get("topic") or {}).get("id") != spec["topic"]
+            or len(spec["items"]) < 2 or (piece.get("topic") or {}).get("id") != spec["topic"]
             or (offer.get("source_piece_id"), offer.get("message_id"), offer.get("merge_commit"))
             != (spec["piece"], offer_message, merge)):
-        return "The release does not retain the exact pair offer and verified merge"
+        return "The release does not retain the exact piece offer and verified merge"
     return None
+
+
+def ordinary_receipt_refusal(observed, spec, receipt, merge):
+    if (receipt.get('parents') != [spec['base'], spec['source']] or receipt.get('merge_commit') != merge
+            or merge in (spec['base'], spec['source'])):
+        return 'The ordinary merge receipt does not name the exact merge, live base and carry'
+    return ordinary_pair_transfer_refusal(observed, spec, merge, receipt.get('offer_message_id'))
 
 
 def ordinary_group_transfer_refusal(observed, spec, merge, offered):

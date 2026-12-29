@@ -14,7 +14,7 @@ from .health import HEALTH_ACTOR
 from .judgment import SHA
 from .message_edit import current_words, is_held
 from .queue_wake import _record
-from .release_options import current_merge_gate, group_status, read_plan, source_snapshot
+from .release_options import MAX_GROUP_PIECES, current_merge_gate, group_status, read_plan, source_snapshot
 from .removal import value as removal_value
 
 
@@ -135,8 +135,9 @@ def comparison_passed(reading, now_ms):
 
 def _ordinary_member_state(store, db, workspace, piece, freeze, reading, members, stage, cache, *,
                            comparison_at_ms=None, require_comparison=True):
-    allowed_sizes = (1, 2) if require_comparison else (1,)
-    if (not freeze or freeze["judged"] or not reading or len(members) not in allowed_sizes or not stage
+    # A group source contributes one item. A checked piece can carry the full release.
+    limit = MAX_GROUP_PIECES if require_comparison else 1
+    if (not freeze or freeze["judged"] or not reading or not 1 <= len(members) <= limit or not stage
             or reading["path"] != "ordinary" or reading["needs_checking_again"]):
         return None
     carry = reading.get("carry_commit")
@@ -182,7 +183,7 @@ def _ordinary_member_state(store, db, workspace, piece, freeze, reading, members
     if not require_comparison:
         return dict(offer, status="batch_ready", audit=audit)
     identity = [piece["id"], offer]
-    if len(members) == 2:
+    if len(members) > 1:
         offer["items"] = members
         identity.append(audit)
     key = OFFER_KEY + hashlib.sha256(_json(identity).encode()).hexdigest()
@@ -205,6 +206,8 @@ def combined_offer(store, db, workspace, release, members, link, cache):
     if not link or members != link.get("items", [link["item"]]):
         return None
     merge_commit = link.get("merge_commit")
+    if len(members) > 1 and (not merge_commit or merge_commit == link["head"]):
+        return None
     allowed_commits = (merge_commit,) if merge_commit else (None, link["head"])
     if release["commit_sha"] not in allowed_commits:
         return None
@@ -229,7 +232,8 @@ def combined_offer(store, db, workspace, release, members, link, cache):
     offer = offer_state(store, db, workspace, source, freeze, reading, members, entry, cache)
     if not offer or offer["status"] == "held":
         return offer
-    if offer["key"] != link["key"] or offer["message_id"] != link["message_id"]:
+    if (offer["key"] != link["key"] or offer["message_id"] != link["message_id"]
+            or len(members) > 1 and merge_commit == offer["base"]):
         return None
     if store._held(db, workspace["id"], "release", store._next_release(db)):
         return {"status": "held", "reason": "a holding Ask"}

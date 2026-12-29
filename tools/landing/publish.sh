@@ -30,25 +30,7 @@ else
 fi
 P=$(mktemp -d "$F/publish-$(date '+%Y%m%d-%H%M%S')-XXXXXX") || exit 2
 PHASES="evidence dossier card"
-EXTRA=$(/usr/bin/python3 -I -c '
-import json, sys
-spec = json.load(open(sys.argv[1]))
-items = spec.get("items")
-if (
-    not isinstance(items, list)
-    or not items
-    or any(type(item) is not int or item < 1 for item in items)
-    or len(set(items)) != len(items)
-    or str(items[0]) != sys.argv[2]
-):
-    sys.exit("STOP: the landing specification names different items")
-if "source_piece_ids" in spec:
-    if not (2 <= len(items) <= 8):
-        sys.exit("STOP: the landing specification names too many group items")
-    print(" ".join(map(str, items[1:])))
-elif sys.argv[3] == "--judged":
-    print(" ".join(map(str, items[1:])))
-' "$F/SPEC.json" "$ITEM" "$MODE") || exit 2
+EXTRA=$(other_card_items "$F" "$ITEM" "$MODE") || exit 2
 EXTRA_ITEMS=()
 if [ -n "$EXTRA" ]; then
   IFS=' ' read -r -a EXTRA_ITEMS <<< "$EXTRA"
@@ -65,7 +47,15 @@ for marker in "$F"/publish-*/published-release; do
   fi
 done
 if [ "$PUBLISHED" = no ]; then
-  if [ -f "$POSTS/release-$REL.post.txt" ]; then EVIDENCE=(/usr/bin/grep "^Evidence:" "$POSTS/release-$REL.post.txt"); fi
+  SAVED="$POSTS/release-$REL.post.txt"
+  if [ -f "$SAVED" ]; then
+    if [ -z "$MODE" ] && { [ -n "$EXTRA" ] || [ -f "$F/ORDINARY-MERGE.json" ]; }; then
+      # Recheck membership before replaying the saved request or writing any outstanding cards.
+      EVIDENCE=(/usr/bin/python3 -I "$K/dossier_evidence.py" "$ITEM" "$SAVED" "$A" --saved-request "$REL" "$EXTRA")
+    else
+      EVIDENCE=(/usr/bin/grep "^Evidence:" "$SAVED")
+    fi
+  fi
   step "$P" evidence "Evidence:" "${EVIDENCE[@]}" || finish "NOT PUBLISHED $ITEM: evidence; see $P" 3
   step "$P" dossier "posted" bash "$K/post_dossier.sh" "$REL" "$ITEM" || finish "NOT PUBLISHED $ITEM: dossier; see $P" 3
   step "$P" card "on the page:" /usr/bin/python3 -I "$K/cards_add.py" "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: card; see $P" 3

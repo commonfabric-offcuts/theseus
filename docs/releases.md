@@ -66,7 +66,7 @@ listed in the record's measurements, so the record says what was taken back:
 | `commit` | the full commit the release put live |
 | `previous` | the commit that was live before it, or `null` when that is not known |
 | `deployed_at` | when the deploy's checks of the new release passed, ISO 8601 with its offset from UTC; for a release recorded afterwards, when its server started at that commit |
-| `items` | the pipeline item numbers it shipped, each once, in the order their commits came |
+| `items` | the pipeline item numbers it shipped, each once, in commit order unless an ordinary piece or group verifies the approved merge order |
 | `measurements` | from the release check's summary, or `null` when no summary was kept (below) |
 | `source` | `deploy` when the deploy wrote it, `backfill` when it was recorded afterwards |
 | `evidence` | where the deploy wrote its evidence, or `null` |
@@ -168,6 +168,11 @@ train as the deploy read it (and `steps_beyond_policy` when there are any):
            "release_branch": "release/live73", "items": [{"item": 481, "approved_head": "...", "review": "m-..."}],
            "hosted_run": null, "judgment": "pending"}}
 ```
+
+For a single ordinary piece with multiple items, `ordinary_piece: true`
+records that every item shares the approved pull request head and the
+final merge names the full list in approval order. Earlier commits can
+name a subset without changing that order.
 
 An ordinary train's `judgment` is `"pending"`: GitHub judges it after the
 merge (or, when the train came with a judgment of its merge commit, that
