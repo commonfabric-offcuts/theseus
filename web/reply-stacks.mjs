@@ -2581,9 +2581,12 @@ function paintStack(section, stack, byId, context) {
   const arrivalOpen = Boolean(arrival && state.recordOpen.has(stack.id));
   const groupExchanges = (arrival ? arrivalOpen : drawnOpen) && state.headerUnread && !state.only && stack.dossier === stack.id;
   const exchangeView = state.exchangeViews.get(stack.id);
-  // Group the same archived replies as before, including any that stay whole.
-  // Adding a held live reply here would open the entire settled exchange.
-  const inHistory = item => arrival.ids.has(item.id) || arrivalOpen && arrival.lifted.has(item.id);
+  // Put addressed replies held by a star, note or recent author back in
+  // their time slots before grouping, so a heading cannot split them from
+  // their exchange. Leave the live tail after the last filed reply alone.
+  const filed = item => arrival.ids.has(item.id) || arrivalOpen && arrival.lifted.has(item.id);
+  const lastFiled = arrivalOpen && staying.size ? stack.replies.findLastIndex(filed) : -1;
+  const inHistory = (item, index) => filed(item) || index < lastFiled && staying.has(item.id);
   const historyReplies = arrival ? stack.replies.filter(inHistory) : stack.replies;
   // A cursor can coexist with full exchange summaries. Keep the layout
   // chosen on entry while Show earlier replies fills the gaps.
@@ -2749,8 +2752,10 @@ function paintStack(section, stack, byId, context) {
   const liveReplies = exchangeShown && grouped.view.liveReplies;
   const exchangeRows = grouped?.rows.flatMap(row => {
     if (row.kind === 'reply') return withJoin(row);
-    const displayed = row.items.some(item => item.id === state.heldReply ||
-      state.writing.has(item.id) || item.yours?.note === true || item.yours?.reply === true);
+    // A live reply placed among filed cards stays whole on its own. Holding
+    // it must not expand its settled neighbours when opening the Record.
+    const displayed = row.items.some(item => (!arrival || filed(item)) && (item.id === state.heldReply ||
+      state.writing.has(item.id) || item.yours?.note === true || item.yours?.reply === true));
     if (displayed) { grouped.view.open.add(row.id); row.open = true; }
     // A folded exchange keeps a star in view, and a message that stays for the reader too
     // (staying): its author settling the exchange is not the reader folding the message.
@@ -2768,29 +2773,10 @@ function paintStack(section, stack, byId, context) {
       const row = { kind: 'reply', item, arrivalHidden: !arrivalOpen, record: arrivalOpen };
       return arrivalOpen ? withJoin(row) : [row];
     });
-    // A star, note or recent author can keep an addressed reply out of the
-    // archive. Place it before the next filed reply without changing exchange
-    // membership or moving the live tail. Preserve each joined reply's marker.
-    const last = arrivalOpen && staying.size ? historyReplies.at(-1) : null;
-    const before = new Map(), liveRows = [];
-    let pending = [], inRange = Boolean(last);
-    for (const item of rowStack.replies) {
-      if (inHistory(item)) {
-        if (pending.length) { before.set(item.id, pending); pending = []; }
-        if (item === last) inRange = false;
-      } else {
-        const target = inRange && staying.has(item.id) ? pending : liveRows;
-        target.push(...withJoin({ kind: 'reply', item }));
-      }
+    rows = archivedRows;
+    for (const [index, item] of rowStack.replies.entries()) {
+      if (!inHistory(item, index)) rows.push(...withJoin({ kind: 'reply', item }));
     }
-    rows = before.size ? archivedRows.flatMap(row => {
-      const id = row.kind === 'join' || row.kind === 'reply' ? row.item.id : null;
-      const insert = before.get(id);
-      if (!insert) return [row];
-      before.delete(id);
-      return [...insert, row];
-    }) : archivedRows;
-    rows.push(...liveRows);
     arrival.shown.clear();
   }
   if (runView) {
@@ -2833,10 +2819,14 @@ function paintStack(section, stack, byId, context) {
   const coverDisclosure = history?.items.length
     ? coverChangesDisclosure(section, stack, p.coverChanges, history, writers, context) : null;
   if (p.coverChanges && !coverDisclosure) p.coverChanges.hidden = false;
-  // Unfolding the last filed tell can empty an expanded Record in this very
-  // draw. Offer a single earlier-replies row, even on that transition.
-  if (earlierReplies && arrival?.lifted.size && record === null) {
+  // Keep the paging control for the lifetime of this cursor. A star can take
+  // the last addressed card out, then an arrival can replace the archive.
+  // A fold that never filed a card on its own still gets no extra row.
+  if (!earlierReplies) p.earlierRun = null;
+  else if (arrival?.lifted.size || onArrival?.skippedArchive) {
     p.earlierRun ??= { opened: new Set(), shown: new Set(), prefixOpen: false, loadingEarlier: null };
+  }
+  if (arrival && p.earlierRun && staying.size && record === null) {
     p.earlierRun.prefixOpen = false;
     paintOpenRun(section, stack, { kind: 'fold', items: [] }, p.earlierRun, true, earlierReplies, byId, desired, context);
   } else if (earlierReplies && !centerClosed && !runView && (arrival ? arrivalOpen : drawnOpen || single || record)) {

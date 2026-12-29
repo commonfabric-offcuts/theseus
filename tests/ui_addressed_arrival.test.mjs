@@ -418,8 +418,50 @@ test('unfolding the last filed tell replaces the opened Record with one earlier-
     page.draw();
   }
 });
-test('open, control: a Record that is empty in the release too gains no offer', () => {
-  const page = dossier(3, 'open', { 3: { author_id: 'agent-c' } }, more);
+test('the earlier-replies row survives starring and unstarring the last lifted reply until paging ends', () => {
+  let loads = 0, morePages = true;
+  const page = dossier(3, 'folded', { 2: agent, 3: agent }, { on: {
+    unfold() {}, earlierReplies: () => morePages ? { load() { loads++; } } : null,
+  } });
+  page.arrive('agent');
+  page.setTo('open');
+  assert.equal(page.archive(), 'm2');
+  const lines = 'm1 [··· earlier replies] m2 m3 m4';
+  assert.equal(page.lines(), lines);
+  for (const starred of [true, false]) {
+    page.messages.get('m2').acts = { starred };
+    page.draw();
+    assert.equal(page.archive(), '', 'a star takes the reply out of the archive for good');
+    assert.equal(page.lines(), lines);
+    assert.equal(page.earlierOffered(), false);
+    page.rows('.stack-run')[0].onclick({});
+    assert.equal(page.lines(), lines);
+    page.setTo('folded');
+    assert.equal(page.rows('.stack-run').length, 0);
+    page.setTo('open');
+    assert.equal(page.lines(), lines);
+  }
+  assert.equal(loads, 2);
+  morePages = false;
+  page.draw();
+  assert.equal(page.lines(), 'm1 m2 m3 m4');
+});
+for (const level of ['folded', 'open']) test('a later empty fold preserves earlier replies after a star, initially ' + level, () => {
+  const page = dossier(3, level, { 2: agent, 3: agent }, more);
+  page.arrive('other');
+  if (level === 'folded') page.setTo('open');
+  assert.equal(page.lines(), 'm1 [··· earlier replies] m2 m3 m4');
+  page.messages.get('m2').acts = { starred: true };
+  page.draw();
+  page.arrive('third');
+  assert.equal(page.archive(), '', 'each author has only a recent or starred reply');
+  assert.equal(page.lines(), 'm1 [··· earlier replies] m2 m3 m4 m5');
+  page.messages.get('m2').acts = {};
+  page.draw();
+  assert.equal(page.lines(), 'm1 [··· earlier replies] m2 m3 m4 m5');
+});
+for (const named of [false, true]) test('open, control: a Record that is empty in the release too gains no offer, addressed ' + named, () => {
+  const page = dossier(3, 'open', { 2: named ? toReader : {}, 3: { author_id: 'agent-c' } }, more);
   page.arrive('agent-d');
   assert.equal(page.hidden(), '');
   assert.equal(page.recordRow(), null);
@@ -543,23 +585,54 @@ test('open, by exchange: the page\'s own "is this message drawn" agrees with wha
     for (const id of page.messages.keys()) if (id !== 'm1') assert.equal(drawn(page.list, id), page.shown(id), `${name}: ${id}`);
   }
 });
-test('open, by exchange: in the opened Record a message that names the reader sits whole under its own exchange\'s row', () => {
+function threeExchanges(changes = {}) {
   // m2 to m4 are the settled exchange Access, m5 to m7 the settled Supplies, m8 to m12 the open Schedule.
   const over = {};
   for (let seq = 2; seq <= 12; seq++) {
     const [id, label, state, first, last] = seq <= 4 ? ['m2', 'Access', 'settled', 2, 4] : seq <= 7 ? ['m5', 'Supplies', 'settled', 5, 7] : ['m8', 'Schedule', 'open', 8, 12];
-    over[seq] = { ...(seq === first ? { exchange: label } : {}), dossier_exchange: { ...exchange(id, state, first, last), label }, ...(seq === 3 || seq === 9 ? toReader : {}) };
+    over[seq] = { ...(seq === first ? { exchange: label } : {}), dossier_exchange: { ...exchange(id, state, first, last), label },
+      ...(seq === 3 || seq === 9 ? toReader : {}), ...changes[seq] };
   }
-  const page = dossier(12, 'open', over);
-  const byRow = () => page.lines().replace(/\[[^\]]*?(Access|Supplies|Schedule)[^\]]*\]/g, '[$1]');
-  assert.equal(byRow(), 'm1 [Access] m3 [Supplies] [Schedule] m8 m9 m10 m11 m12');
+  return dossier(12, 'open', over);
+}
+const byRow = page => page.lines().replace(/\[[^\]]*?(Access|Supplies|Schedule)[^\]]*\]/g, '[$1]');
+test('open, by exchange: in the opened Record a message that names the reader sits whole under its own exchange\'s row', () => {
+  const page = threeExchanges();
+  assert.equal(byRow(page), 'm1 [Access] m3 [Supplies] [Schedule] m8 m9 m10 m11 m12');
   page.arrive();
-  assert.equal(byRow(), '[8 earlier messages] m1 m3 m9 m12 m13');
+  assert.equal(byRow(page), '[8 earlier messages] m1 m3 m9 m12 m13');
   page.rows('.stack-record-toggle')[0].onclick();
-  assert.equal(byRow(), '[8 earlier messages] m1 [Access] m3 [Supplies] [Schedule] m8 m9 m10 m11 m12 m13');
+  assert.equal(byRow(page), '[8 earlier messages] m1 [Access] m3 [Supplies] [Schedule] m8 m9 m10 m11 m12 m13');
   assert.equal(page.cards.get('m3').dataset.dossierExchange, 'm2');
   assert.equal(page.cards.get('m9').dataset.dossierExchange, 'm8');
   for (const id of page.messages.keys()) if (id !== 'm1') assert.equal(drawn(page.list, id), page.shown(id), id);
+});
+for (const [reason, change] of [
+  ['star', { acts: { starred: true } }], ['recent author', { author_id: 'other' }],
+]) test('a ' + reason + ' keeps the last addressed reply under its own exchange when the Record opens', () => {
+  const page = threeExchanges({ 4: { ...toReader, ...change } });
+  page.arrive();
+  assert.equal(page.state.arrivalFolds.get('m1').archive.has('m4'), false);
+  for (let pass = 0; pass < 2; pass++) {
+    assert.equal(byRow(page), '[7 earlier messages] m1 m3 m4 m9 m12 m13');
+    page.rows('.stack-record-toggle')[0].onclick();
+    assert.equal(byRow(page), '[7 earlier messages] m1 [Access] m3 m4 [Supplies] [Schedule] m8 m9 m10 m11 m12 m13');
+    assert.equal(page.cards.get('m4').dataset.dossierExchange, 'm2');
+    for (const id of page.messages.keys()) if (id !== 'm1') assert.equal(drawn(page.list, id), page.shown(id), id);
+    page.rows('.stack-record-toggle')[0].onclick();
+  }
+});
+test('a note added after arrival preserves both exchange boundaries without expanding their neighbours', () => {
+  const page = threeExchanges({ 4: toReader, 7: toReader });
+  page.arrive();
+  page.rows('.stack-record-toggle')[0].onclick();
+  for (const note of [true, false]) {
+    for (const id of ['m4', 'm7']) page.messages.get(id).yours = { note };
+    page.draw();
+    assert.equal(byRow(page), '[6 earlier messages] m1 [Access] m3 m4 [Supplies] m7 [Schedule] m8 m9 m10 m11 m12 m13');
+    assert.equal(page.cards.get('m4').dataset.dossierExchange, 'm2');
+    assert.equal(page.cards.get('m7').dataset.dossierExchange, 'm5');
+  }
 });
 // The first arrival would archive only m2 and m3. Without a Record the
 // exchange rows still draw the live reply, even if its parent has settled.

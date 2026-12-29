@@ -462,14 +462,15 @@ Dossiers beside the centered one also use their ordinary selection.
 
 An arrival still files read cards in the same order. In an open dossier the
 Record counts only the messages it hides. Opening it puts whole addressed
-replies in their time slots among the earlier messages, including replies
-also held by a star or a note. When an arrival would file only addressed
+replies in their time slots under their own exchange headings, including
+replies also held by a star or a note. When an arrival would file only addressed
 cards that must stay whole, it creates no new Record. A new reply to a
 settled exchange stays visible under its heading without expanding the other
 members. The dossier keeps its earlier-replies row, and closing it shows
 the first and newest messages.
-An existing Record still updates. If it hides nothing, the “··· earlier
-replies” row still offers any older history waiting to load.
+An existing Record still updates. If the addressed replies leave it with
+nothing to hide, the “··· earlier replies” row still offers any older
+history waiting to load, even after starring and unstarring the last such reply.
 
 Sending a reply leaves the dossier open while it holds such a card. This
 also applies for the rest of this visit if an arrival reached the dossier
