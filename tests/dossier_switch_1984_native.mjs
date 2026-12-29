@@ -105,7 +105,7 @@ async function exercise(page, { origin, instance_id, actor }, result) {
     await page.locator('#open-dossiers-count').click();
     await checkRows(page, '#open-dossiers-popup[open]', topic);
   };
-  await page.addInitScript(({ instance_id, actor }) => localStorage.setItem(
+  await page.addInitScript(({ instance_id, actor }) => sessionStorage.setItem(
     'aim-next.outline-open.' + JSON.stringify([instance_id, actor]), JSON.stringify({ w1: true })), { instance_id, actor });
   await page.goto(origin + '/?topic=' + home.id);
   await ready(home);

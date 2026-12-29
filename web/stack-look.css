@@ -3792,7 +3792,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   .topic-pin-line :is(.topic-pin-actions, .topic-pin-discuss) { display: none; }
   .topic-pin-line .topic-pin-remove {
     left: auto;
-    right: calc(50% - var(--pin-icon) / 2 - .35rem);
+    right: max(0px, 50% - var(--pin-icon) / 2 - .35rem);
     opacity: 1;
     width: 1.15rem;
     height: 1.15rem;
@@ -3806,8 +3806,24 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) { --pin-icon: 54px; }
   .topic-pins { padding: .65rem .5rem .55rem; }
   .topic-pins-lead { position: static; padding-inline-start: .3rem; margin-bottom: .2rem; }
-  .topic-pins-list { --lead: 0px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; }
+  /* Unpin gets its own strip above Open. Share it between the row gap and
+     the top of each tile so no part of the artwork can remove a pin. */
+  .topic-pins-list {
+    --lead: 0px;
+    --unpin-size: 44px;
+    --unpin-rise: 24px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--unpin-rise) .25rem;
+  }
   .topic-pin-line { width: auto; }
+  .topic-pins-list .topic-pin-line { padding-top: calc(var(--unpin-size) - var(--unpin-rise)); }
+  .topic-pins-list .topic-pin-remove { top: 0; }
+  .topic-pin-remove::before {
+    inset: calc(-1 * var(--unpin-rise)) 0 auto auto;
+    width: var(--unpin-size);
+    height: var(--unpin-size);
+  }
   /* Let Wiki captions use the name's padding in the four-column grid. */
   .topic-pin[data-kind=wiki_page] .topic-pin-kind { margin-inline: -.35rem; }
   .topic-pin-panel { grid-column: 1 / -1; }
