@@ -80,6 +80,96 @@ async function deepDossier(control, facts, topic_id, words) {
   return { root, target, seq, newest: newest.message_id };
 }
 
+// Exercise the non-paged production renderer separately from the topic's
+// reply runs. No topic nodes, response bodies or application flags change.
+// Use a real document for row layout, keyboard activation and focus.
+async function mountBoundary() {
+  const script = [...document.scripts].find(el => el.src.includes('/app.mjs'));
+  const { arrangeStacks, stackState, setLevel } = await import(new URL('reply-stacks.mjs', script.src).href);
+  // Run the standalone renderer outside the topic's global Return shortcut.
+  // A native modal keeps the key with its button without synthesizing clicks.
+  const list = document.createElement('dialog');
+  list.id = 'earlier-boundary';
+  list.style.cssText = 'animation:none;inset:0;width:100%;max-width:100%;height:100%;max-height:100%;border:0;padding:0;overflow:auto;background:var(--paper);color:var(--ink)';
+  document.body.append(list);
+  list.showModal();
+  const messages = new Map();
+  const state = stackState(list);
+  const draw = () => arrangeStacks(list, messages, { viewer: 'reader', unread: () => true });
+  const append = count => {
+    while (messages.size < count) {
+      const seq = messages.size + 1, id = 'boundary-' + seq;
+      const item = { id, seq, topic_id: 'boundary', author_id: 'other', body: 'Reply ' + seq,
+        reply_to: seq === 1 ? null : 'boundary-1', acts: { folded: false, starred: false } };
+      const node = document.createElement('div');
+      node.className = 'message-card';
+      node.tabIndex = 0;
+      Object.assign(node.dataset, { id, seq: String(seq) });
+      for (const [role, text] of [['author', 'other'], ['preview', item.body]]) {
+        const span = document.createElement('span');
+        span.className = 'message-' + role;
+        span.textContent = text;
+        node.append(span);
+      }
+      list.append(node);
+      messages.set(id, item);
+    }
+    draw();
+  };
+  const reset = () => {
+    for (const level of ['folded', 'open']) { setLevel(state, state.stacks[0], level); draw(); }
+  };
+  const look = () => {
+    const folder = list.querySelector('.reply-stack');
+    const row = folder.querySelector('.stack-earlier');
+    const cards = [...folder.querySelectorAll('.message-card')].filter(node => node.getClientRects().length);
+    return { count: row?.textContent ?? null, head: folder.dataset.headOpen,
+      shown: cards.map(node => node.dataset.id + (node.dataset.earlier === 'true' ? ':row' : '')) };
+  };
+  window.earlierBoundary = { append, reset, look };
+}
+
+async function earlierBoundary(p, device, shot, theme) {
+  await p.evaluate(`(${mountBoundary.toString()})()`);
+  try {
+    const look = action => p.evaluate(`(()=>{const {append,reset,look}=window.earlierBoundary;${action};return look()})()`);
+    const ids = (first, last) => Array.from({ length: last - first + 1 }, (_, n) => 'boundary-' + (first + n));
+    const whole = n => ({ count: null, head: 'true', shown: ids(1, n) });
+    for (const n of [2, 5, 7]) assert.deepEqual(await look(`append(${n})`), whole(n), 'seven or fewer have no earlier row');
+    const top = n => p.evaluate(`(()=>{const node=document.querySelector('#earlier-boundary [data-id="boundary-${n}"]');
+      if (!node?.getClientRects().length) throw new Error('missing reading position for ${n}');
+      return Math.round(node.getBoundingClientRect().top)})()`);
+    const opening = await top(1);
+    assert.deepEqual(await look('append(8)'), whole(8), 'arrival leaves the seven and their opening in place');
+    assert.equal(await top(1), opening, 'the opening stays at its original position when the eighth arrives');
+    assert.deepEqual(await look('reset()'), { count: '1 earlier message · 1 new', head: 'false', shown: ids(1, 8) });
+    assert.deepEqual(await look('append(9);reset()'), { count: '2 earlier messages · 2 new', head: 'false', shown: [ ...ids(1, 1), ...ids(3, 9)] });
+    const button = '#earlier-boundary .stack-earlier';
+    for (const width of !shot ? [] : device === 'phone' ? [390, 375, 320] : [1280]) {
+      if (device === 'phone') await p.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
+      const paint = await p.evaluate(`(()=>{const b=document.querySelector('${button}'),f=b.querySelector('.stack-fresh');
+        const w=b.querySelector('.stack-earlier-words').getBoundingClientRect(),n=f.getBoundingClientRect(),r=b.getBoundingClientRect();
+        const t=document.createElement('span');t.style.color='var(--highlight-text)';b.append(t);const want=getComputedStyle(t).color;t.remove();
+        return {highlighted:getComputedStyle(f).color===want&&want!==getComputedStyle(b).color,oneLine:Math.abs(w.top-n.top)<3,height:r.height>=44,
+          sideways:r.right>innerWidth||r.left<0||b.scrollWidth>b.clientWidth+1||document.documentElement.scrollWidth>innerWidth}})()`);
+      assert.deepEqual(paint, { highlighted:true, oneLine:true, height:true, sideways:false }, `${device} ${width}px: earlier count and new count fit`);
+    }
+    if (shot) for (const scheme of ['light', 'dark']) { await theme(p, scheme); await shot(p, `stack-earlier-fresh-${device}-${scheme}`); }
+    await p.evaluate(`document.querySelector('${button}').focus()`);
+    await p.key('Enter');
+    assert.equal(await p.evaluate('document.activeElement?.dataset.id'), 'boundary-1', 'Return focuses the first earlier message');
+    const rows = ['boundary-1', 'boundary-2:row', ...ids(3, 9)];
+    assert.deepEqual(await look(''), { count: null, head: 'true', shown: rows }, 'earlier rows appear in order before the seven');
+    const row = await top(2), firstCard = await top(3);
+    assert.deepEqual(await look('append(10)'), { count: null, head: 'true', shown: [...rows, 'boundary-10'] }, 'a new arrival hides no row');
+    assert.equal(await top(2), row, 'the earlier row being read holds its position');
+    assert.equal(await top(3), firstCard, 'the oldest visible card holds its position');
+    assert.deepEqual(await look('reset()'), { count: '3 earlier messages · 3 new', head: 'false', shown: ['boundary-1', ...ids(4, 10)] });
+  } finally {
+    await p.evaluate("(()=>{const d=document.querySelector('#earlier-boundary');d?.close();d?.remove();delete window.earlierBoundary})()");
+  }
+}
+
 // helpers: what topic_reading_native.mjs's checks press and read with.
 export async function stackChecks({ check, until, view, control, shot, facts, observations, engine }, helpers) {
   const { seed, open, becomes, centre, tap, press, lit, bar, away, readerOn, closeReader, light, openReader, entry, card, words, DEVICES } = helpers;
@@ -88,11 +178,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // Item 429: the static material uses the actual feed renderer and isolated
   // Core records. Palette probes recolor that rendered face only; they do
   // not stand in for native color-picker or fold gestures.
-  const dossierSeed = async (topic, wrapped = false, readAll = false) => seed(topic, [
+  const dossierSeed = async (topic, wrapped = false, readAll = false, chain = false) => seed(topic, [
     ['primer', { sender: 'aim-ux', join: true, addressees: [facts.actor], body: 'Fixture membership is ready.' }],
     ['root', { sender: other, join: true, addressees: [wrapped ? 'aim-ux' : facts.actor], body: 'Dossier original words.\nA second paragraph stays readable.' }],
     ['middle', { sender: 'aim-ux', join: true, reply_to: 'root', addressees: [facts.actor], body: 'An earlier reply with enough words to wrap on a phone.' }],
-    ['last', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The latest reply remains fully readable.' }],
+    ['last', { sender: other, reply_to: chain ? 'middle' : 'root', addressees: [facts.actor], body: 'The latest reply remains fully readable.' }],
     ['single', { sender: other, addressees: [facts.actor], body: 'A single message stays a normal card.', read: readAll }],
   ]);
   const dossierControl = root => `#messages .reply-stack[data-stack="${root}"] > .stack-toggle`;
@@ -115,6 +205,86 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const toggle = await dossierToggle(p, device, root);
     await until(async () => (await dossierLevel(p, root)) === 'open', 'the dossier opens through its native control');
     return toggle;
+  };
+  // Open only the supplied dossier. A compact reply can be absent from the
+  // initial page, part of a hidden run, or shown as an earlier row. Use the
+  // actual buttons and wait for the identities to change after each press.
+  const replyList = root => `#messages .reply-stack[data-stack="${root}"] > .stack-replies`;
+  const expandRuns = async (p, device, root, expected) => {
+    const replies = replyList(root);
+    const state = () => p.evaluate(`(()=>{const list=document.querySelector(${JSON.stringify(replies)});
+      const nodes=[...list.children].filter(e=>e.dataset.id&&e.getClientRects().length);
+      return {ids:nodes.map(e=>e.dataset.id),more:!!list.querySelector(':scope > .stack-run-more'),
+        closed:list.querySelectorAll(':scope > .stack-run[aria-expanded=false]').length}})()`);
+    const settled = () => until(() => p.evaluate(`window.fetchesOut===0&&new Promise(done=>{
+      requestAnimationFrame(()=>requestAnimationFrame(()=>done(window.fetchesOut===0)))})`), 'the reply page has finished loading');
+    await settled();
+    let seen = await state();
+    for (let n = 0; seen.more || seen.closed; n++) {
+      assert.ok(n <= expected.length, 'each expansion advances through a finite set of replies');
+      const button = replies + (seen.more ? ' > .stack-run-more' : ' > .stack-run[aria-expanded=false]');
+      await centre(p, button); await press(p, device, button);
+      const before = seen;
+      await until(async () => {
+        seen = await state();
+        // Opening the prefix paints a temporary Load earlier button before
+        // the page arrives. A second press while it loads would do nothing.
+        return seen.ids.length > before.ids.length || (before.more && !seen.more) || seen.closed < before.closed;
+      }, 'pressing a run reveals replies or reaches the start of the dossier');
+      await settled();
+      seen = await state();
+    }
+    await becomes(async () => (await state()).ids, expected, 'the exact replies are drawn once, oldest first');
+  };
+  const showRows = async (p, device, root, ids) => {
+    await expandRuns(p, device, root, ids);
+    for (const id of ids) {
+      const row = card(id) + '[data-earlier=true] > .message-earlier';
+      if (!await p.evaluate(`!!document.querySelector(${JSON.stringify(row)})?.getClientRects().length`)) continue;
+      await centre(p, row); await press(p, device, row);
+      await until(() => p.evaluate(`!!document.querySelector(${JSON.stringify(card(id) + ' > .message-preview')})?.getClientRects().length`), `the row for ${id} opens in place`);
+    }
+  };
+  // The leading reply marker inside .folded-words is a separate button
+  // which jumps to the parent. Aim at the actual text, never its container's
+  // corner. Check the native click target even after layout settles.
+  const pressRowWords = async (p, device, root, id, row) => {
+    const target = card(id) + ' > ' + row + ' > .folded-words';
+    await centre(p, target);
+    await p.evaluate(`(()=>{window.foldPress=null;
+      addEventListener('click', e=>{const words=e.target.matches('.folded-words')?e.target:null;
+        window.foldPress={trusted:e.isTrusted,target:words?.closest('.message-card')?.dataset.id,
+          root:words?.closest('.reply-stack')?.dataset.stack,text:words?.textContent}}, {capture:true,once:true})})()`);
+    const { x, y, text } = await until(() => p.evaluate(`new Promise(done=>{
+      const at=()=>{const words=document.querySelector(${JSON.stringify(target)});
+        const node=[...words.childNodes].find(n=>n.nodeType===3&&n.textContent.trim());
+        if(!node)return null;
+        const r=document.createRange(); r.selectNodeContents(node);
+        const b=r.getClientRects()[0], limit=words.getBoundingClientRect();
+        if(!b)return null;
+        const x=Math.round((b.left+Math.min(b.right,limit.right))/2),y=Math.round((b.top+b.bottom)/2);
+        return x>b.left&&x<b.right&&document.elementFromPoint(x,y)===words?{x,y,text:words.textContent}:null};
+      const a=at(); requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        const b=at();done(a&&b&&a.x===b.x&&a.y===b.y?b:null)}))})`), 'the words themselves have a stable hit point');
+    if (device === 'phone') {
+      await p.send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[{ x, y }] });
+      await p.send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] });
+    } else {
+      await p.send('Input.dispatchMouseEvent', { type:'mouseMoved', x, y });
+      for (const type of ['mousePressed','mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, x, y, button:'left', clickCount:1 });
+    }
+    await becomes(() => p.evaluate('window.foldPress'), { trusted: true, target: id, root, text }, 'the native press reached the intended folded words in the same dossier');
+  };
+  const pressFoldedWords = async (p, device, root, id) => {
+    await pressRowWords(p, device, root, id, '.message-folded');
+    // A replacement card may never have had a folded attribute. Require its
+    // actual body and byline, and the absence of both kinds of compact row.
+    const face = () => p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(card(id))});
+      return {root:c?.closest('.reply-stack')?.dataset.stack,folded:c?.dataset.folded==='true',
+        compact:!!c?.querySelector(':scope > .message-folded,:scope > .message-earlier'),
+        body:!!c?.querySelector(':scope > .message-preview')?.getClientRects().length,
+        author:!!c?.querySelector(':scope > .message-author')?.getClientRects().length}})()`);
+    await becomes(face, { root, folded:false, compact:false, body:true, author:true }, 'the same message opens whole in place');
   };
   const dossierTheme = (p, theme) => p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
   const dossierFold = (topic, id, on = true) => control({ method: 'stack_act', sender: facts.actor, kind: 'message.fold', message_id: id, operation_id: `${topic}-${id}-${on}`, args: { folded: on } });
@@ -355,11 +525,15 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await shot(p, `item-645-${state}-${device}-${theme}-folded`);
       if (state === 'opened') {
         // Press the words: a suppressed name must not remove the row's target.
-        const target = card(ids.b) + ' > .message-folded > .folded-words';
-        await centre(p, target); await press(p, input, target);
-        await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.b))}).dataset.folded==='false'`), 'opening the repeated sender shows the whole card');
-        await until(async () => (await view('message_acts', { topic_id: topic })).items.some(x => x.message_id === ids.b && x.acts.folded === false), 'the native unfold is kept in Core');
+        const saved = async () => (await view('message_acts', { topic_id: topic })).items.find(x => x.message_id === ids.b)?.acts;
+        const previous = await saved();
+        assert.equal(previous.folded, true, 'Core starts with this exact sender row folded');
+        await pressFoldedWords(p, input, ids.root, ids.b);
+        await becomes(async () => { const a = await saved(); return [a.folded, a.fold_revision]; },
+          [false, previous.fold_revision + 1], 'Core recorded exactly one unfold on the intended message');
         const after = await read();
+        assert.deepEqual([after.b.folded, after.b.words], [false, null], 'the repeated sender no longer has a folded row');
+        assert.deepEqual(['a','c','d','e'].map(k => after[k]), ['a','c','d','e'].map(k => before[k]), 'all other saved folds and names are unchanged');
         await shot(p, `item-645-opened-${device}-${theme}-whole`);
         assert.ok(after.b.wholeName?.includes(other), 'opening a message shows its sender name again');
         assert.equal(after.a.name, other, 'opening its neighbour keeps the first folded sender');
@@ -538,7 +712,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
 
   await check('reading dossier look overlaps visible cards by 12px without covering their words, including wrapped roots', async () => {
     for (const device of Object.keys(DEVICES)) for (const wrapped of [false, true]) {
-      const topic = `dossier-layers-${device}-${wrapped}`, ids = await dossierSeed(topic, wrapped);
+      const topic = `dossier-layers-${device}-${wrapped}`, ids = await dossierSeed(topic, wrapped, false, true);
       const p = await open(topic, device, topic, ids.root); await dossierOpen(p, device, ids.root);
       for (const theme of ['light', 'dark']) {
         await dossierTheme(p, theme);
@@ -609,7 +783,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
 
   await check('reading dossier look exposes a 44px phone strip and its folded thumbs-up remains reachable', async () => {
     for (const device of Object.keys(DEVICES)) {
-      const topic = `dossier-touch-${device}`, ids = await dossierSeed(topic);
+      const topic = `dossier-touch-${device}`, ids = await dossierSeed(topic, false, false, true);
       // In a dossier a folded row shows its 👍 once someone has given one (item 471): another has.
       await control({ method: 'agent_thumb', sender: other, message_id: ids.middle, operation_id: topic + '-their-thumb' });
       await dossierFold(topic, ids.middle);
@@ -862,6 +1036,15 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       }
       await control({ method: 'mark', operation_id: topic + '-mark', message_ids: thumbed, marked: true });
       const p = await open(topic, device, topic, ids.root, 'window.holdReads=true;'); await dossierOpen(p, device, ids.root);
+      await showRows(p, device, ids.root, [ids.agentThumb, ids.agentPlain, ids.humanThumb, ids.humanPlain]);
+      // The placed singleton at the start of the feed can be beyond the
+      // initial window. Load it before comparing all the materials together.
+      const present = () => p.evaluate(`${JSON.stringify(Object.values(ids))}.every(id=>document.querySelector('#messages .message-card[data-id="'+id+'"]'))`);
+      if (!await present()) {
+        const older = '#messages button[data-window-gap=dossiers]';
+        await centre(p, older); await press(p, device, older);
+        await until(present, 'all the dossier and singleton pairs are mounted');
+      }
       const pairs = [['agentThumb', 'agentPlain', 'dossier'], ['humanThumb', 'humanPlain', 'dossier'], ['singleThumb', 'singlePlain', 'feed'],
         ['singleFold', 'singlePlain', 'feed'], ['humanSingleFold', 'humanSinglePlain', 'feed'], ['placedFold', 'placedPlain', 'placed']];
       await until(() => p.evaluate(`${JSON.stringify(thumbed)}.every(id=>document.querySelector('#messages .message-card[data-id="'+id+'"] > .message-reactions > .reaction-count.mine'))`),
@@ -871,7 +1054,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await dossierTheme(p, theme);
         const material = await p.evaluate(`(()=>{const ids=${JSON.stringify(ids)},c=id=>document.querySelector('#messages .message-card[data-id="'+id+'"]'),
           pixel=color=>{const x=document.createElement('canvas').getContext('2d');x.fillStyle=color;x.fillRect(0,0,1,1);return [...x.getImageData(0,0,1,1).data].slice(0,3)},
-          face=id=>{const e=c(id),s=e.closest('.reply-stack');return {where:!s?'feed':s.dataset.single==='true'?'placed':'dossier',read:e.hasAttribute('data-read'),folded:e.dataset.folded==='true',
+          face=id=>{const e=c(id),s=e.closest('.reply-stack');return {where:s?.dataset.single==='false'&&s.dataset.stack===ids.root?'dossier':
+            s?.dataset.single==='true'&&s.dataset.stack===id?(s.dataset.placed==='true'&&s.querySelector('.stack-placed-line')?'placed':s.dataset.placed==='false'?'feed':null):null,read:e.hasAttribute('data-read'),folded:e.dataset.folded==='true',
             unreadPill:Boolean(e.querySelector('.unread-mark')),mine:Boolean(e.querySelector(':scope > .message-reactions > .reaction-count.mine')),fill:pixel(getComputedStyle(e).backgroundColor)}};
           return Object.fromEntries(Object.keys(ids).map(name=>[name,face(ids[name])]))})()`);
         for (const [touched, plain, where] of pairs) {
@@ -934,20 +1118,69 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     for (const device of Object.keys(DEVICES)) {
       const topic = `dossier-negatives-${device}`, ids = await dossierSeed(topic);
       await control({ method: 'stack_act', sender: facts.actor, kind: 'message.star', message_id: ids.middle, operation_id: topic + '-star', args: { starred: true } });
-      const p = await open(topic, device, topic, ids.root); const toggle = await dossierOpen(p, device, ids.root);
+      const p = await open(topic, device, topic, ids.root); await dossierOpen(p, device, ids.root);
       const full = await p.evaluate(`(()=>{const ids=${JSON.stringify(ids)},c=id=>document.querySelector('#messages .message-card[data-id="'+id+'"]'),single=c(ids.single),s=getComputedStyle(single);
-        return {bodies:[ids.root,ids.middle,ids.last].map(id=>{const e=c(id).querySelector('.message-preview');return e.getClientRects().length>0&&getComputedStyle(e).display!=='none'}),
-          single:{stack:Boolean(single.closest('.reply-stack')),padding:parseFloat(s.paddingTop),folded:single.dataset.folded==='true'},overflow:document.documentElement.scrollWidth>innerWidth}})()`);
+        const echo=c(ids.last).previousElementSibling,author=echo?.querySelector('.reply-echo-author'),excerpt=echo?.querySelector('.reply-echo-excerpt');
+        const visible=e=>e&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0&&getComputedStyle(e).visibility==='visible'&&getComputedStyle(e).opacity!=='0';
+        return {bodies:[ids.root,ids.middle,ids.last].map(id=>visible(c(id).querySelector('.message-preview'))),
+          echo:echo?.matches('button.reply-echo')&&c(ids.last).hasAttribute('data-reply-echo')&&[echo,author,excerpt].every(visible)
+            &&[author.dataset.words,excerpt.dataset.words.startsWith('Dossier original words.')],
+          single:{stack:single.closest('.reply-stack[data-single=true][data-placed=false]')?.dataset.stack,padding:parseFloat(s.paddingTop),folded:single.dataset.folded==='true'},overflow:document.documentElement.scrollWidth>innerWidth}})()`);
       assert.deepEqual(full.bodies, [true,true,true], 'all original and reply words stay shown when open');
-      assert.deepEqual(full.single, { stack:false,padding:16,folded:false }, 'a single message keeps its normal box and behavior');
+      assert.deepEqual(full.echo, [other,true], 'the visible sibling echo names the original author and quotes the root, not the preceding reply');
+      assert.deepEqual(full.single, { stack:ids.single,padding:16,folded:false }, 'a single message keeps its normal box and behavior');
       assert.equal(full.overflow, false, 'no horizontal overflow');
-      // Focus is setup; the actual x key must refuse folding a star in Core.
-      await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.middle))}).focus()`); await p.key('x');
-      assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.middle))}).dataset.folded==='true'`), false, 'a starred message never folds');
-      const acts = await view('message_acts', { topic_id: topic });
-      assert.equal(acts.items.find(item => item.message_id === ids.middle).acts.folded, false, 'no fold was recorded for the star');
-      await centre(p, toggle); await press(p, device, toggle); await press(p, device, toggle);
-      assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(toggle)}).dataset.state`), 'open', 'the existing two-state control is unchanged');
+      const targets = [ids.root, ids.middle, ids.last, ids.single];
+      const saved = async () => {
+        const { items } = await view('message_acts', { topic_id: topic });
+        return targets.map(id => {
+          const a = items.find(item => item.message_id === id)?.acts;
+          return [a?.starred ?? false, a?.folded ?? false, a?.fold_revision ?? 0];
+        });
+      };
+      const drawn = () => p.evaluate(`${JSON.stringify(targets.map(card))}.map(sel=>document.querySelector(sel).dataset.folded==='true')`);
+      const pressX = async (id, starred) => {
+        const sel = JSON.stringify(card(id));
+        assert.deepEqual(await p.evaluate(`(()=>{const e=document.querySelector(${sel});e.focus();
+          return [e===document.activeElement,e.querySelector('.card-star')?.getAttribute('aria-pressed')]})()`),
+          [true,String(starred)], 'the intended card has focus and its saved star state');
+        await p.key('x');
+        await until(() => p.evaluate(`window.fetchesOut===0&&new Promise(done=>requestAnimationFrame(()=>
+          requestAnimationFrame(()=>done(window.fetchesOut===0))))`), 'the key and any resulting fold have settled');
+      };
+      const before = await saved();
+      assert.deepEqual(before, targets.map(id => [id === ids.middle,false,0]), 'only the middle reply is starred and none has folded');
+      assert.deepEqual(await drawn(), [false,false,false,false]);
+      await pressX(ids.middle, true);
+      assert.equal(await p.evaluate(`!!document.querySelector(${JSON.stringify(card(ids.middle) + ' .starred-fold-feedback')})?.getClientRects().length`),
+        true, 'X explains on the starred card why it stays open');
+      assert.deepEqual(await drawn(), [false,false,false,false], 'X leaves the star and all its neighbours open');
+      assert.deepEqual(await saved(), before, 'no fold revision or star changed on any card');
+      await pressX(ids.last, false);
+      await becomes(saved, targets.map(id => [id === ids.middle,id === ids.last,Number(id === ids.last)]), 'the same X saves exactly one fold on the unstarred sibling');
+      await becomes(drawn, [false,false,true,false], 'only that sibling folds on screen');
+      // X holds the folded reply in place until the next gesture. A
+      // scripted scroll alone can be undone while the fold settles.
+      // Move the keyboard back to the chevron before aiming the tap or click.
+      const tool = `.reply-stack[data-stack="${ids.root}"] > .stack-tools [data-tool="reply"]`;
+      await p.evaluate(`document.querySelector(${JSON.stringify(tool)}).focus({preventScroll:true})`);
+      await p.key('Tab', 8);
+      const toggle = dossierControl(ids.root);
+      if (device === 'phone') await centre(p, toggle);
+      // WebKit can stop at a fractional edge (47.875px under a 48px
+      // header). Check the first device pixel whose centre is inside
+      // the button, and the centre. The phone tap checks its own point.
+      await until(() => p.evaluate(`new Promise(done=>{
+        const clear=()=>{const t=document.querySelector(${JSON.stringify(toggle)}), b=t.getBoundingClientRect();
+          const x=b.left+b.width/2, first=(Math.ceil(b.top*devicePixelRatio-.5)+.5)/devicePixelRatio;
+          return t===document.activeElement && first>=document.querySelector('.topic-header-bar').getBoundingClientRect().bottom &&
+            t.contains(document.elementFromPoint(x,first)) && t.contains(document.elementFromPoint(x,b.top+b.height/2))};
+        requestAnimationFrame(()=>{const first=clear();requestAnimationFrame(()=>done(first&&clear()))})})`),
+        'Shift-Tab puts the focused chevron below the pinned header');
+      await press(p, device, toggle);
+      await becomes(() => dossierLevel(p, ids.root), 'folded', 'the chevron folds the dossier');
+      await dossierOpen(p, device, ids.root);
+      assert.equal(await dossierLevel(p, ids.root), 'open', 'the same dossier opens again');
       assert.deepEqual(p.errors, []); await p.close();
     }
   });
@@ -7321,27 +7554,69 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // Each problem is said; with `wrong` given they are gathered there, every state's, for the case to say at once.
   const ringRead = async (p, selector, at, key, { inWindow = true } = {}, wrong = null) => {
     const problems = [], need = (ok, message) => { if (!ok) problems.push(message); };
-    await twoFrames(p);
-    const box = await p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(selector)}),b=c.getBoundingClientRect(),probe=document.createElement('span');
-      probe.style.background='var(--stack-ring)';c.append(probe);const ring=getComputedStyle(probe).backgroundColor;probe.remove();
+    // Let font and header transitions finish before measuring. Inserting
+    // a child to resolve the colour can reflow the card and move its anchor.
+    await until(() => p.evaluate(`document.fonts.status==='loaded' && !document.getAnimations().some(a=>
+      a.playState==='running'&&a.effect?.getTiming().iterations!==Infinity)`), `${at}: the page has finished animating`);
+    await atRest(p, selector);
+    const box = await p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(selector)}),b=c.getBoundingClientRect();
+      const ring=getComputedStyle(c).getPropertyValue('--stack-ring').trim();
+      if(!CSS.supports('color',ring))throw Error('No ring colour for '+c.className);
       const x=document.createElement('canvas').getContext('2d');x.fillStyle=ring;x.fillRect(0,0,1,1);
       const s=c.closest('.reply-stack'),shown=[...s.querySelectorAll(':scope > [data-id], :scope > .stack-replies > [data-id]')].filter(e=>e.getClientRects().length);
       const entry=shown.find(e=>e.contains(c)),front=shown[shown.indexOf(entry)+1]??null,last=shown.at(-1),f=front?.getBoundingClientRect();
       const walk=front&&document.createTreeWalker(front,NodeFilter.SHOW_TEXT,{acceptNode:t=>t.textContent.trim()&&t.parentElement.getClientRects().length?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_SKIP});
       const text=walk?.nextNode(),range=document.createRange();if(text)range.selectNodeContents(text);
       const hit=document.elementFromPoint((b.left+b.right)/2,b.bottom+1),bar=document.querySelector('.message-bar'),r=bar&&!bar.hidden&&bar.getClientRects().length?bar.getBoundingClientRect():null;
-      return {bar:r?{left:r.left,right:r.right,top:r.top,bottom:r.bottom}:null,left:b.left,right:b.right,top:b.top,bottom:b.bottom,radius:parseFloat(getComputedStyle(c).borderTopLeftRadius)||0,
+      let inset=0;
+      for(let e=document.elementFromPoint(b.left+18,1);e&&!e.contains(c);e=e.parentElement){
+        if(['sticky','fixed'].includes(getComputedStyle(e).position))inset=Math.max(inset,e.getBoundingClientRect().bottom);
+      }
+      const pinned=document.querySelector('.topic-header-bar[data-pinned]');
+      const shadow=pinned&&getComputedStyle(pinned).boxShadow!=='none'&&pinned.getBoundingClientRect().bottom===inset;
+      return {inset,shadow,bar:r?{left:r.left,right:r.right,top:r.top,bottom:r.bottom}:null,left:b.left,right:b.right,top:b.top,bottom:b.bottom,radius:parseFloat(getComputedStyle(c).borderTopLeftRadius)||0,
         front:f?{top:f.top,bottom:f.bottom}:null,frontWords:text?range.getBoundingClientRect().top:null,hitBelow:hit?(front?.contains(hit)?'front':c.contains(hit)?'lit':'other'):null,
         last:last===entry?null:last.getBoundingClientRect().bottom,covered:entry.dataset.stackCovered??null,scrollsInPlace:c.classList.contains('scroll-in-place'),scrollTop:c.scrollTop,
+        end:c.dataset.dossierEnd==='true',maxHeight:getComputedStyle(c).maxHeight,overflow:c.scrollHeight-c.clientHeight,
         ring:[...x.getImageData(0,0,1,1).data].slice(0,3),innerWidth,innerHeight}})()`);
-    const image = pngPixels(Buffer.from((await p.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    const capture = async () => pngPixels(Buffer.from((await p.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    const image = await capture();
+    // Antialiased glyphs (including highlighted text) share the ring grey.
+    // A second capture changes only the ring colour tokens. A run must be
+    // present in the real screenshot and follow the token in the probe.
+    // Always use the unmodified screenshot for the edge and overlap checks.
+    const probeColor = [235, 0, 205];
+    let probe;
+    await p.evaluate(`(()=>{const style=document.createElement('style');style.id='ring-color-probe';
+      style.textContent='#messages, #messages * { --focus:rgb(${probeColor}) !important; --stack-ring:rgb(${probeColor}) !important }';document.head.append(style)})()`);
+    try {
+      await twoFrames(p);
+      probe = await capture();
+      assert.deepEqual([probe.width, probe.height], [image.width, image.height]);
+      assert.deepEqual(await p.evaluate(`(b=>[b.left,b.right,b.top,b.bottom])(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`),
+        [box.left, box.right, box.top, box.bottom], 'the two ring captures use the same box');
+    } finally {
+      await p.evaluate("document.getElementById('ring-color-probe').remove()");
+      await twoFrames(p);
+    }
     const scale = image.width / box.innerWidth, inside = (v, most) => Math.max(0, Math.min(most - 1, v));
-    const ringy = (x, y) => image.pixel(Math.floor(inside(x, box.innerWidth) * scale), Math.floor(inside(y, box.innerHeight) * scale)).every((v, i) => Math.abs(v - box.ring[i]) <= 24);
+    const rgb = (x, y, screen) => screen.pixel(Math.floor(inside(x, box.innerWidth) * scale), Math.floor(inside(y, box.innerHeight) * scale));
+    const ringy = (x, y, screen = image) => rgb(x, y, screen).every((v, i) => Math.abs(v - (screen === image ? box.ring : probeColor)[i]) <= 24);
+    // The pinned header casts a black shadow (10px offset, 22px blur,
+    // .32 opacity). At its edge both colours must still be painted at
+    // the very same pixel, dimmed by the same fraction in all channels.
+    const side = (x, y) => {
+      if (!box.shadow || y < box.inset || y > box.inset + 32) return ringy(x, y);
+      if (ringy(x, y) && ringy(x, y, probe)) return true;
+      const sample = rgb(x, y, probe), ratio = sample[0] / probeColor[0];
+      const matches = (pixel, color) => pixel.every((v, i) => Math.abs(v - ratio * color[i]) <= 2);
+      return ratio >= .68 - 1/255 && ratio <= 1 && matches(sample, probeColor) && matches(rgb(x, y, image), box.ring);
+    };
     // The runs of the ring's colour along a line, each [first, last] in CSS pixels.
-    const runs = (from, to, point) => {
+    const runs = (from, to, point, confirmProbe = true) => {
       const out = [];
       for (let v = Math.floor(from); v <= Math.ceil(to); v++) {
-        if (!ringy(...point(v))) continue;
+        if (!ringy(...point(v)) || (confirmProbe && !ringy(...point(v), probe))) continue;
         if (out.length && out.at(-1)[1] === v - 1) out.at(-1)[1] = v; else out.push([v, v]);
       }
       return out;
@@ -7349,14 +7624,16 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     // A band from..to (its far edge exclusive) matches a run within a pixel, as the screen rounds it.
     const band = (run, from, to) => Boolean(run) && Math.abs(run[0] - from) <= 1.5 && Math.abs(run[1] + 1 - to) <= 1.5;
     const says = `${at}: ${JSON.stringify(box)}`;
-    const topShown = box.top - 2 >= 0, bottomShown = box.bottom + 3 < box.innerHeight;
+    const topShown = box.top - 2 >= box.inset, bottomShown = box.bottom + 3 < box.innerHeight;
     if (inWindow) need(topShown && bottomShown, `${at}: ${key}'s top and bottom edges are in the window: ${says}`);
     // The message's bar floats over its top right corner, over the ring there too: points under it are not read.
     const free = (x, y) => !box.bar || x < box.bar.left - 2 || x > box.bar.right + 2 || y < box.bar.top - 2 || y > box.bar.bottom + 2;
     const across = [box.left + box.radius + 2, box.right - box.radius - 2], xs = [];
     for (let x = across[0]; x <= across[1]; x += 2) xs.push(x);
     const until_ = Math.min(box.front ? box.front.top - 2 : box.bottom - box.radius - 1, box.innerHeight - 2), ys = [];
-    for (let y = Math.max(box.top, 0) + box.radius; y <= until_; y += 2) ys.push(y);
+    const start = Math.max(box.top + box.radius, Math.ceil(box.inset));
+    for (let y = start; y <= until_; y += 2) ys.push(y);
+    need(ys.length > 0, `${at}: both sides of ${key} are exposed below the header`);
     const read = { box, under: null, top: null, sides: null, down: null, across: null };
     if (box.front) {
       need(box.covered === 'true', `${at}: the card in front overlaps ${key}`);
@@ -7374,20 +7651,21 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       need(!read.top.length, `${at}: the ring's top side shows all along ${key}'s top edge: missing at ${read.top.length} points from x ${read.top[0]}: ${says}`);
     }
     // Its sides, down to where the card in front begins.
-    read.sides = ys.filter(y => !ringy(box.left - 1.5, y) || (free(box.right + .5, y) && !ringy(box.right + .5, y)));
+    read.sides = ys.filter(y => !side(box.left - 1.5, y) || (free(box.right + .5, y) && !side(box.right + .5, y)));
     need(!read.sides.length, `${at}: the ring's sides show down ${key}'s edges: missing at ${read.sides.length} points from y ${read.sides[0]}: ${says}`);
     // One outline, on the box's own edges: down a line near its left side, clear of the bar, and across its middle.
     const mid = box.left + box.radius + 4;
-    read.down = runs(Math.max(box.top - 6, 0), Math.min(box.front ? box.front.bottom - 3 : box.bottom + 6, box.innerHeight - 1), y => [mid, y]);
+    read.down = runs(Math.max(box.top - 6, Math.ceil(box.inset)), Math.min(box.front ? box.front.bottom - 3 : box.bottom + 6, box.innerHeight - 1), y => [mid, y]);
     const want = [...(topShown ? [[box.top - 2, box.top]] : []), ...(!box.front && bottomShown ? [[box.bottom, box.bottom + 2]] : [])];
     need(read.down.length === want.length && want.every(([a, b], i) => band(read.down[i], a, b)),
       `${at}: down ${key}${box.front ? ' and the card in front' : ''} the ring shows once, at its own top${!box.front && bottomShown ? ' and bottom' : ''}: runs ${JSON.stringify(read.down)}, want ${JSON.stringify(want)}, ${says}`);
-    const row = (Math.max(box.top, 0) + box.radius + until_) / 2;
+    const row = (start + until_) / 2;
     read.across = runs(box.left - 6, box.right + 6, x => [x, row]);
     need(read.across.length === 2 && band(read.across[0], box.left - 2, box.left) && band(read.across[1], box.right, box.right + 2),
       `${at}: across ${key} the ring shows once at each side, on its edges: runs ${JSON.stringify(read.across)}, ${says}`);
     if (box.last !== null && box.last + 3 < box.innerHeight) {
-      read.below = runs(box.last + .5, box.last + 2.5, y => [mid, y]);
+      // This strip is text-free. A stray fixed-colour rule would not follow the probe.
+      read.below = runs(box.last + .5, box.last + 2.5, y => [mid, y], false);
       need(!read.below.length, `${at}: no ring is drawn below the dossier's last card while ${key} is lit: ${says}`);
     }
     observations.push({ name: 'stack lit ring', engine, at, key, ring: box.ring, down: read.down, across: read.across, scrollsInPlace: box.scrollsInPlace, scrollTop: box.scrollTop, problems });
@@ -7406,18 +7684,85 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   const longDossier = topic => seed(topic, [['primer', { sender: 'aim-ux', join: true, addressees: [facts.actor], body: 'Here to reply.', read: true }],
     ['root', { sender: other, join: true, addressees: [facts.actor], body: long('the first message') }],
     ['long', { sender: 'aim-ux', reply_to: 'root', addressees: [facts.actor], body: long('an agent\'s reply') }],
-    ['between', { sender: 'aim-ux', reply_to: 'root', addressees: [other], body: 'Between the agents, to aim-core.', read: true }],
-    ['short', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'A short reply after them.' }],
-    ['tail', { sender: 'aim-ux', reply_to: 'root', addressees: [facts.actor], body: long('the latest reply') }]]);
+    ['between', { sender: 'aim-ux', reply_to: 'long', addressees: [other], body: 'Between the agents, to aim-core.' }],
+    ['short', { sender: other, reply_to: 'between', addressees: [facts.actor], body: 'A short reply after them.' }],
+    ['tail', { sender: 'aim-ux', reply_to: 'short', addressees: [facts.actor], body: long('the latest reply') }]]);
+
+  // The first and latest whole cards grow with their source. The pointer
+  // must reach the card itself, even when its ends lie outside the window.
+  const lightRingCard = async (p, device, id) => {
+    const selector = card(id);
+    await centre(p, selector);
+    await atRest(p, selector);
+    if ((await lit(p)).includes(id)) return;
+    if (device === 'laptop') {
+      // A focused dossier header owns the keyboard light. Leave it and
+      // move from outside the feed so this is a genuine change of position.
+      await p.evaluate(`document.activeElement?.closest('.stack-toggle,.stack-head,.stack-frame-head .stack-name')?.blur()`);
+      await away(p);
+      await atRest(p, selector);
+    }
+    const point = await p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(selector)}),b=c.getBoundingClientRect();
+      const top=Math.max(b.top+30,70),bottom=Math.min(b.bottom-32,innerHeight-16);
+      for(let y=Math.round((top+bottom)/2);y<bottom;y+=4){
+        const x=Math.round(b.left+7);if(document.elementFromPoint(x,y)===c)return {x,y};
+      }return null})()`);
+    assert.ok(point, `${selector} has a visible point on the card outside the words and tools`);
+    if (device === 'phone') {
+      await p.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[point]});
+      await p.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+    } else await p.send('Input.dispatchMouseEvent', {type:'mouseMoved',...point});
+    await until(async () => (await lit(p)).includes(id), `${selector} is lit by the native pointer`);
+  };
+
+  // A new highlight or the first scroll after resizing can release space
+  // above the stack after two identical frames in WebKit. Wait through the
+  // feed's 150ms rest interval before measuring either screenshot.
+  const ringAtRest = (p, selector, at) => until(() => p.evaluate(`new Promise(done=>{
+    const c=document.querySelector(${JSON.stringify(selector)});
+    const position=()=>{const b=c.getBoundingClientRect();return [scrollY,b.left,b.right,b.top,b.bottom].join()};
+    const first=position(),start=performance.now();
+    const frame=()=>{
+      if(!c.isConnected||position()!==first||window.fetchesOut)return done(false);
+      if(performance.now()-start>=150)return done(true);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  })`), `${at}: the page and card have stopped moving`);
+
+  const endRing = async (p, selector, at, key, wrong) => {
+    const stops = [
+      ['top', 'c.getBoundingClientRect().top-innerHeight*.2'],
+      ['middle', '(c.getBoundingClientRect().top+c.getBoundingClientRect().bottom-innerHeight)/2'],
+      ['bottom', 'c.getBoundingClientRect().bottom-innerHeight*.8'],
+    ];
+    let previous;
+    for (const [stop, delta] of stops) {
+      const position = await scrolled(p, selector, true, 'el.scrollTop+' + delta);
+      if (stop === 'top') await ringAtRest(p, selector, at);
+      const read = await ringRead(p, selector, `${at} page at ${stop}`, key, {inWindow:false}, wrong);
+      const b = read.box;
+      assert.ok(b.end && b.maxHeight === 'none' && b.overflow <= 1 && b.scrollTop === 0,
+        `${at}: uncapped endpoint, scrolled only by the page: ${JSON.stringify(b)}`);
+      assert.ok(previous === undefined || position > previous, `${at}: the page reached ${stop}`);
+      previous = position;
+      assert.equal(Boolean(b.front), key === 'root', `${at}: only the opening has a card in front`);
+      if (stop === 'top') assert.ok(read.top !== null, `${at}: the top edge was read`);
+      if (stop === 'middle') assert.ok(b.top < b.inset && b.bottom > b.innerHeight, `${at}: both sides cross the window`);
+      if (stop === 'bottom') assert.ok(b.bottom + 3 < b.innerHeight && (b.front ? read.under !== null : read.down.length > 0),
+        `${at}: read the ${b.front ? 'covered' : 'exposed'} bottom edge`);
+    }
+  };
 
   await check('reading stacks the lit message\'s ring has its bottom side under the card in front and its top and sides shown, read from the screen, a reply\'s and the first message\'s, short, long read in place and scrolled inside, and a fold line, at 320, 375 and 390 wide and on a laptop, light and dark (item 430, Tony 5418)', async () => {
     const line = id => `#messages .message-fold[data-id="${id}"] > .fold-line`;
     for (const device of Object.keys(DEVICES)) {
-      const topic = `stack-ring-${device}`, ids = await dossierSeed(topic, false, true);
+      const topic = `stack-ring-${device}`, ids = await dossierSeed(topic, false, false, true);
       const longTopic = `stack-ring-long-${device}`, longIds = await longDossier(longTopic);
       let negatives = 0;
       for (const [seeded, root, keys] of [[topic, ids, ['root', 'middle']], [longTopic, longIds, ['root', 'long', 'between']]]) {
         const p = await open(seeded, device, seeded, root.root); await dossierOpen(p, device, root.root);
+        await showRows(p, device, root.root, seeded === longTopic ? [root.long, root.between, root.short, root.tail] : [root.middle, root.last]);
         for (const width of widthsOf(device)) {
           await atWidth(p, device, width);
           for (const key of keys) {
@@ -7426,7 +7771,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
             if (folded) {
               assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-expanded')`), 'false', `${device} ${width}px: the fold line between agents is shut`);
               await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).focus({preventScroll:true})`);
-            } else await light(p, device, id);
+            } else await lightRingCard(p, device, id);
             await until(async () => (await lit(p)).includes(id), `${device} ${width}px: ${key} is lit`);
             if (scrolls) {
               // Lit, a long message's whole words come and its card is read in place, scrolling inside itself.
@@ -7436,6 +7781,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
             for (const theme of ['light', 'dark']) {
               await dossierTheme(p, theme);
               const at = `${device} ${width}px ${theme}`;
+              if (scrolls && key === 'root') {
+                await endRing(p, selector, at, key);
+                continue;
+              }
+              if (theme === 'light') await ringAtRest(p, selector, at);
               const top = await ringRead(p, selector, at, key);
               if (top.below) negatives++;
               if (scrolls) {
@@ -7464,9 +7814,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const said = ['Words before the passage.', 'The lit passage is these words.', 'Words after the passage.'];
     const topic = 'stack-ring-passage', ids = await seed(topic, [['primer', { sender: 'aim-ux', join: true, addressees: [facts.actor], body: 'Here to reply.', read: true }],
       ['root', { sender: other, join: true, addressees: [facts.actor], body: 'The message a dossier grows from.', read: true }],
-      ['reply', { sender: 'aim-ux', reply_to: 'root', addressees: [facts.actor], body: said.join(' '), read: true }],
-      ['after', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'A reply in front of it.', read: true }]]);
+      ['reply', { sender: 'aim-ux', reply_to: 'root', addressees: [facts.actor], body: said[0] + '\n\n' + said.slice(1).join(' '), read: true }],
+      ['after', { sender: other, reply_to: 'reply', addressees: [facts.actor], body: 'A reply in front of it.' }]]);
     const p = await open(topic, 'laptop', topic, ids.root); await dossierOpen(p, 'laptop', ids.root);
+    await showRows(p, 'laptop', ids.root, [ids.reply, ids.after]);
     const at = text => p.evaluate(`(()=>{const w=document.querySelector(${JSON.stringify(card(ids.reply) + ' > .message-preview')}),t=${JSON.stringify(text)},walker=document.createTreeWalker(w,4);let n;
       while((n=walker.nextNode())&&!n.data.includes(t));if(!n)return null;const r=document.createRange();r.setStart(n,n.data.indexOf(t));r.setEnd(n,n.data.indexOf(t)+t.length);
       const b=r.getClientRects()[0];return {x:b.left+b.width/2,y:b.top+b.height/2,top:b.top,height:b.height,left:b.left,right:b.right}})()`);
@@ -7485,11 +7836,13 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         const where = `laptop ${width}px ${theme}`;
         assert.equal(await shining(), said[1] + ' ', `${where}: the passage is still lit`);
         await ringRead(p, card(ids.reply), `${where} with a passage lit`, 'reply');
-        // The highlight's fill (aim.css: black under white words) across the passage's first line, read from the screen
+        // A passage lights its full line. Compare it with a separate unlit
+        // paragraph, using the light and dark fields specified in aim.css.
         // along a row near the top of its line box, which is mostly the fill between the letters' tops.
         const box = await at('lit passage'), image = pngPixels(Buffer.from((await p.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
         const scale = image.width / width;
-        const filled = b => { const xs = []; for (let x = b.left + 1; x < b.right - 1; x += 2) xs.push(x); return [xs.filter(x => image.pixel(Math.floor(x * scale), Math.floor((b.top + b.height * .15) * scale)).every(v => v <= 40)).length, xs.length]; };
+        const field = theme === 'light' ? [0,0,0] : [94,97,96];
+        const filled = b => { const xs = []; for (let x = b.left + 1; x < b.right - 1; x += 2) xs.push(x); return [xs.filter(x => image.pixel(Math.floor(x * scale), Math.floor((b.top + b.height * .15) * scale)).every((v,i) => Math.abs(v-field[i]) <= (theme === 'light' ? 40 : 16))).length, xs.length]; };
         const [dark, of] = filled(box), [unlit, unlitOf] = filled(await at('Words before'));
         assert.ok(dark >= of * .75, `${where}: the lit passage's fill shows over its words (${dark} of ${of} points)`);
         assert.ok(unlit <= unlitOf * .25, `${where}: and not over the words before it (${unlit} of ${unlitOf} points)`);
@@ -7509,11 +7862,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       // Grown: on a page of its own, before anything scrolls it, Show full message takes the read-in-place box away
       // from the lit reply and its card grows below its words; its bottom side is read where the window shows it.
       const g = await open(`${topic}-grown`, device, topic, ids.root); await dossierOpen(g, device, ids.root);
+      await showRows(g, device, ids.root, [ids.long, ids.between, ids.short, ids.tail]);
       const grow = card(ids.long);
       // Lighting reads the whole message in the background lane, which a busy server may refuse: it is lit once the
       // page's own opening reads are answered.
       await until(() => g.evaluate('window.fetchesOut === 0'), `${device}: the page's opening reads are answered`);
-      await centre(g, grow); await light(g, device, ids.long);
+      await lightRingCard(g, device, ids.long);
       await until(() => g.evaluate(`document.querySelector(${JSON.stringify(grow)}).classList.contains('scroll-in-place')`), `${device}: lit, the long reply is read in place`);
       await press(g, device, '.message-bar [data-act="more"]');
       const index = await g.evaluate(`[...document.querySelectorAll('.message-menu-list button')].findIndex(b=>b.dataset.menuLabel==='Show full message')`);
@@ -7526,17 +7880,31 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await ringRead(g, grow, `${device} ${theme} grown`, 'long', { inWindow: false }, wrong);
         await shot(g, `stack-ring-grown-${device}-${theme}`);
       }
-      // Its bottom in view: the card in front covers the ring's bottom side. Scrolling the page can let a phone's light
-      // go in Safari's engine in this harness; then there is no ring to read, and that is said.
-      await scrolled(g, grow, true, 'el.scrollTop+c.getBoundingClientRect().bottom-innerHeight*.7');
-      if ((await lit(g)).includes(ids.long)) {
-        const bottom = await ringRead(g, grow, `${device} dark grown, its bottom in view`, 'long', { inWindow: false }, wrong);
-        assert.ok(bottom.under !== null, `${device}: the grown card's bottom edge was read: ${JSON.stringify(bottom.box)}`);
-      }
-      else observations.push({ name: 'stack lit ring grown, light let go on a scroll', engine, device });
+      // Show full holds the card's top until the next gesture. A scrollTop
+      // assignment alone can be undone by the next paint. Both harnesses
+      // support a native wheel at phone width, even without a finger drag.
+      const wheel = await g.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(grow)}),b=c.getBoundingClientRect();
+        const x=Math.round(b.left+7),y=Math.round(innerHeight/2);
+        return {x,y,hit:c.contains(document.elementFromPoint(x,y)),before:scrollY,deltaY:Math.round(b.bottom-innerHeight*.7)}})()`);
+      assert.ok(wheel.hit && wheel.deltaY > 0, `${device}: wheel over the grown reply: ${JSON.stringify(wheel)}`);
+      await g.send('Input.dispatchMouseEvent', {type:'mouseWheel',x:wheel.x,y:wheel.y,deltaX:0,deltaY:wheel.deltaY});
+      const motion = { name: 'grown reply wheel', engine, device, wheel };
+      observations.push(motion);
+      await until(async () => {
+        motion.after = await g.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(grow)});
+          return {page:scrollY,bottom:c.getBoundingClientRect().bottom,height:innerHeight}})()`);
+        return motion.after.page > wheel.before && motion.after.bottom + 3 < motion.after.height;
+      }, `${device}: the page scrolls to the grown reply's bottom edge`);
+      await atRest(g, grow);
+      assert.ok((await lit(g)).includes(ids.long), `${device}: the grown reply stays lit after the page scrolls`);
+      const bottom = await ringRead(g, grow, `${device} dark grown, its bottom in view`, 'long', { inWindow: false }, wrong);
+      assert.ok(!bottom.box.scrollsInPlace && bottom.box.scrollTop === 0 && bottom.box.overflow <= 1,
+        `${device}: only the page scrolled under the grown reply: ${JSON.stringify(bottom.box)}`);
+      assert.ok(bottom.under !== null, `${device}: the grown card's bottom edge was read: ${JSON.stringify(bottom.box)}`);
       await shot(g, `stack-ring-grown-bottom-${device}-dark`);
       assert.deepEqual(g.errors, []); await g.close();
       const p = await open(topic, device, topic, ids.root); await dossierOpen(p, device, ids.root);
+      await showRows(p, device, ids.root, [ids.long, ids.between, ids.short, ids.tail]);
       await until(() => p.evaluate('window.fetchesOut === 0'), `${device}: the page's opening reads are answered`);
       const sizes = device === 'phone' ? PHONES : [DEVICES.laptop.width, 900];
       for (const key of ['root', 'long', 'tail']) {
@@ -7544,21 +7912,35 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         for (const width of sizes) {
           if (device === 'phone') await atWidth(p, device, width);
           else await p.send('Emulation.setDeviceMetricsOverride', { width, height: DEVICES.laptop.height, deviceScaleFactor: 1, mobile: false });
-          await centre(p, selector);
-          if (!(await lit(p)).includes(ids[key])) await light(p, device, ids[key]);
+          await lightRingCard(p, device, ids[key]);
           await until(() => p.evaluate(`document.querySelector(${JSON.stringify(selector)}).classList.contains('scroll-in-place')`), `${device} ${width}px: lit, the long ${key} is read in place`);
           await centre(p, selector);
           for (const theme of ['light', 'dark']) {
             await dossierTheme(p, theme);
             const at = `${device} ${width}px ${theme} ${key}`;
+            if (key !== 'long') {
+              await endRing(p, selector, at, key, wrong);
+              await shot(p, `stack-ring-scroll-${key}-${device}-${width}-${theme}`);
+              continue;
+            }
             await ringRead(p, selector, `${at} at rest`, key, {}, wrong);
             await scrolled(p, selector, false, '(el.scrollHeight-el.clientHeight)/2');
             const middle = await ringRead(p, selector, `${at} scrolled inside to its middle`, key, {}, wrong);
             assert.ok(middle.box.scrollTop > 0, `${at}: scrolled inside: ${JSON.stringify(middle.box)}`);
             await scrolled(p, selector, false, 'el.scrollHeight');
-            await ringRead(p, selector, `${at} scrolled inside to its end`, key, {}, wrong);
+            // Start with the bottom ring just inside the window. A 48px
+            // scroll from centre hides the top edge under the phone header.
+            const start = await scrolled(p, selector, true, 'el.scrollTop+c.getBoundingClientRect().bottom-innerHeight+8');
+            const end = await ringRead(p, selector, `${at} scrolled inside to its end`, key, {}, wrong);
             const moved = await scrolled(p, selector, true, 'el.scrollTop+48');
-            await ringRead(p, selector, `${at} with the page scrolled (${moved})`, key, {}, wrong);
+            const after = await ringRead(p, selector, `${at} with the page scrolled (${moved})`, key, {}, wrong);
+            assert.ok(Math.abs(moved - start - 48) <= 1, `${at}: the page scrolled 48px`);
+            assert.ok(Math.abs(end.box.top - after.box.top - 48) <= 1, `${at}: the whole card moved with the page`);
+            for (const { box } of [end, after]) {
+              assert.ok(box.overflow > 0 && Math.abs(box.scrollTop - box.overflow) <= 1,
+                `${at}: the card reached its end, scrollTop ${box.scrollTop} of ${box.overflow}`);
+            }
+            assert.equal(after.box.scrollTop, end.box.scrollTop, `${at}: the card stayed at its end`);
             await shot(p, `stack-ring-scroll-${key}-${device}-${width}-${theme}`);
             await scrolled(p, selector, false, '0'); await centre(p, selector);
           }
@@ -7620,8 +8002,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const ids = await seed(topic, [['primer', { sender: 'aim-ux', join: true, addressees: [facts.actor], body: 'Here to reply.', read: true }],
         ['root', { sender: other, join: true, addressees: [facts.actor], body: 'The dossier\'s first message.', read: true }],
         ['between', { sender: 'aim-ux', reply_to: 'root', addressees: [other], body: 'Between the agents, to aim-core.', read: true }],
-        ['last', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The latest reply.', read: true }]]);
+        ['last', { sender: other, reply_to: 'between', addressees: [facts.actor], body: 'The latest reply.' }]]);
       const p = await open(topic, device, topic, ids.root); await dossierOpen(p, device, ids.root);
+      await expandRuns(p, device, ids.root, [ids.between, ids.last]);
       const line = `#messages .message-fold[data-id="${ids.between}"] > .fold-line`;
       const paint = () => p.evaluate(`(()=>{const l=document.querySelector(${JSON.stringify(line)}),probe=document.createElement('span');
         const read=v=>{probe.style.background=v;l.append(probe);const c=getComputedStyle(probe).backgroundColor;probe.remove();return c};
@@ -7767,10 +8150,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // name and the reader's folds as Core held them. At a laptop's width and at 390, 375 and 320 on a phone, light
   // and dark. A dossier of seven or fewer shows no such row.
   const earlierReplyReason = 'Synthetic reply count for an isolated fold scenario; no source passage is under test.';
-  const earlierSeed = topic => seed(topic, [
+  // Direct replies stay whole. Use ordinary topic replies when the test
+  // needs a collapsed earlier page, preserving the other callers' setup.
+  const earlierSeed = (topic, addressees = [facts.actor]) => seed(topic, [
     ['root', { sender: other, join: true, addressees: [facts.actor], body: 'Cabin week: the plan.\nEverything we settled.',
       divergence_reason: 'Isolated earlier-message folding scenario, separate from the fixture primer.' }],
-    ...Array.from({ length: 14 }, (_, n) => [`r${n + 1}`, { sender: n % 2 ? 'aim-ux' : other, join: n === 1, reply_to: 'root', addressees: [facts.actor],
+    ...Array.from({ length: 14 }, (_, n) => [`r${n + 1}`, { sender: n % 2 ? 'aim-ux' : other, join: n === 1, reply_to: 'root', addressees,
       reply_without_quote: earlierReplyReason,
       body: `Reply ${n + 1} about the cabin.`, ...(n === 2 ? { attachments: [{ name: 'screen.png', image: 'screen.png' }] } : {}), read: n === 13 }]),
     ['lone', { sender: other, addressees: [facts.actor], body: 'Another message on its own.', read: true,
@@ -7940,109 +8325,195 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     }
   });
 
+  // The first body press opens the inline reply. Only the next opens the
+  // Reader. Check its canonical source as well as the exact body passage:
+  // a reason or quoted passage can precede an agent's words.
+  const bodyToReader = async (p, device, id, body) => {
+    const pressBody = async () => {
+      if (device !== 'phone') { await centre(p, words(id)); return press(p, device, words(id)); }
+      // A repeated parent's marker in the preview jumps to that parent.
+      // Tap the actual paragraph and verify the browser's click target.
+      const paragraph = words(id) + ' > .md-p';
+      await centre(p, paragraph); await atRest(p, paragraph);
+      await p.evaluate(`(()=>{window.bodyTap=null;
+        addEventListener('click',e=>{const line=e.target.closest(${JSON.stringify(paragraph)});
+          window.bodyTap=[e.isTrusted,line?.textContent,!!e.target.closest('button,a')]},{once:true,capture:true})})()`);
+      await tap(p, paragraph, 'center');
+      await becomes(() => p.evaluate('window.bodyTap'), [true,body,false], `the tap reached the message body on ${id}`);
+    };
+    await pressBody();
+    await until(() => p.evaluate(`!!document.getElementById(${JSON.stringify('reply-' + id + '-writing-body')})?.getClientRects().length`),
+      `${device}: the first press opens the reply on ${id}`);
+    assert.equal(await readerOn(p), null, 'the first body press has not opened the Reader yet');
+    await pressBody();
+    await becomes(() => p.evaluate(`document.querySelector('#reader').open ?
+      [...document.querySelectorAll('#source-body > [data-start]')].at(-1)?.textContent : null`),
+      body, `${device}: the second press shows the exact Reader passage`);
+    assert.ok(p.calls.some(c => c.payload?.name === 'source' && c.payload.args.kind === 'message' && c.payload.args.id === id),
+      `${device}: the browser read ${id} as a message source`);
+  };
+  const numberedReplies = (ids, count, prefix = 'r') => Array.from({ length: count }, (_, n) => ids[prefix + (n + 1)]);
+  const compactRun = (p, ids) => p.evaluate(`(()=>{const list=document.querySelector(${JSON.stringify(replyList(ids.root))});
+    return [...list.querySelectorAll(':scope > .stack-run')].map(b=>({open:b.getAttribute('aria-expanded'),
+      words:b.querySelector('.stack-run-count').textContent}))})()`);
+  const initialRun = async (p, ids, last) => {
+    await becomes(() => compactRun(p, ids), [{ open:'false', words:'··· earlier replies' }], 'the unrequested earlier page has its own disclosure');
+    await becomes(async () => (await earlierLook(p, ids)).messages, ['root:card', last + ':card'], 'the opening and newest reply stay whole');
+  };
+  const pagedRows = count => ['root:card', ...Array.from({length:count-1}, (_, n) => `r${n + 1}:row`), `r${count}:card`];
+  const foldDossier = async (p, device, root) => {
+    await dossierToggle(p, device, root);
+    await becomes(() => dossierLevel(p, root), 'folded', 'the chevron folds the dossier');
+  };
+
   // Item 558: an earlier message the reader folded (as their reply folds what it answers, item 377) opens in the
   // Reader by presses alone, as a person reaches it: the earlier-messages row, then the message as it shows, each
   // press showing more of it until one opens it. On a laptop, by the mouse, in Chrome and Safari's engine.
   await check('reading stacks an earlier message the reader folded opens in the Reader from a press on the earlier-messages row and then presses on the message, each showing more of it until one opens it', async () => {
-    const topic = 'stack-earlier-reader', ids = await earlierSeed(topic);
+    const topic = 'stack-earlier-reader', ids = await earlierSeed(topic, []);
     await dossierFold(topic, ids.r5);
     const p = await open(topic, 'laptop', topic, ids.root);
     await dossierOpen(p, 'laptop', ids.root);
-    await becomes(() => earlierLook(p, ids), { fold: 'open', button: '8 earlier messages', messages: closedLook }, 'open, the newest seven are cards and one row stands for the eight before them');
-    await centre(p, earlierButton(ids.root)); await p.point(earlierButton(ids.root));
-    await becomes(async () => (await earlierLook(p, ids)).messages, openedLook, 'pressed, the earlier messages are rows, the reader\'s fold its own row');
-    const face = async () => (await earlierLook(p, ids)).messages.find(m => m.startsWith('r5:')).slice(3);
-    const faces = [await face()];
-    while (await readerOn(p) === null) {
-      assert.ok(faces.length <= 3, `the message opens in the Reader within three presses on it: it showed ${faces.join(', then ')}`);
-      await centre(p, card(ids.r5)); await p.point(card(ids.r5));
-      await until(async () => await readerOn(p) !== null || await face() !== faces.at(-1), `a press on the message as ${faces.at(-1)} shows more of it or opens it`);
-      if (await readerOn(p) === null) faces.push(await face());
-    }
-    assert.ok((await readerOn(p)).startsWith('Reply 5 about the cabin.'), `the Reader opens on the message pressed: ${await readerOn(p)}`);
-    observations.push({ name: 'reading stacks an earlier message the reader folded opens in the Reader', engine, faces });
+    await initialRun(p, ids, 'r14');
+    await expandRuns(p, 'laptop', ids.root, numberedReplies(ids, 14));
+    await becomes(async () => (await earlierLook(p, ids)).messages, pagedRows(14).map(m => m === 'r5:row' ? 'r5:folded' : m),
+      'opening the earlier replies keeps the personal fold in its exact place');
+    await pressRowWords(p, 'laptop', ids.root, ids.r5, '.message-folded');
+    await becomes(async () => (await earlierLook(p, ids)).messages, pagedRows(14),
+      'unfolding clears the personal fold and shows the ordinary earlier row');
+    await pressRowWords(p, 'laptop', ids.root, ids.r5, '.message-earlier');
+    await becomes(async () => (await earlierLook(p, ids)).messages, pagedRows(14).map(m => m === 'r5:row' ? 'r5:card' : m),
+      'opening that row shows only the fifth earlier reply whole, in place');
+    await bodyToReader(p, 'laptop', ids.r5, 'Reply 5 about the cabin.');
+    observations.push({ name: 'reading stacks an earlier message the reader folded opens in the Reader', engine,
+      faces:['folded', 'row', 'card', 'reply', 'Reader'] });
     await closeReader(p, 'laptop');
     assert.deepEqual(p.errors, []); await p.close();
   });
 
   await check('reading stacks the earlier-messages row is reached by Tab and opened by Return, the keys going on to the first earlier message; a link to an earlier message opens the row and shows it whole; a dossier of seven or fewer shows none', async () => {
     const seven = await seed('stack-earlier-seven', [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Seven in all.' }],
-      ...Array.from({ length: 6 }, (_, n) => [`s${n + 1}`, { sender: other, reply_to: 'root', addressees: [facts.actor], body: `Seven, reply ${n + 1}.`, read: n === 5 }])]);
+      ...Array.from({ length: 6 }, (_, n) => [`s${n + 1}`, { sender: other, reply_to: 'root', addressees: [], body: `Seven, reply ${n + 1}.`, read: n === 5 }])]);
     for (const device of Object.keys(DEVICES)) {
       const q = await open(`stack-earlier-seven-${device}`, device, 'stack-earlier-seven', seven.root);
       await dossierOpen(q, device, seven.root);
-      await becomes(async () => { const v = await earlierLook(q, seven); return v && { button: v.button, messages: v.messages }; },
-        { button: null, messages: ['root:card', ...Array.from({ length: 6 }, (_, n) => `s${n + 1}:card`)] }, `${device}: a dossier of seven, open, shows every message as a card and no row`);
-      assert.equal(await q.evaluate(`document.querySelectorAll('#messages .stack-earlier, #messages [data-earlier=true]').length`), 0, `${device}: no earlier row or earlier message's row`);
+      await initialRun(q, seven, 's6');
+      await expandRuns(q, device, seven.root, numberedReplies(seven, 6, 's'));
+      await becomes(async () => (await earlierLook(q, seven)).messages,
+        ['root:card', 's1:row', 's2:row', 's3:row', 's4:row', 's5:row', 's6:card'], 'all five earlier replies appear in order');
+      // Without dossier paging the same renderer uses seven cards. Exercise
+      // the count, highlighted new messages, held boundary and Return there.
+      await earlierBoundary(q, device, shot, dossierTheme);
       assert.deepEqual(q.errors, []); await q.close();
     }
-    // Nine messages none of them read, a topic for each device since a visit reads what it shows: open, the row says
-    // how many of the two earlier ones are new, in the shared highlight.
-    for (const device of Object.keys(DEVICES)) {
-      const fresh = await seed('stack-earlier-fresh-' + device, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Nine, none read.' }],
-        ...Array.from({ length: 8 }, (_, n) => [`f${n + 1}`, { sender: other, reply_to: 'root', addressees: [facts.actor], body: `Nine, reply ${n + 1}.` }])]);
-      const q = await open(`stack-earlier-fresh-${device}`, device, 'stack-earlier-fresh-' + device, fresh.root);
-      await dossierOpen(q, device, fresh.root);
-      for (const width of device === 'phone' ? [390, 375, 320] : [1280]) {
-        if (device === 'phone') await q.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
-        await becomes(async () => (await earlierLook(q, fresh)).button, '2 earlier messages · 2 new', `${device} ${width}px: the row counts the new among the earlier ones`);
-        const look = await q.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(earlierButton(fresh.root))}),f=b.querySelector('.stack-fresh'),r=b.getBoundingClientRect(),w=b.querySelector('.stack-earlier-words').getBoundingClientRect(),n=f.getBoundingClientRect();
-          const t=document.createElement('span');t.style.color='var(--highlight-text)';b.append(t);const want=getComputedStyle(t).color;t.remove();
-          return {highlighted:getComputedStyle(f).color===want&&want!==getComputedStyle(b).color,oneLine:Math.abs(w.top-n.top)<3,height:r.height>=44,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
-        assert.deepEqual(look, { highlighted: true, oneLine: true, height: true, sideways: false }, `${device} ${width}px: the new count uses the highlight and fits on the row's line`);
-      }
-      for (const theme of ['light', 'dark']) { await dossierTheme(q, theme); await shot(q, `stack-earlier-fresh-${device}-${theme}`); }
-      assert.deepEqual(q.errors, []); await q.close();
-    }
-    const topic = 'stack-earlier-keys', ids = await earlierSeed(topic);
+    const topic = 'stack-earlier-keys', ids = await earlierSeed(topic, []);
     const p = await open(topic, 'laptop', topic, ids.root);
     await dossierOpen(p, 'laptop', ids.root);
-    await becomes(async () => (await earlierLook(p, ids)).button, '8 earlier messages', 'the row shows');
-    await p.evaluate(`document.querySelector('#messages .reply-stack[data-stack="${ids.root}"] > .stack-toggle').focus()`);
-    // The title bar's glyphs stand after the chevron (item 473): Tab goes through Reply, Move below More and ⋯, in that
-    // order, and the next Tab reaches the row.
+    await initialRun(p, ids, 'r14');
+    const run = replyList(ids.root) + ' > .stack-run';
+    await p.evaluate(`document.querySelector(${JSON.stringify(dossierControl(ids.root))}).focus()`);
     const reached = [];
-    for (let n = 0; n < 4; n++) {
+    for (let n = 0; n < 6 && reached.at(-1) !== 'row'; n++) {
       await p.key('Tab');
-      reached.push(await p.evaluate(`(e=>e?.matches(${JSON.stringify(earlierButton(ids.root))})?'row':e?.closest('#messages .reply-stack > .stack-tools')?e.dataset.tool:(e?.className??'none'))(document.activeElement)`));
+      reached.push(await p.evaluate(`(e=>e?.matches(${JSON.stringify(run)})?'row':e?.closest('#messages .reply-stack > .stack-tools')?e.dataset.tool:(e?.className??'none'))(document.activeElement)`));
     }
-    assert.deepEqual(reached, ['reply', 'aside', 'menu', 'row'], 'Tab from the chevron goes through the title bar\'s glyphs and reaches the row');
+    assert.deepEqual(reached, ['reply', 'update', 'archive', 'menu', 'keep', 'row'], 'Tab visits the dossier tools in order before the earlier replies');
     const sent = await p.evaluate('window.sent.length');
     await p.key('Enter');
-    const unfolded = openedLook.map(m => (m === 'r5:folded' ? 'r5:row' : m));
-    await becomes(async () => (await earlierLook(p, ids)).messages, unfolded, 'Return opens it');
-    assert.equal(await p.evaluate(`document.activeElement?.dataset?.id ?? null`), ids.root, 'the keys go on to the first earlier message, the dossier\'s first');
+    // Return starts the first read. Wait for actual earlier replies before
+    // testing focus or pressing the next page's control.
+    await until(async () => (await earlierLook(p, ids)).messages.length > 2, 'Return reveals replies between the opening and the newest message');
+    await becomes(() => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(run)})&&document.activeElement.getAttribute('aria-expanded')`),
+      'true', 'Return opens the paged run and keeps its button focused');
+    await expandRuns(p, 'laptop', ids.root, numberedReplies(ids, 14));
+    await becomes(async () => (await earlierLook(p, ids)).messages, pagedRows(14), 'all earlier replies are in order');
     assert.deepEqual(await actsSent(p, sent), [], 'Return sends nothing');
-    // Changing the dossier's state lets the row go: latest and unread, then open again, finds it closed.
-    const toggle = `#messages .reply-stack[data-stack="${ids.root}"] > .stack-toggle`;
-    await p.point(toggle); await becomes(async () => (await earlierLook(p, ids)).fold, 'folded', 'the chevron folds the dossier');
-    await p.point(toggle);
-    await becomes(async () => { const v = await earlierLook(p, ids); return [v.button, v.messages]; }, ['8 earlier messages', closedLook], 'open again, the row is closed');
+    await foldDossier(p, 'laptop', ids.root);
+    await dossierOpen(p, 'laptop', ids.root);
+    await becomes(() => compactRun(p, ids), [{open:'false', words:'··· 13 replies'}], 'the loaded run closes again');
+    await becomes(async () => (await earlierLook(p, ids)).messages, ['root:card','r14:card'], 'closing releases the earlier rows');
     assert.deepEqual(p.errors, []); await p.close();
-    // A link written in a message to one of the earlier ones: the dossier opens, its row too, and the message shows
-    // whole in its place, in view, as the Reader opens on it.
+    // The open Reader intercepts hit tests. Measure the source words in
+    // the feed against the viewport below the actual pinned topic header.
+    const visibleWords = (page, id) => page.evaluate(`(()=>{
+      const b=document.querySelector(${JSON.stringify(words(id))}).getBoundingClientRect();
+      const v=window.visualViewport,x=v?.offsetLeft??0,y=v?.offsetTop??0;
+      const bar=document.querySelector('.topic-header-bar[data-pinned]')?.getBoundingClientRect();
+      const top=bar&&bar.right>b.left&&bar.left<b.right?Math.max(y,bar.bottom):y;
+      return Math.min(b.bottom,y+(v?.height??innerHeight))>Math.max(b.top,top)&&
+        Math.min(b.right,x+(v?.width??innerWidth))>Math.max(b.left,x)})()`);
+    // A closed dossier peeks at just the linked reply. In an open dossier
+    // also check the hidden run and a run the reader has already expanded.
     const linking = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-link', topic_id: topic, source: 'topic', sender: other, addressees: [facts.actor],
       body: `See ${facts.origin}/?topic=${topic}&message=${ids.r2} for that.`, read: true })).result.message_id;
-    const q = await open(topic + '-link', 'laptop', topic, ids.root);
-    await becomes(async () => (await earlierLook(q, ids)).fold, 'folded', 'the dossier begins at latest and unread');
-    await centre(q, `${card(linking)} a.words-link`); await q.point(`${card(linking)} a.words-link`);
-    await becomes(async () => (await earlierLook(q, ids)).messages, unfolded.map(m => (m === 'r2:row' ? 'r2:card' : m)), 'the link opens the dossier and its row, the message whole in its place');
-    assert.equal(await q.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(card(ids.r2))}).getBoundingClientRect();return b.top<innerHeight&&b.bottom>0})()`), true, 'the message is in view');
-    await until(async () => (await readerOn(q))?.startsWith('Reply 2'), 'and the Reader opens on it, as a link to a message here does');
-    await closeReader(q, 'laptop');
-    assert.deepEqual(q.errors, []); await q.close();
-    // The rail's Starred lands on the dossier's first message, which in a dossier of more than seven is an earlier
-    // one: the dossier opens, its row too, and the first message shows whole in its place, the keys on it, no Reader.
-    await control({ method: 'stack_act', sender: facts.actor, kind: 'message.star', message_id: ids.root, operation_id: topic + '-star', args: { starred: true } });
+    for (const start of ['folded', 'open', 'expanded']) {
+      const q = await open(topic + '-link-' + start, 'laptop', topic, ids.root);
+      await dossierOpen(q, 'laptop', ids.root);
+      // A source can open in the Reader outside the feed window. Load it
+      // here so we can independently verify the landing in the feed too.
+      await expandRuns(q, 'laptop', ids.root, numberedReplies(ids, 14));
+      await becomes(async () => (await earlierLook(q, ids)).messages, pagedRows(14), 'the linked reply has loaded as an earlier row');
+      if (start !== 'expanded') await foldDossier(q, 'laptop', ids.root);
+      if (start === 'open') {
+        await dossierOpen(q, 'laptop', ids.root);
+        await becomes(() => compactRun(q, ids), [{open:'false', words:'··· 13 replies'}], 'the loaded replies are behind the disclosure');
+        await becomes(async () => (await earlierLook(q, ids)).messages, ['root:card','r14:card'], 'the target is hidden');
+      }
+      const link = `${card(linking)} a.words-link`;
+      await centre(q, link); await atRest(q, link);
+      const from = await q.evaluate('window.sent.length');
+      await q.point(link);
+      const expected = start === 'folded' ? ['root:tab','r2:card'] : start === 'open' ? ['root:card','r2:card','r14:card']
+        : pagedRows(14).map(m => m === 'r2:row' ? 'r2:card' : m);
+      await becomes(async () => (await earlierLook(q, ids)).messages, expected, `${start}: only the linked row becomes a whole message`);
+      await until(async () => (await readerOn(q))?.endsWith('Reply 2 about the cabin.'), 'the Reader opens on the linked reply');
+      await atRest(q, card(ids.r2));
+      assert.equal(await dossierLevel(q, ids.root), start === 'folded' ? 'folded' : 'open', 'a link preserves the chevron');
+      assert.deepEqual((await earlierLook(q, ids)).messages, expected, 'the landing holds while the Reader is open');
+      assert.ok(await visibleWords(q, ids.r2), `${start}: the linked words are in view below the header`);
+      await closeReader(q, 'laptop');
+      assert.deepEqual(await actsSent(q, from), [], 'a link saves no fold or change to the dossier');
+      assert.equal(await q.evaluate(`window.sent.slice(${from}).includes('stack.level')`), false, 'a link saves no level');
+      assert.deepEqual(q.errors, []); await q.close();
+    }
+    // The starred dossier is now under its topic in the left outline. Its
+    // canonical opening takes focus, with the Reader still closed.
+    const starred = await control({ method: 'stack_act', sender: facts.actor, kind: 'message.star', message_id: ids.root, operation_id: topic + '-star', args: { starred: true } });
+    assert.equal(starred.status, 'committed', 'Core saved the star on the opening');
     const s = await open(topic + '-star', 'laptop', topic, ids.root);
-    await becomes(async () => (await earlierLook(s, ids)).fold, 'folded', 'the dossier begins at latest and unread');
-    const starRow = `#things .things-sec[data-key=starred] .things-body > div > ul:first-child a.row`;
-    await becomes(() => s.evaluate(`[...document.querySelectorAll(${JSON.stringify(starRow)})].map(e=>e.firstChild.textContent.startsWith('Cabin week: the plan.'))`), [true], 'the rail\'s Starred lists the first message');
-    if (!await s.evaluate(`document.querySelector('#things .things-sec[data-key=starred]').open`)) await s.point('#things .things-sec[data-key=starred] > summary');
-    await s.point(starRow);
-    await becomes(async () => { const v = await earlierLook(s, ids); return [v.fold, v.button, v.messages[0]]; }, ['open', null, 'root:card'], 'Starred opens the dossier and its row, the first message whole');
-    await until(async () => await focusedOn(s) === ids.root, 'the keys land on the first message');
-    assert.equal(await readerOn(s), null, 'landing opens no Reader');
+    if (await dossierLevel(s, ids.root) === 'open') await foldDossier(s, 'laptop', ids.root);
+    await becomes(() => dossierLevel(s, ids.root), 'folded', 'the dossier begins at latest and unread');
+    // Desktop keeps each outcome's last disclosure. Only visible topic
+    // rows load their stars. navigation_topics seeds this topic in w1.
+    const outcome = '#outline .ol-outcome[data-workspace-id="w1"]';
+    const disclosure = outcome + ' > .ol-row > .ol-disclosure';
+    const parent = outcome + ` a[data-topic-id="${topic}"]`;
+    await until(() => s.evaluate(`!document.documentElement.hasAttribute('data-rails-reading') &&
+      !!document.querySelector(${JSON.stringify(disclosure)})`), 'the seeded outcome is in the outline');
+    if (await s.evaluate(`document.querySelector(${JSON.stringify(disclosure)}).getAttribute('aria-expanded')==='false'`)) {
+      await centre(s, disclosure); await atRest(s, disclosure);
+      await s.point(disclosure);
+    }
+    await until(() => s.evaluate(`!!document.querySelector(${JSON.stringify(parent)})?.getClientRects().length`),
+      'the parent topic is visible in the expanded outcome');
+    await centre(s, parent); await atRest(s, parent);
+    const starRow = `#outline .ol-dossiers[data-parent-topic-id="${topic}"] .ol-dossier[data-dossier-id="${ids.root}"] .ol-dossier-words`;
+    await becomes(() => s.evaluate(`[...document.querySelectorAll(${JSON.stringify(starRow)})].map(e=>e.textContent.startsWith('Cabin week: the plan.'))`), [true], 'the outline lists the starred opening under its topic exactly once');
+    for (const level of ['folded', 'open']) {
+      if (level === 'open') await dossierOpen(s, 'laptop', ids.root);
+      await centre(s, starRow); await atRest(s, starRow);
+      const from = await s.evaluate('window.sent.length');
+      await s.point(starRow);
+      await until(async () => await focusedOn(s) === ids.root, 'the keys land on the first message');
+      if (level === 'open') await initialRun(s, ids, 'r14');
+      await atRest(s, card(ids.root));
+      const landed = await earlierLook(s, ids);
+      assert.deepEqual([landed.fold, landed.messages[0]], [level, 'root:card'], 'Starred shows the opening whole and respects the chevron');
+      assert.equal(await s.evaluate(`window.sent.slice(${from}).includes('stack.level')`), false, 'Starred saves no level');
+      assert.ok(await visibleWords(s, ids.root), `${level}: the starred opening is in view below the header`);
+      assert.equal(await focusedOn(s), ids.root, `${level}: the starred opening retains focus after the redraw`);
+      assert.equal(await readerOn(s), null, 'landing opens no Reader');
+    }
     assert.deepEqual(s.errors, []); await s.close();
     await control({ method: 'stack_act', sender: facts.actor, kind: 'message.star', message_id: ids.root, operation_id: topic + '-unstar', args: { starred: false } });
   });
@@ -8052,75 +8523,209 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // earlier message's row once the row is opened, stays shown where it was. Changing the dossier's state counts them
   // again. At a laptop's width and 390, 375 and 320 on a phone.
   await check('reading stacks a message arriving in an open dossier hides nothing being read: the seven are counted when it opened, the row and the cards stay where they were, and changing its state counts again', async () => {
-    const arrivalSeed = (topic, n) => seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Arrival root.\nIts second line.' }],
-      ...Array.from({ length: n - 1 }, (_, k) => [`r${k + 1}`, { sender: k % 2 ? 'aim-ux' : other, join: k === 1, reply_to: 'root', addressees: [facts.actor], body: `Arrival reply ${k + 1}.`, read: true }])]);
+    // Seed ordinary read history so the earlier replies can fold. Only the
+    // new replies address the reader and exercise the arrival behavior.
+    const arrivalSeed = (topic, n) => seed(topic, [['root', { sender: other, join: true, addressees: [], body: 'Arrival root.\nIts second line.', read: true }],
+      ...Array.from({ length: n - 1 }, (_, k) => [`r${k + 1}`, { sender: k % 2 ? 'aim-ux' : other, join: k === 1, reply_to: 'root', addressees: [], body: `Arrival reply ${k + 1}.`, read: true }])]);
     const arrive = async (topic, root, name) => (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-${name}`, topic_id: topic, source: 'topic', sender: other,
       addressees: [facts.actor], reply_to: root, body: `Arrives while a card is read (${name}).` })).result.message_id;
-    // Where a message shows: as a card, its words' top; as a row, the row's top.
-    const place = (p, id) => p.evaluate(`(c=>{const w=c.querySelector(':scope > .message-preview'),e=w&&w.getClientRects().length?w:c;return {face:e===w?'card':'row',top:Math.round(e.getBoundingClientRect().top)}})(document.querySelector(${JSON.stringify(card(id))}))`);
-    const cards = (from, to) => Array.from({ length: to - from + 1 }, (_, n) => `r${from + n}:card`);
+    // Topic pages fold eligible read cards into the Record on arrival.
+    // Keep real focus on the exact face being read, and measure that face
+    // again after the native feed receives the next message.
+    const place = (p, id, face) => p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(card(id))});
+      const e=c?.querySelector(${JSON.stringify(':scope > ' + face)});
+      if (!e?.getClientRects().length) return null;
+      // A compact row's padding changes as its predecessor leaves. Measure
+      // the row itself, as for the seven-card renderer, and the actual words
+      // on a full card. In both cases the named face must remain visible.
+      const r=(e.matches('.message-folded')?c:e).getBoundingClientRect();
+      const v=window.visualViewport,x=v?.offsetLeft??0,y=v?.offsetTop??0;
+      return {id:c.dataset.id,root:c.closest('.reply-stack').dataset.stack,top:r.top,
+        visible:Math.min(r.bottom,y+(v?.height??innerHeight))>Math.max(r.top,y)&&
+          Math.min(r.right,x+(v?.width??innerWidth))>Math.max(r.left,x),focused:c.contains(document.activeElement)}})()`);
+    const readDuring = async (p, topic, ids, key, face, name) => {
+      const id = ids[key];
+      await centre(p, card(id) + ' > ' + face);
+      await p.evaluate(`document.querySelector(${JSON.stringify(card(id))}).focus({preventScroll:true})`);
+      await atRest(p, card(id) + ' > ' + face);
+      const before = await place(p, id, face);
+      assert.deepEqual(before, { id, root:ids.root, top:before?.top, visible:true, focused:true }, `${topic}: reading ${key}`);
+      const above = () => p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(card(id))});
+        return [...c.closest('.reply-stack').querySelectorAll('.message-card, .stack-earlier')]
+          .filter(e=>e.getClientRects().length&&(e.matches('.stack-run')||e.compareDocumentPosition(c)&Node.DOCUMENT_POSITION_FOLLOWING))
+          .map(e=>[e.dataset.id??e.textContent,e.getBoundingClientRect().top])})()`);
+      const prior = key === 'root' ? null : await above();
+      const opening = key === 'r1' && await place(p, ids.root, '.message-preview');
+      if (key === 'r1') {
+        assert.deepEqual(prior.map(row=>row[0]), [ids.root, (await earlierLook(p, ids)).button]);
+        assert.ok(opening?.visible, `${topic}: the opening text is in view before the arrival`);
+      }
+      ids[name] = await arrive(topic, ids.root, name);
+      await until(async () => (await earlierLook(p, ids)).messages.at(-1) === name + ':card', `${topic}: ${name} joins the same dossier last`);
+      await atRest(p, card(id) + ' > ' + face);
+      // Compare CSS positions directly. A fraction of a pixel can cross a
+      // rounding boundary, and rounding can also hide a shift over 1px.
+      const held = await place(p, id, face);
+      assert.deepEqual(held, { ...before, top:held?.top }, `${topic}: the same ${key} face stays visible and focused`);
+      assert.ok(Math.abs(held.top-before.top)<=1, `${topic}: ${key} moved from ${before.top} to ${held.top}`);
+      if (key === 'r1') {
+        const current = await place(p, ids.root, '.message-preview');
+        assert.ok(current?.visible && Math.abs(current.top-opening.top)<=1, `${topic}: the opening text stays in view and in place`);
+      }
+      if (prior) {
+        const after = await above();
+        assert.deepEqual(after.map(row=>row[0]), prior.map(row=>row[0]));
+        for (const [i, row] of prior.entries()) assert.ok(Math.abs(after[i][1]-row[1])<=1, `${topic}: ${row[0]} stays in place`);
+      }
+      return (await earlierLook(p, ids)).messages;
+    };
     for (const device of Object.keys(DEVICES)) for (const width of device === 'phone' ? [390, 375, 320] : [1280]) {
       const at = `${device} ${width}px`, sized = async p => { if (device === 'phone') await p.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true }); };
-      // Seven, the reader on the first message, whole and centred.
       const seven = `stack-arrive-7-${device}-${width}`, a = await arrivalSeed(seven, 7);
       const p = await open(seven, device, seven, a.root); await sized(p);
-      const toggle = await dossierOpen(p, device, a.root);
-      await becomes(() => earlierLook(p, a), { fold: 'open', button: null, messages: ['root:card', ...cards(1, 6)] }, `${at}: a dossier of seven, open, every message a card`);
-      await centre(p, card(a.root));
-      const first = await place(p, a.root);
-      a.n1 = await arrive(seven, a.root, 'n1');
-      await becomes(() => earlierLook(p, a), { fold: 'open', button: null, messages: ['root:card', ...cards(1, 6), 'n1:card'] }, `${at}: a reply arriving joins the cards below; no row comes and the first message stays whole`);
-      assert.deepEqual(await place(p, a.root), first, `${at}: the first message stays where it was being read`);
-      // Changing the dossier's state counts them again: folded and opened, the eight show seven and the row.
-      await centre(p, toggle); await press(p, device, toggle);
-      await becomes(async () => (await earlierLook(p, a)).fold, 'folded', `${at}: the chevron folds the dossier`);
       await dossierOpen(p, device, a.root);
-      await becomes(() => earlierLook(p, a), { fold: 'open', button: '1 earlier message', messages: ['root:tab', ...cards(1, 6), 'n1:card'] }, `${at}: opened again, the newest seven are counted afresh`);
+      await initialRun(p, a, 'r6');
+      assert.deepEqual(await readDuring(p, seven, a, 'root', '.message-preview', 'n1'),
+        ['root:card', 'r5:card', 'r6:card', 'n1:card'], `${at}: the new reply follows the opening and the latest read from each author`);
+      await foldDossier(p, device, a.root);
+      await dossierOpen(p, device, a.root);
+      await becomes(async () => (await earlierLook(p, a)).messages.at(-1), 'n1:card', `${at}: reopening includes the arrival`);
+      // Also exercise the renderer that actually counts seven, in this same
+      // viewport. Test both sides of the held boundary and the reset on fold.
+      await earlierBoundary(p, device);
       assert.deepEqual(p.errors, []); await p.close();
-      // Ten, the reader on the oldest card shown; then, the row opened, on an earlier message's row.
+
       const ten = `stack-arrive-10-${device}-${width}`, b = await arrivalSeed(ten, 10);
+      await dossierFold(ten, b.r1);
       const q = await open(ten, device, ten, b.root); await sized(q);
       await dossierOpen(q, device, b.root);
-      await becomes(() => earlierLook(q, b), { fold: 'open', button: '3 earlier messages', messages: ['root:tab', ...cards(3, 9)] }, `${at}: a dossier of ten, open, the newest seven and the row`);
-      await centre(q, card(b.r3));
-      const oldest = await place(q, b.r3);
-      b.n1 = await arrive(ten, b.root, 'n1');
-      await becomes(() => earlierLook(q, b), { fold: 'open', button: '3 earlier messages', messages: ['root:tab', ...cards(3, 9), 'n1:card'] }, `${at}: a reply arriving hides no card, and the row still stands for three`);
-      assert.deepEqual(await place(q, b.r3), oldest, `${at}: the card being read stays shown where it was`);
-      await centre(q, earlierButton(b.root)); await press(q, device, earlierButton(b.root));
-      const rows = ['root:row', 'r1:row', 'r2:row', ...cards(3, 9), 'n1:card'];
-      await becomes(async () => (await earlierLook(q, b)).messages, rows, `${at}: opened, the earlier ones are rows`);
-      await centre(q, card(b.r1));
-      const row = await place(q, b.r1);
-      b.n2 = await arrive(ten, b.root, 'n2');
-      await becomes(() => earlierLook(q, b), { fold: 'open', button: null, messages: [...rows, 'n2:card'] }, `${at}: another reply arriving leaves the rows as they were`);
-      assert.deepEqual(await place(q, b.r1), row, `${at}: the earlier message's row being read stays where it was`);
+      await initialRun(q, b, 'r9');
+      await expandRuns(q, device, b.root, numberedReplies(b, 9));
+      await becomes(async () => (await earlierLook(q, b)).messages, pagedRows(9).map(m => m === 'r1:row' ? 'r1:folded' : m),
+        `${at}: the run opens in order with its first reply still folded`);
+      // The earlier-replies run waits for focus to leave. The Record then
+      // applies the arrival snapshot, including the read opening.
+      const record = () => q.evaluate(`[...document.querySelectorAll('#messages .reply-stack[data-stack="${b.root}"] > .stack-record-toggle')]
+        .filter(e=>e.getClientRects().length).map(e=>[e.getAttribute('aria-expanded'),e.getAttribute('aria-label')])`);
+      const release = async (key, face, count, expected) => {
+        const before = await place(q, b[key], face);
+        await q.evaluate(`document.querySelector(${JSON.stringify(card(b[key]))}).blur()`);
+        await becomes(record, [['false', `${count} earlier messages`]], `${at}: the closed Record updates after releasing ${key}`);
+        await atRest(q, card(b[key]) + ' > ' + face);
+        assert.deepEqual((await earlierLook(q, b)).messages, expected, `${at}: exact faces after release`);
+        const after = await place(q, b[key], face);
+        assert.ok(after?.visible && !after.focused && Math.abs(after.top-before.top)<=1, `${at}: release retains the reading anchor`);
+      };
+      const expanded = (await earlierLook(q, b)).messages;
+      assert.deepEqual(await readDuring(q, ten, b, 'r1', '.message-folded', 'n1'), [...expanded, 'n1:card']);
+      assert.deepEqual(await record(), [], 'the opening and expanded replies stay in view');
+      const first = ['root:tab', 'r1:folded', 'r8:card', 'r9:card', 'n1:card'];
+      await release('r1', '.message-folded', 7, first);
+      assert.deepEqual(await readDuring(q, ten, b, 'r9', '.message-preview', 'n2'), [...first, 'n2:card']);
+      assert.deepEqual(await record(), [['false','7 earlier messages']], 'the Record waits for the second release');
+      await release('r9', '.message-preview', 8, ['root:tab', 'r8:card', 'r9:card', 'n1:card', 'n2:card']);
       assert.deepEqual(q.errors, []); await q.close();
     }
   });
 
-  // Item 476 on a phone: the first tap on an open dossier's tab lights it and the next acts, whatever its first message
-  // shows: whole (seven messages), its tab alone behind a closed earlier-messages row, or that row once opened. A tap
-  // on the row itself opens it and lights nothing, so the tab's first tap after it is a first tap too.
+  // The topic opening now stays whole even when its earlier replies are
+  // closed. The tab selects the dossier, separate from lighting a message.
   await check('reading stacks on a phone the first tap on an open dossier\'s tab lights it, whether its first message shows whole, as the tab alone behind the earlier-messages row, or as that row opened; the next tap folds it', async () => {
     const tabSeed = (topic, n) => seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Tab root.' }],
-      ...Array.from({ length: n - 1 }, (_, k) => [`r${k + 1}`, { sender: other, reply_to: 'root', addressees: [facts.actor], body: `Tab reply ${k + 1}.`, read: true }])]);
-    const topics = { 'stack-tab-7': await tabSeed('stack-tab-7', 7), 'stack-tab-15': await tabSeed('stack-tab-15', 15) };
-    for (const width of [390, 375, 320]) for (const [state, topic, face] of [['seven', 'stack-tab-7', 'root:card'], ['closed', 'stack-tab-15', 'root:tab'], ['opened', 'stack-tab-15', 'root:row']]) {
-      const ids = topics[topic], at = `${width}px, ${state}`;
-      const p = await open(`stack-tab-${state}-${width}`, 'phone', topic, ids.root);
+      ...Array.from({ length: n - 1 }, (_, k) => [`r${k + 1}`, { sender: other, reply_to: 'root', addressees: [], body: `Tab reply ${k + 1}.`, read: true }])]);
+    // The second tap saves a fold. Every pair needs a fresh dossier so no
+    // previous width or view can change the opening for the next pair.
+    for (const width of [390, 375, 320]) for (const state of ['seven', 'closed', 'opened']) {
+      const topic = `stack-tab-${state}-${width}`, at = `${width}px, ${state}`;
+      const ids = await tabSeed(topic, state === 'seven' ? 7 : 15);
+      const p = await open(topic, 'phone', topic, ids.root);
       await p.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
       await dossierOpen(p, 'phone', ids.root);
-      if (state === 'opened') { await centre(p, earlierButton(ids.root)); await tap(p, earlierButton(ids.root)); }
-      await becomes(async () => { const v = await earlierLook(p, ids); return [v.fold, v.messages[0]]; }, ['open', face], `${at}: the dossier is open, its first message ${face}`);
-      assert.deepEqual(await lit(p), [], `${at}: nothing is lit before the tap on the tab`);
-      const who = `${card(ids.root)} > .stack-head .stack-who`;
-      await centre(p, who); await tap(p, who);
-      await until(async () => (await lit(p)).includes(ids.root), `${at}: the first tap on the tab lights the dossier`);
-      assert.equal(await dossierLevel(p, ids.root), 'open', `${at}: the first tap folds nothing`);
-      assert.deepEqual((await earlierLook(p, ids)).messages[0], face, `${at}: and changes nothing it shows`);
-      await tap(p, who);
-      await becomes(async () => (await earlierLook(p, ids)).fold, 'folded', `${at}: the next tap folds it to latest and unread`);
+      await initialRun(p, ids, state === 'seven' ? 'r6' : 'r14');
+      if (state === 'opened') {
+        await expandRuns(p, 'phone', ids.root, numberedReplies(ids, 14));
+        await becomes(async () => (await earlierLook(p, ids)).messages, pagedRows(14), `${at}: the tap on the row shows every reply`);
+      }
+      const before = await earlierLook(p, ids);
+      const tab = card(ids.root) + ' > .stack-head:not(.stack-tab-details)';
+      const details = tab + ' > .stack-tab-details';
+      const focus = () => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(tab)})`);
+      assert.equal(await focus(), false, `${at}: the tab starts unselected`);
+      assert.deepEqual(await lit(p), [], `${at}: no message is lit before the tap on the tab`);
+      // The enclosing message card has a button role. Exclude controls on the
+      // details line and check both events after browser retargeting.
+      await p.evaluate(`(()=>{
+        const tab=${JSON.stringify(tab)}, details=${JSON.stringify(details)};
+        const metadata=e=>{
+          const line=document.querySelector(details);
+          if(!line || !line.contains(e))return false;
+          const control=e.closest('a, button, [role=button], .stack-act, input, textarea, select, [contenteditable]');
+          return !line.contains(control);
+        };
+        window.tabTaps=[];
+        for(const type of ['pointerdown','click']) addEventListener(type, e=>{
+          const t=e.target.closest('.stack-head:not(.stack-tab-details)');
+          window.tabTaps.push({type,trusted:e.isTrusted,root:t?.closest('.reply-stack')?.dataset.stack,
+            tab:t===document.querySelector(tab),metadata:metadata(e.target),
+            ...(type==='pointerdown'?{pointer:e.pointerType}:{}),
+            ...(window.tabTaps.length>=2?{count:!!e.target.closest('.stack-count')}:{})});
+        },true);
+        window.tabPoint=preferred=>{
+          const line=document.querySelector(details), b=line.getBoundingClientRect();
+          const label=line.querySelector(preferred), r=label?.getBoundingClientRect();
+          const count=preferred==='.stack-count';
+          // Stay low to avoid native touch retargeting to nearby controls.
+          // A shorter count can end above that point on a narrow phone.
+          let y=Math.floor(b.bottom-2);
+          if(count&&r?.height&&!label.contains(document.elementFromPoint(Math.floor(r.right-4),y)))
+            y=Math.floor((r.top+r.bottom)/2);
+          if(!b.width||!b.height||y<1||y>=innerHeight-1)return null;
+          const clear=x=>{
+            if(x<1||x>=innerWidth-1)return false;
+            const hit=document.elementFromPoint(x,y);
+            return metadata(hit)&&(!count||label?.contains(hit));
+          };
+          if(r?.width&&r.height){
+            const x=count?Math.floor(r.right-4):Math.round(r.left+r.width/2);
+            if(clear(x)&&label.contains(document.elementFromPoint(x,y)))return {x,y};
+          }
+          // The first tap can use any clear metadata. The second must hit the count.
+          let start, longest=0, x;
+          for(let i=Math.ceil(b.left);i<b.right;i++){
+            if(!clear(i)){start=undefined;continue;}
+            start??=i;
+            if(i-start+1>longest){longest=i-start+1;x=Math.round((start+i)/2);}
+          }
+          return longest?{x,y}:null;
+        };
+      })()`);
+      const down = { type:'pointerdown', trusted:true, root:ids.root, tab:true, metadata:true, pointer:'touch' };
+      const click = { type:'click', trusted:true, root:ids.root, tab:true, metadata:true };
+      const pair = [down, click, { ...down, count:true }, { ...click, count:true }];
+      const tapDetails = async (preferred, expected) => {
+        await centre(p, details);
+        await atRest(p, details);
+        const point = await until(() => p.evaluate(`new Promise(done=>{
+          const read=()=>window.tabPoint(${JSON.stringify(preferred)}), a=read();
+          requestAnimationFrame(()=>{const b=read();requestAnimationFrame(()=>{const c=read();
+            done(a&&b&&c&&a.x===b.x&&a.y===b.y&&b.x===c.x&&b.y===c.y?c:null)})})})`),
+          `${at}: the tab has a stable, hittable ${preferred === '.stack-count' ? 'count' : 'details line'} before tap ${expected.length/2}`);
+        assert.equal(await focus(), expected.length===4, `${at}: tab focus immediately before tap ${expected.length/2}`);
+        await p.send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[point] });
+        await p.send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] });
+        await becomes(() => p.evaluate('window.tabTaps'), expected, `${at}: trusted touches on this dossier tab`);
+      };
+      await tapDetails('.stack-who', [down, click]);
+      await becomes(focus, true, `${at}: the first tap selects the outer tab`);
+      assert.deepEqual(await lit(p), [], `${at}: no individual message takes the selection`);
+      assert.deepEqual(await earlierLook(p, ids), before, `${at}: the first tap changes no face and folds nothing`);
+      await tapDetails('.stack-count', pair);
+      await becomes(() => dossierLevel(p, ids.root), 'folded', `${at}: the second tap folds it to latest and unread`);
+      await atRest(p, dossierControl(ids.root));
+      assert.equal(await dossierLevel(p, ids.root), 'folded', `${at}: the dossier stays folded`);
+      assert.deepEqual(await lit(p), [], `${at}: folding the dossier lights no individual message`);
+      assert.deepEqual(await p.evaluate('window.tabTaps'), pair, `${at}: exactly two trusted tab taps`);
+      console.log('TAB-PAIR', at, 'selected then folded, no message lit, second touch and click on count');
       assert.deepEqual(p.errors, []); await p.close();
     }
   });
@@ -8142,7 +8747,15 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const ids = await seed(topic, seeds);
     await dossierFold(topic, ids.folded);
     // The fixture names each image after the message it came with (its seed's place): which message carries which.
-    const carrier = Object.fromEntries(seeds.flatMap(([key, more], n) => (more.attachments ?? []).map((_, k) => [`${topic}-${n}-media-${k}`, ids[key]])));
+    const carrier = Object.fromEntries(seeds.flatMap(([key, more], n) => (more.attachments ?? []).map((item, k) =>
+      item.image ? [`${topic}-${n}-media-${k}`, ids[key]] : null).filter(Boolean)));
+    const checkReads = async (p, device) => {
+      const { reads, rail } = await p.evaluate(`({reads:window.mediaReads,rail:[...document.querySelectorAll('.things-thumbs a[data-rail-image]')]
+        .filter(a=>a.getClientRects().length&&a.querySelector('img.image-thumb')).map(a=>a.dataset.railImage)})`);
+      const expected = Object.keys(carrier).filter(id => carrier[id] !== ids.folded || (device === 'laptop' && rail.includes(id)));
+      assert.deepEqual(reads.map(r => r.media_id).sort(), expected.sort(), `${device}: exactly one request per visible image, including any visible rail tile`);
+      for (const read of reads) assert.deepEqual(read.source_ref, { kind: 'message', id: carrier[read.media_id] }, `${device}: ${read.media_id} is read through its own message`);
+    };
     const THUMB_SIZE_PX = 1.5, THUMB_SQUARE_PX = .75, THUMB_EDGE_PX = 1.5; // Engine-tolerant bounds; a shrunken square still fails.
     // Each image read the page makes, as it sends it; with window.refuseMedia, Theseus's refusal of that image.
     const READS = `(()=>{window.mediaReads=[];const f=window.fetch;window.fetch=function(input,init){let b=null;
@@ -8161,6 +8774,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     for (const device of Object.keys(DEVICES)) {
       const p = await open(`${topic}-${device}`, device, topic, ids.root, READS);
       await dossierOpen(p, device, ids.root);
+      await showRows(p, device, ids.root, [ids.two, ids.plain, ids.file, ids.folded, ids.last]);
       for (const width of device === 'phone' ? [390, 375, 320] : [1280]) {
         if (device === 'phone') await p.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
         const rail = (await thumbs(p)).rail;
@@ -8169,25 +8783,29 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await dossierTheme(p, 'light');
       }
       // Each picture was read through the message that carries it, and nothing else was read.
-      const reads = await p.evaluate('window.mediaReads');
-      assert.ok(reads.length >= 3, `${device}: the thumbnails were read: ${JSON.stringify(reads)}`);
-      for (const read of reads) assert.deepEqual(read.source_ref, { kind: 'message', id: carrier[read.media_id] }, `${device}: ${read.media_id} is read through its own message`);
+      await checkReads(p, device);
       // The plain card is as it was: its author line and its words, nothing after them.
       assert.deepEqual(await p.evaluate(`[...document.querySelector(${JSON.stringify(card(ids.plain))}).children].filter(e=>e.getClientRects().length).map(e=>e.className).filter(c=>/card-images/.test(c))`), [], `${device}: a message with no image draws no thumbnails`);
       // The Reader keeps Open for each attachment, an image's and a file's alike.
-      await openReader(p, device, ids.two, 'These two, in this order.');
-      await until(() => p.evaluate(`(()=>{const b=[...document.querySelectorAll('#source-attachments button')].map(b=>b.textContent);return b.includes('Open palette.png')&&b.includes('Open one.jpg')})()`), `${device}: the Reader offers Open for each image`);
+      await bodyToReader(p, device, ids.two, 'These two, in this order.');
+      await becomes(() => p.evaluate(`[...document.querySelectorAll('#reader .reader-pictures .reader-picture')].map(host=>{
+        const image=host.querySelector('img'),open=host.querySelector('button.reader-picture-open');
+        return [image?.alt,image?.naturalWidth>0,open?.textContent,!!open?.getClientRects().length&&!open.disabled]})`),
+        ['palette.png','one.jpg'].map(name=>[name,true,'Open in new tab',true]), `${device}: the Reader offers Open for each image in order`);
       await closeReader(p, device);
-      await openReader(p, device, ids.file, 'The notes.');
-      await until(() => p.evaluate(`[...document.querySelectorAll('#source-attachments button')].some(b=>b.textContent==='Open notes.txt')`), `${device}: the Reader offers Open for the file`);
+      await bodyToReader(p, device, ids.file, 'The notes.');
+      await becomes(() => p.evaluate(`[...document.querySelectorAll('#source-attachments button.sent-file-tile')].filter(b=>b.getClientRects().length&&!b.disabled).map(b=>b.getAttribute('aria-label'))`),
+        ['Open notes.txt in a new tab'], `${device}: the Reader offers Open for the file`);
       await closeReader(p, device);
       assert.deepEqual(p.errors, []); await p.close();
     }
     // An image Theseus refuses: its square shows the image's name, and no picture.
     const refused = await open(`${topic}-refused`, 'laptop', topic, ids.root, `window.refuseMedia=${JSON.stringify(Object.keys(carrier).find(media => carrier[media] === ids.single))};` + READS);
     await dossierOpen(refused, 'laptop', ids.root);
+    await showRows(refused, 'laptop', ids.root, [ids.two, ids.plain, ids.file, ids.folded, ids.last]);
     await becomes(() => thumbs(refused), want((await thumbs(refused)).rail, true), 'a refused image shows its name and no picture; the others show');
     await shot(refused, 'card-thumbs-refused-laptop');
+    await checkReads(refused, 'laptop');
     await refused.close();
   });
 
@@ -8201,27 +8819,27 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   await check('reading card thumbnails are read only for cards drawn near the window: at load none folded, behind the earlier-messages row or far below; a scroll, an unfold and an earlier message shown whole each read just those cards, and no square in view draws its name while its picture is on the way', async () => {
     const IMAGES = ['screen.png', 'one.png', 'palette.png', 'one.jpg', 'one.gif', 'one.webp', 'sixteen.png'];
     const pic = n => ({ attachments: [{ name: `pic-${n}.${IMAGES[n % IMAGES.length].split('.')[1]}`, image: IMAGES[n % IMAGES.length] }] });
-    // The oldest first: the right rail, beside the page at a laptop's width, shows the newest 24 images and reads
-    // them for itself, so s1 to s6 are the folded messages whose reads are only their cards' there.
+    // Addressed replies stay whole even after Mark read (2066). Keep the
+    // root and newest reply addressed. The other nine must open as rows.
+    const earlier = Array.from({ length: 9 }, (_, n) => 'r' + (n + 1));
     const seeds = [...Array.from({ length: 19 }, (_, n) => [`s${n + 1}`, { sender: n % 2 ? 'aim-ux' : other, join: n < 2, addressees: [facts.actor], body: `Message ${n + 1} on its own, with a picture.`, read: true, ...pic(n) }]),
       ['root', { sender: other, addressees: [facts.actor], body: 'The plan, with a picture.', read: true, ...pic(19) }],
-      ...Array.from({ length: 10 }, (_, n) => [`r${n + 1}`, { sender: n % 2 ? 'aim-ux' : other, reply_to: 'root', addressees: [facts.actor], body: `Reply ${n + 1}, with a picture.`, read: true, ...pic(n + 20) }])];
+      ...Array.from({ length: 10 }, (_, n) => [`r${n + 1}`, { sender: n % 2 ? 'aim-ux' : other, reply_to: 'root', addressees: n === 9 ? [facts.actor] : [], body: `Reply ${n + 1}, with a picture.`, read: true, ...pic(n + 20) }])];
     // Each image read the page makes, by its media id, as it sends it; and how many are out unanswered.
     const READS = `(()=>{window.mediaReads=[];window.mediaOut=0;const f=window.fetch;window.fetch=function(input,init){let read=null;
-      try{const u=typeof input==='string'?input:input.url;if(u.endsWith('/api/media/read'))read=JSON.parse(init.body).media_id}catch(e){}
+      try{const u=typeof input==='string'?input:input.url;if(u.endsWith('/api/media/read'))read=JSON.parse(init.body)}catch(e){}
       const answer=f.call(this,input,init);if(read!==null){window.mediaReads.push(read);window.mediaOut++;const back=()=>{window.mediaOut--};answer.then(back,back)}
       return answer}})();
       (()=>{window.namesShown={};const each=()=>{for(const h of document.querySelectorAll('#messages .card-image')){const n=h.querySelector(':scope > .card-image-name'),b=h.getBoundingClientRect();
         if(n&&n.getClientRects().length&&h.getClientRects().length&&b.bottom>0&&b.top<innerHeight){const k=h.dataset.key.slice(h.dataset.key.lastIndexOf(':')+1);window.namesShown[k]=(window.namesShown[k]||0)+1}}
         requestAnimationFrame(each)};requestAnimationFrame(each)})()`;
-    // The squares in view that drew their image's name in some frame since the last look (every image here comes, so
-    // a name drawn is a picture on its way drawn as if refused), sampled each frame just before it is painted.
-    const named = async p => p.evaluate('(()=>{const out=window.namesShown;window.namesShown={};return out})()');
+    // Keep all sampled frames for the visit. A filename drawn even once while
+    // a page is loading must still fail the next settled observation.
     // Every thumbnail square in the page: its image's media id, its message, whether it is drawn (has a box), where,
     // whether a picture was ever asked for (its img) and shows, and its name; every image read so far; and the images
     // the right rail shows, which it reads for itself (things-rail.mjs) and are no card's reads.
-    const LOOK = `(()=>{const media=k=>k.slice(k.lastIndexOf(':')+1),out={H:innerHeight,reads:window.mediaReads.slice(),out:window.mediaOut,hosts:[],
-        rail:[...document.querySelectorAll('.things-thumbs img.image-thumb')].map(i=>media(i.dataset.key))};
+    const LOOK = `(()=>{const media=k=>k.slice(k.lastIndexOf(':')+1),out={H:innerHeight,requests:window.mediaReads.slice(),names:window.namesShown,out:window.mediaOut,hosts:[],
+        rail:[...document.querySelectorAll('.things-thumbs a[data-rail-image]')].filter(a=>a.getClientRects().length&&a.querySelector('img.image-thumb')).map(a=>a.dataset.railImage)};
       for(const h of document.querySelectorAll('#messages .card-image')){const b=h.getBoundingClientRect(),i=h.querySelector(':scope > img'),k=h.dataset.key;
         out.hosts.push({media:media(k),message:h.closest('.message-card').dataset.id,drawn:h.getClientRects().length>0,top:b.top,bottom:b.bottom,
           asked:Boolean(i),picture:Boolean(i&&!i.hidden&&i.naturalWidth>0),name:h.getAttribute('aria-label'),filename:h.querySelector(':scope > .card-image-name').textContent,title:h.title,role:h.getAttribute('role')})}
@@ -8229,12 +8847,6 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     // Drawn within half a window of the window, give or take slack pixels at its edges.
     const near = (look, h, slack) => h.drawn && h.bottom > -look.H / 2 - slack && h.top < look.H * 1.5 + slack;
     const inView = (look, h) => h.drawn && h.bottom > 4 && h.top < look.H - 4;
-    // Settled: no read out, every square asked for shows its picture, and every square drawn near the window does.
-    const settle = async (p, at) => {
-      let look;
-      await until(async () => { look = await p.evaluate(LOOK); return look.out === 0 && look.hosts.every(h => (!h.asked || h.picture) && (!near(look, h, -4) || h.picture)); }, `${at}: every picture asked for has come`);
-      return look;
-    };
     // What a look read for cards since before (the reads of images the right rail shows aside): no square read
     // twice, nothing read but squares drawn near the window (slack pixels either way), and every square drawn well
     // inside that span read, by its card or the rail; a square never drawn never read. Returns the cards' reads.
@@ -8246,7 +8858,6 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const counts = { at, squares: look.hosts.length, drawn: look.hosts.filter(h => h.drawn).length, near: look.hosts.filter(h => near(look, h, 0)).length,
         cardReadsNow: got.length, cardReadsAll: cards.length, railReads: look.reads.length - cards.length };
       observations.push({ name: 'card thumbnails read near the window', engine, ...counts }); console.log('card thumbnails near: ' + JSON.stringify({ engine, ...counts }));
-      assert.equal(new Set(cards).size, cards.length, `${at}: no card's picture is read twice: ${JSON.stringify(cards)}`);
       assert.deepEqual(got.filter(media => !look.hosts.find(h => h.media === media)?.drawn), [], `${at}: no picture is read for a card shown as a row or hidden: ${JSON.stringify(counts)}`);
       assert.deepEqual(got.filter(media => !allowed.has(media)), [], `${at}: nothing is read but the cards drawn near the window: ${JSON.stringify(counts)}`);
       assert.deepEqual(missed, [], `${at}: every card drawn near the window is read: ${JSON.stringify(counts)}`);
@@ -8260,34 +8871,77 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       for (const h of seen) assert.deepEqual([h.picture, h.role, h.name, h.title], [true, 'group', `Image: ${h.filename}`, ''], `${at}: ${h.message}'s thumbnail shows, named`);
     };
     for (const device of Object.keys(DEVICES)) {
-      const topic = `card-thumbs-near-${device}`, ids = await seed(topic, seeds);
+      const topic = `card-thumbs-near-${device}`;
+      // navigation_topics posts an opening of its own, with no picture.
+      // Count that last dossier without treating it as an image card.
+      let opening;
+      const ids = await seed(topic, seeds, async () => {
+        const { items } = await view('topic_messages', { topic_id: topic, direction: 'before', limit: 2 });
+        assert.equal(items.length, 1, 'the topic starts with just its opening');
+        opening = items[0].id;
+      });
       const media = Object.fromEntries(seeds.map(([key], n) => [key, `${topic}-${n}-media-0`]));
+      const carrier = new Map(Object.entries(media).map(([key, id]) => [id, ids[key]]));
+      // Check the full network history before separating the visible laptop
+      // rail from card reads. Both surfaces share an image cache.
+      const settle = async (page, at) => {
+        let look;
+        await until(async () => { look = await page.evaluate(LOOK); return look.out === 0 && look.hosts.every(h => (!h.asked || h.picture) && (!near(look, h, -4) || h.picture)); }, `${at}: every picture asked for has come`);
+        assert.deepEqual(look.names, {}, `${at}: no in-view square flashed its filename while loading`);
+        if (device === 'phone') assert.deepEqual(look.rail, [], 'no laptop rail read exemption on a phone');
+        look.reads = look.requests.map(r => r.media_id);
+        assert.equal(new Set(look.reads).size, look.reads.length, `${at}: no duplicate reads across cards and rail: ${JSON.stringify(look.reads)}`);
+        for (const request of look.requests) {
+          assert.ok(carrier.has(request.media_id), `${at}: unexpected picture ${request.media_id}`);
+          assert.deepEqual(request.source_ref, { kind:'message', id:carrier.get(request.media_id) }, `${at}: ${request.media_id} came from its own message`);
+        }
+        return look;
+      };
       for (const key of ['s2', 's5', 's15']) await dossierFold(topic, ids[key]);
-      const p = await open(topic, device, topic, ids.s1, READS);
+      const p = await open(topic, device, topic, ids.root, READS);
       // A card's picture as the page holds it: read for that card (not the right rail's), and showing.
       const own = (look, key) => look.reads.includes(media[key]) && !look.rail.includes(media[key]);
       const pictured = (look, key) => look.hosts.find(h => h.media === media[key]).picture;
       // At load: the cards near the window, and nothing else.
       let look = await settle(p, `${device} at load`);
       const atLoad = fresh(look, [], `${device} at load`, look.H / 2);
-      assert.equal(look.hosts.length, 30, `${device}: all thirty messages are loaded, each with its square`);
+      const dossierOrder = [ids.root, ...Array.from({ length: 19 }, (_, n) => ids['s' + (19 - n)]), opening];
+      const roots = () => p.evaluate(`[...document.querySelectorAll('#messages > .reply-stack[data-stack]')].map(s=>s.dataset.stack)`);
+      assert.deepEqual(await roots(), dossierOrder.slice(0, 8), 'only the first eight dossiers have been admitted');
+      assert.ok(!look.hosts.some(h => h.message === ids.s1), 'the oldest singleton has no square before paging');
       assert.ok(atLoad.length <= 15 && look.hosts.some(h => near(look, h, -4) && h.picture), `${device}: at load only the cards near the window are read, ${atLoad.length} of 30 for cards alone`);
-      for (const key of ['s2', 's5', 's15', 'r1', 'r2', 'r3']) if (!look.hosts.find(h => h.media === media[key]).drawn) assert.ok(!atLoad.includes(media[key]), `${device}: ${key}, not drawn as a card, is not read`);
+      for (const key of ['s2', 's5', 's15', ...earlier]) if (!look.hosts.find(h => h.media === media[key])?.drawn) assert.ok(!atLoad.includes(media[key]), `${device}: ${key}, not drawn as a card, is not read`);
       shown(look, `${device} at load`);
-      assert.deepEqual(await named(p), {}, `${device} at load: no square in view draws its image's name while its picture is on the way`);
+      // Follow the two real dossier cursors and account for the reads made
+      // approaching each button separately from those made after admission.
+      let before;
+      const older = '#messages button[data-window-gap=dossiers]';
+      for (const count of [16, dossierOrder.length]) {
+        before = look.reads;
+        await centre(p, older);
+        look = await settle(p, `${device} before page ${count}`);
+        fresh(look, before, `${device} before page ${count}`);
+        before = look.reads;
+        await press(p, device, older);
+        await becomes(roots, dossierOrder.slice(0, count), `${device}: the next page appends the exact older dossiers`);
+        look = await settle(p, `${device} through ${count} dossiers`);
+        fresh(look, before, `${device} through ${count} dossiers`);
+      }
+      assert.ok(look.hosts.some(h => h.message === ids.s1), 'paging reached the oldest singleton');
+      assert.ok(!await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(older)}))`), 'no further dossier cursor');
       // A scroll to the card drawn furthest from the window reads the cards then drawn near it, that one among them.
       const far = h => (h.top > look.H ? h.top - look.H : -h.bottom);
-      const furthest = Object.keys(media).filter(each => look.hosts.find(h => h.media === media[each]).drawn)
+      // The opening was near at load, and each cursor scroll admitted new
+      // neighbours. Choose the most distant card still outside all prior reads.
+      const furthest = Object.keys(media).filter(each => look.hosts.find(h => h.media === media[each])?.drawn && !look.reads.includes(media[each]))
         .sort((a, b) => far(look.hosts.find(h => h.media === media[b])) - far(look.hosts.find(h => h.media === media[a])))[0];
-      assert.ok(look.rail.includes(media[furthest]) || !look.reads.includes(media[furthest]), `${device}: the card furthest from the window, ${furthest}, is not read at load`);
-      let before = look.reads;
-      await named(p);
+      assert.ok(furthest && !near(look,look.hosts.find(h=>h.media===media[furthest]),4), `${device}: a distant unread card remains after paging`);
+      before = look.reads;
       await centre(p, card(ids[furthest]));
       look = await settle(p, `${device} scrolled to ${furthest}`);
       const scrolled = fresh(look, before, `${device} scrolled to ${furthest}`);
       assert.ok(pictured(look, furthest) && (look.rail.includes(media[furthest]) || scrolled.includes(media[furthest])), `${device}: ${furthest}'s picture is read once it is near, and shows`);
       shown(look, `${device} scrolled to ${furthest}`);
-      assert.deepEqual(await named(p), {}, `${device} scrolled to ${furthest}: no square in view draws its image's name while its picture is on the way`);
       for (const theme of ['light', 'dark']) { await dossierTheme(p, theme); await shot(p, `card-thumbs-near-${device}-${theme}`); }
       await dossierTheme(p, 'light');
       // A folded message (one the right rail does not show), brought into view, reads nothing; unfolded, it reads its own picture.
@@ -8299,8 +8953,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       fresh(look, before, `${device} ${key} folded, in view`);
       assert.ok(!look.reads.includes(media[key]) && !look.hosts.find(h => h.media === media[key]).asked, `${device}: ${key}, folded in view, is not read`);
       before = look.reads;
-      await press(p, device, card(ids[key]));
-      await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(ids[key]))}).dataset.folded!=='true'`), `${device}: a press unfolds ${key}`);
+      await pressFoldedWords(p, device, ids[key], ids[key]);
+      await until(async () => (await view('message_acts', { topic_id: topic })).items.some(row => row.message_id === ids[key] && row.acts.folded === false), `${device} ${key} was unfolded in Core`);
       look = await settle(p, `${device} ${key} unfolded`);
       const unfolded = fresh(look, before, `${device} ${key} unfolded`);
       assert.ok(unfolded.includes(media[key]) && pictured(look, key), `${device}: unfolded, ${key}'s picture is read, and shows`);
@@ -8315,31 +8969,37 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         fresh(look, before, `${device} dossier folded`);
       }
       assert.equal(await dossierLevel(p, ids.root), 'folded', 'opening thumbnails starts folded');
-      // The dossier opened: its newest seven are cards, read as they come near; the earlier ones behind their row are not.
+      // Opening retains the latest reply. Older, unrequested rows must not read their pictures.
       before = look.reads;
       await dossierOpen(p, device, ids.root);
       look = await settle(p, `${device} dossier open`);
       fresh(look, before, `${device} dossier open`);
-      for (const each of ['r1', 'r2', 'r3']) assert.ok(!own(look, each), `${device}: ${each}, behind the earlier-messages row, is not read`);
+      for (const each of earlier) assert.ok(!own(look, each), `${device}: ${each}, behind the earlier-messages row, is not read`);
       // Its earlier-messages row opened: each earlier message is a row, and reads nothing.
       before = look.reads;
-      await centre(p, earlierButton(ids.root)); await press(p, device, earlierButton(ids.root));
+      await expandRuns(p, device, ids.root, numberedReplies(ids, 10));
       await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.r2))}).dataset.earlier==='true'&&document.querySelector(${JSON.stringify(card(ids.r2))}).getClientRects().length>0`), `${device}: the earlier messages show as rows`);
+      assert.deepEqual((await earlierLook(p, ids)).messages, pagedRows(10), 'all nine earlier replies are rows in order');
       look = await settle(p, `${device} earlier rows shown`);
+      assert.equal(look.hosts.length, 30, `${device}: all thirty messages are loaded, each with its square`);
+      assert.deepEqual(look.hosts.map(h => [h.message, h.media]).sort(), Object.entries(media).map(([name, key]) => [ids[name], key]).sort(),
+        'every square belongs to exactly its own seeded message');
       fresh(look, before, `${device} earlier rows shown`);
-      for (const each of ['r1', 'r2', 'r3']) assert.ok(!own(look, each), `${device}: ${each}, an earlier message's row, is not read`);
+      for (const each of earlier) assert.ok(!own(look, each), `${device}: ${each}, an earlier message's row, is not read`);
       // A press on one row shows that message whole, and its picture is read then.
       before = look.reads;
       await centre(p, card(ids.r2));
       look = await settle(p, `${device} r2's row in view`);
       fresh(look, before, `${device} r2's row in view`);
       before = look.reads;
-      await press(p, device, card(ids.r2));
+      await pressRowWords(p, device, ids.root, ids.r2, '.message-earlier');
       await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.r2))}).dataset.earlier!=='true'`), `${device}: a press shows r2 whole`);
+      assert.deepEqual((await earlierLook(p, ids)).messages, pagedRows(10).map(m => m === 'r2:row' ? 'r2:card' : m),
+        'only the pressed row opens as a card');
       look = await settle(p, `${device} r2 shown whole`);
       const whole = fresh(look, before, `${device} r2 shown whole`);
       assert.ok(pictured(look, 'r2') && (look.rail.includes(media.r2) || whole.includes(media.r2)), `${device}: shown whole, r2's picture is read, and shows`);
-      for (const each of ['r1', 'r3']) assert.ok(!own(look, each), `${device}: ${each}, still a row, is not read`);
+      for (const each of earlier) if (each !== 'r2') assert.ok(!own(look, each), `${device}: ${each}, still a row, is not read`);
       shown(look, `${device} r2 shown whole`);
       assert.deepEqual(p.errors, []); await p.close();
     }
