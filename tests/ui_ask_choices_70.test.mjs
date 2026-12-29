@@ -55,7 +55,7 @@ test('2063 the linked question stays strong in place without styling addresses, 
   }
 });
 
-test('2063 an address-only line can split a paragraph before or after the question', () => {
+for (const displayRules of [[], ['break-out-paragraphs']]) test('2063 an address-only line splits the question, display rules ' + displayRules.length, () => {
   const card = choiceHost();
   for (const [before, after] of [
     ['Intro.\n@reader,\n', ''],
@@ -66,15 +66,29 @@ test('2063 an address-only line can split a paragraph before or after the questi
     const body = '> Context.\n\n' + before + mapQuestion.replace(' for', '\r\nfor') + after;
     const ask = { id: row.ask_id, body, author_kind: 'agent', reply_to: 'root',
       question: { choice_rows: [{ ...row, text: mapQuestion }] } };
-    const preview = paintCardWords(card, ask, cardWordOptions(ask, { revision: 4 }));
+    const preview = paintCardWords(card, ask, cardWordOptions(ask, { revision: 4, displayRules }));
     const marked = preview.querySelectorAll('strong');
-    assert.deepEqual(marked.map(n => n.text), ['Use the map\nfor the visitor guide?'], body);
+    assert.equal(marked.map(n => n.text).join(''), 'Use the map\nfor the visitor guide?', body);
     assert.equal(drawnText(preview), body);
     assert.equal(sourceSpan(marked[0]).start, body.indexOf('Use'));
-    assert.equal(sourceSpan(marked[0]).end, body.indexOf('?') + 1);
+    assert.equal(sourceSpan(marked.at(-1)).end, body.indexOf('?') + 1);
     assert.equal(sourceSpan(marked[0].querySelector('a')).start, body.indexOf('['));
     assert.equal(preview.text, body.replaceAll('\r', '').replace('[the map](https://example.test/map)', 'the map')
       .replace('> Context.\n\n', 'Context.'));
+  }
+});
+
+test('2063 each displayed sentence gets only its share of a multi-sentence question', () => {
+  const card = choiceHost();
+  const body = 'Earlier.\r\n@reader,\r\nOne. Two? Three?\r\n@reader,\r\nAfter.';
+  const ask = { id: row.ask_id, body, question: { choice_rows: [{ ...row, text: 'One. Two? Three?' }] } };
+  const preview = paintCardWords(card, ask, cardWordOptions(ask, { revision: 4, displayRules: ['break-out-paragraphs'] }));
+  const marked = preview.querySelectorAll('strong');
+  assert.ok(marked.length > 1);
+  assert.equal(marked.map(n => n.text).join(''), 'One. Two? Three?');
+  for (const node of marked) {
+    const { start, end } = sourceSpan(node);
+    assert.equal(body.slice(start, end), node.text);
   }
 });
 

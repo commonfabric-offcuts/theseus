@@ -81,6 +81,16 @@ class Mapped {
   at(k) { return k <= 0 ? this.left : this.pos(Math.min(k, this.text.length) - 1) + 1; }
   end() { return this.at(this.text.length); }
 
+  // The first character at or beyond a position in the original message.
+  indexAt(position) {
+    let lo = 0, hi = this.text.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.pos(mid) < position) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  }
+
   slice(a, b = this.text.length) {
     a = Math.max(0, Math.min(a, this.text.length)); b = Math.max(a, Math.min(b, this.text.length));
     const left = this.at(a);
@@ -905,7 +915,11 @@ export function matchingAskBlock(ask, row) {
   const lines = [];
   let first, from, to, end = 0;
   const finishParagraph = () => {
-    const match = lines.length && matches(lines.join(' ')) ? { ...range(first), from, to } : null;
+    let match = null;
+    if (lines.length && matches(lines.join(' '))) {
+      match = first.kind === 'heading' ? range(first)
+        : { start: offset + first.words.at(from), end: offset + first.words.at(to) };
+    }
     lines.length = 0;
     return match;
   };
@@ -1248,8 +1262,12 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
   if (block.askQuestion) {
     // Split the mapped source before formatting so links and code keep
     // their original offsets. The address stays at normal body weight.
-    const { from, to = block.words.text.length } = block.askQuestion;
-    const prefix = from ?? leadingAddresses.exec(block.words.text)?.[0].length ?? 0;
+    // Display rules can split the paragraph into several mapped sentences.
+    // Intersect the source range with this fragment before reading its links.
+    const { start, end } = block.askQuestion;
+    const prefix = start > block.start ? block.words.indexAt(start)
+      : leadingAddresses.exec(block.words.text)?.[0].length ?? 0;
+    const to = end < block.end ? block.words.indexAt(end) : block.words.text.length;
     const question = block.words.slice(prefix, to);
     children = prefix ? inline(block.words.slice(0, prefix), false) : [];
     const words = inline(question, cut && to === block.words.text.length);
@@ -1373,7 +1391,7 @@ export function formatNodes(text, { doc = globalThis.document, partial = false, 
   const blocks = displayBlocks(parsed, displayRules, { partial, meter });
   if (!blocks.length) return wordNodes(String(text ?? ''), { doc, partial });
   const nodes = blocks.map((block, n) => {
-    if (askBlock && block.kind === 'paragraph' && block.start >= askBlock.start && block.end <= askBlock.end)
+    if (askBlock && block.kind === 'paragraph' && block.start < askBlock.end && block.end > askBlock.start)
       block = { ...block, askQuestion: askBlock };
     return blockNode(block, doc, partial && n === blocks.length - 1, meter, copyFences, html ? { source: String(text ?? '') } : false, linkLabelRanges);
   });
@@ -1413,19 +1431,11 @@ function designWords(doc, ranges) {
         part.left = words.pos(from);
         parts.push(placed(doc.createTextNode(part.text), { words: part }));
       };
-      const indexAt = position => {
-        let lo = 0, hi = words.text.length;
-        while (lo < hi) {
-          const mid = (lo + hi) >> 1;
-          if (words.pos(mid) < position) lo = mid + 1; else hi = mid;
-        }
-        return lo;
-      };
       let from = 0;
       for (let i = first(words.pos(0)); i < ranges.length && ranges[i][0] < words.end(); i++) {
         const [start, end] = ranges[i];
-        keep(from, indexAt(start));
-        from = indexAt(end);
+        keep(from, words.indexAt(start));
+        from = words.indexAt(end);
       }
       keep(from, words.text.length);
       return parts;
