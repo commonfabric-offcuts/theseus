@@ -27,6 +27,8 @@ EXCHANGE_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM message_exchanges)"
 
 # Fresh HTTP Stores can reuse a recent dossier walk from the same snapshot.
 _snapshots = OrderedDict()
+# Remember skipped feed roots without evicting full page projections.
+_oversized_feeds = OrderedDict()
 _snapshot_lock = Lock()
 _SNAPSHOT_LIMIT = 16
 _large_snapshot = None
@@ -207,7 +209,7 @@ def _possible_waits(db, groups, topic):
     )}
 
 
-def _dossier(store, db, actor, topic, root):
+def _dossier(store, db, actor, topic, root, *, for_feed=False, cache_pass=None):
     from .stacks import MEMBERS
 
     global _large_snapshot
@@ -226,13 +228,39 @@ def _dossier(store, db, actor, topic, root):
         cached = _snapshots.get(key)
         if cached is not None:
             _snapshots.move_to_end(key)
+            if cache_pass is not None:
+                cache_pass.lookup_exchange("hit")
             return cached
         if _large_snapshot is not None and _large_snapshot[0] == key:
+            if cache_pass is not None:
+                cache_pass.lookup_exchange("hit")
             return _large_snapshot[1]
+        if for_feed and key in _oversized_feeds:
+            _oversized_feeds.move_to_end(key)
+            if cache_pass is not None:
+                cache_pass.lookup_exchange("hit")
+            return None
+    if cache_pass is not None:
+        cache_pass.lookup_exchange("miss")
+    if for_feed:
+        # MEMBERS includes the root. Stop at the first size the feed cannot
+        # group, before loading and sorting the full exchange projection.
+        bound = LIMITS["page_max"] + 1
+        count = db.execute(
+            MEMBERS + " SELECT count(*) FROM (SELECT id FROM members LIMIT :bound)",
+            {"root": root, "actor": actor, "bound": bound},
+        ).fetchone()[0]
+        if count == bound:
+            with _snapshot_lock:
+                _oversized_feeds[key] = None
+                _oversized_feeds.move_to_end(key)
+                if len(_oversized_feeds) > _SNAPSHOT_LIMIT:
+                    _oversized_feeds.popitem(last=False)
+            return None
     rows = db.execute(
         MEMBERS + " SELECT m.id,m.seq,m.sent_ms,m.author_id,m.reply_to,m.intent,m.private_to,author.kind AS author_kind,"
         "removal.kind AS removed,act.label,act.label_key "
-        "FROM members JOIN messages m ON m.id=members.id JOIN actors author ON author.id=m.author_id "
+        "FROM members CROSS JOIN messages m ON m.id=members.id JOIN actors author ON author.id=m.author_id "
         "LEFT JOIN message_removals removal ON removal.message_id=m.id "
         "LEFT JOIN message_exchanges act ON act.id=(SELECT a.id FROM message_exchanges a "
         "WHERE a.message_id=m.id ORDER BY a.revision DESC LIMIT 1) "
@@ -270,7 +298,7 @@ def _dossier(store, db, actor, topic, root):
     return snapshot
 
 
-def page(store, db, actor, topic, root, before, limit, *, layout=False):
+def page(store, db, actor, topic, root, before, limit, *, layout=False, bounds=None):
     members, *projection = _dossier(store, db, actor, topic, root)
     if layout and before is None and len(members) < LIMITS["page_max"] and _can_group(projection[1]):
         limit = len(members) + 2
@@ -278,6 +306,8 @@ def page(store, db, actor, topic, root, before, limit, *, layout=False):
     head = [root] if before is None else []
     take = limit - len(head)
     window = members[max(last - take, 0):last]
+    if bounds is not None:
+        bounds.update(total=len(members), end=last)
     return head + [identity for _, identity in reversed(window)], projection, limit - 1
 
 
@@ -321,7 +351,7 @@ def _eligible(db, actor, root):
         """, {"actor": actor, "root": root}).fetchone() is not None
 
 
-def feed_layouts(store, db, actor, topic, roots, preview_ids, attention_ids, row_limit):
+def feed_layouts(store, db, actor, topic, roots, preview_ids, attention_ids, row_limit, *, cache_pass=None, include=None):
     """Use spare rows in this feed page for complete, eligible dossiers."""
     if not roots or not _has_labels(db):
         return {}
@@ -331,10 +361,13 @@ def feed_layouts(store, db, actor, topic, roots, preview_ids, attention_ids, row
     for root in roots:
         if remaining <= 0:
             break
-        if not _eligible(db, actor, root):
+        if not _eligible(db, actor, root) or (include is not None and not include(root)):
             continue
-        members, *projection = _dossier(store, db, actor, topic, root)
-        if not _can_group(projection[1]) or len(members) >= LIMITS["page_max"]:
+        snapshot = _dossier(store, db, actor, topic, root, for_feed=True, cache_pass=cache_pass)
+        if snapshot is None or len(snapshot[0]) >= LIMITS["page_max"]:
+            continue
+        members, *projection = snapshot
+        if not _can_group(projection[1]):
             continue
         extras = [identity for _, identity in reversed(members) if identity not in known]
         new_rows = sum(mid not in attention_ids for mid in extras)

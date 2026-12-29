@@ -20,20 +20,29 @@ const commit = async args => {
   return receipt.result;
 };
 
-async function colors(locator, role) {
-  const report = await locator.evaluate((row, { role, hues }) => {
+async function colors(locator, role, expected = role === 'folder' ? 2 : 1) {
+  const report = await locator.evaluate((row, { role, hues, expected }) => {
     const root = document.documentElement, saved = root.dataset.highlight;
     const probe = document.createElement('span'), failures = [], ratios = {};
-    probe.style.cssText = 'position:absolute;color:var(--highlight-ink);background:var(--highlight);border:1px solid color-mix(in srgb,var(--highlight-ink) 16%,transparent)';
+    probe.style.cssText = 'position:absolute;color:var(--highlight-ink);background:var(--highlight)';
     document.body.append(probe);
+    const dot = document.createElement('span');
+    dot.style.cssText = 'position:absolute;background:var(--ink)';
+    row.append(dot);
     const luminance = rgb => rgb.match(/\d+/g).slice(0, 3).reduce((sum, x, i) => {
       const s = x / 255;
       return sum + [0.2126, 0.7152, 0.0722][i] * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
     }, 0);
-    const unread = row.querySelector('.unread-count'), wait = row.querySelector('.topic-state.mine');
+    const pip = row.querySelector('.rail-pip'), unread = pip?.dataset.lands === 'unread';
+    const wait = row.querySelector(role === 'outcome' ? '.ol-conversation-waiting:not([hidden])' : '.rail-need');
+    const text = expected === 1 ? 'Ask' : expected + ' Asks';
+    if (!Number.isSafeInteger(expected) || expected < 1 || wait?.textContent !== text ||
+        wait?.title !== (expected === 1 ? '1 Ask' : text) + ' waiting on you')
+      failures.push([role, 'Ask label', wait?.textContent, wait?.title]);
+    if (role === 'outcome' && pip?.hasAttribute('data-lands')) failures.push([role, 'actionable pip']);
     for (const hue of hues) {
       root.dataset.highlight = hue;
-      const { color: ink, backgroundColor: fill, borderTopColor: count } = getComputedStyle(probe);
+      const { color: ink, backgroundColor: fill } = getComputedStyle(probe);
       const [low, high] = [luminance(ink), luminance(fill)].sort((a,b) => a-b);
       ratios[hue] = +((high + .05) / (low + .05)).toFixed(2);
       const check = (element, prop, expected, pseudo = null) => {
@@ -45,28 +54,22 @@ async function colors(locator, role) {
       const labels = role === 'outcome' ? '.ol-title,.ol-name,.ol-disclosure,.ol-name-line,.ol-conversation-control'
         : role === 'folder' ? '.ol-folder-title,.glyph' : '.topic-rail-title';
       for (const node of row.querySelectorAll(labels)) check(node, 'color', ink);
-      if (unread) {
-        check(unread, 'backgroundColor', count);
-        check(unread, 'color', ink);
-      }
-      if (role === 'outcome') {
-        const dot = row.querySelector('.outcome-light'), badge = row.querySelector('.ol-conversation-waiting');
-        check(dot, 'backgroundColor', ink);
-        check(dot, 'borderTopColor', ink);
-        check(badge, 'backgroundColor', ink);
-        check(badge, 'color', fill);
-      } else if (wait) {
-        check(wait, 'color', ink);
-        check(wait, 'backgroundColor', 'rgba(0, 0, 0, 0)');
-        check(wait, 'content', '"?"', '::before');
-        check(wait, 'backgroundColor', ink, '::before');
-        check(wait, 'color', fill, '::before');
-      }
+      // A read Ask still has the quiet pip. Only an unread pip is a destination.
+      check(pip, 'width', '4px');
+      check(pip, 'height', '8px');
+      check(pip, 'backgroundColor', getComputedStyle(dot).backgroundColor);
+      check(pip, 'pointerEvents', role !== 'outcome' && unread ? 'auto' : 'none');
+      check(wait, 'color', ink);
+      check(wait, 'backgroundColor', 'rgba(0, 0, 0, 0)');
+      check(wait, 'borderTopColor', ink);
+      check(wait, 'borderTopStyle', 'solid');
+      check(wait, 'borderTopWidth', '1px');
     }
     root.dataset.highlight = saved;
+    dot.remove();
     probe.remove();
     return { failures, ratios, unread: !!unread, wait: !!wait };
-  }, { role, hues });
+  }, { role, hues, expected });
   assert.deepEqual(report.failures.slice(0, 3), []);
   return report;
 }
@@ -89,6 +92,10 @@ try {
         ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: actor, text: 'Which page?',
           options: ['First', 'Second'], default: 'First', reason: null }] } } });
   }
+  const { wait_counts: counts } = (await control({ method: 'agent_view', actor, name: 'workspace_counts',
+    args: { workspace_ids: ['w1'] } })).items[0];
+  const outcomeAsks = counts.questions + counts.to_accept;
+  assert.ok(outcomeAsks >= 4);
   browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const look of quick ? ['paper'] : ['paper', '', 'black']) for (const colorScheme of quick ? ['light'] : ['light', 'dark'])
     for (const width of [1280, 390]) {
@@ -128,7 +135,7 @@ try {
         await page.goto(origin + '/?topic=filed');
         await drawer();
         if (await scope.locator('.ol-disclosure').getAttribute('aria-expanded') === 'false') await act(scope.locator('.ol-disclosure'));
-        await name(parent).locator('.topic-state.mine').waitFor();
+        await name(parent).locator('.rail-need').waitFor();
         await marked(parent);
         assert.equal(await row('filed').count(), 0);
         assert.ok(!reads.some(args => args.folder_id), 'No hidden lists fetched');
@@ -161,7 +168,7 @@ try {
         await name(child).waitFor();
         await marked(child);
         await act(name(child).locator('.ol-folder-title'));
-        await row('filed').locator('.topic-state.mine').waitFor();
+        await row('filed').locator('.rail-need').waitFor();
         await marked(null);
         record.topic = await colors(row('filed'), 'topic');
         assert.ok(record.topic.wait);
@@ -181,7 +188,8 @@ try {
         await drawer();
         await marked(null);
         await scope.locator('.ol-conversation-waiting').waitFor();
-        record.outcome = await colors(scope.locator('.ol-row'), 'outcome');
+        // Only the unfiled Ask is on a visible topic. Both nested Asks still count.
+        record.outcome = await colors(scope.locator('.ol-row'), 'outcome', outcomeAsks - 1);
         await shot('outcome');
         assert.deepEqual(record.errors, []);
         console.log(label, 'passed');
@@ -212,11 +220,11 @@ try {
     const childRow = id => scope.locator('.ol-folder[data-folder-id="' + id + '"] a[data-topic-id=filed]');
     const disclosure = scope.locator('.ol-disclosure');
     if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
-    await name(parent).locator('.topic-state.mine').waitFor();
+    await name(parent).locator('.rail-need').waitFor();
     await name(parent).locator('.ol-folder-title').click();
-    await name(child).locator('.topic-state.mine').waitFor();
+    await name(child).locator('.rail-need').waitFor();
     await name(child).locator('.ol-folder-title').click();
-    await childRow(child).locator('.topic-state.mine').waitFor();
+    await childRow(child).locator('.rail-need').waitFor();
     await name(alias).locator('.ol-folder-title').click();
     await childRow(alias).locator('.ol-alias-arrow').waitFor();
     await name(alias).locator('.ol-folder-title').click();

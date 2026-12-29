@@ -4,7 +4,7 @@ from .people import reader_title
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_words, words_intent
 from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
                              records_for as outside_records, require_admission, local_path_notes)
-from . import delegation, dossier_exchanges, mail_delivery, media_removal, message_design
+from . import delegation, dossier_defaults, dossier_exchanges, mail_delivery, media_removal, message_design
 from . import agent_prose, agent_tldr, ask_guidance, reply_passages
 from . import action_notices, addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions
@@ -20,14 +20,16 @@ from itertools import islice
 from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, manages_topic, _body, _identifier, _json, _page_size, _prefix, _revision
 from .delivery import _now_ms
 from .health import HEALTH_ACTOR
+from .outcome_asks import record_asks_read
 from .responsibility import responsibility_note
 from .work import OTHER_MESSAGE, work_by_topic
 from . import whispers, root_posts, owner_signal
 from .standing_conversation import open_items_clause
 from .query_links import _might_link
 from .topic_state import derived_conversation
+from .topic_open_timing import begin_cache_pass
 from .reactions import GO_AHEAD_NEEDS_ASK, go_ahead_flag
-from .removal import value as removal_value
+from .removal import REPLY_TO, value as removal_value
 from .questions import record_exact_reply_start, record_question_back
 from . import cover_trial
 from .topic_reading import reading_fields, unread_groups, writing_fields
@@ -305,6 +307,8 @@ class Conversation:
         member = self._recipients(db, [args.get("actor_id")], require_enabled=present)[0]
         if present:
             require_admission(db, actor, member, topic["id"])
+            from .reminder_proposals import check_readers
+            check_readers(db, topic["workspace_id"], [member])
         old = db.execute("SELECT * FROM topic_participants WHERE topic_id=? AND actor_id=?", (topic["id"], member)).fetchone()
         joined = present and (not old or not old["active"])
         if joined:
@@ -634,25 +638,38 @@ class Conversation:
         return result, affected
 
     def _pending_addressed(self, db, actor, topic_id, start, through):
-        """The actor's pending addressed deliveries for one topic's messages in [start, through].
+        """Find pending first deliveries in the active direct group for this message range.
 
-        Two walks each give the whole answer: the direct group's pending rows,
-        kept when their message is in this topic and range, and the messages
-        addressed to the actor in this topic and range, kept when their
-        delivery is still pending. They step one row in turn and the first to
-        finish answers, so the work is at most twice the smaller of the actor's
-        pending addressed deliveries and this range's addressed messages."""
+        Step through this topic's pending direct rows and the range's messages
+        together. Either walk gives the entire answer, so we can stop at the
+        shorter one. Retirement copies need not have an address and may be
+        corrections. Thumb answers can share a message with a direct delivery.
+        """
         group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind='direct' AND topic_id='' AND participant_epoch=0 "
                            "AND active=1 AND pending_count>0", (actor,)).fetchone()
         if group is None:
             return []
-        pending = db.execute("SELECT d.*,m.topic_id AS message_topic_id,m.seq AS message_seq FROM deliveries d INDEXED BY pending_group_deliveries "
-                             "CROSS JOIN messages m ON m.id=d.message_id WHERE d.group_id=? AND d.state='pending' ORDER BY d.seq", (group["id"],))
-        addressed = db.execute("SELECT d.* FROM message_addressees a CROSS JOIN messages m ON m.seq=a.seq "
-                               "LEFT JOIN deliveries d ON d.message_id=m.id AND d.recipient_id=a.actor_id AND d.revision=1 "
-                               "WHERE a.topic_id=? AND a.actor_id=? AND a.seq>=? AND a.seq<=? ORDER BY a.seq", (topic_id, actor, start, through))
-        walks = ((pending, lambda row: row["message_topic_id"] == topic_id and start <= row["message_seq"] <= through, []),
-                 (addressed, lambda row: row["state"] == "pending", []))
+        # Test the message sequence, not the delivery sequence. A handoff
+        # can enqueue a new delivery for an older message.
+        pending = db.execute("SELECT d.*,m.seq AS message_seq FROM deliveries d INDEXED BY pending_group_topic_deliveries "
+                             "CROSS JOIN messages m ON m.id=d.message_id AND m.topic_id=d.topic_id "
+                             "WHERE d.group_id=? AND d.topic_id=? AND d.state='pending' AND d.recipient_id=? ORDER BY d.seq",
+                             (group["id"], topic_id, actor))
+        # Keep one step per message, including misses, so a sparse range
+        # cannot make a single fetch scan the whole topic.
+        messages = db.execute("SELECT d.* FROM (SELECT id,topic_id,seq,? AS actor_id FROM messages INDEXED BY topic_messages "
+                              "WHERE topic_id=? AND seq BETWEEN ? AND ?) a "
+                              "LEFT JOIN deliveries d INDEXED BY ordinary_message_delivery "
+                              "ON d.message_id=a.id AND d.recipient_id=a.actor_id AND d.revision=1 "
+                              "AND d.answer_id IS NULL AND d.group_id=? AND d.topic_id=a.topic_id ORDER BY a.seq",
+                              (actor, topic_id, start, through, group["id"]))
+
+        def in_range(row):
+            # Check each row here so a backlog of corrections also yields
+            # control after each step of the pending walk.
+            return row["revision"] == 1 and row["answer_id"] is None and start <= row["message_seq"] <= through
+
+        walks = ((pending, in_range, []), (messages, lambda row: row["state"] == "pending", []))
         try:
             while True:
                 for cursor, keep, kept in walks:
@@ -663,12 +680,14 @@ class Conversation:
                         kept.append(row)
         finally:
             pending.close()
-            addressed.close()
+            messages.close()
 
     def _open_topic(self, db, actor, topic_id, workspace_id, title, participants, untitled):
         """Create a topic with its author and chosen participants, ready for its first message."""
         participants = self._recipients(db, participants)
         participants = list(dict.fromkeys([actor] + participants))
+        from .reminder_proposals import check_readers
+        check_readers(db, workspace_id, participants)
         for member in participants:
             require_admission(db, actor, member, topic_id)
         if len(participants) > LIMITS["topic_participants"]:
@@ -1203,7 +1222,8 @@ class Conversation:
             return {"source_ref": {"kind": "message", "id": message_id}, "author": identity["author_id"],
                     "body": "" if held else body, "revision": current, "withheld": held,
                     **whispers.whisper_fields(identity)}
-        row = db.execute("SELECT m.id,m.seq,m.topic_id,m.author_id,m.attachments,m.quotes,m.addressees,m.reply_to,m.exchange_id,m.sent_ms,m.intent,"
+        row = db.execute("SELECT m.id,m.seq,m.topic_id,m.author_id,m.attachments,m.quotes,m.addressees,"
+                         + REPLY_TO + " AS reply_to,m.exchange_id,m.sent_ms,m.intent,"
                          "m.private_to,m.go_ahead,m.writer_id,a.kind AS author_kind FROM messages m JOIN actors a ON a.id=m.author_id WHERE m.id=?", (message_id,)).fetchone()
         quotes = [] if held else self._source_quotes(db, actor, json.loads(row["quotes"]))
         # For a person who had read words its agent author has since changed, those words, struck through (item 614).
@@ -1416,6 +1436,20 @@ class Conversation:
                           for identity in sorted(authors)]}
 
     def _view_topic_opening(self, db, actor, args):
+        with record_asks_read(db):
+            return self._topic_opening(db, actor, args)
+
+    def _topic_opening(self, db, actor, args):
+        landing = None
+        if "message_id" in args:
+            # A message can be readable by address alone. Require its own
+            # visibility (including whispers and unsends) AND topic access below.
+            message = self._message_access(db, actor, args["message_id"])
+            if message["topic_id"] != args.get("topic_id"):
+                # Let the ordinary source lookup follow a moved message.
+                raise Refusal("INVALID_ARGUMENT", "The message does not belong to this topic")
+            args = {key: value for key, value in args.items() if key != "message_id"}
+            landing = message["id"]
         header = self._view_topic(db, actor, args)
         topic_id = header["topic"]["id"]
         answer = {
@@ -1428,6 +1462,15 @@ class Conversation:
             "actor_changes": self._view_changes(db, actor, {"scope": {"kind": "actor", "id": actor}}),
             "editor": None,
         }
+        if landing is not None:
+            # Reserve only the position used by the existing landing code.
+            # The Reader still obtains its own authorized words when needed.
+            answer["landing"] = {
+                "instance_id": self.instance_id, "topic_id": topic_id,
+                "source_ref": {"kind": "message", "id": landing},
+                "seq": db.execute("SELECT seq FROM messages WHERE id=?", (landing,)).fetchone()[0],
+                "dossier": {"root_id": StackRoots(db, actor).root(landing)},
+            }
         feed_budget = LIMITS["summary_utf8_bytes"] - _json_bytes(plain(answer)) + len("null")
         attention_bytes = {}
         feed = self._view_topic_dossiers(db, actor, args, opening_budget=feed_budget, opening_attention=attention_bytes)
@@ -1461,6 +1504,18 @@ class Conversation:
                         break
                 feed["items"] = [item for item in feed["items"] if item["id"] not in drop]
         counts["waiting_roots"] = waiting_roots
+        # Reuse the standalone projections in this snapshot. A participant can
+        # read the topic without being a member of the pipeline's workspace.
+        # The final response budget in Store gives both fields last priority.
+        for name, view, scope in (
+            ("marks", self._view_marks, {"topic_id": topic_id, "limit": 50}),
+            ("pipeline_row", self._view_pipeline_row, {"workspace_id": header["topic"]["workspace_id"]}),
+        ):
+            try:
+                answer[name] = view(db, actor, scope)
+            except Refusal as exc:
+                if exc.code not in ("FORBIDDEN", "VIEW_TOO_LARGE"):
+                    raise
         return answer
 
     def _view_topic_dossier_counts(self, db, actor, args):
@@ -1480,16 +1535,23 @@ class Conversation:
         return result
 
     def _view_topic_dossiers(self, db, actor, args, *, opening_budget=None, opening_attention=None):
+        with record_asks_read(db):
+            return self._topic_dossiers(db, actor, args, opening_budget=opening_budget,
+                                        opening_attention=opening_attention)
+
+    def _topic_dossiers(self, db, actor, args, *, opening_budget, opening_attention):
         from .dossier_feed import (
             ATTENTION_PREVIEW_BYTES, OPENING_CARDS, PAGE_SIZE, REPLIES, attention_preview_ids, collect_unread_preview,
-            cursor_key, key, page_roots, recent_members,
+            chat_reply_totals, cursor_key, key, page_roots, recent_members,
         )
         from .edit_placement import latest_moved_reply
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(PAGE_SIZE, _page_size(args))
         context = {}
+        cache_pass = begin_cache_pass() if opening_budget is not None else None
         roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")),
-                                     cursor_key(args.get("through")), context=context, binding=self.binding)
+                                     cursor_key(args.get("through")), context=context, binding=self.binding,
+                                     cache_pass=cache_pass)
         counts["knowledge_unread"] = data_subjects.knowledge_unread(db, actor, topic)
         dismissed = data_subjects.answer_dismissals(args)
         if "cursor" not in args and counts["knowledge_unread"] and self._actor_kind(db, actor) == "human":
@@ -1516,8 +1578,19 @@ class Conversation:
         row_limit = min(OPENING_CARDS, LIMITS["page_max"]) if opening_budget is not None else LIMITS["page_max"]
         room = max(0, row_limit - len(preview_ids))
         attention_ids = dict.fromkeys(islice(attention_preview_ids(preview_waits, preview_unread, known), room))
+        # Only Cards groups exchange labels. Expanding those groups for a
+        # Chat would bypass the reader's chosen tail and erase its cursor.
+        sequences = {row["id"]: row["seq"] for row in roots[:limit]}
+
+        def use_exchange_layout(root):
+            acts = current_acts(db, actor, [root], context=context, page_lookup=True).get(root, {})
+            view = acts.get("view") or dossier_defaults.resolve(
+                dossier_defaults.preferences(db, actor, topic["id"], context), sequences[root])
+            return view == "cards"
+
         layouts = (dossier_exchanges.feed_layouts(
-            self, db, actor, topic, members, preview_ids, attention_ids, row_limit)
+            self, db, actor, topic, members, preview_ids, attention_ids, row_limit,
+            cache_pass=cache_pass, include=use_exchange_layout)
                    if self._actor_kind(db, actor) == "human" else {})
         expanded_ids = preview_ids + list(attention_ids) + [
             mid for extras, _ in layouts.values() for mid in extras if mid not in attention_ids
@@ -1558,7 +1631,13 @@ class Conversation:
                         all(mid in handed for mid in layouts[root][0]))
             if not complete and len(shown) < len(replies):
                 earlier = min(shown) if shown else replies[0]["seq"] + 1
-            dossiers.append({"root_id": root, "message_cursor": earlier})
+            dossiers.append({"root_id": root, "message_cursor": earlier,
+                             "view": handed[root]["stack_position"]["view"]})
+        chat_reply_totals(db, actor, dossiers)
+        for row in dossiers:
+            if "reply_total" in row:
+                recent = members[row["root_id"]][:REPLIES]
+                row["earlier_count"] = row["reply_total"] - sum(r["id"] in handed for r in recent)
         if roots and not dossiers:
             raise Refusal("VIEW_TOO_LARGE", "A dossier preview cannot fit in the bounded response")
         newest = db.execute("SELECT max(m.seq) FROM messages m WHERE m.topic_id=:topic AND " + whispers.VISIBLE,
@@ -1614,7 +1693,7 @@ class Conversation:
         return result
 
     def _view_topic_messages(self, db, actor, args, *, dossier_preview_ids=None, dossier_context=None,
-                             dossier_layouts=None, opening_budget=None):
+                             dossier_layouts=None, opening_budget=None, sent_placement=False):
         topic = self._topic(db, actor, args.get("topic_id"))
         # Named messages are read alone: a page's position, size or form would be a second question.
         if args.get("message_ids") is not None and set(args) & {"cursor", "direction", "limit", "items", "audience"}:
@@ -1630,16 +1709,16 @@ class Conversation:
         # The body is read plain, cut and measured here, and only the cut is marked as handed (message_edit.py); the
         # beginning of the message a reply answers is cut and marked by the helper.
         columns = ("m.seq,m.id,m.topic_id,m.author_id,m.writer_id,w.kind AS author_kind," + words("m", plain=True) + " AS body,"
-                   + revision("m") + " AS revision," + edited("m") + " AS edited_ms,m.reply_to,m.exchange_id,m.addressees,m.attachments,m.sent_ms,m.intent,m.private_to,"
+                   + revision("m") + " AS revision," + edited("m") + " AS edited_ms,p.id AS reply_to,m.exchange_id,m.addressees,m.attachments,m.sent_ms,m.intent,m.private_to,"
                    "p.author_id AS reply_to_author,p.sent_ms AS reply_to_sent_ms,pw.kind AS reply_to_author_kind,"
                    "px.message_id IS NOT NULL AS reply_to_withdrawn,"
                    + words("p", chars=120) + " AS reply_to_excerpt,p.private_to AS reply_to_private,"
-                   "CASE WHEN m.reply_to IS NOT NULL AND m.quotes<>'[]' THEN "
+                   "CASE WHEN p.id IS NOT NULL AND m.quotes<>'[]' THEN "
                    "(SELECT json_extract(q.value,'$.section') FROM json_each(m.quotes) q "
                    "WHERE json_extract(q.value,'$.source.kind')='cover' AND json_extract(q.value,'$.source.id')=m.reply_to "
                    "AND json_type(q.value,'$.section')='text' LIMIT 1) END AS reply_cover_section,"
                    + data_subjects.FEED_SUBJECTS)
-        parent = (" JOIN actors w ON w.id=m.author_id LEFT JOIN messages p ON p.id=m.reply_to"
+        parent = (" JOIN actors w ON w.id=m.author_id LEFT JOIN messages p ON p.id=" + REPLY_TO +
                   " LEFT JOIN actors pw ON pw.id=p.author_id LEFT JOIN message_withdrawals px ON px.message_id=p.id")
         # Every form reads only what the reader may see (whispers.VISIBLE), so a
         # page never stalls on, counts or folds a whisper between others.
@@ -1664,8 +1743,10 @@ class Conversation:
                     raise Refusal("INVALID_ARGUMENT", "The message must belong to the named dossier")
             if args.get("exchanges") or args.get("exchange_layout"):
                 dossier_context = {"roots": roots}
+                bounds = {}
                 ids, exchanges, limit = dossier_exchanges.page(
-                    self, db, actor, topic, dossier, args.get("cursor"), limit + 1, layout=args.get("exchange_layout", False))
+                    self, db, actor, topic, dossier, args.get("cursor"), limit + 1,
+                    layout=args.get("exchange_layout", False), bounds=bounds)
                 rows = db.execute("SELECT " + columns + " FROM json_each(:ids) window "
                                   "CROSS JOIN messages m ON m.id=window.value" + parent +
                                   " ORDER BY window.key", {"ids": _json(ids), "actor": actor}).fetchall()
@@ -1860,6 +1941,17 @@ class Conversation:
         from .dossier_move import membership_revision
         answer = {"membership_revision": membership_revision(db, topic["id"], actor), "instance_id": self.instance_id, "items": items, "next_cursor": last if len(rows) > len(items) else None,
                   "relevant_versions": {"topic": topic["version"]}, **self._new_line(db, actor, topic["id"])}
+        if exchanges is not None and args.get("exchange_layout"):
+            # A dossier switched from Cards may not have a count yet. This
+            # is the same reader-visible membership already used for paging.
+            answer["reply_total"] = bounds["total"]
+            # Count from this page's own upper bound. Newer arrivals can
+            # change the total without moving anything before this cursor.
+            answer["earlier_count"] = bounds["end"] - sum(item["id"] != dossier for item in items)
+        if sent_placement and len(rows) > 1:
+            # The normal limit+1 lookahead already found the previous visible
+            # message. Global sequence numbers alone cannot prove continuity.
+            answer["previous"] = {"id": rows[1]["id"], "seq": rows[1]["seq"]}
         if args.get("window_snapshot"):
             from .stacks import _seen_seq
             answer.update(topic_id=topic["id"], topic_title=_topic_display_title(db, actor, topic),
@@ -1869,6 +1961,10 @@ class Conversation:
         # envelope too, dropping only the far end of this traversal. Markers
         # from dropped rows never reach the shared exposure boundary.
         if dossier_preview_ids is not None:
+            # Positions and this summary share one preference read, including
+            # on an empty feed. Charge the public fields to the preview budget.
+            defaults = dossier_defaults.preferences(db, actor, topic["id"], dossier_context)
+            answer.update(dossier_defaults.public(defaults))
             # Final handover annotates removals too. Include those fields when
             # sizing both the feed page and the sparse replies it carries.
             media_removal.project(db, items)

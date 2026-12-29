@@ -67,7 +67,7 @@ export function revealFieldCaret(field) {
   field.scrollTop += caretRevealBy(caretRect(field, width), area, field.scrollTop, maximum);
 }
 
-function reveal(field, host) {
+function reveal(field, host, previousPortHeight) {
   const doc = field.ownerDocument, view = doc.defaultView, caret = caretRect(field);
   if (!caret) return;
   let scroller = null;
@@ -75,12 +75,20 @@ function reveal(field, host) {
     if (/^(auto|scroll|overlay)$/.test(view.getComputedStyle(at).overflowY)) { scroller = at; break; }
   const visual = view.visualViewport;
   const area = { top: visual?.offsetTop ?? 0, bottom: (visual?.offsetTop ?? 0) + (visual?.height ?? view.innerHeight) };
+  let previousBottom = area.bottom;
   if (scroller) for (let at = scroller; at; at = at.parentElement) {
     if (!/(auto|scroll|overlay|hidden|clip)/.test(view.getComputedStyle(at).overflowY)) continue;
     const rect = at.getBoundingClientRect();
-    area.top = Math.max(area.top, rect.top + at.clientTop);
-    area.bottom = Math.min(area.bottom, rect.top + at.clientTop + at.clientHeight);
+    const top = rect.top + at.clientTop, height = at.clientHeight;
+    area.top = Math.max(area.top, top);
+    area.bottom = Math.min(area.bottom, top + height);
+    if (previousPortHeight !== undefined)
+      previousBottom = Math.min(previousBottom, top + (at === host ? previousPortHeight : height));
   }
+  // A footer reduces the bottom edge. A caret already above or below
+  // the old port was not displaced by the footer.
+  if (previousPortHeight !== undefined &&
+      (scroller !== host || caret.top < area.top || caret.bottom > previousBottom || caret.bottom <= area.bottom)) return;
   const owner = scroller ?? doc.scrollingElement;
   if (!owner) return;
   const by = caretRevealBy(caret, area, owner.scrollTop, Math.max(0, owner.scrollHeight - owner.clientHeight));
@@ -123,6 +131,40 @@ export function watchNotebookCaret(field, host) {
       reveal(field, host);
     });
   }, options);
+  // A save failure can narrow the visible area after the last input frame.
+  // Only reveal a clipped caret when the sheet's recovery footer takes room.
+  // Text fields can be created before mounting. A floating editor can
+  // also move into a sheet without being recreated. Bind on focus so the
+  // current sheet supplies the footer and a former one cannot move it.
+  let recoveryResize;
+  const stopRecovery = () => { recoveryResize?.disconnect(); recoveryResize = null; };
+  const watchRecovery = () => {
+    stopRecovery();
+    const parent = host.parentElement;
+    const footer = parent?.querySelector(':scope > .notebook-sheet-status');
+    if (!footer) return;
+    const recoveryText = () => footer.querySelector(':scope > .deck-status > [data-save=attention]') ? footer.textContent : '';
+    let portHeight = host.clientHeight, footerHeight = footer.offsetHeight, text = recoveryText();
+    const observer = new view.ResizeObserver(() => {
+      if (observer !== recoveryResize) return;
+      const previousPortHeight = portHeight;
+      const previousFooterHeight = footerHeight, previousText = text;
+      portHeight = host.clientHeight;
+      footerHeight = footer.offsetHeight;
+      text = recoveryText();
+      if (text && text !== previousText && footerHeight > previousFooterHeight && portHeight < previousPortHeight &&
+          !listening.signal.aborted && field.isConnected && field.ownerDocument.activeElement === field &&
+          host.parentElement === parent) reveal(field, host, previousPortHeight);
+    });
+    recoveryResize = observer;
+    observer.observe(host);
+    observer.observe(footer);
+  };
+  if (host.classList?.contains('notebook-sheet-page') && view.ResizeObserver) {
+    field.addEventListener('focus', watchRecovery, options);
+    field.addEventListener('blur', stopRecovery, options);
+    if (field.ownerDocument.activeElement === field) watchRecovery();
+  }
   for (const type of ['wheel', 'pointerdown', 'touchstart']) host.addEventListener(type, cancel, options);
-  return () => { cancel(); listening.abort(); };
+  return () => { cancel(); stopRecovery(); listening.abort(); };
 }

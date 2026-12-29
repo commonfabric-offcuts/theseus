@@ -111,21 +111,29 @@ _LEGACY_ANSWER = (
 
 
 def answered_timer_ids(db, actor, asks):
-    """Replies, receipts, decisions and thumbs for a batch of a person's non-Conversation Asks."""
+    """Batch the thumb and answered_since rules for non-Conversation Asks."""
+    from .outside_agents import PREFIX
     from .questions import QUESTION_BACK, exact_reply_start
     if not asks:
         return set()
     direct = _DIRECT_ANSWER.format(ask="a.id", author="a.author_id", excluded="", receipt="s.value",
-                                   end="CASE WHEN a.go_ahead THEN :start ELSE 9223372036854775807 END")
+                                   end="CASE WHEN reader.kind='human' AND a.go_ahead THEN :start ELSE 9223372036854775807 END")
     legacy = _LEGACY_ANSWER.format(topic="a.topic_id", seq="a.seq")
     receipts = {mid: receipt_key(mid, actor) for mid in asks}
+    # An outside agent's writing cannot settle a decision. A recorded
+    # thumb answer still has the same precedence as in ask_waits.
     return {mid for mid, in db.execute(
-        "SELECT a.id FROM json_each(:receipts) s CROSS JOIN messages a ON a.id=s.key "
-        "WHERE EXISTS (SELECT 1 FROM message_reactions r WHERE r.actor_id=:actor AND r.message_id=a.id "
-        "AND ((r.kind='thumb' AND r.value='yes') OR (a.go_ahead AND r.kind='answer' AND r.value IS NOT NULL))) "
-        "OR EXISTS (" + direct + ") OR (a.seq<:start AND NOT EXISTS "
-        "(SELECT 1 FROM ask_cover_links l WHERE l.ask_id=a.id AND l.actor_id=:actor) AND EXISTS (" + legacy + "))",
-        dict(receipts=_json(receipts), actor=actor, start=exact_reply_start(db), back=QUESTION_BACK))}
+        "SELECT a.id FROM actors reader CROSS JOIN json_each(:receipts) s CROSS JOIN messages a ON a.id=s.key "
+        "WHERE reader.id=:actor AND ("
+        "EXISTS (SELECT 1 FROM message_reactions r WHERE r.actor_id=:actor AND r.message_id=a.id "
+        "AND ((r.kind='thumb' AND r.value='yes') OR (reader.kind='human' AND a.go_ahead AND r.kind='answer' AND r.value IS NOT NULL))) "
+        "OR (NOT (EXISTS (SELECT 1 FROM metadata WHERE key=:outside) AND (a.go_ahead OR EXISTS ("
+        "SELECT 1 FROM ask_cover_links l "
+        "WHERE l.ask_id=a.id AND l.actor_id=:actor AND l.active=1 AND json_array_length(l.value,'$.options')>0))) "
+        "AND (EXISTS (" + direct + ") OR (a.seq<:start AND NOT EXISTS "
+        "(SELECT 1 FROM ask_cover_links l WHERE l.ask_id=a.id AND l.actor_id=:actor) AND EXISTS (" + legacy + ")))))",
+        dict(receipts=_json(receipts), actor=actor, start=exact_reply_start(db), back=QUESTION_BACK,
+             outside=PREFIX + actor))}
 
 
 def answered_since(db, topic, actor, message, *, excluding=None):

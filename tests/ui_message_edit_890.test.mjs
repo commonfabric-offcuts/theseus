@@ -41,11 +41,104 @@ const pressTab = (menu, shiftKey = false) => {
 test('1460 the bar leaves Edit, thumb and Reply to the card and keeps More when pinning is unavailable', () => {
   const f = fixture();
   assert.deepEqual(visible(f.menu), ['more']);
-  assert.deepEqual(Object.keys(f.menu.buttons), ['yes', 'no', 'update', 'full', 'pin', 'more', 'keep']);
+  assert.deepEqual(Object.keys(f.menu.buttons), ['reply', 'emoji', 'yes', 'no', 'update', 'full', 'pin', 'more', 'keep']);
   assert.ok(f.menu.editChoice(f.item, f.card));
   f.menu.act('reply');
   assert.equal(f.calls.at(-1)[0], 'reply');
 });
+test('1907 keep the touch bar in place through a press on the Chat parent link only', () => {
+  const { menu, doc } = fixture();
+  const echo = doc.createElement('button'), words = doc.createElement('span');
+  echo.className = 'reply-echo';
+  echo.append(words);
+  menu.touch = true;
+  assert.equal(menu.ownsControls(words), false);
+  echo.dataset.chatSide = 'peer';
+  assert.equal(menu.ownsControls(words), true);
+  assert.equal(menu.ownsControls(echo), true);
+  menu.touch = false;
+  assert.equal(menu.ownsControls(words), false);
+});
+
+test('1907 touch reserves the measured bar below either bubble, including at the viewport edge', () => {
+  const { menu, card, doc } = fixture();
+  doc.documentElement = { clientWidth: 390, clientHeight: 800 };
+  menu.touch = true;
+  menu.feedTop = () => 48;
+  menu.fitBar = () => 220;
+  menu.bar.offsetHeight = 52;
+  card.style.setProperty = (key, value) => { card.style[key] = value; };
+  card.style.removeProperty = key => { delete card.style[key]; };
+  const surface = { getBoundingClientRect: () => ({ top: 730, bottom: 772, left: 56, right: 334 }) };
+  card.querySelector = selector => selector === ':scope > .chat-surface' ? surface : null;
+  for (const [side, left] of [['peer', '56px'], ['own', '114px']]) {
+    card.dataset.chatBubble = side;
+    MessageMenu.prototype.place.call(menu);
+    assert.equal(menu.bar.style.left, left);
+    assert.equal(menu.bar.style.top, '776px');
+    assert.equal(card.style['--chat-bar-space'], '60px');
+  }
+  menu.touch = false;
+  MessageMenu.prototype.place.call(menu);
+  assert.equal(card.style['--chat-bar-space'], undefined);
+  assert.equal(menu.bar.style.top, '676px');
+
+  // Hover alone keeps the floating desktop position. The first click
+  // pins the bar below, including on a card already lit by the pointer.
+  menu.passages = { follow() {} };
+  menu.sizes = { observe() {}, disconnect() {} };
+  assert.equal(menu.pressOwnBubble(card), false);
+  MessageMenu.prototype.place.call(menu);
+  assert.equal(menu.bar.style.top, '776px');
+  assert.equal(card.style['--chat-bar-space'], '60px');
+  assert.equal(menu.pressOwnBubble(card, false), false);
+  assert.equal(menu.pressOwnBubble(card), true);
+  assert.equal(menu.lit, null);
+  assert.equal(menu.bar.hidden, true);
+  assert.equal(menu.pressOwnBubble(card), false);
+  menu.light(null);
+  menu.light(card);
+  assert.equal(menu.pressOwnBubble(card), false);
+  card.dataset.cardEdit = '';
+  menu.paintBar();
+  assert.equal(menu.bar.hidden, true);
+  delete card.dataset.cardEdit;
+  assert.equal(menu.pressOwnBubble(card), false);
+});
+
+test('1907 the shared bar offers Reply and emoji only on bubbles with those actions', () => {
+  const { menu, card, doc, calls } = fixture();
+  const reply = doc.createElement('button'), emoji = doc.createElement('button');
+  reply.className = 'message-card-reply';
+  emoji.className = 'emoji-add';
+  let pickerAnchor;
+  emoji.openPicker = anchor => { pickerAnchor = anchor; };
+  card.append(reply, emoji);
+  menu.paintBar();
+  assert.deepEqual(visible(menu), ['more']);
+  card.dataset.chatBubble = 'own';
+  menu.paintBar();
+  assert.deepEqual(visible(menu), ['reply', 'emoji', 'more']);
+  menu.buttons.reply.onclick();
+  assert.equal(calls.at(-1)[0], 'reply');
+  assert.equal(calls.at(-1)[2], card);
+  menu.buttons.emoji.onclick();
+  assert.equal(pickerAnchor, menu.buttons.emoji);
+  emoji.remove();
+  menu.paintBar();
+  assert.deepEqual(visible(menu), ['reply', 'more']);
+  card.append(emoji);
+  reply.remove();
+  menu.paintBar();
+  assert.deepEqual(visible(menu), ['emoji', 'more']);
+  card.append(reply);
+  menu.paintBar();
+  assert.deepEqual(visible(menu), ['reply', 'emoji', 'more']);
+  delete card.dataset.chatBubble;
+  menu.paintBar();
+  assert.deepEqual(visible(menu), ['more']);
+});
+
 test('1554 only clipped readable cards offer Show full message between Update and Pin', async () => {
   const { card, doc, item, menu } = fixture();
   let clipped = true;

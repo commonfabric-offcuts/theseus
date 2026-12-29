@@ -15,6 +15,7 @@ from aim_next import outcome_rules, work
 from aim_next.cli import _light_words
 from aim_next.outcome_rules import stands, unreadable
 from aim_next.work import WORK_WINDOW_MS
+from test_posting_fixtures import choices
 import test_store as fixtures
 
 MINUTE = 60 * 1000
@@ -277,7 +278,8 @@ class LightReadsCase(fixtures.StoreCase):
     def test_waiting_on_you_is_read_first_and_alone_so_a_failed_read_after_it_still_shows_it(self):
         self.topic("t1", "Speaker notes")
         self.now += MINUTE
-        message_id = self.post("agent-a", "t1", "Which order?", intent="ask", addressees=["owner"])
+        message_id = self.post("agent-a", "t1", "Which order?", intent="ask", addressees=["owner"],
+                               ask_wait=choices("Which order?", options=("Forward", "Reverse")))
         asked = self.now
         answer = self.stands()
         self.assertEqual(light(answer), ("waiting", {"kind": "asks", "count": 1}))

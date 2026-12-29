@@ -84,7 +84,7 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (at?.closest?.('.topic-knowledge, .topic-agent-roster') && at.matches?.('button, a[href], summary, [role="button"]')) return null;
   if (at?.closest?.('.message-window-reference') || at?.matches?.('.message-pop-out, .message-window button, .message-window a[href]')) return null;
   // Pinned cards and covers also own Return outside the message list.
-  if (at?.matches?.('.message-changes-toggle, .message-edit-history-button, .message-edit-history button')) return null;
+  if (at?.matches?.('.topic-pin-update, .message-changes-toggle, .message-edit-history-button, .message-edit-history button')) return null;
   if (at?.matches?.('.cover-actions button, .cover-actions a[href]')) return null;
   if (at?.matches?.('.dossier-cover summary, .dossier-cover a[href], .cover-example-button, .cover-settled-rule, .cover-wait-more') && host.contains(at)) return null;
   if (at?.matches?.('.cover-evidence-toggle, .dossier-source-status a[href], .dossier-source-status button') && host.contains(at)) return null;
@@ -95,6 +95,8 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (at?.matches?.('.archive-shelf-more, .kept-dossier-toast button, .tag-switch, .tag-switch-more, .rail-tag-clear')) return null;
   if (at?.matches?.('.open-dossiers-below, .topic-first-message')) return null;
   if (at?.matches?.('#rail [data-href], .ol-topic-more, .ol-tile, .ol-for-you, .rail-tile') && returnShown(at, doc)) return null;
+  // The rail holds focus here while rechecking access. Return must do nothing.
+  if (at?.matches?.('#things .rail-pins[data-verifying]') || at?.matches?.('#things .rail-pins > h3')) return null;
   if (at?.matches?.('#things button[data-open-dossier]') && !at.closest('[inert], [hidden]') &&
       (doc.documentElement.hasAttribute('data-things-open') || returnShown(at, doc))) return null;
   if (at?.matches?.('[data-card-image-control], .edit-echo-controls button, button[data-react="thumb"], button.ask-choice-close, button.ask-choice-reopen') &&

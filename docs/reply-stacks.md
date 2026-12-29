@@ -445,11 +445,51 @@ Its Record opens in the window, groups named exchanges and keeps a visible
 reading anchor in the window's scroller. A popped-out message window keeps
 its own Earlier replies control.
 
+In an open feed dossier, a message addressed to the reader stays whole until
+the reader folds it, individually or with Fold through. Reading, marking
+read, reacting and replying leave it whole. Messages by the reader, messages
+to everyone or to others, and withdrawn, removed or withheld messages keep
+their usual treatment. Folding the message returns it to the ordinary rules
+for runs, one-line rows and the Record.
+
+The feed checks the current addressees and personal folds on each draw. It
+keeps these cards out of folded runs and shows them even under a settled
+exchange. They do not enter the set of cards kept for the visit just because
+they address the reader. The rule is limited to paged topic and conversation
+feeds that supply `headerUnread`. Closing the dossier, viewing Only new,
+centering a dossier or using a separate dossier window turns the rule off.
+Dossiers beside the centered one also use their ordinary selection.
+
+An arrival still files read cards in the same order. In an open dossier the
+Record counts only the messages it hides. Opening it puts whole addressed
+replies in their time slots under their own exchange headings, including
+replies also held by a star or a note. When an arrival would file only addressed
+cards that must stay whole, it creates no new Record. A new reply to a
+settled exchange stays visible under its heading without expanding the other
+members. This also holds when the reply arrived in Chat or the reader
+switches to Chat and back. Chat keeps its own reply window. Folding the
+exchange or closing the dossier ends this exception for the live reply.
+The dossier keeps its earlier-replies row, and closing it shows
+the first and newest messages.
+An existing Record still updates. If the addressed replies leave it with
+nothing to hide, the “··· earlier replies” row still offers any older
+history waiting to load, even after starring and unstarring the last such reply.
+
+Sending a reply leaves the dossier open while it holds such a card. This
+also applies for the rest of this visit if an arrival reached the dossier
+while it held one. The extra visible cards can change whether the page
+defers the fold to hold the reading position. That layout decision must
+not change what happens on send.
+
 The visible reading position holds as those earlier cards fade for 140 ms
-and their space closes over 260 ms. The newest visible card in the dossier
-is the anchor when its top is in view. Otherwise the first visible item
-that stays on the page is the anchor. A reading gesture finishes the fold
-at the reader's current position. Reduced motion folds immediately.
+and their space closes over 260 ms. On a phone, when a reply arrives at
+a framed dossier whose opening is in view, the feed holds that opening
+through the redraw and fold. A held New line still takes priority. Elsewhere
+the newest visible card in the dossier is the anchor when its top is in
+view, followed by the first visible item that stays on the page. A reading
+gesture finishes the fold at the reader's current position. Scrolling to
+another row on a phone also releases the previous position, even without
+a touch event. Reduced motion folds immediately.
 Within 120 pixels of the bottom, an arriving card glides into view when
 the reader is free to follow. Once a newer arrival appears, the page stops
 following the earlier card. A card taller than the viewport lands at
@@ -546,6 +586,52 @@ uses the item ID, a wiki pin uses the wiki page ID (`kp-…`) and a Link pin
 uses the original sequence as a decimal string. All other pins use the message ID. Picture and file pins also keep `attachment_id` so two files
 on one message pin independently.
 
+The Pinned section of the right rail uses the same `topic_pins` response
+as the Feed. It lists only visible, local dossiers and messages in the open
+topic or Conversation. It disappears on an empty list or when the reader
+leaves the topic. The first eight rows are ordered by decreasing `pinned_ms`,
+with ties in reverse saved order. Show all expands the verified list locally.
+
+Each row shows the author and first words or dossier name on one line.
+Dossiers include `author_name`, `unread`, `waits` and optional `wait_counts`
+using the same rules as the open list. Opening one checks the current first
+unread message and falls back to the root. Message pins open the exact card.
+If both a dossier and its opening card are pinned, the later pin places the
+row and the dossier supplies its marks. A pinned reply keeps a separate row.
+Right-click offers Unpin on a single pin, or Unpin dossier and Unpin message
+for the pair. Each uses its own saved kind and ID and supports Undo.
+
+An actor `changes` read or actor window may include `pin_topic` for this
+reader's open topic. Core can then attach a boolean `pin_hit` to message,
+delivery and act changes. It checks current topic access and visible roots
+without adding message IDs to delivery keys. This includes acknowledgements
+from `topic.read_through`, even for unloaded replies. Reactions carry the
+same signal because adding or removing a thumb can answer or reopen an Ask.
+A private `has_attachment_pins` flag keeps edit notifications active while
+an edit temporarily hides the last pinned attachment. An edit session
+matches only the saved carrier. The Feed's live page
+identifies new replies without deliveries. A generic topic version alone
+does not refresh pins. A topic Knowledge change rechecks Wiki receipts
+on open message and dossier cards without fetching the pin list. A move
+or access change masks the old controls until the topic confirms its
+contents again.
+
+A batch and its Undo each publish one act change. Its `pin_hit` covers
+every affected root, regardless of the order of the targets. The same
+private window can return `pin_workspace` with the open topic ID when a
+saved outcome page, Wiki or Link changes. Core rechecks access on each
+page, including continuations. It matches deleted pages for Undo and
+compares saved Link addresses to catch aliases. No outcome resource IDs
+are added to the actor window. Other commits need no pin read.
+
+When several saved dossier pins share a root after a join, the root's
+own Unpin comes first. The menu names each other saved dossier using
+`joined_title`. Removing one leaves the others intact after a split.
+
+The older `rail_pins {limit?, cursor?}` view remains available to existing
+clients. It pages across readable topics and Conversations and returns
+`items`, `total` and `next_cursor`. The web rail no longer calls it.
+
 Unnamed dossiers and covers use the first readable line of the opening card
 as their title. A table line uses the words from its cells.
 
@@ -578,9 +664,11 @@ as their title. A table line uses the words from its cells.
   for a readable destination and carry no attachment name, size or content.
 - Notebook pages give the current title preview in `title` (up to 512
   characters, with `title_cut` for longer titles),
-  the first 160 characters in `excerpt`, the revision’s `edited_ms`, `revision`,
+  the first 160 characters of visible writing in `excerpt`, the revision’s `edited_ms`, `revision`,
   `scope_kind` (`topic` or `workspace`) and `scope_id`. A move within the
-  two eligible scopes follows the page. Deleted pages, pages moved out
+  two eligible scopes follows the page. The excerpt and expanded panel
+  omit valid card metadata outside code fences before clipping or counting
+  lines. If no writing remains, the tile keeps its title. Deleted pages, pages moved out
   of scope and pages the reader cannot read disappear.
 - Wiki pages give the current name in `title` (up to 512 characters), `title_cut`,
   the kind label in `page_kind` and the page’s original topic in `page_topic_id`.
@@ -628,10 +716,13 @@ and ×. On touch, hold the icon for the menu. Delete on a focused icon also
 unpins. Undo pins the item again at the end of the list if its kind and
 topic still permit it. A moved item cannot be pinned in its old topic.
 
-On a card, cover or picture written by another agent, the open panel’s
-**⋯** menu offers **Ask for update** above **Copy link**. A card or picture
-requests an edit to its message. A cover uses the same request as its
-footer. The panel shows the request status and updates in place.
+On a card, cover or picture written by another agent, the open panel offers
+**Ask for update** just left of **⋯** and inside that menu. Both controls
+share one request. A card or picture requests an edit to its message.
+A cover uses the same request as its footer. The button shows **Asked ·
+2:14 PM** with the request time and stays disabled until the update arrives.
+A failed send shows **Not sent · Try again**. Retrying an unconfirmed send
+uses the same operation. The panel updates in place.
 
 Pictures load when visible. When a newer image qualifies, the open panel,
 its viewer and **Copy link** follow it. The tile and **Unpin** still refer
@@ -849,6 +940,10 @@ their acts.
   cover stays there, with no duplicate reply. This also applies under a cover,
   under a quiet agent header and in the center dossier. A personal fold
   stays saved and applies again when the reply no longer needs to show whole.
+  Explicitly folding a displayed new reply keeps it in place and closes its
+  body to one line. A saved fold closes the body without another write.
+  A waiting Ask, a starred reply, a private note or an editor with writing
+  keeps its card whole. An empty reply editor can close with the fold.
   A read Ask stops qualifying when this reader answers or the sender withdraws
   it, even if another reader still needs to answer.
 
@@ -864,10 +959,14 @@ their acts.
   closed Record sits below the whole replies and previews the newest entry
   still hidden. When all entries show, only the Record label is needed.
   A newer reply replaces the previous latest if that previous reply was
-  already read and not starred. The reader's starred replies remain visible
-  in their chronological places in latest plus unread, including after a
-  reload; once the star is off, an older read reply hides again at the next
-  change of the stack's state, on coming back, or after a reload.
+  already read and not starred. A closed dossier, including a quiet header,
+  shows the reader's starred replies whole after unread and waiting cards,
+  oldest first. A reply in both groups shows once with the active cards.
+  On opening, each star shows in its place and the earlier replies line
+  counts only hidden messages. For stars outside the loaded page, Web reads
+  the named messages without opening the rest of history or advancing that
+  page's cursor. Once the star is off, an older read reply hides again at
+  the next change of the stack's state, on coming back, or after a reload.
   This uses that reader's existing acts, never another reader's stars.
   Opening an agent-only dossier to latest plus unread applies the same star rule.
   Coming back also returns off-screen fully open stacks to the partial view.
@@ -1013,9 +1112,14 @@ their acts.
   line, as a folded message reads but saying nothing of a fold, since none is
   made. The first message instead shows whole under its tab, or as its saved
   personal folded row (1101), so its drawn fold and Fold menu agree. The keys go on to the
-  first of them when they were on the row; a tap lights nothing, so on a phone
-  the dossier's tab still lights at its first tap and acts at the next, as on
-  any open dossier. A message the reader folded keeps
+  first of them when they were on the row. A tap on the row lights nothing.
+  In Cards on a phone, the first tap on an open dossier's tab selects it.
+  A second tap on that same tab folds it to latest and unread. Neither tap
+  lights the opening message. On the narrowest touch screens (up to 23rem)
+  the tab reserves a row below the details for the tools. The title and
+  earlier replies stay still when focus changes, and the count stays at
+  least 44 pixels wide and tall. The title, star and chevron keep their
+  own actions. A message the reader folded keeps
   its own row and a starred one shows whole. A press on a row (one tap on a
   phone) shows that message whole in its place, its images with it, and from
   there it opens in the Reader as any card does. Under Only new, which shows
@@ -1205,7 +1309,7 @@ taller than the window.
 
 ### The title bar and the message bar (item 473)
 
-The dossier's title bar puts its tools beside the tab, in this order:
+The dossier’s title bar offers these tools in order.
 
 - Reply focuses the cover's Ask field when available and otherwise opens a
   reply to the latest message. More offers the same action on a narrow page.
@@ -1231,10 +1335,13 @@ marks, action rows, separate Topic and Dossier starts, the offered
 destructive action and grouped key buttons. Rename stays on the pencil.
 
 The tools appear on hover, selection, focus and while More is open.
-They sit inside the folder’s right edge, beside the tab’s curved corner.
-With a mouse the tab reserves their space even when they are hidden.
-On touch the hidden tools take no space or taps. Selecting a dossier
-reveals them and shortens the title to fit. The keys still reach them.
+They usually sit beside the tab’s curved corner, inside the folder’s
+right edge. With a mouse the tab reserves their space even when they are
+hidden. On touch the hidden tools take no taps. Selecting a dossier
+usually shortens the title to fit them. On a touch screen up to 23rem
+wide, a full Cards tab reserves a row below the count and any New badge.
+Showing the tools leaves the title and messages in place. The keys still
+reach the tools.
 Renaming temporarily removes them. A single unframed message keeps
 its byline tools.
 
@@ -1245,10 +1352,9 @@ focusable so its status is readable, but pressing it sends nothing.
 Tab then reaches the dossier's messages (an open dossier's earlier-messages
 row first), and
 Shift-Tab goes back. Each button has an accessible name, a tooltip and
-a 44px square touch target. They stand in a row with the
-chevron, as a message bar's buttons stand with each other, so ← and → go along
-that row to the nearest control that way and past its end on to the pane
-beside, as from the messages.
+a 44px square touch target. The chevron and tools keep their keyboard
+order even when the tools sit below the title. The ← and → keys move
+between controls and past the end to the adjacent pane.
 ↑ and ↓ stay the messages' keys there.
 
 On a phone, selecting a dossier shows the available header tools.
@@ -1472,6 +1578,11 @@ lands, so the card shows what Core holds as they go. A read begun before it
 nothing; a failed read is read again as the page's reads are. The status line
 is left alone when something else has written on it since.
 
+If two tag refusals have the same wording, the notice shows that sentence
+once, even for different dossiers with the same title. Each attempt keeps
+its own operation. The sentence stays until a read that began after the
+last matching refusal lands, or the reader dismisses the notice.
+
 The other commands a person makes on a card, which the page does not send
 again itself (a 👍 or a go-ahead answer on the card's bar or a folded row,
 Mark unread or Mark read in its ⋯), say what Theseus answered the same way and
@@ -1661,7 +1772,7 @@ twin without judging it, as the rule for that case is still open (item 430).
 | a minted name, in Core: the coordinator once the first reply lands, two to five words, minted once, never over a typed name (cleared or not), a person's rename while the agent prepares its mint, not the coordinator's agent, the first agent with no coordinator, a whisper, a message that is not the first, an old name read unchanged | `tests/test_dossier_names.py` (`CoreCase`) |
 | the harness: `name_it` on the namer's delivery alone, the notice and `inbox` saying the mint once, a fake coordinator minting through `mint`, the hint after `reply`, a coordinator switched off told nothing while the first agent to reply is told and mints through the notice, `mint` refused after a person's rename | `tests/test_dossier_names.py` (`HarnessCase`, `NoticeCase`) |
 | one dossier, one stack: the branches of a dossier whose fork sits above the loaded page gathered under the oldest head with one name, one count and every reply oldest first; another dossier its own; a loaded first message unchanged; the fork, then the first message, loaded; the first message loaded and the fork not; the reader's own reply; a split not yet answered | `tests/ui_stack_order.test.mjs`, "the branches of one dossier whose fork sits above the loaded page are one stack …" |
-| what one stack never loses: folded, a gathered stack's head whole and each branch in view under a first message not loaded, read or not, not where it is loaded, a press on the head's words doing what it does on any card; a reply of the reader's own never the head while another branch can be, the oldest of the reader's own where all are; More's older messages of the stack shown last above it at its end newest first, whole at every level, outside the earlier-messages row, under the head the stack had, those of a dossier drawn higher up cards of their own where the button was, pressed again below the last such card too, that stack keeping its head, and the first message heading nothing so loaded | `tests/ui_stack_order.test.mjs`, "folded, a stack gathered under a first message the page has not loaded …", "a reply of the reader's own never heads a stack gathered …" and "older messages More filled a stack with …"; through the page's own More press, `tests/ui_inline_wiring.test.mjs`, "More messages shows the older messages of the dossier it fills where its button was …", "More messages shows every older message it loads where its button was, those of a dossier whose stack sits higher up too …" and "folded, a stack gathered under a first message not loaded shows its head's words …"; on the page, in Chrome, `tests/reader_live_native.mjs`, "live More messages shows the older messages where its button was", `tests/render_native.mjs`, "live rendering: every pill is as wide as its words …" and `tests/agent_colors_native.mjs`, "your own message keeps its own style when it arrives live and when More loads it"; at 320, 375 and 390 by a finger and on a laptop, light and dark, in Chrome and Safari's engine, `tests/stack_native.mjs`, "reading stacks Earlier messages fills the stack it was under with whole cards where the button was …", "reading stacks Earlier messages shows every older message it loads where the button was, those of a dossier whose stack sits higher up too …" and "reading stacks folded, a stack gathered under a first message above the page shows the words of the reply heading it …" |
+| what one stack never loses: folded, a gathered stack's head whole and each branch in view under a first message not loaded, read or not, not where it is loaded, a press on the head's words doing what it does on any card; a reply of the reader's own never the head while another branch can be, the oldest of the reader's own where all are; More's older messages of the stack shown last above it at its end newest first, whole at every level, outside the earlier-messages row, under the head the stack had, those of a dossier drawn higher up cards of their own where the button was, pressed again below the last such card too, that stack keeping its head, and the first message heading nothing so loaded | `tests/ui_stack_order.test.mjs`, "folded, a stack gathered under a first message the page has not loaded …", "a reply of the reader's own never heads a stack gathered …" and "older messages More filled a stack with …"; through the page's own More press, `tests/ui_inline_wiring_topics.test.mjs`, "More messages shows the older messages of the dossier it fills where its button was …", "More messages shows every older message it loads where its button was, those of a dossier whose stack sits higher up too …" and "folded, a stack gathered under a first message not loaded shows its head's words …"; on the page, in Chrome, `tests/reader_live_native.mjs`, "live More messages shows the older messages where its button was", `tests/render_native.mjs`, "live rendering: every pill is as wide as its words …" and `tests/agent_colors_native.mjs`, "your own message keeps its own style when it arrives live and when More loads it"; at 320, 375 and 390 by a finger and on a laptop, light and dark, in Chrome and Safari's engine, `tests/stack_native.mjs`, "reading stacks Earlier messages fills the stack it was under with whole cards where the button was …", "reading stacks Earlier messages shows every older message it loads where the button was, those of a dossier whose stack sits higher up too …" and "reading stacks folded, a stack gathered under a first message above the page shows the words of the reply heading it …" |
 | on the page: the dossier's minted name once, with its mark and its count, every loaded reply in its stack, another dossier above the page under its own first line, a loaded dossier as before, and Earlier messages pressed twice showing the fork and then the first message where the button was, the stack keeping its head and its name once, at 320, 375 and 390 by a finger and on a laptop, light and dark | in Chrome and Safari's engine, `tests/stack_native.mjs`, "reading stacks one dossier whose fork sits above the loaded page is one stack …" |
 | the dossier's place on its first message, its stack's head changing as the page holds more of it (`reheaded`), what the page keeps of it going to that head, a stack joined into a branch that does not head the one stack keeping its join line; a place on another message of the dossier, set before item 550, placing it while the first message carries none, whichever message heads its stack and whether or not it is loaded, the one set last winning, the first message's winning where both exist, a place in another dossier counting there alone | `tests/ui_stack_order.test.mjs`, "a dossier whose first message is above the page keeps the reader's place …", "a place the reader set on any message of a dossier …" and "a stack joined into a branch that is not the head's …"; the position's place and places, in Core, `tests/test_stack_aside.py` (`test_a_position_carries_the_readers_own_place_on_its_first_message_so_a_page_of_replies_keeps_it`, `test_a_position_carries_the_readers_own_places_on_the_dossiers_other_messages_the_most_recently_set_first`, `test_a_readers_listed_place_is_fenced_by_their_own_revisions_alone`) |
 | on the page: a dossier opened, its newest seven held as a reply arrives and its earlier-messages row opened, staying so as Earlier messages loads an older reply to its first message and then that first message, each where the button was and the stack keeping its head, at 320, 375 and 390 by a finger and on a laptop | in Chrome and Safari's engine, `tests/stack_native.mjs`, "reading stacks a dossier whose first message is above the page stays as the reader left it …" |
@@ -1691,11 +1802,11 @@ twin without judging it, as the rule for that case is still open (item 430).
 | Mark unread from a card's ⋯ that Theseus was too busy to take: said as busy with its card until the marks read again after it land | in Chrome and Safari's engine, `tests/stack_native.mjs`, "reading stacks Mark unread from a card's menu …" |
 | an act asked again that Core takes, the positions read after it failing: no longer said as not known, nor said again with a later act's words | in Chrome and Safari's engine, `tests/stack_native.mjs`, "reading stacks an act asked again that Core takes …" |
 | a busy 👍's line in the rail at a laptop's width and in the drawer at 320, 375 and 390, light and dark, and gone once its reactions read again land | in Chrome and Safari's engine, `tests/outcome_rail_native.mjs`, "rail a thumbs-up Theseus was too busy to take …" |
-| a 👍 or an answer, and the Reader's mark, say what Theseus answered, never a lost connection unless none answered | node units, `tests/ui_reactions.test.mjs` and `tests/ui_inline_wiring.test.mjs` ("… item 547") |
+| a 👍 or an answer, and the Reader's mark, say what Theseus answered, never a lost connection unless none answered | node units, `tests/ui_reactions.test.mjs` and `tests/ui_inline_wiring_session.test.mjs` ("… item 547") |
 | a busy star and a reply in doubt together, as on live: no notice over another, no hold on leaving, the star made once from the page that has gone | in Chrome and Safari's engine, `tests/outcome_rail_native.mjs`, "rail a star Theseus was too busy to take and a reply whose send is lost …" |
-| the title bar's glyphs: shown under the pointer or once selected by touch (hidden by touch, a press at ⋯ does not land on it, at 320, 375 and 390 pixels), named with their tooltips, 44px by touch, beside the tab and past its curved corner at 320, 375, 390 pixels (once selected the tab giving back at most what ⋯ needs) and on a laptop at 1280 and 761 (three) and 760 (⋯ alone), light and dark; none on a message on its own | `tests/stack_native.mjs`, "reading stacks the title bar shows Reply, Move below More and ⋯ …", in Chrome and Safari's engine |
-| the title bar's ⋯ on the folder: its right edge at or inside the folder's, clear of the tab's corner, 44px, the tab giving back no more than ⋯ needs, by touch at 390, 375 and 320 each way a touch shows it (a reply selected, the dossier selected, the dossier lit with the focus gone, ⋯'s menu open), and under the pointer at 1280 and 760, light and dark | `tests/stack_native.mjs`, "reading stacks the title bar's ⋯ sits on the folder's face …", in Chrome and Safari's engine |
-| hidden glyphs reserve nothing: at 320 by touch, at rest, a dossier's tab reaches its whole cap and an agent-only dossier's quiet row its end padding, each long name still cut off; once selected, ⋯ inside the row, nothing of the meta under it, the tab's name no wider than at rest | `tests/stack_native.mjs`, "reading stacks hidden title bar glyphs reserve nothing …", in Chrome and Safari's engine |
+| the title bar's glyphs: shown under the pointer or once selected by touch (hidden by touch, a press at ⋯ does not land on it, at 320, 375 and 390 pixels), named with their tooltips, 44px by touch, in a separate row inside a full Cards tab at 320 pixels, beside the tab and past its curved corner at 375 and 390 pixels and on a laptop at 1280 and 761 (three) and 760 (⋯ alone), light and dark; none on a message on its own | `tests/stack_native.mjs`, "reading stacks the title bar shows Reply, Move below More and ⋯ …", in Chrome and Safari's engine |
+| the title bar's ⋯ on the folder: its right edge at or inside the folder's, clear of the tab's corner, 44px, the tab giving back no more than ⋯ needs at 390 and 375 and keeping a row inside the tab at 320, each way a touch shows it (a reply selected, the dossier selected, the dossier lit with the focus gone, ⋯'s menu open), and under the pointer at 1280 and 760, light and dark | `tests/stack_native.mjs`, "reading stacks the title bar's ⋯ sits on the folder's face …", in Chrome and Safari's engine |
+| hidden glyphs take no title width at 320 by touch, at rest, a dossier's tab reaches its whole cap and an agent-only dossier's quiet row its end padding, each long name still cut off; once selected, ⋯ inside the row, nothing of the meta under it, the tab's name no wider than at rest | `tests/stack_native.mjs`, "reading stacks hidden title bar glyphs reserve nothing …", in Chrome and Safari's engine |
 | the title bar's room costs the tab nothing: head rows at 375 and 390 keep who began the dossier whole and an image mark where 88 showed it, and at 390 a dossier whose first message carries a picture alone, selected by touch, keeps its image mark and who began it whole beside its ⋯, light and dark | `tests/card_marks_native.mjs`, "head rows at …" and "picture-only head row at 390px …", in Chrome and Safari's engine |
 | ← and → on the title bar's glyphs go along its row (from ⋯ to Move below More, Reply and the chevron, and back, past ⋯ to the right rail) on a laptop, and from ⋯ to the chevron at 390, 375 and 320; ↓ from ⋯ goes on to the dossier's message below | `tests/stack_native.mjs`, "reading stacks ← and → on a dossier's title bar glyphs …", in Chrome and Safari's engine; `tests/outcome_rail_native.mjs`, "rail arrows on a topic and a Conversation …" (no arrow stays put where a control lies that way) |
 | the title bar's Reply, ⋯ (the first message's own menu), Move below More and Bring back, by pointer, touch and the keys; a reload finds order, name and folds as they were, every message in reach | `tests/stack_native.mjs`, "reading stacks the title bar's Reply opens the Reader …", in Chrome and Safari's engine |
@@ -1722,10 +1833,13 @@ A right swipe on its title bar (its head row, or the chevron) moves the
 dossier below More messages for you, on every device. Every message keeps
 its own fold gesture, the last one shown included, and so does a message
 placed on its own: it has no title bar, so a right swipe folds it where it
-was placed and moves nothing below More (item 472). The menu offers Move below More and Bring back above More,
-and so does the Reader's archive button beside the star, labelled with how
-many messages move with it, those of every stack drawn from the dossier
-(item 378, docs/reader.md);
+was placed and moves nothing below More (item 472). The menu and the Reader's
+archive button say "Archive dossier". Bring back includes a count when the
+current read proves the reader-visible total (item 378, docs/reader.md). Archived
+`stack_position` can carry `member_count` when Core already counted the
+canonical root, its visible replies and joined members. A position from a
+bounded window can omit that field. An unknown count leaves the action named
+"Bring back dossier".
 Command-Z undoes a move. The page's New message composer at rest sits just
 above More, under the last dossier shown above it (item 465). Existing unread messages and your own replies leave
 it there. A newer visible message from someone else brings it back for a person when it names them
@@ -2016,6 +2130,16 @@ row's revision and lets the act event refresh the lists. Quiet and Trash also
 include newer members already loaded in the feed. Quiet preserves unread
 marks. A jump can use the feed's loaded dossier without reading messages
 again.
+
+The Dock row's `activity_ms` is the send time of that same visible member.
+When the message predates saved send times, ordinary and tagged Dock rows
+omit the field and Calendar groups the row under “Date unavailable.”
+Calendar orders the loaded Dock rows by this date while continuing to load
+pages on demand with the ordinary Dock cursor. Sticky groups and row dates
+use the reader's local calendar. The browser remembers the reader's Calendar
+choice separately for each topic. A topic starts in Calendar when its Dock
+count reaches 20 before the reader makes a choice. This does not move
+dossiers in the feed or change their saved places.
 
 `topic_files_by_tag`, `topic_pages_by_tag` and `topic_links_by_tag` take
 `topic_id`, `name` and optional `limit` and `cursor`. The first page

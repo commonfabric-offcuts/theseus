@@ -82,10 +82,13 @@ test('1383 an Option wheel swipe in Single Dossier folds through the third messa
     gestureTarget: () => ({ found: { stack, section }, item: items[2], whole: false }),
     messages: () => messages, actsOf: id => ({ folded: folded.has(id) }),
     undos: [], settled() {}, say() {}, cardAct() {},
-    async act(kind, item, args, also) {
+    async act(kind, item, args, also, { committed }) {
       commands.push([kind, item.id]);
       for (const [id] of also) folded.add(id);
-      return { folds: also.map(([message_id]) => ({ message_id })) };
+      const result = { folds: also.map(([message_id]) => ({ message_id })) };
+      await Promise.resolve();
+      committed(result);
+      return result;
     },
     setFold(item, on) { if (on) folded.add(item.id); else folded.delete(item.id); },
   });

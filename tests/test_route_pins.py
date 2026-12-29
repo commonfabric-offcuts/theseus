@@ -12,6 +12,7 @@ import sys
 import unittest
 from unittest import mock
 
+from aim_next import journal
 from aim_next import Store, StoreError, initialize
 from aim_next import store as store_module
 from aim_next.authority import AuthorityError, GuardBusy
@@ -371,6 +372,8 @@ class RoutePinCase(effects.EffectCleanupCase):
         writer = sqlite3.connect(str(self.path), isolation_level=None)
         try:
             for begin, busy in (("BEGIN IMMEDIATE", False), ("BEGIN EXCLUSIVE", True)):
+                if busy:
+                    writer.execute("PRAGMA locking_mode=EXCLUSIVE")
                 writer.execute(begin)
                 try:
                     with effects.effect_connections() as seen:
@@ -483,21 +486,39 @@ class RoutePinCase(effects.EffectCleanupCase):
                     self.rejected(action, "ROUTE_PIN_INVALID")
             self.assertEqual(self.snapshot(), baseline)
 
+    def test_fenced_setup_preserves_authority_refusal_and_closes(self):
+        self.ready()
+        def change_mode(db, sql):
+            if sql == "PRAGMA synchronous=EXTRA":
+                self.path.chmod(0o644)
+
+        try:
+            with observed_connections(after=change_mode) as seen:
+                with self.assertRaises(AuthorityError) as caught:
+                    self.read()
+        finally:
+            self.path.chmod(0o600)
+        self.assertEqual(caught.exception.code, "AUTHORITY_CHANGED")
+        self.assertEqual([db.close_calls for db in seen["handles"]], [1])
+        self.fence_released()
+        self.assertEqual(self.read(), self.expected_pin())
+
     def test_read_durability_refusal_is_typed_after_cleanup(self):
         self.ready()
         baseline = self.snapshot()
         connect, originals = store_module._connect, []
 
-        def capture(path):
+        def capture(path, **kwargs):
             try:
-                return connect(path)
+                return connect(path, **kwargs)
             except StoreError as error:
                 originals.append(error)
                 raise
 
         db = sqlite3.connect(str(self.path), isolation_level=None)
         try:
-            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+            other = "delete" if journal.preferred() == "wal" else "wal"
+            self.assertEqual(db.execute("PRAGMA journal_mode=" + other).fetchone()[0], other)
         finally:
             db.close()
         try:
@@ -514,7 +535,7 @@ class RoutePinCase(effects.EffectCleanupCase):
         finally:
             db = sqlite3.connect(str(self.path), isolation_level=None)
             try:
-                self.assertEqual(db.execute("PRAGMA journal_mode=DELETE").fetchone()[0], "delete")
+                self.assertEqual(db.execute("PRAGMA journal_mode=" + journal.preferred()).fetchone()[0], journal.preferred())
             finally:
                 db.close()
         self.assertEqual(self.snapshot(), baseline)
@@ -583,7 +604,7 @@ class RoutePinCase(effects.EffectCleanupCase):
         self.assertEqual(self.snapshot(), baseline)
         self.assertEqual(self.read(), self.expected_pin())
 
-    def test_single_snapshot_blocks_actor_disable_between_checks(self):
+    def test_single_snapshot_is_stable_across_actor_disable_between_checks(self):
         self.ready()
         expected = self.expected_pin()
         writer = sqlite3.connect(str(self.path), isolation_level=None, timeout=0)
@@ -617,12 +638,16 @@ class RoutePinCase(effects.EffectCleanupCase):
             self.assertEqual(result, expected)
             self.assertEqual(len(attempts), 1)
             self.assertIn("COMMIT", trace)
-            self.assertEqual(attempts[0]["outcome"], "blocked", "actor disable must not commit between snapshot queries")
-            self.assertIn("locked", attempts[0]["error"])
-            self.assertEqual(enabled, 1)
-            writer.execute("BEGIN IMMEDIATE")
-            writer.execute("UPDATE actors SET enabled=0 WHERE id='agent-a'")
-            writer.commit()
+            if journal.preferred() == "wal":
+                self.assertEqual(attempts[0]["outcome"], "committed")
+                self.assertEqual(enabled, 0)
+            else:
+                self.assertEqual(attempts[0]["outcome"], "blocked")
+                self.assertIn("locked", attempts[0]["error"])
+                self.assertEqual(enabled, 1)
+                writer.execute("BEGIN IMMEDIATE")
+                writer.execute("UPDATE actors SET enabled=0 WHERE id='agent-a'")
+                writer.commit()
             self.assertEqual(self.sql("SELECT enabled FROM actors WHERE id='agent-a'"), [(0,)])
             self.rejected(self.read, "INVALID_ACTOR")
         finally:

@@ -47,9 +47,20 @@ export function markTools({field, tools, node, control, mac, errorId = 'card-lin
   const view = field.ownerDocument.defaultView;
   const highlights = view?.CSS?.highlights;
   const label = 'edit-link-label';
-  let pending;
+  let pending, jump;
+  function watchJump(dialog) {
+    // A second jump can open before the first dialog's queued close event.
+    jump?.removeEventListener('close', jumpClosed);
+    jump = dialog;
+    jump?.addEventListener('close', jumpClosed, {once:true});
+  }
+  function jumpClosed() {
+    watchJump(null);
+    if (!form.contains(field.ownerDocument.activeElement)) close(false);
+  }
   function close(refocus) {
     if (!pending) return;
+    watchJump(null);
     if (pending.highlight && highlights.get(label) === pending.highlight) highlights.delete(label);
     pending = null;
     clearError();
@@ -71,6 +82,10 @@ export function markTools({field, tools, node, control, mac, errorId = 'card-lin
   };
   form.addEventListener('focusout', event => {
     if (!pending || form.contains(event.relatedTarget)) return;
+    // The jump sheet returns focus here on Escape. showModal can blur the
+    // address before the browser has chosen a relatedTarget.
+    const dialog = field.ownerDocument.querySelector('dialog.desktop-jump[open]');
+    if (dialog) return watchJump(dialog);
     close(false);
     // A press on the card background can focus the card itself. Wait for
     // that focus change to finish and leave other controls alone.

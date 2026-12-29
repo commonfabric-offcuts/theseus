@@ -98,12 +98,13 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8'),body=source.match(/^function updateStatus\(state\) \{[\s\S]*?^\}/m)?.[0];
  const paint=source.match(/^function paintUpdateNotice\(\) \{[\s\S]*?^\}/m)?.[0];
  const fence=source.match(/^function fenceForYou\(\) \{[\s\S]*?^\}/m)?.[0];assert.ok(body&&fence&&paint);
- let reconnects=0, clearedDossiers=0, closedAgentCard=0, clearedImageWindows=0, clearedNotebookWindows=0, clearedArchiveFlights=0, fencedForYou=0;
+ let reconnects=0, clearedDossiers=0, closedAgentCard=0, clearedImageWindows=0, clearedNotebookWindows=0, clearedArchiveFlights=0, fencedForYou=0, dismissedJump=0;
  const chip=get('phone-for-you');chip.hidden=false;
  const releaseToasts = { gap: null, updates(text) { this.text = text; } };
  const scope={$:get,showLineVisibility,freshness:{stopped:false},updateState:null,updatesLagging:false,reconnectRetried:null,listAccessEpoch:0,releaseToasts,
   paintPhoneForYou() {},
   dossierHeads:null,views:null,reader:null,openDossiers:{clear:()=>clearedDossiers++},run:fn=>fn(),reconnect:()=>reconnects++,
+  desktopJump:{dismiss:()=>dismissedJump++},
   closeWindowAgentCard:()=>closedAgentCard++,imageWindows:{clear:()=>clearedImageWindows++},
   notebookWindows:{clear:()=>clearedNotebookWindows++},forYouWindow:{fence:()=>fencedForYou++},stackFeed:{cancelArchiveFlights:()=>clearedArchiveFlights++}};
  const update=vm.runInNewContext([fence,paint,body,'updateStatus'].join('\n'),scope);
@@ -115,6 +116,7 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  assert.equal(reconnects,1,'underlying recovery still runs after presentation is closed');
  assert.equal(clearedDossiers,1,'authority loss clears the roster even if the update notice was closed');
  assert.equal(closedAgentCard,1,'the authority fence closes open agent details');
+ assert.equal(dismissedJump,1,'the authority fence closes the jump sheet');
  assert.equal(clearedImageWindows,1,'the authority fence clears open images');
  assert.equal(clearedNotebookWindows,1,'the authority fence clears open Notebook pages');
  assert.equal(clearedArchiveFlights,1,'the authority fence clears flying dossier copies');

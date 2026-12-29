@@ -262,8 +262,8 @@ class SeatCase(unittest.TestCase):
         self.rejected(code='SEATS_SNAPSHOT_STALE');self.assertFalse(self.output().exists())
         with sqlite3.connect(str(self.store.path)) as db:db.execute('UPDATE metadata SET value=? WHERE key=?',(entry['control_bytes'],'hosted_control.v1:managed-a'))
         statements=[];connect=seats._connect
-        def traced(path):
-            db,facts=connect(path);db.set_trace_callback(statements.append);return db,facts
+        def traced(path, **kwargs):
+            db,facts=connect(path, **kwargs);db.set_trace_callback(statements.append);return db,facts
         with mock.patch.object(seats,'_connect',side_effect=traced):self.call()
         self.assertTrue(any('substr(CAST(role AS BLOB)' in q for q in statements));self.assertTrue(any('substr(CAST(plan AS BLOB)' in q for q in statements))
         self.assertFalse(any(q.startswith(('INSERT','UPDATE','DELETE','BEGIN IMMEDIATE','COMMIT')) for q in statements))
@@ -340,7 +340,7 @@ class SeatCase(unittest.TestCase):
 
     def test_manifest_failure_confirms_connections_closed_and_retains_partial(self):
         connect=seats._connect;write=io.write_record;connections=[]
-        def traced(path):answer=connect(path);connections.append(answer[0]);return answer
+        def traced(path, **kwargs):answer=connect(path, **kwargs);connections.append(answer[0]);return answer
         def fail(path,value,*args):
             for db in connections:
                 with self.assertRaises(sqlite3.ProgrammingError):db.execute('SELECT 1')

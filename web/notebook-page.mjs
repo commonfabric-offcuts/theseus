@@ -1,7 +1,7 @@
 import { keepOnEscape } from './keep-on-escape.mjs';
 import { revealSelection } from './reveal.mjs';
 import { CardTextProjection, cardTextValue } from './notebook-card-text.mjs';
-import { stripDetails } from './card-details.mjs';
+import { cardDetails, stripDetails } from './card-details.mjs';
 import { pageLink } from './links.mjs';
 import { copyText, openMessageMenu, sayOn, unsay } from './message-menu.mjs';
 import { showGlyph } from './glyphs.mjs';
@@ -383,7 +383,7 @@ export class NotebookPage extends DeckPage {
         if(!this.refreshOwed){this.refreshOwed=true;this.writing.running.finally(()=>{this.refreshOwed=false;if(!this.writing.closed)this.load().catch(error=>{this.writing.error=error.message;this.writingChanged();});});}
         return true;
       }
-      if(this.writing.pending&&!this.writing.running)await this.writing.flush();
+      if(this.writing.pending&&!this.writing.running)await this.writing.flush({automatic:true});
       const ownNotebook=this.writing.base?.own?this.writing.pageState?.relevant_versions?.notebook:null;
       if(Number.isSafeInteger(ownNotebook)&&(this.notebook===null||ownNotebook>this.notebook))this.notebook=ownNotebook;
       if(!this.writing.base){
@@ -525,7 +525,7 @@ export class NotebookPage extends DeckPage {
       const text = drawnText(words);
       if (text === undefined) continue;
       if (drawnRevision(words) !== revision) formatWords(words, text,
-        { copyFences: true, editableCode: !this.readOnly, interactiveHTML: true, revision });
+        { copyFences: true, editableCode: !this.readOnly, interactiveHTML: true, preservePlainBreaks: true, revision });
       const title = row.querySelector(':scope > .deck-title');
       const heading = `${'#'.repeat(card.depth + 2)}${card.title ? ' ' + card.title : ''}`;
       const whole = heading + (text ? '\n\n' + text : '');
@@ -642,7 +642,7 @@ export class NotebookPage extends DeckPage {
     this.textImages?.close();
     this.endTextSession();
     this.text.blur();
-    this.writing.flush();
+    this.writing.flush({automatic:true});
   }
   textHistory(direction) {
     if(this.readOnly||!this.writing||!this.textSeen)return;
@@ -724,7 +724,7 @@ export class NotebookPage extends DeckPage {
       this.finish({discard});
       if (discard) this.save();
     }
-    this.writing.flush();
+    this.writing.flush({automatic:true});
   }
   open(editing) {
     this.stopCaret?.(); this.stopCaret = null;
@@ -794,13 +794,26 @@ export class NotebookPage extends DeckPage {
   edit(...args) { if (!refuseUnavailableWriting(this)) return super.edit(...args); }
   start(...args) { if (!refuseUnavailableWriting(this)) return super.start(...args); }
   // The composer's Note uses the Cards + act and the same revision/journal
-  // stream. The job remembers only its already-applied act, never a second
-  // save envelope: an uncertain answer retries NotebookWriting's exact one.
+  // stream. Remember which save belongs to this act. Only NotebookWriting
+  // holds the envelope, including when the sheet is hidden behind the composer.
   async appendNote(job) {
     const w = this.writing;
-    if (job.applied && w?.refusalCode) await w.retry();
+    const hasCard = body => job.card && body && parseDeck(body).cards.some(card => cardDetails(card.words).id === job.card);
+    const saveNote = () => {
+      if (w.running || w.pending || !hasCard(w.value.body)) return;
+      // flush freezes the envelope synchronously. Never adopt whichever
+      // operation happens to be pending after waiting for the network.
+      const saving = w.flush();
+      if (hasCard(w.pending?.args.body)) job.saveOperation = w.pending.operation_id;
+      return saving;
+    };
     if (!job.applied) {
       if (!w || this.unavailable || !await w.refresh()) throw Error(this.unavailable || w?.error || 'This Notebook page is no longer available.');
+      // A save may have started during the read. A previous read error
+      // alone cannot block this successful refresh at the same revision.
+      if (w.running || w.pending || w.saveRefusal || w.journalError) {
+        throw Error(w.saveRefusal || w.journalError || w.error || 'Finish saving the page before adding a Note.');
+      }
       const scope = w.pageState?.owner_scope ?? w.base?.source.owner_scope;
       if (!this.cardWritable() || scope?.kind !== job.scope.kind || scope?.id !== job.scope.id) throw Error('This Notebook page is no longer available for writing.');
       if (this.asking?.sending) throw Error('Finish sending the card’s question before adding a Note.');
@@ -812,9 +825,19 @@ export class NotebookPage extends DeckPage {
       if (!this.act({ kind: 'add', after: last < 0 ? null : cardText(this.deck.cards[last]), text: job.cardWords, depth: 0, near: last })) throw Error('The card could not be added. Your writing is kept.');
       job.applied = true;
       job.card = this.ensureCardId(this.cardRef(this.picked));
+      await saveNote();
+    } else if (job.saveOperation && job.saveOperation === w.refusalOperation) {
+      await w.retry(saveNote);
+    } else if (job.saveOperation && job.saveOperation === w.pending?.operation_id && hasCard(w.pending.args.body)) {
+      // Retry adding card is explicit. An open page may still need the
+      // receipt lookup that a hidden sheet performed during load().
+      if (w.checkRequired) await w.flush();
+      if (!w.checkRequired && job.saveOperation === w.pending?.operation_id) await w.flush();
+      if (!w.error && w.dirty) await this.saveCardChange();
+    } else {
+      await this.saveCardChange();
     }
-    await this.saveCardChange();
-    if (!job.card || w.pending || w.dirty || w.conflict || w.error || w.journalError || w.deleted || w.closed) throw Error(w.error || w.journalError || 'The added card is not confirmed yet. Your writing is kept.');
+    if (!hasCard(w.base?.content.body) || w.pending || w.dirty || w.conflict || w.error || w.journalError || w.deleted || w.closed) throw Error(w.error || w.journalError || 'The added card is not confirmed yet. Your writing is kept.');
   }
   undo() {
     if (refuseUnavailableWriting(this)) return;
@@ -1018,11 +1041,18 @@ export class NotebookPage extends DeckPage {
   }
   key(event) {
     if (this.keyScope && !this.keyScope(event.target)) return;
+    const cardEditor = event.target === this.editing?.field;
+    const quoteKey = cardEditor && event.key === 'Enter' &&
+      !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
     // Even an empty Notebook editor owns its caret arrows. Keep an unused
     // key from reaching the window's spatial fallback; leave its native
     // text action and the editor's own key handling intact.
-    if (event.key.startsWith('Arrow') && (event.target === this.editing?.field ||
-        this.mode === 'text' && event.target === this.text)) event.stopPropagation?.();
+    if (cardEditor || this.mode === 'text' && event.target === this.text) {
+      if (event.key.startsWith('Arrow')) event.stopPropagation?.();
+      // Leave Tab to the browser while paused. Escape and quoting confirmed
+      // card text with plain Return still work without write permission.
+      if (this.readOnly && event.key !== 'Escape' && !quoteKey) return;
+    }
     const picker=this.mode==='text'?this.textImages:this.cardImages;
     if(event.target===picker?.field&&picker.key(event))return;
     if(this.mode==='text') {
@@ -1048,13 +1078,12 @@ export class NotebookPage extends DeckPage {
         }
         return;
       }
-      if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='s'){event.preventDefault();this.writing?.flush();}
+      if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='s'){event.preventDefault();this.writing?.flush({automatic:true});}
       return;
     }
     if(!this.host.hidden && !event.defaultPrevented && !event.isComposing && event.keyCode!==229 &&
         !this.editing?.history?.composing && !this.editing?.history?.composition && !this.editing?.history?.closed &&
-        event.target===this.editing?.field && event.key==='Enter' &&
-        !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+        quoteKey &&
         event.target.value.slice(event.target.selectionStart,event.target.selectionEnd).trim()) {
       event.preventDefault();this.editing.history?.breakTyping();return this.quoteEditorSelection();
     }
@@ -1109,7 +1138,7 @@ export class NotebookPage extends DeckPage {
     this.textTools?.paint();this.editing?.tools?.paint();
     this.host.classList.toggle('deck-read-only',this.readOnly);
     this.paintDraft();
-    const changed=w.conflict;
+    const changed=w.pending ? null : w.conflict;
     this.conflictPanel.hidden=!changed;
     if(changed && this.conflictRevision!==changed.revision) {
       this.conflictRevision=changed.revision;
@@ -1128,10 +1157,17 @@ export class NotebookPage extends DeckPage {
     // A card's image as it now stands: shown from this device while it uploads, then from Core.
     for(const figure of this.list.querySelectorAll('.deck-image'))this.picture(figure,cardImages(figure.dataset.cardImage).images[0]);
     if(this.unavailable)this.say(this.unavailable,'attention');
-    else if(w.journalError)this.say('Device copy unavailable: '+w.journalError+'. Keep this page open.','attention',()=>w.flush());
+    else if(w.journalError)this.say('Device copy unavailable: '+w.journalError+'. Keep this page open.','attention',
+      w.checkRequired ? {label:'Check again',act:()=>w.flush()} : ()=>w.flush());
     else if(this.imageError)this.say(this.imageError,'attention');
     else if(w.readOnly)this.say(w.error??'Writing is paused. Your words are kept on this device.','attention',()=>w.retry());
-    else if(w.error)this.say(w.error,'attention',()=>w.flush());
+    else if(w.error && w.pending && w.conflict)this.say(w.checkRequired
+      ? 'Your writing conflicts with a save that hasn’t been confirmed.'
+      : 'Your writing conflicts with an unsaved change. Retry that change first.',
+      'attention',{label:w.checkRequired ? 'Check again' : 'Try again',act:()=>w.flush()});
+    else if(w.error && w.checkRequired)this.say('Save unconfirmed. Your writing is kept on this device.',
+      'attention',{label:'Check again',act:()=>w.flush()});
+    else if(w.error && !changed)this.say(w.error,'attention',()=>w.flush());
     else if(changed)this.say('Your writing is kept on this device. Review the changed page.','attention');
     else if(w.images.some(i=>!i.removed&&i.error))this.say('An image needs attention. Your words are kept.','attention');
     else if(w.images.some(i=>!i.removed&&!i.associated))this.say('Uploading image…','saving');
@@ -1233,7 +1269,8 @@ export class NotebookPage extends DeckPage {
       if(save)this.focusAfterRename();else this.more.focus({preventScroll:true});
     }
     if(save){
-      await w.flush();
+      // Blur and window close also finish an unchanged title. Neither is a retry.
+      await w.flush({automatic:true});
       // A completed save may update this page, but never focus a page which
       // the person left or displace a newly opened title input.
       if(this.writing===w&&!w.closed&&!this.detached&&!this.listening.signal.aborted&&!this.renameSeen)this.sync();

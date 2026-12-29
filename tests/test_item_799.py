@@ -4,6 +4,7 @@ import json
 import sys
 import unittest
 
+from aim_next import journal
 import reader_fixture as fixtures
 
 
@@ -45,7 +46,7 @@ class Item799Preflight(fixtures.ReaderCase):
         self.assertEqual(private['error']['code'], 'FORBIDDEN')
         self.assertEqual(private['error'], missing['error'])
         runtime = self.store.view('owner', 'capabilities', {})['runtime']
-        self.assertEqual([runtime[k] for k in ['journal_mode', 'synchronous', 'fullfsync', 'foreign_keys']], ['delete', 3, 1, 1])
+        self.assertEqual([runtime[k] for k in ['journal_mode', 'synchronous', 'fullfsync', 'foreign_keys']], [journal.preferred(), 3, 1, 1])
         print(json.dumps({'receipts': receipts, 'root': root, 'reply': reply,
                           'loaded_count': len(latest['items']), 'cursor': latest['next_cursor'],
                           'source_revision': revised['items'][0]['revision'], 'privacy': private['error']['code'],
