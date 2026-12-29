@@ -16,9 +16,25 @@ export function bubbleReply(item) {
       item.question || item.options?.length || !item.body || item.body.length > 1200) return false;
   const cached = parsed.get(item);
   if (cached?.body === item.body) return cached.short;
-  const short = Array.from(item.body).length <= 600 && plain(parseBlocks(item.body));
-  parsed.set(item, { body: item.body, short });
+  const blocks = Array.from(item.body).length <= 600 ? parseBlocks(item.body) : null;
+  const short = blocks !== null && plain(blocks);
+  const quote = short && blocks.length > 1 && blocks[0].kind === 'quote' ? blocks[0].words.text : null;
+  parsed.set(item, { body: item.body, short, quote });
   return short;
+}
+
+// Use the same parsed first block as the bubble. A saved passage can
+// outlive an edit to its parent. Never hide it behind unrelated words.
+export function chatParentQuote(item, parent) {
+  if (!bubbleReply(item)) return null;
+  const { quote } = parsed.get(item), basis = item.reply_basis;
+  if (!quote?.trim()) return null;
+  if (basis) {
+    if (basis.source?.id !== item.reply_to || basis.excerpt !== quote) return null;
+    // The loaded parent can be just a preview of the cited revision.
+    if (parent?.preview && parent.revision && parent.revision === basis.source.revision) return quote;
+  }
+  return (parent?.body ?? item.reply_to_excerpt)?.includes(quote) ? quote : null;
 }
 
 // The owner decides the side. A change of owner or credited writer needs

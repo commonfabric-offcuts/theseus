@@ -3991,6 +3991,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   --chat-width:68%;
   --chat-editor-ink:var(--ink); /* Capture the sheet ink before own-message changes it. */
   --chat-gutter:2.25rem;
+  --chat-pointer-gap:.3rem;
   /* Leave three rem beyond the opposite face, even for a full line. */
   --chat-max:min(var(--chat-width),100% - 2 * var(--chat-gutter) - 3rem);
 }
@@ -3999,17 +4000,22 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   margin-inline:var(--chat-gutter);
   width:fit-content;
   max-width:var(--chat-max);
-  padding:.25rem .8rem;
+  padding:.3rem .75rem;
   min-height:2rem;
-  color:var(--stack-meta-ink);
-  background:transparent;
-  border:1px solid color-mix(in srgb,var(--stack-folder-ink) 45%,transparent);
-  border-radius:1.15rem;
-  &[data-chat-parent=own] { border-color:color-mix(in srgb,var(--dm-own) 60%,var(--stack-folder-ink)); }
+  color:var(--stack-folder-ink);
+  font-size:.76rem;
+  font-style:italic;
+  background:rgb(0 0 0 / .18);
+  :root[data-look=black] & { background:rgb(0 0 0 / .28); }
+  box-shadow:inset 0 1px 3px rgb(0 0 0 / .55), inset 0 -1px 0 rgb(255 255 255 / .05);
+  border-radius:.55rem;
   &[data-chat-side=own] { align-self:flex-end; margin-inline-end:0; }
   /* A withdrawal or an empty excerpt must still have a visible label. */
   &[data-echo-words] > .reply-echo-heading { display:none; }
-  &:hover { background:var(--stack-read-hover); }
+  &:is(:hover,:focus-visible) { text-decoration:underline; text-underline-offset:.15em; }
+  &:focus-visible { outline:none; text-decoration-thickness:2px; }
+  & + [data-id][data-chat-bubble], & + .message-fold { margin-top:var(--chat-pointer-gap); }
+  & + .message-fold > [data-chat-bubble] { margin-top:0; }
 }
 @media (max-width:760px) {
   #messages .reply-stack[data-view=chat] > .stack-replies { --chat-width:80%; }
@@ -4078,6 +4084,22 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   /* The first visible reply shares the Cards landing position. */
   & + [data-chat-bubble] { margin-top:.55rem; }
   &:is([data-chat-run=middle],[data-chat-run=last]) { margin-top:2px; }
+  /* Span the variable-height credit and the bubble's top padding. The
+     thread sits behind the surface, inside the near edge of its grid. */
+  &[data-reply-echo]::after {
+    content:"";
+    position:absolute;
+    grid-column:2 / 5;
+    grid-row:1 / words;
+    inset-block:calc(-1 * var(--chat-pointer-gap)) 0;
+    inset-inline-start:.5rem;
+    width:1.5px;
+    background:color-mix(in srgb,var(--stack-folder-ink) 60%,transparent);
+    pointer-events:none;
+    z-index:-2;
+  }
+  &[data-reply-echo][data-chat-bubble=own]::after { inset-inline:auto .5rem; }
+  &[data-reply-echo=quote] > .message-preview > .md-quote:first-child { display:none; }
   &.lit:not([data-card-edit]) { --chat-tools:var(--chat-bar-space,0px); }
   & > .chat-surface {
     position:absolute;
