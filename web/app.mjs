@@ -5454,6 +5454,12 @@ function paintDossierSourceStatus() {
   }
   for (const line of stale) line.remove();
 }
+// The Dock may still hold the old opening words while a withdrawal refills it.
+function dossierReplyTitle(feed, root, source) {
+  return feed.dossierName(root) || source.dossier?.name?.text ||
+    (source.dossier?.first?.own_withdrawn || ownWithdrawnQuestion(source, bootstrap.actor)
+      ? 'Dossier' : openDossiers?.titleOf(root) || dossierPreview(source, { viewer: bootstrap.actor }));
+}
 function registerOneDossierWorkflow(view) {
   const feed = feedOf(), owner = registry, composer = inline, replies = cardReplies, topicId = topic.id;
   const target = () => !retired && registry === owner && topic?.id === topicId &&
@@ -5581,7 +5587,7 @@ function registerOneDossierWorkflow(view) {
         resting = field.value === '' && reply.editor?.draft?.attachments?.length === 0;
         // The reply can open before the dock loads. Keep the name through
         // subsequent composer paints without putting it in the empty field.
-        const title = openDossiers?.titleOf(root) || feed.dossierName(root) || dossierPreview(p.source, { viewer: bootstrap.actor });
+        const title = dossierReplyTitle(feed, root, p.source);
         reply.callbacks.replyLabel = title ? `Reply in ${title}` : 'Write a reply';
         field.placeholder = 'Write a reply…';
         field.setAttribute('aria-label', reply.callbacks.replyLabel);
@@ -9359,11 +9365,14 @@ function learnQuestionWithdrawal({ message_id, withdrawal }) {
   }
   // The open Reader may be showing a reply even when its root is off-page.
   const p = registry.current;
-  if (source?.dossier?.root_id === message_id && withdrawal.by === bootstrap.actor) {
-    if (source.dossier.first) source.dossier.first.own_withdrawn = true;
-    if (p.dossierPosition?.root_id === message_id && !p.dossierPosition.name) {
+  if ((p?.dossierPosition?.root_id ?? source?.dossier?.root_id) === message_id && withdrawal.by === bootstrap.actor) {
+    // A pending exact opening read can predate the withdrawal. The acts
+    // refresh will confirm placement again, including a later join or name.
+    ++dossierRead;
+    if (source.dossier?.root_id === message_id && source.dossier.first) source.dossier.first.own_withdrawn = true;
+    if (p.dossierPosition && !p.dossierPosition.name) {
       p.dossierTitleFrom = null;
-      p.dossierName = p.dossierPosition.has_other_messages ? 'Dossier' : null;
+      p.dossierName = p.dossierPosition.has_other_messages || message_id !== source.source_ref.id ? 'Dossier' : null;
     }
     paintReaderTitle();
   }
@@ -11935,7 +11944,8 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       if (key.startsWith('withdrawal:')) {
         const id = key.slice('withdrawal:'.length);
         const source = registry.current?.source;
-        if (!views.messages.has(id) && !dossierHeads?.records.has(id) && source?.source_ref?.id !== id) {
+        const readerRoot = registry.current?.dossierPosition?.root_id ?? source?.dossier?.root_id;
+        if (!views.messages.has(id) && !dossierHeads?.records.has(id) && source?.source_ref?.id !== id && readerRoot !== id) {
           // An off-page reply can still supply a picture to a loaded cover.
           const messages = feedMessages();
           const fromSource = cover => cover?.hero?.message_id === id || cover?.payload?.message_id === id;

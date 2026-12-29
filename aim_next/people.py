@@ -173,7 +173,7 @@ def _person_previews(db, actor, ids):
         "SELECT m.id," + revision() + " AS revision," + OWN_WITHDRAWN_ASK + " AS own_withdrawn,"
         "CASE WHEN gone.kind IS NULL THEN "
         + words(chars=1025, plain=True) + " ELSE '' END AS body,"
-        " (SELECT substr(CAST(json_extract(a.value,'$.text') AS BLOB),1,1025) FROM message_acts a"
+        " (SELECT substr(CAST(json_extract(a.value,'$.name') AS BLOB),1,1025) FROM message_acts a"
         " WHERE a.message_id=m.id AND a.kind='name' AND a.owner='' ORDER BY a.revision DESC LIMIT 1) AS name "
         "FROM json_each(:ids) wanted CROSS JOIN messages m ON m.id=wanted.value "
         "LEFT JOIN message_removals gone ON gone.message_id=m.id WHERE " + VISIBLE,

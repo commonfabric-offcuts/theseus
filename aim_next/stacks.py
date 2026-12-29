@@ -61,7 +61,7 @@ from .delivery import _now_ms
 from .dossier_attachment_titles import AttachmentTitles, wordless_sql
 from .whispers import VISIBLE, visible
 from .message_edit import current_words, words, words_at, withheld
-from .withdrawal import OWN_WITHDRAWN_ASK
+from .withdrawal import OWN_WITHDRAWN_ASK, dossier_excerpt_sql
 from .topic_reading import message_key, sent_to_person, unread_delivery, unread_groups
 from .marks import MARKED_BY_MESSAGE
 from . import cover_values, dossier_defaults, dossier_order, media_removal
@@ -1926,7 +1926,7 @@ class Stacks:
         # before checking for restores, removed roots or changed ancestry.
         budget = limit * 4
         candidates = db.execute(
-            "SELECT a.id AS trash_id,a.message_id,a.revision," + words("m", chars=160) + " AS excerpt,"
+            "SELECT a.id AS trash_id,a.message_id,a.revision," + dossier_excerpt_sql() + " AS excerpt,"
             "coalesce(json_extract(n.value,'$.name'),'') AS name,"
             "coalesce(json_extract(s.value,'$.starred'),0) AS starred,coalesce(s.revision,0) AS star_revision,"
             "(a.revision=(SELECT max(b.revision) FROM message_acts b "

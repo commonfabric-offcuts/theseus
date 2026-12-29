@@ -22,6 +22,12 @@ WITHDRAWAL_DOWN = ("DROP TABLE message_withdrawals",)
 WITHDRAWAL_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM message_withdrawals)"
 
 
+def dossier_excerpt_sql():
+    """The archive, tagged and Trash lists use this excerpt only as a fallback title."""
+    from .message_edit import words
+    return "CASE WHEN " + OWN_WITHDRAWN_ASK + " THEN '' ELSE " + words("m", chars=160) + " END"
+
+
 def withdrawn(db, message_id):
     row = db.execute("SELECT by,at_ms FROM message_withdrawals WHERE message_id=?", (message_id,)).fetchone()
     if not row:

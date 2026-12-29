@@ -44,6 +44,7 @@ async function check(width, look) {
     const args = new URLSearchParams({ topic: topic_id, ...(message ? { message, land: 'dossier' } : {}) });
     await page.goto(origin + '/?' + args);
     await page.locator('body[data-ready=true]').waitFor();
+    assert.equal(await page.locator('html').getAttribute('data-look'), look);
     await page.evaluate(() => document.fonts.ready);
     report.served ??= await verifyPencilBuild(page, build);
   };
@@ -88,13 +89,20 @@ async function check(width, look) {
       return text;
     };
     const inspect = async (phase, expected) => {
-      await open(origin, reply);
+      await open(origin, root);
       const row = report.labels[phase] = {};
       row.feed = await title(section().locator('.stack-head .stack-name').first());
       assert.equal(await section().locator('.message-card[data-id="' + root + '"]:visible').count(), 0);
       await shot(phase + '-feed');
-      const forYou = await api.view('for_you', { workspace_id: 'w1', window: true });
-      row.forYou = forYou.items.find(item => item.root_id === root).title;
+      const panel = page.locator(phone ? '#for-you-sheet[open]' : '.for-you-window');
+      const trigger = phone ? page.locator('#phone-for-you') : panel.locator('.floating-window-title');
+      const label = panel.locator('.for-you-list-row[data-dossier="' + root + '"] .for-you-dossier-name');
+      if (!await label.isVisible()) await trigger.click();
+      row.forYou = await title(label);
+      await shot(phase + '-for-you');
+      await (phone ? panel.locator('.for-you-sheet-close') : trigger).click();
+      await label.waitFor({ state: 'hidden' });
+      assert.equal(await page.getByText('Name the canonical root of a dossier in this topic').count(), 0);
       const button = page.locator('#open-dossiers-count:visible, .pinned-dock-button:visible').first();
       if (await button.isVisible()) {
         await button.click();

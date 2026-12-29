@@ -7,6 +7,7 @@ from aim_next import store
 from aim_next.delivery import _now_ms
 from aim_next.dossier_feed import dossier_openings
 from reader_fixture import ReaderCase
+import test_archived_dossier_shelf as shelf
 import test_question_resolution_932 as questions
 import test_topic_pins_1260 as pins
 
@@ -76,6 +77,38 @@ class WithdrawnDossierTitles(ReaderCase):
                 self.assertEqual(dossier["root_id"], self.root)
                 self.assertEqual(dossier["first"]["body"], self.words)
                 self.assertEqual(dossier["first"].get("own_withdrawn", False), reader == "owner")
+
+    def test_shared_and_activity_titles_use_the_stored_name_then_clear(self):
+        self.participation("other-reader", True)
+        note = self.committed(self.command("message.post", {"reply_to": self.root, "body": "A human reply"},
+                                           {"topic_id": "t1"}, actor="other-reader"))["message_id"]
+        self.withdraw()
+        for revision, name in enumerate(("Track schedule", "New schedule", "")):
+            actor = "agent-a" if not revision else "owner"
+            args = {"name": name} if revision else {"name": name, "minted": True}
+            self.committed(self.command("stack.name", args,
+                                        {"message_id": self.root}, {"name_revision": revision}, actor=actor))
+            for reader, person, message, fallback in (("owner", "other-reader", note, "Dossier"),
+                                                       ("other-reader", "owner", self.root, self.words)):
+                shared = self.store.view(reader, "person_shared", {"person_id": person})
+                self.assertEqual(next(row["title"] for row in shared["dossiers"] if row["id"] == self.root),
+                                 name or fallback)
+                activity = self.store.view(reader, "person", {"person_id": person, "part": "activity"})
+                self.assertEqual(next(row["dossier_title"] for row in activity["items"] if row["message_id"] == message),
+                                 name or fallback)
+
+    def test_title_excerpts_for_archive_and_trash(self):
+        self.withdraw()
+        self.committed(self.command("message.withdraw", target={"message_id": self.reply}, actor="agent-a"))
+        self.committed(shelf.ArchivedShelfCase.archive(self, self.root))
+        page = self.store.view("owner", "dossier_archive", {"topic_id": "t1"})
+        row = next(row for row in page["items"] if row["message_id"] == self.root)
+        self.assertEqual(row["excerpt"], "")
+        self.committed(self.command("stack.name", {"name": "Club schedule"}, {"message_id": self.root},
+                                    {"name_revision": 0}))
+        shelf.ArchivedShelfCase.trash(self, self.root, True, 0)
+        trash, = self.store.view("owner", "dossier_trash", {"topic_id": "t1"})["items"]
+        self.assertEqual((trash["message_id"], trash["name"], trash["excerpt"]), (self.root, "Club schedule", ""))
 
     def test_star_and_dossier_pin_keep_root_without_changing_the_message_pin(self):
         self.committed(self.command("message.star", {"starred": True}, {"message_id": self.reply}, {"star_revision": 0}))

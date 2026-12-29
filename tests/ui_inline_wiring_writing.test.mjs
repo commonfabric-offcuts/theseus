@@ -2182,6 +2182,66 @@ for (const [viewer, expected] of [['fixture-person', 'Dossier'], ['dan', 'WITHDR
     assert.equal(p.sources.get(root.id).body, root.body);
   });
 
+for (const [viewer, expected] of [['fixture-person', 'Dossier'], ['dan', 'WITHDRAWN QUESTION WORDS']])
+  test('2091 an off-page withdrawal beats a delayed Reader opening read for ' + viewer, async () => {
+    const [root, reply] = dossier891B2();
+    root.withdrawal = null;
+    reply.dossier = { root_id: root.id, alone: false, first: { body: root.body } };
+    const p = await questionPage891B2([], { viewer, heads: [root, reply] });
+    const pending = defer(), original = p.f.api.view;
+    let delayed;
+    p.f.api.view = async (name, args, options) => {
+      const page = await original(name, args, options);
+      if (name === 'topic_messages' && args.message_ids?.includes(root.id)) {
+        delayed = page;
+        await pending.promise;
+      }
+      return page;
+    };
+    const reader = await p.open(reply.id);
+    assert.equal(p.title(), root.body);
+    assert.equal(delayed.items[0].withdrawal, null);
+    const reads = [];
+    await p.f.fresh.options.refresh('withdrawal:' + root.id, 1, async (name, args) => {
+      reads.push([name, args.id]); return { instance_id: 'fixture', withdrawal: withdrawn891 };
+    }, () => true);
+    assert.deepEqual(reads, [['source', root.id]]);
+    assert.equal(p.title(), expected);
+    pending.resolve(); await drain();
+    assert.equal(p.title(), expected);
+    assert.equal(reader.source.source_ref.id, reply.id);
+    assert.equal(reader.source.body, reply.body);
+    assert.equal(reader.source.dossier.first.body, root.body);
+  });
+
+test('2091 the promoted reply supplies its label while the Dock still holds the question', async () => {
+  const p = await questionPage891B2(dossier891B2());
+  const reply = await p.open('r891');
+  assert.equal(reply.source.body, 'Authored reply survives');
+  p.f.runObservation("openDossiers = { titleOf() { return 'WITHDRAWN QUESTION WORDS'; } }");
+  assert.equal(p.f.runObservation("dossierReplyTitle(stackFeed, 'q891', registry.current.source)"), 'Dossier');
+});
+
+test('2091 a withdrawal updates a joined Reader only at its confirmed root', async () => {
+  const [root, reply] = dossier891B2();
+  root.withdrawal = null;
+  reply.dossier = { root_id: 'previous', alone: false, first: { body: 'Previous title' } };
+  const p = await questionPage891B2([], { heads: [root, reply] });
+  const reader = await p.open(reply.id);
+  const reads = [];
+  const withdraw = id => p.f.fresh.options.refresh('withdrawal:' + id, 1, async (name, args) => {
+    reads.push([name, args.id]); return { instance_id: 'fixture', withdrawal: withdrawn891 };
+  }, () => true);
+  assert.equal(p.title(), root.body);
+  await withdraw('previous');
+  assert.deepEqual(reads, []);
+  assert.equal(p.title(), root.body);
+  await withdraw(root.id);
+  assert.deepEqual(reads, [['source', root.id]]);
+  assert.equal(p.title(), 'Dossier');
+  assert.equal(reader.source.dossier.first.own_withdrawn, undefined);
+});
+
 test('891 B2 other reader keeps the question-derived dossier title and visible question', async () => {
   const p = await questionPage891B2(dossier891B2(), { viewer: 'dan' });
   await p.open('r891'); assert.equal(p.title(), 'WITHDRAWN QUESTION WORDS');

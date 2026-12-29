@@ -172,10 +172,10 @@ const DOING = {
   'message.answer': args => args.answer === 'yes' ? 'answering Go ahead to' : 'answering Don’t to',
   'message.mark': args => args.marked ? 'marking unread' : 'marking read',
 };
-function doing(kind, item, args, name = null) {
+function doing(kind, item, args, name = null, viewer = null) {
   // Splitting removes this message from its containing dossier; that
   // dossier's name still belongs to the messages which stay there.
-  const line = kind === 'stack.join' && args.into === null ? dossierPreview(item) : name ?? dossierPreview(item);
+  const line = (kind === 'stack.join' && args.into === null ? null : name) ?? dossierPreview(item, { viewer });
   const short = line.length > CARD_WORDS ? `${line.slice(0, CARD_WORDS - 1).trimEnd()}…` : line;
   return `${DOING[kind](args)} ${!short ? 'a message' : short.startsWith('“') ? short : `“${short}”`}`;
 }
@@ -967,7 +967,7 @@ export class StackFeed {
       if (!inRail) this.status(error);
       this.reread(); return;
     }
-    const op = error.envelope.operation_id, what = doing(act.kind, act.item, act.args, act.kind.startsWith('stack.') ? this.dossierName(act.item.id) : null), why = waiting(error);
+    const op = error.envelope.operation_id, what = doing(act.kind, act.item, act.args, act.kind.startsWith('stack.') ? this.dossierName(act.item.id) : null, this.viewer), why = waiting(error);
     this.notices.delete(op);
     if (why) {
       this.doubts.set(op, { ...act, envelope: error.envelope, after: contact.answered, out: false }); this.listen();
@@ -1012,7 +1012,7 @@ export class StackFeed {
   // line instead (lines.mjs), which its maker says. shows: what shows the card
   // (reading).
   notTaken(kind, item, args, failure, shows) {
-    this.answered(`${kind}:${item.id}`, notSaved(doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null), notTaken(failure), AGAIN[kind]), shows);
+    this.answered(`${kind}:${item.id}`, notSaved(doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null, this.viewer), notTaken(failure), AGAIN[kind]), shows);
   }
   // An answer that settles an act, said until a read of what shows its card
   // (shows: 'acts', 'reaction:<message id>' or 'marks'), begun after it was
@@ -1140,7 +1140,7 @@ export class StackFeed {
     let receipt, failure;
     try {
       receipt = await this.commandOf(envelope, timing, {
-        describe: () => doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null),
+        describe: () => doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null, this.viewer),
         checkAgain: () => this.askAgain(envelope.operation_id),
       });
     } catch (error) { failure = new ActFailure(envelope, { error }); }
@@ -1926,7 +1926,7 @@ export class StackFeed {
       return !this.gone && Boolean(now) && dossierOf(now.stack) === rootId;
     };
     return openSplitSources({ instanceId: this.instanceId, topicId: item.topic_id, rootId, read: this.readNamed,
-      current, show, labelOf: source => source.acts?.name?.text ?? dossierPreview(source), say: words => this.status(words),
+      current, show, labelOf: source => source.acts?.name?.text ?? dossierPreview(source, { viewer: this.viewer }), say: words => this.status(words),
       split: source => {
         if (!current()) return;
         const known = this.messages().get(source.id), acts = known && this.actsOf(source.id, known);
@@ -2479,7 +2479,7 @@ export class StackFeed {
       this.standIns.set(item.id, { id: item.id, acts: {} });
     }
     let saved, dismiss;
-    const title = undoable && (dossierTitle || this.dossierName(item.id) || item.stack_position?.name?.text || dossierPreview(item) || 'Dossier');
+    const title = undoable && (dossierTitle || this.dossierName(item.id) || item.stack_position?.name?.text || dossierPreview(item, { viewer: this.viewer }) || 'Dossier');
     const undo = undoable ? this.remember((_at, report) => {
       dismiss?.();
       this.setTrash(saved, !saved.acts.trashed, { undoable: false, projected, restored: result => {
@@ -2689,7 +2689,7 @@ export class StackFeed {
       center?.commit(archived).catch(this.status);
     };
     commit.root = root;
-    commit.title = this.dossierName(root) || before.name?.text || dossierPreview(stack.head) || 'Dossier';
+    commit.title = this.dossierName(root) || before.name?.text || dossierPreview(stack.head, { viewer: this.viewer }) || 'Dossier';
     commit.remember = action => this.remember(action);
     commit.restored = (restoredRoot, key, result, focus) => {
       if (this.gone || !current() || root !== restoredRoot || !this.rootOf(stack)) return;
@@ -2792,7 +2792,7 @@ export class StackFeed {
     if (!below) this.shelf?.broughtBack(stack.id);
     else if (!(position.below && (done || undoRevision !== undefined))) this.shelf?.putAway(stack.id);
     let asideRevision, doneMark, dismiss;
-    const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || dossierPreview(item) || 'Dossier');
+    const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || dossierPreview(item, { viewer: this.viewer }) || 'Dossier');
     const restore = (at, report) => {
       dismiss?.();
       if (!done && (reopen || !report && !landInRail)) return this.setAside(stack, position.through !== null, {
