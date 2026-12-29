@@ -89,7 +89,8 @@ async function exercise(width, look) {
         await start.focus();
         const sequence = [];
         for (let n = 0; n < 12; n++) {
-          await page.keyboard.press('Tab');
+          // macOS WebKit includes buttons in keyboard traversal with Option-Tab.
+          await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
           const id = await page.evaluate(() => document.activeElement?.closest('.for-you-list-row')?.dataset.dossier);
           sequence.push(id);
           if (id !== ids[1]) break;
