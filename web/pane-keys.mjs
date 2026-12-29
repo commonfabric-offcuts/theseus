@@ -64,6 +64,8 @@ function returnShown(el, doc) {
   return right > left && bottom > top;
 }
 
+export { returnShown as visibleInViewport };
+
 // null: leave the key to writing/pop-ups or an actually ringed control;
 // { entry, dossier? }: this message or the dossier's existing Reply owner;
 // {}: this page's pencil sheet.

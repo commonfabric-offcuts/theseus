@@ -6,7 +6,9 @@ import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, only = '.*'] = process.argv.slice(2);
-const { chromium } = await import(pathToFileURL(join(process.env.AIM_PLAYWRIGHT_CORE, 'index.mjs')));
+const engines = await import(pathToFileURL(join(process.env.AIM_PLAYWRIGHT_CORE, 'index.mjs')));
+const engine = process.env.AIM_ENGINE ?? 'chromium';
+const controlSaveDisplay = process.env.AIM_SAVE_DISPLAY_CONTROL === '1';
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
 const observations = [];
@@ -18,19 +20,107 @@ async function committed(request) {
   return answer.result;
 }
 
-async function holdCommand(page, kind) {
+async function holdCommand(page, kind, { loseReply = false } = {}) {
   const resume = Promise.withResolvers();
   let intercepted = false;
   await page.route('**/api/command', async route => {
     if (intercepted || route.request().postDataJSON()?.kind !== kind) return route.continue();
     intercepted = true;
     await resume.promise;
-    await route.continue();
+    if (loseReply) {
+      await route.fetch();
+      await route.abort('failed');
+    } else await route.continue();
   });
   const sent = page.waitForRequest(request => new URL(request.url()).pathname === '/api/command' &&
     request.postDataJSON()?.kind === kind);
   sent.catch(() => {});
   return { sent, release: resume.resolve };
+}
+
+async function captureSaveDisplay(page, origin, topic, key) {
+  const imageName = 'Harbor sign.png';
+  const { message_id: id } = await committed({
+    method: 'agent_message', sender: 'person', source: 'topic', topic_id: topic, operation_id: topic + '-photo',
+    body: 'The harbor sign is ready.', attachments: [{ name: imageName, png: [60, 40] }],
+    divergence_reason: 'An existing image for the edit fixture.',
+  });
+  await page.goto(origin + '/?topic=' + topic);
+  await page.locator('body[data-ready=true]').waitFor();
+  const card = page.locator(`#messages .message-card[data-id="${id}"]`);
+  const preview = card.locator(':scope > .message-preview');
+  const image = card.getByAltText(imageName, { exact: true });
+  await image.waitFor();
+  await preview.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+  const field = card.locator('.message-edit-field');
+  const pending = card.locator('.message-edit-saving-words');
+  const retry = card.getByRole('button', { name: 'Try again', exact: true });
+  await field.waitFor();
+  await field.evaluate((node, words) => {
+    node.value = words;
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+  }, '**The harbor sign is ready.**\n\n- Hang it on Friday.\n\n[See the plan](https://example.test/plan).');
+  const frame = async (name, words) => {
+    assert.equal(await image.isVisible(), true);
+    const dimensions = await words.evaluate(node => ({
+      top: (node.firstElementChild ?? node).getBoundingClientRect().top,
+      height: node.closest('.message-card').getBoundingClientRect().height,
+    }));
+    await page.screenshot({ path: join(out, key + '-save-' + name + '.png') });
+    return dimensions;
+  };
+  const editing = await frame('toolbar', field);
+  if (controlSaveDisplay) {
+    await field.press('Meta+Enter');
+    await field.waitFor({ state: 'detached' });
+    await preview.locator('strong').waitFor();
+    const confirmed = await frame('confirmed', preview);
+    return { editing, confirmed, toolbarMotion: Math.abs(confirmed.top - editing.top) };
+  }
+  const held = await holdCommand(page, 'message.edit', { loseReply: true });
+  const since = Date.now();
+  const saveTimings = page.waitForResponse(response => {
+    if (new URL(response.url()).pathname !== '/api/command') return false;
+    const command = response.request().postDataJSON();
+    return command?.kind === 'performance.record' &&
+      command.args.records.some(row => row.kind === 'edit_save' && row.started_ms >= since && row.outcome === 'failed');
+  }, { timeout: 25000 });
+  saveTimings.catch(() => {});
+  let done, releasedAt;
+  try {
+    await field.press('Meta+Enter');
+    await held.sent;
+    await pending.waitFor();
+    for (const style of ['strong', 'li', 'a[href]']) await pending.locator(style).waitFor();
+    done = await frame('done', pending);
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    const still = await frame('held', pending);
+    assert.deepEqual(still, done, 'the pending text and image hold their positions');
+  } finally {
+    releasedAt = Date.now();
+    held.release();
+  }
+  await retry.waitFor();
+  assert.equal(await retry.evaluate(node => node === document.activeElement), true);
+  await frame('retry', field);
+  await retry.click();
+  await field.waitFor({ state: 'detached' });
+  await preview.locator('strong').waitFor();
+  const confirmed = await frame('confirmed', preview);
+  assert.ok(Math.abs(confirmed.top - done.top) <= 1, JSON.stringify({ done, confirmed }));
+  assert.ok(Math.abs(confirmed.height - done.height) <= 1, JSON.stringify({ done, confirmed }));
+  const upload = await saveTimings;
+  const receipt = await upload.json();
+  assert.equal(receipt.status, 'committed');
+  const failed = upload.request().postDataJSON().args.records.find(
+    row => row.kind === 'edit_save' && row.started_ms >= since && row.outcome === 'failed');
+  const shown = failed.phases.filter(phase => phase.name === 'edit_shown');
+  assert.equal(shown.length, 1, 'the held preview marks its first visible frame once');
+  assert.equal(shown[0].clock, 'browser');
+  assert.ok(failed.started_ms + shown[0].at_ms < releasedAt, 'the pending words paint before releasing the save');
+  assert.ok(!failed.phases.some(phase => phase.name === 'edit_confirmed'), 'a preview does not confirm a save');
+  return { editing, done, confirmed, shownMs: shown[0].at_ms, toolbarMotion: Math.abs(done.top - editing.top) };
 }
 
 async function check({ origin, actor, agent }, width, look) {
@@ -52,6 +142,10 @@ async function check({ origin, actor, agent }, width, look) {
   });
   try {
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Editing a planning note' }] });
+    if (controlSaveDisplay) {
+      if (look !== 'bookends') observations.push({ key, engine, saveDisplay: await captureSaveDisplay(page, origin, topic, key) });
+      return;
+    }
     const { message_id: root } = await committed({
       method: 'agent_message', sender: agent, operation_id: topic + '-root', topic_id: topic, join: true,
       whole_topic: true, read: true, body: 'What should we bring to the afternoon session?',
@@ -130,13 +224,29 @@ async function check({ origin, actor, agent }, width, look) {
     const changed = 'I will bring annotated notes.';
     await field.fill(changed);
     await page.screenshot({ path: join(out, key + '-editing.png') });
-    await field.press('Meta+Enter');
+    const firstSave = await holdCommand(page, 'message.edit', { loseReply: true });
+    try {
+      await field.press('Meta+Enter');
+      await firstSave.sent;
+      const firstFrame = await card.evaluate(node => new Promise(resolve => requestAnimationFrame(() => {
+        const pending = node.querySelector('.message-edit-saving-words');
+        const old = node.querySelector(':scope > .message-preview');
+        resolve({ body: pending.textContent, shown: pending.getClientRects().length > 0,
+          oldShown: old.getClientRects().length > 0, edited: Boolean(node.querySelector('.message-edited')) });
+      })));
+      assert.deepEqual(firstFrame, { body: changed, shown: true, oldShown: false, edited: false });
+    } finally { firstSave.release(); }
+    await field.waitFor({ state: 'visible' });
+    const retry = card.getByRole('button', { name: 'Try again', exact: true });
+    await retry.waitFor();
+    assert.equal(await field.evaluate(node => node.value), changed);
+    await press(retry);
     await field.waitFor({ state: 'detached' });
     await card.getByText(changed, { exact: true }).waitFor();
     await card.getByText('Edited', { exact: false }).first().waitFor();
     const source = () => control({ method: 'agent_view', actor, name: 'source', args: { source_ref: { kind: 'message', id } } });
     assert.equal((await source()).revision, 2);
-    assert.equal(edits.length, 1, 'one operation saves the new revision');
+    assert.equal(edits.length, 1, 'retry looks up the original operation after the lost answer');
     assert.equal(await card.evaluate(node => node === document.activeElement), true);
 
     await openEdit(preview);
@@ -233,10 +343,11 @@ async function check({ origin, actor, agent }, width, look) {
     assert.equal(await replyHasFocus(), true, 'a settled Save must not take focus from a newer reply');
     assert.equal(await replyField.inputValue(), 'This reply owns focus now. Continued in this reply.');
     assert.equal((await source()).revision, 4);
+    const saveDisplay = look === 'bookends' ? null : await captureSaveDisplay(page, origin, topic, key);
     assert.deepEqual(errors, []);
     observations.push({
-      key, folded: true, sentFolded, exactSave: true, conflict: true, focus: true, noSourceOnEdit: true,
-      readerCancel: true, heldOpenYieldsFocus: true, abandonedDraftKept: true, heldSaveYieldsFocus: true,
+      key, engine, folded: true, sentFolded, exactSave: true, pendingPaint: true, lostReply: true, conflict: true, focus: true, noSourceOnEdit: true,
+      readerCancel: true, heldOpenYieldsFocus: true, abandonedDraftKept: true, heldSaveYieldsFocus: true, saveDisplay,
     });
   } catch (error) {
     await page.screenshot({ path: join(out, key + '-failure.png') });
@@ -247,8 +358,8 @@ async function check({ origin, actor, agent }, width, look) {
 try {
   await mkdir(out, { recursive: true });
   const facts = await control({ method: 'ready' });
-  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  for (const width of [390, 1280]) for (const look of ['paper', 'bookends']) {
+  browser = await engines[engine].launch({ executablePath: engine === 'webkit' ? process.env.AIM_WEBKIT : process.env.AIM_CHROME });
+  for (const width of [390, 1280]) for (const look of ['paper', 'black', 'bookends']) {
     if (new RegExp(only).test(width + '-' + look)) await check(facts, width, look);
   }
   assert.ok(observations.length);

@@ -881,16 +881,16 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 reading = actor, result["acknowledged"] or bool(affected)
             # A private observation adds no browser content and must not wake the page's refresh readers.
             # If the same transaction publishes a health notice, _health_commit still advances content.
-            opening_sample = completion_sample = False
-            if kind == "performance.record" and receipt["status"] == "committed" and writer is None and identity["kind"] == "human":
-                kinds = {row["kind"] for row in envelope["args"]["records"]}
-                opening_sample = kinds == {"topic_open"}
-                completion_sample = not COMPLETION_SAMPLE_KINDS.isdisjoint(kinds)
+            observation = (kind == "performance.record" and receipt["status"] == "committed"
+                           and writer is None and identity["kind"] == "human")
+            # Existing completion batches only advance Health when something changed.
+            completion_sample = observation and any(row["kind"] in COMPLETION_SAMPLE_KINDS
+                                                     for row in envelope["args"]["records"])
             # Team follows even commits that leave the feed's content version alone.
             for_you_unchanged = (receipt["status"] == "committed" and writer is None and effect is None
                                  and self._for_you_unchanged(db, envelope, identity["kind"], affected, since))
             self._health_commit(db, now, always=not completion_sample, for_you_unchanged=for_you_unchanged,
-                                content_unchanged=opening_sample or completion_sample, read_through=reading)
+                                content_unchanged=observation, read_through=reading)
             # A settlement or another consequence of the same transaction
             # must wake every reader, including the writer. Bound this check
             # to the two expected keys and one possible extra key.
