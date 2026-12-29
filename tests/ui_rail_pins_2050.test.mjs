@@ -303,6 +303,40 @@ test('permission loss and retirement discard already painted rows and late repli
   assert.deepEqual(opened, []);
 });
 
+test('Show fewer survives a stale cursor while the retry hides unverified pins', async () => {
+  let revision = 'old', retried = false;
+  const { pins, rows, doc } = setup(({ limit, cursor }) => {
+    if (cursor && cursor[0] !== revision) {
+      throw Object.assign(Error('Changed'), { details: { error: { code: 'INVALID_ARGUMENT' } } });
+    }
+    if (!cursor && revision === 'new') {
+      retried = true;
+      assert.equal(pins.section.querySelector('button'), null);
+      assert.equal(pins.list.text, '');
+      assert.equal(doc.activeElement === pins.section, true);
+    }
+    const start = cursor?.[1] ?? 0, end = start + limit;
+    return { total: rows.length, items: rows.slice(start, end), next_cursor: end < rows.length ? [revision, end] : null };
+  });
+  rows.splice(0, rows.length, ...Array.from({ length: 101 }, (_, i) => ({
+    ...rows[0], id: 'm' + i, root_id: 'm' + i, topic_id: 't' + (i % 3),
+  })));
+  pins.expanded = true;
+  await pins.load();
+  assert.equal(pins.list.children.length, 101);
+  pins.more.focus();
+  const release = holdRefresh(pins);
+  pins.more.onclick();
+  rows[0] = { ...rows[0], title: 'Renamed' };
+  revision = 'new';
+  await release();
+  assert.ok(retried);
+  assert.equal(pins.list.children.length, 8);
+  assert.match(pins.list.querySelector('button').getAttribute('aria-label'), /Renamed/);
+  assert.equal(pins.more.textContent, 'Show all 101');
+  assert.equal(doc.activeElement === pins.more, true);
+});
+
 test('a changed visible set during Show all drops the old list and reloads from page one', async () => {
   const { pins, rows, requests } = setup(({ cursor }) => {
     if (cursor) throw Object.assign(Error('Changed'), { details: { error: { code: 'INVALID_ARGUMENT' } } });

@@ -96,7 +96,6 @@ export class RailPins {
   // Never keep unverified controls in the tree. Reserve their space so a
   // private change elsewhere cannot move the topic rows under the pointer.
   mask() {
-    if (this.request) delete this.request.expand;
     if (!this.rows.size) return;
     const active = this.doc.activeElement;
     const height = this.section.getBoundingClientRect?.().height;
