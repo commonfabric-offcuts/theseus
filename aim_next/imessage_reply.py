@@ -81,7 +81,11 @@ def mixed_wake(guid):
     return f"A private iMessage arrived ({guid}). Read it to see who sent it and where your reply goes."
 
 
-def read_context(guid, route):
+def read_context(guid, route, feedback=None):
+    return dict(_attribution(guid, route), **(feedback or {}))
+
+
+def _attribution(guid, route):
     if "group" not in route:
         return {"sender": route["display"], "sender_id": route["person"], "chat": "Direct chat",
                 "reply_audience": route["display"], "guidance": guidance(route["display"], guid)}
@@ -158,9 +162,11 @@ def status(consumer, guid, lookup):
         route, pin = _inspect(consumer, db, binding, guid)
         total = _metadata(db, key) or 0
         records = (_metadata(db, key + ":" + str(n)) for n in range(1, total + 1))
-        return route, pin, total, [record for record in records if record is not None]
+        from . import imessage_feedback
+        records = [record for record in records if record is not None]
+        return route, pin, total, records, imessage_feedback.status(db, route, guid, records)
 
-    route, pin, total, records = consumer._read("assistant", read)
+    route, pin, total, records, (extra, feedback) = consumer._read("assistant", read)
     messages = []
     for record in records:
         outcome = lookup(record["id"], spool=consumer.spool.root)
@@ -176,8 +182,9 @@ def status(consumer, guid, lookup):
             item["after_check"] = "Couldn't confirm it went out. Ask again in the group chat if it didn't arrive."
         else:
             item["after_check"] = "Couldn't confirm it went out. Ask again in Messages if you didn't get it."
+        item.update(feedback[record["n"]])
         messages.append(item)
-    return _summary(guid, pin["sent_ms"], messages, total, route)
+    return dict(_summary(guid, pin["sent_ms"], messages, total, route), **extra)
 
 
 def reply(consumer, guid, text, paths, send):
@@ -199,15 +206,20 @@ def reply(consumer, guid, text, paths, send):
     key = SEND + guid
     used = key + ":body:" + digest
     record = {}
+    match_key = None
 
     def reserve(db):
+        nonlocal match_key
+        from .imessage_feedback import index_reply
         binding, _ = intake._route(consumer.store, db, consumer.actor, "assistant")
         require(_inspect(consumer, db, binding, guid) == (route, pin))
         if _metadata(db, used) is not None:
             raise Refusal("REPLY_ALREADY_RECORDED", "Reply already recorded. Check status.")
         n = (_metadata(db, key) or 0) + 1
         record.update(id=f"{prefix}.{n}", n=n, at_ms=_now_ms(), digest=digest, status="no receipt", uncertain=True)
+        record["text_digest"] = hashlib.sha256(text.encode("utf-8")).hexdigest() if text else None
         consumer.spool.generation()
+        match_key = index_reply(db, route, guid, record)
         db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                    (key, _json(n)))
         db.executemany("INSERT INTO metadata(key,value) VALUES (?,?)",
@@ -221,6 +233,8 @@ def reply(consumer, guid, text, paths, send):
     def release(db):
         require(_metadata(db, slot) == record and _metadata(db, used) == record["n"])
         db.execute("DELETE FROM metadata WHERE key IN (?,?)", (slot, used))
+        if match_key:
+            db.execute("DELETE FROM metadata WHERE key=?", (match_key,))
         # A concurrent reply can already have published a later number. Never
         # recycle its sender ID or renumber it to fill an earlier gap.
         tail = _metadata(db, key)
@@ -252,6 +266,8 @@ def reply(consumer, guid, text, paths, send):
     record.update(item)
 
     def finish(db):
+        if match_key and outcome == "refused":
+            db.execute("DELETE FROM metadata WHERE key=?", (match_key,))
         db.execute("UPDATE metadata SET value=? WHERE key=?", (_json(record), slot))
         return True
 

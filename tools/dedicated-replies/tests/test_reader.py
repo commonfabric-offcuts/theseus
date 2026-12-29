@@ -119,7 +119,7 @@ class Intake(unittest.TestCase):
         sql = "INSERT INTO message ({}) VALUES ({})".format(",".join(fields), ",".join("?" * len(fields)))
         index = self.db.execute(sql, tuple(fields.values())).lastrowid
         for chat in chats:
-            self.db.execute("INSERT INTO chat_message_join VALUES(?,?)", (chat, index))
+            self.db.execute("INSERT INTO chat_message_join(chat_id,message_id) VALUES(?,?)", (chat, index))
         if attachment:
             self.db.execute("INSERT INTO message_attachment_join VALUES(?,10)", (index,))
         self.db.commit()
@@ -326,11 +326,11 @@ class Intake(unittest.TestCase):
         self.now += 8 * DAY
         self.outgoing(self.now - 7 * DAY, self.now + 5)
         eligible = self.outgoing(self.now - 6 * DAY, self.now + 3)
-        self.tick("lapsed", recovered=True)
+        self.tick("lapsed")
         self.assertEqual(list(self.feedback()), [eligible])
         self.tick("ready", metadata=True)
         self.assertEqual(list(self.feedback()), [eligible])
-        self.tick("lapsed", delta=DAY, expired=eligible, recovered=True, metadata=True)
+        self.tick("expired", delta=DAY, expired=eligible, recovered=True, metadata=True)
         self.assertFalse(self.feedback())
 
     def test_direct_and_group_share_cursor_and_distinguish_senders(self):

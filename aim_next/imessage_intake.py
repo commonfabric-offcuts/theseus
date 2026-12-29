@@ -253,7 +253,10 @@ class Intake:
         self._read("relay", lambda db, binding: None)
 
     def receive(self, guid):
-        """No payload access. A restart also repairs a lost external receipt."""
+        """Only typed quiet files may be opened by the relay. Text stays private."""
+        if isinstance(guid, str) and guid.endswith(".quiet"):
+            from . import imessage_feedback
+            return imessage_feedback.receive(self, guid)
         stamp, _ = self._checked("relay", guid, publish=True)
         self._ack("relay", guid, stamp)
 
@@ -273,8 +276,19 @@ class Intake:
         # The first digest write can wait past revocation or lease expiry.
         # Reopen the lease and check the same file after that transaction.
         require(self.spool.stamp(guid) == stamp)
-        if mixed and include_context:
-            payload = {"event": event, "reply_context": read_context(guid, route)}
+        feedback = {}
+        if include_context and route:
+            from . import imessage_feedback
+            from .imessage_reply import event_route
+
+            def context(db, binding):
+                wake = _wake(db, binding, guid)
+                require(wake and wake["stamp"] == stamp and event_route(self.store, db, binding, wake, event) == route)
+                return imessage_feedback.context(db, route)
+
+            feedback = self._read("assistant", context)
+        if include_context and (mixed or feedback):
+            payload = {"event": event, "reply_context": read_context(guid, route, feedback)}
         else:
             payload = event
         # Trusted consumers can decide to skip group traffic. Only the assistant
