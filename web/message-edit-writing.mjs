@@ -460,8 +460,8 @@ export class MessageEditWriting {
     // A second Reader shortcut can arrive before send() owns the request.
     // The envelope must finish its device write (or receipt lookup) first.
     if (this.closed || this.sending || this.state === 'saving' || !this.pending) return null;
+    const sent = this.pending;
     if (this.state === 'uncertain') {
-      const sent = this.pending;
       this.state = 'saving'; this.notify();
       let answer;
       try { answer = await this.api.view('operation', { operation_id: sent.operation_id }); }
