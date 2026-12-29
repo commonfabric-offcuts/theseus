@@ -107,7 +107,9 @@ final class Spool {
         // No orphan payload can become visible under a fresh lease.
         try require(files.isEmpty && count <= capacity, .conflict)
         for id in unpublished {
-            try db.execute("DELETE FROM events WHERE guid=?", [id])
+            // 2 keeps the original fingerprint without occupying a queue
+            // slot. Unlike 0 (settled), this reservation may be replayed.
+            try db.execute("UPDATE events SET pending=2 WHERE guid=?", [id])
         }
         for id in finished {
             try db.execute("UPDATE events SET pending=0 WHERE guid=?", [id])
@@ -123,7 +125,15 @@ final class Spool {
         let name = try Self.filename(id, hash)
         let old = try db.scalar("SELECT hash FROM events WHERE guid=?", [id])
         if let old, old == hash {
-            guard try db.scalar("SELECT pending FROM events WHERE guid=?", [id]) == "1" else { return true }
+            switch try db.scalar("SELECT pending FROM events WHERE guid=?", [id]) {
+            case "0": return true
+            case "1": break
+            case "2" where event.v == 4:
+                if count >= capacity { report = .full; return false }
+                try db.execute("UPDATE events SET pending=1 WHERE guid=?", [id])
+                count += 1
+            default: throw Fault.conflict
+            }
         } else {
             if let old {
                 // A later read of the same sent GUID reuses its bare receipt

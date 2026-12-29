@@ -378,6 +378,20 @@ class Intake(unittest.TestCase):
         self.tick("ready", metadata=True)
         self.assertEqual(self.ledger("SELECT count(*) FROM events WHERE pending=1"), [(127,)])
 
+    def test_recovery_unpublished_read_still_pins_the_original_bubble(self):
+        self.enable_receipts()
+        self.activate()
+        key = self.outgoing(self.now + 1, self.now + 2)
+        self.tick(None, stop="after_reservation")
+        original = self.ledger("SELECT guid,hash FROM events")
+        self.outgoing(self.now + 1, self.now + 2, guid=key, body="different bubble")
+        self.tick("conflict")
+        self.assertFalse(self.feedback())
+        self.assertEqual(self.ledger("SELECT guid,hash FROM events WHERE conflict=1 AND pending<>1"), original)
+        fresh = self.outgoing(self.now + 1, self.now + 2)
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [fresh])
+
     def test_recovery_read_reservation_replays_without_newer_receipt(self):
         self.enable_receipts()
         self.activate()
