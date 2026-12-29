@@ -3948,7 +3948,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 }
 
 /* A reply keeps the same card, selection, star and reaction controls in
-   both views. The title, cover, editor and structured replies stay full width. */
+   both views. Only the replies take sides in Chat. */
 .message-author > .chat-for-you { display:none; }
 #messages .reply-stack[data-view=chat] > .stack-replies {
   --chat-width:68%;
@@ -3976,8 +3976,35 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 @media (max-width:760px) {
   #messages .reply-stack[data-view=chat] > .stack-replies { --chat-width:80%; }
 }
-#messages .reply-stack[data-view=chat] .stack-replies .message-card[data-chat-bubble] {
+#messages .reply-stack[data-view=chat] .stack-replies .message-card:is([data-chat-card],[data-chat-bubble]) {
   --chat-face:var(--agent-tag,var(--soft));
+  &[data-chat-face]::before {
+    content:attr(data-chat-face);
+    position:absolute;
+    display:grid;
+    place-items:center;
+    width:1.8rem;
+    height:1.8rem;
+    border-radius:.45rem;
+    background:var(--chat-face);
+    color:var(--ink);
+    font-size:.75rem;
+    font-weight:650;
+    line-height:1;
+  }
+}
+#messages .reply-stack[data-view=chat] .stack-replies .message-card[data-chat-card] {
+  width:var(--chat-max);
+  min-width:0;
+  margin-inline:var(--chat-gutter) auto;
+  &[data-chat-card=own] { margin-inline:auto 0; }
+  /* Offset the card's border so the face shares the bubble gutter. */
+  &[data-chat-face]::before {
+    inset-inline-start:calc(-1 * var(--chat-gutter) - 1px);
+    bottom:-1px;
+  }
+}
+#messages .reply-stack[data-view=chat] .stack-replies .message-card[data-chat-bubble] {
   --chat-ring:transparent;
   --chat-ink:var(--dm-text);
   --muted:color-mix(in srgb,var(--chat-ink) 82%,transparent);
@@ -4049,22 +4076,10 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     &:is([data-chat-run=last],[data-chat-run=middle]) > .chat-surface { border-top-right-radius:.35rem; }
   }
   &[data-chat-face]::before {
-    content:attr(data-chat-face);
-    position:absolute;
     grid-column:1;
     grid-row:bubble / tools;
     inset-inline-start:0;
     bottom:0;
-    display:grid;
-    place-items:center;
-    width:1.8rem;
-    height:1.8rem;
-    border-radius:.45rem;
-    background:var(--chat-face);
-    color:var(--ink);
-    font-size:.75rem;
-    font-weight:650;
-    line-height:1;
   }
   &.lit > .chat-surface { box-shadow:0 0 0 2px var(--focus); }
   & > :is(.message-author,.message-reply-to,.message-preview,.message-reactions) { grid-column:3; min-width:0; }

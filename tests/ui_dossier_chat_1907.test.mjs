@@ -85,6 +85,40 @@ test('2097 only other speakers keep a face when a reused Chat row changes sides'
   assert.equal(card.dataset.chatFace, 'ME');
 });
 
+test('2111 structured replies keep their card, take the owner’s side and clear stale Chat decoration', () => {
+  const item = { id: 'r', author_id: 'peer', body: 'Our agenda', attachments: [{}] };
+  const state = { viewer: 'me', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set() };
+  const context = { state, messages: new Map([[item.id, item]]), nameOf: () => 'Mira Ellis' };
+  const card = { dataset: { id: item.id },
+    ownerDocument: { createElement: () => ({ setAttribute() {}, remove() { delete card.surface; } }) },
+    append(child) { child.parentElement = this; this.surface = child; } };
+  function check(expected, active = true) {
+    paintChatReplies([card], context, active);
+    assert.deepEqual(card.dataset, { id: item.id, ...expected });
+    assert.equal(Boolean(card.surface), Boolean(expected.chatBubble));
+  }
+  const peer = { chatCard: 'peer', chatFace: 'ME' };
+  check(peer);
+  item.attachments = [];
+  check({ chatBubble: 'peer', chatRun: 'only', chatFace: 'ME' });
+  item.body = 'x'.repeat(601);
+  check(peer);
+  state.viewer = 'peer';
+  item.writer_id = 'delegate';
+  check({ chatCard: 'own' });
+  check({}, false);
+  state.viewer = 'me';
+  for (const rows of [state.recordRows, state.earlierRows]) {
+    check(peer);
+    rows.add(item.id);
+    check({});
+    rows.clear();
+  }
+  check(peer);
+  card.hidden = true;
+  check({});
+});
+
 test('1907 six kinds of changes match a fresh walk after every paint and do no redundant writes', () => {
   let seed = 1907, sequence = 0, writes = 0;
   const random = size => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 8) % size;
@@ -129,7 +163,12 @@ test('1907 six kinds of changes match a fresh walk after every paint and do no r
     if (open) for (const row of rows) {
       const item = messages.get(row.dataset.id);
       if (state.only && !item.fresh) continue;
-      if (state.folded.has(item.id) || item.body !== 'hello') { flush(); continue; }
+      if (state.folded.has(item.id) || item.body !== 'hello') {
+        flush();
+        expected.set(item.id, item.author_id === state.viewer ? { chatCard: 'own' } :
+          { chatCard: 'peer', chatFace: item.author_id.slice(0, 2).toUpperCase() });
+        continue;
+      }
       if (group.length && group[0].author_id !== item.author_id) flush();
       group.push(item);
     }

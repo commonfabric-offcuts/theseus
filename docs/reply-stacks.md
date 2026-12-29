@@ -13,7 +13,10 @@ docs/interaction.md has the keys.
 
 In Chat, your own replies and their editor use the same black background
 and light text as your cards. Your direct messages stay green.
-Your own Chat replies have no face or name. The first bubble in each
+Replies that stay as cards in Chat line up with the bubbles. Each other
+sender’s card has their initials beside it. Your cards sit on the right
+without a face. Each card ends the preceding run of bubbles.
+Your own Chat bubbles have no face or name. The first bubble in each
 run shows the time above its right edge. The bubbles use the space that a
 face occupies on the other side. Other speakers keep their name above
 the first bubble and their initials beside the last. When an agent writes
