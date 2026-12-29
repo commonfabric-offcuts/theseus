@@ -310,6 +310,9 @@ In Feed and on the One-Dossier caught-up page, **Dive deeper ›** opens
 the full Wheelhouse in place. **Lighter ‹** returns to the summary. A topic
 starts light and shares its saved choice across both views. Its full view
 shows the open dossier count, activity, Course, Log and active workers.
+In both topic and outcome Wheelhouses, Course shows a waiting Ask as
+plain text. Inline links show their labels, and the whole step opens
+the dossier. The question card above keeps its own working links.
 Both depths keep questions and their answer buttons in the card, even
 before the first summary. The question count on the caught-up page opens
 the dossier. If switching fails, the current card and saved choice stay
