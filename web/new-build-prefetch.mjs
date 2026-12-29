@@ -106,12 +106,26 @@ export function prefetchNewBuild(doc, win, fetcher = (...args) => globalThis.fet
 // sessionStorage can be copied into a new tab. Only the navigation whose
 // previous entry actually departed can claim this short-lived observation.
 const handoffKey = 'aim-next.startup-prefetch.v1';
-export function savePrefetch(win, build, status) {
-  try {
-    const from = win.navigation?.currentEntry?.id;
-    if (from && status && buildStamp.test(build))
-      win.sessionStorage.setItem(handoffKey, JSON.stringify({ from, build, status, at: Date.now() }));
-  } catch { /* Navigation must also work without storage. */ }
+export function watchPrefetchDeparture(win, listen, snapshot) {
+  if (!win.navigation) return;
+  let departing;
+  // A cancelled prompt may be followed by another load without any page
+  // input. Only the navigation started by this leave() owns its snapshot.
+  listen(win.navigation, 'navigate', event => {
+    const request = snapshot();
+    departing = request?.status && buildStamp.test(request.build) && !event.destination.sameDocument
+      ? { ...request, from: win.navigation.currentEntry?.id, at: Date.now(), signal: event.signal } : null;
+  });
+  listen(win, 'pagehide', () => {
+    const attempt = departing;
+    departing = null;
+    if (attempt?.signal?.aborted !== false) return;
+    const { from, build, status, at } = attempt;
+    try {
+      if (from && from === win.navigation.currentEntry?.id)
+        win.sessionStorage.setItem(handoffKey, JSON.stringify({ from, build, status, at }));
+    } catch { /* Navigation must also work without storage. */ }
+  });
 }
 
 export function takePrefetch(win, build) {

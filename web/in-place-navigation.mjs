@@ -33,7 +33,7 @@ import { unavailableTopicLink } from './topic-link-route.mjs';
 import { TopicPanelSpace, TopicPreview } from './topic-preview.mjs';
 import { TopicOpeningTiming } from './action-timing.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
-import { prefetchNewBuild, savePrefetch, takePrefetch } from './new-build-prefetch.mjs';
+import { prefetchNewBuild, takePrefetch, watchPrefetchDeparture } from './new-build-prefetch.mjs';
 import { hasPendingQuickCreate, pendingRailNameWrites } from './quick-create.mjs';
 
 const sameFileReader = (left, right) => Boolean(left && right &&
@@ -285,13 +285,8 @@ export class Shell {
     };
     railLinkGestures(doc, listen);
     this.places = new Places(this.win.history);
-    // The real pagehide follows a confirmed departure. In-place retirements
-    // and cancelled Reload prompts must not write a receipt.
-    listen(this.win, 'pagehide', () => {
-      const pending = this.departingPrefetch;
-      this.departingPrefetch = null;
-      if (pending) savePrefetch(this.win, pending.build, pending.status);
-    });
+    // The shell's listeners don't run on a synthetic in-place pagehide.
+    watchPrefetchDeparture(this.win, listen, () => this.departingPrefetch);
     listen(this.win, 'popstate', event => this.popstate(event));
     listen(this.win, 'storage', event => {
       if (isPeopleSessionChange(event)) this.peopleSessionChanged('marker');
@@ -1240,9 +1235,11 @@ export class Shell {
     // Snapshot before navigation can hide the page and abort the prefetch.
     const build = this.confirmedBuild;
     this.departingPrefetch = build && build !== this.build ? { build, status: this.prefetchBuild.status?.(build) } : null;
-    if (href === null) this.win.location.reload();
-    else if (replace) this.win.location.replace(href);
-    else this.win.location.assign(href);
+    try {
+      if (href === null) this.win.location.reload();
+      else if (replace) this.win.location.replace(href);
+      else this.win.location.assign(href);
+    } finally { this.departingPrefetch = null; }
   }
   // What says the page stays after asking for a load: a key or a press of the
   // person's on it (the person stopped the load, or chose to stay when asked),
@@ -1255,12 +1252,7 @@ export class Shell {
     listen(this.win, 'pointerdown', pressed, true); listen(this.win, 'keydown', pressed, true);
   }
   // The page asked for a load and is still here: the person stayed, so it reads again.
-  cameBack() {
-    this.departingPrefetch = null;
-    if (!this.leaving) return;
-    this.leaving = false;
-    this.reads.stay();
-  }
+  cameBack() { if (!this.leaving) return; this.leaving = false; this.reads.stay(); }
   // The newest ask while no run is up stands for every one before it.
   owe(ask) {
     if (ask.open || ask.go || ask.pop) this.page?.openingRead?.abort();

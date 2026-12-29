@@ -553,7 +553,14 @@ function startupTiming(timing, build, end) {
   try { dir = new URL('.', timing.scriptUrl); } catch { return; }
   if (dir.pathname !== '/b/' + build + '/') return;
   const bytes = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
-  const entry = url => timing.perf?.getEntriesByName?.(url, 'resource')?.[0];
+  const entry = url => {
+    const resource = timing.perf?.getEntriesByName?.(url, 'resource')?.[0];
+    // A later fetch can reuse a missing startup URL while the report drains.
+    for (const time of [resource?.startTime, resource?.responseEnd]) {
+      if (Number.isFinite(time) && (time < timing.start || time > end)) return null;
+    }
+    return resource;
+  };
   const finish = resource => {
     const time = resource?.responseEnd;
     return Number.isFinite(time) && time >= timing.start && time <= end ? time - timing.start : null;
@@ -724,6 +731,7 @@ export class TopicOpeningTiming {
       const elapsed = time => time == null ? null : Math.max(0, Math.min(end, time) - this.start);
       const nav = this.kind === 'cold' ? this.perf?.getEntriesByType('navigation')[0] : null;
       const script = this.scriptUrl ? this.perf?.getEntriesByName(this.scriptUrl, 'resource').at(-1) : null;
+      const startup = this.kind === 'cold' && build === serverBuild ? startupTiming(this, build, ready) : null;
       const drained = this.pending ? new Promise(resolve => {
         const timer = setTimeout(resolve, 1500);
         this.drained = () => { clearTimeout(timer); resolve(); };
@@ -749,7 +757,6 @@ export class TopicOpeningTiming {
         build === serverBuild && build === confirmedBuild?.();
       if (this.kind === 'cold' && sameBuild) {
         Object.assign(row, documentPhases(nav, row.elapsed_ms));
-        const startup = startupTiming(this, build, end);
         if (startup) row.startup = startup;
       }
       // Reserve space for number formatting under Core's 48 KiB limit.

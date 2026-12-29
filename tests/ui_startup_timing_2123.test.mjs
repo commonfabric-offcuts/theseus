@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
-import { prefetchNewBuild, savePrefetch, takePrefetch } from '../web/new-build-prefetch.mjs';
+import { prefetchNewBuild, takePrefetch, watchPrefetchDeparture } from '../web/new-build-prefetch.mjs';
 
 const build = 'a'.repeat(20), other = 'b'.repeat(20);
 const origin = 'https://example.test', dir = origin + '/b/' + build + '/';
@@ -57,31 +57,80 @@ test('2123 missing and invalid resource values stay null independently of cache 
   assert.deepEqual((await record({ entries })).startup.app, row.startup.startup_app);
 });
 
-test('2123 a receipt requires the departing navigation entry and build, and is consumed once even on mismatch', () => {
-  const tab = ({ id = 'source', contents } = {}) => {
-    const data = new Map(contents);
-    return { data, navigation: { currentEntry: { id }, activation: { from: { id } } },
-      sessionStorage: { getItem: key => data.get(key), removeItem: key => data.delete(key),
-        setItem: (key, value) => data.set(key, value) } };
+test('2123 a later fetch of a missing startup chunk cannot supply its bytes', async () => {
+  for (const times of [{ startTime: 21, responseEnd: 23 }, { startTime: 21 }, { responseEnd: 21 }, { startTime: -1 }]) {
+    const entries = { [dir + 'app.mjs']: [{ transferSize: 999, encodedBodySize: 800, ...times }] };
+    const { startup } = await record({ entries });
+    assert.deepEqual(startup.app, { transfer_bytes: null, encoded_bytes: null, response_end_ms: null });
+  }
+  const { startup } = await record({ entries: { [dir + 'app.mjs']: [{ startTime: 1, transferSize: 0 }] } });
+  assert.deepEqual(startup.app, { transfer_bytes: 0, encoded_bytes: null, response_end_ms: null });
+});
+
+function tab({ id = 'source', contents } = {}) {
+  const data = new Map(contents);
+  const navigation = Object.assign(new EventTarget(), { currentEntry: { id }, activation: { from: { id } } });
+  const win = Object.assign(new EventTarget(), { data, navigation, sessionStorage: {
+    getItem: key => data.get(key), removeItem: key => data.delete(key), setItem: (key, value) => data.set(key, value),
+  } });
+  let request;
+  watchPrefetchDeparture(win, (target, ...args) => target.addEventListener(...args), () => request);
+  win.navigate = (status, sameDocument = false) => {
+    const controller = new AbortController();
+    request = status ? { build, status } : null;
+    navigation.dispatchEvent(Object.assign(new Event('navigate'), { destination: { sameDocument }, signal: controller.signal }));
+    request = null;
+    return controller;
   };
+  win.hide = () => win.dispatchEvent(new Event('pagehide'));
+  return win;
+}
+
+test('2123 a receipt requires the departing navigation entry and build, and is consumed once even on mismatch', () => {
   const win = tab();
-  savePrefetch(win, build, 'completed');
+  win.navigate('completed');
+  win.hide();
   assert.equal(takePrefetch(tab({ contents: win.data, id: 'copy' }), build), null);
   assert.equal(takePrefetch(win, build), 'completed');
   assert.equal(takePrefetch(win, build), null);
-  savePrefetch(win, build, 'pending');
+  win.navigate('pending');
+  win.hide();
   assert.equal(takePrefetch(win, other), null);
   assert.equal(takePrefetch(win, build), null);
-  for (const changes of [{ at: Date.now() - 61000 }, { at: Date.now() + 60000 }, { status: 'invalid' }]) {
-    savePrefetch(win, build, 'failed');
+  for (const changes of [{ at: Date.now() + 60000 }, { status: 'invalid' }]) {
+    win.navigate('failed');
+    win.hide();
     const [[key, value]] = win.data;
     win.data.set(key, JSON.stringify({ ...JSON.parse(value), ...changes }));
     assert.equal(takePrefetch(win, build), null);
     assert.equal(win.data.size, 0);
   }
-  const blocked = { navigation: win.navigation, get sessionStorage() { throw Error('blocked'); } };
-  savePrefetch(blocked, build, 'completed');
-  assert.equal(takePrefetch(blocked, build), null);
+  Object.defineProperty(win, 'sessionStorage', { get() { throw Error('blocked'); } });
+  win.navigate('completed');
+  win.hide();
+  assert.equal(takePrefetch(win, build), null);
+});
+
+test('2123 a cancelled departure cannot give a browser reload a fresh prefetch result', t => {
+  const win = tab();
+  const now = t.mock.method(Date, 'now', () => 1000);
+  win.navigate('pending').abort();
+  win.hide();
+  assert.equal(win.data.size, 0);
+  win.navigate('pending');
+  win.navigate(); // browser reload with no intervening input on the page
+  win.hide();
+  assert.equal(win.data.size, 0);
+  win.navigate('completed', true);
+  win.hide();
+  assert.equal(win.data.size, 0);
+  win.navigate('pending');
+  now.mock.mockImplementation(() => 62000);
+  win.hide();
+  assert.equal(takePrefetch(win, build), null, 'expiry starts at navigation, even if pagehide was delayed');
+  win.navigate('completed');
+  win.hide();
+  assert.equal(takePrefetch(win, build), 'completed');
 });
 
 test('2123 visible prefetch tracks both chunks and preserves one attempt and the restricted-tab guard', async () => {

@@ -23,8 +23,7 @@ async function stored(page, action, label, expected = null) {
     const call = request.postDataJSON();
     return call.kind === 'performance.record' && call.args.records.some(row => row.kind === 'topic_open');
   });
-  await action();
-  const receipt = await response;
+  const [receipt] = await Promise.all([response, action()]);
   assert.equal(receipt.status(), 200);
   const posted = receipt.request().postDataJSON().args.records.find(row => row.kind === 'topic_open');
   const result = await fetch(facts.origin + '/api/view', { method: 'POST',
@@ -82,7 +81,8 @@ async function changeBuild(page, reload) {
   for (const file of ['app.mjs', 'startup-app.mjs'])
     assert.equal(hints.filter(path => path.endsWith('/' + file)).length, 1);
   if (reload) {
-    await stored(page, () => page.getByRole('button', { name: /^Reload( Theseus)?$/ }).first().click(), 'Reload', 'completed');
+    await page.locator('.connection-dot').click();
+    await stored(page, () => page.getByRole('button', { name: 'Reload', exact: true }).click(), 'Reload', 'completed');
   } else {
     const disclosure = page.locator('#outline [data-workspace-id="w1"] .ol-disclosure[aria-expanded="false"]');
     if (await disclosure.count()) await disclosure.click();
@@ -105,7 +105,9 @@ try {
   const context = await browser.newContext();
   context.setDefaultTimeout(15000);
   context.on('page', tab => tab.on('pageerror', error => notes.errors.push(error.message)));
-  await context.addInitScript(k => { window.copiedReceipt = Boolean(sessionStorage.getItem(k)); }, key);
+  await context.addInitScript(({ origin, key }) => {
+    if (location.origin === origin) window.copiedReceipt = Boolean(sessionStorage.getItem(key));
+  }, { origin: facts.origin, key });
   const page = await context.newPage();
   const url = facts.origin + '/?topic=here2123';
   await stored(page, () => page.goto(url), 'cold');
