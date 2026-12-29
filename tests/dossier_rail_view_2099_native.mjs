@@ -116,6 +116,31 @@ async function exercise(origin, look) {
       report.served ??= await verifyPencilBuild(page, build);
       await shot(view + '-' + entry.openings.length);
     }
+    async function checkFooter() {
+      entry.footer = [];
+      for (const height of [900, 800, 480]) {
+        await page.setViewportSize({ width, height });
+        const geometry = await panel.locator('.settings-sidebar').evaluate(side => {
+          const nav = side.querySelector('nav');
+          const reset = side.querySelector('.prefs-footer button');
+          const rect = reset.getBoundingClientRect();
+          const bottom = side.getBoundingClientRect().bottom;
+          const visible = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === reset;
+          nav.scrollTop = nav.scrollHeight;
+          const help = nav.querySelector('[data-section=Help]').getBoundingClientRect();
+          const footer = side.querySelector('.prefs-footer').getBoundingClientRect();
+          const pinned = Math.abs(footer.bottom - bottom) < 1 && reset.getBoundingClientRect().top === rect.top;
+          const helpClear = help.top >= nav.getBoundingClientRect().top && help.bottom <= footer.top;
+          return { height: innerHeight, visible, pinned, helpClear };
+        });
+        entry.footer.push(geometry);
+        await settle();
+        await shot('footer-' + height);
+        await panel.locator('.settings-sidebar nav').evaluate(nav => { nav.scrollTop = 0; });
+        if (!before) assert.deepEqual(geometry, { height, visible: true, pinned: true, helpClear: true });
+      }
+      await page.setViewportSize({ width, height: 900 });
+    }
     async function settings(expected, next, effective) {
       entry.phase = 'settings ' + expected + ' to ' + next;
       if (phone) {
@@ -125,6 +150,7 @@ async function exercise(origin, look) {
       await press(page.locator('#settings-open'));
       const section = panel.locator('[data-section="Side rail"]');
       if (await section.isVisible()) await press(section);
+      if (!phone && !entry.footer) await checkFooter();
       if (before) {
         assert.equal(await group.count(), 0);
         await shot('setting-before');
@@ -134,7 +160,7 @@ async function exercise(origin, look) {
         assert.deepEqual(await group.locator('button').allTextContents(), ['Automatic', 'Calendar', 'List']);
         assert.equal(await group.locator('[aria-pressed=true]').getAttribute('data-value'), expected);
         assert.equal(await panel.locator('[data-pref=dim] + [data-pref=dossierRailView]').count(), 1);
-        assert.match(await panel.locator('.prefs-footer').textContent(), /Dossier defaults sync across your devices, and Reset leaves them unchanged\./);
+        assert.match(await panel.locator('.prefs-footer').textContent(), /Kept on this device\. Dossier defaults sync across devices\./);
         assert.ok(await group.evaluate(el => el.getBoundingClientRect().right <= innerWidth &&
           [...el.children].every(b => b.getBoundingClientRect().height >= (innerWidth < 760 ? 44 : 24))));
         const marker = await page.evaluate(() => window.railDocument = Math.random());
