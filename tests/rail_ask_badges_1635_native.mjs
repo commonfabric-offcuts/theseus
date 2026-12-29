@@ -32,7 +32,7 @@ async function check(browser, { origin, actor, agent }, filed, archive) {
     committed(await control({ method: 'folder', kind: 'folder.place', operation_id: id + '-file',
       target: { workspace_id }, args: { topic_ids: [id], dest: folder, mode: 'move' } }));
   }
-  const question = { actor_id: actor, text: 'Is Tuesday good?', options: [], default: null, reason: 'Confirm the date.' };
+  const question = { actor_id: actor, text: 'Is Tuesday good?', options: ['Yes', 'No'], default: 'Yes', reason: null };
   const { message_id } = committed(await control({ method: 'agent_message', operation_id: id + '-question', topic_id: id,
     sender: agent, join: true, whole_topic: true, body: question.text, read: true,
     post_args: { addressees: [actor], intent: 'ask', divergence_reason: 'Separate travel plans',
