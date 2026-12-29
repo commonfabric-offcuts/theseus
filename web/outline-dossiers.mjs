@@ -27,6 +27,22 @@ export function dossierRows(stars) {
     seen.add(id); return true;
   });
 }
+
+// paintUnread appends a visible count and its spoken sibling. Keep both in
+// place on a refresh, even when the destination of the count has changed.
+function dossierCount(link, item) {
+  const previous = link.dossierCount;
+  if (previous && previous.unread === item.unread && previous.addressed === item.addressed) return previous.badge;
+  previous?.badge?.remove();
+  previous?.spoken?.remove();
+  const badge = paintUnread(link, item);
+  link.dossierCount = badge && { unread: item.unread, addressed: item.addressed, badge, spoken: link.lastChild };
+  // The removal label, when present, still belongs after the count.
+  const removal = badge && link.querySelector('.message-retracted');
+  if (removal) link.append(removal);
+  return badge;
+}
+
 const plain = e => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 const option = e => !e.defaultPrevented && e.button === 0 && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
 const starredRow = 'a.ol-dossier[data-dossier-id], a.ol-page[data-page-id], a.ol-image[data-image-key]';
@@ -721,20 +737,19 @@ export class OutlineDossiers {
       const words = prior ?? doc.createElement('span');
       if (!prior) words.className = 'ol-dossier-words';
       if (words.textContent !== title) words.replaceChildren(title);
-      // Detaching a pressed title can cancel the browser's click. Only
-      // dossier rows need to clear and rebuild their unread badge here.
-      if (!this.pageStars || !prior) link.replaceChildren('★ ', words);
+      // Detaching a pressed title can cancel the browser's click.
+      if (!prior) link.replaceChildren('★ ', words);
       link.unreadTarget = null;
       let counted = '';
       if (!this.pageStars) {
-        const badge = paintUnread(link, item);
+        const badge = dossierCount(link, item);
         if (badge) {
           counted = `, ${item.unread} unread`;
           if (item.oldest_unread?.id) {
             badge.dataset.lands = 'unread';
             link.unreadTarget = {...target, message:item.oldest_unread.id, land:true};
             counted += '. Return shows the oldest unread message';
-          }
+          } else delete badge.dataset.lands;
         }
       }
       words.classList.toggle('retracted-words', item?.removal?.kind === 'retracted');
