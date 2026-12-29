@@ -8490,8 +8490,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const focus = () => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(tab)})`);
       assert.equal(await focus(), false, `${at}: the tab starts unselected`);
       assert.deepEqual(await lit(p), [], `${at}: no message is lit before the tap on the tab`);
-      // The tab itself has a button role. Exclude controls inside it, and
-      // check the actual touch and click targets after browser retargeting.
+      // The enclosing message card has a button role. Exclude controls on the
+      // details line and check both events after browser retargeting.
       await p.evaluate(`(()=>{
         const tab=${JSON.stringify(tab)}, details=${JSON.stringify(details)};
         const metadata=e=>{
