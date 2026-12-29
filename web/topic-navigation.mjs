@@ -673,7 +673,7 @@ export class TopicRail {
     Object.assign(this, { pages, host, more, retry, message, loadingRow, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, activateTopic, compose, canCompose, levelOrder, foldersAtLevel, placeLocalFolders });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
-    this.epoch = 0; this.selected = pages.current;
+    this.epoch = 0; this.readAttempt = 0; this.selected = pages.current;
     this.denied = false; this.loading = null; this.queued = null; this.queuedAsked = false; this.failedMore = false; this.serial = 0;
     this.lists = [{ name: 'active', pages, host, more, foldButton }];
     const kept = this.kept();
@@ -1168,6 +1168,9 @@ export class TopicRail {
     const previousIds = new Set(this.lists.flatMap(list => list.pages.items.map(item => item.id)));
     // Keep busy controls focusable; repeated activation shares this read.
     for (const control of [this.retry, ...this.lists.map(list => list.more)]) control.setAttribute('aria-disabled', 'true');
+    // A failed read also retires any first page another list could share.
+    // Only published pages advance serial.
+    ++this.readAttempt;
     const epoch = this.epoch, owner = this.readOwner?.();
     const current = () => epoch === this.epoch && owner?.() !== false;
     const drafts = new Map();

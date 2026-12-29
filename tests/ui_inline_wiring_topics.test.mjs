@@ -3886,6 +3886,50 @@ test('2055 invalidating the rail between cards and outcomes requires a new first
   assert.equal(outline.outcomes.get('w1').rail.pages.items[0].title, 'Newer');
 });
 
+for (const source of ['outline', 'cards']) for (const code of ['FORBIDDEN', 'READ_FAILED'])
+test(`2055 a failed ${source} read (${code}) retires the earlier card page before the outline resumes`, async () => {
+  const { f, outline } = outcomeReads923(), view = f.api.view;
+  await f.initialize(); await drain();
+  const outcome = outline.outcomes.get('w1'), own = outline.own.bind(outline);
+  let reads = 0, attempts, refused;
+  f.api.view = async (name, args) => {
+    if (name === 'workspace_topics' && ++reads > 1) throw Object.assign(Error('Access check failed'), { code });
+    return view(name, args);
+  };
+  // Hold the workspaces answer after it releases the foreground read slot.
+  outline.own = handles => {
+    const read = own(handles);
+    return async (name, args) => {
+      const result = await read(name, args);
+      if (name === 'workspaces' && !attempts) {
+        if (source === 'outline') {
+          outline.setOpen(outcome, false);
+          outline.setOpen(outcome, true);
+          await outcome.rail.loading;
+          refused = outcome.rail.denied;
+        } else {
+          await outline.cardRail.load();
+          refused = outline.cardRail.denied;
+        }
+        attempts = reads;
+      }
+      return result;
+    };
+  };
+  await outline.reload(); await drain();
+  assert.equal(attempts, 2, 'cards succeeded, then the independent read failed');
+  assert.equal(refused, code === 'FORBIDDEN');
+  assert.equal(outcome.rail.denied, code === 'FORBIDDEN', 'a refusal keeps the old rows hidden');
+  assert.equal(outcome.rail.retry.hidden, false);
+  assert.equal(reads, 3, 'the outline checked access again instead of reusing the earlier success');
+  f.api.view = view;
+  await outline.reload(new Set(['topics']));
+  for (const rail of [outline.cardRail, outcome.rail]) {
+    assert.equal(rail.denied, false);
+    assert.equal(rail.retry.hidden, true);
+  }
+});
+
 test('923 actual outcome topics are asked before outcomes and paint while team and panels are held', async () => {
   const { f, calls } = outcomeReads923(), gate = defer(), view = f.api.view;
   const withheld = new Set(['wakes', 'workspace_members', 'outcome_checks', 'outcome_light', 'tools', 'memory_items', 'pipeline']);

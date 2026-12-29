@@ -2171,10 +2171,13 @@ export class OutlineRail {
           // Keep the full first response, including a legacy Conversation lookup.
           // A disclosure, edit or replacement in between needs its own read.
           const rail = outcome.rail, epoch = rail?.epoch ?? 0, serial = rail?.serial ?? 0;
-          const card = this.cardRail, nextRead = card.serial + 1;
+          const card = this.cardRail, cardAttempt = card.readAttempt, nextRead = card.serial + 1;
+          const nextAttempt = (rail?.readAttempt ?? 0) + 1;
           sharedRoot.match = (owner, limit) => {
-            if (owner !== outcome || args.limit !== limit || !current() || card.pages.readAt > nextRead) return null;
-            if (rail && owner.rail !== rail) return null;
+            if (owner !== outcome || args.limit !== limit || !current() || card !== this.cardRail) return null;
+            if (rail && owner.rail !== rail || card.pages.readAt > nextRead) return null;
+            if (card.denied || owner.rail.denied) return null;
+            if (card.readAttempt !== cardAttempt || owner.rail.readAttempt !== nextAttempt) return null;
             return owner.rail.epoch === epoch && owner.rail.serial === serial ? page : null;
           };
         }
