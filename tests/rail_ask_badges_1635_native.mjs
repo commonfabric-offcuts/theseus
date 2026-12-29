@@ -83,7 +83,8 @@ async function check(browser, { origin, actor, agent }, filed, archive) {
     await link.locator('.rail-need').waitFor();
     await frames();
     rec.initial = await state();
-    assert.equal(rec.initial.badge, '1');
+    assert.equal(rec.initial.badge, before ? '1' : 'Ask');
+    if (!before) assert.equal(await link.locator('.rail-need').getAttribute('title'), '1 Ask waiting on you');
     assert.equal(rec.initial.wait, true);
     await shot('initial');
     phase = 'change';

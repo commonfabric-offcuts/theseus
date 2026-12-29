@@ -53,8 +53,9 @@ async function colors(locator, role) {
         const dot = row.querySelector('.outcome-light'), badge = row.querySelector('.ol-conversation-waiting');
         check(dot, 'backgroundColor', ink);
         check(dot, 'borderTopColor', ink);
-        check(badge, 'backgroundColor', ink);
-        check(badge, 'color', fill);
+        check(badge, 'backgroundColor', 'rgba(0, 0, 0, 0)');
+        check(badge, 'color', ink);
+        check(badge, 'borderTopColor', ink);
       } else if (wait) {
         check(wait, 'color', ink);
         check(wait, 'backgroundColor', 'rgba(0, 0, 0, 0)');

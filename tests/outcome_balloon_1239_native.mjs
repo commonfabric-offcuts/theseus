@@ -85,8 +85,8 @@ try {
       assert.equal(await wide.locator('.ol-topic-foot .ol-conversation-control').count(), 0);
 
       await balloon.and(page.locator('[aria-label$=", 2 waiting on you"]')).waitFor();
-      assert.equal(await badge.textContent(), '2');
-      assert.equal(await balloon.getAttribute('aria-label'), `${facts.title}, its page, 2 waiting on you`);
+      assert.equal(await badge.textContent(), '2 Asks');
+      assert.equal(await balloon.getAttribute('aria-label'), `${facts.title}, its page, 2 Asks waiting on you`);
       assert.equal(facts.title.length, 300);
       summary.geometry = await row.evaluate(balloonGeometry);
       assert.ok(summary.geometry.afterName && summary.geometry.sameRow && summary.geometry.inside && summary.geometry.truncated,
@@ -182,7 +182,7 @@ try {
       await toggleState(false);
       assert.equal(page.url(), beforeChevron);
       await badge.waitFor();
-      assert.equal(await badge.textContent(), '2');
+      assert.equal(await badge.textContent(), '2 Asks');
 
       const write = key === '1440-black-dark';
       if (write) {

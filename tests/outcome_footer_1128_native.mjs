@@ -200,7 +200,7 @@ try {
             waitCounts: topic.wait_counts, asks: topic.asks, errors });
           throw error;
         }
-        assert.equal(await chat.locator('.ol-conversation-waiting').textContent(), '1');
+        assert.equal(await chat.locator('.ol-conversation-waiting').textContent(), 'Ask');
         assert.equal(await page.evaluate(() => window.footerDocument), documentId);
         await header.screenshot({ path: `${evidence}/${engine}-${width}-waiting.png` });
 

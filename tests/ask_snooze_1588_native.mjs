@@ -83,7 +83,7 @@ async function exercise(key, width, look) {
       await header.and(page.locator('[aria-label="' + (phone ? 'For you · ' + n : n + ' for you') + '"]')).waitFor();
       await page.locator('#outline-only-waiting .n').filter({ hasText: new RegExp('^' + n + '$') }).waitFor({ state: 'attached' });
       await page.locator('#outline a.nav-item[data-topic-id=t1] .rail-need').filter({
-        hasText: new RegExp('^' + n + '$') }).waitFor({ state: 'attached' });
+        hasText: new RegExp('^' + (n === 1 ? 'Ask' : n + ' Asks') + '$') }).waitFor({ state: 'attached' });
       await page.locator('.wh-status').filter({ hasText: n + ' questions for you' }).waitFor({ state: 'attached' });
       const view = await run('view');
       assert.equal(view.count, n);
