@@ -345,6 +345,49 @@ class Intake(unittest.TestCase):
         self.assertEqual(list(self.feedback()), [key])
         self.tick("ready", metadata=True)
 
+    def test_recovery_conflicting_read_stays_local_to_the_guid(self):
+        self.enable_receipts()
+        self.activate()
+        key = self.outgoing(self.now + 1, self.now + 2)
+        self.tick("ready")
+        original = self.feedback()[key]
+        self.outgoing(self.now + 1, self.now + 2, guid=key)
+        self.tick("conflict")
+        self.assertEqual(self.feedback(), {key: original})
+        self.assertEqual(self.ledger("SELECT guid FROM events WHERE conflict=1"), [(key,)])
+        fresh = self.append()
+        self.tick("ready")
+        self.assertIn(fresh, self.records())
+
+    def test_recovery_superseded_read_reservation_releases_the_last_slot(self):
+        self.enable_receipts()
+        self.activate()
+        for _ in range(127):
+            self.append()
+        self.tick("ready")
+        self.tick("ready")
+        self.assertEqual(len(self.records()), 127)
+        first = self.outgoing(self.now + 1, self.now + 2)
+        self.tick(None, stop="after_reservation")
+        self.assertFalse(self.feedback())
+        latest = self.outgoing(self.now + 1, self.now + 2)
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [latest])
+        self.assertNotIn((first,), self.ledger("SELECT guid FROM events WHERE pending=1"))
+        write(self.acks / latest, latest.encode())
+        self.tick("ready", metadata=True)
+        self.assertEqual(self.ledger("SELECT count(*) FROM events WHERE pending=1"), [(127,)])
+
+    def test_recovery_read_reservation_replays_without_newer_receipt(self):
+        self.enable_receipts()
+        self.activate()
+        key = self.outgoing(self.now + 1, self.now + 2)
+        self.tick(None, stop="after_reservation")
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [key])
+        self.tick("ready", metadata=True)
+        self.assertEqual(self.ledger("SELECT guid FROM events WHERE pending=1"), [(key,)])
+
     def test_review_read_advance_on_same_guid_waits_for_prior_ack(self):
         self.enable_receipts()
         self.activate()

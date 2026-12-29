@@ -64,6 +64,7 @@ final class Spool {
             files.insert(name)
         }
         var finished: [String] = []
+        var unpublished: [String] = []
         try db.rows("SELECT guid,hash,sent,prior_receipt,group_alias FROM events WHERE pending=1 LIMIT \(capacity + 1)") { row in
             let id = String(cString: sqlite3_column_text(row, 0))
             let hash = String(cString: sqlite3_column_text(row, 1))
@@ -94,10 +95,20 @@ final class Spool {
                 }
                 report = .invalidReceipt
             }
+            if !exists && hash.hasPrefix("0:") {
+                // A crash before rename leaves a reservation with no file
+                // and no new receipt. The cumulative query can now select
+                // a different GUID. Let it reserve the same slot again.
+                unpublished.append(id)
+                return
+            }
             count += 1
         }
         // No orphan payload can become visible under a fresh lease.
         try require(files.isEmpty && count <= capacity, .conflict)
+        for id in unpublished {
+            try db.execute("DELETE FROM events WHERE guid=?", [id])
+        }
         for id in finished {
             try db.execute("UPDATE events SET pending=0 WHERE guid=?", [id])
         }
@@ -122,14 +133,14 @@ final class Spool {
                 if event.v == 4, let time = try db.scalar("SELECT sent FROM events WHERE guid=?", [id]) {
                     priorEvent.read_ms = Int64(time)
                 }
-                guard event.v == 4, priorEvent.expiryAnchor < event.expiryAnchor,
+                guard event.v == 4, old.hasPrefix("0:"), let priorTime = priorEvent.read_ms,
+                      priorTime >= event.sent_ms, priorTime < event.expiryAnchor,
                       old == "0:" + digest(try priorEvent.encoded()) else {
                     try db.execute("UPDATE events SET conflict=1 WHERE guid=?", [id])
                     report = .conflict
                     return true
                 }
                 if try replies.read(name, limit: recordLimit) != nil { return false }
-                if try db.scalar("SELECT pending FROM events WHERE guid=?", [id]) == "1" { count -= 1 }
             }
             if count >= capacity { report = .full; return false }
             // A pre-existing receipt cannot acknowledge a future event.
