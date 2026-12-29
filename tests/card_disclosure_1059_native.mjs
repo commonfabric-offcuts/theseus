@@ -6,6 +6,7 @@ import {mkdir,mkdtemp,writeFile,readFile,rm,access} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {resolve,isAbsolute} from 'node:path';
 import net from 'node:net';
+import {chooseSheetAction} from './notebook_view_native.mjs';
 import {fixtureControl} from './fixture_control.mjs';
 import {pencilBuild,verifyPencilBuild} from './pencil_browser_build.mjs';
 const engine=process.env.AIM_ENGINE??'chromium',evidence=resolve(process.argv[2]);
@@ -35,7 +36,7 @@ try{
   const cell=`${surface}-${width}-${roomy?'roomy':'compact'}-${colorScheme}`;if(!cellsSelected.test(cell))continue;
   const context=await browser.newContext({viewport:{width,height:width===390?844:1000},hasTouch:width===390,colorScheme});
   await context.addInitScript(roomy=>{
-   localStorage.setItem('theseus-rail-roomy',roomy?'1':'0');globalThis.__1059Focus=[];
+   localStorage.setItem('theseus-rail-spacing',roomy?'roomy':'compact');globalThis.__1059Focus=[];
    const retain=e=>{const n=document.activeElement;globalThis.__1059Focus.push({at:performance.now(),type:e.type,key:e.key,tag:n?.tagName,class:n?.className,index:n?.closest?.('.deck-card')?.dataset.index});if(globalThis.__1059Focus.length>200)globalThis.__1059Focus.shift();};
    for(const type of ['focusin','focusout','keydown'])document.addEventListener(type,retain,true);
   },roomy);
@@ -65,15 +66,18 @@ try{
    // A visible first paint precedes NotebookSheet.open's final focus. Its
    // actual opening memory.read receipt follows that step; wait for it.
    const opened=surface==='full'?null:page.waitForResponse(response=>{if(!response.url().endsWith('/api/command'))return false;const request=response.request().postDataJSON();return request.kind==='memory.read'&&request.target?.item_id===item;},{timeout:9000}).then(r=>r.json()).then(r=>{assert.equal(r.status,'committed');return null;},error=>error);
-   navigation=true;await page.goto(url);await page.waitForFunction(()=>document.body.dataset.ready==='true');await row(0).waitFor();
+   navigation=true;await page.goto(url);await page.waitForFunction(()=>document.body.dataset.ready==='true');
    if(opened){const error=await opened;if(error)throw error;}
    await page.evaluate(()=>document.fonts.ready);await frames();
    assert.equal(await page.evaluate(()=>document.documentElement.hasAttribute('data-rail-roomy')),roomy);
    if(surface!=='full'){
     const dialog=page.locator('#notebook-sheet-dialog[open]');await dialog.waitFor();
-    if(await dialog.evaluate(n=>n.classList.contains('notebook-docked'))!==(surface==='dock')){await dialog.locator('.notebook-menu').click();await page.getByRole('menuitemcheckbox',{name:'Side by side',exact:true}).click();}
+    if(await dialog.evaluate(n=>n.classList.contains('notebook-docked'))!==(surface==='dock'))await dialog.getByRole('button',{name:'Side by side',exact:true}).click();
     assert.equal(await dialog.evaluate(n=>n.classList.contains('notebook-docked')),surface==='dock');
+    // Fresh sheets open in Text. Use the same Cards choice as a reader.
+    await view('cards');
    }
+   await row(0).waitFor();
    if(!probed){
     const served=await verifyPencilBuild(page,build);
     for(const [name,asset] of Object.entries(served))observations.push({cell,kind:'served',path:'web/'+name,...asset});
@@ -90,7 +94,7 @@ try{
   const press=async target=>width===390?target.tap():target.click();
   const view=async mode=>{
    if(surface==='full')await press(host().getByRole('button',{name:mode==='text'?'Text':'Cards',exact:true}));
-   else{await press(page.locator('#notebook-sheet-dialog').getByRole('button',{name:'This page',exact:true}));await press(page.getByRole('menuitemcheckbox',{name:mode==='text'?'Show as text':'Show as cards',exact:true}));}
+   else await chooseSheetAction(page,until,mode,selector=>press(page.locator(selector)));
   };
   const moveFromPill=async()=>{
    await tab(true);assert.equal(await row(0).locator('.deck-menu').evaluate(n=>document.activeElement===n),true,'native Shift-Tab reaches this card menu');
