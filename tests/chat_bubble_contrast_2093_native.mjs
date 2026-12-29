@@ -97,6 +97,18 @@ function measure(card, probe) {
     row.words.greyPill = sample(name);
     if (pills == null) delete root.dataset.agentPills;
     else root.dataset.agentPills = pills;
+    // Pins and windows keep the full agent tint even when the message
+    // has been read. Probe the same ancestor selectors on the lowest-contrast tint.
+    if (probe && root.dataset.agentColors === 'vivid' && card.matches('.agent-green[data-read]:not(:hover)')) {
+      for (const host of ['topic-pin-panel', 'message-window', 'floating-window']) {
+        card.parentElement.classList.add(host);
+        words[host + '-time'] = sample(time);
+        code.dataset.copyFocus = '';
+        words[host + '-copy'] = sample(code);
+        delete code.dataset.copyFocus;
+        card.parentElement.classList.remove(host);
+      }
+    }
   }
   if (surface && card.dataset.talk === 'agents') {
     const author = card.querySelector('.message-author');

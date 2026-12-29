@@ -163,11 +163,12 @@
      author ink, keeping the separate grey pill and light Paper overrides. */
   :root[data-type=terminal] :where(&) > .message-author .author-name { color:inherit; }
 
-  /* On vivid dark hover and unread fills, muted text and the Copy highlight
-     need more contrast. Black keeps its dark tints on a light system. */
+  /* Vivid dark tints need more contrast at full strength. Black stays
+     dark on a light system. Pins and windows skip the read fill in aim.css. */
   @media (prefers-color-scheme:dark) { --talk-lift:60%; }
   :root[data-look=black] & { --talk-lift:60%; }
-  :root[data-agent-colors=vivid]:not([data-agent-cards=grey]) &.agent-card:is(:hover,:not([data-read])) {
+  :root[data-agent-colors=vivid]:not([data-agent-cards=grey]) &.agent-card:is(
+    :hover,:not([data-read]),:where(.message-window,.floating-window,.topic-pin-panel) *) {
     & > .message-author .message-time, & > .message-reply-to, & > .message-preview .md-quote {
       color:color-mix(in srgb,var(--ink) var(--talk-lift,0%),var(--muted));
       & time { color:inherit; }
