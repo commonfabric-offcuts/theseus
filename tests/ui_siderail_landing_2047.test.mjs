@@ -21,6 +21,18 @@ test('2047 left topic title, dot, Ask and Return use the painted wait, then unre
     return f.opens.at(-1);
   };
   assert.equal(link.dataset.href, '?topic=t&message=mine&land=waiting');
+  const dot = link.querySelector('.rail-pip');
+  link.getBoundingClientRect = () => ({ left: 33, right: 380, top: 10, bottom: 54 });
+  dot.getBoundingClientRect = () => ({ left: 0, right: 4, top: 28, bottom: 36 });
+  const tap = (clientX, clientY, target = dot) => {
+    let cancelled = false;
+    f.host.dispatch('touchend', { target, changedTouches: [{ clientX, clientY }], preventDefault() { cancelled = true; } });
+    return cancelled;
+  };
+  assert.equal(tap(2, 32), false, 'the dot at the drawer edge keeps its native click');
+  assert.equal(tap(15, 32), true, 'a gap tap retargeted to the dot stays blocked');
+  assert.equal(tap(2, 37), true, 'below the dot is still a gap');
+  assert.equal(tap(2, 32, link), true, 'the row cannot claim a tap outside itself');
   for (const selector of ['.topic-rail-title', '.rail-pip', '.rail-need', null])
     assert.deepEqual(press(selector, selector ? 1 : 0), ['t', 'Planning', 'mine', 'waiting']);
   const clear = { ...item, wait_counts: { questions: 0, to_accept: 0 } };

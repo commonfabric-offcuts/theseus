@@ -728,13 +728,18 @@ export class TopicRail {
     area.addEventListener('pointerleave', () => { this.pointed = false; if (this.owed) this.paint(); });
     area.addEventListener('focusin', () => { if (this.owed) this.paint(); });
     area.addEventListener('focusout', event => { if (this.owed && !area.contains(event.relatedTarget)) this.paint(); });
-    // Mobile browsers can retarget a gap tap to a nearby link. Only accept a
-    // synthesized click when the raw touch ended inside that link's bounds.
+    // Mobile browsers can retarget a gap tap to a nearby link. The outline
+    // positions its unread dot outside the link, at the edge of the drawer.
+    // Accept that dot's own bounds, without admitting the gap in between.
     for (const list of this.lists) list.host.addEventListener('touchend', event => {
       const link = event.target.closest('a[data-topic-id]'), touch = event.changedTouches?.[0];
       if (!link || !touch) return;
       const box = link.getBoundingClientRect();
-      if (touch.clientX < box.left || touch.clientX > box.right || touch.clientY < box.top || touch.clientY > box.bottom) event.preventDefault();
+      if (touch.clientX >= box.left && touch.clientX <= box.right && touch.clientY >= box.top && touch.clientY <= box.bottom) return;
+      const dot = this.outline && event.target.closest('.rail-pip[data-lands="unread"]');
+      const hit = dot && dot.getBoundingClientRect();
+      if (!hit || touch.clientX < hit.left || touch.clientX >= hit.right ||
+          touch.clientY < hit.top || touch.clientY >= hit.bottom) event.preventDefault();
     }, { passive: false });
     this.links = new Map();
     // An inline title owns its slot through publish, even when the list

@@ -99,7 +99,7 @@ try {
       const topic = outcome.locator('a[data-topic-id="' + id + '"]');
       const star = outcome.locator('a[data-dossier-id="' + root + '"]');
       const paths = [['topic', topic.locator('.topic-rail-title')], ['star', star.locator('.ol-dossier-words')]];
-      if (hasUnread) paths.push(['dot', topic.locator('.rail-pip')], ['count', star.locator('.unread-count')]);
+      if (hasUnread) paths.push(['dot', topic.locator('.rail-pip[data-lands=unread]')], ['count', star.locator('.unread-count')]);
       if (choice === 'wait') paths.push(['ask', topic.locator('.rail-need')]);
       for (const [label, node] of paths) {
         await visit('t1');
@@ -110,7 +110,20 @@ try {
         const expected = ask ?? (hasUnread ? oldest : dossier ? newest : last);
         const rec = { width, choice, label, expected };
         report.visits.push(rec);
+        // The old drawer cancels the native click on the off-row dot.
+        // Capture the actual event so the control can test the rest of the rail.
+        if (before && phone && label === 'dot') await node.evaluate(dot => {
+          window.addEventListener('touchend', event => {
+            window.dotCancelled = event.isTrusted && event.target === dot && event.defaultPrevented;
+          }, { once: true });
+        });
         await press(node);
+        if (before && phone && label === 'dot' && await page.evaluate(() => window.dotCancelled)) {
+          assert.equal(new URL(page.url()).search, '?topic=t1');
+          rec.cancelled = true;
+          rec.first = await destination();
+          continue;
+        }
         await page.waitForURL(url => url.searchParams.get('topic') === id);
         await page.locator('body[data-ready=true]').waitFor();
         if (before) {
