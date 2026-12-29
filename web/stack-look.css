@@ -3796,9 +3796,15 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   .topic-pins { padding: .65rem .5rem .55rem; }
   .topic-pins-lead { position: static; padding-inline-start: .3rem; margin-bottom: .2rem; }
   /* Grow Unpin inward and up, clear of the next column, the icon center and the preceding row. */
-  .topic-pins-list { --lead: 0px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px .25rem; }
+  .topic-pins-list {
+    --lead: 0px;
+    --unpin-rise: 24px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--unpin-rise) .25rem;
+  }
   .topic-pin-line { width: auto; }
-  .topic-pin-remove::before { inset: -14px 0 auto auto; width: 44px; height: 44px; }
+  .topic-pin-remove::before { inset: calc(-1 * var(--unpin-rise)) 0 auto auto; width: 44px; height: 44px; }
   /* Let Wiki captions use the name's padding in the four-column grid. */
   .topic-pin[data-kind=wiki_page] .topic-pin-kind { margin-inline: -.35rem; }
   .topic-pin-panel { grid-column: 1 / -1; }

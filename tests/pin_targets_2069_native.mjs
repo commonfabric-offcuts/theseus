@@ -49,7 +49,7 @@ function measure(strip) {
       document.elementFromPoint(x + dx, y + dy)?.closest('button') === button));
     return { x: column.x, bottom: column.bottom, width, height, top,
       inside: left >= column.left - .01 && left + width <= column.right + .01,
-      unpin: owns(remove, left, top), open: owns(open, cx - 22, cy) };
+      unpin: owns(remove, left, top), open: owns(open, cx - 22, cy - 8) };
   });
   return { scroll: strip.scrollWidth, client: strip.clientWidth, page: document.documentElement.scrollWidth, tiles };
 }
@@ -85,8 +85,10 @@ async function check(page, sample, control) {
   // Tap each icon and caption independently, then unpin right-to-left so the columns stay fixed.
   for (let i = 0; i < ids.length; i++) {
     const pin = pins.nth(i), panel = pin.locator('.topic-pin-panel');
-    for (const part of ['.topic-pin-icon', '.topic-pin-title']) {
-      await pin.locator(part).tap();
+    const icon = pin.locator('.topic-pin-icon');
+    const nearCenter = await icon.evaluate(el => ({ x: el.clientWidth / 2 - 6, y: el.clientHeight / 2 - 6 }));
+    for (const tap of [() => icon.tap({ position: nearCenter }), () => icon.tap(), () => pin.locator('.topic-pin-title').tap()]) {
+      await tap();
       await panel.waitFor();
       await panel.locator('.topic-pin-fold').tap();
       await panel.waitFor({ state: 'hidden' });
