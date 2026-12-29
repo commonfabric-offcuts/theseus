@@ -7,12 +7,14 @@ import {createHash} from 'node:crypto';
 import {resolve,isAbsolute} from 'node:path';
 import net from 'node:net';
 import {fixtureControl} from './fixture_control.mjs';
+import {pencilBuild,verifyPencilBuild} from './pencil_browser_build.mjs';
 const engine=process.env.AIM_ENGINE??'chromium',evidence=resolve(process.argv[2]);
 assert.ok(['chromium','webkit'].includes(engine));assert.ok(isAbsolute(process.argv[2]));
 const selected=new RegExp(process.env.AIM_1059_CASES??'.'),cellsSelected=new RegExp(process.env.AIM_1059_CELLS??'.');
 const playwright=await import(process.env.AIM_PLAYWRIGHT_CORE);await mkdir(evidence,{recursive:false});
 const hash=b=>createHash('sha256').update(b).digest('hex'),sources={};
 for(const name of ['web/deck-page.mjs','web/aim.css','web/card-disclosure.mjs'])try{sources[name]=await readFile(name);}catch(error){if(error.code!=='ENOENT')throw error;}
+const build=pencilBuild(Object.keys(sources).map(name=>name.slice(4)));
 const fixture=spawn('/usr/bin/python3',['tests/fixtures/ui_http.py','--freshness','--live'],{cwd:process.cwd(),env:process.env});
 const {control,exit,errors}=fixtureControl(fixture),results=[],observations=[],leavingReadCancellations=[],cleanup={errors:[]},owned=new Set(),fixtureOwned=new Set([fixture.pid]);
 const ps=()=>execFileSync('/bin/ps',['-axo','pid=,ppid=,comm='],{encoding:'utf8'}).trim().split('\n').flatMap(s=>{const [,pid,ppid,command]=s.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);return command==='/bin/ps'?[]:[{pid:Number(pid),ppid:Number(ppid)}];});
@@ -73,8 +75,8 @@ try{
     assert.equal(await dialog.evaluate(n=>n.classList.contains('notebook-docked')),surface==='dock');
    }
    if(!probed){
-    const app=await page.evaluate(()=>[...document.scripts].find(s=>s.src.includes('/app.mjs')).src);
-    for(const [name,expected]of Object.entries(sources)){const response=await page.request.get(new URL('./'+name.slice(4),app).href,{headers:{Connection:'close'}});assert.equal(response.status(),200);const bytes=await response.body();assert.deepEqual(bytes,expected,'actual served '+name);observations.push({cell,kind:'served',path:name,sha256:hash(bytes)});}
+    const served=await verifyPencilBuild(page,build);
+    for(const [name,asset] of Object.entries(served))observations.push({cell,kind:'served',path:'web/'+name,...asset});
     probed=true;
    }
    await frames();navigation=false;return item;
