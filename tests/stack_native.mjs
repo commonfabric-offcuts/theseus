@@ -8490,27 +8490,39 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const focus = () => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(tab)})`);
       assert.equal(await focus(), false, `${at}: the tab starts unselected`);
       assert.deepEqual(await lit(p), [], `${at}: no message is lit before the tap on the tab`);
-      // The author or count can shrink to zero as the tab reflows. Pick
-      // a visible part of its details line, never the title or a control.
+      // The tab itself has a button role. Exclude controls inside it, and
+      // check the actual touch and click targets after browser retargeting.
       await p.evaluate(`(()=>{
         const tab=${JSON.stringify(tab)}, details=${JSON.stringify(details)};
-        const metadata=e=>e?.closest('.stack-tab-details')===document.querySelector(details) &&
-          !e.closest('a, button, [role=button], .stack-act, input, textarea, select, [contenteditable]');
+        const metadata=e=>{
+          const line=document.querySelector(details);
+          if(!line || !line.contains(e))return false;
+          const control=e.closest('a, button, [role=button], .stack-act, input, textarea, select, [contenteditable]');
+          return !line.contains(control);
+        };
         window.tabTaps=[];
         for(const type of ['pointerdown','click']) addEventListener(type, e=>{
           const t=e.target.closest('.stack-head:not(.stack-tab-details)');
           window.tabTaps.push({type,trusted:e.isTrusted,root:t?.closest('.reply-stack')?.dataset.stack,
-            tab:t===document.querySelector(tab),...(type==='pointerdown'?{pointer:e.pointerType,metadata:metadata(e.target)}:{})});
+            tab:t===document.querySelector(tab),metadata:metadata(e.target),
+            ...(type==='pointerdown'?{pointer:e.pointerType}:{}),
+            ...(window.tabTaps.length>=2?{count:!!e.target.closest('.stack-count')}:{})});
         },true);
         window.tabPoint=preferred=>{
-          const line=document.querySelector(details), b=line.getBoundingClientRect(), y=Math.round(b.top+b.height/2);
+          const line=document.querySelector(details), b=line.getBoundingClientRect(), y=Math.floor(b.bottom-2);
           if(!b.width||!b.height||y<1||y>=innerHeight-1)return null;
-          const clear=x=>x>=1&&x<innerWidth-1&&metadata(document.elementFromPoint(x,y));
           const label=line.querySelector(preferred), r=label?.getBoundingClientRect();
+          const count=preferred==='.stack-count';
+          const clear=x=>{
+            if(x<1||x>=innerWidth-1)return false;
+            const hit=document.elementFromPoint(x,y);
+            return metadata(hit)&&(!count||label?.contains(hit));
+          };
           if(r?.width&&r.height){
-            const x=Math.round(r.left+r.width/2);
+            const x=count?Math.floor(r.right-4):Math.round(r.left+r.width/2);
             if(clear(x)&&label.contains(document.elementFromPoint(x,y)))return {x,y};
           }
+          // The first tap can use any clear metadata. The second must hit the count.
           let start, longest=0, x;
           for(let i=Math.ceil(b.left);i<b.right;i++){
             if(!clear(i)){start=undefined;continue;}
@@ -8521,7 +8533,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         };
       })()`);
       const down = { type:'pointerdown', trusted:true, root:ids.root, tab:true, pointer:'touch', metadata:true };
-      const click = { type:'click', trusted:true, root:ids.root, tab:true };
+      const click = { type:'click', trusted:true, root:ids.root, tab:true, metadata:true };
+      const pair = [down, click, { ...down, count:true }, { ...click, count:true }];
       const tapDetails = async (preferred, expected) => {
         await centre(p, details);
         await atRest(p, details);
@@ -8529,7 +8542,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
           const read=()=>window.tabPoint(${JSON.stringify(preferred)}), a=read();
           requestAnimationFrame(()=>{const b=read();requestAnimationFrame(()=>{const c=read();
             done(a&&b&&c&&a.x===b.x&&a.y===b.y&&b.x===c.x&&b.y===c.y?c:null)})})})`),
-          `${at}: the tab has stable, hittable metadata before tap ${expected.length/2}`);
+          `${at}: the tab has a stable, hittable ${preferred === '.stack-count' ? 'count' : 'details line'} before tap ${expected.length/2}`);
         assert.equal(await focus(), expected.length===4, `${at}: tab focus immediately before tap ${expected.length/2}`);
         await p.send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[point] });
         await p.send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] });
@@ -8539,13 +8552,13 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await becomes(focus, true, `${at}: the first tap selects the outer tab`);
       assert.deepEqual(await lit(p), [], `${at}: no individual message takes the selection`);
       assert.deepEqual(await earlierLook(p, ids), before, `${at}: the first tap changes no face and folds nothing`);
-      await tapDetails('.stack-count', [down, click, down, click]);
+      await tapDetails('.stack-count', pair);
       await becomes(() => dossierLevel(p, ids.root), 'folded', `${at}: the second tap folds it to latest and unread`);
       await atRest(p, dossierControl(ids.root));
       assert.equal(await dossierLevel(p, ids.root), 'folded', `${at}: the dossier stays folded`);
       assert.deepEqual(await lit(p), [], `${at}: folding the dossier lights no individual message`);
-      assert.deepEqual(await p.evaluate('window.tabTaps'), [down, click, down, click], `${at}: exactly two trusted tab taps`);
-      console.log('TAB-PAIR', at, 'selected then folded, no message lit');
+      assert.deepEqual(await p.evaluate('window.tabTaps'), pair, `${at}: exactly two trusted tab taps`);
+      console.log('TAB-PAIR', at, 'selected then folded, no message lit, second touch and click on count');
       assert.deepEqual(p.errors, []); await p.close();
     }
   });
