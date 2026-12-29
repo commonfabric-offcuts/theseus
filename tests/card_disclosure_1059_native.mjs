@@ -100,6 +100,43 @@ try{
    try{await act();assert.deepEqual(pageErrors,[]);}catch(e){error=e.stack;observations.push({cell,kind:'failure-state',name,events:await page.evaluate(()=>globalThis.__1059Focus).catch(()=>[]),focus:await page.evaluate(()=>({tag:document.activeElement?.tagName,className:document.activeElement?.className,card:document.activeElement?.closest('.deck-card')?.dataset.index})).catch(()=>null),cards:await Promise.all([0,1,2,3].map(i=>snap(i).catch(()=>null)))});await page.screenshot({path:`${evidence}/${cell}-${name}-failure.png`}).catch(()=>{});}
    results.push({cell,name,error:error??null,pageErrors:[...pageErrors]});retain();await writeFile(`${evidence}/observations.json`,JSON.stringify({results,observations},null,2));
   };
+  await check('disclosure-pill-size-and-alignment',async()=>{
+   const viewport=page.viewportSize(), samples=[];
+   try{
+    if(width!==390)await page.setViewportSize({...viewport,width:1280});
+    await fresh();await requirePill(0);
+    const button=pill(0);
+    // Keep both states and both cycles even when the control stretches.
+    for(let step=0;step<=4;step++){
+     const expanded=step%2===1;
+     if(step)await press(button);
+     if(expanded)await whole(0);
+     else await until(async()=>(await button.getAttribute('aria-expanded'))==='false','card collapses');
+     await button.evaluate(b=>b.scrollIntoView({block:'center',behavior:'instant'}));await frames();
+     const sample=await button.evaluate(b=>{
+      const rect=b.getBoundingClientRect(),style=getComputedStyle(b),label=document.createRange();
+      label.selectNodeContents(b);
+      const card=b.closest('.deck-card'),words=card.querySelector('.deck-words').getBoundingClientRect();
+      const trim=['paddingLeft','paddingRight','borderLeftWidth','borderRightWidth'].reduce((n,k)=>n+parseFloat(style[k]),0);
+      return {viewport:innerWidth,label:b.textContent,width:rect.width,height:rect.height,
+       fit:label.getBoundingClientRect().width+trim,left:rect.left,wordsLeft:words.left,
+       wordsWidth:words.width,wordsTop:words.top-card.getBoundingClientRect().top,wordsHeight:words.height};
+     });
+     samples.push(sample);
+     if(step<2)await page.screenshot({path:`${evidence}/${cell}-${expanded?'expanded':'collapsed'}.png`});
+    }
+    observations.push({cell,kind:'disclosure-pill',samples});
+    for(const [step,s] of samples.entries()){
+     assert.equal(s.viewport,width===390?390:1280);
+     assert.equal(s.label,step%2?'Show less':'Show all');
+     if(step%2)assert.ok(s.wordsHeight>samples[0].wordsHeight,'card expands');
+     else assert.ok(Math.abs(s.wordsHeight-samples[0].wordsHeight)<=1,'card returns to its folded height');
+     assert.ok(Math.abs(s.width-s.fit)<=2,`${s.label} should fit its label and padding (${s.width} vs ${s.fit})`);
+     assert.ok(Math.abs(s.left-s.wordsLeft)<=1,'pill starts at the text edge');
+     if(width===390)assert.ok(s.height>=44,'phone disclosure keeps its 44px target');
+    }
+   }finally{await page.setViewportSize(viewport);}
+  });
   await check('whole-content-and-collapse',async()=>{
    await fresh();const before=await current(item);await requirePill(0);const folded=await snap(0);assert.equal(folded.button.label,'Show all');assert.ok(folded.scrollHeight>folded.clientHeight+1);
    await reachPill(0);await page.keyboard.press('Enter');await whole(0);const expanded=await snap(0);assert.ok(expanded.height>folded.height+20);assert.equal(expanded.button.focused,true);assert.equal(expanded.editing,false);assert.equal((await snap(2)).button.label,'Show all');
