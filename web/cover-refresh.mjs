@@ -79,13 +79,14 @@ export function refreshRequest(doc, target) {
     }
     // A late request response cannot revive activity after ordinary edited words arrived.
     const pending = refresh?.state === 'pending' && !(target.type === 'message' && local.targetRevision > refresh.observed_revision);
-    const busy = Boolean(local.sending) && !(target.type === 'message' && local.targetRevision > local.sending.revision);
-    return { refresh, pending, busy, error: local.error, sendingAt: local.sending?.at };
+    // An unrelated edit does not confirm the send. Keep the controls
+    // disabled for as long as send() must reject a second activation.
+    return { refresh, pending, busy: Boolean(local.sending), error: local.error, sendingAt: local.sending?.at };
   };
   const send = async () => {
-    if (state().pending || local.sending) return;
-    const sending = local.sending = { at: clock.now(),
-      revision: local.request?.expected?.[revisionField(target)] ?? target.revision };
+    const { pending, busy } = state();
+    if (pending || busy) return;
+    const sending = local.sending = { at: clock.now() };
     local.error = ''; repaint();
     const current = runtime();
     try {

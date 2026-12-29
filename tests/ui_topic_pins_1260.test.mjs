@@ -4,6 +4,7 @@ import { ReadThrough, sightingArgs } from '../web/read-through.mjs';
 import { paintCardWords } from '../web/message-card-content.mjs';
 import { configureCoverRefresh } from '../web/cover-refresh.mjs';
 import { clock } from '../web/times.mjs';
+import { returnIntent } from '../web/pane-keys.mjs';
 import { TopicPins } from '../web/topic-pins.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
@@ -357,6 +358,41 @@ test('2051 a completed cover arriving before its receipt frees the control and a
   sent[1].reject(Error('Interrupted'));
   await second;
   assert.equal(button.text, 'Not sent · Try again');
+});
+
+test('2051 Return activates the focused pin update button even after pointer use', () => {
+  const target = { matches: query => query.split(', ').includes('.topic-pin-update'), closest: () => null };
+  const doc = { activeElement: target, querySelector: () => null };
+  const feed = { contains: () => false, querySelectorAll: () => [] };
+  assert.equal(returnIntent({ key: 'Enter', target }, doc, feed, undefined, false), null);
+});
+
+test('2051 an ordinary message edit keeps an unverified send busy through a late refusal', async t => {
+  const { pins, row, button, menu, sent, item, saved } = await updatePin(t, 'message');
+  const first = button.onclick();
+  item.revision++;
+  item.acts = {};
+  pins.paintPanel(row, null, () => true);
+  assert.equal(button.disabled, true);
+  assert.equal(button.text, 'Asked · 2:14 PM');
+  assert.equal(menu().awaiting, true);
+  await button.onclick();
+  await menu().act();
+  assert.equal(sent.length, 1);
+  const { envelope, resolve } = sent[0];
+  assert.deepEqual(saved(), envelope);
+  resolve({ ...envelope, status: 'rejected', recorded: true, error: { message: 'Edited' } });
+  await first;
+  assert.equal(button.disabled, false);
+  assert.equal(button.text, 'Not sent · Try again');
+  assert.equal(menu().awaiting, false);
+  assert.equal(saved(), null);
+  const retry = button.onclick();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].envelope.expected.message_revision, 2);
+  assert.notEqual(sent[1].envelope.operation_id, envelope.operation_id);
+  sent[1].reject(Error('Interrupted'));
+  await retry;
 });
 
 test('2051 a refused pin request retries with a new operation and a stale button cannot send', async t => {
