@@ -55,6 +55,17 @@ test('1907 keeping an editor open preserves the outgoing bubble and source on re
   assert.equal(card.dataset.chatBubble, undefined);
 });
 
+test('2097 a handoff starts a new byline without changing whose side the reply is on', () => {
+  const direct = { author_id: 'me' };
+  const a = { ...direct, writer_id: 'guide' }, b = { ...direct, writer_id: 'navigator' };
+  const peer = { ...b, author_id: 'other' };
+  const runs = chatRuns([a, direct, a, a, b, peer, direct, { ...direct, writer_id: null }], 'me');
+  assert.deepEqual(runs.map(({ side, start, end }) => [side, start, end]), [
+    ['own', true, true], ['own', true, true], ['own', true, false], ['own', false, true],
+    ['own', true, true], ['peer', true, true], ['own', true, false], ['own', false, true],
+  ]);
+});
+
 test('2097 only other speakers keep a face when a reused Chat row changes sides', () => {
   const item = { id: 'last', author_id: 'me', body: 'See you there.' };
   const state = { viewer: 'someone', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set() };

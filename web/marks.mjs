@@ -268,7 +268,13 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   const named = document.createElement('span');
   named.className = 'author-name'; named.append(name);
   content.append(named);
-  if (principal) content.append(' ', delegatePill(document, principal));
+  if (principal) {
+    // Keep the named principal intact when this card moves in and out of Chat.
+    const forYou = document.createElement('span');
+    forYou.className = 'chat-for-you';
+    forYou.textContent = 'for you';
+    content.append(' ', delegatePill(document, principal), forYou);
+  }
   const unread = [];
   if (marked) {
     const pill = document.createElement('span'), spoken = document.createElement('span');

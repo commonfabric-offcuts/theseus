@@ -3949,6 +3949,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 
 /* A reply keeps the same card, selection, star and reaction controls in
    both views. The title, cover, editor and structured replies stay full width. */
+.message-author > .chat-for-you { display:none; }
 #messages .reply-stack[data-view=chat] > .stack-replies {
   --chat-width:68%;
   --chat-editor-ink:var(--ink); /* Capture the sheet ink before own-message changes it. */
@@ -4086,15 +4087,33 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     color:inherit;
   }
   &:is([data-chat-run=middle],[data-chat-run=last]) > .message-author { display:none; }
-  &[data-chat-bubble=own] > .message-author {
+  &[data-chat-bubble=own]:is([data-chat-run=only],[data-chat-run=first]) > .message-author {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+    justify-content:flex-end;
+    gap:0 .3em;
     justify-self:end;
     text-align:end;
-    & > .author-name, & .message-time-separator { display:none; }
-    /* Keep the time at the text edge even when the star appears. */
-    & > .message-header-tail:has(> .message-time) {
-      display:inline-flex;
-      align-items:baseline;
-      & > .card-star { order:-1; margin-inline:0 .3em; }
+    /* An agent writing for you still needs both parts of the credit. */
+    & > .delegated-for { display:none; }
+    & > .chat-for-you { display:inline; font-weight:400; }
+    /* Let the credit use the space to the left without sizing the bubble.
+       Only the writer can shrink. Keep “for you” and the time intact. */
+    &:has(> .delegated-for) {
+      grid-column:1 / 4;
+      justify-self:stretch;
+      flex-wrap:nowrap;
+      & > .author-name { min-width:0; overflow:hidden; text-overflow:ellipsis; text-align:start; }
+      & > .chat-for-you, & .message-time { flex:none; white-space:nowrap; }
+    }
+    &:not(:has(> .delegated-for)) {
+      & > .author-name, & .message-time-separator { display:none; }
+    }
+    /* The star goes before the entire credit, never between writer and time. */
+    & > .message-header-tail {
+      display:contents;
+      & > .card-star { order:-1; flex:none; margin-inline:0; }
     }
   }
   & > .message-author .message-time { color:inherit; }

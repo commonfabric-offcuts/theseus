@@ -13,12 +13,13 @@ const build = pencilBuild(['dossier-chat.mjs', 'stack-look.css', 'marks.mjs']);
 const engines = await import(process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(out, { recursive: true });
 const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py',
-  '--live', '--freshness', '--other-person', '--agent-colors']);
+  '--live', '--freshness', '--other-person', '--agent-colors'],
+  { env: { ...process.env, THESEUS_DELEGATED_ACTS: '1' } });
 const { control, exit, errors } = fixtureControl(child);
-const cases = [];
+const cases = [], credits = [];
 let browser;
 
-async function seed({ actor, agent }, topic) {
+async function seed({ actor, agent }, topic, writerName) {
   const peer = 'fixture-other-person', writer = 'aim-ux';
   await control({ method: 'navigation_topics', topics: [
     { id: topic, title: 'Harbor walk', participants: [peer, writer, agent] },
@@ -34,7 +35,16 @@ async function seed({ actor, agent }, topic) {
   const root = await post(agent, 'Where shall we meet?', { divergence_reason: 'Planning our walk.' });
   const reply = (who, words) => post(who, words, { reply_to: root,
     ...(who === writer && { reply_without_quote: 'A suggestion for the group.' }) });
-  const ids = [
+  // Keep each conversation within Chat’s initial seven replies. All writes
+  // finish before navigation, so no reload interrupts a pending command.
+  const delegated = (body, continuation = true) => commit({ method: 'dossier_fold_delegated',
+    topic_id: topic, reply_to: root, writer_name: writerName, body, continuation });
+  const ids = writerName ? [
+    await reply(actor, 'Is the pier open?'),
+    await delegated('Meet at nine.', false), await reply(actor, 'Meet at nine.'),
+    await delegated('The ferry is on time.'), await delegated('Board at gate two.'),
+    await reply(actor, 'I’m here.'),
+  ] : [
     await reply(actor, 'At the east pier.'),
     await reply(peer, 'Great, I can walk there.'),
     await reply(peer, 'What time?'),
@@ -45,7 +55,8 @@ async function seed({ actor, agent }, topic) {
   ];
   await commit({ method: 'stack_act', sender: actor, message_id: root, kind: 'stack.level',
     args: { view: 'chat', level: 'open' } });
-  return ids;
+  assert.equal(new Set(ids).size, ids.length);
+  return { root, ids };
 }
 
 function snapshot(cards) {
@@ -102,12 +113,141 @@ function checkRuns(rows) {
   }
 }
 
-async function scene(facts, width, look, scheme) {
-  const phone = width === 390;
-  const name = [engine, width, look, scheme].join('-');
+async function checkDirect({ page, rows, ids, result, phone, press, shot, width }) {
+  const own = rows.nth(4), words = own.locator(':scope > .message-preview');
+  await own.evaluate(card => card.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  result.rows = await rows.evaluateAll(snapshot);
+  assert.deepEqual(result.rows.map(r => r.id), ids);
+  await shot('rest');
+  const bar = page.locator('.message-bar:visible');
+  if (!phone) {
+    await words.hover();
+    await bar.waitFor();
+    result.hover = await bar.boundingBox();
+    await shot('hover');
+  }
+  await press(words);
+  await bar.waitFor();
+  result.bar = await bar.boundingBox();
+  result.bubble = await own.locator('.chat-surface').boundingBox();
+  result.lit = await rows.evaluateAll(snapshot);
+  await shot('pressed');
+  const field = own.locator('.message-edit-in-card .message-edit-field');
+  async function edit() {
+    await press(bar.getByRole('button', { name: 'More for this message' }));
+    await press(page.getByRole('menuitem', { name: 'Edit', exact: true }));
+    await field.waitFor();
+    await page.waitForFunction(() => document.activeElement?.matches('.message-edit-in-card .message-edit-field[contenteditable=true]'));
+    assert.equal(await field.innerText(), 'Let’s meet at nine.');
+  }
+  async function cancelEdit() {
+    await press(own.getByRole('button', { name: 'Cancel', exact: true }));
+    await field.waitFor({ state: 'detached' });
+  }
+  await edit();
+  result.editor = await own.locator('.message-edit-in-card').boundingBox();
+  result.editBubble = await own.locator('.chat-surface').boundingBox();
+  result.colors = await field.evaluate(el => {
+    const sheet = el.closest('.message-edit-in-card');
+    const cancel = getComputedStyle(sheet.querySelector('[data-act=cancel]'));
+    return { ink: getComputedStyle(el.querySelector('.md-p') || el).color,
+      paper: getComputedStyle(sheet).backgroundColor, cancel: cancel.color, button: cancel.backgroundColor };
+  });
+  const { ink, paper, cancel, button } = result.colors;
+  result.draftContrast = contrast(ink, paper);
+  result.cancelContrast = contrast(cancel, button);
+  await shot('edit');
+  await cancelEdit();
+  // Do it again on the same message to catch a stale toolbar or editor.
+  await press(words);
+  await edit();
+  await cancelEdit();
+  assert.deepEqual(result.errors, []);
+  const { hover, bar: pressed, editor, bubble, editBubble } = result;
+  if (hover) assert.ok(hover.x + hover.width <= bubble.x, 'hover bar sits beside the bubble');
+  assert.ok(pressed.y >= bubble.y + bubble.height && pressed.x >= 0 && pressed.x + pressed.width <= width);
+  assert.ok(editor.y >= editBubble.y + editBubble.height && editor.x >= 0 && editor.x + editor.width <= width);
+  checkRuns(result.rows);
+  checkRuns(result.lit);
+  checkRuns(await rows.evaluateAll(snapshot));
+  assert.ok(result.draftContrast >= 4.5 && result.cancelContrast >= 4.5, JSON.stringify(result.colors));
+}
+
+async function checkWriter({ page, stack, rows, ids, writerName, result, phone, press, shot }) {
+  const card = id => stack.locator('.message-card[data-id="' + id + '"]');
+  const header = id => card(id).locator(':scope > .message-author');
+  const gap = r => r.bubble.top - r.time.bottom;
+  async function checkCredit() {
+    await rows.nth(ids.length - 1).waitFor();
+    const tail = await rows.evaluateAll(snapshot);
+    result.credit = tail;
+    assert.deepEqual(tail.map(r => r.id), ids);
+    assert.deepEqual(tail.map(r => r.run), ['only', 'only', 'only', 'first', 'last', 'only']);
+    for (const [i, r] of tail.entries()) {
+      assert.equal(r.side, 'own');
+      assert.equal(r.content, 'none');
+      assert.equal(!!r.time, i !== 4);
+      assert.equal(!!r.name, i === 1 || i === 3);
+      if (i !== 1 && i !== 3) continue;
+      const line = header(r.id);
+      const credit = line.locator('.chat-for-you');
+      assert.equal(await credit.innerText(), 'for you');
+      assert.ok(!await line.locator('.delegated-for').isVisible());
+      assert.equal(r.label.trim(), '· ' + r.timestamp);
+      const writer = line.locator('.author-name');
+      assert.equal(await writer.textContent(), writerName);
+      r.metrics = await writer.evaluate(el => {
+        const style = getComputedStyle(el);
+        const line = el.closest('.message-author');
+        const rect = selector => line.querySelector(selector).getBoundingClientRect().toJSON();
+        return { star: rect('.card-star'), suffix: rect('.chat-for-you'),
+          clipped: el.scrollWidth > el.clientWidth, ellipsis: style.textOverflow,
+          overflow: style.overflowX, lineOverflow: line.scrollWidth - line.clientWidth };
+      });
+      const { star, suffix, clipped, ellipsis, overflow, lineOverflow } = r.metrics;
+      assert.ok(star.left >= r.row.left - 1 && star.right <= r.name.left, 'star precedes the credit');
+      assert.ok(r.name.width > 0 && r.name.right <= suffix.left && suffix.right <= r.time.left);
+      assert.ok(Math.abs(r.name.top - suffix.top) <= 2 && Math.abs(suffix.top - r.time.top) <= 2, 'one line');
+      assert.ok(Math.abs(gap(r) - gap(tail[2])) <= 1, 'same timestamp baseline above the bubble');
+      assert.ok(Math.abs(r.time.right - r.words.right) <= 1 && lineOverflow <= 1, 'right text inset');
+      assert.equal(clipped, writerName.length >= 40);
+      if (clipped) assert.deepEqual([ellipsis, overflow], ['ellipsis', 'hidden']);
+    }
+    assert.ok(Math.abs(tail[1].bubble.width - tail[2].bubble.width) <= 1, 'same words, same bubble width');
+  }
+  await checkCredit();
+  await card(ids[3]).evaluate(c => c.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  if (!phone) await card(ids[3]).locator('.message-preview').hover();
+  await shot('credit');
+  const changeView = async view => {
+    if (phone) await stack.locator('.stack-who').first().tap();
+    await press(stack.locator(':scope > .stack-tools [data-tool=menu]'));
+    await press(page.locator('[data-dossier-view="' + view + '"]:visible'));
+    await stack.and(page.locator('[data-view="' + view + '"]')).waitFor();
+  };
+  await changeView('cards');
+  const target = ids[1];
+  for (const row of ['.message-earlier', '.message-folded']) {
+    const folded = card(target).locator(':scope > ' + row);
+    if (await folded.isVisible()) await press(folded);
+  }
+  const principal = header(target).locator('.delegated-for');
+  await principal.waitFor();
+  result.principal = await principal.innerText();
+  assert.match(result.principal, /^for (?!you$).+/);
+  assert.equal(await header(target).locator('.author-name').textContent(), writerName);
+  assert.ok(!await header(target).locator('.chat-for-you').isVisible());
+  await shot('cards');
+  await changeView('chat');
+  await checkCredit();
+}
+
+async function scene(facts, width, look, scheme, writerName) {
+  const phone = width <= 390;
+  const name = [engine, width, look, scheme, ...(writerName ? ['writer', writerName.length] : [])].join('-');
   const result = { name, errors: [] };
-  cases.push(result);
-  const ids = await seed(facts, name);
+  (writerName ? credits : cases).push(result);
+  const { root, ids } = await seed(facts, name, writerName);
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     hasTouch: phone, isMobile: phone, colorScheme: scheme, reducedMotion: 'reduce' });
   const shot = stage => page.screenshot({ path: join(out, name + '-' + stage + '.png') });
@@ -123,69 +263,19 @@ async function scene(facts, width, look, scheme) {
     await page.goto(facts.origin + '/?topic=' + name);
     await page.locator('body[data-ready=true]').waitFor();
     await verifyPencilBuild(page, build);
-    const rows = page.locator('#messages .stack-replies .message-card[data-chat-bubble]');
-    await rows.nth(6).waitFor();
+    const stack = page.locator('#messages .reply-stack[data-stack="' + root + '"]');
+    const rows = stack.locator('.stack-replies .message-card[data-chat-bubble]');
+    await rows.nth(ids.length - 1).waitFor();
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
     if (grey) assert.equal(await page.locator('html').getAttribute('data-agent-cards'), 'grey');
     assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), scheme === 'dark');
-    const own = rows.nth(4), words = own.locator(':scope > .message-preview');
-    await own.evaluate(card => card.scrollIntoView({ block: 'center', behavior: 'instant' }));
-    result.rows = await rows.evaluateAll(snapshot);
-    assert.deepEqual(result.rows.map(r => r.id), ids);
-    await shot('rest');
-    const bar = page.locator('.message-bar:visible');
-    if (!phone) {
-      await words.hover();
-      await bar.waitFor();
-      result.hover = await bar.boundingBox();
-      await shot('hover');
+    if (writerName) {
+      await checkWriter({ page, stack, rows, ids, writerName, result, phone, press, shot });
+    } else {
+      await checkDirect({ page, rows, ids, result, phone, press, shot, width });
     }
-    await press(words);
-    await bar.waitFor();
-    result.bar = await bar.boundingBox();
-    result.bubble = await own.locator('.chat-surface').boundingBox();
-    result.lit = await rows.evaluateAll(snapshot);
-    await shot('pressed');
-    const field = own.locator('.message-edit-in-card .message-edit-field');
-    async function edit() {
-      await press(bar.getByRole('button', { name: 'More for this message' }));
-      await press(page.getByRole('menuitem', { name: 'Edit', exact: true }));
-      await field.waitFor();
-      await page.waitForFunction(() => document.activeElement?.matches('.message-edit-in-card .message-edit-field[contenteditable=true]'));
-      assert.equal(await field.innerText(), 'Let’s meet at nine.');
-    }
-    async function cancelEdit() {
-      await press(own.getByRole('button', { name: 'Cancel', exact: true }));
-      await field.waitFor({ state: 'detached' });
-    }
-    await edit();
-    result.editor = await own.locator('.message-edit-in-card').boundingBox();
-    result.editBubble = await own.locator('.chat-surface').boundingBox();
-    result.colors = await field.evaluate(el => {
-      const sheet = el.closest('.message-edit-in-card');
-      const cancel = getComputedStyle(sheet.querySelector('[data-act=cancel]'));
-      return { ink: getComputedStyle(el.querySelector('.md-p') || el).color,
-        paper: getComputedStyle(sheet).backgroundColor, cancel: cancel.color, button: cancel.backgroundColor };
-    });
-    const { ink, paper, cancel, button } = result.colors;
-    result.draftContrast = contrast(ink, paper);
-    result.cancelContrast = contrast(cancel, button);
-    await shot('edit');
-    await cancelEdit();
-    // Do it again on the same message to catch a stale toolbar or editor.
-    await press(words);
-    await edit();
-    await cancelEdit();
     assert.deepEqual(result.errors, []);
-    const { hover, bar: pressed, editor, bubble, editBubble } = result;
-    if (hover) assert.ok(hover.x + hover.width <= bubble.x, 'hover bar sits beside the bubble');
-    assert.ok(pressed.y >= bubble.y + bubble.height && pressed.x >= 0 && pressed.x + pressed.width <= width);
-    assert.ok(editor.y >= editBubble.y + editBubble.height && editor.x >= 0 && editor.x + editor.width <= width);
-    checkRuns(result.rows);
-    checkRuns(result.lit);
-    checkRuns(await rows.evaluateAll(snapshot));
-    assert.ok(result.draftContrast >= 4.5 && result.cancelContrast >= 4.5, JSON.stringify(result.colors));
     result.passed = true;
   } catch (error) {
     result.error = error.stack;
@@ -197,12 +287,17 @@ async function scene(facts, width, look, scheme) {
 try {
   const facts = await control({ method: 'ready' });
   browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const width of [390, 1280]) for (const look of ['paper', 'black']) for (const scheme of ['light', 'dark'])
+  for (const width of [390, 1280]) for (const look of ['paper', 'black']) for (const scheme of ['light', 'dark']) {
     await scene(facts, width, look, scheme);
+    await scene(facts, width, look, scheme, 'Harbor guide');
+  }
+  for (const width of [320, 390]) for (const length of [40, 300])
+    await scene(facts, width, 'paper', 'light', 'W'.repeat(length));
   console.log(engine, browser.version(), cases.filter(c => c.passed).length, 'of', cases.length, 'passed');
-  if (cases.some(c => !c.passed)) process.exitCode = 1;
+  console.log(engine, 'writer', credits.filter(c => c.passed).length, 'of', credits.length, 'passed');
+  if ([...cases, ...credits].some(c => !c.passed)) process.exitCode = 1;
 } finally {
-  await writeFile(join(out, engine + '.json'), JSON.stringify({ engine, version: browser?.version(), cases }, null, 2));
+  await writeFile(join(out, engine + '.json'), JSON.stringify({ engine, version: browser?.version(), cases, credits }, null, 2));
   await browser?.close();
   child.stdin.end();
   assert.deepEqual(await exit, { code: 0, signal: null }, errors());
