@@ -390,7 +390,11 @@ for (const success of [false, true]) {
   test('1906 repeated Reader Save waits for a picture envelope that ' + (success ? 'commits' : 'fails'), async () => {
     const held = deferred(), writes = [], commands = [];
     const store = { put(row) { writes.push(row); return held.promise; } };
-    const api = { async command(row) { commands.push(row); throw Error('fixture offline'); } };
+    const lookup = deferred(), reads = [];
+    const api = {
+      async command(row) { commands.push(row); throw Error('fixture offline'); },
+      view(kind, args) { reads.push([kind, args]); return lookup.promise; },
+    };
     const editing = new MessageEditWriting({ ...editOptions, store, api });
     editing.value = 'Exact words ';
     editing.images = { refs: [{ id: 'ready' }] };
@@ -406,8 +410,17 @@ for (const success of [false, true]) {
     assert.equal(writes.length, 1);
     assert.deepEqual(writes[0].pending.args, { body: 'Exact words ', attachments: [{ id: 'ready' }] });
     assert.deepEqual(commands, success ? [writes[0].pending] : []);
+    assert.deepEqual(reads, []);
     if (success) {
-      await editing.retry();
+      assert.equal(editing.state, 'uncertain');
+      const retry = editing.retry();
+      const shortcut = editing.save();
+      await tick();
+      const { operation_id, instance_id } = writes[0].pending;
+      assert.deepEqual(reads, [['operation', { operation_id }]]);
+      assert.deepEqual(commands, [writes[0].pending]);
+      lookup.resolve({ instance_id, operation_id, status: 'unknown', recorded: false });
+      await Promise.all([retry, shortcut]);
       assert.deepEqual(commands, [writes[0].pending, writes[0].pending]);
     } else {
       assert.equal(editing.pending, null);
