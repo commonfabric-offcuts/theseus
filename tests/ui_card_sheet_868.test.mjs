@@ -109,10 +109,23 @@ test('868 only title and glyphs stay outside the active page scroller in modal a
     s.setDocked(docked);
     //1096 "Choose dossier…" leaves the page menu and NotebookDossiers has no caller.
     assert.equal(s.dossiers,undefined);
-    for(const control of [s.status,page.pageNotice,page.bar,page.list])assert.ok(page.host.contains(control),'control shares the cards scroll owner');
+    for(const control of [page.pageNotice,page.bar,page.list])assert.ok(page.host.contains(control),'control shares the cards scroll owner');
+    assert.ok(!s.head.contains(s.status), 'recovery never adds a header row');
     assert.ok(page.more.parentElement===s.actions,'page menu belongs to the fixed head');
     assert.equal(page.host.querySelector('.notebook-sheet-toolbar'),null);
     assert.equal(page.status.getAttribute('role'),'status');assert.equal(page.status.textContent,'Saved to Theseus');
+  }
+});
+test('1978 a failed save keeps the same live region below the scroller in modal and docked modes', async t => {
+  const {s, pages: [page]} = await sheet(t);
+  for (const docked of [false, true]) {
+    s.setDocked(docked);
+    page.status.textContent = 'Could not save. Try again.';
+    assert.deepEqual(s.body.children, [page.host, s.status]);
+    assert.deepEqual(s.status.children, [page.status]);
+    assert.equal(page.status.getAttribute('role'), 'status');
+    page.status.textContent = '';
+    assert.ok(page.status.isConnected);
   }
 });
 test('868 controls follow page switches without replacing scroll ownership or duplicating status',async t=>{
@@ -120,7 +133,9 @@ test('868 controls follow page switches without replacing scroll ownership or du
   assert.equal(first.kept.host,177);assert.ok(s.head.contains(pages[1].more));assert.equal(s.head.contains(first.more),false);
   assert.ok(pages[1].host.contains(pages[1].pageNotice));
   assert.equal(s.status.children.length,1);assert.ok(s.status.children[0]===pages[1].status);
-  s.close();await s.open('two');assert.equal(s.current,pages[1]);assert.ok(pages[1].host.contains(s.status));
+  s.close();await s.open('two');assert.equal(s.current,pages[1]);
+  assert.deepEqual(s.body.children,[pages[1].host,s.status]);
+  assert.deepEqual(s.status.children,[pages[1].status]);
 });
 test('868 stylesheet keeps one compact header row and lets the deck bar scroll',()=>{
   const css=readFileSync(new URL('../web/aim.css',import.meta.url),'utf8');

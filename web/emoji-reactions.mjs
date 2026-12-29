@@ -119,12 +119,12 @@ export function paintEmojiChips(line, item, viewer, { current, nameOf, react, su
     add.setAttribute('aria-haspopup', 'dialog');
     const visible = new Set([...groups.keys()].map(emojiKey));
     add.toggleAttribute('data-emoji-pending', pending.some(change => change.slow && !visible.has(emojiKey(change.emoji))));
-    add.onclick = event => {
-      event.stopPropagation();
+    add.openPicker = anchor => {
       if (!mayReact(current(item.id), viewer)) return;
-      openEmojiPicker(add, { suggest, state: () => pickerState(current(item.id)),
-        choose: (emoji, on) => toggle(emoji, on, add, true) });
+      openEmojiPicker(anchor, { suggest, state: () => pickerState(current(item.id)),
+        choose: (emoji, on) => toggle(emoji, on, anchor, true) });
     };
+    add.onclick = event => { event.stopPropagation(); add.openPicker(add); };
     parts.push(add);
   }
   for (const child of [...line.children]) if (!parts.includes(child)) child.remove();

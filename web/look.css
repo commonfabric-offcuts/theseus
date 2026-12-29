@@ -24,7 +24,9 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       --paper:#000;--panel:#0b0f10;--ink:#e3eae7;--muted:#97a6a3;--line:#252c2e;--soft:#18241f;--accent:#5fae96;--focus:#b1b7b4;
       --row-hover:#1a1d1e;--row-current:#262a2a;--select-fill:#202324;--select-edge:#6e7372;--text-select:#3e4242;
       --rail-ink-2:#c3ccc9;--rail-hair:#1e2426;--rail-hover:#111617;
-      color:var(--ink);background:#000}
+      color:var(--ink);background:#000;
+      /* Black shares these surfaces but keeps its neutral warning palette. */
+      &:not([data-look=black] *){--warn:#e8c67f;--warn-bg:#3d3420;--alert:#ff8a80;--stack-star:#e8c67f}}
     .rail{border-right-color:transparent}
     #things{border-left-color:transparent}
     /* The bench. */
@@ -64,7 +66,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       box-shadow:0 34px 70px -24px rgb(0 0 0/.85),0 2px 0 #d6cfc0}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .notebook-sheet-head{border-bottom-color:#e2dccf}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .notebook-sheet-title{font-family:var(--look-book);font-weight:700;font-size:1.25rem;letter-spacing:0}
-    :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) :is(.deck-opening,.deck-words){font-family:var(--look-book);font-size:1.04rem}
+    :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) :is(.deck-opening,.deck-words,.deck-editor){font-family:var(--look-book);font-size:1.04rem}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .deck-opening{font-size:1.12rem}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .deck-card:not(.deck-tinted) .deck-words{color:#4a463e}
   }
@@ -553,8 +555,8 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   font-weight: 400;
 }
 
-:root[data-type=editorial] :is(.notebook-reading-words, .deck-opening, .deck-words, .deck-title,
-  .notebook-sheet-title, dialog.notebook-sheet-dialog :is(.deck-opening, .deck-words, .notebook-sheet-title)) {
+:root[data-type=editorial] :is(.notebook-reading-words, .deck-opening, .deck-words, .deck-editor, .deck-title,
+  .notebook-sheet-title, dialog.notebook-sheet-dialog :is(.deck-opening, .deck-words, .deck-editor, .notebook-sheet-title)) {
   font-family: var(--editorial-type);
   font-size: 16px;
 }
@@ -702,7 +704,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 }
 
 /* Use the reading surface's own ink and accent, including tinted cards. */
-:root :is(.notebook-rendered, .deck-opening, .deck-words, .page-here-body,
+:root :is(.notebook-rendered, .deck-opening, .deck-words, .deck-editor, .page-here-body,
   .message-preview, :where(#source-body:not([data-designed]:not([data-designed-plain]))),
   .cover-stands, .cover-section-body, .wiki-prose-paragraph,
   .ask-choice-question, .cover-wait-question, .cover-wait-lead, .cover-payload-text,
@@ -723,7 +725,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     &:not(.for-you-answer-words) { --reading-leading: 1.45; }
   }
 
-  &:not(.deck-opening) { color: color-mix(in srgb, var(--ink) 90%, transparent); }
+  &:not(.deck-opening, .deck-editor) { color: color-mix(in srgb, var(--ink) 90%, transparent); }
 
   :root[data-look=black] & {
     --reading-code: color-mix(in srgb, var(--ink) 76%, transparent);

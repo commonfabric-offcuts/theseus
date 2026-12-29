@@ -110,3 +110,20 @@ test('the notice goes when wakes go out again, and a failed read keeps it', asyn
   assert.equal(lights.notice(), null);
   assert.deepEqual(painted.map(Boolean), [true, true, false], 'each read paints what it leaves');
 });
+
+test('sibling deliveries update the shared agent chip without touching another participant', async t => {
+  dom(t);
+  for (const projected of [true, false]) {
+    let answer;
+    const lights = new WakeLights({ read: async () => answer });
+    const panel = new PeoplePanel({ host: new Element('div'), label: 'Add', light: person => lights.words(person.actor_id) });
+    panel.paint([{ actor_id: 'aim-core' }, { actor_id: 'aim-ux' }], false);
+    const other = panel.pills.get('aim-ux').chip;
+    for (const waiting of [1, 2, 2, 0]) {
+      answer = { quiet: waiting ? [{ actor_id: 'aim-core', waiting, why: 'wakes_paused' }] : [] };
+      await lights.load(projected ? answer : undefined, () => panel);
+      assert.equal(panel.pills.get('aim-core').chip.text(), waiting ? 'aim-core · wakes paused · ' + waiting + ' waiting' : 'aim-core');
+      assert.equal(panel.pills.get('aim-ux').chip, other);
+    }
+  }
+});

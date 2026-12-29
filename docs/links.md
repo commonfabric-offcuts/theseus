@@ -238,13 +238,14 @@ places.
 
 ## Waiting on you
 
-On the outcome page, a Waiting on you title and its Open action link to
-`?topic=T&message=M&land=cover`, where M is the Ask, even when it is a reply.
-The feed folds that dossier for this visit and focuses the Ask on its cover,
-or its visible card if there is no cover row for that Ask.
-The reader's saved fold stays unchanged. If the Ask has been answered in
-the meantime, the link still goes to the dossier without opening the Reader.
-The topic name beneath the title opens the topic itself.
+A Wheelhouse Ask and its Open action link to `?topic=T&message=M&land=ask`.
+The dossier shows and focuses message M, even when the Ask is an older
+reply. The reader's saved fold stays unchanged. The topic name beneath
+the title still opens the topic itself.
+
+Saved `land=cover` links still fold the dossier for that visit and focus
+the Ask on its cover or its visible card. If the Ask has been answered,
+these links still go to the dossier without opening the Reader.
 
 ## A topic's oldest unread message
 

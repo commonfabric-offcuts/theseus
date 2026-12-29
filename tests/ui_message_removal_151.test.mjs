@@ -135,7 +135,9 @@ test('late removal updates only its source and keeps newer private writing', () 
     finishClose() { this.pendingSource = null; previewEvents.push('closed'); } };
   const removed = [], painted = [], decisions = [], questionStates = new QuestionStates();
   const views = { learnRemoval: (...args) => removed.push(args), messages: new Map() };
+  const discarded = [];
   const learned = runInNewContext('(' + app.slice(start, end).trim() + ')', {
+    desktopJump: {removed: id => discarded.push(id)},
     questionStates, views, dossierHeads: null, feedMessages: () => views.messages, messageEntries: new Map(), cardIn: () => null,
     messageEdit: null,
     clearVisitNew() {}, registry, menu: { paint() {} }, reader,
@@ -146,6 +148,7 @@ test('late removal updates only its source and keeps newer private writing', () 
   const removalValue = { kind: 'retracted', by: 'owner', at_ms: 123 };
   learned({ message_id: 'message', removal: removalValue });
   assert.deepEqual(removed, [['message', removalValue]]);
+  assert.deepEqual(discarded, ['message']);
   assert.equal(questionStates.removed.has('message'), true, 'the real page owner retires stale question controls before repaint');
   assert.equal(source.removal, undefined); assert.deepEqual(painted, []);
   assert.deepEqual(decisions, []);

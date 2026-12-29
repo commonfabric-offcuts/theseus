@@ -20,7 +20,18 @@ export function recordedInvalidation(windows, markedHere) {
     if (windows.some(({ items }) => items.some(item => item.resource_kind === 'hosted_seat'))) names.add('seatPeople');
     return names;
   };
-  for (const { scope, items } of windows) for (const { resource_kind: kind } of items) {
+  for (const { scope, items } of windows) for (const item of items) {
+    const { resource_kind: kind, resource_id: id } = item;
+    // A sibling's row can change without touching the open topic. Keep
+    // cross-topic moves, unlocated deliveries and unknown signals broad.
+    const target = scope.kind === 'workspace' && kind === 'topic' ? id
+      : scope.kind !== 'actor' ? null : kind === 'delivery' ? item.topic_id
+      : ['acts', 'waiting', 'whisper', 'source_cover'].includes(kind) ? id : null;
+    if (topic && target && target !== topic) {
+      add('topics');
+      if (['topic', 'delivery', 'waiting', 'whisper'].includes(kind)) add('wakes');
+      continue;
+    }
     if (scope.kind === 'actor') {
       if (['workspace', 'participation'].includes(kind)) return all();
       if (['moved_marks', 'actors', 'draft', 'dossier_draft', 'submission', 'note', 'edit_session', 'yours', 'media', 'opening', 'color', 'assessment', 'rail_dimming', 'reaction', 'edit', 'message_design'].includes(kind)) continue;
@@ -49,8 +60,8 @@ export function recordedInvalidation(windows, markedHere) {
 }
 
 export class RecordedActionChanges {
-  constructor({ bootstrap, workspaceId, topicId, read, current, shown = () => false, hasConversation = () => true, binding = () => bootstrap, onMemoryStars = null, markedHere }) {
-    Object.assign(this, { bootstrap, readView: read, current, shown, hasConversation, binding, onMemoryStars, markedHere });
+  constructor({ live, bootstrap, workspaceId, topicId, read, current, shown = () => false, hasConversation = () => true, binding = () => bootstrap, onMemoryStars = null, markedHere }) {
+    Object.assign(this, { live, bootstrap, readView: read, current, shown, hasConversation, binding, onMemoryStars, markedHere });
     this.scopes = [{ kind: 'workspace', id: workspaceId }, { kind: 'topic', id: topicId }, { kind: 'actor', id: bootstrap.actor }];
     this.enabled = supportsAdmission(bootstrap); this.cursors = null; this.bindingKey = null;
     this.opening = true; this.openingChanged = false; this.initialized = false;
@@ -99,15 +110,31 @@ export class RecordedActionChanges {
     const identity = this.identity();
     const checkpoints = [], windows = [];
     try {
+      const start = this.cursors;
+      const windowsAtStart = this.scopes.map((scope, i) => ({
+        scope, cursor: start[i], ...(scope.kind === 'actor' && { include_wakes: true }),
+      }));
+      const pages = this.live?.changePages ? await this.live.changePages(windowsAtStart) : null;
+      if (!this.current() || identity !== this.identity() || start !== this.cursors) return { dirty: new Set(), accept() {} };
+      let shared = true, wakes;
       for (const [index, scope] of this.scopes.entries()) {
-        let cursor = this.cursors[index], page; const items = [];
+        let cursor = start[index], page; const items = [];
         do {
-          page = await this.read(scope, cursor);
+          page = pages?.(cursor);
+          if (!page) {
+            shared = false;
+            page = await this.read(scope, cursor);
+          }
           if (!this.current() || identity !== this.identity()) return { dirty: new Set(), accept() {} };
           items.push(...page.items); cursor = page.continuation;
         } while (page.has_more);
+        if (scope.kind === 'actor') wakes = page.wakes;
         checkpoints.push(structuredClone(page.checkpoint)); windows.push({ scope, items });
       }
+      // Never apply a projection from an older batch alongside separate
+      // cursor reads or continuations. Those use the normal wakes owner.
+      if (shared && wakes?.instance_id === this.bootstrap.instance_id && Array.isArray(wakes.quiet) && wakes.runner)
+        windows.find(w => w.scope.kind === 'actor').wakes = wakes;
     } catch (error) {
       if (readFailure(error).kind === 'resync') this.cursors = null;
       throw error;
@@ -120,12 +147,12 @@ export class RecordedActionChanges {
     // A Reader source can live outside the open topic/outcome. Keep its
     // current-revision check rather than infer absence from these scopes.
     if (this.shown()) dirty.add('shown');
-    return { dirty, windows, accept: () => { if (this.current() && identity === this.identity()) this.cursors = checkpoints; } };
+    return { dirty, windows, accept: () => { if (this.current() && this.cursors && identity === this.identity()) this.cursors = checkpoints; } };
   }
 }
 
-export function recordedActionRefresh({ follow, bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding, owners, checkpoints, onMemoryStars = null }) {
-  const changes = new RecordedActionChanges({ bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding, onMemoryStars, markedHere: owners.markedHere });
+export function recordedActionRefresh({ follow, live, bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding, owners, checkpoints, onMemoryStars = null }) {
+  const changes = new RecordedActionChanges({ live, bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding, onMemoryStars, markedHere: owners.markedHere });
   const before = changes.baseline(checkpoints).catch(() => false);
   const reload = follow(async (dirty, _outlineReturn, openingTrigger, windows) => {
     if (!current()) return false;
@@ -135,7 +162,8 @@ export function recordedActionRefresh({ follow, bootstrap, workspaceId, topicId,
       if (!current()) return false;
       if (selected.has(name)) results.push(await (name === 'participants'
         ? owners.participants(!dirty || selected.has('seatPeople')) : name === 'unread'
-          ? owners.unread(openingTrigger, windows) : owners[name](openingTrigger)));
+          ? owners.unread(openingTrigger, windows) : name === 'wakes'
+            ? owners.wakes(windows?.find(w => w.scope.kind === 'actor')?.wakes) : owners[name](openingTrigger)));
     }
     return current() && results.every(value => value !== false);
   }, changes, before, false, !checkpoints);

@@ -198,6 +198,21 @@ count follows the number of pending messages that name the reader.
 `latest_addressed` reads the newest five of them in index order, passing over
 any in archived topics of outcomes the reader owns or belongs to.
 
+Topic rows, folder rollups and outcome counts include `rail_badges`. Its
+`asks` is the sum of the row's current `wait_counts`. Its `replies` counts
+pending direct replies to the reader's own messages, excluding Asks already
+counted, individually snoozed cards and replies at or before a current
+archive or snooze boundary for that reader.
+`oldest_reply_id` and `oldest_reply_topic_id` name the first eligible reply
+in message order, or are both null. The original topic `asks` records,
+`unread`, `addressed` and `needs_you` keep their meanings.
+
+The outline paints the Ask count in yellow, or the direct reply count in gray
+when there is no Ask. The gray badge opens the oldest matching reply. An
+unread item without an Ask or a direct reply shows the left half-dot alone.
+The additional read uses the pending group and topic index and resolves
+dossier roots only for candidate direct replies.
+
 Each waiting row keeps a copy of its topic's state time and archive flag, so
 what waits on a reader is read from one index on (reader, archived, state
 time). `waiting_on_me` counts topics with a visible Ask or an explicit topic
@@ -701,7 +716,10 @@ Page-made and personal scrolls become the new reading place immediately;
 the sheet, Reader and composer never trigger arrival compensation.
 
 A message arriving above the window leaves a solid, shadowed "New above ↑"
-pill centred over the message column, 12px below the window's top edge.
+pill centred over the message column. It sits 8px below the phone header
+tabs as they scroll and pin. On desktop the gap is 12px from the pinned
+bar or the top of the window. Browsers without CSS anchors measure
+the phone tabs in the existing layout and scroll handler.
 Pressing it scrolls to the new message. The pill goes away once the
 reader reaches it, or scrolls up past it. It offers arrivals from others,
 not the reader's own sends or older messages loaded with More. Opening a
@@ -875,6 +893,10 @@ and uses its payload title for `line`. Both plain and release-aware
 windows include this list, including paged Answers. Only `release_only`
 reads omit it. The earliest previews that fit the remaining response
 budget are included. The count covers every visible snooze.
+
+The topic header shows **For you** for waiting items, unread answers,
+Checking, due comment deadlines and completed or failed actions in this
+outcome. Future schedules and snoozes alone leave the header clear.
 
 The Web window and phone sheet share a **Coming up** fold. It keeps the
 reader's saved fold preference and shows the first 50 entries from the

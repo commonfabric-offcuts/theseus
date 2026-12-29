@@ -3579,6 +3579,16 @@
      "web/aim.css",
      ".deck-worded>.deck-editor{padding-top:calc(var(--body-start,1.65rem) - .92rem * 1.55)}",
      ""
+    ],
+    [
+     "web/aim.css",
+     ".deck-worded>.deck-editor{padding-top:max(0px,calc(var(--body-start,1.65rem) - 1lh))}",
+     ""
+    ],
+    [
+     "web/aim.css",
+     ".deck-editor.deck-title-line>.md-p:first-child{font:var(--card-title-font);min-height:calc(var(--body-start) - .3rem);margin-bottom:.3rem}",
+     ".deck-editor.deck-title-line>.md-p:first-child{font:var(--card-title-font)}"
     ]
    ],
    "check": {
@@ -3593,6 +3603,11 @@
     [
      "web/aim.css",
      ".deck-writing:not(.deck-worded)>.deck-editor{margin:calc((1.35rem - .92rem * 1.55) / 2) 0}",
+     ""
+    ],
+    [
+     "web/aim.css",
+     ".deck-writing:not(.deck-worded)>.deck-editor{margin:calc((1.35rem - 1lh) / 2) 0}",
      ""
     ]
    ],
@@ -14056,7 +14071,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_session.test.mjs"
    }
   },
   {
@@ -14199,7 +14214,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_session.test.mjs"
    }
   },
   {
@@ -14838,7 +14853,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_topics.test.mjs"
    }
   },
   {
@@ -21919,7 +21934,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_session.test.mjs"
    }
   },
   {
@@ -23107,7 +23122,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_session.test.mjs"
    }
   },
   {
@@ -31288,7 +31303,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_topics.test.mjs"
    }
   },
   {
@@ -31365,7 +31380,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_topics.test.mjs"
    }
   },
   {
@@ -31409,7 +31424,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_topics.test.mjs"
    }
   },
   {
@@ -31453,7 +31468,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_topics.test.mjs"
    }
   },
   {
@@ -31497,7 +31512,7 @@
     ]
    ],
    "check": {
-    "node": "tests/ui_inline_wiring.test.mjs"
+    "node": "tests/ui_inline_wiring_topics.test.mjs"
    }
   },
   {

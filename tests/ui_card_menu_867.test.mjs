@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { checkMissingSave867 } from './fixtures/card_text_867.mjs';
 import assert from 'node:assert/strict';
 import { boxText, cardText, parseDeck, textCard } from '../web/deck.mjs';
 import { DeckPage } from '../web/deck-page.mjs';
@@ -173,10 +174,13 @@ test('867 a refused new link retains the id and writing but copies no dead link'
  assert.ok(cardDetails(parseDeck(w.value.body).cards[0].words).id);assert.ok(journal());
 });
 test('867 a lost save answer retains the exact operation and Copy link retries before announcing success',async t=>{
- const copied=clipboard(t),{p,w,api}=await writingPort(t),command=api.command;
+ const copied=clipboard(t),{p,w,api,calls}=await writingPort(t),command=api.command;
  let sent;api.command=async e=>{sent=e;throw Error('offline');};const ref=p.cardRef(0);await p.copyCard(ref,true);
  assert.deepEqual(copied,[]);assert.deepEqual(w.pending,sent);
- api.command=async e=>{assert.deepEqual(e,sent);return command(e);};await p.copyCard(ref,true);assert.equal(copied.length,1);
+ api.command=async e=>{assert.deepEqual(e,sent);return command(e);};
+ await checkMissingSave867({w,api,calls});
+ await p.copyCard(ref,true);assert.equal(copied.length,0);assert.equal(calls.length,0);
+ await w.flush();await p.copyCard(ref,true);assert.equal(copied.length,1);
 });
 test('867 alias-only links resolve without allocation; Copy link then allocates a distinct primary',async t=>{
  clipboard(t);const raw=card('Neighbour','words',details(null,null,[A])),{p}=await writingPort(t,raw);
@@ -597,9 +601,10 @@ test('867 R4 Set color through the unpicked painted idless twin menu allocates o
 for(const action of ['Copy link','Set color'])test('867 R4 '+action+' awaits its own save after a pending resend',async t=>{
  const copied=clipboard(t),{p,w,api,calls}=await writingPort(t),send=api.command;api.command=async()=>{throw Error('offline');};
  w.edit({title:'Earlier'},w.capture());await w.flush();assert.ok(w.pending);assert.equal(w.running,null);const operation=w.pending.operation_id;api.command=send;
+ await checkMissingSave867({w,api,calls});const retry=w.flush();
  if(action==='Copy link'){await p.copyCard(p.cardRef(0),true);assert.equal(copied.length,1);}
  else {const picker=p.cardColors(p.cardRef(0),p.anchor);t.after(()=>picker.close(false));await picker.root.querySelectorAll('.swatch')[0].onclick();assert.equal(picker.root.isConnected,false);}
- assert.equal(calls.length,2);assert.equal(calls[0].operation_id,operation);assert.notEqual(calls[1].operation_id,operation);assert.ok(metaOf(w.base.content.body)[0].id);assert.equal(w.dirty,false);
+ await retry;assert.equal(calls.length,2);assert.equal(calls[0].operation_id,operation);assert.notEqual(calls[1].operation_id,operation);assert.ok(metaOf(w.base.content.body)[0].id);assert.equal(w.dirty,false);
 });
 function reader867(t,raw,kind,start,end){
  const copied=clipboard(t),old=globalThis.window;globalThis.window={getSelection:()=>({isCollapsed:true,rangeCount:0,removeAllRanges(){}})};t.after(()=>{globalThis.window=old;});
@@ -690,6 +695,7 @@ for(const state of ['offline','in-flight','Cards Undo'])test('867 R5 typing in a
  assert.ok(id);assert.deepEqual([edited.id,edited.color],[id,'green']);
  if(pending){
   // Retry the frozen failed color request before saving the newer words.
+  await checkMissingSave867({w,api,calls});
   assert.deepEqual(w.pending,pending);await w.flush();assert.deepEqual(calls[0],pending);
   assert.equal(cardDetails(parseDeck(w.base.content.body).cards[1].words).words,'typo');
   assert.equal(cardDetails(parseDeck(w.value.body).cards[1].words).words,'fixed');
