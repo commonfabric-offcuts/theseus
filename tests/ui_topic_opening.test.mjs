@@ -200,7 +200,7 @@ test('a receipt or live read ahead of the first draw retires old opening data', 
 
 test('1831 message, landing-only and starred addresses share a read bound to that message', async () => {
   const message = 'm-' + '1'.repeat(32), route = { kind: 'topic', id, message };
-  for (const fields of [{}, { land: true }, { land: 'dossier' }]) {
+  for (const fields of [{}, { land: true }, { land: 'dossier' }, { land: 'ask' }]) {
     assert.equal(openingTopic({ ...route, ...fields }), id);
   }
   for (const fields of [{ id: 'label' }, { act: 'discussion-answer' }, { land: 'waiting' }, { land: 'preview' },
