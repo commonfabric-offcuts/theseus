@@ -86,6 +86,26 @@ carry. A source conflict or a failed bundle check stops automatic carry
 preparation and follows the existing review path. An explicit `RESOLVER`
 continues to select manual resolution.
 
+### Publication after a reviewed conflict
+
+For a single ordinary item with a source conflict, obtain a public Audit
+verdict on the exact resolved carry before combination. Keep the original
+approved head and review head in the specification. Set `review` to the
+verdict's message ID or include its unique `#sequence` in the review text.
+Publication uses that reference to find the original, unedited decision in
+the piece's topic. It checks the current independent Audit holders, the
+approved round, the shipped piece and the recorded landing observation.
+A later decision for the item, a missing source or a changed verdict stops
+verification. A local copy of the message cannot grant approval.
+
+The carry must have the frozen head and Live predecessor as parents in that
+order. The release must merge that carry into the predecessor and preserve
+its exact tree. Verification compares the resolution against Git's conflict
+list and checks the generated archive with the predecessor's pinned bundler.
+A clean merge still requires Git's exact tree, and a sole archive conflict
+still requires the archive receipt above. The publication receipt records
+the verified resolution and verdict alongside the service checks.
+
 ### Ordinary groups
 
 When two independent ordinary items are both approved, prepare each carry

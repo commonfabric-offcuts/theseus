@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 import startup_archive_carry  # noqa: E402
 from cleanup_released_work import releases  # noqa: E402
-from aim_next.ordinary_landing import VERDICT  # noqa: E402
+from decisions import carry_refusal  # noqa: E402
+from aim_next.ordinary_landing import VERDICT, audit_decision, independent_auditors, piece_build_lanes  # noqa: E402
 from github_commands import CommandFailed, read_command  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
 from release_group import require_group_archive, verify_carry, verify_premerge_packet  # noqa: E402
@@ -155,12 +156,136 @@ def check_reviewed_resolution(live, recorder, record, spec, rows, row, member):
             == ('ship', str(member['number']), carry), reason)
 
 
-def check_approved_tree(live, folder, spec, rows, original, recorder, record):
+def shipped_piece(recorder, spec, record):
+    """Recover the source of this release, even after combination emptied its member list."""
+    number, = spec['items']
+    item = recorder.view('pipeline_item', {'workspace_id': recorder.settings['workspace'], 'number': number})['item']
+    pieces = [p for p in item['pieces'] if p['kind'] == 'piece' and p['id'] == spec.get('piece')]
+    shipped = [p for p in item['pieces'] if p['kind'] == 'release' and p['commit'] == record['commit']]
+    require(len(pieces) == len(shipped) == 1, 'The shipped item must identify one source and one release')
+    piece, release = pieces[0], shipped[0]
+    freeze, approval = piece['freeze'], piece['approval']
+    require(item['number'] == number and item['shipped']['release'] == record['release']
+            and release['items'] == [number] and release['source_piece_ids'] == [piece['id']]
+            and any(s['left_outcome'] == 'shipped' for s in release['stages_so_far'])
+            and piece['topic']['id'] == spec['topic'] and freeze['head_commit'] == spec.get('approved_head')
+            and freeze['judged'] is False and type(approval['seq']) is int and approval['seq'] > 0
+            and freeze['at_ms'] <= approval['at_ms'],
+            'The shipped source and approved freeze must match the single carry')
+    return piece
+
+
+def resolution_review(recorder, spec, piece):
+    freeze, approval, path = piece['freeze'], piece['approval'], piece['landing_path']
+    review, = [s for s in piece['stages_so_far'] if s['stage_id'] == 'review'
+               and s['left_outcome'] == 'approved' and s['left_ms'] == approval['at_ms']]
+    wait, = [s for s in piece['stages_so_far'] if s['stage_id'] == 'wait'
+             and s['left_outcome'] == 'combined' and s['entered_ms'] == approval['at_ms']]
+    # Combination invalidates the transient landing offer. Its recorded observation
+    # still ties the carry to the freeze revision and exact approval that shipped.
+    require(path['path'] == 'ordinary' and path['base_commit'] == spec['base']
+            and path['carry_commit'] == spec['source'] and path['observation']['approval'] == approval
+            and path['observation']['freeze_revision'] == freeze['piece_revision'],
+            'The ordinary landing observation must bind this approved freeze and carry')
+    workspace = recorder.settings['workspace']
+    clock = recorder.view('pipeline_clock', {'piece_id': piece['id']})['clock']
+    roles = recorder.view('role_stations', {'workspace_id': workspace})
+    indices = roles['stations']['audit']
+    require(roles['workspace_id'] == clock['workspace_id'] == workspace and clock['piece_id'] == piece['id']
+            and clock['items'] == spec['items']
+            and all(type(i) is int and 0 <= i < len(roles['holders']) for i in indices),
+            'The single carry needs its original build lanes and current Audit holders')
+    authors = independent_auditors([roles['holders'][i]['actor_id'] for i in indices],
+                                   freeze['by'], recorder.settings['seat'], piece_build_lanes(clock))
+    return current_resolution_verdict(recorder, spec, authors, review['round'], approval['at_ms'], wait['left_ms'])
+
+
+def current_resolution_verdict(recorder, spec, authors, review_round, approved, combined):
+    """Read newest first. A train reference locates a message, never grants approval."""
+    number, = spec['items']
+    reason = 'Item %s needs a current, unedited Audit verdict for this exact resolution' % number
+    locators = re.findall(r'(?<!\w)(?:#[1-9][0-9]*|m-[0-9a-f]{32})(?!\w)', spec['review'])
+    require(len(locators) == 1 and authors, reason)
+    args = {'topic_id': spec['topic'], 'direction': 'before', 'limit': 50}
+    while True:
+        page = recorder.view('topic_messages', args)
+        for row in reversed(page['items']):
+            if row['sent_ms'] < approved:
+                raise Refused(reason)
+            if row['author_id'] not in authors or row['whisper']:
+                continue
+            # Feed words may be truncated. Read the full current public source,
+            # including for any later decision that could supersede this one.
+            ref = {'kind': 'message', 'id': row['id']}
+            message = recorder.view('source', {'source_ref': ref})
+            require(message['source_ref'] == ref and message['topic_id'] == row['topic_id'] == spec['topic']
+                    and message['author'] == row['author_id'] and message['author_kind'] == row['author_kind'] == 'agent'
+                    and message['seq'] == row['seq'] and message['sent_ms'] == row['sent_ms']
+                    and message['revision'] == message['current_revision'] == row['revision']
+                    and not any(value[key] for value in (row, message)
+                                for key in ('withheld', 'whisper', 'withdrawal', 'removal')), reason)
+            decision = audit_decision(message['body'])
+            named = locators[0] in (row['id'], '#' + str(row['seq']))
+            if not named and (not decision or number not in decision[3]):
+                continue
+            # Old train receipts pin no edit revision. Only original words can be proven.
+            require(named and type(message['revision']) is int and message['revision'] == 1
+                    and message['edited_ms'] is None and row['edited_ms'] is None
+                    and message['sent_ms'] <= combined
+                    and decision == ('ship', spec['source'], review_round, {number}), reason)
+            return {'message_id': row['id'], 'revision': message['revision'], 'round': review_round,
+                    'author': message['author']}
+        cursor = page['next_cursor']
+        require(type(cursor) is int and 0 < cursor < args.get('cursor', 2**63), reason)
+        args['cursor'] = cursor
+
+
+def check_single_tree(live, spec, rows, original, recorder, record):
     base, source, tree = spec['base'], spec['source'], spec['tree']
+    measurements = (record or {}).get('measurements')
+    train = measurements.get('train') if isinstance(measurements, dict) else None
+    train = train if isinstance(train, dict) else {}
+    piece = None
+    # A carry or a later edit merges cleanly with its own ancestor. Bind
+    # every ordinary single to Core before choosing any verification path.
+    if len(rows) == 1 and not (train.get('kind') == spec.get('kind') == 'judged-first'):
+        piece = shipped_piece(recorder, spec, record)
+        require(spec.get('kind', 'ordinary') == 'ordinary' and rows[0]['approved_head'] == source,
+                'The ordinary train must name the exact released source')
+        problem = carry_refusal(spec, git(live, 'rev-parse', source + '^@').decode().splitlines())
+        require(problem is None, problem)
     if 'startup_archive' in spec:
-        require('source_piece_ids' not in spec and spec.get('kind', 'ordinary') == 'ordinary'
+        require(spec.get('kind', 'ordinary') == 'ordinary'
                 and spec.get('approved_head') == original, 'The startup archive receipt needs its original ordinary carry')
         return {'startup_archive': startup_archive_carry.verify(live, original, base, source, spec['startup_archive'])}
+    with startup_archive_carry.merge_tree(live, [base, original]) as (expected, paths, env):
+        if not paths:
+            require(expected == tree, 'The carry changes more than the approved source')
+            return
+        archive = os.fsencode(startup_archive_carry.ARCHIVE)
+        require(set(paths) != {archive}, 'An archive-only conflict needs the generated archive receipt')
+        require(piece is not None and source != original and spec['kind'] == train.get('kind') == 'ordinary'
+                and spec['carry'] == rows[0]['approved_head'] == source and rows[0]['review'] == spec['review']
+                and train['items'] == rows and train['merge_commit'] == record['commit'] and train['merged_tree'] == tree
+                and train['pr'] == spec['pr'], 'The deployed train must identify the exact single ordinary carry')
+        changed = git(live, 'diff', '--no-ext-diff', '--no-renames', '--ignore-submodules=none',
+                      '--name-only', '-z', expected, tree, '--', env=env).split(b'\0')
+        require(set(filter(None, changed)) <= set(paths) | {archive},
+                'The resolution changes files outside the merge conflicts')
+        proof = {'piece_id': piece['id'], 'frozen_head': original, 'base': base, 'carry': source, 'tree': tree,
+                 'conflicts': sorted(path.decode() for path in paths)}
+        # Git can choose a stale archive cleanly while the modules conflict.
+        startup_archive_carry.require_archive_blob(live, source, env)
+        _, proof['archive'] = startup_archive_carry.bundle(live, tree, base, env, build=False)
+        proof['audit'] = resolution_review(recorder, spec, piece)
+        return {'reviewed_resolution': proof}
+
+
+def check_approved_tree(live, folder, spec, rows, original, recorder, record):
+    base, source, tree = spec['base'], spec['source'], spec['tree']
+    if 'source_piece_ids' not in spec:
+        return check_single_tree(live, spec, rows, original, recorder, record)
+    require('startup_archive' not in spec, 'The startup archive receipt needs its original ordinary carry')
     objects = git(live, 'rev-parse', '--path-format=absolute', '--git-path', 'objects').decode().strip()
     # merge-tree writes only to this disposable object store.
     with tempfile.TemporaryDirectory(prefix='release-verification-') as scratch:
@@ -169,9 +294,6 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record):
         def clean_merge(left, right):
             return git(live, 'merge-tree', '--write-tree', left, right, env=env).decode().strip()
 
-        if 'source_piece_ids' not in spec:
-            require(clean_merge(base, original) == tree, 'The carry changes more than the approved source')
-            return
         packet = read_json(folder / 'GROUP-PREMERGE.json')
         comparison = packet['comparison']
         sources = comparison['sources']
@@ -258,6 +380,9 @@ def verify(settings, folder, item, release):
         require(isinstance(head, str) and SHA.fullmatch(head), 'The train has no exact approved head')
         git(live, 'merge-base', '--is-ancestor', head, merge)
     archive_proof = check_approved_tree(live, folder, spec, rows, original, recorder, record)
+    if archive_proof and 'reviewed_resolution' in archive_proof:
+        require(train['kind'] == spec['kind'] and train['pr'] == spec['pr'],
+                'The saved train differs from the deployed ordinary train')
 
     deployment = read_json(evidence / '10-verify.json')
     require((deployment.get('root_status'), deployment.get('cli_exit'), deployment.get('server_alive'),
