@@ -180,11 +180,11 @@ function forYouContext(doc, context, title) {
 }
 
 export class ForYouWindow {
-  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, snoozedChanged, upcoming, read, live, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
+  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, headerChanged, upcoming, read, live, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
     reply, keepReply, popOut = null, isPoppedOut = () => false, raisePoppedOut = () => false, isAnswered = () => false, changed, dismissed, dismissalChanged, notice,
     readSource, watchSourceChanges, paintAttachments, thumbAsk, dismissedAnswers = new Map(), openAnswer, thumbAnswer,
     replyToAnswer, keepAnswerReply, answerDismissed }) {
-    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, snoozedChanged, read, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
+    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, headerChanged, read, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
       reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource, paintAttachments, thumbAsk });
     Object.assign(this, { dismissedAnswers, openAnswer, thumbAnswer, replyToAnswer, keepAnswerReply, answerDismissed });
     this.upcoming = upcoming;
@@ -203,6 +203,7 @@ export class ForYouWindow {
     this.rows = new Map();
     this.checkingRows = new Map();
     this.checkingCount = 0;
+    this.hasHeaderItems = false;
     this.checkingPages = 1;
     this.sourceReads = new Map();
     this.thumbAnswers = new Map();
@@ -442,6 +443,7 @@ export class ForYouWindow {
     this.checkingPages = 1;
     this.answerPages = 1;
     this.elsewhere = this.elsewhereReleases = this.elsewhereDeadlines = this.deadlineCount = 0;
+    this.syncHeaderItems();
     this.refreshAtDeadline();
     this.loaded = false;
     this.refreshingRail = keepPosition;
@@ -994,11 +996,12 @@ export class ForYouWindow {
         phone: this.phone.matches,
       });
     }
-    const hadExtras = this.hasExtras;
     if (refreshing) {
       this.loadedContentEpoch = contentEpoch;
       this.groupCursors = groupCursors;
       this.hasActionNotices = notices.length > 0;
+      // A wider window can also list results from other open outcomes.
+      this.hasLocalActionNotices = Boolean(this.workspace) && notices.some(item => item.workspace_id === this.workspace);
       retireReplacedTimers(snoozeOwner(), checking?.snoozed?.items);
       if (!this.upcoming) this.snoozed = timerPage(checking?.snoozed, this.nameOf);
     }
@@ -1020,7 +1023,7 @@ export class ForYouWindow {
     this.fenced = false;
     this.readFailed = false;
     this.loaded = true;
-    if (hadExtras !== this.hasExtras) this.snoozedChanged?.();
+    this.syncHeaderItems();
     this.paint();
     if (restoredFocus) this.restoreRowFocus(restoredFocus[0], restoredFocus[1]);
     if (hadRowFocus && this.doc.activeElement === this.doc.body && !this.frame?.panel.hidden) {
@@ -1046,9 +1049,8 @@ export class ForYouWindow {
       page = timerPage(fallback, this.nameOf);
     }
     if (!current()) return;
-    const hadExtras = this.hasExtras, held = this.holdReadingRow();
+    const held = this.holdReadingRow();
     this.snoozed = page;
-    if (hadExtras !== this.hasExtras) this.snoozedChanged?.();
     this.paint();
     held?.();
     // Recompute local weekday labels and hide elapsed slots even if a
@@ -1223,8 +1225,14 @@ export class ForYouWindow {
     return this.snoozed?.total > 0;
   }
 
-  get hasExtras() {
-    return this.hasSnoozed || Boolean(this.hasActionNotices && this.loadedWorkspace === this.readWorkspace());
+  // Wait and answer counts come from the topic. Coming up belongs to the
+  // reader and must never keep a topic header visible on its own.
+  syncHeaderItems() {
+    const localAction = this.hasLocalActionNotices && this.loadedWorkspace === this.readWorkspace();
+    const visible = !this.fenced && Boolean(this.hasChecking || this.hasDeadlines || localAction);
+    if (this.hasHeaderItems === visible) return;
+    this.hasHeaderItems = visible;
+    this.headerChanged?.();
   }
 
   get hasChecking() {
@@ -1275,6 +1283,7 @@ export class ForYouWindow {
     const answer = await this.readChecking(this.checkingCursor, true, same);
     if (!answer || !same()) return;
     this.applyChecking(answer, true);
+    this.syncHeaderItems();
     this.checkingPages++;
     this.paint();
   }
@@ -3092,7 +3101,10 @@ export class ForYouWindow {
       ++this.serial;
     }
     if (!isNotice(row.item) && this.readRows.has(rowId(row.item))) this.count = Math.max(0, this.count - 1);
-    if (row.item.wiki_deadline) this.deadlineCount = Math.max(0, this.deadlineCount - 1);
+    if (row.item.wiki_deadline) {
+      this.deadlineCount = Math.max(0, this.deadlineCount - 1);
+      this.syncHeaderItems();
+    }
     const focus = row.element.contains(this.doc.activeElement);
     let undoButton;
     if (receipt !== 'chip') {
@@ -3201,13 +3213,13 @@ export class ForYouWindow {
 
   fence() {
     this.fenced = true;
-    const hadExtras = this.hasExtras;
     this.snoozed = null;
     this.upcomingTicket = null;
     this.win?.clearTimeout?.(this.upcomingTimer);
     this.hasActionNotices = false;
+    this.hasLocalActionNotices = false;
     if (this.snoozedSection) paintSnoozed(this.snoozedSection, null);
-    if (hadExtras) this.snoozedChanged?.();
+    this.syncHeaderItems();
     this.answers.clear();
     this.answerCount = 0;
     this.answerCursor = null;

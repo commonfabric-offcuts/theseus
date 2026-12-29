@@ -3,7 +3,7 @@ import { PeopleRail } from './person-pages.mjs';
 import { RailForYou } from './rail-for-you.mjs';
 import { SoftMonograms, startMonograms, homeMonograms } from './soft-monograms.mjs';
 import { swipeLanding } from './after-paint.mjs';
-import { validWaitCounts, waitTotal, waitWords, needWords } from './dossier-waits.mjs';
+import { validWaitCounts, waitTotal, waitWords, askTitle, paintAskBadge } from './dossier-waits.mjs';
 import { nameForId } from './actor-names.mjs';
 import { outcomeColors, validOutcomeColor } from './outcome-colors.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
@@ -2794,12 +2794,11 @@ export class OutlineRail {
           else paintRailPip(outcome.unreadMark, counted);
         }
       }
-      const label = `${item.title}, its page${number ? ', ' + needWords(number) : ''}`;
+      const label = `${item.title}, its page${number ? ', ' + askTitle(number) : ''}`;
       if (balloon.getAttribute('aria-label') !== label) balloon.setAttribute('aria-label', label);
       const hideBadge = !number || !open;
       if (waitingBadge.hidden !== hideBadge) waitingBadge.hidden = hideBadge;
-      const badge = number ? String(number) : '';
-      if (waitingBadge.textContent !== badge) waitingBadge.textContent = badge;
+      paintAskBadge(waitingBadge, hideBadge ? 0 : number);
     }
     this.paintWaitingFavicon?.(waiting > 0 && !this.sessionFenced());
     const split = { questions: 0, to_accept: 0 };

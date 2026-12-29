@@ -142,8 +142,7 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 .ol-conversation-control:is(:hover,:focus,[aria-current=page]){color:var(--ink)}
 .ol-conversation-control:hover{background:var(--rail-hover,var(--row-hover))}
 .ol-conversation-control[aria-current=page]{background:var(--row-current)}
-.ol-conversation-waiting{align-self:flex-start;margin:.1rem 0 0 -.18rem;min-width:.9rem;padding:0 .17rem;border-radius:1rem;
-  background:var(--highlight);color:var(--highlight-ink);font-size:.63rem;font-weight:700;line-height:.9rem;text-align:center;font-variant-numeric:tabular-nums}
+.ol-conversation-waiting{margin-inline-start:.2rem}
 .outline[data-only=new] .ol-footer-control:not([data-fresh]){display:none}
 @media(max-width:760px),(pointer:coarse){
   :is(.ol-topics,.archive-shelf) .ol-footer-control{min-width:44px;min-height:44px}
@@ -217,8 +216,9 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 .ol-folder:has(>.ol-folder-name[aria-selected=true]){--folder-create-fill:#164b48}
 @media(hover:hover) and (pointer:fine) and (min-width:761px){
   .ol-folder-actions{inset-inline-end:var(--rail-mark-end)}
-  /* A reply badge is a destination, so keep it clear of the hovering pencils. */
-  .ol-folder-name:has(>.ol-folder-marks>.rail-reply){
+  /* Keep the Ask tooltip and the reply destination clear of the hovering pencils. */
+  .ol-folder-marks>.rail-need{opacity:1}
+  .ol-folder-name:has(>.ol-folder-marks>:is(.rail-need,.rail-reply)){
     padding-inline-end:calc(var(--rail-mark-end) + 2 * var(--folder-action-width))
   }
   /* Continue the selected row's edge across the creation controls' fill. */
@@ -1197,8 +1197,8 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 .ol-tile>span[data-needs]::after{
   content:attr(data-needs);position:absolute;top:-4px;right:-4px;box-sizing:border-box;
   min-width:14px;height:14px;padding:0 3px;border-radius:99px;text-align:center;
-  background:var(--highlight);color:var(--highlight-ink);box-shadow:0 0 0 2px var(--paper);
-  font:700 9px/14px system-ui,sans-serif;letter-spacing:0;font-variant-numeric:tabular-nums
+  background:var(--paper);color:var(--ask-gold);border:1px solid currentColor;box-shadow:0 0 0 2px var(--paper);
+  font:700 9px/12px system-ui,sans-serif;letter-spacing:0;font-variant-numeric:tabular-nums
 }
 .ol-strip-tip,.rail-tile::before{
   position:fixed;z-index:30;pointer-events:none;width:max-content;max-width:12.5rem;padding:.3rem .55rem;
@@ -1293,12 +1293,18 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 #outline .rail-pip{right:calc(100cqw + var(--rail-inset,1rem) - 4px)}
 :root[data-rail-roomy] #outline :is(.nav-item,.ol-folder-name) .rail-pip{right:calc(100cqw + var(--rail-inset,1rem) - 5px)}
 #outline .rail-pip[data-lands]{pointer-events:auto}
-#outline :is(.rail-need,.rail-reply){
+#outline :is(.rail-need,.ol-conversation-waiting:not([hidden]),.rail-reply){
   flex:none;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
   min-width:22px;height:22px;padding:0 6px;border-radius:99px;font:700 12px/1 system-ui,sans-serif;
   font-variant-numeric:tabular-nums
 }
-#outline .rail-need{background:var(--highlight);color:var(--highlight-ink)}
+/* Black and Bookends keep dark rails in either system color scheme. */
+#outline{--ask-gold:#f0cf8e}
+@media(prefers-color-scheme:light){:root[data-look=paper] #outline{--ask-gold:#785314}}
+#outline :is(.ol-folder-name,.nav-item)[aria-selected=true]{--ask-gold:#f0cf8e}
+#outline :is(.rail-need,.ol-conversation-waiting){
+  border:1px solid currentColor;color:var(--ask-ink,var(--ask-gold));white-space:nowrap
+}
 #outline .rail-reply{background:color-mix(in srgb,var(--ink) 18%,var(--paper));color:var(--ink)}
 #outline .ol-tile>.rail-reply[data-lands]{
   position:absolute;top:-4px;right:-4px;min-width:14px;height:14px;padding:0 3px;
@@ -1322,7 +1328,7 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   #outline :is(.rail-need,.rail-reply)[data-lands]::after{content:"";position:absolute;inset:-10px -3px}
 }
 @media(forced-colors:active){
-  #outline .rail-need,.ol-tile>span[data-needs]::after{forced-color-adjust:none;background:Highlight;color:HighlightText}
+  #outline :is(.rail-need,.ol-conversation-waiting),.ol-tile>span[data-needs]::after{forced-color-adjust:none;background:Canvas;color:CanvasText}
   #outline .rail-reply{forced-color-adjust:none;background:Canvas;color:CanvasText;border:1px solid CanvasText}
   #outline .rail-pip,.ol-tile[data-dot]::after{forced-color-adjust:none;background:CanvasText}
 }
