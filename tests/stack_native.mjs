@@ -8692,11 +8692,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   await check('reading card thumbnails are read only for cards drawn near the window: at load none folded, behind the earlier-messages row or far below; a scroll, an unfold and an earlier message shown whole each read just those cards, and no square in view draws its name while its picture is on the way', async () => {
     const IMAGES = ['screen.png', 'one.png', 'palette.png', 'one.jpg', 'one.gif', 'one.webp', 'sixteen.png'];
     const pic = n => ({ attachments: [{ name: `pic-${n}.${IMAGES[n % IMAGES.length].split('.')[1]}`, image: IMAGES[n % IMAGES.length] }] });
-    // The oldest first: the right rail, beside the page at a laptop's width, shows the newest 24 images and reads
-    // them for itself, so s1 to s6 are the folded messages whose reads are only their cards' there.
+    // Addressed replies stay whole even after Mark read (2066). Keep the
+    // root and newest reply addressed. The other nine must open as rows.
+    const earlier = Array.from({ length: 9 }, (_, n) => 'r' + (n + 1));
     const seeds = [...Array.from({ length: 19 }, (_, n) => [`s${n + 1}`, { sender: n % 2 ? 'aim-ux' : other, join: n < 2, addressees: [facts.actor], body: `Message ${n + 1} on its own, with a picture.`, read: true, ...pic(n) }]),
       ['root', { sender: other, addressees: [facts.actor], body: 'The plan, with a picture.', read: true, ...pic(19) }],
-      ...Array.from({ length: 10 }, (_, n) => [`r${n + 1}`, { sender: n % 2 ? 'aim-ux' : other, reply_to: 'root', addressees: [facts.actor], body: `Reply ${n + 1}, with a picture.`, read: true, ...pic(n + 20) }])];
+      ...Array.from({ length: 10 }, (_, n) => [`r${n + 1}`, { sender: n % 2 ? 'aim-ux' : other, reply_to: 'root', addressees: n === 9 ? [facts.actor] : [], body: `Reply ${n + 1}, with a picture.`, read: true, ...pic(n + 20) }])];
     // Each image read the page makes, by its media id, as it sends it; and how many are out unanswered.
     const READS = `(()=>{window.mediaReads=[];window.mediaOut=0;const f=window.fetch;window.fetch=function(input,init){let read=null;
       try{const u=typeof input==='string'?input:input.url;if(u.endsWith('/api/media/read'))read=JSON.parse(init.body)}catch(e){}
@@ -8782,7 +8783,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       assert.deepEqual(await roots(), dossierOrder.slice(0, 8), 'only the first eight dossiers have been admitted');
       assert.ok(!look.hosts.some(h => h.message === ids.s1), 'the oldest singleton has no square before paging');
       assert.ok(atLoad.length <= 15 && look.hosts.some(h => near(look, h, -4) && h.picture), `${device}: at load only the cards near the window are read, ${atLoad.length} of 30 for cards alone`);
-      for (const key of ['s2', 's5', 's15', 'r1', 'r2', 'r3']) if (!look.hosts.find(h => h.media === media[key])?.drawn) assert.ok(!atLoad.includes(media[key]), `${device}: ${key}, not drawn as a card, is not read`);
+      for (const key of ['s2', 's5', 's15', ...earlier]) if (!look.hosts.find(h => h.media === media[key])?.drawn) assert.ok(!atLoad.includes(media[key]), `${device}: ${key}, not drawn as a card, is not read`);
       shown(look, `${device} at load`);
       // Follow the two real dossier cursors and account for the reads made
       // approaching each button separately from those made after admission.
@@ -8846,17 +8847,18 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await dossierOpen(p, device, ids.root);
       look = await settle(p, `${device} dossier open`);
       fresh(look, before, `${device} dossier open`);
-      for (const each of ['r1', 'r2', 'r3']) assert.ok(!own(look, each), `${device}: ${each}, behind the earlier-messages row, is not read`);
+      for (const each of earlier) assert.ok(!own(look, each), `${device}: ${each}, behind the earlier-messages row, is not read`);
       // Its earlier-messages row opened: each earlier message is a row, and reads nothing.
       before = look.reads;
-      await expandRuns(p, device, ids.root, Array.from({ length: 10 }, (_, i) => ids['r' + (i + 1)]));
+      await expandRuns(p, device, ids.root, numberedReplies(ids, 10));
       await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.r2))}).dataset.earlier==='true'&&document.querySelector(${JSON.stringify(card(ids.r2))}).getClientRects().length>0`), `${device}: the earlier messages show as rows`);
+      assert.deepEqual((await earlierLook(p, ids)).messages, pagedRows(10), 'all nine earlier replies are rows in order');
       look = await settle(p, `${device} earlier rows shown`);
       assert.equal(look.hosts.length, 30, `${device}: all thirty messages are loaded, each with its square`);
       assert.deepEqual(look.hosts.map(h => [h.message, h.media]).sort(), Object.entries(media).map(([name, key]) => [ids[name], key]).sort(),
         'every square belongs to exactly its own seeded message');
       fresh(look, before, `${device} earlier rows shown`);
-      for (const each of ['r1', 'r2', 'r3']) assert.ok(!own(look, each), `${device}: ${each}, an earlier message's row, is not read`);
+      for (const each of earlier) assert.ok(!own(look, each), `${device}: ${each}, an earlier message's row, is not read`);
       // A press on one row shows that message whole, and its picture is read then.
       before = look.reads;
       await centre(p, card(ids.r2));
@@ -8865,10 +8867,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       before = look.reads;
       await pressRowWords(p, device, ids.root, ids.r2, '.message-earlier');
       await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.r2))}).dataset.earlier!=='true'`), `${device}: a press shows r2 whole`);
+      assert.deepEqual((await earlierLook(p, ids)).messages, pagedRows(10).map(m => m === 'r2:row' ? 'r2:card' : m),
+        'only the pressed row opens as a card');
       look = await settle(p, `${device} r2 shown whole`);
       const whole = fresh(look, before, `${device} r2 shown whole`);
       assert.ok(pictured(look, 'r2') && (look.rail.includes(media.r2) || whole.includes(media.r2)), `${device}: shown whole, r2's picture is read, and shows`);
-      for (const each of ['r1', 'r3']) assert.ok(!own(look, each), `${device}: ${each}, still a row, is not read`);
+      for (const each of earlier) if (each !== 'r2') assert.ok(!own(look, each), `${device}: ${each}, still a row, is not read`);
       shown(look, `${device} r2 shown whole`);
       assert.deepEqual(p.errors, []); await p.close();
     }
