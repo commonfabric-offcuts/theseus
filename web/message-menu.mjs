@@ -260,13 +260,12 @@ export class MessageMenu {
     });
     // What was lit when the press began: the press itself focuses the card,
     // which lights it, before its click arrives.
-    let blankStickyFooter = null;
     doc.addEventListener('pointerdown', event => {
       const pill = event.target.closest?.('[data-reply-pill]');
       this.pillPress = pill && { pill, edit: pill.hasAttribute('data-edit-pill') };
       reverseTab = null; this.touch = event.pointerType === 'touch'; this.before = this.lit;
-      const hit = this.touch ? doc.elementFromPoint(event.clientX, event.clientY) : null;
-      blankStickyFooter = hit && !hit.closest('button,a,[data-react]') ?
+      const hit = this.touch && this.tallEnds.size ? doc.elementFromPoint(event.clientX, event.clientY) : null;
+      this.blankStickyFooter = hit && !hit.closest('button,a,[data-react]') ?
         hit.closest('[data-tall-dossier-end]:not([data-footer-near-byline]) > .message-reactions') : null;
       touchPopPress = this.touch && Boolean(event.target.closest?.(POP_OUT_TOOL));
       if (touchPopPress) event.preventDefault();
@@ -310,11 +309,11 @@ export class MessageMenu {
       if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji, .dossier-end-status')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
-      const blank = blankStickyFooter;
-      blankStickyFooter = null;
+      const blank = this.blankStickyFooter;
+      this.blankStickyFooter = null;
       // Touch target adjustment can snap a blank footer tap to an author
       // button a few pixels away. Keep the action on the footer's card.
-      if (event.detail && blank?.parentElement === cardIn(entry) && !blank.contains(event.target)) {
+      if (event.detail && blank && blank.parentElement === cardIn(entry) && !blank.contains(event.target)) {
         event.preventDefault();
         event.stopPropagation();
         this.light(entry);
