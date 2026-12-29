@@ -79,6 +79,95 @@ test('Show fewer keeps focus across badge refreshes and only Show all focuses th
   }
 });
 
+function holdRefresh(pins) {
+  const read = pins.read;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  pins.read = async (...args) => {
+    pins.read = read;
+    const page = await read(...args);
+    await gate;
+    return page;
+  };
+  const pending = pins.load();
+  assert.equal(pins.section.getAttribute('aria-busy'), 'true');
+  return () => { release(); return pending; };
+}
+
+for (const expand of [true, false]) {
+  const action = expand ? 'Show all 11' : 'Show fewer';
+  test(action + ' during a refresh runs once and keeps the focused button', async () => {
+    const { pins, doc, rows, requests } = setup();
+    const button = pins.more;
+    await pins.load();
+    if (!expand) await button.onclick();
+    for (const unread of [4, 5]) {
+      rows[0] = { ...rows[0], unread };
+      button.focus();
+      const release = holdRefresh(pins);
+      assert.equal(button.hidden, false);
+      assert.ok(!button.disabled);
+      assert.equal(button.textContent, action);
+      const count = requests.length;
+      button.onclick();
+      button.onclick(); // The same label is still on screen.
+      assert.equal(doc.activeElement === button, true);
+      assert.equal(requests.length, count);
+      assert.equal(pins.list.children.length, expand ? 8 : 11);
+      await release();
+      assert.equal(pins.list.children.length, expand ? 11 : 8);
+      assert.equal(button.textContent, expand ? 'Show fewer' : 'Show all 11');
+      assert.equal(doc.activeElement === button, true);
+      assert.match(pins.list.querySelector('button').getAttribute('aria-label'), new RegExp(unread + ' new'));
+      assert.equal(pins.section.getAttribute('aria-busy'), null);
+      await button.onclick();
+    }
+  });
+}
+
+test('queued pin presses respect a focus move, a shorter list and an in-flight toggle', async () => {
+  const { pins, rows, doc, host, requests } = setup();
+  await pins.load();
+  pins.more.focus();
+  let release = holdRefresh(pins);
+  pins.more.onclick();
+  host.focus();
+  await release();
+  assert.equal(doc.activeElement === host, true);
+  assert.equal(pins.list.children.length, 11);
+  const collapse = pins.more.onclick();
+  pins.more.onclick();
+  await collapse;
+  assert.equal(pins.list.children.length, 8);
+  rows.splice(8);
+  release = holdRefresh(pins);
+  const count = requests.length;
+  pins.more.onclick();
+  await release();
+  assert.equal(pins.more.hidden, true);
+  assert.equal(requests.length, count);
+  assert.ok(!pins.expanded);
+});
+
+test('access loss and retirement discard pending pin presses in either direction', async () => {
+  for (const retire of [false, true]) for (const expand of [true, false]) {
+    const { pins, requests } = setup();
+    await pins.load();
+    if (!expand) await pins.more.onclick();
+    pins.visible = () => false;
+    const release = holdRefresh(pins);
+    const count = requests.length;
+    pins.more.onclick();
+    if (retire) pins.clear();
+    else pins.invalidate(true);
+    await release();
+    assert.equal(pins.rows.size, 0);
+    assert.equal(requests.length, count);
+    await pins.load();
+    assert.equal(pins.list.children.length, retire || expand ? 8 : 11);
+  }
+});
+
 test('a whisper removes unverified pins immediately and a fresh read restores the expanded list', async () => {
   const { TopicPins } = await import('../web/topic-pins.mjs');
   const { pins, opened, rows, doc, host } = setup();

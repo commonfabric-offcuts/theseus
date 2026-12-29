@@ -103,11 +103,11 @@ try {
           !document.querySelector('#reader[open]') && card?.dataset.id === id && card.getClientRects().length > 0 &&
           (!highlight || card.classList.contains('waiting-landing'));
       }, { topic, id, highlight });
+      const pinRead = request => request.url() === origin + '/api/view' && request.method() === 'POST' &&
+        request.postDataJSON().name === 'rail_pins';
       const whileChecking = async (limit, check) => {
         let release;
         const gate = new Promise(resolve => { release = resolve; });
-        const pinRead = request => request.url() === origin + '/api/view' && request.method() === 'POST' &&
-          request.postDataJSON().name === 'rail_pins';
         await page.route('**/api/view', async route => {
           if (pinRead(route.request())) await gate;
           await route.continue();
@@ -244,9 +244,53 @@ try {
         await focusedCard('garden', message, true);
         report.visits.push({ target, message, closeFocus: message, sameTopicFocus: message, highlighted: true });
       }
+      await open();
+      // Hold an ordinary badge refresh with the live controls still on
+      // screen. Exercise both directions by pointer and then by keyboard.
+      report.heldPresses = [];
+      const more = section.locator('.rail-pins-more');
+      const focused = () => more.evaluate(el => el === document.activeElement);
+      for (const keyboard of [false, true]) for (const expand of [true, false]) {
+        let release;
+        const gate = new Promise(resolve => { release = resolve; });
+        const before = expand ? 'Show all 11' : 'Show fewer';
+        const after = expand ? 'Show fewer' : 'Show all 11';
+        await section.getByRole('treeitem', { name: before, exact: true }).waitFor();
+        await page.route('**/api/view', async route => {
+          if (pinRead(route.request())) await gate;
+          await route.continue();
+        });
+        let keptFocus;
+        try {
+          const [read] = await Promise.all([
+            page.waitForRequest(pinRead),
+            post('harbor', 'Badge update ' + report.heldPresses.length, first),
+          ]);
+          assert.equal(read.postDataJSON().args.limit, expand ? 8 : 100);
+          await dock.locator('.rail-pins[aria-busy=true]:not([data-verifying])').waitFor();
+          assert.ok(await more.isEnabled());
+          if (keyboard) {
+            await buttons.last().focus();
+            await page.keyboard.press('ArrowDown');
+            assert.ok(await focused());
+            await page.keyboard.press('Enter');
+          } else await press(more);
+          keptFocus = await focused();
+          if (keyboard) assert.ok(keptFocus);
+          assert.equal(await more.textContent(), before);
+          assert.equal(await buttons.count(), expand ? 8 : 11);
+        } finally {
+          release();
+          await page.unrouteAll({ behavior: 'wait' });
+        }
+        await section.getByRole('treeitem', { name: after, exact: true }).waitFor();
+        assert.equal(await buttons.count(), expand ? 11 : 8);
+        if (keptFocus) assert.ok(await focused(), 'held press must preserve button focus');
+        if (keyboard && expand) await page.screenshot({ path: out + '/' + label + '-held.png' });
+        report.heldPresses.push({ keyboard, before, after, keptFocus });
+      }
       // Core caps names at 200. Keep the separate 300-character layout stress
       // capture out of the real-data screenshots and navigation assertions.
-      await open();
       const stressName = longName +
         ', trail conditions and public transport for walkers arriving at our stop before their first crossing';
       assert.equal(stressName.length, 300);

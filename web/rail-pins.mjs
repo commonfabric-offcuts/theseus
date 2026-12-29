@@ -48,7 +48,13 @@ export class RailPins {
     this.more.className = 'rail-pins-more quiet';
     this.more.dataset.railPin = 'more';
     this.more.onclick = () => {
-      if (!this.current() || this.loading || this.section.dataset.verifying) return;
+      if (!this.current() || this.section.dataset.verifying || this.more.hidden) return;
+      if (this.loading) {
+        // Remember the visible action once on this read. A second press on
+        // the same label cannot reverse a toggle that's already underway.
+        if (this.request && !this.error) this.request.expand = this.more.getAttribute('aria-expanded') === 'false';
+        return;
+      }
       const expanding = !this.error && !this.expanded;
       if (!this.error) this.expanded = expanding;
       return this.load({ expanding });
@@ -90,6 +96,7 @@ export class RailPins {
   // Never keep unverified controls in the tree. Reserve their space so a
   // private change elsewhere cannot move the topic rows under the pointer.
   mask() {
+    if (this.request) delete this.request.expand;
     if (!this.rows.size) return;
     const active = this.doc.activeElement;
     const height = this.section.getBoundingClientRect?.().height;
@@ -170,7 +177,17 @@ export class RailPins {
       this.loading = false;
       if (this.dirty) this.shown();
     }
+    // A held Show fewer can use the verified page we just received.
+    if (request.expand === false && this.expanded) {
+      this.expanded = false;
+      items.splice(folded);
+    }
     this.paint(items, total, { expanding });
+    if (request.expand && !this.expanded && total > folded && still()) {
+      this.expanded = true;
+      // Keep focus where the reader left it while the refresh was pending.
+      return this.load();
+    }
   }
 
   paint(items, total, { error = false, expanding = false, retiring = false } = {}) {
