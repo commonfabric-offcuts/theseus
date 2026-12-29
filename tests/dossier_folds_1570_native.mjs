@@ -45,7 +45,7 @@ async function check(origin, { topic_id, ids }, width, look) {
     hasTouch: phone, isMobile: phone, colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce' });
   await context.addInitScript(([mode, key]) => {
     localStorage.setItem('theseus-look', mode);
-    localStorage.setItem(key, JSON.stringify({ w1: true }));
+    sessionStorage.setItem(key, JSON.stringify({ w1: true }));
   }, [look, outlineKey]);
   const page = await context.newPage(), reads = [], errors = [], result = { label, reads, errors };
   report.cases.push(result);

@@ -8,11 +8,20 @@ import {hotkeyFixture} from './fixtures/rail_hotkeys_1160.mjs';
 test('1160 the shell installs one persistent shortcut owner and binds it to each ready page',t=>{
   const f=hotkeyFixture(t),followers=[],makers=[];
   const host={extend:fn=>makers.push(fn),follow:value=>followers.push(value),open(){},view(){}};
-  const code=readFileSync(new URL('../web/rails.mjs',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('export const shell','const shell');
-  const names={host,listen:f.listen,OutlineRail:class{shown(){}},ThingsRail:class{},RailHotkeys,menuDoor(){},openMessageMenu(){},panes:{},arrowReach(){},feedKey(){},inMessages(){},messagesSideways(){},onStackControls(){},onNothing(){}};
+  const code=readFileSync(new URL('../web/rails.mjs',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/^export /gm,'');
+  const tab={}, find=f.doc.getElementById;
+  f.doc.defaultView.sessionStorage=tab;
+  f.doc.getElementById=id=>id==='things'||id==='outline'?f.doc.createElement('aside'):find(id);
+  const rails={};
+  const names={host,listen:f.listen,OutlineRail:class{constructor(args){rails.outline=args;}shown(){}},
+    ThingsRail:class{constructor(args){rails.things=args;}},RailHotkeys,menuDoor(){},openMessageMenu(){},panes:{},arrowReach(){},feedKey(){},inMessages(){},messagesSideways(){},onStackControls(){},onNothing(){}};
   new Function(...Object.keys(names),code)(...Object.values(names));makers[0](f.doc,f.doc.defaultView);
   const owner=followers.find(value=>value instanceof RailHotkeys);
   assert.ok(owner,'the real rails module must install the shortcut owner');
+  assert.equal(owner.choices.storage,f.doc.defaultView.localStorage,'hotkeys stay on the device');
+  assert.equal(rails.outline.storage,f.doc.defaultView.localStorage,'dimming stays on the device');
+  assert.equal(rails.outline.tabStorage,tab);
+  assert.equal(rails.things.storage,tab,'right rail sections stay in the tab');
   owner.ready(f.handles);owner.assign(f.rows[0],'1');
   owner.begin();assert.equal(owner.keydown({altKey:true,code:'Digit1'}),false,'a retired run cannot navigate');
   owner.ready(f.handles);assert.equal(owner.choices.values.length,1);

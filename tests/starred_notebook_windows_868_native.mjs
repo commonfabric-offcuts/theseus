@@ -44,7 +44,7 @@ try {
   }
 
   await context.addInitScript(({ instance, actor }) => {
-    localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
+    sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
   }, { instance, actor });
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);

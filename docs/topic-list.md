@@ -505,8 +505,8 @@ page. Below them a "Done (N)" line and an "Archived (N)" line, closed at first,
 each open to list theirs (with their own More); a line whose list holds no
 topic is not shown. N is the server's count from the latest list read. A closed
 line's list is not read; an open one is read again with the rest after each
-commit. Whether each line is open is kept for the person on this browser
-(`localStorage`, per instance and person); without storage each starts closed.
+commit. The tab remembers open lines in `sessionStorage` for this instance
+and person. Without storage each starts closed.
 In the outline beside a topic or a Conversation, an outcome's Build topics are
 not among its open topics, since the right rail shows them; Done, one is in
 the Done line as any topic is (docs/rails.md).

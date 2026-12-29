@@ -61,7 +61,7 @@ try{
   for(const[look,colorScheme,density]of cells){
     const key=`${engine}-${look}-${colorScheme}-${density}`,observations=[],pageErrors=[],reads=[];
     const context=await browser.newContext({viewport:{width:1280,height:1000},colorScheme});
-    await context.addInitScript(({look,density,instance,actor})=>{localStorage.setItem('theseus-look',look);localStorage.setItem('theseus-rail-roomy',density==='roomy'?'1':'0');localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance,actor])}`,JSON.stringify({w1:true,w1003other:true,w1003fold:false}));},{look,density,instance:facts.instance_id,actor:facts.actor});
+    await context.addInitScript(({look,density,instance,actor})=>{localStorage.setItem('theseus-look',look);localStorage.setItem('theseus-rail-roomy',density==='roomy'?'1':'0');sessionStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance,actor])}`,JSON.stringify({w1:true,w1003other:true,w1003fold:false}));},{look,density,instance:facts.instance_id,actor:facts.actor});
     const page=await context.newPage();page.setDefaultTimeout(7000);page.on('pageerror',e=>pageErrors.push(e.message));
     page.on('request',r=>{if(r.url().endsWith('/api/view')){const p=r.postDataJSON();reads.push({name:p?.name,args:p?.args});}});
     let error;

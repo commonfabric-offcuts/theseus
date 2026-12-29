@@ -200,7 +200,7 @@ async function exercise(page, origin, control, run) {
   await page.keyboard.press(shortcut);
   if (phone) assert.equal(await heading.isVisible(), false);
   else assert.equal(await heading.innerText(), 'Reading');
-  assert.equal(await page.evaluate(() => localStorage.getItem('theseus-settings-section')), 'Reading');
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('theseus-settings-section')), 'Reading');
   await control({ method: 'health', action: 'through' });
   await page.waitForFunction(() => !document.querySelector('#settings-open.red, #health-link.red'));
   await choose('Appearance');
