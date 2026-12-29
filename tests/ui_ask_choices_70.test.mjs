@@ -32,6 +32,22 @@ test('2063 card keeps the linked question in the authored words and the named an
   }
 });
 
+test('2063 a complete heading or paragraph counts even when later details are cut', () => {
+  const host = choiceHost(), choice = { ...row, text: 'Use the map?' };
+  const paint = (body, preview) => {
+    paintChoiceRows(host, [choice], { viewer: row.actor_id, readOnly: true },
+      { messageCard: true, ask: { id: row.ask_id, body, preview } });
+    return host.querySelector('.ask-choice-question');
+  };
+  for (const words of ['## Use [the map](https://example.test/map)?', choice.text]) {
+    assert.equal(paint(words + '\n\nDetails.', false), null);
+    assert.ok(paint(words, true));
+    assert.equal(paint('> Context\r\n\r\n' + words + '\r\n\r\nMore det', true), null);
+    assert.ok(paint(words.slice(0, -1), true));
+    assert.equal(paint(words, false), null);
+  }
+});
+
 test('2063 card preserves a distinct question, its link and code, and changes back on repaint', () => {
   const host = choiceHost(), context = { viewer: row.actor_id, readOnly: true };
   const text = 'Use [the map](https://example.test/west) at `Pier 7`?';

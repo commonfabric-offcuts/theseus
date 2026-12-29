@@ -779,16 +779,19 @@ export function noResponseLine(doc, entry, context, owner) {
 // Only the extra heading can be omitted. The card keeps its original words,
 // including the reply context, other paragraphs, links and quote offsets.
 function cardHasQuestion(ask, row) {
-  if (!row?.text || !ask?.body || ask.preview) return false;
+  if (!row?.text || !ask?.body) return false;
   const body = replyWords(ask.body, ask.reply_basis, ask.author_kind === 'agent' && Boolean(ask.reply_to));
   const prompt = row.text.trim();
-  if (body.trim() === prompt) return true;
-  // Compare whole prose paragraphs. A matching quote, list item or code
+  const partial = ask.preview === true;
+  if (!partial && body.trim() === prompt) return true;
+  // Compare complete prose blocks. A matching quote, list item or code
   // example is not the question. Never discard a destination only the
   // heading supplies, even when its label matches the body's words.
   const question = withoutInlineEmphasis(prompt);
-  return parseBlocks(body).some(block => {
-    if (block.kind !== 'paragraph') return false;
+  return parseBlocks(body, { partial }).some(block => {
+    if (block.kind !== 'paragraph' && block.kind !== 'heading') return false;
+    // The last line can be cut even when the visible prefix matches.
+    if (partial && block.end === body.length) return false;
     const words = block.words.text.trim();
     return withoutInlineEmphasis(words) === question ||
       words.includes('](') && withoutInlineEmphasis(words, { linkLabels: true }) === question;
