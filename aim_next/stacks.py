@@ -1969,8 +1969,15 @@ class Stacks:
         unread = dossier_unread_for_roots(db, actor, topic["id"], roots, {root})[root]["oldest_unread"]
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "root_id": root, "oldest_unread": unread}
 
+    def _view_jump_today(self, db, actor, args):
+        from .desktop_jump import today
+        return today(self, db, actor, args)
+
     def _view_stars(self, db, actor, args):
         """The reader's starred messages, wherever they can still read them, the newest star first, paged by star."""
+        jump = args.get("jump", False)
+        if type(jump) is not bool or (jump and "topic_id" in args):
+            raise Refusal("INVALID_ARGUMENT", "Use jump on the cross-topic list of stars")
         topic = self._topic(db, actor, args["topic_id"]) if "topic_id" in args else None
         limit = _page_size(args)
         cursor = args.get("cursor", 9223372036854775807)
@@ -1985,7 +1992,10 @@ class Stacks:
             "AND (m.private_to IS NULL OR m.author_id=:actor OR m.private_to=:actor) AND NOT EXISTS (SELECT 1 FROM message_removals removal WHERE removal.message_id=m.id AND removal.kind='unsent') AND " + READABLE +
             " ORDER BY a.id DESC LIMIT :limit", {"actor": actor, "topic": topic["id"] if topic else None, "cursor": cursor, "limit": limit + 1}).fetchall()
         from .removal import value
-        dossiers = {}
+        dossiers, labels = {}, {}
+        if jump:
+            from .desktop_jump import dossier_labels
+            labels = dossier_labels(self, db, actor, [row["id"] for row in rows[:limit] if not withheld(row["id"])])
         if topic:
             roots = StackRoots(db, actor)
             page_roots = {}
@@ -2021,4 +2031,4 @@ class Stacks:
             "sent_ms": row["sent_ms"], "excerpt": row["excerpt"], "withheld": withheld(row["id"]), "topic_title": row["topic_title"],
             "conversation": row["topic_kind"] == "conversation", "workspace_id": row["workspace_id"],
             "starred_ms": row["starred_ms"], "star_revision": row["revision"], "star": row["star"], "removal": value(db, row['id'])},
-            **({"dossier": dossiers[row["id"]]} if topic else {})), "star")
+            **({"dossier": dossiers[row["id"]]} if topic else labels.get(row["id"], {}))), "star")
