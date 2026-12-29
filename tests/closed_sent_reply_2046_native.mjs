@@ -85,10 +85,13 @@ try {
           assert.equal(await toggle.getAttribute('data-state'), 'folded');
           // The old document must not read any of the four incoming replies
           // for the reader. Let the reloaded page send its usual receipts.
-          let release;
+          let release, reloaded = false;
           const held = new Promise(resolve => { release = resolve; });
           const holdRead = async route => {
-            if (route.request().postDataJSON()?.kind === 'topic.read_through') return held;
+            if (!reloaded && route.request().postDataJSON()?.kind === 'topic.read_through') {
+              await held;
+              return route.abort('aborted');
+            }
             await route.continue();
           };
           await page.route('**/api/command', holdRead);
@@ -98,10 +101,13 @@ try {
             assert.deepEqual(faults, []);
             await page.reload({ waitUntil: 'commit' });
           } finally {
-            await page.unroute('**/api/command', holdRead);
+            reloaded = true;
             release();
           }
+          // Changing interception while Chrome is requesting the new
+          // document's scripts can stall startup. New reads pass through.
           await page.locator('body[data-ready=true]').waitFor();
+          await page.unroute('**/api/command', holdRead);
           const more = section.getByRole('button', { name: '··· 1 more new', exact: true });
           await more.waitFor();
           assert.equal(await toggle.getAttribute('data-state'), 'folded');

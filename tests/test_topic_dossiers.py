@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from aim_next.contract import LIMITS, Refusal, _json
 from aim_next.dossier_feed import _archived, recent_members
+from aim_next.message_edit import Reading, reading
 from aim_next.stacks import StackRoots
 from aim_next.store import _connect
 from test_stacks import StackCase
@@ -238,6 +239,57 @@ class TopicDossiersCase(StackCase):
             earlier = self.store.view("owner", "topic_messages", {
                 "topic_id": "t1", "dossier_id": root, "cursor": cursor, "limit": 8})
             self.assertEqual([item["id"] for item in earlier["items"]], [previous, sent, *replies[:2]])
+
+    def test_withdrawn_question_keeps_the_prior_sent_row_and_the_history_cursor(self):
+        root = self.post("Closed dossier")
+        self.committed(self.command("stack.level", {"level": "folded"}, {"message_id": root},
+                                    {"level_revision": 0}))
+        sent = self.post("Still visible", actor="owner", reply_to=root)
+        question = self.post("Is it ready?", actor="owner", reply_to=root, addressees=["agent-a"], intent="ask")
+        self.committed(self.command("message.withdraw", target={"message_id": question}))
+        replies = [self.post("New %d" % n, reply_to=root, addressees=["owner"], intent="tell")
+                   for n in range(4)]
+        for history in ("recent", "past the topic probe"):
+            if history != "recent":
+                for n in range(64):
+                    self.post("Elsewhere %d" % n, reply_to=self.opening["id"])
+            with self.subTest(history=history):
+                for page in (self.page(), self.store.view("owner", "topic_opening", {"topic_id": "t1"})["feed"]):
+                    group = next(row for row in page["dossiers"] if row["root_id"] == root)
+                    members = [item for item in page["items"] if item["stack_position"]["root_id"] == root]
+                    self.assertEqual([item["id"] for item in members], [root, sent, *replies])
+                    self.assertEqual(group["new_after_sent"], {
+                        "sent_id": sent, "count": 4, "first_id": replies[0], "through": members[-1]["seq"]})
+                    self.assertEqual(group["message_cursor"], members[-2]["seq"])
+                    earlier = self.store.view("owner", "topic_messages", {
+                        "topic_id": "t1", "dossier_id": root, "cursor": group["message_cursor"], "limit": 8})
+                    self.assertEqual([item["id"] for item in earlier["items"]], [sent, question, *replies[:2]])
+                    self.assertTrue(earlier["items"][1]["withdrawal"])
+
+    def test_sent_candidate_skips_retracted_and_held_replies_but_the_tail_keeps_them(self):
+        root = self.post("Latest usable reply")
+        sent = self.post("Keep this reply", actor="owner", reply_to=root)
+        removed = self.post("Retracted", actor="owner", reply_to=root)
+        self.committed(self.command("message.retract", target={"message_id": removed}))
+        held = self.post("In edit", actor="owner", reply_to=root)
+        newest = self.post("Latest", reply_to=root)
+
+        def check():
+            db, _ = _connect(self.path)
+            token = reading.set(Reading(True, 0, {held}, "test"))
+            try:
+                own = {}
+                tail = recent_members(db, "owner", "t1", [{"id": root}], sent=own)[root]
+                self.assertEqual([row["id"] for row in tail], [newest, held, removed])
+                self.assertEqual(own[root]["id"], sent)
+            finally:
+                reading.reset(token)
+                db.close()
+
+        check()
+        for n in range(64):
+            self.post("Unrelated %d" % n, reply_to=self.opening["id"])
+        check()
 
     def test_full_opening_keeps_each_sent_row_and_the_right_three_new_replies(self):
         self.archive(self.opening["id"])

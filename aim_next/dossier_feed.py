@@ -16,7 +16,7 @@ from .dossier_attachment_titles import NAME_BYTES, sender_label, sender_name, ti
 from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .health import committed_health_light
 from .marks import MARKED_BY_MESSAGE
-from .message_edit import held_ids, mark, revision, withheld, words
+from .message_edit import held_ids, mark, reading, revision, withheld, words
 from .outside_agents import records_for as outside_records
 from .removal import VISIBLE as NOT_UNSENT
 from .stacks import (
@@ -585,6 +585,15 @@ def chat_reply_totals(db, actor, dossiers):
             dossier["reply_total"] = totals[dossier["root_id"]]
 
 
+# The page skips removed, withdrawn and withheld writing when choosing the
+# reader's last reply. Keep those rows in the contiguous history window.
+_SENT_ELIGIBLE = (
+    "NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
+    "AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)"
+)
+_MEMBER_COLUMNS = "m.id,m.seq,CASE WHEN m.author_id=:actor THEN " + _SENT_ELIGIBLE + " END AS own_reply"
+
+
 def recent_members(db, actor, topic_id, roots, *, sent=None):
     """Read the contiguous tail and, separately, the reader's last reply."""
     replies = {root["id"]: [] for root in roots}
@@ -592,7 +601,7 @@ def recent_members(db, actor, topic_id, roots, *, sent=None):
         return replies
     probe = 64
     recent = db.execute(
-        "SELECT m.id,m.seq,m.author_id FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND " + VISIBLE +
+        "SELECT " + _MEMBER_COLUMNS + " FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND " + VISIBLE +
         " ORDER BY m.seq DESC LIMIT :probe", {"topic": topic_id, "actor": actor, "probe": probe}).fetchall()
     ancestry = StackRoots(db, actor)
     complete = len(recent) < probe
@@ -604,7 +613,7 @@ def recent_members(db, actor, topic_id, roots, *, sent=None):
             if found is not None and row["id"] != root:
                 if len(found) <= REPLIES:
                     found.append(row)
-                if sent is not None and row["author_id"] == actor:
+                if sent is not None and row["own_reply"] and not withheld(row["id"]):
                     sent.setdefault(root, row)
     except Refusal as error:
         if error.code != "STACK_CHANGED":
@@ -617,19 +626,22 @@ def recent_members(db, actor, topic_id, roots, *, sent=None):
                 # Seek each member before sorting. A message-first plan can
                 # walk unrelated history backwards to satisfy ORDER BY.
                 replies[root] = db.execute(
-                    MEMBERS + " SELECT m.id,m.seq,m.author_id FROM members p CROSS JOIN messages m ON m.id=p.id"
+                    MEMBERS + " SELECT " + _MEMBER_COLUMNS + " FROM members p CROSS JOIN messages m ON m.id=p.id"
                     " WHERE m.id<>:root ORDER BY m.seq DESC LIMIT :limit",
                     {"actor": actor, "root": root, "limit": REPLIES + 1}).fetchall()
             if sent is None or root in sent:
                 continue
-            own = next((row for row in replies[root] if row["author_id"] == actor), None)
+            own = next((row for row in replies[root] if row["own_reply"] and not withheld(row["id"])), None)
             if own is None and len(replies[root]) > REPLIES:
                 # Limit the fallback to this visible dossier, including current
                 # joins. No unrelated writing or message bodies are needed.
+                edit = reading.get()
+                held = list(edit.held) if edit is not None and edit.agent else []
                 own = db.execute(
                     MEMBERS + " SELECT m.id,m.seq FROM members p CROSS JOIN messages m ON m.id=p.id"
-                    " WHERE m.author_id=:actor AND m.id<>:root ORDER BY m.seq DESC LIMIT 1",
-                    {"actor": actor, "root": root}).fetchone()
+                    " WHERE m.author_id=:actor AND m.id<>:root AND " + _SENT_ELIGIBLE +
+                    " AND m.id NOT IN (SELECT value FROM json_each(:held)) ORDER BY m.seq DESC LIMIT 1",
+                    {"actor": actor, "root": root, "held": json.dumps(held)}).fetchone()
             if own is not None:
                 sent[root] = own
     return replies
