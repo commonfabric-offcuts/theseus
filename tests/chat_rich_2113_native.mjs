@@ -42,7 +42,7 @@ async function seed() {
   const long = await tell('## Stops along the coast\n\n' + lines(17));
   const outline = await post(helper, 'The launch will wait for the last group. '.repeat(21), {
     reply_to: root, intent: 'tell', addressees: [agent], reply_without_quote: 'About the trip.' });
-  const route = await tell(lines(32) + '\n\n~~~js\nconst distance = 17;\n~~~\n\n[Map](https://example.org/map)');
+  const route = await tell(lines(32) + '\n\n~~~js\nconst distance = 17;\n~~~\n\n[Map `A1`](https://example.org/map)');
   const short = await tell('Ready to leave.');
   await level(root, 'chat');
   return { url: origin + '/?topic=' + topic_id, ids: { root, notes, details, exact, long, outline, route, short } };
@@ -97,7 +97,14 @@ async function scene({ url, ids }, width, look, colorScheme) {
     await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     await page.addInitScript(() => {
       const getter = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight').get;
+      const rect = Element.prototype.getBoundingClientRect;
       window.capReads = [];
+      window.previewRects = [];
+      Element.prototype.getBoundingClientRect = function () {
+        if (this.matches('.message-preview') && this.parentElement?.dataset.chatCap)
+          window.previewRects.push({ id: this.parentElement.dataset.id, stack: new Error().stack });
+        return rect.call(this);
+      };
       Object.defineProperty(Element.prototype, 'scrollHeight', { configurable: true, get() {
         if (this.matches('.message-preview') && this.parentElement?.dataset.chatCap)
           window.capReads.push(this.parentElement.dataset.id);
@@ -146,42 +153,58 @@ async function scene({ url, ids }, width, look, colorScheme) {
       }
       assert.ok(rows.long.button && rows.outline.button && rows.route.button);
       assert.ok(Math.abs(rows.exact.lines - 12) < .1, 'exactly 12 lines');
-      await page.evaluate(() => { window.capReads.length = 0; });
-      for (const name of ['short', 'notes', 'long']) { await center(row(name)); await settle(); }
+      await page.evaluate(() => { window.capReads.length = window.previewRects.length = 0; });
+      for (const name of ['route', 'short', 'notes', 'long']) { await center(row(name)); await settle(); }
       report.scrollReads = await page.evaluate(() => window.capReads);
-      assert.deepEqual(report.scrollReads, []);
+      report.scrollRects = await page.evaluate(() => window.previewRects);
       const card = row('long'), button = card.locator('.chat-more');
+      const toolbar = page.locator('.message-bar:visible');
+      const full = toolbar.locator('[data-act=full]');
+      const checkBar = async () => {
+        assert.ok(await toolbar.isVisible(), 'the toolbar stayed on the reply');
+        return full.isVisible();
+      };
       report.cycles = [];
       for (let i = 0; i < 2; i++) {
         await center(card);
+        if (!phone) await button.hover();
         await settle();
         const closed = await card.evaluate(inspect);
+        const tools = phone ? [] : [await checkBar()];
         const press = () => phone ? button.tap() : i ? button.press('Enter') : button.click();
         await press();
         await settle();
         const open = await card.evaluate(inspect);
-        report.cycles.push({ closed, open });
+        report.cycles.push({ closed, open, tools });
+        if (!phone) tools.push(await checkBar());
         assert.equal(open.button?.label, 'Show less');
         assert.equal(open.button.expanded, 'true');
         assert.equal(open.mask, 'none');
         assert.ok(open.lines > 12 && Math.abs(open.height - open.scrollHeight) < 1);
         assert.ok(Math.abs(open.top - closed.top) < 2, 'bubble moved by ' + (open.top - closed.top));
         if (!i) await shot('open');
-        if (!phone && i) {
-          assert.ok(await button.evaluate(el => document.activeElement === el), 'keep keyboard focus on Show less');
-          await page.keyboard.press('Enter');
+        if (!phone) {
+          if (i) assert.ok(await button.evaluate(el => document.activeElement === el), 'keep keyboard focus on Show less');
+          // Keep the pointer still while the button returns to its original place.
+          await button.press('Enter');
         } else await press();
         await settle();
+        if (!phone) tools.push(await checkBar());
         assert.equal((await card.evaluate(inspect)).button.label, 'Show more');
         assert.equal(await card.locator('.card-reply-composer').count(), 0);
       }
+      assert.deepEqual(report.scrollReads, []);
+      assert.deepEqual(report.scrollRects, []);
+      if (!phone) for (const { tools } of report.cycles)
+        assert.deepEqual(tools, [true, false, true], 'Show full message follows the same bubble');
       if (!phone) {
         const route = row('route');
         await center(route);
         await settle();
-        const copy = page.locator('.feed-fence-copy[data-message="' + ids.route + '"]');
-        assert.equal(await copy.count(), 1);
-        assert.equal(await copy.isVisible(), false, 'no Copy overlay below the cutoff');
+        const copies = page.locator('.feed-fence-copy[data-message="' + ids.route + '"]');
+        assert.equal(await copies.count(), 2);
+        assert.equal(await copies.evaluateAll(nodes => nodes.filter(el => !el.hidden).length), 0, 'no Copy overlay below the cutoff');
+        const copy = copies.first();
         await route.press('ArrowRight');
         await settle();
         assert.equal(await route.getAttribute('data-chat-cap'), 'open');

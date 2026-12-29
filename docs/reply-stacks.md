@@ -35,7 +35,9 @@ releases, records, partial previews and the opening card keep their own layouts.
 The renderer chooses bubbles from message data alone. CSS limits the words
 to twelve line heights. A shared ResizeObserver reads overflow for a batch of
 new, redrawn or resized previews before changing any controls. Scrolling
-the feed does not measure bubbles. New opens the full reply, and keyboard
+the feed reuses the code preview’s cut relative to the card. Expanding
+removes Show full message from the toolbar until the preview is collapsed.
+New opens the full reply, and keyboard
 navigation reveals links and Copy controls below the preview.
 
 The clear space from one dossier's folder edge to the next dossier's tab is
