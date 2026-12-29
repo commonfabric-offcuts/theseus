@@ -530,6 +530,15 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   box-shadow: none !important;
 }
 
+/* A transparent Record row sits on the folder, even for the reader's own
+   black cards. Mix in folder ink so muted text also clears vivid tints. */
+:root[data-type=terminal] .message-card.own-message > .stack-record-row {
+  --ink: var(--stack-folder-ink);
+  --muted: color-mix(in srgb, var(--stack-meta-ink) 75%, var(--stack-folder-ink));
+  --stack-folded-ink: var(--muted);
+  & .delegated-for { border-color: var(--muted); }
+}
+
 /* The prompt is decoration. It disappears when the field has writing. */
 :root[data-type=terminal] :is(#reader-composer, .card-reply-composer) .field-box:has(> textarea:placeholder-shown:not(.noting))::before {
   content: "❯";

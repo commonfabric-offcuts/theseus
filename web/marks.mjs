@@ -254,8 +254,16 @@ export function carriesNode(doc, carries, marks = carryMarks(carries)) {
 export function paintAuthor(author, name, sent, marked, edited = false, carries = null, changes = null, principal = null) {
   const marks = carryMarks(carries);
   const revisedAt = cardRevisionTime(changes?.item);
+  // A previous revision already has its own time and history. Leave a
+  // changes toggle at its natural width so its press target stays intact.
+  const reserve = !edited && Boolean(changes?.reserveRevision);
+  if (reserve) author.dataset.editReservation = 'first';
+  else if (changes?.reserveRevision && !changes.struck) {
+    // An older edit without a timestamp has no Changes button yet.
+    author.dataset.editReservation = revisedAt === null ? 'untimed' : 'revised';
+  } else if (author.dataset.editReservation) delete author.dataset.editReservation;
   const shows = JSON.stringify([marks, name, principal, sent, sent === null ? null : shownTime(sent),
-    marked, edited, changes?.struck, changes?.shown(), revisedAt]);
+    marked, edited, changes?.struck, changes?.shown(), revisedAt, reserve]);
   if (author.dataset.shows === shows) {
     paintCardEditHistory(author, changes?.item, changes?.read);
     return;
@@ -305,6 +313,14 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   }
   const edit = editChangeMark(document, edited, { ...changes, revisedAt }, '·\u00a0');
   if (edit) content.append(edit);
+  else if (reserve) {
+    // Give paintStar the same unbreakable group as the eventual revision,
+    // even when this message has no sent time. No text or control is saved.
+    const space = document.createElement('span');
+    space.className = 'message-edit-revision-space';
+    space.setAttribute('aria-hidden', 'true');
+    content.append(space);
+  }
   // Keep the live press target when a floating header repaints during a press.
   const pills = children.filter(child => child.dataset?.windowAgentTrigger !== undefined);
   const core = [...content.children].map(child => pills.find(pill => pill.className === child.className &&
