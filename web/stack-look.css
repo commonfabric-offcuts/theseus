@@ -4086,6 +4086,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   }
   & > .message-preview {
     --passage-ink:var(--chat-ink);
+    --reading-code:color-mix(in srgb,var(--chat-ink) 96%,transparent);
     grid-row:words;
     display:block;
     padding:0;
@@ -4097,6 +4098,12 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     overflow-wrap:anywhere;
     font-size:inherit;
     line-height:inherit;
+  }
+  & > .message-preview :is(strong,b,h1,h2,h3,h4,.md-heading) { color:var(--chat-ink); }
+  /* White code needs a darker Copy affordance on the green bubble in both looks. */
+  &[data-chat-bubble=own] > .message-preview .md-code {
+    --reading-code-fill:rgb(0 0 0 / .12);
+    &.inline-code-editable { background:rgb(0 0 0 / .08); }
   }
   & > .message-preview > :is(p,.md-p) { margin:0; color:inherit; }
   & > .message-preview a { color:inherit; text-decoration:underline; }
