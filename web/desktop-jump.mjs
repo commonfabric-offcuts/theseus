@@ -53,6 +53,12 @@ export function installDesktopJump({win, current, read, open}) {
   const desktop = win.matchMedia('(min-width: 761px) and (pointer: fine)');
   let sheet;
   function dismiss() { sheet?.close(); }
+  function removed(id) { sheet?.removed(id); }
+  function actorChanges(items) {
+    if (!sheet) return;
+    if (!items) return dismiss();
+    for (const item of items) if (item.resource_kind === 'removal') removed(item.resource_id);
+  }
   function keydown(event) {
     if (event.isComposing || event.defaultPrevented || event.keyCode === 229) return;
     if (!sheet && !event.metaKey && !event.ctrlKey) return;
@@ -79,7 +85,7 @@ export function installDesktopJump({win, current, read, open}) {
   win.addEventListener('keydown', keydown, true);
   desktop.addEventListener('change', dismiss);
   win.addEventListener('pagehide', hide);
-  return {dismiss, dispose};
+  return {dismiss, dispose, removed, actorChanges};
 }
 
 function jumpSheet(win, read, open, current, release) {
@@ -130,7 +136,14 @@ function jumpSheet(win, read, open, current, release) {
     dialog.remove();
     if (current() && opener?.isConnected) opener.focus({preventScroll:true});
   }
+  function removed(id) {
+    // A pending page can still supply a removed message or its dossier title.
+    // Discard the entire snapshot before that response can paint.
+    const affected = m => m.message_id === id || m.dossier_id === id;
+    if (!todayDone || !starsDone || messages.some(affected) || stars.some(affected)) close();
+  }
   function choose(row) {
+    if (request.signal.aborted) return;
     if (!current()) return close();
     if (row?.agent) {
       agent = row.agent;
@@ -292,5 +305,5 @@ function jumpSheet(win, read, open, current, release) {
     }, failedRead);
   jumpPages(read, 'stars', {jump:true}, request.signal, items => { stars.push(...items); update(); })
     .then(() => { starsDone = true; update(); }, failedRead);
-  return {close, keydown, focus:() => input.focus()};
+  return {close, removed, keydown, focus:() => input.focus()};
 }

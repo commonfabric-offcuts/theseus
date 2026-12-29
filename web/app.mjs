@@ -9194,6 +9194,7 @@ function learnQuestionWithdrawal({ message_id, withdrawal }) {
   }
 }
 function learnMessageRemoval({ message_id, removal }) {
+  desktopJump?.removed(message_id);
   if (reader.pendingSource?.source.source_ref.id === message_id) {
     registry.cancelOpen();
     reader.finishClose();
@@ -11545,6 +11546,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     },
     actorRead: cursor => shell.fileChangesRead(cursor),
     actorChanges: items => {
+      desktopJump?.actorChanges(items);
       // Edits, retractions, moves and personal marks come through the reader's
       // checkpoint, independently of changes to the topic itself.
       // A Notebook page doesn't have a message card or a yours key.
@@ -11581,6 +11583,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       } else desktopTopicBar?.setKnowledgeCount(null);
     },
     changeGap: () => {
+      desktopJump?.dismiss();
       views.forgetArchiveCounts();
       topicPins?.changed();
       refreshRunReplies(document);
@@ -15422,6 +15425,7 @@ async function initializeOutcomePage(route) {
       current: () => !retired && shell.page === thisRun,
       onMemoryStars: typeof observeOpenNotebookStars === 'function' ? observeOpenNotebookStars : null,
       onActorChanges: items => {
+        desktopJump?.actorChanges(items);
         if (!items) return forYouWindow?.sourceChanged(null);
         outcomeWheelhouse.outcomeActorChanges(items);
         for (const { resource_kind: kind, resource_id: id } of items) {

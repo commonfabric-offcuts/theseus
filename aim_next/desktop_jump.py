@@ -28,17 +28,28 @@ def dossier_labels(store, db, actor, ids):
 # Seek the same journal range as the Team calendar, across authors. Publication
 # and journal timestamps can differ at midnight. Test the actual send time too.
 # A whisper on a public message does not involve its public parent author.
+# An edit can address a new agent without rewriting the original JSON.
+# Seek the ordinary deliveries by message, then confirm each address with
+# the full (topic, actor, sequence) key, never a scan of the topic history.
 _TODAY = f"""
     SELECT o.recorded_ms, o.rowid AS op, m.id, m.seq, m.sent_ms, m.author_id, m.topic_id,
            t.workspace_id, substr(t.title,1,256) AS title, {revision()} AS revision,
            (SELECT json_group_array(DISTINCT json_object('id',a.id,'name',substr(a.name,1,200)))
-            FROM json_each(CASE
-              WHEN m.author_id<>:actor THEN json_array(m.author_id)
-              WHEN m.private_to IS NOT NULL THEN json_array(m.private_to)
-              WHEN p.author_id IS NOT NULL THEN json_insert(m.addressees,'$[#]',p.author_id)
-              WHEN m.addressees<>'[]' THEN m.addressees
-              WHEN t.kind='conversation' THEN json_array(w.coordinator_id)
-              ELSE '[]' END) recipient
+            FROM (
+              SELECT value FROM json_each(CASE
+                WHEN m.author_id<>:actor THEN json_array(m.author_id)
+                WHEN m.private_to IS NOT NULL THEN json_array(m.private_to)
+                WHEN p.author_id IS NOT NULL THEN json_insert(m.addressees,'$[#]',p.author_id)
+                WHEN m.addressees<>'[]' THEN m.addressees
+                WHEN t.kind='conversation' THEN json_array(w.coordinator_id)
+                ELSE '[]' END)
+              UNION ALL
+              SELECT r.actor_id FROM deliveries d INDEXED BY ordinary_message_delivery
+              CROSS JOIN message_addressees r
+                ON r.topic_id=m.topic_id AND r.actor_id=d.recipient_id AND r.seq=m.seq
+              WHERE m.author_id=:actor AND m.private_to IS NULL AND {revision()}>1
+                AND d.message_id=m.id AND d.revision=1 AND d.answer_id IS NULL
+            ) recipient
             CROSS JOIN actors a ON a.id=recipient.value
             WHERE a.kind='agent' AND a.id<>:actor) AS peers
     FROM operations o INDEXED BY operations_recorded

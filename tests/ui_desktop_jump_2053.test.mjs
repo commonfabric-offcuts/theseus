@@ -102,6 +102,57 @@ const painted = async () => {
   for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
 };
 
+test('2053 removal of a message, star or dossier closes the sheet and aborts late reads', async () => {
+  for (const id of ['second', 's3', 's1']) {
+    const h = openSheet(async name => ({items:name === 'stars' ? stars : messages}));
+    await painted();
+    h.type('agreed');
+    h.key('Enter');
+    assert.ok(h.find('.jump-line'));
+    h.owner.actorChanges([{resource_kind:'removal', resource_id:'unrelated'}]);
+    assert.ok(h.find('dialog'));
+    h.owner.actorChanges([{resource_kind:'removal', resource_id:id}]);
+    assert.equal(h.find('dialog'),null);
+    assert.equal(h.key('Enter'),false);
+    assert.deepEqual(h.landed,[]);
+  }
+  for (const pending of ['stars', 'jump_today']) {
+    let finish, signal;
+    const h = openSheet(async (name, args, s) => {
+      if (name !== pending) return {items:[]};
+      signal = s;
+      return new Promise(resolve => { finish = resolve; });
+    });
+    h.owner.actorChanges([{resource_kind:'removal',resource_id:'second'}]);
+    assert.equal(signal.aborted,true);
+    finish({items:pending === 'stars' ? stars : messages});
+    await painted();
+    assert.equal(h.find('dialog'),null);
+    assert.deepEqual(h.landed,[]);
+  }
+});
+
+test('2053 removal cancels a pending full-text search and an actor checkpoint gap clears the snapshot', async () => {
+  let finish, signal;
+  const h = openSheet(async (name, args, s) => {
+    if (!args.search) return {items:name === 'stars' ? [] : [{...messages[0],truncated:true}]};
+    signal = s;
+    return new Promise(resolve => { finish = resolve; });
+  });
+  await painted();
+  h.type('old words');
+  await painted();
+  h.owner.removed('first');
+  assert.equal(signal.aborted,true);
+  assert.equal(h.find('dialog'),null);
+  assert.ok(h.key('k',{metaKey:true,shiftKey:true}));
+  finish({items:[{...messages[0],matches:true}]});
+  await painted();
+  assert.ok(h.find('dialog'));
+  h.owner.actorChanges(null);
+  assert.equal(h.find('dialog'),null);
+});
+
 test('2053 preserves the chosen filtered reply when the last page arrives', async () => {
   let finish;
   const h = openSheet(async (name, args) => {

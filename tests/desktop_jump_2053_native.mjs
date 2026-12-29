@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { Api } from '../web/api.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
@@ -15,7 +16,10 @@ const {control, exit, errors} = fixtureControl(fixture);
 const report = {mode, cases:[], errors:[]};
 let browser, page;
 try {
-  const {origin, actor, agent} = await control({method:'ready'});
+  const {origin, actor, agent, instance_id, token} = await control({method:'ready'});
+  const other = new Api(token, (path, init) => fetch(new URL(path, origin),
+    {...init, headers:{...init.headers, Origin:origin}}));
+  const {authority:{authority_id, authority_epoch}} = await other.bootstrap();
   const topic = 'jump-sheet-topic', title = 'Saturday market';
   await control({method:'navigation_topics', topics:[{id:topic, title:'Project notes'}]});
   const post = async (key, body, parent, own = false) => {
@@ -202,6 +206,33 @@ try {
         assert.equal(await editor.evaluate(el => el.value),'Meet by the south entrance.');
       }
       result.checks.push('editor Link and focus ' + round);
+    }
+    if (mode === 'head' && width === 1280) {
+      for (const route of ['?topic=' + topic, '?workspace=w1']) {
+        for (const round of [1,2]) {
+          const key = (route.includes('workspace') ? 'workspace' : 'topic') + '-' + round;
+          const phrase = 'Temporary location ' + key;
+          const id = await post('temporary-' + key, phrase, root, true);
+          await page.goto(origin + '/' + route);
+          await page.locator('body[data-ready=true]').waitFor();
+          await show(true);
+          await input.fill(phrase);
+          await press('Enter');
+          assert.match(await selected.innerText(), new RegExp(phrase));
+          // A separate client removes the result while the page is still searching.
+          const receipt = await other.command({v:1, instance_id, operation_id:'unsend-' + key,
+            kind:'message.unsend', target:{message_id:id}, expected:{authority:{authority_id, authority_epoch}}, args:{}});
+          assert.equal(receipt.status,'committed',JSON.stringify(receipt));
+          assert.equal(receipt.result.removal.kind,'unsent');
+          await sheet.waitFor({state:'detached'});
+          await show(true);
+          await input.fill(phrase);
+          assert.equal(await rows.count(),0);
+          assert.equal(await sheet.locator('.jump-status').textContent(),'No matches');
+          await press('Escape');
+          result.checks.push('remote Unsend, dismiss and reopen ' + key);
+        }
+      }
     }
     await context.close();
   }

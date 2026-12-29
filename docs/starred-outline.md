@@ -148,8 +148,9 @@ This option is for the cross-topic list. Other star responses are unchanged.
 page's opaque `cursor`. Core chooses the current local date and seeks only
 that day's timed publications. Each visible exchange has a message ID,
 sent time, sequence, current words, topic and dossier, a direction relative
-to the reader and a list of agent peers. Named recipients and direct replies
-count once per peer. A private exchange belongs only to its two participants.
+to the reader and a list of agent peers. Direct replies and named recipients
+count once per peer, including agents added by an edit. A private exchange
+belongs only to its two participants.
 An unaddressed Conversation item goes to the coordinator. Merely sharing a
 topic does not count. Removed messages are excluded. The sheet groups the
 pages by agent, counts sent and received messages separately, and orders
@@ -160,3 +161,6 @@ longer, the sheet also asks for a case-insensitive match against the complete
 current text with the optional `search` argument (up to 256 characters).
 That request returns the same permitted rows with a match flag. Changing
 the query cancels the previous search. Closing the sheet cancels all reads.
+A removal of a listed message or its dossier opener closes the sheet.
+A removal during paging or a gap in the actor change stream also closes
+it because the remaining results may be stale. Reopening reads fresh data.

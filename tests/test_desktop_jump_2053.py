@@ -71,6 +71,26 @@ class DesktopJump(ReaderCase):
             self.assertFalse(self.today(search="Earlier")["items"][1]["matches"])
             self.assertNotIn("Earlier text", str(self.today()))
 
+    def test_edit_asks_join_original_recipients_before_paging(self):
+        parent = self.post("From B", actor="agent-b")
+        addressed = self.post("Initial", actor="owner", addressees=["agent-a"], intent="tell")
+        direct = self.post("Response", actor="owner", reply_to=parent)
+        unaddressed = self.post("Note", actor="owner")
+        for mid in (addressed, direct, unaddressed):
+            self.committed(self.command("message.edit", {"body": "Check @agent-b", "asks": ["agent-b"]},
+                                        target={"message_id": mid}, expected={"message_revision": 1}))
+        for _ in range(2):
+            cursor = {}
+            for expected, agents in [(unaddressed, ["agent-b"]), (direct, ["agent-b"]),
+                                     (addressed, ["agent-a", "agent-b"])]:
+                page = self.today(limit=1, **cursor)
+                row, = page["items"]
+                self.assertEqual(row["message_id"], expected)
+                self.assertEqual(sorted(a["id"] for a in row["agents"]), agents)
+                self.assertIn("Check @agent-b", row["words"])
+                cursor = {"cursor": page["next_cursor"]}
+            self.assertIsNone(cursor["cursor"])
+
     def test_no_stale_star_or_words_after_losing_access(self):
         root = self.post("Revoked", addressees=["agent-b"], intent="tell")
         self.committed(self.star(root, actor="agent-b"))
@@ -104,6 +124,8 @@ class DesktopJump(ReaderCase):
             if start <= sent < end:
                 wanted.insert(0, item)
 
+        self.committed(self.command("message.edit", {"body": "Clock @agent-b", "asks": ["agent-b"]},
+                                    target={"message_id": wanted[0]}, expected={"message_revision": 1}))
         from aim_next import desktop_jump
         def measured():
             steps = []
@@ -126,6 +148,8 @@ class DesktopJump(ReaderCase):
             db.executemany("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id,sent_ms) "
                            "VALUES (?,'t1','owner','Old','[]','[]','[\"agent-a\"]',?,?)",
                            [(f"old-{i}", f"jump-old-op-{i}", start - 5000) for i in range(12000)])
+            db.execute("INSERT INTO message_addressees SELECT topic_id,'agent-a',seq FROM messages "
+                       "WHERE id LIKE 'old-%'")
         after = measured()
         print("jump_today before and after 12000 older posts (100 VM steps, seconds)", before, after)
         self.assertGreater(before[0], 0)
