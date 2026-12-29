@@ -122,10 +122,10 @@ test('1978 Notebook card paragraphs keep blank rows, formatting and source posit
   const words = render(source, { preservePlainBreaks: true });
   const paragraphs = byClass(words, 'md-p');
   assert.deepEqual(texts(paragraphs), ['First line', 'Second line', 'Third line']);
-  assert.deepEqual(paragraphs.map(paragraph => paragraph.style.props['margin-block-start']), [undefined, '1lh', '2lh']);
+  assert.deepEqual(paragraphs.map(paragraph => paragraph.style.props['--deck-blank-lines']), [undefined, '" "', '" \\A  "']);
   assert.deepEqual(texts(byTag(words, 'strong')), ['Second line']);
   assert.equal(format.sourcePosition(paragraphs[2].childNodes[0], 0), source.indexOf('Third'));
-  assert.ok(byClass(render(source), 'md-p').every(paragraph => !paragraph.style.props['margin-block-start']));
+  assert.ok(byClass(render(source), 'md-p').every(paragraph => !paragraph.style.props['--deck-blank-lines']));
 });
 
 test('designed cards keep multiline Markdown spans around URL-only lines', () => {
