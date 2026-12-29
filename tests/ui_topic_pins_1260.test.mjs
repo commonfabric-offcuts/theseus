@@ -1273,3 +1273,19 @@ test('2077 a hidden attachment can return on its own edit closing without watchi
   pins.changed({ resource_kind: 'edit_session', resource_id: 'carrier', pin_hit: true });
   assert.ok(pins.timer);
 });
+
+test('2077 an unclassified thumb or receipt cannot refresh a page-only topic', async t => {
+  const page = { id: 'note', kind: 'page', title: 'Notes', scope_kind: 'topic', scope_id: topic,
+    revision: 1, excerpt: 'First draft', edited_ms: 12345 };
+  const { pins, calls } = setup(t, [page]);
+  assert.ok(await pins.start());
+  assert.equal(pins.watchMessages(), false);
+  for (const kind of ['reaction', 'delivery', 'mark', 'edit', 'removal', 'withdrawal', 'question']) {
+    pins.changed({ resource_kind: kind, resource_id: 'elsewhere', version: 1 });
+    assert.ok(!pins.timer, kind);
+  }
+  await new Promise(resolve => setTimeout(resolve, 220));
+  assert.equal(calls.length, 1);
+  pins.changed({ resource_kind: 'memory', resource_id: page.id });
+  assert.ok(pins.timer, 'the page itself must stay current');
+});

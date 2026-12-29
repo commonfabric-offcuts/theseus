@@ -74,6 +74,8 @@ const footerText = count => (count > 0 ? replyCount(count) + ' · ' : '') + 'Ope
 const topicChanges = new Set(['acts', 'topic', 'dossier_move', 'whisper', 'source_cover']);
 const summaryChanges = new Set([...topicChanges, 'delivery', 'mark', 'edit', 'removal', 'withdrawal',
   'memory', 'workspace', 'file_carriers', 'edit_session', 'reaction']);
+const messageChanges = new Set(['reaction', 'delivery', 'mark', 'edit', 'removal', 'withdrawal',
+  'acts', 'message_design', 'question', 'answered_in']);
 const lostContent = new Set(['whisper', 'removal', 'withdrawal', 'dossier_move']);
 const panelChanges = new Set([...lostContent, ...topicChanges, 'edit', 'message_design', 'question', 'answered_in']);
 
@@ -219,8 +221,12 @@ export class TopicPins {
     if (kind === 'workspace' && item.resource_id !== this.workspaceId ||
         kind === 'participation' && item.resource_id !== this.topicId) return;
     if (kind === 'topic' || kind === 'whisper') return; // arrived() handles the actual messages.
+    // A page-only summary does not opt into pin_hit. An unclassified
+    // private message key then has no rows to update. During first load
+    // we still need a replacement if the pending snapshot is stale.
+    if (messageChanges.has(kind) && !this.loading && !this.watchMessages()) return;
     if (kind === 'file_carriers' && (item.resource_id !== this.topicId || !this.hasAttachmentPins)) return;
-    if (kind === 'edit_session' && !this.hasAttachmentPins && !this.loading) return;
+    if (kind === 'edit_session' && (item.pin_hit === false || !this.hasAttachmentPins && !this.loading)) return;
     if (kind === 'source_cover' && ![...this.rows.values()].some(({ pin }) => pin.kind === 'cover')) return;
     if (item?.topic_id && item.topic_id !== this.topicId) return;
     if (item?.pin_hit === false && ![...this.rows.values()].some(({ pin, items }) =>
