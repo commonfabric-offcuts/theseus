@@ -20,8 +20,13 @@ test('your own message stays black on hover, exactly as live: only its border ch
   assert.equal(full(rest['--message-card-surface']), '#000000', 'at rest your own message is black');
   assert.equal(full(hover['--message-card-surface']), '#000000', 'and it stays black under the pointer');
   assert.notEqual(hover['border-color'], rest['border-color'], 'the border is what changes');
-  for (const words of ['--ink', '--muted', '--accent'])
-    assert.ok(contrast(rest[words], '#000000') >= 4.5, `${words} readable on black: ${contrast(rest[words], '#000000').toFixed(2)}`);
+  // The card and its external Copy button share the same ink.
+  const ink = css.match(/:root\s*\{[^}]*--own-message-ink:\s*([^;]+);/)?.[1];
+  assert.equal(rest['--ink'], 'var(--own-message-ink)');
+  for (const words of ['--ink', '--muted', '--accent']) {
+    const ratio = contrast(full(words === '--ink' ? ink : rest[words]), '#000000');
+    assert.ok(ratio >= 4.5, `${words} readable on black: ${ratio.toFixed(2)}`);
+  }
   for (const property of Object.keys(hover)) assert.doesNotMatch(property, /border-(left|inline-start)|box-shadow|outline/, 'no edge or bar');
 });
 

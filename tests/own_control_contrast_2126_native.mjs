@@ -72,11 +72,12 @@ function inspect(card) {
     return { ink, bg, fg, opacity, visible, contrast: ratio(luminance(fg), luminance(bg)),
       fullContrast: ratio(luminance(rgb()), luminance(bg)) };
   }
-  const box = copy.getBoundingClientRect(), rect = fence.getBoundingClientRect();
+  // The 44px hit target can extend below a one-line desktop fence.
+  const icon = copy.querySelector('svg'), box = icon.getBoundingClientRect(), rect = fence.getBoundingClientRect();
   return { bubble: card.dataset.chatBubble ?? null, cardInk: style(card).getPropertyValue('--ink').trim(),
     label: label.textContent, onFence: box.left >= rect.left - 1 && box.right <= rect.right + 1 &&
       box.top >= rect.top - 1 && box.bottom <= rect.bottom + 1,
-    copy: sample(copy.querySelector('svg'), fence), glyph: sample(label.querySelector('svg'), label), file: sample(label, label) };
+    copy: sample(icon, fence), glyph: sample(label.querySelector('svg'), label), file: sample(label, label) };
 }
 
 async function scene(facts, view, width, look, colorScheme) {
@@ -96,35 +97,75 @@ async function scene(facts, view, width, look, colorScheme) {
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
     assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), colorScheme === 'dark');
-    const stack = page.locator('.reply-stack[data-view="' + view + '"][data-stack="' + data.root + '"]');
-    for (const side of ['other', 'own']) {
-      const card = stack.locator('.message-card[data-id="' + data[side] + '"]');
-      await card.locator('.sent-file-tile .file-kind svg').waitFor();
-      await card.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
-      const button = page.locator('.fence-copy.feed-fence-copy[data-message="' + data[side] + '"]');
-      await button.waitFor();
-      await page.waitForFunction(id => {
-        const b = document.querySelector('.feed-fence-copy.fence-copy[data-message="' + id + '"]');
-        if (!b || b.hidden) return false;
-        const rect = document.getElementById(b.getAttribute('aria-controls')).getBoundingClientRect();
-        return Math.abs(rect.top - b.getBoundingClientRect().top) < 1;
-      }, data[side]);
-      const row = report[side] = await card.evaluate(inspect);
-      assert.equal(row.label, 'FILE');
-      assert.ok(row.onFence && row.copy.visible && row.glyph.visible && row.file.visible, side + ' controls visible');
-      if (view === 'cards') assert.equal(row.bubble, null);
-      if (side !== 'own') continue;
-      if (view === 'chat' && richBubbles) assert.equal(row.bubble, 'own');
-      await page.screenshot({ path: join(out, key + '.png'), animations: 'disabled' });
-      const defect = before && look === 'paper' && colorScheme === 'light';
-      assert.ok(row.file.contrast >= 4.5);
-      if (defect) {
-        assert.ok(row.copy.fullContrast < 3 && row.glyph.contrast < 3);
-      } else {
-        assert.ok(row.copy.contrast >= 3 && row.copy.fullContrast >= 14);
-        assert.ok(row.glyph.contrast >= 3);
-        if (look === 'paper' && colorScheme === 'light') assert.equal(row.glyph.ink, row.file.ink);
+    const stack = page.locator('#messages .reply-stack[data-stack="' + data.root + '"]');
+    const press = target => phone ? target.tap() : target.click();
+    const check = async (layout, sample) => {
+      await stack.and(page.locator('[data-view="' + layout + '"]')).waitFor();
+      for (const side of ['other', 'own']) {
+        const card = stack.locator('.message-card[data-id="' + data[side] + '"]');
+        if (layout === 'cards' && !await card.isVisible())
+          await press(stack.locator('.stack-run[aria-expanded=false]:visible').first());
+        await card.waitFor();
+        for (const selector of ['.message-earlier', '.message-folded']) {
+          const line = card.locator(':scope > ' + selector);
+          if (await line.isVisible()) await press(line);
+        }
+        await card.locator('.sent-file-tile .file-kind svg').waitFor();
+        if (!phone) await page.mouse.move(1, 1);
+        await card.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        const button = page.locator('.fence-copy.feed-fence-copy[data-message="' + data[side] + '"]');
+        await button.waitFor();
+        // Scroll and resize observers position the external Copy button on a later frame.
+        await button.evaluate(async b => {
+          const visible = r => r.width && r.height && r.left >= 0 && r.top >= 0 &&
+            r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1;
+          const anchor = document.getElementById(b.getAttribute('aria-controls'));
+          const tile = anchor.closest('.message-card').querySelector('.sent-file-tile');
+          const start = performance.now();
+          do {
+            await new Promise(requestAnimationFrame);
+            const box = b.getBoundingClientRect(), rect = anchor.getBoundingClientRect();
+            if (visible(box) && visible(tile.getBoundingClientRect()) &&
+                Math.abs(rect.top - box.top) < 1 && Math.abs(rect.right - box.right) < 1) return;
+          } while (performance.now() - start < 3000);
+          throw new Error('Copy and file tile did not settle in view');
+        });
+        assert.equal(await button.getAttribute('data-own-message'), !before && side === 'own' ? '' : null);
+        const row = sample[side] = await card.evaluate(inspect);
+        assert.equal(row.label, 'FILE');
+        assert.ok(row.onFence && row.copy.visible && row.glyph.visible && row.file.visible, side + ' controls visible');
+        if (layout === 'cards') assert.equal(row.bubble, null);
+        if (side !== 'own') {
+          assert.ok(row.copy.fullContrast >= 3 && row.glyph.contrast >= 3, 'peer icons');
+          continue;
+        }
+        if (layout === 'chat' && richBubbles) assert.equal(row.bubble, 'own');
+        if (sample === report) await page.screenshot({ path: join(out, key + '.png'), animations: 'disabled' });
+        const defect = before && look === 'paper' && colorScheme === 'light';
+        assert.ok(row.file.contrast >= 4.5);
+        if (defect) {
+          assert.ok(row.copy.fullContrast < 3 && row.glyph.contrast < 3);
+        } else {
+          assert.ok(row.copy.contrast >= 3 && row.copy.fullContrast >= 14);
+          assert.ok(row.glyph.contrast >= 3);
+          if (look === 'paper' && colorScheme === 'light') assert.equal(row.glyph.ink, row.file.ink);
+        }
       }
+    };
+    await check(view, report);
+    if (view === 'cards') {
+      for (const layout of ['chat', 'cards']) {
+        const more = stack.locator(':scope > .stack-tools [data-tool=menu]');
+        if (phone && await more.evaluate(el => getComputedStyle(el).opacity === '0'))
+          await stack.locator('.stack-who:visible').first().tap();
+        await press(more);
+        await press(page.locator('[data-dossier-view="' + layout + '"]:visible'));
+        await check(layout, report[layout] = {});
+      }
+      assert.deepEqual(report.cards.own, report.own);
+      // Tapping a folded peer reply can leave its hover fill active until the next tap.
+      for (const field of ['copy', 'glyph', 'file'])
+        assert.equal(report.cards.other[field].ink, report.other[field].ink);
     }
     assert.deepEqual(report.errors, []);
     report.passed = true;
