@@ -53,6 +53,8 @@ export function movingDossiers(rows) {
 }
 
 export function movingList(section, { node, link, current, openDock, more, visit, expand, failed, actions, body }) {
+  const compact = Boolean(actions);
+  const summaryToggle = compact ? node('button', 'wh-show-all') : null;
   let signature, expandedAt, boundedRows;
   const paint = rows => {
     // The Dock timer can finish after Show all, for the very commit whose
@@ -82,14 +84,14 @@ export function movingList(section, { node, link, current, openDock, more, visit
     });
     children.push(...entries);
     const canExpand = paged || !visit.showAll && moving.length > 6;
-    const compact = Boolean(actions);
     body?.toggleAttribute('data-summary-expanded', Boolean(visit.showAll));
     let show;
     if (canExpand || compact) {
       // A live update can replace an explicitly expanded list with a new
       // bounded snapshot. Keep its first page open and name the remainder.
       const label = visit.showAll ? compact ? 'Show less' : '+ ' + (rows.total - moving.length) + ' more' : 'Show all';
-      show = node('button', 'wh-show-all', label);
+      show = summaryToggle ?? node('button', 'wh-show-all', label);
+      if (show.textContent !== label) show.textContent = label;
       show.type = 'button';
       show.dataset.whFocus = 'show-all';
       if (compact) show.setAttribute('aria-expanded', String(Boolean(visit.showAll)));
@@ -143,7 +145,10 @@ export function movingList(section, { node, link, current, openDock, more, visit
       dock = more;
     }
     if (actions) {
-      actions.replaceChildren(...[show, dock].filter(Boolean));
+      // Keep the compact toggle mounted when a Dock refill lands during a press.
+      if (!actions.contains(show)) actions.prepend(show);
+      if (dock && !actions.contains(dock)) actions.append(dock);
+      if (!dock) actions.querySelector('.wh-more')?.remove();
     } else {
       if (show) children.push(show);
       if (dock) children.push(dock);

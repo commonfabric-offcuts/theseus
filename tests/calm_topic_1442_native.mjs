@@ -421,13 +421,25 @@ try {
       await card.locator('.wh-clear').waitFor();
       let collapsedSummary, collapseTops;
       if (phone) {
+        const host = page.locator('#feed-wheelhouse');
+        const less = card.getByRole('button', { name: 'Show less', exact: true });
+        if (width === 375) {
+          await host.evaluate(feed => {
+            window.calmShowLessBeforeRefill = feed.querySelector('.wh-show-all[aria-expanded="true"]');
+          });
+        }
         await commit({ method: 'agent_message', sender: agent, topic_id, whole_topic: true, body: 'The gauges are readable.',
           post_args: { reply_to: quiet, reply_without_quote: 'A gauge reading.', addressees: [actor], intent: 'tell' } });
         const newRow = card.locator('[data-unread][data-wh-focus="moving:' + quiet + '"]');
         await newRow.waitFor({ state: 'visible' });
-        const less = card.getByRole('button', { name: 'Show less', exact: true });
-        await page.locator('#feed-wheelhouse').evaluate(host => {
-          // A Dock refill can replace the button before Playwright presses it.
+        if (width === 375) {
+          assert.equal(await host.evaluate(feed => {
+            const pressed = window.calmShowLessBeforeRefill;
+            return pressed?.isConnected && pressed === feed.querySelector('.wh-show-all[aria-expanded="true"]');
+          }), true, 'the 375 px Dock refill leaves the original Show less button mounted');
+        }
+        await host.evaluate(host => {
+          // Measure the action that receives the real press and the next frame.
           const expanded = '.wh-show-all[aria-expanded="true"]';
           host.querySelector(expanded)?.scrollIntoView({ block: 'center', behavior: 'instant' });
           let pressTop = null, pressScroll = null;

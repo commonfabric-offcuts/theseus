@@ -145,10 +145,12 @@ test('2034 Show less collapses a paged phone Feed to the latest bounded rows', a
   assert.equal(doc.activeElement, action());
 
   await action().onclick();
+  const pressed = action();
   const arrival = { root_id: 'new-arrival', title: 'New arrival', unread: true };
   draw({ ...page, items: [arrival, ...page.items.slice(0, 39)], total: 44, commit_seq: 6 });
   assert.equal(rows()[0].text, 'New arrival');
-  await action().onclick();
+  assert.ok(pressed.isConnected && pressed === action(), 'a Dock refill keeps the Show less button mounted');
+  await pressed.onclick();
   assert.equal(rows().length, 6);
   assert.equal(rows()[0].text, 'New arrival');
   assert.equal(action().text, 'Show all');
