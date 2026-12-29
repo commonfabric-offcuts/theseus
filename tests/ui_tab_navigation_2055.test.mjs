@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as rails from '../web/rails.mjs';
+import { outlineSnapshotKey, writeOutlineSnapshot } from '../web/outline-snapshot.mjs';
 import { foldFixture } from './fixtures/rail_topic_fold_1161.mjs';
 
 const navigation = ['aim-next.outline-open.user', 'aim-next.folder-open.user', 'aim-next.topic-fold.user:w', 'aim-next.topic-fold.monograms.user:w',
@@ -151,5 +152,40 @@ test('2055 two tabs open before release each import folds once, while a fresh ta
     await arrive(fresh, 'reload');
     for (const key of Object.keys(folds)) assert.equal(fresh.getItem(key), null, key);
     for (const [key, value] of Object.entries(folds)) assert.equal(localStorage.getItem(key), value);
+  }
+});
+
+test('2055 an old tab pressing a topic on upgrade keeps its folds from a matching outline only', async () => {
+  const reader = { instance_id: 'inst', actor: 'me', person: {}, outline_session: 'me-1',
+    authority: { authority_id: 'here', authority_epoch: 'epoch' }, outline_version: 'new-list' };
+  const scope = JSON.stringify(['inst', 'me']);
+  const outcome = 'aim-next.outline-open.' + scope, folder = 'aim-next.folder-open.' + scope;
+  const folds = { [outcome]: '{"w1":true,"w2":true}', [folder]: '{"f":true}' };
+  const localStorage = store(folds);
+  const navigate = sessionStorage => rails.importRailFolds({ localStorage, sessionStorage,
+    performance: { getEntriesByType: () => [{ type: 'navigate' }] } }, reader);
+  await navigate(store()); // A different tab upgraded first.
+  const snapshot = 'aim-next.outline-snapshot.v1';
+  const previous = who => {
+    const tab = store();
+    writeOutlineSnapshot(tab, outlineSnapshotKey(who, { value: null }), 'old-list',
+      { outcomes: { instance_id: who.instance_id, items: [] }, topics: [] });
+    return tab;
+  };
+  const old = previous(reader), saved = old.getItem(snapshot);
+  await navigate(old);
+  assert.equal(old.getItem(outcome), folds[outcome]);
+  assert.equal(old.getItem(folder), folds[folder]);
+  assert.equal(old.getItem(snapshot), saved, 'recognition must not restore or remove old rows');
+  old.removeItem(folder);
+  await navigate(old);
+  assert.equal(old.getItem(folder), null, 'import only once');
+  for (const other of [store(), previous({ ...reader, actor: 'someone' }),
+    previous({ ...reader, instance_id: 'elsewhere' }), previous({ ...reader, outline_session: 'me-2' }),
+    store({ [snapshot]: '{' }), store({ [snapshot]: 'null' })]) {
+    await navigate(other);
+    assert.equal(other.getItem(outcome), null);
+    assert.equal(other.getItem(folder), null);
+    assert.equal(other.getItem('aim-next.rail-folds-imported.' + scope), '1');
   }
 });

@@ -164,6 +164,40 @@ try {
       verify('second upgraded folder', await folderButton(other).getAttribute('aria-expanded'), 'true');
       await folderButton(other).scrollIntoViewIfNeeded();
       await other.screenshot({ path: join(out, 'second-upgrade.png') });
+      // Replay a different release boundary on the second tab. Its old
+      // document has open rows and device folds but no per-tab choices.
+      // A real topic press must leave via updated() and save a new snapshot.
+      const snapshotKey = 'aim-next.outline-snapshot.v1';
+      await other.evaluate(({ scope, snapshotKey }) => {
+        for (const prefix of ['outline-open', 'folder-open', 'rail-folds-imported'])
+          sessionStorage.removeItem('aim-next.' + prefix + '.' + scope);
+        sessionStorage.removeItem(snapshotKey);
+      }, { scope, snapshotKey });
+      await other.addInitScript(({ scope, snapshotKey }) => {
+        window.beforeTabUpgrade = {
+          snapshot: Boolean(sessionStorage.getItem(snapshotKey)),
+          marked: Boolean(sessionStorage.getItem('aim-next.rail-folds-imported.' + scope)),
+          open: Boolean(sessionStorage.getItem('aim-next.outline-open.' + scope)),
+          folder: Boolean(sessionStorage.getItem('aim-next.folder-open.' + scope)),
+        };
+      }, { scope, snapshotKey });
+      let changedBuild = false;
+      await other.route(url => url.pathname === '/api/build', route => {
+        changedBuild = true;
+        return route.fulfill({ json: { build: 'next-release' } });
+      }, { times: 1 });
+      const target = other.locator('#outline a[data-topic-id="seeds"]').first();
+      await Promise.all([other.waitForURL(url => url.searchParams.get('topic') === 'seeds'), target.click()]);
+      await shown(other);
+      assert(changedBuild, 'the topic press checked the new build');
+      assert.deepEqual(await other.evaluate(() => ({
+        ...window.beforeTabUpgrade, navigation: performance.getEntriesByType('navigation')[0]?.type,
+      })),
+        { navigation: 'navigate', snapshot: true, marked: false, open: false, folder: false });
+      verify('topic press on upgrade', await opened(other), ['park-0', 'w1']);
+      verify('topic press folder', await folderButton(other).getAttribute('aria-expanded'), 'true');
+      await folderButton(other).scrollIntoViewIfNeeded();
+      await other.screenshot({ path: join(out, 'topic-press-upgrade.png') });
       await other.close();
       await shown(a);
       await outcome(a, 'park-0', true);

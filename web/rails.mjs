@@ -5,6 +5,7 @@
 // pages; each hears every run of the page and reads through it.
 import { shell as host, listen } from './in-place-navigation.mjs';
 import { OutlineRail } from './outline-rail.mjs';
+import { outlineSnapshotKey, savedOutlineKey } from './outline-snapshot.mjs';
 import { ThingsRail } from './things-rail.mjs';
 import { panes, feedKey, inMessages, messagesSideways, onStackControls } from './panes.mjs';
 import { arrowReach, onNothing } from './arrow-reach.mjs';
@@ -38,7 +39,8 @@ export function railTabStorage(win) {
 // Keep the first upgrade on this device and any other already open tabs.
 // Each tab records its decision, even when a fresh link skips the old folds:
 // reloading that link later must not turn it into a pre-upgrade tab.
-export async function importRailFolds(win, { instance_id: instance, actor }) {
+export async function importRailFolds(win, bootstrap) {
+  const { instance_id: instance, actor } = bootstrap;
   const scope = JSON.stringify([instance, actor]);
   const marker = 'aim-next.rail-folds-imported.' + scope;
   try {
@@ -50,8 +52,13 @@ export async function importRailFolds(win, { instance_id: instance, actor }) {
       if (upgraded) {
         const navigation = win.performance?.getEntriesByType?.('navigation')?.[0]?.type;
         if (navigation !== 'reload' && navigation !== 'back_forward') {
-          tab.setItem(marker, '1');
-          return;
+          // On a topic press across builds, leave() saves the old tab's
+          // outline and assigns a URL. That is a navigation, not a reload.
+          const saved = savedOutlineKey(tab);
+          if (!saved || saved !== outlineSnapshotKey(bootstrap, readPeopleSessionMarker(win))) {
+            tab.setItem(marker, '1');
+            return;
+          }
         }
       }
       const lists = 'aim-next.topic-lists.' + instance + '.' + actor;

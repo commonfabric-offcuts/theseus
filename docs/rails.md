@@ -348,7 +348,10 @@ rail.
   On upgrade, the first tab for each reader and instance inherits their old
   shared folds once, even if it opens on Home. Other tabs that were open
   before the upgrade inherit those folds on their first reload or history
-  return. Fresh tabs start on their own destination and keep their choices
+  return. When a topic press meets a new release, the departing tab saves
+  its outline. A matching reader and session identify that tab even though
+  the browser reports a new navigation. The saved rows still need their
+  normal freshness checks. Fresh tabs open their destination and keep their choices
   on reload. A tab's existing choices take priority over the import.
   Desktop moves and reloads preserve manual choices, even a folded
   current outcome. A phone opens the current outcome on arrival. Outcome
