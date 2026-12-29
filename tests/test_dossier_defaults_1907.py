@@ -1,5 +1,7 @@
 """Core storage and projections for personal dossier views (1907)."""
 
+from __future__ import annotations
+
 import json
 from unittest.mock import patch
 
@@ -12,6 +14,93 @@ class DossierDefaultsCase(StackCase):
     def defaults(self, revision, args, *, topic="t1", actor="owner", op=None):
         return self.command("dossier_defaults.set", args, {"topic_id": topic},
                             {"default_revision": revision}, actor=actor, op=op)
+
+    def settings(self, revision, args, **kwargs):
+        return self.command("dossier_settings.set", args, expected={"settings_revision": revision}, **kwargs)
+
+    def test_settings_owner_validation_retry_and_public_shape(self):
+        def capabilities(actor="owner"):
+            return self.store.view(actor, "capabilities", {})
+
+        key = "dossier-settings:owner"
+        initial = {"view": "cards", "count": 7, "revision": 0}
+        self.assertEqual(capabilities()["dossier_settings"], initial)
+        self.assertNotIn("dossier_settings", capabilities("agent-a"))
+        self.assertFalse(self.committed(self.settings(0, {"count": 7}))["changed"])
+        for args in ({}, {"view": None}, {"view": "Cards"}, {"view": []}, {"count": None},
+                     {"count": 7.0}, {"count": True}, {"count": 8}, {"view": "chat", "history": []}):
+            self.rejected(self.settings(0, args), "INVALID_ARGUMENT")
+        self.rejected(self.settings(0, {"view": "chat"}, actor="agent-a"), "FORBIDDEN")
+        self.rejected(self.settings(0, {"view": "chat"}, target={"topic_id": "t1"}), "INVALID_ARGUMENT")
+        self.rejected(self.command("dossier_settings.set", {"count": 5}), "INVALID_ARGUMENT")
+        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key=?", (key,)), [])
+        self.assertNotEqual(dossier_defaults.settings_key("a:x"), dossier_defaults.settings_key("a%3Ax"))
+        first = self.settings(0, {"view": "chat", "count": 5}, op="global-switch")
+        self.assertEqual(self.committed(first), dict(view="chat", count=5, revision=1, changed=True))
+        self.assertEqual(self.settings(0, {"view": "chat", "count": 5}, op="global-switch"), first)
+        self.rejected(self.settings(0, {"view": "cards"}), "REVISION_CONFLICT")
+        self.assertEqual(capabilities("other-reader")["dossier_settings"], initial)
+        self.assertEqual(capabilities()["dossier_settings"], dict(view="chat", count=5, revision=1))
+        self.assertFalse(self.committed(self.settings(1, {"view": "chat"}))["changed"])
+        self.committed(self.settings(1, {"count": 15}))
+        self.assertEqual(len(json.loads(self.sql("SELECT value FROM metadata WHERE key=?", (key,))[0][0])["history"]), 1)
+
+    def test_two_topic_boundaries_overrides_and_return_to_settings(self):
+        self.new_topic()
+        old = self.post("Before any setting")
+        self.committed(self.settings(0, {"view": "chat", "count": 30}))
+        chat = self.post("Follows Settings")
+        also = self.post("Other topic", actor="owner", topic="target")
+        self.committed(self.defaults(0, {"view": "cards", "count": 7}))
+        cards = self.post("Topic Cards")
+        self.committed(self.settings(1, {"view": "cards", "count": 7}))
+        self.committed(self.settings(2, {"view": "chat", "count": 15}))
+        still = self.post("Still Cards")
+        self.assertEqual(self.read("topic_opening")["feed"]["reply_count"], 7)
+        self.assertEqual(self.read("topic_opening", topic="target")["feed"]["reply_count"], 15)
+        self.assertEqual(self.read("stack_positions", topic="target", message_ids=[also])["items"][0]["stack_position"]["view"], "chat")
+        self.committed(self.defaults(1, {"view": None}))
+        again = self.post("Chat again")
+        self.assertEqual(self.read("topic_opening")["feed"]["reply_count"], 7)
+        self.committed(self.defaults(2, {"count": None}))
+        self.assertFalse(self.committed(self.defaults(3, {"view": None, "count": None}))["changed"])
+        self.committed(self.settings(3, {"view": "cards", "count": 5}))
+        last = self.post("Follows the last switch")
+        self.store = Store(self.path, "test-instance", expected_binding=self.binding)
+        roots = [old, chat, cards, still, again, last]
+        modes = ["cards", "chat", "cards", "cards", "chat", "cards"]
+        self.assertEqual(self.positions(*roots), modes)
+        self.read("topic_opening")
+        with patch.object(dossier_defaults, "_settings", wraps=dossier_defaults._settings) as lookup:
+            feed = self.read("topic_opening")["feed"]
+            self.assertEqual(lookup.call_count, 1)
+        self.assertEqual((feed["default_view"], feed["reply_count"], feed["settings_revision"]), ("cards", 5, 4))
+        self.assertEqual(feed["dossier_overrides"], {"view": None, "count": None})
+        rendered = {d["root_id"]: d["view"] for d in feed["dossiers"]}
+        self.assertEqual([rendered[r] for r in roots], modes)
+        self.committed(self.choice(chat, 0, view="cards"))
+        self.assertEqual(self.positions(chat), ["cards"])
+        self.committed(self.choice(chat, 1, view=None))
+        self.assertEqual(self.positions(chat), ["chat"])
+
+    def test_legacy_cards_and_seven_follow_without_rewriting_history_on_read(self):
+        old = self.post("Before the topic switched")
+        start = self.sql("SELECT max(seq) FROM messages")[0][0]
+        chat = self.post("Previous topic choice")
+        end = self.sql("SELECT max(seq) FROM messages")[0][0]
+        legacy = json.dumps(dict(revision=2, initial="cards", view="cards", count=7,
+                                 history=[dict(after_seq=start, view="chat"), dict(after_seq=end, view="cards")]))
+        self.sql("INSERT INTO metadata(key,value) VALUES ('dossier-defaults:owner:t1',?)", (legacy,))
+        back = self.post("Old Cards")
+        self.committed(self.settings(0, {"view": "chat", "count": 30}))
+        now = self.post("Follows current Settings")
+        self.assertEqual(self.positions(old, chat, back, now), ["cards", "chat", "cards", "chat"])
+        feed = self.read("topic_opening")["feed"]
+        self.assertEqual((feed["default_view"], feed["reply_count"]), ("chat", 30))
+        self.assertEqual(self.saved(), json.loads(legacy))
+        self.committed(self.defaults(2, {"count": 7}))
+        self.assertEqual(self.positions(old, chat, back, now), ["cards", "chat", "cards", "chat"])
+        self.assertEqual(self.read("topic_opening")["feed"]["reply_count"], 7)
 
     def choice(self, root, revision, **args):
         return self.command("stack.level", args, {"message_id": root}, {"level_revision": revision})
@@ -215,7 +304,7 @@ class DossierDefaultsCase(StackCase):
         root = self.post()
         for args in ({"view": "bubble"}, {"view": []}, {"view": False}, {"view": "cards", "extra": 1}):
             self.rejected(self.choice(root, 0, **args), "INVALID_ARGUMENT")
-        for args in ({}, {"view": None}, {"view": "other"}, {"count": 0}, {"count": 7.0},
+        for args in ({}, {"view": "other"}, {"count": 0}, {"count": 7.0},
                      {"count": True}, {"view": "chat", "history": []}):
             self.rejected(self.defaults(0, args), "INVALID_ARGUMENT")
         self.rejected(self.command("dossier_defaults.set", {"view": "chat"}, {"topic_id": "t1"}), "INVALID_ARGUMENT")

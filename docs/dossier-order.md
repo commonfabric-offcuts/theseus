@@ -37,6 +37,38 @@ Archive Undo carries the former key as the optional `stack.aside` argument
 before restoring the key. A reply that raised the dossier in the meantime
 keeps the newer position.
 
+## Reading defaults (2098)
+
+A person's `capabilities` and HTTP bootstrap include `dossier_settings` with
+`revision`, `view` (initially `cards`) and `count` (initially 7). Settings ›
+Reading sends `dossier_settings.set` with an empty target,
+`expected.settings_revision` and either or both of `args.view` (`cards` or
+`chat`) and `args.count` (5, 7, 15 or 30). Only a person can write their own
+settings. The receipt returns the three public fields and `changed`. A change
+increments the revision once and publishes a private actor change. Retrying
+an operation or setting the same values does not advance the revision.
+
+The topic's Dossier views menu sends `dossier_defaults.set` with
+`target.topic_id` and `expected.default_revision`. Selecting the Settings
+value sends null for that field to follow Settings again. An omitted field
+keeps its previous choice. The dossier preview in `topic_opening` and
+`topic_dossiers` contains the effective `default_view` and `reply_count`,
+the topic's `default_revision`, the reader's `settings_revision` and
+`dossier_overrides` with the nullable topic `view` and `count`. This lets the
+client apply changes immediately even if a topic choice happens to equal
+the old Settings value. Device reset leaves these account choices alone.
+
+Core stores a reader's choices in metadata under `dossier-settings:<reader>`
+using the same escaped reader ID as topic defaults. Only a change of view
+records the highest message sequence at that point. The canonical root
+uses the last topic choice strictly before its sequence, or the reader's
+choice at that sequence if the topic followed Settings. A view picked on
+the dossier itself wins. Reply count always uses the current effective value.
+Legacy topic histories started at Cards. Their Cards entries and count of
+7 mean follow Settings. New topic histories start at null, so explicit
+Cards and 7 remain distinguishable. Histories and sequence boundaries stay
+in Core. One settings row is shared by all topics in a read snapshot.
+
 ## One dossier at a time (1228)
 
 The signed-in person's `capabilities` view and HTTP bootstrap include
