@@ -3,6 +3,7 @@
 import { parseBlocks } from './message-format.mjs';
 import { cardIn, chatFold } from './fold.mjs';
 import { replyWords } from './reply-basis.mjs';
+import { messageWriter } from './message-attribution.mjs';
 
 const parsed = new WeakMap();
 const surfaces = new WeakMap();
@@ -20,6 +21,12 @@ export function bubbleReply(item) {
   return short;
 }
 
+// The owner decides the side. A change of owner or credited writer needs
+// a fresh byline, including when a delegate hands back to the owner.
+function sameSpeaker(a, b) {
+  return b && a.author_id === b.author_id && messageWriter(a) === messageWriter(b);
+}
+
 // Null is a visible card or divider. Hidden rows have no place in the run.
 // Only the old and new last entries change when a speaker continues a run.
 export function chatRuns(items, viewer) {
@@ -30,8 +37,8 @@ export function chatRuns(items, viewer) {
       !item.addressees?.includes(viewer) && Boolean(item.reply_to_author || item.addressees?.length);
     return {
       side: own ? 'own' : between ? 'outline' : 'peer',
-      start: items[index - 1]?.author_id !== item.author_id,
-      end: items[index + 1]?.author_id !== item.author_id,
+      start: !sameSpeaker(item, items[index - 1]),
+      end: !sameSpeaker(item, items[index + 1]),
     };
   });
 }
@@ -94,7 +101,7 @@ function decorate(entry, item, run, nameOf, root) {
   mark(card, 'chatOpening', opening ? (hidePrefix ? 'prefix' : 'plain') : null);
   mark(card, 'chatBubble', run?.side);
   mark(card, 'chatRun', run && (run.start ? run.end ? 'only' : 'first' : run.end ? 'last' : 'middle'));
-  mark(card, 'chatFace', run?.end ? initials(nameOf(item.author_id) || item.author_id) : null);
+  mark(card, 'chatFace', run?.end && run.side !== 'own' ? initials(nameOf(item.author_id) || item.author_id) : null);
   if (entry !== card) chatFold(entry, Boolean(run));
 }
 

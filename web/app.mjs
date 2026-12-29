@@ -1,5 +1,5 @@
 import { DirectMessages, directAddress } from './direct-messages.mjs';
-import { PersonPage, privatePartner } from './person-pages.mjs';
+import { PersonPage, privatePartner, personInitials } from './person-pages.mjs';
 import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoots, visibleWaitTotal, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
@@ -197,7 +197,8 @@ import { PencilResearch } from './pencil-research.mjs';
 import { newestNew, rowFolded, stackCover, stackName } from './stack-order.mjs';
 import { StackFeed, stackActEnvelope } from './stack-feed.mjs';
 import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from './dossier-fill.mjs';
-import { defaultChoices, defaultRequest, learnDefaults, receiveDefault } from './dossier-settings.mjs';
+import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault,
+  readingSettings, receiveDefault } from './dossier-settings.mjs';
 import { noticeChange, noticeDisabled, noticeRetry, updateNoticeControls } from './notice-actions.mjs';
 import { attachmentTitle, dossierPreview, messagePreview } from './message-preview.mjs';
 import { linkURL } from './workspace-links.mjs';
@@ -233,7 +234,7 @@ let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitl
 let notebookWindows = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let desktopJump, topicPins = null, railSetting = null;
-let outcomePageLayout = null, outcomeWheelhouse = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
+let outcomePageLayout = null, outcomeWheelhouse = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, readingChoices=null, openDossiers = null;
 let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null, stopForYouActivation = null;
 let topicKnowledge = null;
@@ -250,7 +251,7 @@ const thisRun = shell.begin({ open: openRailDestination, retire: ids => { person
   const feed = ids.get('messages');
   if (openDossiers && feed) feed.hidden = true;
   railSetting?.dispose();
-  openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+  openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); readingChoices?.dispose(); },
   connectionNotice: text => {
     if (!releaseToasts) return false;
     releaseToasts.transport('opening', text, () => {
@@ -10037,7 +10038,7 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
     initial, anchored: !initial, cursor: Number.MAX_SAFE_INTEGER, sparse: true, draw: false, windowReadStart,
   });
   if (!applied) return false;
-  learnDefaults(paging, page);
+  learnTopicDefaults(paging, page);
   for (const row of dossiers) if (views.messages.has(row.root_id)) {
     rememberEarlier(paging, row.root_id, row.message_cursor, row.earlier_count);
     if (row.new_after_sent) (paging.newAfterSent ??= new Map()).set(row.root_id, row.new_after_sent);
@@ -12449,6 +12450,17 @@ async function initialize() {
     refresh: async () => checkedView(await client.view('capabilities', {}), instance).dossier_rail_view,
     changed: view => openDossiers?.setRailView(view),
   });
+  readingChoices?.dispose();
+  readingChoices = readingSettings({ doc: document, bootstrap,
+    current: () => !retired && !client.signedOut && !shell.peopleFenced && api === client && shell.page === thisRun,
+    authority: () => registry?.runtime.current ?? bootstrap.authority, operationId: () => crypto.randomUUID(),
+    send: (request, options) => client.command(request, options),
+    refresh: async () => checkedView(await client.view('capabilities', {}), instance).dossier_settings,
+    changed: settings => {
+      if (applyReadingSettings(views?.dossierPaging, settings))
+        keepListAnchor(() => paintViews('messages'), null, { chatChange: true });
+    },
+  });
   paragraphSwitch?.dispose();
   paragraphSwitch=new ParagraphSwitch({doc:document,preferences:textDisplayPreferences,changed:redrawTextDisplay,current:()=>!retired&&shell.page===thisRun});
   // The phone check is a page of its own: no topic, no live updates (docs/device-evidence.md).
@@ -14091,6 +14103,10 @@ async function initialize() {
   if (partner) {
     views.directMessages = new DirectMessages({
       list:$('messages'), viewer:bootstrap.actor, entries:messageEntries, create:createBubble,
+      groupSender: result.participants.length > 2 ? id => {
+        const name = displayActor(id);
+        return {name, face:personInitials({name})};
+      } : null,
       remove: card => { dropCardDocuments(card); dropCardImages(card); forgetReadEntry(card); card.remove(); },
       current: () => !retired && !topicUnavailable && !registry.disposed && !authorityReviewPending(),
       older: () => listPage('messages', true),
@@ -14665,14 +14681,20 @@ function runTopicMenuAction(current, key, opener) {
   return false;
 }
 
+function learnTopicDefaults(paging, page) {
+  if (!learnDefaults(paging, page, readingChoices?.value)) return false;
+  readingChoices?.observe(page.dossier_settings);
+  return true;
+}
+
 function openDossierDefaults(anchor) {
   const paging = views?.dossierPaging, access = listAccessEpoch;
   if (!paging?.preferences) return status('Open this topic again to load your dossier settings.');
   const current = () => openDossierPage(paging, access) && !shell.peopleFenced;
-  const preferences = paging.preferences;
+  const preferences = paging.preferences, settings = readingChoices?.value;
   const save = async args => {
     if (!current() || paging.savingDefault) return;
-    if (preferences.default_revision !== paging.preferences.default_revision)
+    if (preferences.default_revision !== paging.preferences.default_revision || settings !== readingChoices?.value)
       throw Error('Your dossier settings changed. Open the menu again.');
     const request = defaultRequest(paging, args, bootstrap.instance_id, registry.runtime.current, () => crypto.randomUUID());
     paging.savingDefault = true;
@@ -14680,12 +14702,11 @@ function openDossierDefaults(anchor) {
       let receipt;
       try { receipt = await api.command(request); }
       catch (error) { receipt = error.details; }
-      if (!current() || receiveDefault(paging, request, receipt)) return;
+      if (!current() || receiveDefault(paging, request, receipt, readingChoices?.value)) return;
       // A competing tab or a lost response may have changed either field.
       const page = checkedView(await api.view('topic_dossiers', { topic_id: paging.topicId, limit: 1 }), bootstrap.instance_id);
       if (!current()) return;
-      if (!learnDefaults(paging, page) || args.view && page.default_view !== args.view ||
-          args.count && page.reply_count !== args.count)
+      if (!learnTopicDefaults(paging, page) || !matchesDefault(paging.preferences, args, readingChoices?.value))
         throw Error('Your dossier setting could not be confirmed. Open the menu again.');
     } finally {
       paging.savingDefault = false;

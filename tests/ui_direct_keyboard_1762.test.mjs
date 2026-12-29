@@ -40,6 +40,7 @@ function transcript(top) {
     createElement:() => ({contains:target => target === field})};
   let height = 800;
   const list = {ownerDocument:doc, isConnected:true, prepend() {}, append() {}, style:{marginBlockStart:''},
+    toggleAttribute(name, on) { assert.equal(name, 'data-dm-group'); assert.equal(on, false); return false; },
     getBoundingClientRect:() => ({height, top:top + (parseFloat(list.style.marginBlockStart) || 0)})};
   win.ResizeObserver = class { observe() {} };
   const view = new DirectMessages({list, current:() => true});

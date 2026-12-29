@@ -36,6 +36,7 @@ const changes = {
   'outline.order_set': 'reordering the sidebar', 'rail.dimming_set': 'changing sidebar dimming',
   'outcome.color_set': 'changing the outcome color', 'dossier_order.set': 'changing the dossier order',
   'dossier_rail_view.set': 'saving your Dossiers view',
+  'dossier_settings.set': 'saving your reading settings',
   'dossier_defaults.set': 'saving your dossier views',
   'person.prose_set': 'saving your agent reply preference',
   'folder.create': 'creating the folder', 'folder.rename': 'renaming the folder', 'folder.delete': 'deleting the folder',

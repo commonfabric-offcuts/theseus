@@ -1129,6 +1129,8 @@ class Handler(BaseHTTPRequestHandler):
                 result["outline_version"] = capabilities["outline_version"]
             if "prose" in capabilities:
                 result["prose"] = capabilities["prose"]
+            if "dossier_settings" in capabilities:
+                result["dossier_settings"] = capabilities["dossier_settings"]
             if "steady_dossier_order" in capabilities:
                 result["steady_dossier_order"] = capabilities["steady_dossier_order"]
             if "dossier_rail_view" in capabilities:

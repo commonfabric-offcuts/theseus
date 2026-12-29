@@ -77,6 +77,7 @@ from .dossier_exchanges import EXCHANGE_UP
 from .covers import Covers, COVER_WAIT_SCHEMA
 from .cover_trial import CoverTrial, CheckStopped, stopped as cover_check_stopped
 from .dossier_wakes import DossierWakes
+from . import dossier_defaults
 from .dossier_order import ORDER_SCHEMA as DOSSIER_ORDER_SCHEMA, STEADY_ORDER, dossier_rail_view, set_steady_order, steady_order
 from .cover_refresh import CoverRefresh, WRITER_SCHEMA
 from .dossier_move import DossierMove, IMAGE_EDIT_UP, MOVE_SCHEMA
@@ -995,7 +996,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,
                         "actor_name": identity["name"],
                         **({"dossier_rail_view": dossier_rail_view(db, actor),
-                            STEADY_ORDER: steady_order(db, actor), "prose": agent_prose.preference(db, actor)}
+                            STEADY_ORDER: steady_order(db, actor), "prose": agent_prose.preference(db, actor),
+                            "dossier_settings": dossier_defaults.settings(db, actor)}
                            if kind == "human" else {}),
                         **({"delegated_acts": True} if delegation.enabled()
                                                          or delegation.operator_writer(identity) else {}),
@@ -1385,9 +1387,18 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         self._change(db, "actor", actor, "prose", actor, version)
         return {"prose": mode, "changed": True}, [{"kind": "prose", "id": actor, "version": version}]
 
-    def _command_dossier_defaults_set(self, db, actor, envelope):
-        from . import dossier_defaults
+    def _command_dossier_settings_set(self, db, actor, envelope):
+        if self._actor_kind(db, actor) != "human" or "for_actor" in envelope:
+            raise Refusal("FORBIDDEN", "Only a person can choose their own reading settings")
+        if envelope["target"]:
+            raise Refusal("INVALID_ARGUMENT", "Reading settings apply across all topics")
+        result = dossier_defaults.save_settings(db, actor, envelope["args"], envelope["expected"])
+        if not result["changed"]:
+            return result, []
+        self._change(db, "actor", actor, "dossier_settings", actor, result["revision"])
+        return result, [{"kind": "dossier_settings", "id": actor, "version": result["revision"]}]
 
+    def _command_dossier_defaults_set(self, db, actor, envelope):
         if self._actor_kind(db, actor) != "human" or "for_actor" in envelope:
             raise Refusal("FORBIDDEN", "Only a person can choose their own dossier defaults")
         if set(envelope["target"]) != {"topic_id"}:

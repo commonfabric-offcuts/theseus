@@ -78,7 +78,7 @@
   --stack-pad:.5rem;                      /* folder edge to sheet */
   --stack-sheet-gap:.45rem;
   --stack-overlap:12px;
-  --stack-contact:0 -1px 2px rgb(54 46 38 / .10);
+  --stack-contact-ink:rgb(54 46 38 / .10);
   --stack-folded-height:44px;
   --stack-folded-ink:var(--stack-read-ink);
   --stack-read-ink:#56616a;
@@ -96,7 +96,7 @@
   --stack-sheet:#2a3437; --stack-read-sheet:#232c2f; --stack-read-hover:#2c3639; --stack-sheet-edge:rgb(255 255 255 / .05);
   --stack-input-edge:rgb(255 255 255 / .2);
   --stack-star:#e8c67f;
-  --stack-contact:0 -1px 2px rgb(0 0 0 / .20);
+  --stack-contact-ink:rgb(0 0 0 / .20);
   --stack-read-ink:#9aaba8;
 }}
 
@@ -110,7 +110,7 @@
 .reply-stack>.stack-frame-head{position:static;height:0;min-height:0}
 :is(.reply-stack,.stack-replies):not(.only-new *)>:is(.message-card,.message-fold){margin:0}
 .reply-stack:not(.only-new *) .message-card{border-radius:var(--stack-r-sheet)}
-.reply-stack:not(.only-new *) .message-card{--stack-folded-ink:var(--muted);outline:none;border-color:transparent;box-shadow:var(--stack-contact)}
+.reply-stack:not(.only-new *) .message-card{--stack-folded-ink:var(--muted);outline:none;border-color:transparent;box-shadow:0 -1px 2px var(--stack-contact,var(--stack-contact-ink))}
 /* Only the current message gets a strong ring. Keyboard focus left behind
    when the pointer moves is not a second selection. */
 .reply-stack:not(.only-new *) .message-card.lit{outline:none;border-color:transparent;box-shadow:0 0 0 2px var(--focus)}
@@ -148,12 +148,49 @@
 
 /* The head's card: no box of its own while it shows only its row; shown whole, it is the first sheet. */
 .reply-stack:not(.only-new *) .stack-head-card{position:static}
-/* Agent talk may dim the message's contents, never the folder tab it holds.
-   Dimming the whole card makes the body's ring show through the tab. */
-.reply-stack:not(.only-new *) .stack-head-card[data-talk=agents]{opacity:1;transition:none}
-.reply-stack:not(.only-new *) .stack-head-card[data-talk=agents]>:not(.stack-head){opacity:.62;transition:opacity .15s ease}
-.reply-stack:not(.only-new *) .stack-head-card[data-talk=agents]:is(:hover,:focus-visible,[data-woken],:focus-within,.lit,:has(.unread-mark))>:not(.stack-head),
-.reply-stack:not(.only-new *) .message-fold:is([data-woken],:focus-within,.lit)>.stack-head-card[data-talk=agents]>:not(.stack-head){opacity:1}
+/* Keep the tab and text opaque, including the first sheet in a folder.
+   The usual wake selectors in aim.css raise the tint, chip and edge together.
+   Grey cards and grey pills have their own dark surfaces even on light Paper. */
+@property --talk-frame-opacity { syntax:"<number>"; inherits:true; initial-value:.62; }
+.message-card[data-talk=agents]:not([data-chat-bubble],[data-folded=true],[data-earlier=true]) {
+  opacity:1;
+  --talk-strength:calc(100% * var(--talk-frame-opacity,.62));
+  --stack-contact:color-mix(in srgb,var(--stack-contact-ink) var(--talk-strength),transparent);
+  background-color:color-mix(in srgb,var(--message-card-surface) var(--talk-strength),var(--paper));
+  @media (prefers-reduced-motion:no-preference) { transition-property:--talk-frame-opacity; }
+
+  /* Terminal's muted author is too close to the name tag. Use the normal
+     author ink, keeping the separate grey pill and light Paper overrides. */
+  :root[data-type=terminal] :where(&) > .message-author .author-name { color:inherit; }
+
+  /* Vivid dark tints need more contrast at full strength. Black stays
+     dark on a light system. Pins and windows skip the read fill in aim.css. */
+  @media (prefers-color-scheme:dark) { --talk-lift:60%; }
+  :root[data-look=black] & { --talk-lift:60%; }
+  :root[data-agent-colors=vivid]:not([data-agent-cards=grey]) &.agent-card:is(
+    :hover,:not([data-read]),:where(.message-window,.floating-window,.topic-pin-panel) *) {
+    & > .message-author .message-time, & > .message-reply-to, & > .message-preview .md-quote {
+      color:color-mix(in srgb,var(--ink) var(--talk-lift,0%),var(--muted));
+      & time { color:inherit; }
+    }
+    & > .message-preview {
+      --talk-copy-ink:color-mix(in srgb,var(--ink) var(--talk-lift,0%),var(--reading-code));
+    }
+  }
+
+  &:is(.agent-card,.person-card) {
+    :root[data-agent-cards=grey] &.agent-card {
+      background-color:color-mix(in srgb,var(--message-card-surface) var(--talk-strength),black);
+    }
+    & > .message-author:not(:has(.delegated-for)) .author-name,
+    & > .message-author .delegated-for {
+      background-color:color-mix(in srgb,var(--agent-tag) var(--talk-strength),var(--paper));
+      :root[data-agent-pills=grey] & {
+        background-color:color-mix(in srgb,var(--grey-pill,#323c3f) var(--talk-strength),black);
+      }
+    }
+  }
+}
 /* The tab stands above the head's own box (none at all while it shows only its row), so the head brought into
    view (the keys, a link) brings the tab with it, and the focus ring round it. */
 .reply-stack[data-single=false]:not(.only-new *)>[data-id],
@@ -3949,8 +3986,10 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 
 /* A reply keeps the same card, selection, star and reaction controls in
    both views. The title, cover, editor and structured replies stay full width. */
+.message-author > .chat-for-you { display:none; }
 #messages .reply-stack[data-view=chat] > .stack-replies {
   --chat-width:68%;
+  --chat-editor-ink:var(--ink); /* Capture the sheet ink before own-message changes it. */
   --chat-gutter:2.25rem;
   /* Leave three rem beyond the opposite face, even for a full line. */
   --chat-max:min(var(--chat-width),100% - 2 * var(--chat-gutter) - 3rem);
@@ -3967,7 +4006,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   border:1px solid color-mix(in srgb,var(--stack-folder-ink) 45%,transparent);
   border-radius:1.15rem;
   &[data-chat-parent=own] { border-color:color-mix(in srgb,var(--dm-own) 60%,var(--stack-folder-ink)); }
-  &[data-chat-side=own] { align-self:flex-end; }
+  &[data-chat-side=own] { align-self:flex-end; margin-inline-end:0; }
   /* A withdrawal or an empty excerpt must still have a visible label. */
   &[data-echo-words] > .reply-echo-heading { display:none; }
   &:hover { background:var(--stack-read-hover); }
@@ -4016,8 +4055,9 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   &[data-chat-bubble=own] {
     --message-card-surface:var(--dm-own);
     --chat-ink:var(--dm-own-text);
-    --chat-face:var(--dm-own);
-    grid-template-columns:minmax(0,1fr) .8rem var(--chat-content) .8rem var(--chat-gutter);
+    & > .message-edit-in-card { --ink:var(--chat-editor-ink); }
+    /* Own runs end at the outer edge occupied by a peer’s face. */
+    grid-template-columns:minmax(0,1fr) .8rem var(--chat-content) .8rem;
     --pointer-lit-field:color-mix(in srgb,#000 22%,var(--dm-own));
   }
   &[data-chat-bubble=outline] {
@@ -4076,11 +4116,6 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     font-weight:650;
     line-height:1;
   }
-  &[data-chat-bubble=own]::before {
-    grid-column:5;
-    inset-inline:auto 0;
-    color:var(--dm-own-text);
-  }
   &.lit > .chat-surface { box-shadow:0 0 0 2px var(--focus); }
   & > :is(.message-author,.message-reply-to,.message-preview,.message-reactions) { grid-column:3; min-width:0; }
   & > .message-author {
@@ -4115,7 +4150,35 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     }
   }
   &:is([data-chat-run=middle],[data-chat-run=last]) > .message-author { display:none; }
-  &[data-chat-bubble=own] > .message-author { justify-self:end; }
+  &[data-chat-bubble=own]:is([data-chat-run=only],[data-chat-run=first]) > .message-author {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+    justify-content:flex-end;
+    gap:0 .3em;
+    justify-self:end;
+    text-align:end;
+    /* An agent writing for you still needs both parts of the credit. */
+    & > .delegated-for { display:none; }
+    & > .chat-for-you { display:inline; font-weight:400; }
+    /* Let the credit use the space to the left without sizing the bubble.
+       Only the writer can shrink. Keep “for you” and the time intact. */
+    &[data-delegated] {
+      grid-column:1 / 4;
+      justify-self:stretch;
+      flex-wrap:nowrap;
+      & > .author-name { min-width:0; overflow:hidden; text-overflow:ellipsis; text-align:end; }
+      & > .chat-for-you, & .message-time { flex:none; white-space:nowrap; }
+    }
+    &:not([data-delegated]) {
+      & > .author-name, & .message-time-separator { display:none; }
+    }
+    /* The star goes before the entire credit, never between writer and time. */
+    & > .message-header-tail {
+      display:contents;
+      & > .card-star { order:-1; flex:none; margin-inline:0; }
+    }
+  }
   & > .message-author .message-time { color:inherit; }
   & > .message-reply-to {
     grid-row:context;
@@ -4167,7 +4230,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     margin:0 var(--chat-gutter);
     color:var(--stack-meta-ink);
   }
-  &[data-chat-bubble=own] > .reply-wait { justify-self:end; }
+  &[data-chat-bubble=own] > .reply-wait { justify-self:end; margin-inline-end:0; }
   & > .reply-wait .waiting-silence::after {
     content:attr(aria-label);
     margin-inline-start:.35rem;

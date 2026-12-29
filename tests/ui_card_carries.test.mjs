@@ -29,8 +29,12 @@ const marksOf = author => author.querySelectorAll('.carry').map(mark => [mark.cl
 const parts = author => author.children.map(child => (typeof child === 'string' ? child : child.className));
 // The time's own parts: the separator, then the time and the marks held together so a wrapping line keeps them side by side.
 const timeParts = author => {
-  const at = author.querySelector(':scope > .message-time'), together = at?.querySelector(':scope > .together');
-  return at && [at.children[0], together ? together.children.map(child => child.tag === 'time' ? 'time' : child.className) : at.children[1].tag];
+  const at = author.querySelector(':scope > .message-time');
+  assert.equal(at.children.length, 2);
+  const [separator, body] = at.children;
+  assert.equal(separator.className, 'message-time-separator');
+  return [separator.textContent, body.className === 'together'
+    ? body.children.map(child => child.tag === 'time' ? 'time' : child.className) : body.tag];
 };
 
 test('a message carries its images, and the reader\'s own note and saved reply only when Core says they are theirs', () => {
