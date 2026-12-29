@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { laterActs, rowsOf } from '../web/stack-order.mjs';
 import { StackFeed, stackActEnvelope } from '../web/stack-feed.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
-import { arrangeStacks, stackState, levelOf, reveal, setLevel } from '../web/reply-stacks.mjs';
+import { arrangeStacks, drawn, stackState, levelOf, reveal, setLevel } from '../web/reply-stacks.mjs';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
 import { withReaderArchive } from './fixtures/reader_archive.mjs';
 
@@ -444,6 +444,65 @@ test('1907 a complete Cards layout respects the selected Chat tail and local Ear
   page.draw();
   assert.equal(bubbles(), 5);
   assert.equal(earlier().textContent, '··· 15 earlier replies');
+});
+
+function chatPage() {
+  const page = renderer('open', 1, 15);
+  const draw = held => arrangeStacks(page.list, page.messages, {
+    doc: page.doc, viewer: 'reader', headerUnread: () => false,
+    on: { chatCount: () => 7, heldReply: () => held },
+  });
+  const earlier = () => page.list.querySelectorAll('.stack-earlier').find(node => node.textContent.startsWith('··· '));
+  const chat = held => {
+    for (const item of page.messages.values()) item.stack_position.view = 'chat';
+    draw(held);
+  };
+  const checkVisibility = () => {
+    for (const [id, card] of page.cards) assert.equal(drawn(page.list, id), !card.hidden, id);
+  };
+  return { ...page, draw, chat, earlier, checkVisibility, fourth: page.cards.get('r4') };
+}
+
+test('1907 switching from Cards keeps the thumbed reading anchor outside the seven-reply tail', () => {
+  const page = chatPage();
+  page.messages.get('r4').reactions = { thumbs: ['reader'] };
+  page.draw();
+  assert.equal(drawn(page.list, 'r4'), true);
+  page.chat('r4');
+  assert.equal(page.fourth.hidden, false);
+  page.draw(); // The saved-view receipt no longer has a synchronous reading hold.
+  assert.equal(page.fourth.hidden, false);
+  assert.equal(page.earlier().textContent, '··· 7 earlier replies');
+  page.checkVisibility();
+});
+
+test('1907 removing a star in another tab never hides the visible Chat reply or grows Earlier', () => {
+  const page = chatPage();
+  const reply = page.messages.get('r4');
+  reply.acts = { starred: true, star_revision: 1 };
+  page.chat();
+  assert.equal(page.fourth.hidden, false);
+  assert.equal(page.earlier().textContent, '··· 7 earlier replies');
+  page.messages.set(reply.id, { ...reply, acts: { starred: false, star_revision: 2 } });
+  page.draw();
+  assert.equal(page.fourth.hidden, false);
+  assert.equal(page.earlier().textContent, '··· 7 earlier replies');
+  page.checkVisibility();
+});
+
+test('1907 drawn follows the painted Chat rows before and after Earlier and the return to Cards', () => {
+  const page = chatPage();
+  page.chat();
+  assert.equal(page.cards.get('r4').hidden, true);
+  assert.equal(page.earlier().textContent, '··· 8 earlier replies');
+  page.checkVisibility();
+  page.earlier().onclick();
+  assert.equal(page.fourth.hidden, false);
+  page.checkVisibility();
+  page.update('open', 2);
+  page.draw();
+  assert.equal(page.state.sections.get('root').dataset.view, 'cards');
+  assert.equal(drawn(page.list, 'r4'), false);
 });
 
 test('1907 Earlier skips visible stars when revealing one reply or a full page', () => {

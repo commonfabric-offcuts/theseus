@@ -480,10 +480,9 @@ export function drawn(list, id) {
   // Looking up every visible card must not select the whole dossier again.
   const painted = parts.get(state.sections.get(stack.id));
   if (level !== 'open' && painted?.foldedView) return painted.foldedView.shown.has(id);
-  if (painted?.arrivalShown) return painted.arrivalShown.has(id);
+  if (painted?.shownReplies) return painted.shownReplies.has(id);
   const record = recordOf(state, stack, level);
   const open = state.openRuns.get(stack.id);
-  if (level === 'open' && state.savedLevels?.get(stack.id)?.view === 'chat') return true;
   if (level === 'open' && open) return open.shown.has(id);
   const sent = sentRow(state, stack, level);
   const kept = each => state.kept.has(each.id);
@@ -2526,7 +2525,8 @@ function paintStack(section, stack, byId, context) {
   const onArrival = center ? null : arrivalRecord(stack, byId, level, context, p.keepOpening, folded);
   const chatOpen = chat && drawnOpen && !state.only;
   const arrival = askDefault || chatOpen ? null : onArrival;
-  if (!prepareCenter) p.arrivalShown = arrival?.shown;
+  const shownReplies = chatOpen ? new Set() : arrival?.shown;
+  if (!prepareCenter) p.shownReplies = shownReplies;
   const arrivalOpen = Boolean(arrival && state.recordOpen.has(stack.id));
   const groupExchanges = !chatOpen && (arrival ? arrivalOpen : drawnOpen) && state.headerUnread && !state.only && stack.dossier === stack.id;
   const exchangeView = state.exchangeViews.get(stack.id);
@@ -2694,16 +2694,20 @@ function paintStack(section, stack, byId, context) {
     const replies = [...stack.replies].sort((a, b) => a.seq - b.seq);
     // Keep the same nodes for cached pages and keep active fields, named
     // attention rows and navigation targets visible beyond the chosen tail.
-    const visibleTail = chatWindow(replies, state.on?.chatCount?.() ?? 7, earlierReplies?.cursor, p.chatWindow,
-      item => canFold(item) && !unread(item) && !state.landingPeeks.has(item.id) &&
+    // The saved-view receipt can repaint after the switch hold has ended.
+    // Keep its reading anchor for this window, without growing the recent tail.
+    const count = state.on?.chatCount?.() ?? 7;
+    const anchor = !previouslyChat ? state.heldReply : p.chatWindow?.count === count ? p.chatWindow.anchor : null;
+    const visibleTail = chatWindow(replies, count, earlierReplies?.cursor, p.chatWindow,
+      item => item.id !== anchor && !state.kept.has(item.id) && canFold(item) && !unread(item) && !state.landingPeeks.has(item.id) &&
         !byId.get(item.id)?.dataset.windowReference);
-    p.chatWindow = { count: visibleTail.count, floor: visibleTail.floor };
+    p.chatWindow = { count, floor: visibleTail.floor, anchor };
     const hidden = new Set(visibleTail.hidden);
     rows = replies.flatMap(item => hidden.has(item) ? [{ kind: 'reply', item, chatHidden: true }] :
       withJoin({ kind: 'reply', item }));
     if (hidden.size) {
       const reveal = () => {
-        p.chatWindow = visibleTail.reveal();
+        p.chatWindow = { ...visibleTail.reveal(), anchor };
         state.again();
       };
       earlierReplies = {
@@ -2802,7 +2806,7 @@ function paintStack(section, stack, byId, context) {
       else delete entry.dataset.dossierExchange;
       if (entry !== answerPeek) desired.push(entry);
       runView?.shown.add(row.item.id);
-      if (!hidden) arrival?.shown.add(item.id);
+      if (!hidden) shownReplies?.add(item.id);
       const readRow = afterAsk && !record && canFold(item);
       if (row.record || readRow || !arrival && !item.acts?.starred && row.item.id === sent && !state.writing.has(sent) && !state.peeked.has(sent)) {
         state.recordRows.add(row.item.id); state.folded.add(row.item.id);

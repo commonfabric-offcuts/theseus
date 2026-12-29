@@ -2862,8 +2862,9 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     const chatReading = place?.node || !interaction?.writing && !interaction?.selection &&
       (chatChange || revised.length && list.querySelector('.reply-stack[data-view="chat"]')) &&
       firstWholeReply(list);
+    const hold = chatReading ? { node: chatReading, writing: false } : interaction;
     const saved = captureListAnchor({ closingWriting, reading: replyOpening?.node ?? reading,
-      coverChange, recordReading, interaction: chatReading ? { node: chatReading, writing: false } : interaction });
+      coverChange, recordReading, interaction: hold });
     if (place && saved.interaction?.node === place.node) saved.interaction.top = place.top;
     const opening = openingActs && captureActOpening(list, interaction, openingActs);
     if ((preserveReading || closingWriting) && saved.y > 0) saved.baseline = true;
@@ -2891,7 +2892,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
       else savedDossierHold = null;
     }
     const priorReadingCard = heldReadingCard;
-    if (interaction && !interaction.writing) heldReadingCard = interaction.node;
+    if (hold && !hold.writing) heldReadingCard = hold.node;
     anchorDepth++;
     try { return paint(); }
     finally {
