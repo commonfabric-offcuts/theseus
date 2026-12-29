@@ -268,7 +268,16 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   const named = document.createElement('span');
   named.className = 'author-name'; named.append(name);
   content.append(named);
-  if (principal) content.append(' ', delegatePill(document, principal));
+  if (principal) {
+    author.dataset.delegated = 'true';
+    // Keep the named principal intact when this card moves in and out of Chat.
+    const forYou = document.createElement('span');
+    forYou.className = 'chat-for-you';
+    forYou.textContent = 'for you';
+    content.append(delegatePill(document, principal), forYou);
+  } else if (author.dataset.delegated) {
+    delete author.dataset.delegated;
+  }
   const unread = [];
   if (marked) {
     const pill = document.createElement('span'), spoken = document.createElement('span');
@@ -281,9 +290,14 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   if (sent !== null) {
     const at = document.createElement('span'), time = timeNode(sent, document);
     at.className = 'message-time';
-    at.append(...unread);
-    if (held) { const together = document.createElement('span'); together.className = 'together'; together.append(time, held); at.append(' · ', together); }
-    else at.append(' · ', time);
+    // Chat can hide the outgoing name and its separator without replacing
+    // the timestamp or the marks that share this line.
+    const separator = document.createElement('span');
+    separator.className = 'message-time-separator';
+    separator.textContent = ' · ';
+    at.append(...unread, separator);
+    if (held) { const together = document.createElement('span'); together.className = 'together'; together.append(time, held); at.append(together); }
+    else at.append(time);
     content.append(at);
   } else {
     content.append(...unread);

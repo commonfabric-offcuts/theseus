@@ -14,7 +14,7 @@ const runs = [];
 let browser;
 const defaults = {
   density: 'regular', oneOutcome: '', prose: 'brief', dim: '0', look: 'paper', bench: '', agentColors: 'vivid',
-  agentPills: '', agentCards: '', highlight: '2', type: 'editorial', paragraphs: 'on',
+  agentPills: '', agentCards: '', highlight: '2', type: 'editorial', paragraphs: 'on', newDossiers: 'cards', chatReplies: '7',
   pointerLight: '', lightColour: '', foldOnSwipe: '',
 };
 
