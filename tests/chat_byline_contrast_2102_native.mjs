@@ -136,8 +136,8 @@ async function visit(origin, ids, width, look, scheme) {
       if (kind === 'delegated') {
         await capture('credit');
       } else {
-        const words = card.locator('.message-preview strong');
-        await (phone ? words.tap() : words.click());
+        // Focusing the card reveals the star without editing the message.
+        await card.focus();
         const star = label.locator('.card-star');
         await star.waitFor();
         await capture('empty');
@@ -145,11 +145,18 @@ async function visit(origin, ids, width, look, scheme) {
           await star.hover();
           assert.ok(await star.evaluate(el => el.matches(':hover')));
           await capture('hover');
-          await page.mouse.move(0, 0);
         }
         for (const pressed of [true, false]) {
-          await star.press('Enter');
+          const [reply] = await Promise.all([
+            page.waitForResponse(response => response.url().endsWith('/api/command') &&
+              response.request().postDataJSON()?.kind === 'message.star'),
+            phone ? star.tap() : star.click(),
+          ]);
+          assert.equal(reply.request().postDataJSON().target.message_id, id);
+          assert.equal((await reply.json()).status, 'committed');
           await label.locator('.card-star[aria-pressed="' + pressed + '"]').waitFor({ state: 'attached' });
+          await card.focus();
+          if (!phone) await page.mouse.move(0, 0);
           await capture(pressed ? 'starred' : 'restored');
         }
       }
