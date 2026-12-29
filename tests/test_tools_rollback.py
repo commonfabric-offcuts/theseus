@@ -156,6 +156,12 @@ class RollbackCase(ReaderCase):
         # retire the generated line but keep copied and edited examples.
         copies = prose + fallback + "\n\n~~~text" + fallback + "\n~~~"
         self.assertEqual(release_chart.update_stands(chart + fallback + copies, plain), chart + copies)
+        adjacent = chart + fallback + fallback + prose
+        self.assertEqual(release_chart.update_stands(adjacent, rollback, rollback_note=True),
+                         marked[:-len(prose)] + fallback + prose)
+        cleared = release_chart.update_stands(adjacent, plain)
+        self.assertEqual(cleared, chart + "\n" + fallback + prose)
+        self.assertEqual(release_chart.update_stands(cleared, plain), cleared)
         edited = chart + fallback + " (confirmed)" + prose
         self.assertEqual(release_chart.update_stands(edited, plain), edited)
         self.assertEqual(release_chart.update_stands(marked, plain), chart + prose)

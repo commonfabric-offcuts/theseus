@@ -1008,6 +1008,9 @@ def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True, pre
         # it rebuilds the chart without the newer release passages.
         note = f"Release {latest_rollback['release']} · {latest_rollback['rollback']}"
         after = ROLLBACK_PREFIX + note + after
+    elif saved_note and ROLLBACK_NOTE.match(after):
+        # Clearing the generated line must not promote a copy into its slot.
+        after = '\n' + after
     previous = _previous_chart(fence) if chart['version'] >= 3 and fence else {}
     previous_time = previous.get('projected_at_ms')
     if chart['version'] in (4, 5):
