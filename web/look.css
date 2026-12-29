@@ -771,6 +771,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     :has(> .inline-code-copy:focus-visible)) {
     --reading-code-fill: color-mix(in srgb, var(--ink) 12%, transparent);
     background: var(--reading-code-fill);
+    color: var(--talk-copy-ink, var(--reading-code));
     box-shadow: 0 0 0 .22em var(--reading-code-fill);
     outline: none;
   }

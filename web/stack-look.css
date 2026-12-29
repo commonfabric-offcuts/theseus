@@ -78,7 +78,7 @@
   --stack-pad:.5rem;                      /* folder edge to sheet */
   --stack-sheet-gap:.45rem;
   --stack-overlap:12px;
-  --stack-contact:0 -1px 2px rgb(54 46 38 / .10);
+  --stack-contact-ink:rgb(54 46 38 / .10);
   --stack-folded-height:44px;
   --stack-folded-ink:var(--stack-read-ink);
   --stack-read-ink:#56616a;
@@ -96,7 +96,7 @@
   --stack-sheet:#2a3437; --stack-read-sheet:#232c2f; --stack-read-hover:#2c3639; --stack-sheet-edge:rgb(255 255 255 / .05);
   --stack-input-edge:rgb(255 255 255 / .2);
   --stack-star:#e8c67f;
-  --stack-contact:0 -1px 2px rgb(0 0 0 / .20);
+  --stack-contact-ink:rgb(0 0 0 / .20);
   --stack-read-ink:#9aaba8;
 }}
 
@@ -110,7 +110,7 @@
 .reply-stack>.stack-frame-head{position:static;height:0;min-height:0}
 :is(.reply-stack,.stack-replies):not(.only-new *)>:is(.message-card,.message-fold){margin:0}
 .reply-stack:not(.only-new *) .message-card{border-radius:var(--stack-r-sheet)}
-.reply-stack:not(.only-new *) .message-card{--stack-folded-ink:var(--muted);outline:none;border-color:transparent;box-shadow:var(--stack-contact)}
+.reply-stack:not(.only-new *) .message-card{--stack-folded-ink:var(--muted);outline:none;border-color:transparent;box-shadow:0 -1px 2px var(--stack-contact,var(--stack-contact-ink))}
 /* Only the current message gets a strong ring. Keyboard focus left behind
    when the pointer moves is not a second selection. */
 .reply-stack:not(.only-new *) .message-card.lit{outline:none;border-color:transparent;box-shadow:0 0 0 2px var(--focus)}
@@ -148,12 +148,49 @@
 
 /* The head's card: no box of its own while it shows only its row; shown whole, it is the first sheet. */
 .reply-stack:not(.only-new *) .stack-head-card{position:static}
-/* Agent talk may dim the message's contents, never the folder tab it holds.
-   Dimming the whole card makes the body's ring show through the tab. */
-.reply-stack:not(.only-new *) .stack-head-card[data-talk=agents]{opacity:1;transition:none}
-.reply-stack:not(.only-new *) .stack-head-card[data-talk=agents]>:not(.stack-head){opacity:.62;transition:opacity .15s ease}
-.reply-stack:not(.only-new *) .stack-head-card[data-talk=agents]:is(:hover,:focus-visible,[data-woken],:focus-within,.lit,:has(.unread-mark))>:not(.stack-head),
-.reply-stack:not(.only-new *) .message-fold:is([data-woken],:focus-within,.lit)>.stack-head-card[data-talk=agents]>:not(.stack-head){opacity:1}
+/* Keep the tab and text opaque, including the first sheet in a folder.
+   The usual wake selectors in aim.css raise the tint, chip and edge together.
+   Grey cards and grey pills have their own dark surfaces even on light Paper. */
+@property --talk-frame-opacity { syntax:"<number>"; inherits:true; initial-value:.62; }
+.message-card[data-talk=agents]:not([data-chat-bubble],[data-folded=true],[data-earlier=true]) {
+  opacity:1;
+  --talk-strength:calc(100% * var(--talk-frame-opacity,.62));
+  --stack-contact:color-mix(in srgb,var(--stack-contact-ink) var(--talk-strength),transparent);
+  background-color:color-mix(in srgb,var(--message-card-surface) var(--talk-strength),var(--paper));
+  @media (prefers-reduced-motion:no-preference) { transition-property:--talk-frame-opacity; }
+
+  /* Terminal's muted author is too close to the name tag. Use the normal
+     author ink, keeping the separate grey pill and light Paper overrides. */
+  :root[data-type=terminal] :where(&) > .message-author .author-name { color:inherit; }
+
+  /* Vivid dark tints need more contrast at full strength. Black stays
+     dark on a light system. Pins and windows skip the read fill in aim.css. */
+  @media (prefers-color-scheme:dark) { --talk-lift:60%; }
+  :root[data-look=black] & { --talk-lift:60%; }
+  :root[data-agent-colors=vivid]:not([data-agent-cards=grey]) &.agent-card:is(
+    :hover,:not([data-read]),:where(.message-window,.floating-window,.topic-pin-panel) *) {
+    & > .message-author .message-time, & > .message-reply-to, & > .message-preview .md-quote {
+      color:color-mix(in srgb,var(--ink) var(--talk-lift,0%),var(--muted));
+      & time { color:inherit; }
+    }
+    & > .message-preview {
+      --talk-copy-ink:color-mix(in srgb,var(--ink) var(--talk-lift,0%),var(--reading-code));
+    }
+  }
+
+  &:is(.agent-card,.person-card) {
+    :root[data-agent-cards=grey] &.agent-card {
+      background-color:color-mix(in srgb,var(--message-card-surface) var(--talk-strength),black);
+    }
+    & > .message-author:not(:has(.delegated-for)) .author-name,
+    & > .message-author .delegated-for {
+      background-color:color-mix(in srgb,var(--agent-tag) var(--talk-strength),var(--paper));
+      :root[data-agent-pills=grey] & {
+        background-color:color-mix(in srgb,var(--grey-pill,#323c3f) var(--talk-strength),black);
+      }
+    }
+  }
+}
 /* The tab stands above the head's own box (none at all while it shows only its row), so the head brought into
    view (the keys, a link) brings the tab with it, and the focus ring round it. */
 .reply-stack[data-single=false]:not(.only-new *)>[data-id],
@@ -1805,8 +1842,34 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .dossier-edit-echo{margin-inline:.8rem;margin-bottom:var(--stack-sheet-gap)}
 .edit-echo-change{display:grid;grid-template-columns:3.3rem minmax(0,1fr);gap:.45rem;margin:.15rem 0;white-space:pre-wrap}
 .edit-echo-change strong{color:var(--muted);font-size:.76rem}
-.message-edit-history-button{display:inline-block;margin-inline-start:.45rem;font-size:.78rem;
-  color:var(--ink);text-decoration:underline;text-underline-offset:.14em;cursor:pointer}
+/* A first revision puts the star beside the revision time, with a separate
+   break before Changes. Reserve both widths without publishing either one.
+   The byline can also have a previous, longer date. Size that cell to today's
+   time while keeping its actual text and the existing history control. */
+#messages .message-card > .message-author:not(.message-window-header)[data-edit-reservation] {
+  & .message-edit-revision-space::before {
+    content:"\00b7\00a0revised " var(--edit-time);
+    visibility:hidden; margin-inline-start:.25em;
+  }
+  &:not([data-edit-reservation="revised"])::after {
+    content:"Changes"; visibility:hidden;
+  }
+  /* Keep today's actual time at its natural width. Even an equal string
+     can round differently in generated content and lose its AM or PM. */
+  & .message-edited {
+    display:inline-grid; vertical-align:baseline;
+    &::after { grid-area:1/1; content:"\00b7\00a0revised " var(--edit-time); visibility:hidden; white-space:nowrap; }
+    & > span { grid-area:1/1; white-space:nowrap; }
+  }
+  & .message-edited > span[data-time-day="dated"] {
+    contain:inline-size; min-width:0; overflow:hidden; text-overflow:ellipsis;
+  }
+}
+.message-edit-history-button,
+#messages .message-card > .message-author:not(.message-window-header)[data-edit-reservation]::after {
+  display:inline-block; margin-inline-start:.45rem; font-size:.78rem;
+}
+.message-edit-history-button{color:var(--ink);text-decoration:underline;text-underline-offset:.14em;cursor:pointer}
 .message-edit-history-button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .message-edit-history:not([hidden]){margin:.2rem 0 .55rem}
 .message-edit-history-revision{min-width:0;color:var(--muted);font-size:.78rem}
@@ -3949,6 +4012,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 
 /* A reply keeps the same card, selection, star and reaction controls in
    both views. The title, cover, editor and structured replies stay full width. */
+.message-author > .chat-for-you { display:none; }
 #messages .reply-stack[data-view=chat] > .stack-replies {
   --chat-width:68%;
   --chat-gutter:2.25rem;
@@ -3967,7 +4031,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   border:1px solid color-mix(in srgb,var(--stack-folder-ink) 45%,transparent);
   border-radius:1.15rem;
   &[data-chat-parent=own] { border-color:color-mix(in srgb,var(--dm-own) 60%,var(--stack-folder-ink)); }
-  &[data-chat-side=own] { align-self:flex-end; }
+  &[data-chat-side=own] { align-self:flex-end; margin-inline-end:0; }
   /* A withdrawal or an empty excerpt must still have a visible label. */
   &[data-echo-words] > .reply-echo-heading { display:none; }
   &:hover { background:var(--stack-read-hover); }
@@ -3979,7 +4043,6 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   --chat-face:var(--agent-tag,var(--soft));
   --chat-ring:transparent;
   --chat-ink:var(--dm-text);
-  --message-card-surface:var(--dm-peer);
   --muted:color-mix(in srgb,var(--chat-ink) 82%,transparent);
   --accent:var(--chat-ink);
   --pointer-lit-field:color-mix(in srgb,var(--chat-ink) 14%,var(--message-card-surface));
@@ -4013,12 +4076,12 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   line-height:1.38;
 
   &[hidden] { display:none; }
+  &[data-chat-bubble=peer] { --message-card-surface:var(--dm-peer); }
   &[data-chat-bubble=own] {
-    --message-card-surface:var(--dm-own);
-    --chat-ink:var(--dm-own-text);
-    --chat-face:var(--dm-own);
-    grid-template-columns:minmax(0,1fr) .8rem var(--chat-content) .8rem var(--chat-gutter);
-    --pointer-lit-field:color-mix(in srgb,#000 22%,var(--dm-own));
+    /* Keep the own card's surface and ink in Chat and its editor. */
+    --chat-ink:var(--ink);
+    /* Own runs end at the outer edge occupied by a peer’s face. */
+    grid-template-columns:minmax(0,1fr) .8rem var(--chat-content) .8rem;
   }
   &[data-chat-bubble=outline] {
     --message-card-surface:transparent;
@@ -4076,11 +4139,6 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     font-weight:650;
     line-height:1;
   }
-  &[data-chat-bubble=own]::before {
-    grid-column:5;
-    inset-inline:auto 0;
-    color:var(--dm-own-text);
-  }
   &.lit > .chat-surface { box-shadow:0 0 0 2px var(--focus); }
   & > :is(.message-author,.message-reply-to,.message-preview,.message-reactions) { grid-column:3; min-width:0; }
   & > .message-author {
@@ -4115,7 +4173,40 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     }
   }
   &:is([data-chat-run=middle],[data-chat-run=last]) > .message-author { display:none; }
-  &[data-chat-bubble=own] > .message-author { justify-self:end; }
+  &[data-chat-bubble=own]:is([data-chat-run=only],[data-chat-run=first]) > .message-author {
+    /* The byline sits on the folder. A little folder ink keeps quiet
+       labels and the empty star legible even on Vivid green and cyan. */
+    --muted:color-mix(in srgb,var(--stack-meta-ink) 75%,var(--stack-folder-ink));
+    --ink:var(--stack-folder-ink);
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+    justify-content:flex-end;
+    gap:0 .3em;
+    justify-self:end;
+    text-align:end;
+    /* An agent writing for you still needs both parts of the credit. */
+    & > .delegated-for { display:none; }
+    & > .chat-for-you { display:inline; font-weight:400; }
+    /* Let the credit use the space to the left without sizing the bubble.
+       Only the writer can shrink. Keep “for you” and the time intact. */
+    &[data-delegated] {
+      grid-column:1 / 4;
+      justify-self:stretch;
+      flex-wrap:nowrap;
+      & > .author-name { min-width:0; overflow:hidden; text-overflow:ellipsis; text-align:end; }
+      & > .chat-for-you, & .message-time { flex:none; white-space:nowrap; }
+    }
+    &:not([data-delegated]) {
+      & > .author-name, & .message-time-separator { display:none; }
+    }
+    /* The star goes before the entire credit, never between writer and time. */
+    & > .message-header-tail {
+      --stack-meta-ink:var(--muted);
+      display:contents;
+      & > .card-star { order:-1; flex:none; margin-inline:0; }
+    }
+  }
   & > .message-author .message-time { color:inherit; }
   & > .message-reply-to {
     grid-row:context;
@@ -4126,8 +4217,19 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   &[data-chat-opening=prefix] > .message-preview > :is(.reply-basis-mark,.md-quote:first-child,.reply-basis-mark + .md-quote) {
     display:none;
   }
-  & > .message-preview {
+  /* The editor opens below the bubble. On Done the local words occupy the
+     bubble itself until the receipt replaces them or editing resumes. */
+  & > .message-edit-in-card[data-showing-save] {
+    display:contents;
+    --accent:var(--chat-ink);
+    color:var(--chat-ink);
+  }
+  & > .message-edit-in-card[data-showing-save] ~ .message-preview { display:none; }
+  & > .message-preview,
+  & > .message-edit-in-card[data-showing-save] > .message-edit-saving-words {
     --passage-ink:var(--chat-ink);
+    grid-column:3;
+    min-width:0;
     --reading-code:color-mix(in srgb,var(--chat-ink) 96%,transparent);
     grid-row:words;
     display:block;
@@ -4140,6 +4242,8 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     overflow-wrap:anywhere;
     font-size:inherit;
     line-height:inherit;
+    & > :is(p,.md-p) { margin:0; color:inherit; }
+    & a { color:inherit; text-decoration:underline; }
   }
   & > .message-preview :is(strong,b,h1,h2,h3,h4,.md-heading) { color:var(--chat-ink); }
   /* White code needs a darker Copy affordance on the green bubble in both looks. */
@@ -4167,7 +4271,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     margin:0 var(--chat-gutter);
     color:var(--stack-meta-ink);
   }
-  &[data-chat-bubble=own] > .reply-wait { justify-self:end; }
+  &[data-chat-bubble=own] > .reply-wait { justify-self:end; margin-inline-end:0; }
   & > .reply-wait .waiting-silence::after {
     content:attr(aria-label);
     margin-inline-start:.35rem;
@@ -4179,11 +4283,13 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     min-width:0;
     contain:inline-size;
   }
-  & > .message-edit-in-card {
-    grid-row:editor;
+  &:not([data-chat-bubble=own]) > .message-edit-in-card {
     --message-card-surface:var(--stack-sheet);
     --accent:var(--stack-cover-accent);
     --muted:var(--stack-meta-ink);
+  }
+  & > .message-edit-in-card {
+    grid-row:editor;
     color:var(--ink);
     background:var(--message-card-surface);
     border-radius:var(--stack-r-sheet);
