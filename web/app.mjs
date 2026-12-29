@@ -28,6 +28,7 @@ import { DiscardReview, copyId, readableCopy, pendingReplies, discardCopy, canCl
 import { reviewDifferences } from './review-differences.mjs';
 import { railDensity } from './rail-density.mjs';
 import { railPrefs } from './rail-prefs.mjs';
+import { installDesktopJump } from './desktop-jump.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { CardReplies } from './card-replies.mjs';
 import { morphReply, replyMorphStart, replyPill } from './reply-pill.mjs';
@@ -228,7 +229,7 @@ import { connectionRow, failedRefresh, showLine, showLineVisibility, lineText } 
 let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitle = null, mentionNotices = null, dossierTags = null, wikiFiling = null, dossierLift = null;
 let notebookWindows = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
-let topicPins = null;
+let desktopJump, topicPins = null;
 let outcomePageLayout = null, outcomeWheelhouse = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null, stopForYouActivation = null;
@@ -240,7 +241,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose(); openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; desktopJump?.dispose(); clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose(); openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   connectionNotice: text => {
     if (!releaseToasts) return false;
     releaseToasts.transport('opening', text, () => {
@@ -9194,6 +9195,7 @@ function learnQuestionWithdrawal({ message_id, withdrawal }) {
   }
 }
 function learnMessageRemoval({ message_id, removal }) {
+  desktopJump?.removed(message_id);
   if (reader.pendingSource?.source.source_ref.id === message_id) {
     registry.cancelOpen();
     reader.finishClose();
@@ -11309,6 +11311,7 @@ function updateStatus(state) {
     closeWindowAgentCard();
     stackFeed?.cancelArchiveFlights();
     if (reader?.pendingSource) { registry.cancelOpen(); reader.finishClose(); }
+    desktopJump?.dismiss();
     ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear();
   }
   updateState = state;
@@ -11342,6 +11345,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     shell.topicPanels?.close();
     shell.outline?.dossiers?.clearPreviews();
     topicUnavailable = true; ++listAccessEpoch;
+    desktopJump?.dismiss();
     topicPins?.dispose(); topicPins = null;
     singleDossier?.wheelhouse?.clear();
     imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
@@ -11570,6 +11574,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     },
     actorRead: cursor => shell.fileChangesRead(cursor),
     actorChanges: items => {
+      desktopJump?.actorChanges(items);
       // Edits, retractions, moves and personal marks come through the reader's
       // checkpoint, independently of changes to the topic itself.
       // A Notebook page doesn't have a message card or a yours key.
@@ -11606,6 +11611,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       } else desktopTopicBar?.setKnowledgeCount(null);
     },
     changeGap: () => {
+      desktopJump?.actorChanges(null);
       views.forgetArchiveCounts();
       topicPins?.changed();
       refreshRunReplies(document);
@@ -12204,6 +12210,18 @@ async function initialize() {
     } catch { actionTimings = null; }
   }
   railHotkeysFor(document)?.bind(bootstrap,()=>!retired&&shell.page===thisRun&&document.body.dataset.ready==='true');
+  desktopJump = installDesktopJump({
+    win: window,
+    current: () => !retired && shell.page === thisRun && document.body.dataset.ready === 'true' &&
+      !topicUnavailable && !shell.peopleFenced && !api.signedOut && (!registry || !registry.disposed && !authorityReviewPending()),
+    read: async (name, args, signal) => checkedView(await api.view(name, args, { signal, readClass:'foreground' }), bootstrap.instance_id),
+    open: item => run(async () => {
+      if (reader?.dialog.open) await reader.close('parent');
+      if (reader?.dialog.open || retired || shell.page !== thisRun) return;
+      const land = item.message_id === item.dossier_id ? 'dossier' : true;
+      return openDestination({ ...topicTarget(item.topic_id, item.message_id), land }, item.topic_title);
+    }),
+  });
   notebookDeleting=await notebookDeleteUI({doc:document,shell,api,bootstrap,current:()=>!retired&&shell.page===thisRun,
     open:async(id,mode,scope)=>{if(!retired)await openNotebook(id,{mode});}});
   notebookTransferDrag({doc:document,bootstrap,rail:()=>panes.outline?.list,current:()=>!retired&&shell.page===thisRun,
@@ -15445,6 +15463,7 @@ async function initializeOutcomePage(route) {
       current: () => !retired && shell.page === thisRun,
       onMemoryStars: typeof observeOpenNotebookStars === 'function' ? observeOpenNotebookStars : null,
       onActorChanges: items => {
+        desktopJump?.actorChanges(items);
         if (!items) return forYouWindow?.sourceChanged(null);
         outcomeWheelhouse.outcomeActorChanges(items);
         for (const { resource_kind: kind, resource_id: id } of items) {

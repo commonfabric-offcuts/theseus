@@ -585,7 +585,8 @@ VIEWS = {
     "dossier_wake": {"workspace_id"},
     "dossier_wake_audience": {"topic_id", "reply_to", "addressees"},
     "old_asks": {"recipients"},
-    "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit", "versions", "message_ids"}, "stars": {"topic_id", "cursor", "limit"},
+    "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit", "versions", "message_ids"}, "stars": {"topic_id", "cursor", "limit", "jump"},
+    "jump_today": {"time_zone", "limit", "cursor", "search"},
     "dossier_cover_revision": {"message_id", "revision"},
     "post_edit_hint": {"message_id", "topic_id", "reply_to", "include_open_ask"},
     "open_ask_replies": {"topic_id"},
@@ -775,6 +776,10 @@ def _view_arguments(name, args):
         elif name == "workspace_team_card_output_history":
             from .team_outputs import _output_cursor
             _output_cursor(cursor)
+        elif name == "jump_today":
+            if (not isinstance(cursor, list) or len(cursor) != 2
+                    or any(type(v) is not int or not 0 < v < 2**63 for v in cursor)):
+                raise Refusal("INVALID_ARGUMENT", "Use the cursor from today's preceding page")
         elif name == "pipeline_events":
             if not isinstance(cursor, dict):
                 raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")
