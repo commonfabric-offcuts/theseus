@@ -248,9 +248,9 @@ export class KeyTree {
     // A control set in a row that is not folded is the row's own, as a card's
     // speech bubble is (docs/decks.md): → gives it the focus before the rows
     // under it, and from it → goes on to them and ← comes back to the row.
-    const control = action === 'right' && row.expanded !== false && setIn(row.el);
-    if (control) {
+    if (action === 'right' && row.expanded !== false && setIn(row.el)) {
       event.preventDefault();
+      const control = setIn(row.el);
       if (this.ringOnMove) this.focusRow(control, true);
       else control.focus({ preventScroll: true });
       return;
