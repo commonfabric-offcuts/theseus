@@ -216,8 +216,9 @@ test('1164 outcome standing waiting light and aggregate questions survive badge 
   assert.equal(f.outcome.standing.text, words); assert.equal(f.outcome.standing.dataset.light, 'waiting');
   assert.equal(f.outcome.waiting.hidden, false); assert.equal(f.outcome.li.getAttribute('data-waiting'), '');
   assert.equal(f.rail.waitingCount.textContent, '3'); assert.equal(f.rail.onlyWaiting.disabled, false);
-  assert.equal(f.outcome.waitingBadge.textContent, '3');
-  assert.equal(f.outcome.balloon.getAttribute('aria-label'), 'Waiting outcome, its page, 3 need you');
+  assert.equal(f.outcome.waitingBadge.textContent, '3 Asks');
+  assert.equal(f.outcome.waitingBadge.getAttribute('title'), '3 Asks waiting on you');
+  assert.equal(f.outcome.balloon.getAttribute('aria-label'), 'Waiting outcome, its page, 3 Asks waiting on you');
   assert.equal(f.outcomesHeader.getAttribute('aria-label'), 'Outcomes, 8 new, 3 waiting on you');
 });
 
@@ -227,14 +228,14 @@ test('1568 the outline repaints the same row for a needs-only change and preserv
   const row = { id: 'camp', workspace_id: 'w1', title: 'Camp', state: 'waiting',
     waiting_on: ['reader'], unread: 1, addressed: 1, wait_counts: { questions: 1, to_accept: 0 } };
   const link = rail.row({ ...row, needs_you: 1 });
-  assert.equal(link.querySelector('.rail-need').textContent, '1', 'an unread Ask counts once');
+  assert.equal(link.querySelector('.rail-need').textContent, 'Ask', 'an unread Ask counts once');
   assert.equal(link.querySelector('.topic-state'), null);
   assert.equal(link.querySelector('.unread-count'), null);
   assert.equal(link.querySelector('.rail-pip').dataset.lands, 'unread');
   assert.equal(landsOnUnread(link, { detail: 0 }), true, 'Return recognizes the painted unread pip');
   assert.equal(landsOnUnread(link, { detail: 1 }), false, 'a pointer must hit the mark');
   assert.equal(rail.row({ ...row, needs_you: 2 }) === link, true);
-  assert.equal(link.querySelector('.rail-need').textContent, '1', 'the named Tell leaves the Ask count alone');
+  assert.equal(link.querySelector('.rail-need').textContent, 'Ask', 'the named Tell leaves the Ask count alone');
   const moves = [];
   rail.open = (...args) => moves.push(args[3]);
   rail.activateTopic = null;
@@ -245,12 +246,12 @@ test('1568 the outline repaints the same row for a needs-only change and preserv
   rail.row({ ...read, needs_you: 1 });
   assert.equal(landsOnUnread(link, { detail: 0 }), false, 'a read Ask has no unread destination');
   assert.equal(link.querySelector('.rail-pip').dataset.lands, undefined, 'a read Ask stays bright without being new');
-  assert.equal(link.querySelector('.rail-need').textContent, '1');
+  assert.equal(link.querySelector('.rail-need').textContent, 'Ask');
   rail.row({ ...read, needs_you: 0, wait_counts: { questions: 0, to_accept: 0 } });
   assert.equal(link.querySelector('.rail-pip'), null, 'the cleared Ask and unread state remove the pip');
   assert.equal(link.querySelector('.rail-need'), null);
   rail.row(read);
-  assert.equal(link.querySelector('.rail-need').textContent, '1', 'an older snapshot falls back to waits');
+  assert.equal(link.querySelector('.rail-need').textContent, 'Ask', 'an older snapshot falls back to waits');
   rail.row({ ...row, state: 'active', waiting_on: [], wait_counts: { questions: 0, to_accept: 0 }, needs_you: 1 });
   assert.equal(link.querySelector('.rail-need'), null, 'a Tell alone has no yellow badge');
   const named = link.querySelector('.rail-pip');
@@ -283,13 +284,17 @@ test('1568 a read Ask on a folded outcome keeps a pip and a gold count independe
   const f = fixture(t, { expanded: false, items: [{ id: 'w1', title: 'One', unread: 0, addressed: 0,
     needs_you: 1, wait_counts: { questions: 1, to_accept: 0 }, light: null }] });
   assert.equal(f.outcome.unreadMark.querySelector('.rail-pip').dataset.lands, undefined);
-  assert.equal(f.outcome.unreadMark.querySelector('.rail-need').textContent, '1');
+  assert.equal(f.outcome.unreadMark.querySelector('.rail-need').textContent, 'Ask');
   assert.equal(f.outcome.waitingBadge.hidden, true);
+  assert.equal(f.outcome.waitingBadge.getAttribute('title'), null);
+  assert.equal(f.outcome.unreadMark.querySelector('.rail-need').getAttribute('title'), '1 Ask waiting on you');
   f.data[0] = { ...f.data[0], needs_you: 2, unread: 1, addressed: 1 };
   f.rail.paint();
   foldedCount(f.outcome, 1, 1);
-  assert.equal(f.outcome.unreadMark.querySelector('.rail-need').textContent, '1');
+  assert.equal(f.outcome.unreadMark.querySelector('.rail-need').textContent, 'Ask');
   assert.equal(f.outcome.waitingBadge.hidden, true);
+  assert.equal(f.outcome.waitingBadge.getAttribute('title'), null);
+  assert.equal(f.outcome.unreadMark.querySelector('.rail-need').getAttribute('title'), '1 Ask waiting on you');
   assert.equal(f.rail.newCount.textContent, '1');
   assert.equal(f.rail.waitingCount.textContent, '1');
 });

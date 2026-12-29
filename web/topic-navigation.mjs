@@ -1,6 +1,6 @@
 import { linkHref, railLink } from './rail-links.mjs';
 import { appendRailClock, clockLines } from './coming-up-clock.mjs';
-import { waitTotal, validWaitCounts, needsYou, waitWords } from './dossier-waits.mjs';
+import { waitTotal, validWaitCounts, needsYou, waitWords, paintAskBadge } from './dossier-waits.mjs';
 import { closingTopics, projectClosingTopics } from './topic-close-projection.mjs';
 import { validCardId } from './card-details.mjs';
 import { currentImages, imageBarrier, uploadWork } from './upload-state.mjs';
@@ -1371,12 +1371,13 @@ export function paintRailMarks(host, item, badges = railBadges(item), waiting = 
   if (!asks && !replies) return;
   const badge = host.ownerDocument.createElement('span');
   badge.className = asks ? 'rail-need' : 'rail-reply';
-  badge.textContent = String(asks || replies);
+  if (asks) paintAskBadge(badge, asks);
+  else badge.textContent = String(replies);
   badge.setAttribute('role', 'img');
-  const questions = asks && (waitTotal(item.wait_counts) === asks ? waitWords(item.wait_counts)
-    : `${asks} question${asks === 1 ? '' : 's'}`);
+  const questions = asks && badge.getAttribute('title');
+  const detail = item.wait_counts?.to_accept && waitTotal(item.wait_counts) === asks && waitWords(item.wait_counts);
   const replyWords = replies && `${replies} ${replies === 1 ? 'reply' : 'replies'} to you`;
-  badge.setAttribute('aria-label', [questions, replyWords].filter(Boolean).join(' · '));
+  badge.setAttribute('aria-label', [questions, detail, replyWords].filter(Boolean).join(' · '));
   if (asks && waiting) badge.dataset.lands = 'waiting';
   else if (!asks && badges.oldest_reply_id) {
     badge.dataset.lands = 'reply';
