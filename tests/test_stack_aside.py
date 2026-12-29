@@ -56,6 +56,21 @@ class AsideCase(StackCase):
         for item in page['items']:
             self.assertEqual(item['stack_position']['root_id'], root)
             self.assertTrue(item['stack_position']['below'])
+            self.assertEqual(item['stack_position']['member_count'], 13)
+
+    def test_archived_position_counts_only_members_visible_to_the_reader(self):
+        self.participation('other-reader', True)
+        root = self.post('Root', actor='owner')
+        reply = self.post('Public reply', reply_to=root)
+        public_through = self.latest()
+        self.post('Private reply', actor='owner', reply_to=root, addressees=['agent-a'], whisper=True)
+        self.assertNotIn('member_count', self.position(root))
+        self.committed(self.aside(root, self.latest()))
+        self.assertEqual(self.position(reply)['member_count'], 3)
+        self.committed(self.aside(root, public_through, actor='other-reader'))
+        self.assertEqual(self.position(reply, 'other-reader')['member_count'], 2)
+        self.committed(self.aside(root, revision=1))
+        self.assertNotIn('member_count', self.position(root))
 
     def test_join_and_split_follow_current_destination_and_old_source_choice(self):
         first, second = self.post('First'), self.post('Second')

@@ -20,15 +20,13 @@ from .contract import READABLE, Refusal, _prefix
 from .delivery import _now_ms
 from .dossier_feed import VisibleWaitDossiers
 from . import outcome_rules, snoozes
-from .work import WORK_WINDOW_MS, work_by_topic
-
-_SCAN_PAGE = 25
+from .work import WORK_WINDOW_MS, work_for_topics
 
 
 class OutcomeLight:
     """Store mixin: the `light` on each `workspaces` item, and the `outcome_light` view."""
 
-    def _light_asks(self, db, actor, workspace_id, *, snoozed=()):
+    def _light_asks(self, db, actor, workspace_id, *, snoozed=(), batch=None):
         rows = db.execute("SELECT t.id,t.kind,t.workspace_id,substr(CAST(t.title AS BLOB),1,1025) AS title_prefix,q.said,q.ask_message_id,q.state_ms,t.state_by "
                           "FROM topic_waiting q INDEXED BY reader_waiting CROSS JOIN topics t ON t.id=q.topic_id "
                           "JOIN workspaces w ON w.id=t.workspace_id "
@@ -39,8 +37,12 @@ class OutcomeLight:
         for row in rows:
             title, truncated = _prefix(row["title_prefix"])
             place = {"topic_id": row["id"], "title": title, "title_truncated": truncated}
-            questions = (self._waiting_asks(db, row, actor, visibility=visibility, snoozed=snoozed)
-                         if row["ask_message_id"] is not None else [])
+            if batch is not None:
+                questions = [{"message_id": ask["id"], "by": ask["author_id"], "since_ms": ask["sent_ms"]}
+                             for ask in batch.asks.get(row["id"], ())]
+            else:
+                questions = (self._waiting_asks(db, row, actor, visibility=visibility, snoozed=snoozed)
+                             if row["ask_message_id"] is not None else [])
             asks.extend(dict(place, message_id=ask["message_id"], by=ask["by"], ms=ask["since_ms"]) for ask in questions)
             # A said wait keeps its old topic-only target only when no message asks.
             if row["said"] and not questions:
@@ -49,8 +51,7 @@ class OutcomeLight:
 
     def _light_topics(self, db, actor, rows):
         """[{topic_id, title, activity_ms, work}] for topic rows, with each one's work for this reader."""
-        waits = self._waits_by_topic(db, [row["id"] for row in rows])
-        work = work_by_topic(db, waits, actor)
+        work = work_for_topics(db, [row["id"] for row in rows], actor)
         topics = []
         for row in rows:
             title, truncated = _prefix(row["title_prefix"])
@@ -58,27 +59,19 @@ class OutcomeLight:
                            "activity_ms": row["activity_ms"], "work": work[row["id"]]})
         return topics
 
-    def _light_open_rows(self, db, workspace_id, after=None, limit=_SCAN_PAGE):
-        return db.execute("SELECT id,activity_ms,substr(CAST(title AS BLOB),1,1025) AS title_prefix FROM topics "
-                          "INDEXED BY workspace_topic_order WHERE workspace_id=? AND archived=0 AND (state='done')=0"
-                          + (" AND (activity_ms,id)<(?,?)" if after else "") + " ORDER BY activity_ms DESC,id DESC LIMIT ?",
-                          (workspace_id,) + (tuple(after) if after else ()) + (limit,)).fetchall()
-
     def _light_reads(self, db, actor, workspace, now):
         """(talk, waits, has_topics, last) for this reader."""
         workspace_id = workspace["id"]
-        # The open topics active in the last hour, then on past the window only
-        # while nothing is being worked on, for when something was last seen.
-        talk, scanned, after, last, capped = [], 0, None, None, False
-        while True:
-            rows = self._light_open_rows(db, workspace_id, after)
-            if not rows:
-                break
-            in_window = [row for row in rows if now - row["activity_ms"] <= WORK_WINDOW_MS]
-            talk += self._light_topics(db, actor, in_window)
-            if len(in_window) < len(rows):
-                break
-            after = (rows[-1]["activity_ms"], rows[-1]["id"])
+        # Read the indexed work window together. Only an idle light needs
+        # older activity, and then only up to the scan cap plus one witness.
+        open_rows = ("SELECT id,activity_ms,substr(CAST(title AS BLOB),1,1025) AS title_prefix "
+                     "FROM topics INDEXED BY workspace_topic_order "
+                     "WHERE workspace_id=? AND archived=0 AND (state='done')=0 ")
+        cutoff = now - WORK_WINDOW_MS
+        rows = db.execute(open_rows + "AND activity_ms>=? ORDER BY activity_ms DESC,id DESC",
+                          (workspace_id, cutoff)).fetchall()
+        talk = self._light_topics(db, actor, rows)
+        last = None
         wait_rows = db.execute("SELECT t.id,t.activity_ms,substr(CAST(t.title AS BLOB),1,1025) AS title_prefix FROM topics t "
                                "WHERE t.id IN (SELECT DISTINCT q.topic_id FROM topic_waiting q CROSS JOIN topics w ON w.id=q.topic_id "
                                "WHERE w.workspace_id=? AND w.archived=0 AND w.state<>'done') ORDER BY t.activity_ms DESC,t.id DESC",
@@ -100,40 +93,31 @@ class OutcomeLight:
                 consider(topic)
             # activity_ms is never older than any post, turn or state change in a
             # topic, so a topic not newer than the best found holds nothing newer.
-            after = (talk[-1]["activity_ms"], talk[-1]["topic_id"]) if talk else None
-            stop = False
-            while not stop:
-                rows = self._light_open_rows(db, workspace_id, after)
-                if not rows:
+            rows = db.execute(open_rows + "AND activity_ms<? ORDER BY activity_ms DESC,id DESC LIMIT ?",
+                              (workspace_id, cutoff, outcome_rules.LAST_SCAN_MAX + 1)).fetchall()
+            for scanned, topic in enumerate(self._light_topics(db, actor, rows)):
+                if last is not None and topic["activity_ms"] <= last["ms"]:
                     break
-                for topic in self._light_topics(db, actor, rows):
-                    if last is not None and topic["activity_ms"] <= last["ms"]:
-                        stop = True
-                        break
-                    if scanned >= outcome_rules.LAST_SCAN_MAX:
-                        capped = stop = True
-                        break
-                    scanned += 1
-                    consider(topic)
-                after = (rows[-1]["activity_ms"], rows[-1]["id"])
-            # A scan that stopped on its cap may have missed something newer.
-            if capped:
-                last = None
+                if scanned >= outcome_rules.LAST_SCAN_MAX:
+                    # The cap may have hidden a newer observation.
+                    last = None
+                    break
+                consider(topic)
         return talk, waits, has_topics, last
 
     def _pipeline_facts(self, db, actor, workspace_id):
         """None while the outcome's pipeline is off; else its Now items with their work (pipeline.py)."""
         return self._pipeline_light_facts(db, actor, workspace_id)
 
-    def _outcome_stands(self, db, actor, workspace, *, snoozed=None):
+    def _outcome_stands(self, db, actor, workspace, *, snoozed=None, batch=None):
         """The whole of where the outcome stands for this reader: light, lead, facts and also."""
         now = _now_ms()
         # The questions are read first and alone, so a failure elsewhere never hides them; with them the
         # asks among them that hold a piece or a release (item 259), by the rule that clears every ask.
         if snoozed is None:
             snoozed = snoozes.read(db, actor).active
-        asks = self._light_asks(db, actor, workspace["id"], snoozed=snoozed)
-        blocking = self._blocking_on(db, actor, workspace["id"])
+        asks = self._light_asks(db, actor, workspace["id"], snoozed=snoozed, batch=batch)
+        blocking = self._blocking_on(db, actor, workspace["id"]) if batch is None else batch.light_blockers()
         try:
             pipeline = self._pipeline_facts(db, actor, workspace["id"])
             done_facts = self._done_facts(db, workspace["id"])

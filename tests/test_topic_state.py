@@ -214,8 +214,8 @@ class TopicStateCase(fixtures.ReaderCase):
                     statements.append((sql, values))
                 return self.db.execute(sql, values)
 
-        def connect(path):
-            db, facts = original(path)
+        def connect(path, **kwargs):
+            db, facts = original(path, **kwargs)
             return Connection(db), facts
         with mock.patch.object(store_module, "_connect", connect):
             answer = self.store.view(actor, "attention", {})

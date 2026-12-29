@@ -44,6 +44,32 @@ const MEASURE = W => `(W=>{
     outside:[...rects,...blocks,...words].filter(r=>r.x<-.5||r.right>W+.5).map(r=>r.name),
     promptSideways:pre&&shown(pre)?pre.scrollWidth-pre.clientWidth:0}})(${W})`;
 
+// Creation moves its footer from the draft to the confirmed agent's card.
+// Only measure that invitation. Never use textarea contents to name a box.
+function measureCreation(scope, width) {
+  const root = document.querySelector(scope);
+  // Contents of closed Advanced details can have layout boxes beneath
+  // the footer. Measure only painted elements, including the summary.
+  const shown = e => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && e.getClientRects().length;
+  const boxes = selector => [...root.querySelectorAll(selector)].filter(shown).map(e => {
+    const { x, y, width: w, height: h, right, bottom } = e.getBoundingClientRect();
+    return { name: e.id || e.className || e.tagName, x, y, w, h, right, bottom };
+  });
+  const rects = boxes('button,input,select,textarea,summary,a[href]');
+  const words = boxes('.agent-creation-tag,.agent-creation-heading,.agent-creation-note,.agent-creation-state');
+  const blocks = boxes('.agent-creation-fields,.agent-creation-actions,.agent-creation-sign-in,.agent-creation-head');
+  const overlaps = [], items = [...rects, ...words];
+  for (const [i, a] of items.entries()) for (const b of items.slice(i + 1)) {
+    if (a.x < b.right - .5 && b.x < a.right - .5 && a.y < b.bottom - .5 && b.y < a.bottom - .5)
+      overlaps.push(a.name + ' over ' + b.name);
+  }
+  const prompt = root.querySelector('textarea[aria-label="Sign-in prompt"]');
+  return { rects, overlaps, hasPrivatePrompt: Boolean(prompt?.value),
+    sideways: Math.max(innerWidth, document.documentElement.scrollWidth, root.getBoundingClientRect().right) - width,
+    outside: [...items, ...blocks].filter(r => r.x < -.5 || r.right > width + .5).map(r => r.name),
+    promptSideways: prompt && shown(prompt) ? prompt.scrollWidth - prompt.clientWidth : 0 };
+}
+
 export async function teamInviteChecks({ check, page, until, control, view, facts, shot }) {
   const quiet = async (p, expression) => { try { return await p.evaluate(expression); } catch { return false; } };
   const visible = (p, selector) => quiet(p, `(e=>Boolean(e)&&e.getClientRects().length>0)(document.querySelector(${JSON.stringify(selector)}))`);
@@ -101,23 +127,26 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
   // The state as it is drawn now, at every phone width by touch and on a laptop, in light and dark: nothing
   // scrolls sideways or reaches past the screen, no control covers another, the prompt wraps, and by touch
   // every control is at least 44px each way. Shots go to the evidence (the pull request's screenshots).
-  const fits = async (p, state) => {
+  const fits = async (p, state, creation = null) => {
     const found = [];
     for (const [width, height, touch] of [...PHONES.map(([w, h]) => [w, h, true]), [1440, 900, false]]) {
       if (touch) await phone(p, width, height); else await laptop(p);
       for (const scheme of ['light', 'dark']) {
         await theme(p, scheme);
-        await p.evaluate(`document.querySelector('#outcome-team').scrollIntoView({block:'start'})`);
+        await p.evaluate(`document.querySelector(${JSON.stringify(creation?.scope ?? '#outcome-team')}).scrollIntoView({block:'start'})`);
         await painted(p);
-        const m = await p.evaluate(MEASURE(width));
+        const m = await p.evaluate(creation ? `(${measureCreation})(${JSON.stringify(creation.scope)},${width})` : MEASURE(width));
         const where = `${state} at ${width} ${scheme}`;
+        if (creation) await creation.check(where);
         if (m.sideways > 0) found.push(`${where}: the page scrolls sideways by ${m.sideways}px`);
         if (m.outside.length) found.push(`${where}: past the screen: ${m.outside.join(', ')}`);
         if (m.overlaps.length) found.push(`${where}: ${m.overlaps.join('; ')}`);
         if (m.promptSideways > 0) found.push(`${where}: the prompt scrolls sideways by ${m.promptSideways}px`);
         if (touch) for (const r of m.rects) if (r.w < 43.5 || r.h < 43.5) found.push(`${where}: ${r.name} is ${r.w.toFixed(0)}×${r.h.toFixed(0)}, under 44px to touch`);
         if (!m.rects.length) found.push(`${where}: nothing of the invite is drawn`);
-        if ([320, 390, 1440].includes(width)) await shot(p, `invite-${state.replace(/[^a-z0-9]+/gi, '-')}-${width}-${scheme}`);
+        // Still measure wrapping and selection at every size. Keep the
+        // sign-in prompt out of screenshots as well as assertion logs.
+        if (!m.hasPrivatePrompt && [320, 390, 1440].includes(width)) await shot(p, `invite-${state.replace(/[^a-z0-9]+/gi, '-')}-${width}-${scheme}`);
       }
     }
     await theme(p, 'light'); await laptop(p); await painted(p);
@@ -179,45 +208,199 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     assert.deepEqual(p.errors, []);
   });
 
+  // Only the four managed scenarios use these helpers. The handoff and
+  // fresh-tab recovery cases keep their separate diagnostic paths.
+  const creationVisible = (p, selector) => p.evaluate(`document.querySelector(${JSON.stringify(selector)})
+    ?.checkVisibility({visibilityProperty:true, opacityProperty:true}) ?? false`);
+  const draft = '[data-agent-draft]';
+  const nameField = draft + ' input[aria-label="Agent name"]';
+  const nameNote = draft + ' #agent-creation-name-note[role=status]';
+  const submit = '.agent-creation-submit';
+  const setup = id => `[data-creation-setup][data-team-actor="${id}"]`;
+  const footer = id => setup(id) + ' > .agent-creation-footer';
+  const signIn = 'textarea[aria-label="Sign-in prompt"]';
+  const noPrompt = async p => {
+    assert.equal(await p.evaluate(`[...document.querySelectorAll('${signIn}')].some(n => n.value || n.getClientRects().length)`),
+      false, 'no prompt before recovery');
+  };
+  const typeName = async (p, name) => {
+    await press(p, nameField);
+    await p.key('a', 4);
+    await p.send('Input.insertText', { text: name });
+    assert.equal(await p.evaluate(`document.activeElement === document.querySelector(${JSON.stringify(nameField)}) &&
+      document.activeElement.value === ${JSON.stringify(name)}`), true);
+    await until(() => creationVisible(p, draft + ' button[type=submit].agent-creation-submit:enabled'), 'Create is enabled');
+    assert.equal(await text(p, draft + ' ' + submit), 'Create');
+  };
+  const startCreation = async (p, workspace, name) => {
+    const { conversation } = await view('conversation', { workspace_id: workspace });
+    const add = '#outcome-team #team-people > .chips > .add-chip';
+    const opener = '#team-people .people-chips > button.choice-chip:not([data-id]):not(#add-headless-seat)';
+    await until(() => creationVisible(p, add), 'the owner can add to this outcome');
+    await press(p, add);
+    await until(() => creationVisible(p, opener), 'the outcome offers agent creation');
+    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll(${JSON.stringify(opener)})].map(n => n.textContent)`), ['+ New agent']);
+    await press(p, opener);
+    // New outcomes have a conversation. Team resolves to its Agents view.
+    await until(() => creationVisible(p, `${draft} [data-outcome="${workspace}"][aria-pressed=true]`), 'the intended outcome is selected');
+    assert.equal(await p.evaluate('location.search'), '?' + new URLSearchParams({ topic: conversation.topic_id, view: 'agents' }));
+    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('[data-agent-draft] [data-outcome][aria-pressed=true]')]
+      .map(n => n.dataset.outcome)`), [workspace]);
+    const harness = draft + ' button[data-program="claude-code"]';
+    assert.equal(await text(p, harness), 'Claude Code');
+    await press(p, harness);
+    await until(() => creationVisible(p, harness + '[aria-pressed=true]'), 'local Claude Code is selected');
+    await typeName(p, name);
+  };
+  const invitation = (p, workspace, name, count = 1) => {
+    assert.equal(p.calls.some(c => c.payload?.kind === 'workspace.hosted_seat_add'), false);
+    const requests = invites(p);
+    assert.equal(requests.length, count, 'exact invitation count');
+    const last = requests.at(-1);
+    assert.deepEqual(last.target, { workspace_id: workspace });
+    assert.deepEqual(last.args, { name, harness: 'claude-code', setup: { roles: [], prompt: '' } });
+    assert.ok(last.operation_id);
+    return last;
+  };
+  const replay = async (p, retry, first) => {
+    await press(p, retry);
+    await until(() => invites(p).length >= 2, 'Continue submits the saved invitation');
+    // A different operation may never return a prompt. Check the request first.
+    assert.deepEqual(invites(p)[1], first, 'Continue replays the original invitation');
+  };
+  const registered = async (p, workspace, id, name) => {
+    const agents = (await view('actors', { kind: 'agent' })).items;
+    const members = (await view('workspace_members', { workspace_id: workspace })).items;
+    assert.deepEqual(agents.filter(a => a.id === id || a.name === name).map(a => [a.id, a.name]), [[id, name]]);
+    assert.deepEqual(members.filter(a => a.actor_id === id || a.name === name).map(a => [a.actor_id, a.name, a.kind]),
+      [[id, name, 'agent']], 'one team membership');
+    // The temporary setup card has a plain label. Wait for the actual
+    // roster card with its interactive name, including after a lost reply.
+    await until(() => p.evaluate(`(()=>{
+      const cards=document.querySelectorAll(${JSON.stringify(`.team-card[data-team-actor="${id}"]`)});
+      const title=cards[0]?.querySelector('.agent-card-header button.pill-name');
+      return cards.length===1 && title?.checkVisibility({visibilityProperty:true, opacityProperty:true}) && title.textContent===${JSON.stringify(name)};
+    })()`), 'the team shows one roster card for the invited agent');
+  };
+  const promptReady = async (p, workspace, id, name) => {
+    const prompt = footer(id) + ' ' + signIn;
+    await until(() => creationVisible(p, prompt), 'the confirmed agent shows its sign-in prompt');
+    const status = footer(id) + ' .agent-creation-state';
+    await until(async () => await creationVisible(p, status) && await text(p, status) === 'Waiting for it to sign in…',
+      'creation finished and is waiting for sign-in');
+    assert.equal(await p.evaluate(`(field => field.readOnly && field.value.includes(${JSON.stringify('You are ' + name + '. You run in Claude Code.')}) &&
+      field.value.includes(${JSON.stringify('Your Theseus ID is ' + id + ';')}) &&
+      field.value.includes(${JSON.stringify('/' + id + '.profile.json. It is private:')}))(document.querySelector(${JSON.stringify(prompt)}))`),
+      true, 'read-only prompt identifies this agent, harness and private profile');
+    await registered(p, workspace, id, name);
+    assert.deepEqual((await files()).filter(f => f.actor === id || f.name === id + '.profile.json'),
+      [{ actor: id, name: id + '.profile.json', mode: '0o600', regular: true, mine: true }]);
+    return prompt;
+  };
+  const checkRetry = async (p, id, message) => {
+    const scope = footer(id), retry = scope + ' ' + submit + ':enabled';
+    const status = scope + ' .agent-creation-state[role=status][data-phase=error]';
+    await until(async () => await creationVisible(p, status) && await creationVisible(p, retry), 'the confirmed setup explains how to continue');
+    const check = async where => {
+      assert.equal(await text(p, status), message, where);
+      assert.equal(await creationVisible(p, status), true, where);
+      assert.equal(await creationVisible(p, retry), true, where);
+      assert.equal(await text(p, retry), 'Continue creation', where);
+      await noPrompt(p);
+    };
+    await check('retry available');
+    return { scope, retry, check };
+  };
+
   await check('forms invite a copy the browser refuses says so plainly and selects the prompt to copy by hand', async () => {
     const workspace = await outcome('Invite, copy refused');
     const p = await open('invite-copy-refused', workspace);
-    await openLine(p); await type(p, 'Copy tester'); await p.key('Enter');
-    await until(() => visible(p, '#invite-prompt-text'), 'the prompt shows');
-    await p.evaluate(`Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async()=>{throw new DOMException('Write permission denied.','NotAllowedError')}})`);
-    await press(p, '#team-invite .invite-copy');
-    await until(async () => (await text(p, '#team-invite .invite-copied')) === 'Copying was refused here. The prompt is selected: copy it with your keyboard or menu.', 'the refusal in plain words');
-    assert.equal(await p.evaluate('getSelection().toString()'), await text(p, '#invite-prompt-text'), 'the whole prompt is selected');
-    await fits(p, 'copy refused');
-    assert.equal(await text(p, '#team-invite .invite-copied'), 'Copying was refused here. The prompt is selected: copy it with your keyboard or menu.', 'still said at every width');
+    const id = 'copy-tester', name = 'Copy tester';
+    await startCreation(p, workspace, name);
+    await p.key('Enter');
+    const prompt = await promptReady(p, workspace, id, name);
+    const scope = footer(id), sign = scope + ' .agent-creation-sign-in';
+    const copy = sign + ' > button', note = sign + ' > .agent-creation-note[role=status]';
+    const refusal = 'Copying was refused here. The prompt is selected: copy it with your keyboard or menu.';
+    assert.equal(await text(p, copy), 'Copy');
+    // Keep the private prompt in the page, including on assertion failures.
+    await p.evaluate(`(() => {
+      window.inviteCopyAttempts = [];
+      Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async value => {
+        window.inviteCopyAttempts.push(value === document.querySelector(${JSON.stringify(prompt)}).value);
+        throw new DOMException('Write permission denied.', 'NotAllowedError');
+      } });
+    })()`);
+    try {
+      // The footer moves onto the roster card. Wait for the native click
+      // point to be reachable after paint, then make exactly one attempt.
+      await until(async () => {
+        await p.evaluate(`document.querySelector(${JSON.stringify(copy)})?.scrollIntoView({block:'center',behavior:'instant'})`);
+        await painted(p);
+        return p.evaluate(`(button => {
+          if (!button) return false;
+          const r = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(r.x + Math.min(12, r.width / 2), r.y + Math.min(12, r.height / 2)));
+        })(document.querySelector(${JSON.stringify(copy)}))`);
+      }, 'Copy is reachable on the confirmed card');
+      await p.point(copy);
+      await until(async () => await text(p, note) === refusal, 'the refusal in plain words');
+      assert.deepEqual(await p.evaluate('window.inviteCopyAttempts'), [true], 'one attempt with this prompt');
+    } finally {
+      await p.evaluate('(() => { delete navigator.clipboard.writeText; delete window.inviteCopyAttempts; })()');
+    }
+    const selected = async where => {
+      assert.equal(await creationVisible(p, note), true, 'the copy refusal is visible at ' + where);
+      assert.equal(await text(p, note), refusal, where);
+      assert.equal(await creationVisible(p, copy), true, where);
+      assert.equal(await creationVisible(p, prompt), true, where);
+      assert.equal(await p.evaluate(`(field => document.activeElement === field && field.readOnly && field.value.length > 0 &&
+        field.selectionStart === 0 && field.selectionEnd === field.value.length)(document.querySelector(${JSON.stringify(prompt)}))`), true, where);
+    };
+    await selected('the complete prompt is selected for manual copy');
+    await fits(p, 'copy refused', { scope, check: selected });
+    invitation(p, workspace, name);
     assert.deepEqual(p.errors, []);
   });
 
   await check('forms invite a taken name is refused in plain words, the name kept and selected to change in place, and no file is written', async () => {
     const workspace = await outcome('Invite, a taken name');
     const p = await open('invite-taken', workspace);
-    const before = await files();
-    await openLine(p); await type(p, 'Fixture Notebook Agent');
-    const sent = p.calls.length;
+    const name = 'Fixture Notebook Agent';
+    const roster = async () => ({
+      agents: (await view('actors', { kind: 'agent' })).items.map(a => [a.id, a.name]),
+      members: (await view('workspace_members', { workspace_id: workspace })).items.map(a => [a.actor_id, a.name]),
+    });
+    const before = await files(), people = await roster();
+    await startCreation(p, workspace, name);
     await p.key('Enter');
-    // The refusal names who has the name, as Core knows them (item 525): the fixture's agent is called by its ID.
-    const refusal = 'There is already someone called fixture-notebook-agent here. Choose another name, such as Fixture Notebook Agent 2.';
-    await until(async () => (await said(p)) === refusal, 'the refusal in plain words');
-    assert.equal(invites(p, sent).length, 1);
-    assert.deepEqual(await p.evaluate(`(i=>[document.activeElement===i,i.value,i.selectionStart,i.selectionEnd,i.readOnly])(document.querySelector('#invite-agent-name'))`),
-      [true, 'Fixture Notebook Agent', 0, 'Fixture Notebook Agent'.length, false], 'the name is kept, focused and selected');
-    assert.equal(await visible(p, '#invite-prompt-text'), false, 'no prompt');
+    const refusal = '“Fixture Notebook Agent” is taken. Pick another name.';
+    await until(async () => await text(p, nameNote) === refusal, 'the refusal beside the name');
+    const first = invitation(p, workspace, name);
+    const receipt = await view('operation', { operation_id: first.operation_id });
+    assert.deepEqual([receipt.recorded, receipt.status, receipt.error.code, receipt.error.message],
+      [true, 'rejected', 'NAME_TAKEN', 'There is already someone called fixture-notebook-agent here. Choose another name, such as Fixture Notebook Agent 2.']);
+    const refused = async where => {
+      assert.equal(await creationVisible(p, nameNote), true, 'the name refusal is visible at ' + where);
+      assert.equal(await creationVisible(p, nameField), true, where);
+      assert.equal(await text(p, nameNote), refusal, where);
+      assert.deepEqual(await p.evaluate(`(i => [document.activeElement === i, i.value, i.selectionStart, i.selectionEnd,
+        i.readOnly, i.getAttribute('aria-invalid')])(document.querySelector(${JSON.stringify(nameField)}))`),
+        [true, name, 0, name.length, false, 'true'], where);
+      await noPrompt(p);
+    };
+    await refused('the name is kept, focused and selected');
+    await fits(p, 'a taken name', { scope: draft, check: refused });
     assert.deepEqual(await files(), before, 'no sign-in file');
-    await fits(p, 'a taken name');
-    // Typing over the selection is the recovery: the next Return is a new invitation.
-    await p.point('#invite-agent-name'); await p.key('a', 4);
+    assert.deepEqual(await roster(), people, 'no new agent or membership');
+    // Type straight over the selection. Re-focusing or selecting here could hide a broken recovery.
     await p.send('Input.insertText', { text: 'Second scribe' });
-    assert.equal(await said(p), '', 'typing clears the refusal');
+    assert.equal(await text(p, nameNote), '', 'typing clears the refusal');
+    assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(nameField)}).hasAttribute('aria-invalid')`), false);
     await p.key('Enter');
-    await until(() => visible(p, '#invite-prompt-text'), 'the prompt shows');
-    const [first, second] = invites(p, sent);
-    assert.notEqual(second.operation_id, first.operation_id);
-    assert.deepEqual(second.args, { name: 'Second scribe', harness: 'claude-code' });
+    await promptReady(p, workspace, 'second-scribe', 'Second scribe');
+    const second = invitation(p, workspace, 'Second scribe', 2);
+    assert.notEqual(second.operation_id, first.operation_id, 'the new name starts another invitation');
     assert.deepEqual(p.errors, []);
   });
 
@@ -269,58 +452,68 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
   await check('forms invite while the invitation is out the line says Inviting… and a second Return sends nothing; an answer lost then sends the same invitation, which Core takes once', async () => {
     const workspace = await outcome('Invite, a lost answer');
     const p = await open('invite-lost', workspace);
-    await openLine(p); await type(p, 'Patient helper');
+    const id = 'patient-helper', name = 'Patient helper';
+    await startCreation(p, workspace, name);
     let hold = true;
     p.intercept(payload => payload?.kind === 'workspace.agent_invite' && hold && !(hold = false));
-    const sent = p.calls.length;
     await p.key('Enter');
     await until(() => p.held.some(entry => entry.payload?.kind === 'workspace.agent_invite'), 'the answer is held');
-    assert.equal(await said(p), 'Inviting…');
-    assert.deepEqual(await p.evaluate(`(i=>[i.readOnly,i.getAttribute('aria-busy')])(document.querySelector('#invite-agent-name'))`), [true, 'true'], 'the name cannot change while it is out');
+    const first = invitation(p, workspace, name);
+    const working = async where => {
+      const status = draft + ' .agent-creation-state[role=status][data-phase=working]';
+      assert.equal(await creationVisible(p, status), true, where);
+      assert.equal(await text(p, status), 'Creating the invitation…', where);
+      assert.equal(await creationVisible(p, draft + ' ' + submit + ':disabled'), true, where);
+      assert.equal(await creationVisible(p, draft + ' fieldset:disabled'), true, where);
+      assert.equal(await creationVisible(p, nameField), true, where);
+      assert.deepEqual(await p.evaluate(`(i => [document.activeElement === i, i.readOnly, i.value])
+        (document.querySelector(${JSON.stringify(nameField)}))`), [true, true, name], where);
+      await noPrompt(p);
+    };
+    await working('the invitation is pending');
     await p.key('Enter');
-    assert.equal(invites(p, sent).length, 1, 'a second Return sends nothing');
-    await fits(p, 'inviting');
+    await fits(p, 'inviting', { scope: draft, check: working });
+    assert.deepEqual(invitation(p, workspace, name), first, 'a second Return sends nothing');
+    // The reply is lost after commit. Operation lookup confirms the agent
+    // but cannot supply the private prompt attached to the command response.
     await p.fail(p.held.splice(0, 1)[0]);
-    await until(async () => (await said(p))?.startsWith('Not confirmed: '), 'the lost answer is said');
-    assert.ok((await said(p)).endsWith(' Press Return to try once more.'));
-    assert.equal(await p.evaluate(`document.querySelector('#invite-agent-name').value`), 'Patient helper', 'the name is kept');
-    await fits(p, 'a lost answer');
-    assert.ok((await said(p)).endsWith(' Press Return to try once more.'), 'still said at every width');
-    assert.equal(await focused(p), 'invite-agent-name', 'the focus stays on the name, so Return tries once more');
-    await p.key('Enter');
-    await until(() => visible(p, '#invite-prompt-text'), 'the prompt shows');
-    // Every request has its answer by now: the held one and the one Return sent again, so the second Return
-    // pressed while the first was out sent nothing (a request still on its way is not seen when that is pressed).
-    const [first, second, ...more] = invites(p, sent);
-    assert.deepEqual(more, [], 'the Return pressed while the invitation was out sent nothing');
-    assert.deepEqual(second, first, 'the very same invitation');
-    const written = (await files()).filter(file => file.actor === 'patient-helper');
-    assert.deepEqual(written.map(file => file.mode), ['0o600'], 'one sign-in file');
-    assert.equal((await view('workspace_members', { workspace_id: workspace })).items.filter(item => item.actor_id === 'patient-helper').length, 1);
+    const recovery = await checkRetry(p, id, 'The agent was added. Retry the saved request to write its sign-in file.');
+    assert.ok(p.calls.some(({ payload }) => payload?.name === 'operation' && payload.args?.operation_id === first.operation_id));
+    await registered(p, workspace, id, name);
+    assert.deepEqual((await files()).filter(f => f.actor === id).map(f => f.mode), ['0o600']);
+    await fits(p, 'a lost answer', recovery);
+    assert.deepEqual(invitation(p, workspace, name), first, 'no automatic second invitation');
+    await replay(p, recovery.retry, first);
+    await promptReady(p, workspace, id, name);
+    assert.deepEqual(invitation(p, workspace, name, 2), first, 'Continue sends exactly the saved invitation');
     assert.deepEqual(p.errors, []);
   });
 
   await check('forms invite a sign-in file that could not be written says so with Try again, which writes it with the same invitation', async () => {
     const workspace = await outcome('Invite, a file not written');
     const p = await open('invite-not-written', workspace);
-    await openLine(p); await type(p, 'Quiet helper');
+    const id = 'quiet-helper', name = 'Quiet helper', before = await files();
+    await startCreation(p, workspace, name);
     await control({ method: 'sign_in_folder', writable: false });
     try {
-      const sent = p.calls.length;
       await p.key('Enter');
-      await until(async () => (await said(p))?.startsWith('Quiet helper is on the team, but its sign-in file could not be written in '), 'the file not written is said');
-      assert.ok((await said(p)).endsWith('Try again: the same invitation writes it, and nothing else is repeated.Try again'), await said(p));
-      assert.equal(await focused(p), 'text-action invite-retry', 'the focus is on Try again');
-      await until(async () => (await teamNames(p)).includes('Quiet helper'), 'the agent is on the team already');
-      assert.equal(await visible(p, '#invite-prompt-text'), false, 'no prompt without its sign-in file');
-      assert.equal((await files()).some(file => file.actor === 'quiet-helper'), false);
-      await fits(p, 'not written, Try again');
+      const message = await until(async () => {
+        const words = await text(p, footer(id) + ' .agent-creation-state[data-phase=error]');
+        return words?.startsWith('Quiet helper is on the team, but its sign-in file could not be written in ') && words;
+      }, 'the unwritten file is explained on this agent’s card');
+      assert.ok(message.endsWith('. Try again: the same invitation writes it, and nothing else is repeated.'));
+      const recovery = await checkRetry(p, id, message);
+      const first = invitation(p, workspace, name);
+      const prior = await view('operation', { operation_id: first.operation_id });
+      assert.deepEqual([prior.status, prior.recorded, prior.result.agent.id], ['committed', true, id]);
+      await registered(p, workspace, id, name);
+      assert.equal(await p.evaluate(`document.activeElement.matches(${JSON.stringify(setup(id))})`), true, 'focus follows the confirmed agent');
+      assert.deepEqual(await files(), before, 'no file was written');
+      await fits(p, 'not written, Try again', recovery);
       await control({ method: 'sign_in_folder', writable: true });
-      await press(p, '#team-invite .invite-retry');
-      await until(() => visible(p, '#invite-prompt-text'), 'Try again writes it and the prompt shows');
-      const [first, second] = invites(p, sent);
-      assert.deepEqual(second, first, 'the same invitation, which Core answers from its record');
-      assert.deepEqual((await files()).filter(file => file.actor === 'quiet-helper').map(file => [file.name, file.mode]), [['quiet-helper.profile.json', '0o600']]);
+      await replay(p, recovery.retry, first);
+      await promptReady(p, workspace, id, name);
+      assert.deepEqual(invitation(p, workspace, name, 2), first, 'the saved invitation writes the file');
       assert.deepEqual(p.errors, []);
     } finally {
       await control({ method: 'sign_in_folder', writable: true });

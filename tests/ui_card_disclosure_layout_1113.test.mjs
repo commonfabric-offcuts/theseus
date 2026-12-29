@@ -170,3 +170,30 @@ test('1113 explicit close releases document scroll, window resize and font liste
   f.controller.close();assert.equal(f.abort.signal.aborted,false);calls=0;dispatch();
   assert.equal(calls,0,'explicit close must remove listeners without waiting on the parent');f.abort.abort();
 });
+
+test('an expanded card keeps the sheet and page at their current scroll positions through measurement', () => {
+  const f = fixture({count: 1}), entry = f.entries[0];
+  f.controller.mount();
+  f.visible(0);
+  f.flush();
+  entry.button.listeners.click({stopPropagation() {}});
+  const page = {}, sheet = {parentElement: page};
+  entry.row.parentElement = sheet;
+  // Reading clamped geometry makes a short list lose its scroll range.
+  // A second frame must respect a new position chosen by the reader.
+  entry.words.getClientRects = () => {
+    assert.equal(entry.words.classList.contains('deck-expanded'), false);
+    sheet.scrollTop = page.scrollTop = 0;
+    return [{}];
+  };
+  for (const top of [138, 211]) {
+    sheet.scrollTop = top;
+    page.scrollTop = 503;
+    f.controller.refresh();
+    f.flush();
+    assert.equal(sheet.scrollTop, top);
+    assert.equal(page.scrollTop, 503);
+    assert.equal(entry.words.classList.contains('deck-expanded'), true);
+  }
+  f.abort.abort();
+});

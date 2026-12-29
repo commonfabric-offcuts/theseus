@@ -78,7 +78,8 @@ for (const folder of [null, 'plan']) test('1635 live ' + (folder ?? 'root') + ' 
   const paint = () => { OutlineRail.prototype.updateCurrentRows.call(outline); f.flush(); };
   paint();
   const link = f.rail.links.get('t');
-  assert.equal(link.querySelector('.rail-need').textContent, '1');
+  assert.equal(link.querySelector('.rail-need').textContent, 'Ask');
+  assert.equal(link.querySelector('.rail-need').getAttribute('title'), '1 Ask waiting on you');
   current = { ...current, wait_counts_at: 11, wait_counts: counts(0), asks: waiting.asks };
   paint();
   assert.equal(link.querySelector('.rail-need'), null);

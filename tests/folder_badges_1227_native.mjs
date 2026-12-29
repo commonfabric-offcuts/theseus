@@ -68,7 +68,7 @@ try {
     try {
       await context.addInitScript(({ instance, actor, look }) => {
         localStorage.setItem('theseus-look', look);
-        localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
+        sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
       }, { instance, actor, look });
       const page = await context.newPage();
       page.on('pageerror', error => report.pageErrors.push({ label, message: error.message }));

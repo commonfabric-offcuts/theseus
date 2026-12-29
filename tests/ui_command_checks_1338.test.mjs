@@ -37,6 +37,85 @@ function fixture(fetcher) {
   return { api, host, calls, stale, doc };
 }
 
+test('1829 automatic reads check twice without mounting or retaining a notice, even beside a manual check', async () => {
+  const manual = request('topic.read_through', 'rail'), auto = request('topic.read_through', 'seen');
+  const { api, host, calls } = fixture(data => {
+    if (data.kind || data.args.operation_id === 'seen') return missing();
+    return response(receipt(manual));
+  });
+  const row = api.commandChecks.waiting(manual);
+  const append = host.append.bind(host);
+  host.append = () => assert.fail('no transient notice either');
+  await assert.rejects(api.command(auto, { automaticRead: () => true }), error => error.checking);
+  assert.deepEqual(calls, [auto, ...Array(2).fill({ name: 'operation', args: { operation_id: 'seen' } })]);
+  assert.deepEqual([...api.commandChecks.pending.keys()], ['rail']);
+  assert.equal(host.children[0], row.line);
+  host.append = append;
+  row.button.onclick();
+  await row.reading;
+  assert.equal(host.children.length, 0);
+});
+
+test('1829 the reconnect wait and saved replay of an automatic read both stay quiet', async () => {
+  const auto = request('topic.read_through');
+  const { api, host, calls } = fixture((data, n) => {
+    if (n === 1) throw TypeError('interrupted');
+    assert.equal(host.children.length, 0);
+    return response(receipt(data));
+  });
+  let openings = 0;
+  api.connectionGate = () => ++openings === 1 ? null : Promise.resolve(true);
+  const result = await api.command(auto, { automaticRead: () => true });
+  assert.deepEqual(result, receipt(auto));
+  assert.deepEqual(calls, [auto, auto]);
+  assert.equal(api.commandChecks.pending.size, 0);
+});
+
+test('1829 a changed reader cancels reconnect replay and busy retries remain bounded', async () => {
+  const auto = request('topic.read_through');
+  const interrupted = fixture(() => { throw TypeError('interrupted'); });
+  let current = true;
+  interrupted.api.connectionGate = () => interrupted.calls.length ? Promise.resolve().then(() => {
+    current = false;
+    return true;
+  }) : null;
+  await assert.rejects(interrupted.api.command(auto, { automaticRead: () => current }));
+  assert.deepEqual(interrupted.calls, [auto]);
+  assert.equal(interrupted.host.children.length, 0);
+  const busy = fixture(() => response({ recorded: false, error: { code: 'SERVER_BUSY' } }));
+  busy.api.pause = async () => assert.ok(busy.calls.length < 4);
+  await busy.api.command(auto, { automaticRead: () => true });
+  assert.equal(busy.calls.length, 4);
+  assert.equal(busy.host.children.length, 0);
+});
+
+test('1829 silent recovery returns the recorded answer and retries only a current, scoped unknown once', async () => {
+  const auto = request('topic.read_through');
+  for (const mode of ['receipt', 'unknown', 'stale', 'foreign', 'lost']) {
+    let current = true;
+    const { api, host, calls } = fixture((data, n) => {
+      if (n === 1 || n === 3 && mode === 'lost') return missing();
+      if (mode === 'stale') current = false;
+      if (n === 3 || mode === 'receipt') return response(receipt(auto));
+      return response({ ...unknown(auto), ...(mode === 'foreign' && { instance_id: 'elsewhere' }) });
+    });
+    const result = api.command(auto, { automaticRead: () => current });
+    if (mode === 'receipt' || mode === 'unknown') assert.deepEqual(await result, receipt(auto));
+    else await assert.rejects(result);
+    assert.equal(calls.length, mode === 'unknown' || mode === 'lost' ? 3 : 2, mode);
+    if (calls.length === 3) assert.deepEqual(calls[2], auto);
+    assert.equal(host.children.length, 0);
+    assert.equal(api.commandChecks.pending.size, 0);
+  }
+});
+
+test('1829 caller context cannot hide an unrelated explicit change', async () => {
+  const star = request('message.star');
+  const { api, host } = fixture(data => data.kind ? missing() : response(unknown(star)));
+  await assert.rejects(api.command(star, { automaticRead: () => true }));
+  assert.equal(host.querySelector('button').textContent, 'Check again');
+});
+
 test('1402 the connection gate never replays a journaled send behind the editor', async () => {
   const f = fixture(async () => { throw TypeError('Interrupted'); });
   const sending = request('message.send');
@@ -336,4 +415,315 @@ test('1338 notices distinguish actions without exposing message bodies, IDs or w
     assert.match(label, words);
     assert.ok(!label.includes(kind) && !label.includes('secret'));
   }
+});
+
+test('1856 a lost draft answer waits silently then checks the original operation once', async () => {
+  for (const mode of ['saved', 'unknown', 'no answer', 'closed', 'retired']) {
+    const change = request('draft.save'), gate = Promise.withResolvers();
+    const f = fixture((data, n) => {
+      if (n === 1 || mode === 'no answer') throw TypeError('offline');
+      return response(mode === 'unknown' ? unknown(change) : receipt(change));
+    });
+    let waiting = false;
+    f.api.connectionMissed = () => { waiting = true; };
+    f.api.connectionGate = () => waiting && gate.promise;
+    const save = f.api.command(change);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.host.children.length, 0, mode);
+    assert.equal(f.api.commandChecks.pending.size, 1);
+    assert.deepEqual(f.calls, [change]);
+    if (mode === 'retired') f.stale.value = true;
+    waiting = false;
+    if (mode === 'no answer') f.api.connectionMissed = () => {};
+    gate.resolve(mode !== 'closed');
+    if (mode === 'saved') assert.deepEqual(await save, receipt(change));
+    else await assert.rejects(save);
+    const checked = !['closed', 'retired'].includes(mode);
+    const warned = mode === 'unknown';
+    assert.equal(f.host.children.length, Number(warned), mode);
+    assert.equal(f.api.commandChecks.pending.size, Number(warned), mode);
+    if (warned) assert.match(f.host.children[0].textContent, /Couldn’t confirm saving your draft/);
+    assert.deepEqual(f.calls, checked ? [change, { name: 'operation', args: { operation_id: 'original' } }] : [change]);
+  }
+});
+
+test('1856 a Theseus unconfirmed answer still gets its normal notice during a gap', async () => {
+  const change = request('draft.save');
+  const f = fixture((data, n) => n === 1 ? missing() : response(receipt(change)));
+  f.api.connectionGate = () => f.calls.length && Promise.resolve(true);
+  let shown = false;
+  const append = f.host.append.bind(f.host);
+  f.host.append = el => { shown = true; append(el); };
+  assert.deepEqual(await f.api.command(change), receipt(change));
+  assert.ok(shown);
+});
+
+test('1856 a session refusal before dispatch or at the held lookup never adds Check again', async () => {
+  for (const queued of [true, false]) {
+    const gate = Promise.withResolvers(), change = request('draft.save');
+    const f = fixture(data => {
+      if (data.kind) throw TypeError('offline');
+      return response({ error: { code: 'SESSION_REQUIRED' } }, 401);
+    });
+    let waiting = queued;
+    f.api.connectionGate = () => waiting && gate.promise;
+    f.api.connectionMissed = () => { waiting = true; };
+    const save = f.api.command(change);
+    await new Promise(resolve => setImmediate(resolve));
+    waiting = false;
+    gate.resolve(!queued);
+    await assert.rejects(save);
+    assert.equal(f.host.children.length, 0);
+    assert.equal(f.api.commandChecks.pending.size, 0);
+    assert.equal(f.calls.length, queued ? 0 : 2);
+  }
+});
+
+test('1856 an interrupted idempotent retry checks the second gap once without a third delivery', async () => {
+  const change = request('message.star'), gates = [Promise.withResolvers(), Promise.withResolvers()];
+  let waiting, n = 0;
+  const f = fixture((data, index) => {
+    if (data.kind) throw TypeError('offline');
+    return response(index === 2 ? unknown(change) : receipt(change));
+  });
+  f.api.connectionGate = () => waiting;
+  f.api.connectionMissed = () => { waiting = gates[n++].promise; };
+  const pending = f.api.command(change);
+  for (const gate of gates) {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(waiting, gate.promise);
+    assert.equal(f.host.children.length, 0);
+    waiting = null;
+    gate.resolve(true);
+  }
+  assert.deepEqual(await pending, receipt(change));
+  const read = { name: 'operation', args: { operation_id: change.operation_id } };
+  assert.deepEqual(f.calls, [change, read, change, read]);
+  assert.equal(f.api.commandChecks.pending.size, 0);
+  assert.equal(f.host.children.length, 0);
+});
+
+for (const mode of ['recover', 'refuse', 'cancel', 'unknown', 'confirmed elsewhere']) {
+  test(`1856 a second gap during a held receipt lookup stays quiet through ${mode}`, async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
+    const change = request('draft.save'), abort = new AbortController();
+    const read = { name: 'operation', args: { operation_id: change.operation_id } };
+    let gate, settled = false;
+    const f = fixture((data, n) => {
+      if (n <= 2) throw TypeError('interrupted');
+      return response(mode === 'unknown' ? unknown(change) : receipt(change));
+    });
+    f.api.connectionMissed = () => { gate = Promise.withResolvers(); };
+    f.api.connectionGate = () => gate?.promise;
+    const resume = allowed => { const prior = gate; gate = null; prior.resolve(allowed); };
+    const turn = () => new Promise(resolve => setImmediate(resolve));
+    const saving = f.api.command(change, { signal: abort.signal }).finally(() => { settled = true; });
+    saving.catch(() => {});
+    await turn();
+    assert.deepEqual(f.calls, [change]);
+    resume(true);
+    await turn();
+    assert.deepEqual(f.calls, [change, read]);
+    assert.ok(gate);
+    assert.equal(f.host.children.length, 0);
+    if (mode === 'refuse') resume(false);
+    else if (mode === 'cancel') abort.abort();
+    else t.mock.timers.tick(61000);
+    await turn();
+    assert.equal(f.host.children.length, 0);
+    assert.deepEqual(f.calls, [change, read]);
+    if (mode === 'refuse' || mode === 'cancel') {
+      assert.ok(settled);
+      await assert.rejects(saving);
+      if (gate) resume(true);
+      await turn();
+      assert.deepEqual(f.calls, [change, read]);
+      assert.equal(f.api.commandChecks.pending.size, 0);
+      return;
+    }
+    assert.equal(settled, false);
+    assert.equal(f.api.commandChecks.pending.size, 1);
+    if (mode === 'confirmed elsewhere') {
+      // The editor can learn the committed receipt through its own recovery.
+      await f.api.view('operation', read.args, { readClass: 'background' });
+      assert.equal(f.api.commandChecks.pending.size, 0);
+      assert.equal(f.host.children.length, 0);
+    }
+    resume(true);
+    if (mode === 'unknown') await assert.rejects(saving);
+    else assert.deepEqual(await saving, receipt(change));
+    assert.deepEqual(f.calls, [change, read, read]);
+    assert.equal(f.api.commandChecks.pending.size, Number(mode === 'unknown'));
+    assert.equal(f.host.children.length, Number(mode === 'unknown'));
+    if (mode === 'unknown') assert.match(f.host.children[0].textContent, /Check again/);
+  });
+}
+
+for (const intervening of [false, true]) {
+  test('1864 a reconnect hides the check until the original receipt arrives, intervening read = ' + intervening, async () => {
+    const change = request('draft.save'), back = Promise.withResolvers(), dropped = Promise.withResolvers();
+    const f = fixture(async data => {
+      if (data.kind) { await dropped.promise; throw TypeError('lost save'); }
+      if (data.name !== 'operation') return response({ instance_id: 'home' });
+      if (intervening && !held && !returned) throw TypeError('lost check');
+      return response(receipt(change));
+    });
+    let held = false, returned = false;
+    f.api.connectionMissed = () => { held = true; };
+    f.api.connectionGate = () => held && back.promise;
+    const save = f.api.command(change, { retryPrivateSave: true });
+    await new Promise(resolve => setImmediate(resolve));
+    if (intervening) await f.api.view('topic', { topic_id: 'garden' });
+    dropped.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(held);
+    assert.equal(f.host.children.length, 0);
+    assert.equal(f.api.commandChecks.pending.size, 1);
+    held = false; returned = true; back.resolve(true);
+    assert.deepEqual(await save, receipt(change));
+    assert.deepEqual(f.calls.map(d => d.kind || d.name), intervening ?
+      ['draft.save', 'topic', 'operation', 'operation'] : ['draft.save', 'operation']);
+    assert.equal(f.host.children.length, 0);
+    assert.equal(f.api.commandChecks.pending.size, 0);
+  });
+}
+
+test('1864 the gap can begin during the short wait, before a second receipt check', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const change = request('draft.save'), gate = Promise.withResolvers();
+  let held = false;
+  const f = fixture((data, n) => n <= 2 ? missing() : response(receipt(change)));
+  f.api.connectionGate = () => held && gate.promise;
+  const save = f.api.command(change);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.host.children.length, 1);
+  held = true;
+  t.mock.timers.tick(1200);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.host.children.length, 0);
+  assert.equal(f.calls.length, 2);
+  held = false; gate.resolve(true);
+  assert.deepEqual(await save, receipt(change));
+  assert.equal(f.calls.length, 3);
+});
+
+test('1864 repeated editor attempts, cancelled checks and refusal leave no orphaned line', async () => {
+  const change = request('draft.save');
+  let gate, mode;
+  const f = fixture(data => {
+    if (data.kind) throw TypeError('offline');
+    if (mode === '401') return response({ error: { code: 'SESSION_REQUIRED' } }, 401);
+    if (mode === 'conflict') return response({ ...receipt(change), status: 'rejected', error: { code: 'REVISION_CONFLICT' } });
+    return response(unknown(change));
+  });
+  f.api.connectionMissed = () => { gate = Promise.withResolvers(); };
+  f.api.connectionGate = () => gate?.promise;
+  for (const outcome of [...Array(17).fill('unknown'), 'closed', '401', 'conflict']) {
+    mode = outcome;
+    const row = f.api.commandChecks.waiting(change);
+    assert.equal(f.api.commandChecks.waiting(change).line, row.line);
+    assert.equal(f.host.children.length, 1);
+    const save = f.api.command(change, { retryPrivateSave: f.calls.length % 4 === 0 });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.host.children.length, 0);
+    gate.resolve(mode !== 'closed'); gate = null;
+    if (mode === 'conflict') {
+      assert.equal((await save).status, 'rejected');
+      assert.equal(f.host.children.length, 1);
+      assert.match(row.line.textContent, /changed on another tab/);
+    } else {
+      await assert.rejects(save, error => mode !== 'unknown' || error.checkedUnknown);
+      assert.equal(f.host.children.length, 0, mode);
+    }
+    assert.equal(f.api.commandChecks.pending.size, 0);
+  }
+});
+
+test('1864 an unheld private save hands its visible check to the editor even after its last retry', async () => {
+  const change = request('draft.save');
+  const f = fixture(data => data.kind ? missing() : response(unknown(change)));
+  for (const retryPrivateSave of [true, false]) {
+    const row = f.api.commandChecks.waiting(change);
+    assert.equal(f.host.children.length, 1);
+    await assert.rejects(f.api.command(change, { retryPrivateSave }), error => error.checking && !error.checkedUnknown);
+    assert.equal(row.line.parentElement, null);
+    assert.equal(f.host.children.length, 0);
+    assert.equal(f.api.commandChecks.pending.size, 0);
+  }
+});
+
+test('1864 idle and manual private checks both yield to a later gap without losing their receipt', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const kind of ['draft.save', 'note.save']) {
+    const change = request(kind), reading = Promise.withResolvers();
+    let gate;
+    const f = fixture((data, n) => n === 4 ? reading.promise : n === 5 ? response(receipt(change)) : missing());
+    f.api.connectionGate = () => gate?.promise;
+    const save = assert.rejects(f.api.command(change));
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(1200);
+    await save;
+    const checks = f.api.commandChecks, row = checks.pending.get(change.operation_id);
+    assert.equal(f.calls.length, 3);
+    assert.equal(f.host.children[0], row.line);
+    for (const manual of [false, true]) {
+      if (manual) {
+        row.button.onclick();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(f.calls.length, 4);
+      }
+      gate = Promise.withResolvers();
+      checks.hold();
+      assert.equal(f.host.children.length, 0);
+      if (manual) {
+        reading.resolve(missing());
+        await row.reading;
+        assert.equal(f.host.children.length, 0);
+      }
+      gate.resolve(true); gate = null;
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(f.host.children.length, 1);
+      assert.equal(f.host.children[0], row.line);
+    }
+    row.button.onclick();
+    await row.reading;
+    assert.equal(f.host.children.length, 0);
+    assert.equal(checks.pending.size, 0);
+    assert.equal(f.calls.filter(data => data.kind).length, 1);
+  }
+});
+
+test('1864 failed reads give the journal no permission to resend and leave no competing private check', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fixture(() => missing());
+  const save = assert.rejects(f.api.command(request('note.save'), { retryPrivateSave: true }),
+    error => error.checking && !error.checkedUnknown);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(1200);
+  await save;
+  assert.equal(f.calls.length, 3);
+  assert.equal(f.api.commandChecks.pending.size, 0);
+  assert.equal(f.host.children.length, 0);
+});
+
+test('1989 a journaled Notebook revision checks quietly, alongside an unrelated notice', async () => {
+  const edit = request('memory.revise'), other = request('memory.star', 'other');
+  let answer = unknown(edit);
+  const {api, host, calls} = fixture(data => data.kind ? missing() : response(answer));
+  const line = api.commandChecks.waiting(other).line;
+  host.append = () => assert.fail('no transient global notice for the journaled save');
+  await assert.rejects(api.command(edit, {notebookSave:true}), error => error.checkedUnknown === true);
+  assert.deepEqual(calls, [edit, {name:'operation', args:{operation_id:edit.operation_id}}]);
+  answer = receipt(edit);
+  assert.deepEqual(await api.command(edit, {notebookSave:true}), answer);
+  assert.deepEqual([...api.commandChecks.pending.keys()], ['other']);
+  assert.deepEqual(host.children, [line]);
+});
+
+test('1989 an ordinary Notebook command still owns a global check without a writer', async () => {
+  const edit = request('memory.revise');
+  const {api, host} = fixture(data => data.kind ? missing() : response(unknown(edit)));
+  await assert.rejects(api.command(edit), error => error.checking);
+  assert.equal(host.children.length, 1);
+  assert.equal(api.commandChecks.pending.get(edit.operation_id).button.textContent, 'Check again');
 });

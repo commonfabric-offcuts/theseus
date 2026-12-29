@@ -125,7 +125,8 @@ export class OutcomeTopicCards {
         const signature = JSON.stringify([item, href, color, latest ? this.named(latest.author_id) : null, writerName, stateWords]);
         if (card.drawn !== signature) {
           const title = this.node('span', 'outcome-topic-title', item.title);
-          paintMarks(title, item, presentation.reader);
+          const unread = paintMarks(title, item, presentation.reader);
+          card.toggleAttribute('data-unread', Boolean(unread));
           if (item.aliases_truncated && hasPlacement(item)) {
             const more = 'Also in more folders than shown';
             title.append(this.node('span', 'sr-only', ' · ' + more));

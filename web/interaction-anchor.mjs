@@ -1,6 +1,6 @@
 import { caretRect } from './notebook-caret.mjs';
 import { typingField } from './writing-input.mjs';
-import { afterPaint, swipeLanding } from './after-paint.mjs';
+import { afterPaint, onLayout, swipeLanding } from './after-paint.mjs';
 
 const CARD = '.message-card, .dossier-cover, .for-you-list-row';
 const REST_MS = 500;
@@ -113,11 +113,11 @@ export function captureInteraction(target) {
 
 // A refresh can grow the list above the anchor and remove room below it.
 // Keep just enough padding to hold the anchor until the next refresh or scroll.
-function makeScrollRoom(port, side, amount, wantedEnd = null) {
-  const before = port.style.getPropertyValue(side), priority = port.style.getPropertyPriority(side);
-  const style = port.ownerDocument.defaultView.getComputedStyle(port);
+function makeScrollRoom(port, side, amount, wantedEnd = null, pad = port) {
+  const before = pad.style.getPropertyValue(side), priority = pad.style.getPropertyPriority(side);
+  const style = port.ownerDocument.defaultView.getComputedStyle(pad);
   const padding = parseFloat(style.getPropertyValue(side)) || 0;
-  const set = extra => port.style.setProperty(side, `${padding + Math.ceil(extra)}px`, priority);
+  const set = extra => pad.style.setProperty(side, `${padding + Math.ceil(extra)}px`, priority);
   set(amount);
   if (wantedEnd !== null && port.scrollHeight - port.clientHeight < Math.floor(wantedEnd)) {
     // scrollHeight is at least clientHeight, even when the rows fill only
@@ -126,11 +126,11 @@ function makeScrollRoom(port, side, amount, wantedEnd = null) {
     set(probe);
     set(probe + wantedEnd - (port.scrollHeight - port.clientHeight));
   }
-  const value = port.style.getPropertyValue(side);
+  const value = pad.style.getPropertyValue(side);
   const release = () => {
-    if (port.style.getPropertyValue(side) === value) {
-      if (before) port.style.setProperty(side, before, priority);
-      else port.style.removeProperty(side);
+    if (pad.style.getPropertyValue(side) === value) {
+      if (before) pad.style.setProperty(side, before, priority);
+      else pad.style.removeProperty(side);
     }
     port.removeEventListener('wheel', release);
     port.removeEventListener('touchmove', release);
@@ -146,16 +146,16 @@ function makeScrollRoom(port, side, amount, wantedEnd = null) {
   return room;
 }
 
-export function holdInteraction(port, target = interactionTarget(port)) {
+export function holdInteraction(port, target = interactionTarget(port), endPadding = port) {
   const place = captureInteraction(target);
   if (!place) {
     scrollRoom.get(port)?.release();
     return null;
   }
-  return () => restorePortInteraction(port, place);
+  return () => restorePortInteraction(port, place, endPadding);
 }
 
-function restorePortInteraction(port, place) {
+function restorePortInteraction(port, place, endPadding = port) {
   scrollRoom.get(port)?.release();
   if (!port.contains(place.node) || !place.node.getClientRects().length) return false;
   const delta = place.position() - place.top;
@@ -164,7 +164,7 @@ function restorePortInteraction(port, place) {
   const end = Math.max(0, port.scrollHeight - port.clientHeight);
   let room;
   if (wanted < 0) room = makeScrollRoom(port, 'padding-top', -wanted);
-  else if (wanted > end) room = makeScrollRoom(port, 'padding-bottom', wanted - end, wanted);
+  else if (wanted > end) room = makeScrollRoom(port, 'padding-bottom', wanted - end, wanted, endPadding);
   port.scrollTop += Math.round(place.position() - place.top);
   if (room) room.top = port.scrollTop;
   return true;
@@ -202,7 +202,7 @@ export function trackInteractionLayout(port, {
   const doc = port.ownerDocument, win = doc.defaultView, viewport = win.visualViewport;
   const scrollTarget = port === doc.scrollingElement ? win : port;
   const controller = new AbortController(), { signal } = controller;
-  let saved = null, frame = 0, restTimer = 0, pointer = null, cancelRebase = null;
+  let saved = null, cancelGesture = null, restTimer = 0, pointer = null, cancelRebase = null;
   const portTop = () => scrollTarget === win ? 0 : port.getBoundingClientRect().top;
   const viewportSize = () => [viewport?.width, viewport?.height, viewport?.scale, viewport?.offsetTop,
     port.clientWidth].join('/');
@@ -270,8 +270,8 @@ export function trackInteractionLayout(port, {
         event?.type === 'keydown' && !event.metaKey && !event.ctrlKey && !event.altKey &&
           (event.key.length === 1 || ['Enter', 'Backspace', 'Delete', 'Process', 'Dead'].includes(event.key)));
     if (!editing) saved = null;
-    if (!frame) frame = win.requestAnimationFrame(() => {
-      frame = 0;
+    cancelGesture ??= onLayout(win, () => {
+      cancelGesture = null;
       if (saved) settle();
       else rebase();
     });
@@ -305,7 +305,7 @@ export function trackInteractionLayout(port, {
   return { rebase, settle, stop: () => {
     controller.abort();
     cancelRebase?.();
-    win.cancelAnimationFrame(frame);
+    cancelGesture?.();
     win.clearTimeout(restTimer);
     saved = null;
   } };

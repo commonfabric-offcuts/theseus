@@ -4,6 +4,7 @@
 // black, whether drawn first, arriving live or loaded with More. Run by
 // reader_persistence_native.mjs with --colors; screenshots are kept as
 // agent-colors-<theme>-<width>[-n].png and own-style-*.png for review.
+import { seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { pngPixels, paintedBand } from './png-bands.mjs';
 import { olderControl } from './new_line_native.mjs';
@@ -33,7 +34,7 @@ export async function agentColorsCheck({ check, page, until, facts, control, sho
       // Fresh cards for each look, written to the topic itself: every card is
       // read once it has been on screen, and a read card sits back on a quieter
       // fill (docs/topic-reading.md, "Read cards"), so this measures cards not yet read.
-      const say = (operation, sender, body) => control({ method: 'agent_message', operation_id: `agent-colors-${theme}-${width}-${operation}`, sender, join: sender !== 'person', source: 'topic', body }).then(answer => answer.result.message_id);
+      const say = (operation, sender, body) => seedMessage(control, { method: 'agent_message', operation_id: `agent-colors-${theme}-${width}-${operation}`, sender, join: sender !== 'person', source: 'topic', body }).then(answer => answer.result.message_id);
       const ids = {};
       for (const [n, agent] of AGENTS.entries()) ids[agent] = await say(n, agent, `A message from ${agent}, in its own color.`);
       // A second card from one agent, so the same agent is seen twice.
@@ -143,7 +144,7 @@ export async function agentColorsCheck({ check, page, until, facts, control, sho
     await p.close();
     // One more page of agent messages after it puts an own message behind More.
     const older = (await control({ method: 'agent_message', operation_id: 'own-style-older', sender: 'person', body: 'My own message, older than a page.' })).result.message_id;
-    for (let n = 0; n < 31; n++) await control({ method: 'agent_message', operation_id: 'own-style-after-' + n, body: `Agent message ${n} after mine.` });
+    for (let n = 0; n < 31; n++) await seedMessage(control, { method: 'agent_message', operation_id: 'own-style-after-' + n, body: `Agent message ${n} after mine.` });
     for (const theme of ['light', 'dark']) {
       const q = await page('own-style-more-' + theme, null, true, { beforeNavigate: q => q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] }) });
       assert.equal(await style(q, older), null, theme + ': the older own message is not on the first page');
@@ -175,13 +176,13 @@ export async function agentColorsCheck({ check, page, until, facts, control, sho
 export async function agentColorChoiceCheck({ check, page, until, control, shot, observations }) {
   await check('colors clicking an agent\'s name changes its color for you, kept across reloads and pages', async () => {
     // Older agent messages below aim-ux's, for a picker opened lower down.
-    for (let n = 0; n < 5; n++) await control({ method: 'agent_message', operation_id: 'agent-color-choice-older-' + n, source: 'topic', body: `An older agent message ${n}.` });
+    for (let n = 0; n < 5; n++) await seedMessage(control, { method: 'agent_message', operation_id: 'agent-color-choice-older-' + n, source: 'topic', body: `An older agent message ${n}.` });
     // A fresh aim-ux card for each page, written to the topic itself: a card
     // read on an earlier page sits back on a quieter fill (docs/topic-reading.md,
     // "Read cards"), and every aim-ux card wears the color chosen.
     let card;
     const fresh = async tag => {
-      const id = (await control({ method: 'agent_message', operation_id: 'agent-color-choice-' + tag, sender: 'aim-ux', join: true, source: 'topic', body: 'aim-ux, about to be recolored.' })).result.message_id;
+      const id = (await seedMessage(control, { method: 'agent_message', operation_id: 'agent-color-choice-' + tag, sender: 'aim-ux', join: true, source: 'topic', body: 'aim-ux, about to be recolored.' })).result.message_id;
       card = `#messages [data-id="${id}"]`;
     };
     const fill = (p, selector) => p.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).backgroundColor`);
@@ -257,7 +258,7 @@ export async function agentColorChoiceCheck({ check, page, until, control, shot,
       // The page scrolls by whole pixels, so a card of fractional height arriving above leaves the name within a pixel.
       const nameAt = () => p.evaluate(`document.querySelector(${JSON.stringify(lower + ' .author-name')}).getBoundingClientRect().top`);
       const heldAt = await nameAt();
-      const above = (await control({ method: 'agent_message', operation_id: 'agent-color-picker-arrival-' + width, body: 'Arriving above the open picker.' })).result.message_id;
+      const above = (await seedMessage(control, { method: 'agent_message', operation_id: 'agent-color-picker-arrival-' + width, body: 'Arriving above the open picker.' })).result.message_id;
       await until(() => p.evaluate(`Boolean(document.querySelector('#messages [data-id="${above}"]'))`), width + ': the arrival is drawn above');
       const movedBy = Math.abs(await nameAt() - heldAt);
       assert.ok(movedBy < 1, width + `: the page held the name in place (it moved ${movedBy}px)`);

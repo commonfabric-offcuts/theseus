@@ -64,6 +64,23 @@ for (const touch of [false, true]) test('1631 single links open their own destin
   assert.deepEqual(calls, expected, 'a retired menu cannot open a tab');
 });
 
+test('1716 an outcome groups Open in new tab with its rail action before the separator', async () => {
+  for (const touch of [false, true]) {
+    const { menus, outline, link, workspace, shown } = fixture(touch);
+    const outcome = link('ol-name', '?topic=conversation&at=waiting');
+    outcome.dataset.workspaceId = workspace.id;
+    for (const key of ['hide-rail', 'show-rail', 'expand', 'collapse']) {
+      outline.outcomeVisibility = id => id === workspace.id && { key };
+      await menus.open(outcome);
+      const [open, control, next] = shown.at(-1);
+      assert.equal(open.key, 'open-link-tab');
+      assert.equal(control.key, key);
+      assert.equal(control.separator, false);
+      assert.equal(next.separator, true);
+    }
+  }
+});
+
 test('1631 an immediate topic action does not wait for the permissions read or change slots', async () => {
   const { menus, outline, link, calls, topic, shown } = fixture();
   const row = link('nav-item', '?topic=t+1');

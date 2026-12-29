@@ -13,6 +13,9 @@ from aim_next.contract import Refusal
 import test_store
 
 
+REPORT_REASON = "The assessment covers the whole assignment."
+
+
 class AssessmentCase(unittest.TestCase):
     command, workspace, sql = test_store.StoreCase.command, test_store.StoreCase.workspace, test_store.StoreCase.sql
 
@@ -92,7 +95,7 @@ class AssessmentCase(unittest.TestCase):
 
     def test_report_and_completion_commit_once_in_original_topic(self):
         identity = self.ok(self.request())['assessment_id']; thread=str(uuid.uuid4())
-        args=dict(thread_id=thread, body='Continue: the artifact meets its target.', recommendation='continue',
+        args=dict(thread_id=thread, body='Continue: the artifact meets its target.', recommendation='continue',reply_without_quote=REPORT_REASON,
                   evidence_message_ids=[self.source], next_checkpoint='Verify the deployed artifact')
         finish=lambda: self.command('assessment.finish',args,{'assessment_id':identity},actor='agent-b',op='finish')
         self.refused(finish(), 'ASSESSMENT_NOT_ATTACHED')
@@ -106,7 +109,7 @@ class AssessmentCase(unittest.TestCase):
         self.assertEqual(self.command('assessment.finish',args,{'assessment_id':identity},actor='agent-b',op='finish-attached'),first)
         self.assertEqual(self.ok(self.command('assessment.finish',args,{'assessment_id':identity},actor='agent-b'))['message_id'],report)
         row=self.sql('SELECT topic_id,author_id,body FROM messages WHERE id=?',(report,))[0]
-        self.assertEqual(row,('t1','agent-b',args['body']))
+        self.assertEqual(row,('t1','agent-b','> ' + REPORT_REASON + '\n\n' + args['body']))
         self.assertEqual(self.read(identity)['assessment']['report_message_id'],report)
         changed=dict(args,body='A different report')
         self.refused(self.command('assessment.finish',changed,{'assessment_id':identity},actor='agent-b'), 'ASSESSMENT_REPORT_MISMATCH')
@@ -118,7 +121,7 @@ class AssessmentCase(unittest.TestCase):
                  '{"destination":{"thread_id":"'+thread+'"}}'))
         self.refused(self.attach(identity,thread), 'ASSESSMENT_THREAD_REUSED')
         thread=str(uuid.uuid4()); self.ok(self.attach(identity,thread))
-        args=dict(thread_id=thread,body='Continue.',recommendation='continue',
+        args=dict(thread_id=thread,body='Continue.',recommendation='continue',reply_without_quote=REPORT_REASON,
                   evidence_message_ids=[self.source],next_checkpoint='Verify deployment')
         with mock.patch.object(self.store,'_save_assessment',side_effect=Refusal('TEST_FAILURE','After post')):
             result=self.command('assessment.finish',args,{'assessment_id':identity},actor='agent-b')
@@ -137,10 +140,10 @@ class AssessmentCase(unittest.TestCase):
         identity=self.ok(self.request())['assessment_id']; thread=str(uuid.uuid4())
         self.ok(self.attach(identity,thread))
         args=dict(thread_id=thread,body='Artifact exists; source access was unavailable. No source messages read.',
-                  recommendation='remove-blocker',evidence_message_ids=[],next_checkpoint='Restore source access')
+                  recommendation='remove-blocker',reply_without_quote=REPORT_REASON,evidence_message_ids=[],next_checkpoint='Restore source access')
         result=self.ok(self.command('assessment.finish',args,{'assessment_id':identity},actor='agent-b'))
         self.assertEqual(self.read(identity)['assessment']['evidence_message_ids'],[])
-        self.assertEqual(self.sql('SELECT body FROM messages WHERE id=?',(result['message_id'],)),[(args['body'],)])
+        self.assertEqual(self.sql('SELECT body FROM messages WHERE id=?',(result['message_id'],)),[('> ' + REPORT_REASON + '\n\n' + args['body'],)])
 
     def test_scoped_pagination_and_operator_renewal_do_not_change_team(self):
         ids=[self.ok(self.request(op='request-'+str(i),assignment='Artifact '+str(i)))['assessment_id'] for i in range(3)]
@@ -150,7 +153,7 @@ class AssessmentCase(unittest.TestCase):
         self.assertIsNone(second['next_cursor'])
         identity=ids[0]; thread=str(uuid.uuid4()); self.ok(self.attach(identity,thread))
         self.ok(self.command('assessment.finish',dict(thread_id=thread,body='Remove the queue blocker.',
-            recommendation='remove-blocker',evidence_message_ids=[self.source],next_checkpoint='After queue access'),
+            recommendation='remove-blocker',reply_without_quote=REPORT_REASON,evidence_message_ids=[self.source],next_checkpoint='After queue access'),
             {'assessment_id':identity},actor='agent-b'))
         team=self.sql('SELECT * FROM workspace_members ORDER BY actor_id')
         decision=dict(decision='retain',reason='The external queue explains the wait.',next_checkpoint='First deployed artifact')
@@ -184,7 +187,8 @@ class AssessmentCase(unittest.TestCase):
         private=self.ok(self.command('message.post',{'body':'Private','whisper':True,'addressees':['agent-b']},{'topic_id':'t1'}))['message_id']
         for evidence,code in [([other],'ASSESSMENT_SOURCE_SCOPE'),([private],'ASSESSMENT_PRIVATE_SOURCE'),
                               ([self.source,self.source],'INVALID_ARGUMENT'),(['not-a-message'],'FORBIDDEN')]:
-            args=dict(thread_id=thread,body='Report',recommendation='continue',evidence_message_ids=evidence,next_checkpoint='Artifact')
+            args=dict(thread_id=thread,body='Report',recommendation='continue',reply_without_quote=REPORT_REASON,
+                      evidence_message_ids=evidence,next_checkpoint='Artifact')
             self.refused(self.command('assessment.finish',args,{'assessment_id':identity},actor='agent-b'),code)
         self.assertEqual(self.read(identity)['assessment']['state'],'attached')
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE author_id='agent-b'"),[(0,)])
@@ -193,7 +197,7 @@ class AssessmentCase(unittest.TestCase):
         scope={'kind':'topic','id':'t1'}
         baseline=self.store.view('owner','changes',{'scope':scope})['checkpoint']
         identity=self.ok(self.request())['assessment_id']; thread=str(uuid.uuid4()); self.ok(self.attach(identity,thread))
-        self.ok(self.command('assessment.finish',dict(thread_id=thread,body='Report',recommendation='continue',
+        self.ok(self.command('assessment.finish',dict(thread_id=thread,body='Report',recommendation='continue',reply_without_quote=REPORT_REASON,
             evidence_message_ids=[self.source],next_checkpoint='Artifact'),{'assessment_id':identity},actor='agent-b'))
         self.ok(self.command('assessment.renew',dict(decision='retain',reason='Good',next_checkpoint='Artifact'),{'assessment_id':identity}))
         page=self.store.view('owner','changes',{'scope':scope,'cursor':baseline})
@@ -212,11 +216,11 @@ class AssessmentCase(unittest.TestCase):
         self.ok(self.command('topic.update',{'state':'done','note':'Finished'},{'topic_id':'t1'},
                             {'topic_revision':topic['version']}))
         before=self.sql('SELECT state,state_note,state_by,state_ms,state_message_id,activity_ms FROM topics WHERE id=?',('t1',))
-        report=self.ok(self.command('assessment.finish',dict(thread_id=thread,body='Report',recommendation='continue',
+        report=self.ok(self.command('assessment.finish',dict(thread_id=thread,body='Report',recommendation='continue',reply_without_quote=REPORT_REASON,
             evidence_message_ids=[self.source],next_checkpoint='Artifact'),{'assessment_id':identity},actor='agent-b'))['message_id']
         self.assertEqual(self.sql('SELECT state,state_note,state_by,state_ms,state_message_id,activity_ms FROM topics WHERE id=?',('t1',)),before)
         self.assertEqual(self.sql("SELECT recipient_id FROM deliveries WHERE message_id=? AND state='pending' ORDER BY recipient_id",(report,)),[('owner',)])
-        self.assertEqual(self.store.view('agent-a','source',{'source_ref':{'kind':'message','id':report}})['body'],'Report')
+        self.assertEqual(self.store.view('agent-a','source',{'source_ref':{'kind':'message','id':report}})['body'],'> ' + REPORT_REASON + '\n\nReport')
         self.refused(self.command('assessment.abandon',{'reason':'Too late'},{'assessment_id':identity}), 'ASSESSMENT_ALREADY_REPORTED')
 
     def test_report_does_not_answer_a_wait_on_the_assessor(self):
@@ -225,7 +229,7 @@ class AssessmentCase(unittest.TestCase):
         self.ok(self.command('topic.update',{'state':'waiting','note':'Need the separate artifact','waiting_on':['agent-b']},
             {'topic_id':'t1'},{'topic_revision':topic['version']}))
         before=self.sql('SELECT * FROM topic_waiting WHERE topic_id=?',('t1',))
-        self.ok(self.command('assessment.finish',dict(thread_id=thread,body='Report',recommendation='continue',
+        self.ok(self.command('assessment.finish',dict(thread_id=thread,body='Report',recommendation='continue',reply_without_quote=REPORT_REASON,
             evidence_message_ids=[self.source],next_checkpoint='Artifact'),{'assessment_id':identity},actor='agent-b'))
         self.assertEqual(self.sql('SELECT * FROM topic_waiting WHERE topic_id=?',('t1',)),before)
         self.assertEqual(self.store.view('owner','topic',{'topic_id':'t1'})['topic']['state'],'waiting')
@@ -238,7 +242,7 @@ class AssessmentCase(unittest.TestCase):
         self.refused(self.command('assessment.abandon',{'reason':'Different reason'},{'assessment_id':identity}), 'ASSESSMENT_ABANDONMENT_MISMATCH')
         self.assertEqual(self.read(identity)['assessment']['state'],'abandoned')
         self.refused(self.attach(identity,thread),'ASSESSMENT_ABANDONED')
-        self.refused(self.command('assessment.finish',dict(thread_id=thread,body='Late report',recommendation='continue',
+        self.refused(self.command('assessment.finish',dict(thread_id=thread,body='Late report',recommendation='continue',reply_without_quote=REPORT_REASON,
             evidence_message_ids=[],next_checkpoint='Artifact'),{'assessment_id':identity},actor='agent-b'),'ASSESSMENT_ABANDONED')
         new=self.ok(self.request(op='fresh'))['assessment_id']; self.assertNotEqual(new,identity)
         self.refused(self.attach(new,thread),'ASSESSMENT_THREAD_REUSED')
@@ -258,7 +262,7 @@ class AssessmentCase(unittest.TestCase):
         self.ok(self.attach(attached,thread))
         reported=self.ok(self.request(op='reported',assignment='Reported'))['assessment_id']; done=str(uuid.uuid4())
         self.ok(self.attach(reported,done))
-        report=dict(body='Report',recommendation='continue',evidence_message_ids=[self.source],next_checkpoint='Artifact')
+        report=dict(body='Report',recommendation='continue',reply_without_quote=REPORT_REASON,evidence_message_ids=[self.source],next_checkpoint='Artifact')
         self.ok(self.command('assessment.finish',dict(report,thread_id=done),{'assessment_id':reported},actor='agent-b'))
         self.reach_outcome()
         before=self.sql("SELECT key,value FROM metadata WHERE key LIKE 'assessment%' ORDER BY key")
@@ -284,7 +288,7 @@ class AssessmentCase(unittest.TestCase):
     def test_an_archived_or_completed_outcome_refuses_every_assessment_write_until_brought_back(self):
         # As for a reached outcome (D42, 4.5), an archived or completed one is kept to read (item 404): the guard
         # after a command cannot see assessment records, so each assessment write refuses in the outcome itself.
-        report=dict(body='Report',recommendation='continue',evidence_message_ids=[self.source],next_checkpoint='Artifact')
+        report=dict(body='Report',recommendation='continue',reply_without_quote=REPORT_REASON,evidence_message_ids=[self.source],next_checkpoint='Artifact')
         for state,code in (('archived','OUTCOME_ARCHIVED'),('completed','OUTCOME_COMPLETED')):
             with self.subTest(state=state):
                 requested=self.ok(self.request(op='requested-'+state,assignment='Requested '+state))['assessment_id']

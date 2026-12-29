@@ -88,16 +88,28 @@ test('a linked choice card shows the author’s context and keeps its choices th
   }
 });
 
-test('1215 a different opening and a question repeated later are both retained', () => {
+test('1727 keeps a distinct opening and the original prompt once, before the remaining context', () => {
   const text = 'Which folders should move?';
   const body = ['The SSD can hold both folders.', '', text, '', 'Decide by Friday.'].join('\n');
   const wait = { actor_id: 'owner', ask_id: 'm-ask', revision: 1, text,
     ask_context: { body, revision: 1, truncated: false } };
   const sheet = coverSheet(miniDocument(), { owner: 'owner', waiting: [wait] }, context());
   const words = of(sheet, 'cover-choice-message')[0];
-  assert.deepEqual(of(words, 'md-block').map(block => block.text),
-    ['The SSD can hold both folders.', text, 'Decide by Friday.']);
+  assert.equal(of(sheet, 'ask-opening')[0].text, 'The SSD can hold both folders.');
+  assert.equal(of(sheet, 'ask-prompt')[0].text, text);
+  assert.deepEqual(of(words, 'md-block').map(block => block.text), ['Decide by Friday.']);
   assert.equal(wait.ask_context.body, body);
+});
+
+test('1727 a complete question without context never receives the opening clamp', () => {
+  const text = 'Should the board approve ' + 'all of the following options '.repeat(6) + 'today?';
+  for (const body of [text, '**' + text + '**', text + '\n\nThe proposal is ready.']) {
+    const wait = { actor_id: 'owner', ask_id: 'm-ask', revision: 1, text,
+      ask_context: { body, revision: 1, truncated: false } };
+    const sheet = coverSheet(miniDocument(), { owner: 'owner', waiting: [wait] }, context());
+    assert.equal(of(sheet, 'ask-opening').length, 0);
+    assert.equal(of(sheet, 'ask-prompt')[0].text, text);
+  }
 });
 
 test('1215 skips blank lines before a repeated opening question', () => {

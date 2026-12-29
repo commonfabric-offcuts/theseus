@@ -45,7 +45,7 @@ try {
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
   }
   await context.addInitScript(({ instance, actor }) => {
-    localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
+    sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
   }, { instance, actor });
   const routes = {
     today: 'topic=today', outcome: 'workspace=w1', other: 'topic=trails', notebook: 'topic=t1&page=schedule',
