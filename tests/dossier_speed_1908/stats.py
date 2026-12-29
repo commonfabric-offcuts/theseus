@@ -130,6 +130,7 @@ def fill_stats(row, topic, start, opening, replies, counts, *, typing_root=None)
             "early, missing, duplicate or stale fill")
     # The typing exercise can refresh the selected root after the common
     # paint. The probe records returned IDs, not the request's message_ids.
+    # Paint has no event sequence number, so a tied timestamp is ambiguous.
     # Keep the entire observation, including bytes, in the measured record.
     if lookups:
         require(len(lookups) == 1 and typing_root in expected and row.get("typing") is True,
@@ -140,7 +141,7 @@ def fill_stats(row, topic, start, opening, replies, counts, *, typing_root=None)
                 and lookup.get("read_class") == "background" and lookup.get("status") == 200
                 and type(lookup.get("bytes")) is int and lookup["bytes"] > 0 and lookup.get("held") == 0
                 and max(r["decode_seq"] for r in reads) < lookup["dispatch_seq"] < lookup["decode_seq"]
-                and row["painted"] <= lookup["at"] <= lookup["end"],
+                and row["painted"] < lookup["at"] <= lookup["end"],
                 "wrong or premature typing lookup")
     peak = fill_peak(reads)
     order = {entry["root"]: entry for entry in queue}

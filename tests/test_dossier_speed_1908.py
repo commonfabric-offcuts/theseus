@@ -235,7 +235,7 @@ class DossierTiming(unittest.TestCase):
         for patch in (dict(topic="departed"), dict(ids=[]), dict(ids=["f", "g"]), dict(ids=["e"]),
                       dict(cursor=None), dict(limit=1), dict(layout=True), dict(root=None), dict(error="busy"),
                       dict(status=500), dict(bytes=0), dict(read_class="foreground"), dict(held=3),
-                      dict(at=89), dict(end=99), dict(dispatch_seq=26), dict(decode_seq=27)):
+                      dict(at=89), dict(at=90), dict(end=99), dict(dispatch_seq=26), dict(decode_seq=27)):
             with self.subTest(patch=patch), self.assertRaises(ValueError):
                 check(dict(row, reads=row["reads"][:-1] + [dict(lookup, **patch)]))
 
