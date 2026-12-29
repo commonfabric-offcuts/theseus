@@ -164,9 +164,12 @@ try {
       assert.equal(await sheet.count(),0);
       assert.ok(await focus(address));
       if (mode === 'head') {
+        const draft = 'https://example.org/market-' + round;
+        await address.fill(draft);
         await show(true);
         await press('Escape');
         assert.ok(await focus(address));
+        assert.equal(await address.inputValue(), draft);
       }
       await press('Escape');
       await address.waitFor({state:'hidden'});

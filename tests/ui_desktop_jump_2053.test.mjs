@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { installDesktopJump, jumpShortcut, jumpRows, jumpPages } from '../web/desktop-jump.mjs';
+import { markTools } from '../web/message-edit-marks.mjs';
 
 const ann = { id:'a', name:'Annie' }, bet = { id:'b', name:'Bet' };
 const note = (id, agents, direction, words, seq) => ({
@@ -151,6 +152,40 @@ test('2053 clearing a failed deep search restores normal results', async () => {
   h.type('');
   assert.equal(h.find('.jump-status').textContent,'');
   h.key('Escape');
+});
+
+test('2053 the jump sheet preserves an unfinished Link and its range, but ordinary blur still cancels', () => {
+  const doc = miniDocument(), body = doc.byId('body');
+  doc.querySelector = selector => body.querySelector(selector);
+  const node = tag => doc.createElement(tag);
+  let edit;
+  const field = Object.assign(node('div'), {
+    ownerDocument:doc, value:'Meet here', inlineRuns:[], selectionStart:0, selectionEnd:4,
+    applySourceEdit(value) { edit = value; },
+  });
+  const tools = node('div');
+  const {form} = markTools({field, tools, node, control:() => node('button'), mac:true});
+  const link = tools.querySelector('[aria-label="Link"]'), address = form.querySelector('input');
+  const dialog = node('dialog'), search = node('input');
+  dialog.className = 'desktop-jump';
+  dialog.append(search);
+  body.append(field,tools,form,dialog);
+  for (const relatedTarget of [search,null]) {
+    link.onclick();
+    address.value = 'https://example.org/place';
+    dialog.setAttribute('open','');
+    form.listeners.focusout({relatedTarget});
+    assert.equal(form.hidden,false);
+    dialog.removeAttribute('open');
+    address.focus();
+    form.onsubmit({preventDefault() {}});
+    assert.equal(edit.body,'[Meet](https://example.org/place) here');
+    edit = null;
+  }
+  link.onclick();
+  form.listeners.focusout({relatedTarget:field});
+  assert.equal(form.hidden,true);
+  assert.equal(edit,null);
 });
 
 test('2053 both retirement and pagehide cancel reads, close the sheet and release listeners', async () => {

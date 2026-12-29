@@ -71,6 +71,9 @@ export function markTools({field, tools, node, control, mac, errorId = 'card-lin
   };
   form.addEventListener('focusout', event => {
     if (!pending || form.contains(event.relatedTarget)) return;
+    // The jump sheet returns focus here on Escape. showModal can blur the
+    // address before the browser has chosen a relatedTarget.
+    if (field.ownerDocument.querySelector('dialog.desktop-jump[open]')) return;
     close(false);
     // A press on the card background can focus the card itself. Wait for
     // that focus change to finish and leave other controls alone.
