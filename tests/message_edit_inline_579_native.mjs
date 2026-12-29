@@ -94,6 +94,8 @@ async function captureSaveDisplay(page, origin, topic, key) {
     await pending.waitFor();
     for (const style of ['strong', 'li', 'a[href]']) await pending.locator(style).waitFor();
     done = await frame('done', pending);
+    assert.equal(await card.locator('.message-edited, .message-edit-history-button').count(), 0,
+      'a first save cannot show a revision or Changes before confirmation');
     await new Promise(resolve => setTimeout(resolve, 2000));
     const still = await frame('held', pending);
     assert.deepEqual(still, done, 'the pending text and image hold their positions');
@@ -107,6 +109,8 @@ async function captureSaveDisplay(page, origin, topic, key) {
   await retry.click();
   await field.waitFor({ state: 'detached' });
   await preview.locator('strong').waitFor();
+  await card.locator(':scope > .message-author .message-edited time').waitFor();
+  await card.locator(':scope > .message-author .message-edit-history-button').waitFor();
   const confirmed = await frame('confirmed', preview);
   assert.ok(Math.abs(confirmed.top - done.top) <= 1, JSON.stringify({ done, confirmed }));
   assert.ok(Math.abs(confirmed.height - done.height) <= 1, JSON.stringify({ done, confirmed }));
@@ -142,7 +146,9 @@ async function check({ origin, actor, agent }, width, look) {
   });
   try {
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Editing a planning note' }] });
-    if (controlSaveDisplay) {
+    // A focused capture can run on its own, including on a control that
+    // predates the pending preview. The default run exercises both paths.
+    if (controlSaveDisplay || process.env.AIM_SAVE_DISPLAY_ONLY === '1') {
       if (look !== 'bookends') observations.push({ key, engine, saveDisplay: await captureSaveDisplay(page, origin, topic, key) });
       return;
     }
@@ -209,9 +215,8 @@ async function check({ origin, actor, agent }, width, look) {
     assert.equal(await preview.textContent(), original);
 
     if (!await foldedWords.isVisible()) {
-      await card.hover();
-      await press(page.getByRole('button', { name: 'More for this message', exact: true }));
-      await press(page.getByRole('menuitem', { name: 'Fold', exact: true }));
+      // Escape left focus on the card. Its message-only menu has no Fold.
+      await page.keyboard.press('x');
       await foldedWords.waitFor();
     }
     await openEdit(foldedWords);
@@ -243,7 +248,7 @@ async function check({ origin, actor, agent }, width, look) {
     await press(retry);
     await field.waitFor({ state: 'detached' });
     await card.getByText(changed, { exact: true }).waitFor();
-    await card.getByText('Edited', { exact: false }).first().waitFor();
+    await card.locator(':scope > .message-author .message-edited time').waitFor();
     const source = () => control({ method: 'agent_view', actor, name: 'source', args: { source_ref: { kind: 'message', id } } });
     assert.equal((await source()).revision, 2);
     assert.equal(edits.length, 1, 'retry looks up the original operation after the lost answer');
