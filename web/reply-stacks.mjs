@@ -2472,11 +2472,47 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
     // dossier already has is brought up to date as before.
     const now = staying.size && !state.arrivalFolds.has(stack.id)
       ? sorted(ids, item => state.peeked.has(item.id) && state.landingPeeks.has(item.id)) : null;
-    if (state.deferredArrivalFolds.has(stack.id)) state.deferredArrivalFolds.set(stack.id, fold);
-    else if (!now?.lifted.size || now.items.length) {
+    // Keeping just the focused message out of the archive is not enough:
+    // switching to Record also replaces the opening and expanded run above
+    // it. Save the arrival snapshot before that switch can discard the run.
+    const pending = state.deferredArrivalFolds.get(stack.id);
+    // When all addressed cards stay visible there is no new Record to
+    // defer or release. Retire any older reading hold on the same run.
+    if (now?.lifted.size && !now.items.length && (!pending || pending.readingId)) {
+      if (pending) state.deferredArrivalFolds.delete(stack.id);
+      return { skippedArchive: ids };
+    }
+    if (level === 'open' && state.replyPlaces.has(stack.id) && (!pending || pending.readingId)) {
+      // Match the feed's reading anchor at the moving end of a selection.
+      // Dragging text need not leave keyboard focus on either reply.
+      const visibleReply = node => node && stack.replies.find(item => {
+        const entry = byId.get(item.id);
+        return entry?.contains(node) && inViewport(entry, doc);
+      });
+      const selected = ranges.length && (visibleReply(selection.focusNode) || visibleReply(selection.anchorNode));
+      const reading = selected || visibleReply(doc.activeElement);
+      if (reading) {
+        fold.readingId = reading.id;
+        fold.fromSelection = Boolean(selected);
+      }
+    }
+    // A second arrival can beat the idle release while the reader selects
+    // text elsewhere in the run. Keep the new snapshot waiting too.
+    if (pending?.readingId && !fold.readingId && ranges.length) {
+      const section = state.sections.get(stack.id);
+      if (section && ranges.some(range => range.intersectsNode(section))) {
+        fold.readingId = pending.readingId;
+        fold.fromSelection = true;
+      }
+    }
+    if (fold.readingId || pending && !pending.readingId) state.deferredArrivalFolds.set(stack.id, fold);
+    else {
+      // Focus can leave just before a second arrival, ahead of the idle
+      // release. Apply the new snapshot instead of stranding the first one.
+      if (pending) state.deferredArrivalFolds.delete(stack.id);
       for (const id of fold.ids) if (!state.landingPeeks.has(id)) state.peeked.delete(id);
       state.arrivalFolds.set(stack.id, fold);
-    } else return { skippedArchive: ids };
+    }
   }
   const fold = state.arrivalFolds.get(stack.id);
   if (!fold) return null;
@@ -2764,9 +2800,15 @@ function paintStack(section, stack, byId, context) {
   };
   const desired = [];
   const reading = readingReply(state, sent, kept);
+  // The selection endpoint can be the page's temporary reading anchor.
+  // It is already visible inside the expanded run. Promoting it to a
+  // standalone reply would put a Fold button inside the selected text.
+  const inHeldRun = runView && state.deferredArrivalFolds.get(stack.id)?.readingId &&
+    runView.opened.has(state.heldReply) ? state.heldReply : null;
   const rowOptions = { level: repliesLevel, kept: state.only ? kept : item => state.kept.has(item.id),
     writing: item => state.writing.has(item.id), unread, newReply: retainedReply,
-    reading: item => reading(item) || folded?.readAfterAsk.has(item.id), revealed: item => !sent && state.revealedFilled.has(item.id),
+    reading: item => item.id !== inHeldRun && reading(item) || folded?.readAfterAsk.has(item.id),
+    revealed: item => !sent && state.revealedFilled.has(item.id),
     peeked: item => state.peeked.has(item.id) || Boolean(byId.get(item.id)?.dataset.windowReference),
     landed: item => state.landingPeeks.has(item.id), earlier: earlierOpen, held, headWhole: open, record };
   const withJoin = row => stack.joins.has(row.item.id)

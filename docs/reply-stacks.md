@@ -434,8 +434,13 @@ The latest read card from each of up to three recent authors stays visible,
 along with new arrivals and the reader's last message while it is newest or
 a visible answer replies to it. The existing on-screen receipt makes a card
 eligible for folding on the next arrival. Focus, selection, writing and
-window references protect cards during the fold. Opening the Record still
-groups folded messages by exchange where the dossier has named exchanges.
+window references protect cards during the fold. In an open feed dossier,
+a visible focused reply keeps the opening, earlier-replies control and
+cards above it in place until focus leaves the reply, the reader makes a
+reading gesture, the dossier leaves the screen or the reader chooses New
+above. If the reader selects text across replies before or after an arrival,
+the automatic fold waits for the selection to clear. Opening the Record still groups
+folded messages by exchange where the dossier has named exchanges.
 In the feed, a fold that would leave blank space above the reader waits until
 the dossier is off screen. New above applies waiting folds and places the
 first new message below the header if the top of the feed would hide it.
