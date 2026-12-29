@@ -70,7 +70,7 @@ async function loadDetail(panel, item, question, context, preview) {
 
 // Keep the expanded panel itself, including any pending read or loaded media.
 // Only the current visit owns it, and closing and reopening starts a new read.
-export function topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context, renderPreview }) {
+export function topicQuestion({ node, entry, detail, description, actions, item, root, link, destination, prompt, canReply, context, renderPreview }) {
   const { visit, current } = context;
   // The source read can give a plain heading its only copyable code.
   // Keep that heading with its panel, including while the read is pending.
@@ -113,7 +113,7 @@ export function topicQuestion({ node, entry, detail, description, actions, item,
       const section = node('div', 'wh-expanded');
       const panel = node('div', 'wh-content');
       section.append(panel);
-      if (root) section.append(link(root, 'Open dossier ›', 'wh-dossier'));
+      if (root) section.append(link(root, 'Open dossier ›', 'wh-dossier', destination));
       open.set(item.id, { key, section, description });
       entry.append(section);
       void loadDetail(panel, item, description, context, renderPreview && { prompt: prompt || null, render: renderPreview });

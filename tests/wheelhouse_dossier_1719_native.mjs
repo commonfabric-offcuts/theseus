@@ -9,7 +9,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
-const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse.css']);
+const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-question.mjs', 'wheelhouse.css', 'topic-navigation.mjs', 'topic-opening.mjs']);
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--opaque-people-637']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -37,16 +37,19 @@ try {
         ] } } });
     return message_id;
   };
-  // A reply's own ID must light its cover row, not the dossier's first message.
+  // Put the Ask outside the opening and member pages. Its cover row is
+  // still visible, as is a different question in a second dossier.
   const ask = await question('**Use [the map](' + map + ') for the visitor guide?**', ['Use it', 'Not yet'], root);
+  for (let i = 0; i < 32; i++) await commit({ method: 'agent_message', topic_id: topic, sender: agent,
+    body: 'Visitor guide inspection ' + (i + 1) + '.', whole_topic: true, read: true,
+    post_args: { reply_to: root, reply_without_quote: 'An inspection update.', intent: 'tell', addressees: [actor] } });
   const second = await question('When should the gate open?', ['Today', 'Tomorrow'], null);
   // Editing a permission removes the answer fence, leaving the Open action.
   const edited = await question('May I update the hours?', [], null);
   await commit({ method: 'agent_edit', sender: agent, message_id: edited, body: 'What are the new hours?' });
   await commit({ method: 'agent_outcome_pulse', sender: agent, revision: 0,
     args: { headline: 'The harbor is ready for visitors.', moves: [] } });
-  // An ordinary question landing would leave this dossier open. The cover
-  // link folds it for one visit, without persisting a new reading level.
+  // A temporary reveal must leave both saved levels untouched.
   const api = new Api(token, (path, init) => fetch(new URL(path, origin),
     { ...init, headers: { ...init.headers, Origin: origin } }));
   const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
@@ -68,8 +71,13 @@ try {
     let page;
     context.setDefaultTimeout(6500);
     context.on('weberror', error => failures.push(error.error().message));
-    const writes = [];
+    const writes = [], reads = [];
     context.on('request', request => {
+      if (request.url() === origin + '/api/view') {
+        const { name, args } = request.postDataJSON();
+        if (name === 'topic_messages' || name === 'dossier_cover_revisions' || name === 'topic_opening')
+          reads.push({ name, args });
+      }
       if (request.url() === origin + '/api/command' && request.postDataJSON()?.kind === 'stack.level')
         writes.push(request.postDataJSON());
     });
@@ -88,10 +96,10 @@ try {
       if (await close.isVisible()) await press(close);
       await row(ask).evaluate(node => node.scrollIntoView({ block: 'center' }));
     };
-    const landed = async (p, gesture, id = ask, dossier = root) => {
+    const landed = async (p, gesture, id = ask, dossier = root, legacy = false) => {
       const section = '#messages .reply-stack[data-dossier="' + dossier + '"]';
       const stack = p.locator(section);
-      const target = section + ' [data-question-source="' + id + '"]:focus.waiting-landing';
+      const target = section + (legacy ? ' [data-question-source="' : ' .message-card[data-id="') + id + '"]:focus.waiting-landing';
       // Focus can precede the feed's scroll correction. Observe the same
       // focused row across paints without scrolling it into view ourselves.
       const sample = await p.evaluateHandle(selector => ({ selector, frames: 0 }), target);
@@ -113,11 +121,19 @@ try {
       }, sample);
       await sample.dispose();
       assert.equal(await p.locator('#reader[open]').count(), 0);
-      assert.equal(await stack.locator('.message-card[data-id="' + id + '"]:visible').count(), 0);
-      assert.equal(await stack.locator('.stack-record-toggle[aria-expanded=true]').count(), 0);
+      assert.equal(new URL(p.url()).searchParams.get('topic'), topic);
+      assert.equal(await stack.locator('.message-card[data-id="' + id + '"]:visible').count(), legacy ? 0 : 1);
       const fold = await stack.getAttribute('data-fold');
-      assert.equal(fold, 'folded');
-      results.push({ width, gesture, id, dossier, saved, fold, bounds: await bounds.jsonValue() });
+      if (legacy) {
+        assert.equal(fold, 'folded');
+        assert.equal(await stack.locator('.stack-record-toggle[aria-expanded=true]').count(), 0);
+      }
+      const trace = reads.splice(0);
+      results.push({ width, gesture, id, dossier, saved, fold, bounds: await bounds.jsonValue(), trace });
+      if (!legacy && id === ask) {
+        assert.deepEqual(trace.filter(({ name, args }) => name === 'dossier_cover_revisions' ||
+          (name === 'topic_messages' && args.dossier_id === root && args.cursor != null)), []);
+      }
       await shot(gesture, p);
     };
     try {
@@ -126,7 +142,7 @@ try {
       assert.equal(await row(ask).locator(':is(button, a) :is(button, a)').count(), 0);
       assert.equal(await title().count(), 1, 'missing dossier link beside choices');
       const href = new URL(await title().getAttribute('href'), origin);
-      assert.deepEqual(Object.fromEntries(href.searchParams), { topic, message: ask, land: 'cover' });
+      assert.deepEqual(Object.fromEntries(href.searchParams), { topic, message: ask, land: 'ask' });
       assert.equal(await row(ask).locator('a.wh-ask:not([tabindex="-1"])').count(), 1);
       assert.equal(await title().evaluate(el => getComputedStyle(el).textDecorationLine), 'none');
       await shot('waiting');
@@ -134,6 +150,7 @@ try {
         await title().hover();
         assert.equal(await title().evaluate(el => getComputedStyle(el).textDecorationLine), 'underline');
         await shot('hover');
+        reads.length = 0;
         const [tab] = await Promise.all([context.waitForEvent('page'), title().click({ modifiers: ['Meta'] })]);
         await landed(tab, 'command');
         await tab.close();
@@ -143,11 +160,30 @@ try {
       await resource.waitForURL(map);
       await resource.close();
       assert.equal(page.url(), workspace);
+      reads.length = 0;
       await press(row(ask).locator('a.wh-ask').filter({ hasText: 'visitor guide' }));
       await landed(page, 'click');
       await visit();
+      reads.length = 0;
+      await press(row(ask).locator('.wh-face'));
+      await landed(page, 'row');
+      await visit();
+      reads.length = 0;
       await title().press('Enter');
       await landed(page, 'return');
+      const old = new URL(href);
+      old.searchParams.set('land', 'cover');
+      // Check the old bookmark independently. Keep the Enter destination
+      // alive so its pending reads can finish and any page error is observed.
+      const bookmark = await context.newPage();
+      await bookmark.goto(old.href);
+      await landed(bookmark, 'legacy-cover', ask, root, true);
+      await bookmark.close();
+      await page.bringToFront();
+      const card = page.locator('#messages .reply-stack[data-dossier="' + root + '"] .message-card[data-id="' + ask + '"]:visible');
+      assert.equal(await card.locator('a[href="' + map + '"]:visible').count(), 1);
+      assert.deepEqual(await card.locator('button[data-option]:visible:enabled').evaluateAll(
+        buttons => buttons.map(button => button.dataset.option)), ['Use it', 'Not yet']);
       await visit();
       await press(row(second).locator('a.wh-ask'));
       await landed(page, 'opening', second, second);
@@ -183,7 +219,9 @@ try {
         await row(second).waitFor({ state: 'detached' });
         await page.close();
         page = await context.newPage();
-        await page.goto(new URL(savedLink, origin).href);
+        const legacy = new URL(savedLink, origin);
+        legacy.searchParams.set('land', 'cover');
+        await page.goto(legacy.href);
         const answered = page.locator('#messages [data-dossier="' + second + '"][data-fold="folded"]');
         const header = answered.locator('.stack-head:focus.waiting-landing');
         await header.waitFor();
