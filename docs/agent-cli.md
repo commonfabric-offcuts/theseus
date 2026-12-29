@@ -994,7 +994,10 @@ are absolute local times.
   Now is listed as the page draws it: the release's items, then each piece's
   items nearest to live first ([pipeline.md](pipeline.md#nows-order)), each
   piece's in the order its card names them, then the items not in a piece, in
-  their placed order.
+  their placed order. In `--json pipeline OUTCOME --section now`,
+  `pieces[]` and each matching `items[].piece` show the latest clock
+  `lane` (or null) and whether the piece currently `occupies_lane`
+  under [the take-next rule](pipeline.md#current-lane-occupancy).
 - `item OUTCOME N` shows one item with its stages and events.
 - `item-edit OUTCOME N [--title T] [--size small|medium|large|none] [--group G] [--needs N,M] [--words FILE|-]`
   lets any outcome member edit the supplied fields directly, then shows the

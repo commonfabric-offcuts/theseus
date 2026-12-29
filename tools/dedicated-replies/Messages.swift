@@ -193,8 +193,7 @@ final class Messages {
                     AND (SELECT count(*) FROM chat_handle_join WHERE chat_id=c.ROWID)=1)
                    OR c.style=43)
               AND m.associated_message_type=0 AND m.date_edited=0 AND m.date_retracted=0
-              AND m.cache_has_attachments=0 AND m.item_type=0 AND m.is_system_message=0
-              AND NOT EXISTS (SELECT 1 FROM message_attachment_join WHERE message_id=m.ROWID)
+              AND typeof(m.cache_has_attachments)='integer' AND m.item_type=0 AND m.is_system_message=0
               AND typeof(m.guid)='text' AND length(CAST(m.guid AS BLOB))=36 AND typeof(m.date)='integer'
               \(extra)
             """, arguments) { row in
@@ -222,20 +221,38 @@ final class Messages {
         try beforeRead()
         var body: String?
         try db.rows("""
-            SELECT CASE WHEN typeof(text)='text' AND length(CAST(text AS BLOB))<=\(recordLimit)
-                        AND (attributedBody IS NULL OR (typeof(attributedBody)='blob'
-                            AND length(attributedBody)<=\(recordLimit)
-                            AND instr(attributedBody,CAST('__kIMFileTransferGUIDAttributeName' AS BLOB))=0))
-                        THEN CAST(text AS BLOB) END,
-                   CASE WHEN text IS NULL AND typeof(attributedBody)='blob' AND length(attributedBody)<=\(recordLimit)
-                        THEN attributedBody END
-            FROM message WHERE ROWID=CAST(? AS INTEGER)
+            SELECT CAST(m.text AS BLOB), m.attributedBody,
+                   m.cache_has_attachments<>0 OR EXISTS (
+                       SELECT 1 FROM message_attachment_join WHERE message_id=m.ROWID)
+            FROM message m WHERE m.ROWID=CAST(? AS INTEGER)
+              AND (m.text IS NULL OR (typeof(m.text)='text' AND length(CAST(m.text AS BLOB))<=\(recordLimit)))
+              AND (m.attributedBody IS NULL OR (typeof(m.attributedBody)='blob' AND length(m.attributedBody)<=\(recordLimit)))
             """, [String(id)], skipOversize: true) { row in
-                if let raw = bytes(row, 0, limit: recordLimit) {
-                    body = String(data: raw, encoding: .utf8)
-                } else if let archive = bytes(row, 1, limit: recordLimit) {
-                    body = PlainRun.decode(archive)
+                var hasAttachment = sqlite3_column_int(row, 2) != 0
+                func caption(_ value: String) -> String {
+                    guard value.unicodeScalars.contains("\u{fffc}") else { return value }
+                    hasAttachment = true
+                    var words = value
+                    words.unicodeScalars.removeAll { $0 == "\u{fffc}" }
+                    return words
                 }
+
+                let hasPlain = sqlite3_column_type(row, 0) != SQLITE_NULL
+                var text = ""
+                if hasPlain && sqlite3_column_bytes(row, 0) > 0 {
+                    guard let raw = bytes(row, 0, limit: recordLimit),
+                          let value = String(data: raw, encoding: .utf8) else { return }
+                    text = caption(value)
+                }
+                // Before substituting a placeholder, check for an attributed caption.
+                // Validate the original UTF-16 run lengths before removing any objects.
+                if text.isEmpty && sqlite3_column_type(row, 1) != SQLITE_NULL {
+                    guard let archive = bytes(row, 1, limit: recordLimit),
+                          let value = PlainRun.decode(archive) else { return }
+                    text = caption(value)
+                    if hasPlain && !hasAttachment { return } // Empty plain text without an attachment.
+                }
+                body = text.isEmpty && hasAttachment ? "[Attachment not shown]" : text
             }
         guard let body, allowedText(body) else { return nil }
         return Event(v: sender == nil ? 1 : 2, guid: guid, alias: alias, from: sender,
