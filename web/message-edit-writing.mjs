@@ -457,13 +457,28 @@ export class MessageEditWriting {
   // operation first, and only an operation it does not know is sent again;
   // after a busy answer the same request goes again.
   async retry(timing = null) {
-    if (this.closed || this.sending || !this.pending) return null;
+    // A second Reader shortcut can arrive before send() owns the request.
+    // The envelope must finish its device write (or receipt lookup) first.
+    if (this.closed || this.sending || this.state === 'saving' || !this.pending) return null;
     if (this.state === 'uncertain') {
+      const sent = this.pending;
       this.state = 'saving'; this.notify();
       let answer;
-      try { answer = await this.api.view('operation', { operation_id: this.pending.operation_id }); }
-      catch (error) { this.unanswered(error); if (this.state !== 'busy') this.state = 'uncertain'; this.notify(); return null; }
-      if (answer?.recorded === true && answer.status !== 'unknown') { const taken = await this.take(answer, timing); this.notify(); return taken; }
+      try { answer = await this.api.view('operation', { operation_id: sent.operation_id }); }
+      catch { /* Even a busy read says nothing about the original write. */ }
+      if (this.closed || this.pending !== sent) return null;
+      if (answer?.recorded === true && (answer.status === 'committed' && !answer.error && answer.result ||
+          answer.status === 'rejected' && answer.error?.code && answer.error.code !== 'REQUEST_UNCONFIRMED')) {
+        const taken = await this.take(answer, timing);
+        this.notify();
+        return taken;
+      }
+      const unknown = answer?.instance_id === sent.instance_id && answer.operation_id === sent.operation_id &&
+        answer.status === 'unknown' && answer.recorded === false && Object.keys(answer).length === 4;
+      if (!unknown) {
+        this.unknown = true; this.state = 'uncertain'; this.notify();
+        return null;
+      }
     }
     return this.send(timing);
   }

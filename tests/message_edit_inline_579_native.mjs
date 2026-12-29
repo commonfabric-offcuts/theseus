@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
+import { watchWikiPageErrors } from './wiki_navigation_errors.mjs';
 
 const [out, only = '.*'] = process.argv.slice(2);
 const engines = await import(pathToFileURL(join(process.env.AIM_PLAYWRIGHT_CORE, 'index.mjs')));
@@ -293,16 +294,30 @@ async function check({ origin, actor, agent }, width, look) {
     colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce',
   });
   await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
-  const page = await context.newPage();
-  page.setDefaultTimeout(6500);
-  const errors = [], reads = [], edits = [];
-  page.on('pageerror', error => errors.push(error.message));
-  page.on('request', request => {
-    const url = new URL(request.url());
-    if (request.method() !== 'POST') return;
-    if (url.pathname === '/api/view') reads.push(request.postDataJSON()?.name);
-    if (url.pathname === '/api/command' && request.postDataJSON()?.kind === 'message.edit') edits.push(request.postDataJSON());
-  });
+  const errors = [], reads = [], edits = [], cancelledReads = [];
+  let page;
+  async function freshPage() {
+    // Each independent capture owns its routes. A held edit on an earlier
+    // page must never intercept the next capture's commands or receipt reads.
+    await page?.close();
+    page = await context.newPage();
+    page.setDefaultTimeout(6500);
+    let leaving = false;
+    const frame = page.mainFrame();
+    const main = request => request.isNavigationRequest() && request.frame() === frame;
+    await watchWikiPageErrors(page, { engine, origin, leaving: () => leaving, errors, cancelledReads });
+    page.on('requestfailed', request => { if (main(request)) leaving = false; });
+    page.on('framenavigated', navigated => { if (navigated === frame) leaving = false; });
+    page.on('request', request => {
+      if (main(request)) leaving = true;
+      const url = new URL(request.url());
+      if (request.method() !== 'POST') return;
+      if (url.pathname === '/api/view') reads.push(request.postDataJSON()?.name);
+      if (url.pathname === '/api/command' && request.postDataJSON()?.kind === 'message.edit') edits.push(request.postDataJSON());
+    });
+    return page;
+  }
+  await freshPage();
   try {
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Editing a planning note' }] });
     // A focused capture can run on its own, including on a control that
@@ -515,11 +530,11 @@ async function check({ origin, actor, agent }, width, look) {
     assert.equal(await replyHasFocus(), true, 'a settled Save must not take focus from a newer reply');
     assert.equal(await replyField.inputValue(), 'This reply owns focus now. Continued in this reply.');
     assert.equal((await source()).revision, 4);
-    const saveDisplay = look === 'bookends' ? null : await captureSaveDisplay(page, origin, topic, key, edits);
-    const chat = look === 'bookends' ? null : await captureChatSave(page, origin, actor, agent, topic, key, press, edits);
+    const saveDisplay = look === 'bookends' ? null : await captureSaveDisplay(await freshPage(), origin, topic, key, edits);
+    const chat = look === 'bookends' ? null : await captureChatSave(await freshPage(), origin, actor, agent, topic, key, press, edits);
     assert.deepEqual(errors, []);
     observations.push({
-      key, engine, folded: true, sentFolded, exactSave: true, pendingPaint: true, lostReply: true, conflict: true, focus: true, noSourceOnEdit: true,
+      key, engine, cancelledReads, folded: true, sentFolded, exactSave: true, pendingPaint: true, lostReply: true, conflict: true, focus: true, noSourceOnEdit: true,
       readerCancel: true, heldOpenYieldsFocus: true, abandonedDraftKept: true, heldSaveYieldsFocus: true, saveDisplay, chat,
     });
   } catch (error) {

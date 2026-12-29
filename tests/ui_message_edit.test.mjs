@@ -1005,6 +1005,53 @@ test('uncertain: no answer; Try again asks Core what it recorded first, and only
   assert.equal(lost.w.state, 'saved');
 });
 
+test('1877 receipt lookup stays uncertain when Core is busy, then takes the original save', async () => {
+  const { w, core, store } = await opened();
+  w.edit('Ship 228 tomorrow');
+  core.nextOf['message.edit'] = 'drop';
+  await w.save();
+  const lookup = core.view.bind(core);
+  let reads = 0;
+  core.view = async (...args) => {
+    if (++reads === 1) throw new AttemptError('busy', 503, { error: { code: 'DATABASE_BUSY', retryable: true } });
+    return lookup(...args);
+  };
+  await w.retry();
+  assert.equal(w.state, 'uncertain');
+  assert.deepEqual(store.held.pending, core.saves[0]);
+  await w.retry();
+  assert.equal(reads, 2);
+  assert.equal(core.saves.length, 1);
+  assert.equal(core.revisions.length, 2);
+  assert.equal(w.state, 'saved');
+});
+
+test('1877 receipt lookup only permits replay for the exact unrecorded operation', async () => {
+  const { w, core, store } = await opened();
+  w.edit('Ship 228 tomorrow');
+  core.nextOf['message.edit'] = 'drop';
+  await w.save();
+  const lookup = core.view.bind(core);
+  const unknown = { instance_id: INSTANCE, operation_id: core.saves[0].operation_id, recorded: false, status: 'unknown' };
+  const rejected = { ...unknown, recorded: true, status: 'rejected', kind: 'message.edit' };
+  for (const answer of [undefined, { ...unknown, operation_id: 'another' }, { ...unknown, instance_id: 'elsewhere' },
+    rejected, { ...rejected, error: { code: 'REQUEST_UNCONFIRMED' } },
+    { ...unknown, recorded: true }, { ...unknown, kind: 'message.edit' }, { ...unknown, status: 'retryable' }]) {
+    core.view = async () => answer;
+    await w.retry();
+    assert.equal(core.saves.length, 1);
+    assert.equal(w.state, 'uncertain');
+    assert.deepEqual(store.held.pending, core.saves[0]);
+  }
+  core.view = lookup;
+  const pending = w.retry();
+  await w.retry();
+  await pending;
+  assert.deepEqual(core.views, ['operation']);
+  assert.equal(core.saves.length, 1);
+  assert.equal(w.state, 'saved');
+});
+
 test('a reload while saving replays the journaled Save byte for byte, then sends one close: one revision, and the session is not open', async () => {
   // The Save never reached Core: it goes again as it was made, and then one close.
   const first = await opened();
