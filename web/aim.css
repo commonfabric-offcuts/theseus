@@ -1968,6 +1968,12 @@ textarea.message-edit-field:focus-visible{outline:none}
   --soft:color-mix(in srgb,var(--ink) 12%,var(--panel));--on-accent:var(--message-card-surface)
 }
 .message-edit-body{position:relative;min-width:0;margin-block:.55rem}
+.message-edit[data-showing-save] > :not(.message-edit-saving-words,.message-edit-bar,.message-edit-attachments,.reader-pictures){display:none}
+.message-edit[data-showing-save] > .message-edit-bar{
+  position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
+}
+.message-edit-saving-words{white-space:pre-wrap;overflow-wrap:anywhere;user-select:none}
+.message-edit-saving-words[hidden]{display:none}
 .message-edit-body>.message-edit-field{
   background:transparent;outline:2px solid var(--accent);outline-offset:4px;border-radius:.45rem;
   white-space:normal;caret-color:var(--accent);cursor:text;-webkit-user-select:text;user-select:text
