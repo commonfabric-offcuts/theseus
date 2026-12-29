@@ -175,7 +175,9 @@ class DossierTiming(unittest.TestCase):
 
             def check(trace, count=7):
                 start, fetches = milestones(trace, 500, True)
-                self.assertEqual(fetches, dict.fromkeys(ENDPOINTS, []))
+                self.assertEqual(fetches["actual_fetches"], dict.fromkeys(ENDPOINTS, []))
+                self.assertEqual(fetches["foreground_fetches"], fetches["actual_fetches"])
+                self.assertEqual(fetches["background_reads"], [])
                 return fill_stats(trace, "t", start, opening, replies, {"r": count})[0]
 
             self.assertEqual(check(row)[0]["queue_ms"], 11)
@@ -204,7 +206,9 @@ class DossierTiming(unittest.TestCase):
                           for name, i in (("ready", 1), ("first_card", 3))],
                    reads=[dict(view="preference", dispatch_seq=2, at=30.25)],
                    queued=[dict(seq=4, topic="t", at=30.25)], serial=4)
-        self.assertEqual(milestones(row, 500, True), (10.25, {"ready_ms": [], "first_card_ms": ["preference"]}))
+        expected = {"ready_ms": [], "first_card_ms": ["preference"]}
+        self.assertEqual(milestones(row, 500, True), (10.25, dict(actual_fetches=expected,
+                                                                  foreground_fetches=expected, background_reads=[])))
         early = deepcopy(row)
         early["marks"][1]["seq"], early["queued"][0]["seq"] = 4, 3
         with self.assertRaises(ValueError):
@@ -282,8 +286,42 @@ class DossierTiming(unittest.TestCase):
         with self.assertRaises(ValueError):
             anchor_stats(dict(row, scrolled=0), replies, "middle")
 
+    def test_background_skew_still_requires_one_real_budget_for_both_arms(self):
+        def sample(health, changes, tagged=True):
+            reads = [dict(view="bootstrap", at=1, dispatch_seq=1),
+                     dict(view="health_light", at=health, dispatch_seq=2),
+                     dict(view="changes", at=changes, dispatch_seq=3)]
+            if tagged:
+                for read in reads[1:]:
+                    read["read_class"] = "background"
+            row = dict(record=dict(opening="cold", first_card_ms=20, ready_ms=40),
+                       reads=reads, marks=[], queued=[], serial=3)
+            return dict(pre_ready_reads=["bootstrap"], **milestones(row, 0, False)[1])
+
+        a, b = sample(20.4, 30), sample(20.8, 40.9)
+        self.assertEqual(a["actual_fetches"]["first_card_ms"], ["bootstrap", "health_light"])
+        self.assertEqual(b["actual_fetches"]["ready_ms"], ["bootstrap", "health_light"])
+        self.assertEqual(b["background_reads"], ["changes", "health_light"])
+        check_reads(a, b)
+        check_reads(a, b, [dict(a=a, b=b)] * 5)
+        with self.assertRaises(ValueError):
+            check_reads(sample(20.4, 30, False), sample(20.8, 40.9, False))
+        with self.assertRaises(ValueError):
+            check_reads(b, a, [dict(a=b, b=b)] * 5)
+        # Each arm fits a different observation. Neither covers both.
+        x, y = sample(20.4, 40.9), sample(20.8, 30)
+        with self.assertRaises(ValueError):
+            check_reads(x, y, [dict(a=x, b=y)] * 5)
+        extra = deepcopy(b)
+        extra["background_reads"].append("changes")
+        with self.assertRaises(ValueError):
+            check_reads(b, extra)
+        with self.assertRaises(ValueError):
+            check_reads(extra, extra, [dict(a=a, b=b)] * 5)
+
     def test_shared_extra_fetch_fails_against_pre_chat(self):
-        base = dict(pre_ready_reads=["topic_opening"], actual_fetches={k: ["topic_opening"] for k in ENDPOINTS})
+        base = dict(pre_ready_reads=["topic_opening"], actual_fetches={k: ["topic_opening"] for k in ENDPOINTS},
+                    foreground_fetches={k: ["topic_opening"] for k in ENDPOINTS}, background_reads=[])
         controls = [dict(a=base, b=base)] * 5
         check_reads(base, base, controls)
         for key in ENDPOINTS:

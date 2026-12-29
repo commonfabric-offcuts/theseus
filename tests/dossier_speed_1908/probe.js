@@ -276,7 +276,7 @@
         read.held = now() - began;
       }
       const fill = view === 'topic_messages';
-      if (fill) read.read_class = new Headers(init.headers).get('X-AIM-Read-Class');
+      read.read_class = new Headers(init?.headers).get('X-AIM-Read-Class') || 'foreground';
       read.at = now();
       read.dispatch_seq = ++row.serial;
       const response = await dispatch(url, init);

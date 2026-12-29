@@ -145,9 +145,15 @@ reply limit. The 390 × 950 desktop viewport enables touch input. The
   app-reported reads and actual bootstrap and view dispatches through each
   milestone, including background requests. In controls count any fetch
   within the rounded start's half-millisecond uncertainty conservatively.
-  At both milestones require the dispatch counts by view to fit a single
-  unchanged pre-Chat control sample from the same engine, scale, history
-  and route. This catches a new preference read shared by both arms.
+  Within a pair require identical app-reported opening reads and identical
+  foreground counts by view at each milestone. Only an explicit background
+  header lets an existing request cross a milestone. Compare those background
+  counts by view over the whole trace through settlement, checking dossier
+  fills separately below. Treat missing or unknown classes as foreground.
+  Both arms must fit **one** unchanged pre-Chat sample from the same engine,
+  scale, history and route, using the same harness. Check all dispatches
+  (including background) and foreground counts at both milestones, app reads
+  and full-trace background counts. This catches even a shared extra request.
   Retain the approved control report alongside its recorded hash.
 * Dossier shows two recent replies. Chat queues one background read per
   dossier missing recent replies after **both** milestones. Check the opening cursor and

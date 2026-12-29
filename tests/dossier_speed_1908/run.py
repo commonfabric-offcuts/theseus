@@ -255,6 +255,8 @@ def main():
         files = [HOST, PROBE, FIXTURE, CHROME, Path(__file__), HERE / "stats.py",
                  HERE / "support.py", Path(release_speed.__file__), HERE.parent / "fixtures/scale_1250.py"]
         report["harness"] = {p.name: digest(p) for p in files}
+        if control is not None:
+            require(control["harness"] == report["harness"], "control measured with a different harness")
         chrome = [shutil.which("node"), str(CHROME), release_check.chrome_path(), release_check.playwright_path()]
         require(chrome[0], "missing node")
         with host_work.comparison(), host_work.test_environment() as (env, lease):

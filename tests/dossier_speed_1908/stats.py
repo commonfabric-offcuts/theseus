@@ -61,6 +61,17 @@ def fill_peak(reads):
     return peak
 
 
+def read_mix(reads, before):
+    # Only an explicit background header allows a dispatch to straddle a
+    # milestone between runs. fill_stats independently checks every fill.
+    actual = {k: sorted(r["view"] for r in group) for k, group in before.items()}
+    foreground = {k: sorted(r["view"] for r in group if r.get("read_class") != "background")
+                  for k, group in before.items()}
+    background = sorted(r["view"] for r in reads
+                        if r.get("read_class") == "background" and r["view"] != "topic_messages")
+    return dict(actual_fetches=actual, foreground_fetches=foreground, background_reads=background)
+
+
 def milestones(row, origin, paired):
     record = row["record"]
     events = [(r["dispatch_seq"], r["at"]) for r in row["reads"]]
@@ -77,8 +88,8 @@ def milestones(row, origin, paired):
         require(not row["queued"], "unexpected queue in control")
         start = 0 if record["opening"] == "cold" else record["started_ms"] - origin
         # Pre-Chat builds have no observer. Include uncertain starts in the read budget.
-        return start, {key: sorted(r["view"] for r in row["reads"]
-                                   if r["at"] <= start + record[key] + 0.5) for key in ENDPOINTS}
+        before = {key: [r for r in row["reads"] if r["at"] <= start + record[key] + 0.5] for key in ENDPOINTS}
+        return start, read_mix(row["reads"], before)
     marks = row["marks"]
     require(sorted(m["name"] for m in marks) == ["first_card", "ready"], "missing or duplicate milestone")
     start = marks[0]["start"]
@@ -89,8 +100,8 @@ def milestones(row, origin, paired):
         key = m["name"] + "_ms"
         require(m["topic"] == record["topic_id"] and m["start"] == start and m["at"] - start == record[key]
                 and all(m["seq"] < q["seq"] for q in row["queued"]), "early queue or wrong milestone")
-        fetches[key] = sorted(r["view"] for r in row["reads"] if r["dispatch_seq"] < m["seq"])
-    return start, fetches
+        fetches[key] = [r for r in row["reads"] if r["dispatch_seq"] < m["seq"]]
+    return start, read_mix(row["reads"], fetches)
 
 
 def fill_stats(row, topic, start, opening, replies, counts):
@@ -228,7 +239,7 @@ def measure(row, board, route, engine, origin, mode, limit, paired, delay, seen,
     return dict(first_card_ms=first, ready_ms=ready, filled_ms=row["painted"]-start,
                 card_after_reads_ms=card, ready_after_card_ms=writing, targets=targets,
                 seeded=len(roots), loaded=len(loaded), painted=len(row["final"]), gaps=working["gaps"],
-                width=width, anchors=anchors, opening_bytes=read["bytes"], actual_fetches=fetches,
+                width=width, anchors=anchors, opening_bytes=read["bytes"], **fetches,
                 opening_rows=len(read["ids"]), reads=len(row["reads"]), fill_reads=len(fills), fills=fills,
                 peak_fills=peak,
                 first_queue_ms=min((f["queued_ms"] for f in fills), default=None),
@@ -237,16 +248,21 @@ def measure(row, board, route, engine, origin, mode, limit, paired, delay, seen,
 
 
 def check_reads(a, b, controls=None):
-    require(a["pre_ready_reads"] == b["pre_ready_reads"] and
-            a["actual_fetches"] == b["actual_fetches"], "opening read mix changed")
+    for field in ("pre_ready_reads", "foreground_fetches", "background_reads"):
+        require(a[field] == b[field], f"opening read mix changed in {field}")
     if controls is None:
         return
-    # Compare both milestones with one real pre-Chat observation. Control
-    # clocks include ambiguous starts, so fewer reads are acceptable.
-    actual = a["actual_fetches"]
-    require(len(controls) >= 5 and any(
-        all(not (Counter(actual[key]) - Counter(pair[side]["actual_fetches"][key])) for key in ENDPOINTS)
-        for pair in controls for side in ("a", "b")), "extra opening fetch relative to pre-Chat controls")
+
+    # Both arms must fit ONE pre-Chat run, including all background
+    # dispatches at each milestone. Never pool per-view or per-mark maxima.
+    def fits(sample):
+        return (all(not (Counter(a[field]) - Counter(sample[field]))
+                    for field in ("pre_ready_reads", "background_reads"))
+                and all(not (Counter(arm[field][key]) - Counter(sample[field][key]))
+                        for arm in (a, b) for field in ("actual_fetches", "foreground_fetches") for key in ENDPOINTS))
+
+    require(len(controls) >= 5 and any(fits(pair[side]) for pair in controls for side in ("a", "b")),
+            "extra opening fetch relative to pre-Chat controls")
 
 
 def spread(rounds):
