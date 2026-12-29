@@ -6,7 +6,7 @@ import { RailPins } from '../web/rail-pins.mjs';
 function setup(override) {
   const doc = miniDocument(), host = doc.byId('rail'), opened = [], requests = [];
   const create = doc.createElement;
-  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc });
+  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc, style: {} });
   const rows = Array.from({ length: 11 }, (_, n) => ({
     id: 'm' + n, root_id: 'root' + n, topic_id: 't' + n, topic_title: 'Topic ' + n, title: 'Plan ' + n,
     ...(n % 2 ? { kind: 'message', author_name: 'Lee' } :
@@ -81,7 +81,7 @@ test('Show fewer keeps focus across badge refreshes and only Show all focuses th
 
 test('a whisper removes unverified pins immediately and a fresh read restores the expanded list', async () => {
   const { TopicPins } = await import('../web/topic-pins.mjs');
-  const { pins, opened } = setup();
+  const { pins, opened, rows, doc, host } = setup();
   const strip = Object.assign(Object.create(TopicPins.prototype), {
     topicId: 'current', rows: new Map(), schedule() {},
     railChanged: lost => pins.invalidate(lost),
@@ -91,18 +91,69 @@ test('a whisper removes unverified pins immediately and a fresh read restores th
   pins.visible = () => false;
   for (let cycle = 0; cycle < 2; cycle++) {
     const stale = pins.list.querySelectorAll('button')[8];
+    stale.focus();
+    pins.section.getBoundingClientRect = () => ({ height: 612.5 });
+    pins.list.getBoundingClientRect = () => ({ height: 532.5 });
     strip.changed({ resource_kind: 'whisper', resource_id: 'another' });
-    assert.ok(pins.section.hidden);
-    assert.equal(pins.list.children.length, 0);
+    pins.invalidate(true);
+    assert.equal(pins.section.hidden, false);
+    assert.equal(pins.section.style.height, '612.5px');
+    assert.equal(pins.list.style.height, '532.5px');
+    assert.equal(pins.list.children.length, 11);
+    assert.ok(pins.list.children.every(item => item.getAttribute('aria-hidden') === 'true'));
+    assert.equal(pins.list.text, '');
+    assert.equal(pins.rows.size, 0);
+    assert.equal(pins.section.querySelector('button, [data-rail-pin]'), null);
+    assert.equal(pins.list.querySelector('[aria-label]'), null);
+    assert.equal(doc.activeElement === pins.section, true);
+    await pins.more.onclick();
+    assert.equal(pins.expanded, true);
     await stale.onclick();
-    assert.deepEqual(opened, []);
+    assert.equal(opened.length, cycle);
     await pins.load();
     assert.equal(pins.list.children.length, 11);
+    assert.equal(pins.section.style.height, '');
+    assert.equal(pins.list.style.height, '');
     assert.equal(pins.more.textContent, 'Show fewer');
+    assert.equal(doc.activeElement === pins.list.querySelectorAll('button')[8], true);
+    await stale.onclick();
+    assert.equal(opened.length, cycle);
+    await doc.activeElement.onclick();
+    assert.equal(opened.at(-1), rows[8]);
   }
+  // Neither another gesture nor a different pin at the same index may inherit that focus.
+  pins.invalidate(true);
+  host.focus();
+  await pins.load();
+  assert.equal(doc.activeElement === host, true);
+  pins.list.querySelectorAll('button')[8].focus();
+  pins.invalidate(true);
+  rows.splice(8, 1);
+  await pins.load();
+  assert.equal(doc.activeElement === pins.list.querySelectorAll('button')[8], false);
+  assert.equal(pins.list.children.length, 10);
   pins.clear();
   await pins.load();
   assert.equal(pins.list.children.length, 8, 'retiring the rail resets expansion');
+});
+
+test('Enter while verifying pins cannot invoke the page composer or a rail action', async () => {
+  const { returnIntent } = await import('../web/pane-keys.mjs');
+  const { pins } = setup();
+  await pins.load();
+  pins.visible = () => false;
+  pins.list.querySelector('button').focus();
+  pins.invalidate(true);
+  const target = pins.section;
+  target.matches = selector => selector === '#things .rail-pins[data-verifying]' && !!target.dataset.verifying;
+  const doc = { activeElement: target, querySelector: () => null };
+  const feed = { contains: () => false, querySelectorAll: () => [] };
+  const event = { key: 'Enter', target, preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; } };
+  assert.equal(returnIntent(event, doc, feed, undefined, false), null);
+  target.onkeydown(event);
+  assert.ok(event.prevented && event.stopped);
+  await pins.load();
+  assert.deepEqual(returnIntent(event, doc, feed, undefined, false), {});
 });
 
 test('permission loss and retirement discard already painted rows and late replies', async () => {
@@ -149,8 +200,9 @@ test('a cross-topic membership loss drops pins immediately while ordinary activi
   strip.changed({ resource_kind: 'topic', resource_id: 'another' });
   assert.equal(pins.list.children.length, 11);
   strip.changed({ resource_kind: 'participation', resource_id: 'another' });
-  assert.equal(pins.list.children.length, 0);
-  assert.equal(pins.section.hidden, true);
+  assert.equal(pins.list.text, '');
+  assert.equal(pins.section.querySelector('button, [data-rail-pin], [aria-label]'), null);
+  assert.equal(pins.rows.size, 0);
 });
 
 test('an unreadable rail fails closed and a fresh read can restore it', async () => {
@@ -158,8 +210,11 @@ test('an unreadable rail fails closed and a fresh read can restore it', async ()
     if (requests.length === 2) throw Object.assign(Error(), { details: { error: { code: 'FORBIDDEN' } } });
     return { total: 1, items: rows.slice(0, 1), next_cursor: null };
   });
+  pins.visible = () => false;
   for (const count of [1, 0, 1]) {
+    if (!count) pins.invalidate(true);
     await pins.load();
+    assert.equal(pins.section.dataset.verifying, undefined);
     assert.equal(pins.list.children.length, count);
     assert.equal(pins.section.hidden, !count);
   }

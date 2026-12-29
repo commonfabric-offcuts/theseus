@@ -28,9 +28,9 @@ try {
       const view = (name, args = {}) => control({ method: 'agent_view', actor, name, args });
       const { authority: { authority_id, authority_epoch } } = await view('capabilities');
       let seq = 0;
-      const topics = ['trail', 'harbor', 'garden'];
+      const topics = ['trail', 'harbor', 'garden', 'quiet'];
       const created = await control({ method: 'navigation_topics', topics: topics.map((id, i) =>
-        ({ id, title: ['Field notes', 'Harbor walks', 'Orchard plans'][i], participants: [agent] })) });
+        ({ id, title: ['Field notes', 'Harbor walks', 'Orchard plans', 'Other business'][i], participants: [agent] })) });
       for (const receipt of created) assert.equal(receipt.status, 'committed');
       const post = async (topic_id, body, reply_to, sender = agent) => {
         const result = await control({ method: 'agent_message', operation_id: 'post-' + ++seq, sender, topic_id,
@@ -50,6 +50,7 @@ try {
         const receipt = await response.json();
         assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
       };
+      await post('trail', 'Start at the lower gate.', created[0].result.message_id);
       await post('trail', 'The west gate opens at nine.');
       await post('trail', 'The high path is clear.');
       const root = created[1].result.message_id, orchard = created[2].result.message_id;
@@ -60,7 +61,7 @@ try {
       const named = await control({ method: 'stack_act', sender: actor, operation_id: 'name-harbor',
         kind: 'stack.name', message_id: root, args: { name: longName } });
       assert.equal(named.status, 'committed', JSON.stringify(named));
-      for (const body of ['Footbridge', 'Hill path', 'Wildflowers', 'Bird count', 'Picnic stops', 'Tide times'])
+      for (const body of ['Footbridge', 'Hill path', 'Wildflowers', 'Bird count', 'Picnic stops', 'Tide times', 'Bus stop', 'Bench'])
         await pin('garden', await post('garden', body, orchard, 'person'), 'message');
       // Keep the message in the opening preview on both visits, even after
       // it has been read. Harbor separately exercises an off-page reply.
@@ -94,7 +95,7 @@ try {
         await dock.waitFor();
         if (!await dock.evaluate(el => el.open)) await press(dock.locator('.things-disclosure'));
         // KeyTree exposes every control in the open rail as a tree item.
-        await section.getByRole('treeitem', { name: 'Show all 9', exact: true }).waitFor();
+        await section.getByRole('treeitem', { name: 'Show all 11', exact: true }).waitFor();
       };
       const focusedCard = (topic, id, highlight = false) => page.waitForFunction(({ topic, id, highlight }) => {
         const card = document.activeElement?.closest('.message-card');
@@ -125,17 +126,21 @@ try {
         const more = section.locator('.rail-pins-more');
         await press(more);
         await buttons.nth(8).waitFor();
-        assert.equal(await buttons.count(), 9);
+        assert.equal(await buttons.count(), 11);
         await section.getByRole('treeitem', { name: 'Show fewer', exact: true }).waitFor();
-        await more.focus();
+        // A tap can leave focus unringed. Reach Show fewer by keyboard.
+        await buttons.last().focus();
+        await page.keyboard.press('ArrowDown');
+        assert.ok(await more.evaluate(button => document.activeElement === button), 'ArrowDown reaches Show fewer');
         await post('harbor', 'Trip update ' + visit, first);
         const expected = (await view('rail_pins')).items[1];
         await page.waitForFunction(n => document.querySelectorAll('#things .rail-pins li button')[1]
           ?.getAttribute('aria-label').includes(n + ' new'), expected.unread);
-        assert.equal(await buttons.count(), 9);
+        assert.equal(await buttons.count(), 11);
         assert.ok(await more.evaluate(button => document.activeElement === button), 'reply must leave Enter on Show fewer');
         await page.keyboard.press('Enter');
-        await section.getByRole('treeitem', { name: 'Show all 9', exact: true }).waitFor();
+        await section.getByRole('treeitem', { name: 'Show all 11', exact: true }).waitFor();
+        assert.equal(await page.locator('#reader[open], #writing-body:visible').count(), 0);
         assert.deepEqual(await ids(), before);
         if (!visit) {
           await buttons.first().scrollIntoViewIfNeeded();
@@ -145,7 +150,66 @@ try {
           assert.equal(expected.oldest_unread.id, first);
         }
         const target = expected.oldest_unread?.id ?? root;
-        await press(buttons.nth(1));
+        if (!visit) {
+          await press(more);
+          await buttons.nth(10).waitFor();
+          await buttons.first().focus();
+          await page.keyboard.press('ArrowDown');
+          assert.ok(await buttons.nth(1).evaluate(button => document.activeElement === button));
+          const order = await ids();
+          const geometry = () => dock.evaluate(async node => {
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const top = selector => node.querySelector(selector).getBoundingClientRect().top;
+            return { topic: top('[data-open-dossier]'), notices: top('[data-open-notices]'),
+              height: node.querySelector('.rail-pins').getBoundingClientRect().height };
+          });
+          const positions = report.whisper = { before: await geometry() };
+          const samePlace = after => {
+            for (const name of ['topic', 'notices', 'height'])
+              assert.ok(Math.abs(positions.before[name] - after[name]) <= 1, name + ' jumped ' + JSON.stringify(positions));
+          };
+          let release;
+          const gate = new Promise(resolve => { release = resolve; });
+          const pinRead = request => request.url() === origin + '/api/view' && request.method() === 'POST' &&
+            request.postDataJSON().name === 'rail_pins';
+          await page.route('**/api/view', async route => {
+            if (pinRead(route.request())) await gate;
+            await route.continue();
+          });
+          try {
+            const [read, whisper] = await Promise.all([
+              page.waitForRequest(pinRead),
+              control({ method: 'agent_message', sender: actor, topic_id: 'quiet',
+                operation_id: 'other-whisper', whole_topic: true, body: 'Private trail check.',
+                post_args: { addressees: [agent], whisper: true, divergence_reason: 'A separate check.' } }),
+            ]);
+            assert.equal(read.postDataJSON().args.limit, 100);
+            assert.equal(whisper.status, 'committed', JSON.stringify(whisper));
+            await dock.locator('.rail-pins[data-verifying][aria-busy=true]').waitFor();
+            positions.during = await geometry();
+            samePlace(positions.during);
+            assert.equal(await section.locator('li[aria-hidden=true]:empty').count(), 11);
+            assert.equal(await section.locator('button, a, [data-rail-pin], ul [aria-label], ul [title]').count(), 0);
+            assert.equal(await section.locator('ul').textContent(), '');
+            assert.ok(await section.evaluate(el => el === document.activeElement));
+            await page.keyboard.press('Enter');
+            positions.enter = await geometry();
+            samePlace(positions.enter);
+            assert.equal(new URL(page.url()).searchParams.get('topic'), 'trail');
+            assert.equal(await page.locator('#reader[open], #writing-body:visible').count(), 0);
+            assert.ok(await section.evaluate(el => el === document.activeElement));
+            await page.screenshot({ path: out + '/' + label + '-verifying.png' });
+          } finally {
+            release();
+            await page.unrouteAll({ behavior: 'wait' });
+          }
+          await buttons.nth(10).waitFor();
+          positions.after = await geometry();
+          samePlace(positions.after);
+          assert.deepEqual(await ids(), order);
+          assert.ok(await buttons.nth(1).evaluate(button => document.activeElement === button));
+          await page.keyboard.press('Enter');
+        } else await press(buttons.nth(1));
         await focusedCard('harbor', target);
         await open();
         // Once the topic is known, the shell drops the message from the URL.

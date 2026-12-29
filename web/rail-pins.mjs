@@ -21,6 +21,13 @@ export class RailPins {
     this.section = doc.createElement('section');
     this.section.className = 'rail-pins';
     this.section.hidden = true;
+    this.section.tabIndex = -1;
+    this.section.onkeydown = event => {
+      if (event.target === this.section && ['Enter', ' '].includes(event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
     this.section.setAttribute('aria-label', 'Pinned');
     const label = doc.createElement('h3');
     label.append(glyph('pin', doc, 14), 'Pinned');
@@ -31,7 +38,7 @@ export class RailPins {
     this.more.className = 'rail-pins-more quiet';
     this.more.dataset.railPin = 'more';
     this.more.onclick = () => {
-      if (!this.current() || this.loading) return;
+      if (!this.current() || this.loading || this.section.dataset.verifying) return;
       const expanding = !this.error && !this.expanded;
       if (!this.error) this.expanded = expanding;
       return this.load({ expanding });
@@ -44,11 +51,35 @@ export class RailPins {
     this.cancel = this.request = null;
     this.dirty = false;
     if (!keepExpansion) this.expanded = false;
-    this.paint([], 0);
+    if (keepExpansion && (this.rows.size || this.section.dataset.verifying)) this.mask();
+    else this.paint([], 0);
+  }
+
+  // Never keep unverified controls in the tree. Reserve their space so a
+  // private change elsewhere cannot move the topic rows under the pointer.
+  mask() {
+    if (!this.rows.size) return;
+    const active = this.doc.activeElement;
+    const height = this.section.getBoundingClientRect?.().height;
+    const listHeight = this.list.getBoundingClientRect?.().height;
+    this.section.dataset.verifying = 'true';
+    if (height) this.section.style.height = height + 'px';
+    if (listHeight) this.list.style.height = listHeight + 'px';
+    if (this.section.contains(active)) {
+      this.resumePin = active.dataset.railPin;
+      this.section.focus({ preventScroll: true });
+    }
+    this.rows.clear();
+    this.more.remove();
+    for (const item of this.list.children) {
+      item.replaceChildren();
+      item.setAttribute('aria-hidden', 'true');
+    }
+    this.changed();
   }
 
   invalidate(lost = false) {
-    // Revalidate access before showing any pins, preserving only the reader's display choice.
+    // Revalidate access before showing any pins.
     if (lost) this.clear({ keepExpansion: true });
     this.dirty = true;
     this.shown();
@@ -83,7 +114,7 @@ export class RailPins {
           retry = false;
           items.length = 0;
           cursor = total = undefined;
-          this.paint([], 0);
+          this.mask();
           continue;
         }
         if (!still()) return;
@@ -112,6 +143,14 @@ export class RailPins {
 
   paint(items, total, { error = false, expanding = false } = {}) {
     const previous = this.doc.activeElement, next = new Map();
+    const resume = previous === this.section && this.resumePin;
+    if (this.section.dataset.verifying) {
+      delete this.section.dataset.verifying;
+      this.resumePin = null;
+      this.section.style.height = this.list.style.height = '';
+      this.list.replaceChildren();
+      this.section.append(this.more);
+    }
     for (const row of items) {
       const id = key(row), message = row.kind === 'message';
       let entry = this.rows.get(id);
@@ -143,7 +182,11 @@ export class RailPins {
     this.more.hidden = total <= folded && !error;
     this.more.textContent = error ? 'Pinned rows did not load. Try again.' : this.expanded ? 'Show fewer' : 'Show all ' + total;
     this.more.setAttribute('aria-expanded', String(Boolean(this.expanded)));
-    if (expanding && previous === this.more && items.length > folded)
+    // Only restore the same verified destination if the reader stayed here.
+    if (resume && !error && this.doc.activeElement === this.section) {
+      const target = resume === 'more' && !this.more.hidden ? this.more : next.get(resume)?.button;
+      target?.focus({ preventScroll: true });
+    } else if (expanding && previous === this.more && items.length > folded)
       this.list.children[folded].querySelector('button').focus();
     else if (previous?.isConnected && this.list.contains(previous) && previous !== this.doc.activeElement)
       previous.focus({ preventScroll: true });
