@@ -49,7 +49,8 @@ function measure(strip) {
       document.elementFromPoint(x + dx, y + dy)?.closest('button') === button));
     return { x: column.x, bottom: column.bottom, width, height, top,
       inside: left >= column.left - .01 && left + width <= column.right + .01,
-      unpin: owns(remove, left, top), open: owns(open, cx - 22, cy - 8) };
+      unpinBottom: top + height, openTop: open.getBoundingClientRect().top, iconTop: icon.top,
+      unpin: owns(remove, left, top), open: owns(open, cx - 22, cy - 22) };
   });
   return { scroll: strip.scrollWidth, client: strip.clientWidth, page: document.documentElement.scrollWidth, tiles };
 }
@@ -73,6 +74,7 @@ async function check(page, sample, control) {
   assert.equal(new Set(tiles.map(tile => tile.x)).size, 4);
   for (const [i, tile] of tiles.entries()) {
     assert.ok(tile.width >= 44 && tile.height >= 44 && tile.inside && tile.unpin && tile.open, JSON.stringify(tile));
+    assert.ok(tile.unpinBottom <= tile.openTop && tile.openTop <= tile.iconTop, JSON.stringify(tile));
     if (i >= 4) assert.ok(tile.top >= tiles[i - 4].bottom, 'Unpin overlaps the preceding row');
   }
 
@@ -86,13 +88,23 @@ async function check(page, sample, control) {
   for (let i = 0; i < ids.length; i++) {
     const pin = pins.nth(i), panel = pin.locator('.topic-pin-panel');
     const icon = pin.locator('.topic-pin-icon');
+    // The conversation path starts along the top stroke. Tap the rendered line
+    // itself, even if a different button would receive the touch.
+    const stroke = await icon.locator('svg[data-glyph=conversation] path').evaluate(path => {
+      path.closest('.topic-pin-line').scrollIntoView({ block: 'center', behavior: 'instant' });
+      const { x, y } = path.getPointAtLength(5).matrixTransform(path.getScreenCTM());
+      return { x, y, hit: document.elementFromPoint(x, y)?.closest('button')?.className };
+    });
+    sample.strokes.push(stroke);
     const nearCenter = await icon.evaluate(el => ({ x: el.clientWidth / 2 - 6, y: el.clientHeight / 2 - 6 }));
-    for (const tap of [() => icon.tap({ position: nearCenter }), () => icon.tap(), () => pin.locator('.topic-pin-title').tap()]) {
+    for (const tap of [() => page.touchscreen.tap(stroke.x, stroke.y), () => icon.tap({ position: nearCenter }),
+      () => icon.tap(), () => pin.locator('.topic-pin-title').tap()]) {
       await tap();
       await panel.waitFor();
       await panel.locator('.topic-pin-fold').tap();
       await panel.waitFor({ state: 'hidden' });
       assert.equal(writes.length, 0);
+      assert.equal(stroke.hit, 'topic-pin-open');
       sample.opens++;
     }
   }
@@ -110,7 +122,8 @@ async function check(page, sample, control) {
     const receipt = await response.json();
     assert.equal(receipt.status, 'committed');
     assert.deepEqual(receipt.result, { topic_id: 't1', message_id: ids[i], kind: 'message', pinned: false, changed: true });
-    await page.waitForFunction(n => document.querySelectorAll('#topic-pins .topic-pin').length === n, i);
+    await pins.nth(i).waitFor({ state: 'detached' });
+    assert.equal(await pins.count(), i);
     sample.unpins.push({ point, id: ids[i] });
     assert.equal(writes.length, sample.unpins.length);
   }
@@ -120,7 +133,7 @@ const browser = await launcher.launch(engine === 'chromium' ? { executablePath: 
 try {
   for (const width of [320, 390]) for (const look of ['black', 'paper']) {
     const label = [engine, width, look].join('-');
-    const sample = { label, width, look, version: browser.version(), opens: 0, unpins: [], errors: [] };
+    const sample = { label, width, look, version: browser.version(), opens: 0, strokes: [], unpins: [], errors: [] };
     results.push(sample);
     const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true,
       reducedMotion: 'reduce', colorScheme: look === 'black' ? 'dark' : 'light' });
