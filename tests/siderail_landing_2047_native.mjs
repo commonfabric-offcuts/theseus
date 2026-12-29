@@ -12,7 +12,7 @@ await mkdir(out, { recursive: true });
 const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
   '--teardown-observations', join(out, 'teardown.jsonl')]);
 const { control, exit, errors } = fixtureControl(child);
-const report = { engine, before, visits: [], folds: [], errors: [] };
+const report = { engine, before, visits: [], folds: [], leaving: [], errors: [] };
 let browser, page, seq = 0;
 const operation = () => 'rail-2047-' + (++seq);
 const commit = async request => {
@@ -64,7 +64,15 @@ try {
     page.on('request', request => {
       if (request.url().endsWith('/api/view') && request.postDataJSON()?.name === 'topic_opening') openings++;
     });
-    page.on('pageerror', error => report.errors.push(error.message));
+    // WebKit can cancel an old document's same-origin reads and writes when
+    // the fixture replaces it. Every error during an actual rail press fails.
+    let replacing = false;
+    page.on('pageerror', error => {
+      if (engine === 'webkit' && replacing && ['view', 'command'].some(name =>
+        error.message === origin.slice('http:/'.length) + '/api/' + name + ' due to access control checks.'))
+        report.leaving.push({ width, visit: report.visits.length, error: error.message });
+      else report.errors.push(error.message);
+    });
     const press = node => phone ? node.tap() : node.click();
     const outcome = page.locator('#outline .ol-outcome[data-workspace-id="orchard"]');
     const disclosure = outcome.locator('.ol-disclosure').first();
@@ -75,7 +83,9 @@ try {
       if (await disclosure.getAttribute('aria-expanded') !== 'true') await press(disclosure);
     };
     const visit = async id => {
-      await page.goto(origin + '/?topic=' + id);
+      replacing = true;
+      try { await page.goto(origin + '/?topic=' + id); }
+      finally { replacing = false; }
       await page.locator('body[data-ready=true]').waitFor();
       await show();
     };
