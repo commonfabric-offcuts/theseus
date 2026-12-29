@@ -154,7 +154,7 @@ test('2053 clearing a failed deep search restores normal results', async () => {
   h.key('Escape');
 });
 
-test('2053 the jump sheet preserves an unfinished Link and its range, but ordinary blur still cancels', () => {
+function linkFixture() {
   const doc = miniDocument(), body = doc.byId('body');
   doc.querySelector = selector => body.querySelector(selector);
   const node = tag => doc.createElement(tag);
@@ -164,28 +164,67 @@ test('2053 the jump sheet preserves an unfinished Link and its range, but ordina
     applySourceEdit(value) { edit = value; },
   });
   const tools = node('div');
-  const {form} = markTools({field, tools, node, control:() => node('button'), mac:true});
+  const {form, dispose} = markTools({field, tools, node, control:() => node('button'), mac:true});
   const link = tools.querySelector('[aria-label="Link"]'), address = form.querySelector('input');
-  const dialog = node('dialog'), search = node('input');
-  dialog.className = 'desktop-jump';
-  dialog.append(search);
-  body.append(field,tools,form,dialog);
-  for (const relatedTarget of [search,null]) {
-    link.onclick();
-    address.value = 'https://example.org/place';
+  body.append(field, tools, form);
+  function showJump(nullTarget = false) {
+    const dialog = node('dialog'), search = node('input');
+    dialog.className = 'desktop-jump';
+    dialog.append(search);
+    body.append(dialog);
     dialog.setAttribute('open','');
-    form.listeners.focusout({relatedTarget});
-    assert.equal(form.hidden,false);
+    search.focus();
+    form.listeners.focusout({relatedTarget:nullTarget ? null : search});
+    return dialog;
+  }
+  function finishJump(dialog, target) {
     dialog.removeAttribute('open');
-    address.focus();
-    form.onsubmit({preventDefault() {}});
-    assert.equal(edit.body,'[Meet](https://example.org/place) here');
-    edit = null;
+    dialog.remove();
+    target.focus();
+    dialog.listeners.close?.();
   }
   link.onclick();
-  form.listeners.focusout({relatedTarget:field});
-  assert.equal(form.hidden,true);
-  assert.equal(edit,null);
+  address.value = 'https://example.org/place';
+  return {form, field, address, link, showJump, finishJump, dispose, submit() {
+    form.onsubmit({preventDefault() {}});
+    return edit;
+  }};
+}
+
+test('2053 returning to Link preserves the address and range, but ordinary blur still cancels', () => {
+  for (const nullTarget of [false,true]) {
+    const h = linkFixture(), dialog = h.showJump(nullTarget);
+    assert.equal(h.form.hidden,false);
+    h.finishJump(dialog,h.address);
+    assert.equal(h.form.hidden,false);
+    assert.equal(h.submit().body,'[Meet](https://example.org/place) here');
+  }
+  const h = linkFixture();
+  h.form.listeners.focusout({relatedTarget:h.field});
+  assert.equal(h.form.hidden,true);
+  assert.equal(h.submit(),undefined);
+});
+
+test('2053 closing the sheet without returning focus cancels the pending Link', () => {
+  const h = linkFixture(), dialog = h.showJump();
+  h.finishJump(dialog,h.field);
+  assert.equal(h.form.hidden,true);
+  assert.equal(h.link.getAttribute('aria-expanded'),'false');
+  assert.equal(h.submit(),undefined);
+});
+
+test('2053 the editor releases the jump listener on disposal and before a second jump', () => {
+  const h = linkFixture(), first = h.showJump(true);
+  assert.equal(typeof first.listeners.close,'function');
+  first.remove();
+  h.address.focus();
+  const second = h.showJump();
+  assert.equal(first.listeners.close,undefined);
+  assert.equal(typeof second.listeners.close,'function');
+  h.dispose();
+  assert.equal(second.listeners.close,undefined);
+  assert.equal(h.form.hidden,true);
+  assert.equal(h.submit(),undefined);
 });
 
 test('2053 both retirement and pagehide cancel reads, close the sheet and release listeners', async () => {

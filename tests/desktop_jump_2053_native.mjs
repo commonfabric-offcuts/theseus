@@ -167,7 +167,12 @@ try {
         const draft = 'https://example.org/market-' + round;
         await address.fill(draft);
         await show(true);
+        // Link decides whether to cancel on the native dialog's queued close.
+        const dialog = await sheet.elementHandle();
+        await dialog.evaluate(el => el.addEventListener('close', () => { el.dataset.closed = 'yes'; }, {once:true}));
         await press('Escape');
+        await page.waitForFunction(el => el.dataset.closed === 'yes', dialog);
+        await dialog.dispose();
         assert.ok(await focus(address));
         assert.equal(await address.inputValue(), draft);
       }
@@ -179,6 +184,22 @@ try {
         await show(true);
         await press('Escape');
         assert.ok(await focus(editor));
+
+        // Simulate an opener that can no longer take focus on dismissal.
+        await editor.evaluate(el => el.setSelectionRange(0,4));
+        await press(cmd + 'k');
+        await address.waitFor();
+        const opener = await address.elementHandle();
+        await show(true);
+        await opener.evaluate(el => { el.disabled = true; });
+        await press('Escape');
+        await address.waitFor({state:'hidden'});
+        await opener.evaluate(el => { el.disabled = false; });
+        await opener.dispose();
+        const link = card.getByRole('button',{name:'Link',exact:true});
+        assert.equal(await link.getAttribute('aria-expanded'),'false');
+        assert.equal(await page.evaluate(() => CSS.highlights?.has('edit-link-label') ?? false),false);
+        assert.equal(await editor.evaluate(el => el.value),'Meet by the south entrance.');
       }
       result.checks.push('editor Link and focus ' + round);
     }
