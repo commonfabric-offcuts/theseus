@@ -1,5 +1,5 @@
 import { DirectMessages, directAddress } from './direct-messages.mjs';
-import { PersonPage, privatePartner } from './person-pages.mjs';
+import { PersonPage, privatePartner, personInitials } from './person-pages.mjs';
 import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoots, visibleWaitTotal, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
@@ -22,6 +22,7 @@ import { readNamedMessagePages } from './named-message-reads.mjs';
 import { OlderFeed } from './older-feed.mjs';
 import { NOTICE_DOCK_ROOT, OpenDossiers } from './open-dossiers.mjs';
 import { dossierCalendarKey } from './dossier-calendar.mjs';
+import { dossierRailSetting } from './dossier-rail-view.mjs';
 import { topicCloseUI } from './topic-close-ui.mjs';
 import { QuestionStates, configureQuestionStates, isDismissOnlyMessage, questionOf, questionPill, Resolutions, terminalQuestion } from './question-state.mjs';
 import { DiscardReview, copyId, readableCopy, pendingReplies, discardCopy, canClear, clearEarlierReply, earlierId, settledReply } from './recovery-discard.mjs';
@@ -44,7 +45,7 @@ import { ReadNotices, displayRead, displayView } from './read-notices.mjs';
 import { CommandChecks } from './command-checks.mjs';
 import { panes } from './panes.mjs';
 import { fileDossierKey, readerMessageKey, visibleInViewport } from './pane-keys.mjs';
-import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, ARCHIVE_DOSSIER, bringBackLabel, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
+import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, ARCHIVE_DOSSIER, bringBackLabel, dossierCloseMenuLabel, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { consumeMenuRoute, contestedWikiTarget } from './menu-route.mjs';
 import { completionChoice, completionTarget, readCompletion } from './wiki-completion.mjs';
@@ -196,15 +197,16 @@ import { PencilResearch } from './pencil-research.mjs';
 import { newestNew, rowFolded, stackCover, stackName } from './stack-order.mjs';
 import { StackFeed, stackActEnvelope } from './stack-feed.mjs';
 import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from './dossier-fill.mjs';
-import { defaultChoices, defaultRequest, learnDefaults, receiveDefault } from './dossier-settings.mjs';
+import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault,
+  readingSettings, receiveDefault } from './dossier-settings.mjs';
 import { noticeChange, noticeDisabled, noticeRetry, updateNoticeControls } from './notice-actions.mjs';
 import { attachmentTitle, dossierPreview, messagePreview } from './message-preview.mjs';
 import { linkURL } from './workspace-links.mjs';
 import { parseDeck } from './deck.mjs';
 import { cardDetails } from './card-details.mjs';
 import { PressHold } from './press-hold.mjs';
-import { archiveReaderSteps, readerSteps } from './stack-order.mjs';
-import { headerClick, refreshFoldCue, dossierHandle, preparedDossierOf, wholeFoldedReplies } from './reply-stacks.mjs';
+import { archiveReaderSteps, readerSteps, messagePinned } from './stack-order.mjs';
+import { headerClick, refreshFoldCue, dossierHandle, preparedDossierOf, wholeFoldedReplies, setMessagePins } from './reply-stacks.mjs';
 import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
@@ -215,7 +217,7 @@ import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, drawnText, proseIdOffsets, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
-import { shell } from './rails.mjs';
+import { shell, clearCopiedRailNavigation, importRailFolds } from './rails.mjs';
 import { bindPendingChanges } from './pending-change.mjs';
 import { movesInPlace } from './in-place-navigation.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
@@ -231,8 +233,8 @@ import { connectionRow, failedRefresh, showLine, showLineVisibility, lineText } 
 let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitle = null, mentionNotices = null, dossierTags = null, wikiFiling = null, dossierLift = null;
 let notebookWindows = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
-let desktopJump, topicPins = null;
-let outcomePageLayout = null, outcomeWheelhouse = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
+let desktopJump, topicPins = null, railSetting = null;
+let outcomePageLayout = null, outcomeWheelhouse = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, readingChoices=null, openDossiers = null;
 let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null, stopForYouActivation = null;
 let topicKnowledge = null;
@@ -243,12 +245,13 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; desktopJump?.dispose(); clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose();
+const thisRun = shell.begin({ open: openRailDestination, retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; desktopJump?.dispose(); clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose();
   // The Dock survives an in-place switch. Keep the outgoing nodes for
   // pagehide, but exclude the old feed from layout as the Dock clears.
   const feed = ids.get('messages');
   if (openDossiers && feed) feed.hidden = true;
-  openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+  railSetting?.dispose();
+  openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); readingChoices?.dispose(); },
   connectionNotice: text => {
     if (!releaseToasts) return false;
     releaseToasts.transport('opening', text, () => {
@@ -1656,48 +1659,64 @@ async function stepArchive(presentation, ref) {
   try { await opening; }
   finally { clearTimeout(timer); }
 }
-// The position includes stars beyond the loaded reply window. Read only
-// missing cards for displayed dossiers. A sparse read repaints the list, so
-// keep an attempt per ID until the next opening to avoid eviction loops.
-const starReads = new WeakMap();
-function loadDossierStars(center) {
+// The position includes stars beyond the loaded reply window. Confirmed pins
+// can also need older cards. Read only missing cards in displayed dossiers.
+// A sparse read repaints the list, so remember each attempt until the next
+// opening to avoid eviction loops.
+const starReads = new WeakMap(), pinReads = new WeakMap();
+function loadDossierStarsAndPins(center) {
   const paging = views?.dossierPaging;
   if (!paging || readingStopped || !openDossierPage(paging, listAccessEpoch)) return;
   const state = stackState($('messages'));
   if (state.only) return;
+  // A named read admits every requested card or none. Keep a stale pin from
+  // blocking the existing star read, and never count a pin as a star.
+  const starred = (root, id) => state.starredMembers?.get(root)?.ids.includes(id);
   for (const [root, { ids }] of state.starredMembers ?? []) {
-    if (center && center.dataset.dossier !== root) continue;
+    load(root, ids, starReads, id => starred(root, id), item => item.acts?.starred === true);
+  }
+  if (!state.messagePins.size) return;
+  const missingPins = new Map();
+  for (const [id, root] of state.messagePins) {
+    if (views.messages.has(id) || starred(root, id)) continue;
+    if (!missingPins.has(root)) missingPins.set(root, []);
+    missingPins.get(root).push(id);
+  }
+  for (const [root, ids] of missingPins) {
+    load(root, ids, pinReads, id => state.messagePins.get(id) === root, item => messagePinned(item, state.messagePins));
+  }
+  function load(root, ids, reads, belongs, keptCard) {
+    if (center && center.dataset.dossier !== root) return;
     const missing = ids.filter(id => !views.messages.has(id));
-    if (!missing.length) continue;
+    if (!missing.length) return;
     const section = dossierSection(root);
-    if (!section) continue;
-    let visit = starReads.get(section);
+    if (!section) return;
+    let visit = reads.get(section);
     if (visit?.root !== root || visit.fold !== section.dataset.fold && !visit.pending) {
       visit = { root, fold: section.dataset.fold, attempted: new Set() };
-      starReads.set(section, visit);
+      reads.set(section, visit);
     }
-    if (visit.pending) continue;
+    if (visit.pending) return;
     // A named read includes the root if the ordinary page has lost it.
     const batch = missing.filter(id => !visit.attempted.has(id)).slice(0, views.messages.has(root) ? 100 : 99);
-    if (!batch.length) continue;
-    const current = () => !state.only && dossierSection(root) === section &&
-      batch.every(id => state.starredMembers.get(root)?.ids.includes(id));
+    if (!batch.length) return;
+    const current = () => !state.only && dossierSection(root) === section && batch.every(belongs);
     visit.pending = true;
     for (const id of batch) visit.attempted.add(id);
-    void loadDossierMembers(root, null, batch, current, { background: true, stars: true })
+    void loadDossierMembers(root, null, batch, current, { background: true, keptCard })
       .then(applied => {
         visit.pending = false;
-        if (!applied) starReads.delete(section);
+        if (!applied) reads.delete(section);
         // Continue only while advancing through this visit's bounded batches.
-        if (paging === views?.dossierPaging && section.isConnected && (applied || !current())) loadDossierStars(section);
-      }, () => starReads.delete(section));
+        if (paging === views?.dossierPaging && section.isConnected && (applied || !current())) loadDossierStarsAndPins(section);
+      }, () => reads.delete(section));
   }
 }
 // Everything placed by what the page shows is placed again each time the
 // stacks are drawn (More opened or closed, Only new, an act, another device):
 // the Reader's ↑ and ↓, the New line and Earlier messages.
 function stacksRedrawn(center = null) {
-  loadDossierStars(center);
+  loadDossierStarsAndPins(center);
   views?.dossierPaging?.chatFill?.changed();
   if (center) {
     paintDossierEnds(center);
@@ -5070,6 +5089,7 @@ function releaseWindowReferences() {
     if (!views.messages.has(id)) {
       views.dossierPaging?.replies.delete(id);
       views.dossierPaging?.earlierCounts.delete(id);
+      views.dossierPaging?.newAfterSent?.delete(id);
     }
     if ((newAbove.delete(id) || pending || cold) && Number.isSafeInteger(seq)) coldArrivals = {
       before: Math.max(coldArrivals?.before ?? 0, seq + 1), after: Math.min(coldArrivals?.after ?? seq - 1, seq - 1) };
@@ -5893,7 +5913,7 @@ function feedOf() {
     earlierReplies: root => {
       const paging = views?.dossierPaging, cursor = paging?.replies.get(root);
       if (cursor) return {
-        remaining: paging.earlierCounts.get(root),
+        remaining: paging.earlierCounts.get(root), newAfterSent: paging.newAfterSent?.get(root),
         cursor, waiting: paging.waitingAsks?.get(root),
         load: () => run(() => paging.chatFill.earlier(root, () => {
           const before = paging.replies.get(root);
@@ -5930,6 +5950,8 @@ function dossierDestinations(target, closeFloating) {
     const other = window.open('about:blank', '_blank', popup ? 'popup' : '');
     if (!other) return status('Allow pop-ups to open this dossier.');
     other.opener = null;
+    // about:blank already inherited a session. The destination will have no opener to detect.
+    clearCopiedRailNavigation(other);
     other.location.replace(target.href);
     closeFloating();
   };
@@ -5982,7 +6004,7 @@ function openTopicDossierMenu(item, anchor, first = [], at = null, closeFloating
     return [choice];
   });
   if (putAway || stackFeed?.canKeepDossier(stack)) {
-    choices.push({ key: 'keep-dossier', label: putAway ? 'Put away · stays in Dossiers' : 'Close · stays in Dossiers',
+    choices.push({ key: 'keep-dossier', label: dossierCloseMenuLabel(putAway),
       glyph: 'close', keys: '⌘→', act: () => putAway ? stackFeed.putDossierAway(stack.dossier) : stackFeed.keepDossier(stack) });
   }
   if (refresh) choices.push(refresh);
@@ -8331,7 +8353,7 @@ function openMessageMore(item, more, anchor = more, at = null) {
   if (bubble?.querySelector?.('.emoji-add')) choices.unshift({ label:'React', glyph:'add',
     act: () => bubble.querySelector('.emoji-add')?.click() });
   const keep = !bubble && menu?.keepChoice?.(item);
-  if (keep) choices.push({ key: 'keep-dossier', label: keep.putAway ? 'Put away · stays in Dossiers' : 'Close · stays in Dossiers',
+  if (keep) choices.push({ key: 'keep-dossier', label: dossierCloseMenuLabel(keep.putAway),
     glyph: 'close', keys: '⌘→', act: () => menu?.keepChoice?.(item)?.act() });
   // A floating card keeps its keyboard action even after the feed unloads its dossier.
   const floating = anchor?.closest('.message-window');
@@ -10239,9 +10261,12 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
     initial, anchored: !initial, cursor: Number.MAX_SAFE_INTEGER, sparse: true, draw: false, windowReadStart,
   });
   if (!applied) return false;
-  learnDefaults(paging, page);
-  for (const row of dossiers) if (views.messages.has(row.root_id))
+  learnTopicDefaults(paging, page);
+  for (const row of dossiers) if (views.messages.has(row.root_id)) {
     rememberEarlier(paging, row.root_id, row.message_cursor, row.earlier_count);
+    if (row.new_after_sent) (paging.newAfterSent ??= new Map()).set(row.root_id, row.new_after_sent);
+    else paging.newAfterSent?.delete(row.root_id);
+  }
   if (initial) {
     views.newest = paging.newest = newest;
     paging.topicVersion = page.relevant_versions.topic;
@@ -10289,7 +10314,7 @@ async function loadEarlierDossiers(focus = false, gap = null) {
   }
 }
 async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true,
-  { background = false, pin = null, stopAt = null, keepPage = false, batch = null, keepEarlier = false, stars = false, chatLimit = null } = {}) {
+  { background = false, pin = null, stopAt = null, keepPage = false, batch = null, keepEarlier = false, keptCard = null, chatLimit = null } = {}) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
   const returning = keepPage && !background && singleDossier?.returning?.place?.root === root;
@@ -10336,8 +10361,8 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
         batch && (page.next_cursor !== null || page.items.length !== batch.length ||
           new Set(page.items.map(item => item.id)).size !== batch.length) ||
         page.items.some(item => item.topic_id !== topic_id || batch && !batch.includes(item.id) ||
-          (!background || !wanted || stars) && item.stack_position?.root_id !== root ||
-          stars && wantedIds.includes(item.id) && (item.withheld || item.acts?.starred !== true)))) return false;
+          (!background || !wanted || keptCard) && item.stack_position?.root_id !== root ||
+          keptCard && wantedIds.includes(item.id) && (item.withheld || !keptCard(item))))) return false;
     // A restored dossier stops at the saved older boundary even if the server page extends past it.
     const admittedPages = pages.map(({ page }) => Number.isSafeInteger(stopAt) && page.items[0]?.seq < stopAt
       ? { ...page, items: page.items.filter(item => item.seq >= stopAt), next_cursor: stopAt } : page);
@@ -12553,6 +12578,8 @@ async function initialize() {
   }
   if (cachedRun && bootstrap?.build !== shell.build) { shell.leave(); return; }
   if (!bootstrap?.instance_id || !bootstrap.actor || bootstrap.error) throw Error('The instance and reader identity could not be established.');
+  // Do this before Home, the provisional topic and either rail read folds.
+  if (!shell.inPlaceRun && !retired && api === client) await importRailFolds(window, bootstrap);
   if (retired || api !== client) return;
   pendingDialogs = bindPendingChanges(bootstrap);
   // Each authenticated reader owns the names, misses and in-flight reads.
@@ -12638,6 +12665,25 @@ async function initialize() {
     ? finishNewPersonTextDisplay(bootstrap.instance_id, bootstrap.actor, displayStorage) : null;
   textDisplayPreferences = new TextDisplayPreferences(bootstrap.instance_id, bootstrap.actor, displayStorage);
   messageChanges = new MessageChanges(bootstrap.instance_id, bootstrap.actor, displayStorage);
+  railSetting?.dispose();
+  railSetting = dossierRailSetting({ doc: document, shell, bootstrap, waitForPeople: () => client.waitForPeople(),
+    current: () => !retired && !client.signedOut && !shell.peopleFenced && api === client && shell.page === thisRun,
+    authority: () => registry?.runtime.current ?? bootstrap.authority, operationId: () => crypto.randomUUID(),
+    send: (request, options) => client.command(request, options),
+    refresh: async () => checkedView(await client.view('capabilities', {}), instance).dossier_rail_view,
+    changed: view => openDossiers?.setRailView(view),
+  });
+  readingChoices?.dispose();
+  readingChoices = readingSettings({ doc: document, bootstrap,
+    current: () => !retired && !client.signedOut && !shell.peopleFenced && api === client && shell.page === thisRun,
+    authority: () => registry?.runtime.current ?? bootstrap.authority, operationId: () => crypto.randomUUID(),
+    send: (request, options) => client.command(request, options),
+    refresh: async () => checkedView(await client.view('capabilities', {}), instance).dossier_settings,
+    changed: settings => {
+      if (applyReadingSettings(views?.dossierPaging, settings))
+        keepListAnchor(() => paintViews('messages'), null, { chatChange: true });
+    },
+  });
   paragraphSwitch?.dispose();
   paragraphSwitch=new ParagraphSwitch({doc:document,preferences:textDisplayPreferences,changed:redrawTextDisplay,current:()=>!retired&&shell.page===thisRun});
   // The phone check is a page of its own: no topic, no live updates (docs/device-evidence.md).
@@ -13147,6 +13193,7 @@ async function initialize() {
       openLink: root => window.open(routeHref({ ...topicTarget(topicId, root), land: 'dossier' }), '_blank',
         'noopener,noreferrer'),
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
+      railView: railSetting?.view,
       calendarKey: bootstrap.actor_kind === 'human' ? dossierCalendarKey(bootstrap.instance_id, bootstrap.actor, topicId) : null,
       currentChanged: syncForYouDossier, chooseView: bootstrap.actor_kind === 'human' ? chooseDossierView : null,
       openNotices: openDockNotices,
@@ -14176,6 +14223,9 @@ async function initialize() {
   window.addEventListener('focus', noteRead);
   document.addEventListener('visibilitychange', notePageRead);
   window.addEventListener('focus', notePageRead);
+  // The same departure callback reaches the shell before and after its
+  // build read. Keep its identity for the local writing guard.
+  const agentDossierMoves = new WeakSet();
   topicNavigation = new TopicNavigation({ registry, current: route,
     beforeLeave: async (...args) => {
       if (topicKnowledge?.canLeave() === false)
@@ -14186,8 +14236,10 @@ async function initialize() {
       return keepNotebookRenames(...args);
     },
     sending: () => retiringWikiWriters.size > 0 || topicKnowledge?.activeDiscussions?.unprotected,
-    navigateTarget: (target, still, title, started, opening) =>
-      navigateDestination(target, still, title, started, opening, () => marks.leave()) });
+    navigateTarget: (target, still, title, started, opening) => {
+      if (topicAgents && isDossierLanding(target)) agentDossierMoves.add(still);
+      return navigateDestination(target, still, title, started, opening, () => marks.leave());
+    } });
   const place = dossierPaging ? dossierPlace() : null;
   const hasSavedPlace = typeof place?.root === 'string' && Number.isFinite(place.offset);
   holdCardReplyRestores = true;
@@ -14275,6 +14327,10 @@ async function initialize() {
   if (partner) {
     views.directMessages = new DirectMessages({
       list:$('messages'), viewer:bootstrap.actor, entries:messageEntries, create:createBubble,
+      groupSender: result.participants.length > 2 ? id => {
+        const name = displayActor(id);
+        return {name, face:personInitials({name})};
+      } : null,
       remove: card => { dropCardDocuments(card); dropCardImages(card); forgetReadEntry(card); card.remove(); },
       current: () => !retired && !topicUnavailable && !registry.disposed && !authorityReviewPending(),
       older: () => listPage('messages', true),
@@ -14302,7 +14358,9 @@ async function initialize() {
   shell.guard(still => (still && still === registry.localDeparture ? registry.hasUnprotectedLocalWriting : registry.hasUnprotectedWriting) ||
     outcomeTitle?.hasUnprotectedWriting || coverAsks.unprotected ||
     topicKnowledge?.activeDiscussions?.unprotected || retiringWikiWriters.size > 0);
-  shell.guard(() => topicAgents?.day?.inlineSetup?.holdsRetirement() || topicAgents?.cards?.holdsRetirement());
+  shell.guard(still => topicAgents && agentDossierMoves.has(still)
+    ? !mayLeaveTopicAgents(topicAgents)
+    : topicAgents?.day?.inlineSetup?.holdsRetirement() || topicAgents?.cards?.holdsRetirement());
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
   window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal?.close(); revokeMedia(); messageEdit?.writing?.close(); });
   const linkedFeed = openingMessageLink ? $('messages') : null;
@@ -14603,6 +14661,9 @@ async function initialize() {
     stackFeed.pinItems = item => pins.menuItems(item);
     pins.pinsChanged = () => {
       if (!current()) return;
+      pressHold.after('message-pins', () => {
+        if (current() && topicPins === pins) setMessagePins(stackFeed.state, pins.rows.values());
+      });
       shell.topicPanels?.pinsReady(true);
       if (menu?.lit) menu.paintBar();
     };
@@ -14844,14 +14905,20 @@ function runTopicMenuAction(current, key, opener) {
   return false;
 }
 
+function learnTopicDefaults(paging, page) {
+  if (!learnDefaults(paging, page, readingChoices?.value)) return false;
+  readingChoices?.observe(page.dossier_settings);
+  return true;
+}
+
 function openDossierDefaults(anchor) {
   const paging = views?.dossierPaging, access = listAccessEpoch;
   if (!paging?.preferences) return status('Open this topic again to load your dossier settings.');
   const current = () => openDossierPage(paging, access) && !shell.peopleFenced;
-  const preferences = paging.preferences;
+  const preferences = paging.preferences, settings = readingChoices?.value;
   const save = async args => {
     if (!current() || paging.savingDefault) return;
-    if (preferences.default_revision !== paging.preferences.default_revision)
+    if (preferences.default_revision !== paging.preferences.default_revision || settings !== readingChoices?.value)
       throw Error('Your dossier settings changed. Open the menu again.');
     const request = defaultRequest(paging, args, bootstrap.instance_id, registry.runtime.current, () => crypto.randomUUID());
     paging.savingDefault = true;
@@ -14859,12 +14926,11 @@ function openDossierDefaults(anchor) {
       let receipt;
       try { receipt = await api.command(request); }
       catch (error) { receipt = error.details; }
-      if (!current() || receiveDefault(paging, request, receipt)) return;
+      if (!current() || receiveDefault(paging, request, receipt, readingChoices?.value)) return;
       // A competing tab or a lost response may have changed either field.
       const page = checkedView(await api.view('topic_dossiers', { topic_id: paging.topicId, limit: 1 }), bootstrap.instance_id);
       if (!current()) return;
-      if (!learnDefaults(paging, page) || args.view && page.default_view !== args.view ||
-          args.count && page.reply_count !== args.count)
+      if (!learnTopicDefaults(paging, page) || !matchesDefault(paging.preferences, args, readingChoices?.value))
         throw Error('Your dossier setting could not be confirmed. Open the menu again.');
     } finally {
       paging.savingDefault = false;
@@ -15365,7 +15431,7 @@ async function switchDestination(value) {
 // to keep each open is remembered, and the area the lists keep still under.
 function topicFolds() {
   let storage = null;
-  try { storage = window.localStorage; } catch { /* each line starts closed */ }
+  try { storage = window.sessionStorage; } catch { /* each line starts closed */ }
   const fold = name => ({ details: $(`${name}-topics`), label: $(`${name}-topics-label`), host: $(`${name}-topic-list`), more: $(`more-${name}-topics`) });
   return { done: fold('done'), archived: fold('archived'), storage, area: $('topic-navigation') };
 }
@@ -15426,6 +15492,22 @@ function navigateDestination(target, still, title, started, opening, depart) {
   if (!shell.go(target, still, title, started, opening)) shell.leave(routeHref(target));
   return true;
 }
+function isDossierLanding(target) {
+  return target.kind === 'topic' && target.message && !target.act && (target.land === 'dossier' || target.land === true);
+}
+
+function openRailDestination(target, title, options) {
+  if (topicAgents && !options?.popped && isDossierLanding(target)) {
+    // A title or unread badge chooses Feed. An older move waiting on a
+    // save must not take over after this click, even when Setup refuses it.
+    topicNavigation?.cancelPending();
+    // Local landings close Agents below, without restoring the old center.
+    // For another topic keep the pane and history intact until the move wins.
+    if (target.id !== topic.id && !mayLeaveTopicAgents(topicAgents)) return false;
+  }
+  return openDestination(target, title, null, false, options);
+}
+
 // from: the link pressed, which takes the focus back when the Reader closes.
 async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false, railMove = null, outcomeChoice = null, draftOpening = null } = {}) {
   const landing = ++landingSerial;
@@ -16746,12 +16828,16 @@ function showTopicKnowledge(restoreScroll = false) {
   return opening;
 }
 
+function mayLeaveTopicAgents(showing) {
+  return showing.day?.inlineSetup?.prepareToLeave() !== false && showing.cards?.prepareToLeave() !== false;
+}
+
 function closeTopicAgents(restore = true, { force = false, switchingTabs = false, landing = false } = {}) {
   if (force) for (const toast of document.querySelectorAll('[data-agent-undo-pin]')) toast.remove();
   const showing = topicAgents;
   if (!showing) return true;
   if (!force) {
-    if (showing.day?.inlineSetup?.prepareToLeave() === false || showing.cards?.prepareToLeave() === false) return false;
+    if (!mayLeaveTopicAgents(showing)) return false;
     showing.page?.management?.pinUndoBefore(showing.host);
   }
   topicAgents = null;
@@ -17387,7 +17473,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   host.append(page.sheet);
   showing.openAgent = async (row, { setup: editing = false, waiting = null, opener: fromList = null,
     focusComposer: focusWriting = false } = {}) => {
-    const mayLeave = () => showing.day?.inlineSetup?.prepareToLeave() !== false && cards.prepareToLeave();
+    const mayLeave = () => mayLeaveTopicAgents(showing);
     if (!mayLeave()) return;
     const requested = startAction();
     page.clearCreationFailure();

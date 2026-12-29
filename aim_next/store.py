@@ -77,7 +77,8 @@ from .dossier_exchanges import EXCHANGE_UP
 from .covers import Covers, COVER_WAIT_SCHEMA
 from .cover_trial import CoverTrial, CheckStopped, stopped as cover_check_stopped
 from .dossier_wakes import DossierWakes
-from .dossier_order import ORDER_SCHEMA as DOSSIER_ORDER_SCHEMA, STEADY_ORDER, set_steady_order, steady_order
+from . import dossier_defaults
+from .dossier_order import ORDER_SCHEMA as DOSSIER_ORDER_SCHEMA, STEADY_ORDER, dossier_rail_view, set_steady_order, steady_order
 from .cover_refresh import CoverRefresh, WRITER_SCHEMA
 from .dossier_move import DossierMove, IMAGE_EDIT_UP, MOVE_SCHEMA
 from .dossier_tags import DossierTags, TAG_SCHEMA, RESOURCE_TAG_SCHEMA, TAG_COUNTS_UP
@@ -994,7 +995,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                         "outline_version": outline_version[0] if outline_version else '0',
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,
                         "actor_name": identity["name"],
-                        **({STEADY_ORDER: steady_order(db, actor), "prose": agent_prose.preference(db, actor)}
+                        **({"dossier_rail_view": dossier_rail_view(db, actor),
+                            STEADY_ORDER: steady_order(db, actor), "prose": agent_prose.preference(db, actor),
+                            "dossier_settings": dossier_defaults.settings(db, actor)}
                            if kind == "human" else {}),
                         **({"delegated_acts": True} if delegation.enabled()
                                                          or delegation.operator_writer(identity) else {}),
@@ -1384,15 +1387,39 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         self._change(db, "actor", actor, "prose", actor, version)
         return {"prose": mode, "changed": True}, [{"kind": "prose", "id": actor, "version": version}]
 
-    def _command_dossier_defaults_set(self, db, actor, envelope):
-        from . import dossier_defaults
+    def _command_dossier_settings_set(self, db, actor, envelope):
+        if self._actor_kind(db, actor) != "human" or "for_actor" in envelope:
+            raise Refusal("FORBIDDEN", "Only a person can choose their own reading settings")
+        if envelope["target"]:
+            raise Refusal("INVALID_ARGUMENT", "Reading settings apply across all topics")
+        result = dossier_defaults.save_settings(db, actor, envelope["args"], envelope["expected"])
+        if not result["changed"]:
+            return result, []
+        self._change(db, "actor", actor, "dossier_settings", actor, result["revision"])
+        return result, [{"kind": "dossier_settings", "id": actor, "version": result["revision"]}]
 
+    def _command_dossier_defaults_set(self, db, actor, envelope):
         if self._actor_kind(db, actor) != "human" or "for_actor" in envelope:
             raise Refusal("FORBIDDEN", "Only a person can choose their own dossier defaults")
         if set(envelope["target"]) != {"topic_id"}:
             raise Refusal("INVALID_ARGUMENT", "Name one topic for these dossier defaults")
         topic = self._topic(db, actor, envelope["target"]["topic_id"])
         return dossier_defaults.save(db, actor, topic["id"], envelope["args"], envelope["expected"]), []
+
+    def _command_dossier_rail_view_set(self, db, actor, envelope):
+        if self._actor_kind(db, actor) != "human" or "for_actor" in envelope:
+            raise Refusal("FORBIDDEN", "Only a person can choose their own Dossiers view")
+        args = envelope["args"]
+        if envelope["target"] or set(args) != {"view"} or args["view"] not in ("automatic", "calendar", "list"):
+            raise Refusal("INVALID_ARGUMENT", "Choose Automatic, Calendar or List for all topics")
+        current = dossier_rail_view(db, actor)
+        _revision(envelope["expected"], "rail_view_revision", current["revision"])
+        if args["view"] == current["view"]:
+            return dict(current, changed=False), []
+        saved = {"revision": current["revision"] + 1, "view": args["view"]}
+        db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                   ("dossier-rail-view:" + actor, _json(saved)))
+        return dict(saved, changed=True), []
 
     def _command_dossier_order_set(self, db, actor, envelope):
         if self._actor(db, actor)["kind"] != "human" or "for_actor" in envelope:

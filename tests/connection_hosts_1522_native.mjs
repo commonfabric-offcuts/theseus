@@ -32,8 +32,8 @@ try {
         hasTouch: phone, colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
       await page.addInitScript(({ look, scope }) => {
         localStorage.setItem('theseus-look', look);
-        localStorage.setItem('aim-next.outline-open.' + scope, JSON.stringify({ w1: true }));
-        localStorage.setItem('aim-next.topic-fold.' + scope + ':w1', 'open');
+        sessionStorage.setItem('aim-next.outline-open.' + scope, JSON.stringify({ w1: true }));
+        sessionStorage.setItem('aim-next.topic-fold.' + scope + ':w1', 'open');
       }, { look, scope: JSON.stringify([instance_id, actor]) });
       page.setDefaultTimeout(8000);
       page.on('pageerror', e => report.errors.push(e.message));
