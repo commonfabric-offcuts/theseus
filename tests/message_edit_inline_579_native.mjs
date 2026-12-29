@@ -92,8 +92,17 @@ async function captureSaveDisplay(page, origin, topic, key) {
     await field.press('Meta+Enter');
     await held.sent;
     await pending.waitFor();
-    for (const style of ['strong', 'li', 'a[href]']) await pending.locator(style).waitFor();
     done = await frame('done', pending);
+    for (const [selector, text] of [
+      ['strong', 'The harbor sign is ready.'],
+      ['.md-list > .md-item > .md-marker', '•'],
+      ['.md-list > .md-item > .md-item-words', 'Hang it on Friday.'],
+      ['a[href]', 'See the plan'],
+    ]) {
+      const part = pending.locator(selector);
+      await part.waitFor();
+      assert.equal(await part.textContent(), text);
+    }
     assert.equal(await card.locator('.message-edited, .message-edit-history-button').count(), 0,
       'a first save cannot show a revision or Changes before confirmation');
     await new Promise(resolve => setTimeout(resolve, 2000));
