@@ -77,6 +77,16 @@ export function chatItem(entry, item, state) {
       cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item, state.viewer);
 }
 
+// A run has only one byline. Keep each question's edit credit with its
+// recipients even when the next send has no visible byline of its own.
+function askLabel(item, nameOf) {
+  const names = ids => ids.map(id => nameOf(id) || id).join(', ');
+  const original = item.intent === 'ask' && item.addressees?.length ? 'Asks ' + names(item.addressees) : null;
+  if (!item.added_edit_asks?.length) return original;
+  const added = names(item.added_edit_asks);
+  return original ? original + ' · asks ' + added + ' (added in an edit)' : 'Asks ' + added + ' (asked in an edit)';
+}
+
 function decorate(entry, item, run, { nameOf, state, messages }, root) {
   const card = cardIn(entry);
   if (!run && !card.dataset.chatBubble) return;
@@ -103,9 +113,9 @@ function decorate(entry, item, run, { nameOf, state, messages }, root) {
   mark(card, 'chatBubble', run?.side);
   // The reading pass can run before a view switch. Reconcile the same wait
   // row here too, including when this card goes back to Cards or folds.
-  const ask = run?.side === 'own' && item.intent === 'ask' && item.addressees?.length;
+  const ask = run?.side === 'own' ? askLabel(item, nameOf) : null;
   if (ask || card.dataset.chatAsk) {
-    mark(card, 'chatAsk', ask ? 'Asks ' + item.addressees.map(id => nameOf(id) || id).join(', ') : null);
+    mark(card, 'chatAsk', ask);
     state.on?.paintAwaiting?.(card, item ?? messages.get(entry.dataset.id) ?? {});
   }
   mark(card, 'chatRun', run && (run.start ? run.end ? 'only' : 'first' : run.end ? 'last' : 'middle'));

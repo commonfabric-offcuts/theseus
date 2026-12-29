@@ -105,7 +105,8 @@ export function paintAwaiting(card, item, doc = card.ownerDocument) {
   // this particular question has an answer.
   const waiting = item.awaiting_reply === true || Boolean(ask && item.awaiting_ask_reply === true);
   const key = item.id ?? card;
-  if (!waiting || unwatched) waitingEnded(doc, key);
+  // Cards may hide the control while the same direct Ask still waits in Chat.
+  if ((!waiting && item.awaiting_ask_reply !== true) || unwatched) waitingEnded(doc, key);
   if (!waiting && !unwatched && !ask) { row?.remove(); return; }
   if (row?.dataset.unwatched === String(unwatched) && row.dataset.waiting === String(waiting) &&
       row.dataset.askTo === ask) return;

@@ -33,13 +33,16 @@ async function seed({ origin, actor, agent }, topic_id) {
   const rich = await post(actor, '## Walk\n\n- Boots\n- Tickets\n\n~~~js\nlet pier = 5;\n~~~\n\n' +
     '| Stop | Time |\n| --- | --- |\n| Ferry | 9:15 |\n\n' +
     Array.from({ length: 14 }, (_, i) => 'Stop ' + (i + 1)).join('\n'), { reply_to: root });
+  const photo = await commit({ method: 'agent_message', topic_id, sender: actor, reply_to: root, body: '',
+    read: true, attachments: [{ name: 'Pier.png', png: [900, 560] }] });
   const first = await post(actor, 'Could you check the ferry times?', {
     reply_to: root, intent: 'ask', addressees: [agent] });
   await post(peer, 'I will bring tea.', { reply_to: root });
   const last = await post(actor, 'Please check the route.\n\n- Pier\n- Station', {
     reply_to: root, intent: 'ask', addressees: [agent, helper, peer] });
   await commit({ method: 'stack_act', sender: actor, kind: 'stack.level', message_id: root, args: { level: 'open', view: 'chat' } });
-  return { url: origin + '/?topic=' + topic_id, root, rich, asks: [first, last], labels: ['Asks ' + agent, 'Asks ' + agent + ', ' + helper + ', ' + peer] };
+  return { url: origin + '/?topic=' + topic_id, root, rich, photo, asks: [first, last],
+    labels: ['Asks ' + agent, 'Asks ' + agent + ', ' + helper + ', ' + peer] };
 }
 
 function inspect(card) {
@@ -107,6 +110,22 @@ async function scene(facts, width, look, colorScheme) {
     assert.deepEqual(report.rich.blocks, ['.md-heading', '.md-list', '.md-pre', '.md-table']);
     assert.equal(report.rich.bubble, before ? undefined : 'own');
     if (!before) assert.ok(report.rich.whole && report.rich.lines > 12 && report.rich.textContrast >= 4.5);
+    const photo = card(data.photo);
+    await center(photo);
+    await photo.locator('.card-image[data-picture-loaded]').waitFor();
+    report.photo = await photo.evaluate(async el => {
+      const widths = [], picture = el.querySelector('.card-image'), bubble = el.querySelector('.chat-surface');
+      for (let i = 0; i < 10; i++) {
+        await new Promise(requestAnimationFrame);
+        if (i >= 2) widths.push(picture.clientWidth);
+      }
+      const image = picture.getBoundingClientRect(), box = (bubble || el).getBoundingClientRect();
+      return { widths, bubble: el.dataset.chatBubble, fits: box.left >= 0 && box.right <= innerWidth + 1 &&
+        image.left >= box.left && image.right <= box.right && image.top >= box.top && image.bottom <= box.bottom };
+    });
+    await shot('photo');
+    assert.equal(report.photo.bubble, before ? undefined : 'own');
+    assert.ok(report.photo.fits && report.photo.widths[0] >= 150 && new Set(report.photo.widths).size === 1);
     for (const [index, id] of data.asks.entries()) {
       const ask = card(id);
       await center(ask);

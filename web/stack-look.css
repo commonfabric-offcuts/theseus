@@ -4060,15 +4060,23 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     grid-template-columns:minmax(0,1fr) .8rem var(--chat-content) .8rem;
     /* Keep each existing control in the surface, in its own row. A file
        can be the whole reply or accompany a question and its choices. */
-    --chat-extra-rows:[cue] auto [choices] auto [images] auto [files] auto [answers] auto [subjects] auto;
-    & > :is(.message-preview-cue,.message-ask-choices,.card-images,.card-documents,.message-answered-in,.message-data-subjects) {
+    --chat-extra-rows:[status] auto [cue] auto [choices] auto [images] auto [files] auto [answers] auto [subjects] auto;
+    & > :is(.dossier-end-status,.message-preview-cue,.message-ask-choices,.card-images,.card-documents,.message-answered-in,.message-data-subjects) {
       grid-column:3;
       min-width:0;
       max-width:100%;
     }
+    & > .dossier-end-status { grid-row:status; }
     & > .message-preview-cue { grid-row:cue; }
     & > .message-ask-choices { grid-row:choices; }
     & > .card-images { grid-row:images; }
+    /* The picture layout fits the strip less one pixel. Size the track
+       independently so an image-only reply cannot shrink on each resize. */
+    & > .card-images[data-whole-pictures] {
+      contain:inline-size;
+      contain-intrinsic-inline-size:100vw;
+    }
+    &[data-chat-ask] > .message-author > .message-edit-to { display:none; }
     & > .card-documents { grid-row:files; }
     & > .message-answered-in { grid-row:answers; }
     & > .message-data-subjects { grid-row:subjects; }
