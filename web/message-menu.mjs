@@ -89,20 +89,31 @@ function scrollsUnderControls(card) {
   return card.classList.contains('scroll-in-place') && !Object.hasOwn(card.dataset, 'dossierEnd');
 }
 
+function scrollsPastControls(card) {
+  return card.hasAttribute('data-tall-dossier-end') &&
+    !card.hasAttribute('data-card-reply') && !card.hasAttribute('data-card-edit');
+}
+
+function readingActionRow(card) {
+  return card.querySelector(scrollsPastControls(card) ? ':scope > .message-reactions' : READING_ACTION_ROW);
+}
+
 // Put the fade on the scrolling contents, so the row and its gaps stay clear.
 function readingFade(host, card) {
   const cutoffs = new Map();
-  if (!host.contains(card) || !scrollsUnderControls(card) ||
-      card.scrollTop + card.clientHeight >= card.scrollHeight - 1) return cutoffs;
-  const row = card.querySelector(READING_ACTION_ROW);
+  const page = scrollsPastControls(card);
+  if (!host.contains(card) || (!page && (!scrollsUnderControls(card) ||
+      card.scrollTop + card.clientHeight >= card.scrollHeight - 1))) return cutoffs;
+  const row = readingActionRow(card);
   const controls = row?.getBoundingClientRect();
   if (!controls?.height) return cutoffs;
 
   const cutoff = controls.top - READING_GAP;
+  const edge = page ? controls.top : cutoff - READING_FADE;
   for (const child of card.children) {
     if (child === row) break;
     const box = child.getBoundingClientRect();
-    if (box.height && box.bottom > cutoff - READING_FADE) cutoffs.set(child, Math.max(0, cutoff - box.top));
+    if (box.height && box.bottom > edge) cutoffs.set(child, Math.max(0, cutoff - box.top));
   }
   return cutoffs;
 }
@@ -376,12 +387,19 @@ export class MessageMenu {
     }, true);
     doc.addEventListener('keydown', event => this.key(event));
     doc.addEventListener('copy', event => this.copySelection(event));
-    doc.defaultView.addEventListener('scroll', () => this.place(), { passive: true });
+    this.tallEnds = new Set();
+    doc.defaultView.addEventListener('scroll', () => {
+      this.place();
+      for (const card of this.tallEnds) {
+        if (host.contains(card)) this.refreshReadingFade(card);
+        else this.tallEnds.delete(card);
+      }
+    }, { passive: true });
     cardLayer?.addEventListener('scroll', () => this.place(), { passive: true, capture: true });
     const fading = new WeakMap(), fadeCards = new Set();
     let fadeFrame = null;
     this.refreshReadingFade = card => {
-      if (!fading.has(card) && !scrollsUnderControls(card)) return;
+      if (!fading.has(card) && !scrollsUnderControls(card) && !scrollsPastControls(card)) return;
       fadeCards.add(card);
       fadeFrame ??= doc.defaultView.requestAnimationFrame(() => {
         fadeFrame = null;
@@ -410,16 +428,20 @@ export class MessageMenu {
       // A pointer press needs the target to stay under it until release.
       if (!press.keyboard || !focused.closest?.('[data-reading-fade]')) return;
       const card = focused.closest('.message-card');
-      if (!card || !scrollsUnderControls(card)) return;
+      if (!card || (!scrollsUnderControls(card) && !scrollsPastControls(card))) return;
       doc.defaultView.requestAnimationFrame(() => {
-        if (!press.keyboard || doc.activeElement !== focused || !host.contains(card) || !scrollsUnderControls(card)) return;
-        const row = card.querySelector(READING_ACTION_ROW)?.getBoundingClientRect();
+        if (!press.keyboard || doc.activeElement !== focused || !host.contains(card)) return;
+        const page = scrollsPastControls(card);
+        if (!page && !scrollsUnderControls(card)) return;
+        const row = readingActionRow(card)?.getBoundingClientRect();
         if (!row?.height) return;
         // Native focus scrolling knows the card's edge, not the mask. Leave
         // space for the focus outline as well as the fully painted words.
         const visibleBottom = row.top - READING_GAP - READING_FADE - 4;
         const hidden = focused.getBoundingClientRect().bottom - visibleBottom;
-        if (hidden > 0) card.scrollTop += Math.ceil(hidden);
+        if (hidden <= 0) return;
+        if (page) doc.defaultView.scrollBy({ top: Math.ceil(hidden), behavior: 'instant' });
+        else card.scrollTop += Math.ceil(hidden);
       });
     }, true);
     const toolEntries = new Set();
@@ -671,7 +693,7 @@ export class MessageMenu {
     this.expandPreview(card, item, intent);
     const tools = this.cardToolState(card, item);
     this.paintCardTools(card, tools);
-    if (card.closest?.('[data-center-dossier]')) paintReplyPill(card, Boolean(this.editChoice?.(item, card)));
+    if (card.closest?.('[data-center-dossier]')) this.paintReplyActions(card, item);
     const { yes, no, update, full, pin } = this.buttons;
     const pins = this.pinChoices?.(item, card) ?? [];
     const canPin = pins.length > 0, picker = pins.length > 1;
@@ -909,7 +931,16 @@ export class MessageMenu {
     if (isDismissOnlyMessage(item, this.viewer)) return footer.paintArrow(this.doc, author, false);
     if (!feedPill) return footer.paintArrow(this.doc, author, mayReact(item, this.viewer));
     footer.paintPill(this.doc, author);
-    paintReplyPill(card, Boolean(card.closest('[data-center-dossier]') && this.editChoice?.(item, card)));
+    this.paintReplyActions(card, item);
+  }
+  paintReplyActions(card, item) {
+    const dossier = card.closest('[data-center-dossier]');
+    if (!dossier || !this.editChoice?.(item, card)) {
+      paintReplyPill(card, false);
+      return;
+    }
+    const final = dossier.dataset.fullLatest || dossier.dataset.dossier;
+    paintReplyPill(card, item.id === final ? 'beside' : true);
   }
   paintThumbAction(button, item) {
     button.hidden = !mayThumb(item, this.viewer);
@@ -934,9 +965,17 @@ export class MessageMenu {
     if (card.classList.contains('dm-bubble')) return { full:false, pop:false };
     const waiting = card.dataset.endRead && card.dataset.endRead !== 'failed';
     const full = !waiting && !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
-    return { full, pop: this.canPopOut?.(item) === true };
+    const view = this.doc.defaultView;
+    const dossier = card.dataset.dossierEnd && card.closest('.reply-stack');
+    const final = dossier && (dossier.dataset.fullLatest || dossier.dataset.dossier);
+    const tallEnd = final === item.id && this.host.contains(card) &&
+      card.getBoundingClientRect().height > (view.visualViewport?.height ?? view.innerHeight);
+    return { full, pop: this.canPopOut?.(item) === true, tallEnd };
   }
-  paintCardTools(card, { full, pop }) {
+  paintCardTools(card, { full, pop, tallEnd = false }) {
+    card.toggleAttribute('data-tall-dossier-end', tallEnd);
+    if (tallEnd) this.tallEnds?.add(card);
+    else this.tallEnds?.delete(card);
     this.refreshReadingFade?.(card);
     let line = card.querySelector(':scope > .message-reactions');
     let tools = line?.querySelector(':scope > .message-card-tools');
