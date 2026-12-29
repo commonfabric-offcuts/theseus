@@ -419,6 +419,28 @@ function cardFor(doc, data, context) {
     const preview = !choice?.group_chat && content &&
       askPreview(doc, { body: content, truncated: projected?.partial ?? item.preview }, prompt || null);
     const description = waitingQuestion(doc, ask, prompt, item?.revision, !rich && !workspaceId, preview);
+    // Tab can reach a link past line three. Show its whole excerpt until
+    // focus leaves, letting a press on the next link finish before refolding.
+    if (preview?.repeated) {
+      description.addEventListener('focusin', event => {
+        if (!context.pressHold?.down && event.target.matches(':focus-visible'))
+          event.target.closest('.ask-excerpt')?.classList.add('wh-revealed');
+      });
+      description.addEventListener('focusout', event => {
+        const excerpt = event.target.closest('.ask-excerpt.wh-revealed');
+        if (!excerpt) return;
+        // A tap can blur the old link during the compatibility mouse
+        // events after pointerup. Let its click land before the next paint.
+        requestAnimationFrame(async () => {
+          await context.pressHold?.over();
+          if (excerpt.matches(':focus-within')) return;
+          excerpt.classList.remove('wh-revealed');
+          // Chromium can restore the old scroll offset when the first
+          // Tab went straight to a link below the clamp.
+          excerpt.scrollTop = 0;
+        });
+      });
+    }
     const plainWords = description.querySelector('.ask-prompt')?.textContent ?? description.textContent;
     // The space beside the question follows its link. Leave authored links,
     // text selection, the disclosure and all answer controls to their owners.

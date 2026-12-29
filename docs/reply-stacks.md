@@ -648,10 +648,13 @@ and ×. On touch, hold the icon for the menu. Delete on a focused icon also
 unpins. Undo pins the item again at the end of the list if its kind and
 topic still permit it. A moved item cannot be pinned in its old topic.
 
-On a card, cover or picture written by another agent, the open panel’s
-**⋯** menu offers **Ask for update** above **Copy link**. A card or picture
-requests an edit to its message. A cover uses the same request as its
-footer. The panel shows the request status and updates in place.
+On a card, cover or picture written by another agent, the open panel offers
+**Ask for update** just left of **⋯** and inside that menu. Both controls
+share one request. A card or picture requests an edit to its message.
+A cover uses the same request as its footer. The button shows **Asked ·
+2:14 PM** with the request time and stays disabled until the update arrives.
+A failed send shows **Not sent · Try again**. Retrying an unconfirmed send
+uses the same operation. The panel updates in place.
 
 Pictures load when visible. When a newer image qualifies, the open panel,
 its viewer and **Copy link** follow it. The tile and **Unpin** still refer

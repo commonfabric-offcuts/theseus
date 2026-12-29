@@ -2438,6 +2438,7 @@ let savedDossierHold = null, listEndHold = null, readingGesture = 0, dossierInte
 let scrollIntent = null;
 const newAbove = new Set();
 let newAboveButton = null;
+const measurePhoneBar = window.CSS?.supports('top: anchor(bottom)') === false;
 // A later gesture owns its own place (including More and keyboard navigation).
 // Reads/settlement have no gesture, so keep the acted identity until then.
 for (const kind of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
@@ -3334,6 +3335,13 @@ function jumpToNewArrival(list) {
 }
 
 function paintNewBelow() {
+  // This painter already runs on layout and scroll, even with only an upper
+  // offer. Older engines need the same moving edge as CSS anchor(bottom).
+  if (newAboveButton && !newAboveButton.hidden && measurePhoneBar && desktopTopicBar?.phone && desktopTopicBar.visible) {
+    const bottom = desktopTopicBar.bar.getBoundingClientRect().bottom + 'px';
+    const style = newAboveButton.style;
+    if (style.getPropertyValue('--phone-bar-bottom') !== bottom) style.setProperty('--phone-bar-bottom', bottom);
+  }
   if (!newBelowButton && !newBelow.size) return;
   const list = $('messages'), main = $('main');
   const available = canJumpNew(list) && (newBelow.size || main.hasAttribute('data-arrivals-merged'));
@@ -4716,7 +4724,9 @@ function paintViews(kind, reactionId = null) {
       const restoringAccess = topicUnavailable;
       topicUnavailable = false;
       desktopTopicBar?.setAvailable(true);
+      const archiveChanged = Boolean(topic?.archived) !== Boolean(views.topic.archived);
       topic = views.topic;
+      if (archiveChanged) topicPins?.updatePermissions();
       topicKnowledge?.paste?.refresh();
       paintCurrentTarget();
       // Restore the reader's pick before the rail reads again.
@@ -5363,7 +5373,7 @@ function registerOneDossierWorkflow(view) {
   const open = id => { if (target() && view.enabled) void Promise.resolve(view.open(id)).catch(status); };
   const wheelOptions = {
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
-    bootstrap, topicId, viewer: bootstrap.actor,
+    bootstrap, topicId, viewer: bootstrap.actor, pressHold,
     read: (view, args) => readRecordCover(view, args, 'wheelhouse'), nameOf: displayActor,
     openDestination, openComingUp,
     open: id => view.enabled ? open(id) : run(() => jumpOpenDossier(id, target)),
@@ -6886,7 +6896,7 @@ function paintCardChoiceRows(card, item) {
   const writable = !topic?.archived && !topic?.replaced_by && !outcomeReached && !topicUnavailable;
   paintChoiceRows(host, rows, { viewer: bootstrap.actor, nameOf: displayActor, readOnly: !writable, replyAfterEdit: writable,
     reviewReply: (ask, opener) => replyMessage(ask.id, opener) },
-    { showQuestion: rows.length > 1 || item.preview || rows[0]?.text !== item.body.trim(), ask: { ...item, question }, checks });
+    { messageCard: true, ask: { ...item, question }, checks });
 }
 function paintCardAuthor(author, item) {
   rememberActorHistory(historicalActors, item);
@@ -12861,6 +12871,7 @@ async function initialize() {
       const reached = keptToRead(light);
       if (outcomeReached !== reached) {
         outcomeReached = reached;
+        topicPins?.updatePermissions();
         topicKnowledge?.paste?.refresh();
         singleDossier?.wheelhouse?.refresh();
         paintPhoneForYou();
@@ -15424,7 +15435,7 @@ async function initializeOutcomePage(route) {
     let refreshSerial=0,permitted=false;
     let targetReady = false;
     outcomeWheelhouse = new TopicWheelhouse({
-      bootstrap, workspaceId: route.id, viewer: bootstrap.actor,
+      bootstrap, workspaceId: route.id, viewer: bootstrap.actor, pressHold,
       read: async (name, args) => checkedView(
         await api.view(name, args, { readClass: 'foreground', readCause: 'wheelhouse' }), bootstrap.instance_id), openComingUp,
       authority: () => bootstrap.authority, command: (request, options) => api.command(request, options),
