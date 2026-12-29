@@ -137,13 +137,14 @@ class ActionTimingCase(fixtures.StoreCase):
         for value in (None, [], {}, dict(startup, url="/"), dict(startup, app=None),
                       dict(startup, prefetch="unknown"), dict(startup, prefetch=True),
                       dict(startup, dependencies_end_ms=21), dict(startup, dependencies_end_ms=3),
-                      dict(startup, dependencies_end_ms=False)):
+                      dict(startup, dependencies_end_ms=False), dict(startup, dependencies_end_ms=10 ** 400)):
             bad.append(dict(row, startup=value))
         for name in ("app", "startup_app"):
             for invalid in (dict(chunk, path="/"), {}, dict(chunk, transfer_bytes=False),
                             dict(chunk, transfer_bytes=-1), dict(chunk, encoded_bytes=1.5),
                             dict(chunk, encoded_bytes=2 ** 53), dict(chunk, response_end_ms=21),
-                            dict(chunk, response_end_ms=-1), dict(chunk, response_end_ms="1")):
+                            dict(chunk, response_end_ms=10 ** 400), dict(chunk, response_end_ms=-1),
+                            dict(chunk, response_end_ms="1")):
                 bad.append(dict(row, startup=dict(startup, **{name: invalid})))
         self.record([opening(1)])
         before = self.store.view("owner", "topic_open_timings", {})["items"]
@@ -160,15 +161,29 @@ class ActionTimingCase(fixtures.StoreCase):
         build = "1234567890abcdef1234"
         part = dict(transfer_bytes=0, encoded_bytes=100, response_end_ms=2)
         startup = dict(build=build, prefetch="completed", app=part, startup_app=part, dependencies_end_ms=2)
-        row = opening(1, build=build, startup=startup)
-        size = len(_json(row).encode("utf-8"))
-        self.assertEqual(topic_open_timing.REPORT_LIMIT, 48 * 1024)
-        with patch.object(topic_open_timing, "REPORT_LIMIT", size):
-            self.assertIs(topic_open_timing.validate(row), row)
-        with patch.object(topic_open_timing, "REPORT_LIMIT", size - 1):
-            topic_open_timing.validate(opening(1, build=build))
-            with self.assertRaises(Refusal):
-                topic_open_timing.validate(row)
+        # Fill a valid row with long numbers, then adjust optional fields
+        # and the observation ID to reach the exact encoded byte limit.
+        mark = 1.2345678901234567e-123
+        transport = opening_transport(tries=10000000, admission_samples=10000000, store_samples=10000000,
+                                      busy={code: 1000000 for code in topic_open_timing.BUSY_CODES},
+                                      busy_waits=10000000, refused=1000000, failed=1000000,
+                                      aim_admission_ms=mark, aim_store_ms=mark, busy_wait_ms=mark, display_retry_ms=mark)
+        reads = [dict(view="topic_opening", start_ms=mark, end_ms=mark, trigger="link_destination",
+                      transport=transport.copy()) for _ in range(96)]
+        row = opening(1, build=build, startup=startup, reads=reads)
+        limit = 48 * 1024
+        for read in reads:
+            if len(_json(row).encode("utf-8")) <= limit:
+                break
+            del read["transport"]["display_retry_ms"]
+        row["id"] += "x" * (limit - len(_json(row).encode("utf-8")))
+        self.assertEqual(len(_json(row).encode("utf-8")), limit)
+        self.assertIs(topic_open_timing.validate(row), row)
+        row["id"] += "x"
+        with self.assertRaises(Refusal):
+            topic_open_timing.validate(row)
+        del row["startup"]
+        self.assertIs(topic_open_timing.validate(row), row)
 
     def test_document_phases_round_trip_alongside_older_openings(self):
         self.create_topic()

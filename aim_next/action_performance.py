@@ -37,7 +37,8 @@ def require(ok):
 
 
 def number(value, maximum=HOUR, optional=False):
-    return optional and value is None or type(value) in (int, float) and math.isfinite(value) and 0 <= value <= maximum
+    # Bound JSON integers before isfinite tries to convert them to a float.
+    return optional and value is None or type(value) in (int, float) and 0 <= value <= maximum and math.isfinite(value)
 
 
 def identity(value, optional=False):
