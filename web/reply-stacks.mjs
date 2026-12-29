@@ -2587,6 +2587,9 @@ function paintStack(section, stack, byId, context) {
     if (active.length) rowStack = { ...stack, replies: [...active.reverse(), ...stack.replies.filter(item => !earlier(item))] };
   }
   if (folded && state.headerUnread && !state.recordOpen.has(stack.id)) rowStack = closedStarOrder(rowStack, retainedReply);
+  // If this paint creates the first Record, the page may still roll it back
+  // to keep the reading position. Include this arrival in that layout too.
+  const trackingLive = p.liveReplies && context.arrivals?.size && !state.arrivalFolds.has(stack.id);
   // Keep the ordinary arrival history up to date for when the Ask settles.
   const onArrival = center ? null : arrivalRecord(stack, byId, level, context, p.keepOpening, folded, staying,
     stayedBefore || staying.size > 0);
@@ -2613,11 +2616,13 @@ function paintStack(section, stack, byId, context) {
   // Chat discards the Cards exchange layout. Remember live answers on the
   // open dossier so switching either way keeps a reply to a settled parent
   // visible in Cards, even when it arrived in Chat. Chat keeps its own tail.
-  if (!prepareCenter && (!drawnOpen || onArrival?.record)) p.liveReplies = null;
-  if ((exchangeShown || chatOpen) && !askDefault && onArrival?.skippedArchive) {
+  if (!prepareCenter && !drawnOpen) p.liveReplies = null;
+  const skipped = onArrival?.skippedArchive;
+  if (drawnOpen && !center && readerFeed(state) && !askDefault &&
+      (trackingLive || skipped && (exchangeShown || chatOpen))) {
     const live = p.liveReplies ??= new Set();
-    for (const item of historyReplies) {
-      if (onArrival.skippedArchive.has(item.id)) live.delete(item.id);
+    for (const item of stack.replies) {
+      if (skipped?.has(item.id)) live.delete(item.id);
       else if (context.arrivals.has(item.id)) live.add(item.id);
     }
   }
@@ -2766,7 +2771,7 @@ function paintStack(section, stack, byId, context) {
     landed: item => state.landingPeeks.has(item.id), earlier: earlierOpen, held, headWhole: open, record };
   const withJoin = row => stack.joins.has(row.item.id)
     ? [{ kind: 'join', item: row.item, join: stack.joins.get(row.item.id) }, row] : [row];
-  const liveReplies = exchangeShown && p.liveReplies;
+  const liveReplies = exchangeShown && !onArrival?.record ? p.liveReplies : null;
   const exchangeRows = grouped?.rows.flatMap(row => {
     if (row.kind === 'reply') return withJoin(row);
     // A live reply placed among filed cards stays whole on its own. Holding

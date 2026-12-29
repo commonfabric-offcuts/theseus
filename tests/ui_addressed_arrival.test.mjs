@@ -947,6 +947,39 @@ function onPage(scrollY, act) {
     Element.prototype.closest = closest;
   }
 }
+for (const parent of ['m1', 'm2']) test('a deferred Record restores live replies through Chat when the next reply is to ' + parent, () => {
+  onPage(0, arrive => {
+    const page = addressedHistory();
+    const ids = page.arriveMany(Array.from({ length: 5 },
+      () => ({ author: 'agent-b', extra: { reply_to: 'm2' } })));
+    const newest = ids.at(-1);
+    assert.equal(page.recordRow(), null);
+    for (const id of ids) assert.equal(page.shown(id), true);
+    const apply = arrive(page, [{ author: 'agent-c', extra: { reply_to: parent } }]);
+    const pending = page.state.deferredArrivalFolds.get('m1');
+    assert.ok(pending);
+    assert.equal(pending.ids.has(newest), false);
+    for (const view of ['cards', 'chat', 'cards']) {
+      page.state.savedLevels.set('m1', { view, level: 'open' });
+      page.draw();
+      assert.equal(page.recordRow(), null);
+      for (const id of [...ids, 'm10']) {
+        assert.equal(page.shown(id), true, view + ' restores ' + id);
+        assert.equal(drawn(page.list, id), true, view + ' draws ' + id);
+      }
+    }
+    apply();
+    assert.equal(page.state.deferredArrivalFolds.size, 0);
+    for (const id of [newest, 'm10']) {
+      assert.equal(page.shown(id), true);
+      assert.equal(drawn(page.list, id), true);
+    }
+    for (const id of ids.slice(0, -1)) {
+      assert.equal(page.shown(id), false, 'filed ' + id);
+      assert.equal(drawn(page.list, id), false);
+    }
+  });
+});
 test('the reader’s last fold and an arrival can reach the same paint before a send', () => {
   onPage(0, arrive => {
     const page = dossier(12, 'open', tells);
