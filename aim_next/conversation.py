@@ -29,7 +29,7 @@ from .query_links import _might_link
 from .topic_state import derived_conversation
 from .topic_open_timing import begin_cache_pass
 from .reactions import GO_AHEAD_NEEDS_ASK, go_ahead_flag
-from .removal import value as removal_value
+from .removal import REPLY_TO, value as removal_value
 from .questions import record_exact_reply_start, record_question_back
 from . import cover_trial
 from .topic_reading import reading_fields, unread_groups, writing_fields
@@ -1222,7 +1222,8 @@ class Conversation:
             return {"source_ref": {"kind": "message", "id": message_id}, "author": identity["author_id"],
                     "body": "" if held else body, "revision": current, "withheld": held,
                     **whispers.whisper_fields(identity)}
-        row = db.execute("SELECT m.id,m.seq,m.topic_id,m.author_id,m.attachments,m.quotes,m.addressees,m.reply_to,m.exchange_id,m.sent_ms,m.intent,"
+        row = db.execute("SELECT m.id,m.seq,m.topic_id,m.author_id,m.attachments,m.quotes,m.addressees,"
+                         + REPLY_TO + " AS reply_to,m.exchange_id,m.sent_ms,m.intent,"
                          "m.private_to,m.go_ahead,m.writer_id,a.kind AS author_kind FROM messages m JOIN actors a ON a.id=m.author_id WHERE m.id=?", (message_id,)).fetchone()
         quotes = [] if held else self._source_quotes(db, actor, json.loads(row["quotes"]))
         # For a person who had read words its agent author has since changed, those words, struck through (item 614).
@@ -1691,16 +1692,16 @@ class Conversation:
         # The body is read plain, cut and measured here, and only the cut is marked as handed (message_edit.py); the
         # beginning of the message a reply answers is cut and marked by the helper.
         columns = ("m.seq,m.id,m.topic_id,m.author_id,m.writer_id,w.kind AS author_kind," + words("m", plain=True) + " AS body,"
-                   + revision("m") + " AS revision," + edited("m") + " AS edited_ms,m.reply_to,m.exchange_id,m.addressees,m.attachments,m.sent_ms,m.intent,m.private_to,"
+                   + revision("m") + " AS revision," + edited("m") + " AS edited_ms,p.id AS reply_to,m.exchange_id,m.addressees,m.attachments,m.sent_ms,m.intent,m.private_to,"
                    "p.author_id AS reply_to_author,p.sent_ms AS reply_to_sent_ms,pw.kind AS reply_to_author_kind,"
                    "px.message_id IS NOT NULL AS reply_to_withdrawn,"
                    + words("p", chars=120) + " AS reply_to_excerpt,p.private_to AS reply_to_private,"
-                   "CASE WHEN m.reply_to IS NOT NULL AND m.quotes<>'[]' THEN "
+                   "CASE WHEN p.id IS NOT NULL AND m.quotes<>'[]' THEN "
                    "(SELECT json_extract(q.value,'$.section') FROM json_each(m.quotes) q "
                    "WHERE json_extract(q.value,'$.source.kind')='cover' AND json_extract(q.value,'$.source.id')=m.reply_to "
                    "AND json_type(q.value,'$.section')='text' LIMIT 1) END AS reply_cover_section,"
                    + data_subjects.FEED_SUBJECTS)
-        parent = (" JOIN actors w ON w.id=m.author_id LEFT JOIN messages p ON p.id=m.reply_to"
+        parent = (" JOIN actors w ON w.id=m.author_id LEFT JOIN messages p ON p.id=" + REPLY_TO +
                   " LEFT JOIN actors pw ON pw.id=p.author_id LEFT JOIN message_withdrawals px ON px.message_id=p.id")
         # Every form reads only what the reader may see (whispers.VISIBLE), so a
         # page never stalls on, counts or folds a whisper between others.
