@@ -425,7 +425,22 @@ try {
         const less = card.getByRole('button', { name: 'Show less', exact: true });
         if (width === 375) {
           await host.evaluate(feed => {
-            window.calmShowLessBeforeRefill = feed.querySelector('.wh-show-all[aria-expanded="true"]');
+            const selector = '.wh-show-all[aria-expanded="true"]';
+            const button = feed.querySelector(selector);
+            const ancestors = new Set();
+            for (let node = button; node; node = node.parentElement) ancestors.add(node);
+            let removed = false;
+            const recordRemoval = records => {
+              removed ||= records.some(record => [...record.removedNodes].some(node => ancestors.has(node)));
+            };
+            const observer = new MutationObserver(recordRemoval);
+            observer.observe(document, { childList: true, subtree: true });
+            window.calmShowLessRefill = currentFeed => {
+              recordRemoval(observer.takeRecords());
+              observer.disconnect();
+              return { same: !!button && currentFeed.querySelector(selector) === button,
+                connected: button?.isConnected === true, removed };
+            };
           });
         }
         await commit({ method: 'agent_message', sender: agent, topic_id, whole_topic: true, body: 'The gauges are readable.',
@@ -433,10 +448,9 @@ try {
         const newRow = card.locator('[data-unread][data-wh-focus="moving:' + quiet + '"]');
         await newRow.waitFor({ state: 'visible' });
         if (width === 375) {
-          assert.equal(await host.evaluate(feed => {
-            const pressed = window.calmShowLessBeforeRefill;
-            return pressed?.isConnected && pressed === feed.querySelector('.wh-show-all[aria-expanded="true"]');
-          }), true, 'the 375 px Dock refill leaves the original Show less button mounted');
+          assert.deepEqual(await host.evaluate(feed => window.calmShowLessRefill(feed)),
+            { same: true, connected: true, removed: false },
+            'the 375 px refresh leaves Show less and its ancestors mounted throughout repaint');
         }
         await host.evaluate(host => {
           // Measure the action that receives the real press and the next frame.

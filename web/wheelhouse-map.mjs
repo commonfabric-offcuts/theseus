@@ -54,7 +54,7 @@ export function movingDossiers(rows) {
 
 export function movingList(section, { node, link, current, openDock, more, visit, expand, failed, actions, body }) {
   const compact = Boolean(actions);
-  const summaryToggle = compact ? node('button', 'wh-show-all') : null;
+  const summaryToggle = compact ? actions.querySelector('.wh-show-all') ?? node('button', 'wh-show-all') : null;
   let signature, expandedAt, boundedRows;
   const paint = rows => {
     // The Dock timer can finish after Show all, for the very commit whose
