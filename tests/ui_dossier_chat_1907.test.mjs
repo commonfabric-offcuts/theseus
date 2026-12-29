@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bubbleReply, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
-import { DossierFill, EVICTED, missingReplies, rememberEarlier } from '../web/dossier-fill.mjs';
+import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from '../web/dossier-fill.mjs';
 import { defaultChoices, defaultRequest, learnDefaults, receiveDefault } from '../web/dossier-settings.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
 import { stackMenuItems } from '../web/stack-menu-items.mjs';
@@ -148,6 +148,69 @@ test('1907 cursor and earlier count never move back in either response order, ev
     assert.equal(paging.replies.get('r'), null);
     assert.equal(paging.earlierCounts.has('r'), false);
   }
+});
+
+test('1907 a panel arriving before fill retains the queued reply until a scroll or gesture', () => {
+  let top = 559.5625, y = 0, current = true;
+  const node = { isConnected: true, getClientRects: () => [{}], getBoundingClientRect: () => ({ top }) };
+  const place = chatPlace(node, () => current, () => y);
+  top = 605.578125;
+  assert.equal(place.valid(), true);
+  assert.equal(top - place.top, 46.015625);
+  y = 46;
+  place.restored();
+  assert.equal(place.valid(), true);
+  y++;
+  assert.equal(place.valid(), false);
+  y--;
+  current = false;
+  assert.equal(place.valid(), false);
+  current = true;
+  node.isConnected = false;
+  assert.equal(place.valid(), false);
+  assert.equal(chatPlace(null), null);
+});
+
+test('1907 decoded Chat siblings share one paint and skip a root changed during the wait', async () => {
+  const jobs = new Map(['a', 'b', 'c'].map(id => [id, { cursor: 9, limit: 5 }]));
+  const admitted = [], paints = [], replies = new Map();
+  const queue = new DossierFill(() => true, () => jobs, async (root, cursor, limit, valid) => {
+    await new Promise(resolve => replies.set(root, resolve));
+    await queue.group();
+    await Promise.resolve(); // press released
+    if (!valid()) return;
+    admitted.push(root);
+    jobs.delete(root);
+    await queue.repaint(() => paints.push([...admitted]));
+  }, assert.fail);
+  await queue.ready();
+  await tick();
+  replies.get('a')();
+  replies.get('b')();
+  jobs.delete('b');
+  queue.changed();
+  await Promise.resolve();
+  assert.deepEqual(paints, []);
+  replies.get('c')();
+  await tick();
+  assert.deepEqual(paints, [['a', 'c']]);
+  assert.equal(queue.active.size, 0);
+});
+
+test('1907 a stalled sibling cannot block the first paint or draw into a different topic', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let live = true, paints = 0;
+  const queue = new DossierFill(() => live);
+  queue.active.set('a', {});
+  queue.active.set('slow', {});
+  const first = queue.group().then(() => queue.repaint(() => paints++));
+  t.mock.timers.tick(32);
+  await first;
+  assert.equal(paints, 1);
+  const late = queue.repaint(() => paints++);
+  live = false;
+  await late;
+  assert.equal(paints, 1);
 });
 
 test('1907 one Earlier press waits for the automatic fill and continues from the accepted cursor', async () => {

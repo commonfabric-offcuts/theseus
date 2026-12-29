@@ -3872,7 +3872,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   &[data-chat-parent=own] { border-color:color-mix(in srgb,var(--dm-own) 60%,var(--stack-folder-ink)); }
   &[data-chat-side=own] { align-self:flex-end; }
   /* A withdrawal or an empty excerpt must still have a visible label. */
-  &:has(> .reply-echo-excerpt:not([data-words=""])) > .reply-echo-heading { display:none; }
+  &[data-echo-words] > .reply-echo-heading { display:none; }
   &:hover { background:var(--stack-read-hover); }
 }
 @media (max-width:760px) {

@@ -194,7 +194,7 @@ import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './im
 import { PencilResearch } from './pencil-research.mjs';
 import { newestNew, rowFolded, stackCover, stackName } from './stack-order.mjs';
 import { StackFeed, stackActEnvelope } from './stack-feed.mjs';
-import { DossierFill, EVICTED, missingReplies, rememberEarlier } from './dossier-fill.mjs';
+import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from './dossier-fill.mjs';
 import { defaultChoices, defaultRequest, learnDefaults, receiveDefault } from './dossier-settings.mjs';
 import { noticeChange, noticeDisabled, noticeRetry, updateNoticeControls } from './notice-actions.mjs';
 import { attachmentTitle, dossierPreview, messagePreview } from './message-preview.mjs';
@@ -2852,11 +2852,14 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     const olderAnchor = previous?.anchor;
     const reading = olderAnchor?.isConnected && previous.cardSet.has(olderAnchor) &&
       drawn(list, olderAnchor.dataset.id) && inView(olderAnchor) ? olderAnchor : null;
-    const chatReading = !interaction?.writing && !interaction?.selection &&
+    const queued = chatChange && !interaction?.writing && !interaction?.selection && views?.dossierPaging?.chatFill?.place;
+    const place = queued && queued.valid() && queued;
+    const chatReading = place?.node || !interaction?.writing && !interaction?.selection &&
       (chatChange || revised.length && list.querySelector('.reply-stack[data-view="chat"]')) &&
       firstWholeReply(list);
     const saved = captureListAnchor({ closingWriting, reading: replyOpening?.node ?? reading,
       coverChange, recordReading, interaction: chatReading ? { node: chatReading, writing: false } : interaction });
+    if (place && saved.interaction?.node === place.node) saved.interaction.top = place.top;
     const opening = openingActs && captureActOpening(list, interaction, openingActs);
     if ((preserveReading || closingWriting) && saved.y > 0) saved.baseline = true;
     const end = listEndHold;
@@ -2896,6 +2899,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
         }
       }
       anchorDepth--; restoreListAnchor(saved, { painted: true });
+      if (place && saved.interaction?.node === place.node) place.restored();
       if (opening) restoreOpeningFrame(opening);
       restoreWindows?.();
       // A passive repaint only needs a baseline for later frames. Keep
@@ -3059,6 +3063,7 @@ const feedDistance = () => Math.max(0, document.scrollingElement.scrollHeight - 
 // height replace temporary space without dropping a bottom-only hold.
 function holdFeedPanel(panel, paint, changingDepth = false) {
   const bounds = panel.getBoundingClientRect();
+  const filling = views?.dossierPaging?.chatFill?.place?.valid();
   const holdHeader = window.scrollY <= 0 || topicHeaderInView() || bounds.height > 0 && bounds.top < innerHeight &&
     (bounds.top >= 0 || changingDepth && bounds.bottom > 0);
   return keepListAnchor(() => {
@@ -3069,7 +3074,7 @@ function holdFeedPanel(panel, paint, changingDepth = false) {
       roomy = null;
     }
     return result;
-  }, null, { incoming: true, holdHeader });
+  }, null, { incoming: true, holdHeader: holdHeader && !filling, chatChange: filling });
 }
 
 function topicHeaderInView() {
@@ -9956,7 +9961,16 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
   try {
     const readPage = async args => {
       const read = options => {
-        if (chatLimit != null) globalThis[Symbol.for('theseus.dossierFillQueued')]?.(paging.topicId, root);
+        if (chatLimit != null) {
+          if (paging.chatFill.active.size === 1) {
+            const list = $('messages'), gesture = readingGesture, serial = landingSerial;
+            const interaction = feedInteraction(list);
+            paging.chatFill.place = interaction?.writing || interaction?.selection ? null :
+              chatPlace(firstWholeReply(list), () => openDossierPage(paging, access) &&
+                gesture === readingGesture && serial === landingSerial, () => window.scrollY);
+          }
+          globalThis[Symbol.for('theseus.dossierFillQueued')]?.(paging.topicId, root);
+        }
         return api.view('topic_messages', args, options);
       };
       // The Dock can succeed before the saved dossier's own page fails.
@@ -9978,6 +9992,7 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
     const pages = wanted ? await readNamedMessagePages(ids, batch => readPage({ topic_id, message_ids: batch }), readCurrent)
       : [{ page: await readPage({ topic_id, dossier_id: root, exchange_layout: true, limit: chatLimit ?? (background ? 30 : 12),
         ...(cursor === null ? {} : { cursor }) }) }];
+    if (chatLimit != null) await paging.chatFill.group();
     if (background && stackFeed?.singleDossierWorkflow?.flight) await stackFeed.singleDossierWorkflow.flight;
     await pressHold.over();
     if (!readCurrent() || !pages || pages.some(({ batch, page }) => !Array.isArray(page.items) ||
@@ -10005,7 +10020,9 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
           rememberEarlier(paging, root, page.next_cursor, page === pages[0].page ? page.earlier_count : null);
         }
       }
-      if (cursor && stackState($('messages')).savedLevels.get(root)?.view === 'chat')
+      if (chatLimit != null)
+        await paging.chatFill.repaint(() => keepListAnchor(() => paintViews('messages'), null, { chatChange: true }));
+      else if (cursor && stackState($('messages')).savedLevels.get(root)?.view === 'chat')
         keepListAnchor(() => paintViews('messages'), null, { chatChange: true });
       else paintViews('messages');
       return true;

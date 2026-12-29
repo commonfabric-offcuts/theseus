@@ -1214,6 +1214,8 @@ function paintReplyEcho(section, entry, previous, { state, messages, nameOf, col
   parts.author.dataset.words = name;
   parts.detail.dataset.words = `${time ? ` · ${time}` : ''}${withdrawn ? ' · withdrawn' : ''}`;
   parts.excerpt.dataset.words = words;
+  if (words && echo.dataset.echoWords === undefined) echo.dataset.echoWords = '';
+  else if (!words && echo.dataset.echoWords !== undefined) delete echo.dataset.echoWords;
   paintEchoColor(echo, colorOf);
   echo.setAttribute('aria-label', label);
   const description = [withdrawn ? 'Withdrawn' : words, item.reply_cover_section && `Replying to the cover · ${item.reply_cover_section}`].filter(Boolean).join('. ');

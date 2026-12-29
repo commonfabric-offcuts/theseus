@@ -409,12 +409,22 @@ test('1907 Chat repeats the words for a shared parent and Cards keeps its compac
       assert.deepEqual(links.map(link => link.dataset.chatSide), ['peer', 'own']);
       for (const link of links) {
         assert.equal(link.dataset.chatParent, 'peer');
+        assert.equal(link.dataset.echoWords, '');
         assert.equal(link.querySelector('.reply-echo-excerpt').dataset.words, 'Reply 1');
         link.onclick();
       }
     }
   }
   assert.deepEqual(landed, ['r1', 'r1', 'r1', 'r1']);
+  for (const withdrawal of [{}, null]) {
+    messages.get('r1').withdrawal = withdrawal;
+    draw();
+    assert.equal(list.querySelectorAll('.reply-echo').length, 2);
+    for (const link of list.querySelectorAll('.reply-echo')) {
+      assert.equal(link.dataset.echoWords, withdrawal ? undefined : '');
+      assert.equal(link.querySelector('.reply-echo-excerpt').dataset.words, withdrawal ? '' : 'Reply 1');
+    }
+  }
 });
 
 test('1907 a complete Cards layout respects the selected Chat tail and local Earlier pages', () => {

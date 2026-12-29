@@ -18,6 +18,19 @@ export function rememberEarlier(paging, root, cursor, remaining) {
 
 export const EVICTED = Symbol('another page changed the resident window');
 
+// A header or panel can finish opening between dispatch and the first
+// reply page. Keep the original coordinate only for the same reading place.
+export function chatPlace(node, current, scroll) {
+  if (!node) return null;
+  const top = node.getBoundingClientRect().top;
+  let y = scroll();
+  return {
+    node, top,
+    valid: () => current() && node.isConnected && y === scroll() && node.getClientRects().length > 0,
+    restored() { y = scroll(); },
+  };
+}
+
 // One queue per topic visit. No scroll listener. A redraw replaces the list
 // of eligible roots, including when the reader switches back to Cards.
 export class DossierFill {
@@ -31,6 +44,33 @@ export class DossierFill {
     await firstCard;
     this.enabled = true;
     this.changed();
+  }
+  // Release decoded siblings together. A slow or failed sibling costs at
+  // most two 60 Hz frames. Each page still checks its own cursor and epoch
+  // after waiting for the group and any outstanding press.
+  group() {
+    if (!this.grouping) {
+      const group = this.grouping = { count: 0 };
+      group.ready = new Promise(resolve => {
+        group.release = () => {
+          clearTimeout(group.timer);
+          this.grouping = null;
+          resolve();
+        };
+        group.timer = setTimeout(group.release, 32);
+      });
+    }
+    const group = this.grouping;
+    if (++group.count >= this.active.size) group.release();
+    return group.ready;
+  }
+  // Admissions are synchronous. All accepted pages in this turn share one
+  // paint, keeping their targets pinned until it finishes.
+  repaint(draw) {
+    return this.painting ??= Promise.resolve().then(() => {
+      this.painting = null;
+      if (this.current()) draw();
+    });
   }
   async earlier(root, read) {
     if (this.manual.has(root)) return;
@@ -79,6 +119,7 @@ export class DossierFill {
       if (valid()) this.failed(error);
     } finally {
       this.active.delete(root);
+      if (!this.active.size) this.place = null;
       if (job.stale) this.attempts.delete(root);
       this.changed();
     }
