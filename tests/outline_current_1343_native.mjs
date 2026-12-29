@@ -188,7 +188,8 @@ try {
         await drawer();
         await marked(null);
         await scope.locator('.ol-conversation-waiting').waitFor();
-        record.outcome = await colors(scope.locator('.ol-row'), 'outcome', outcomeAsks);
+        // Only the unfiled Ask is on a visible topic. Both nested Asks still count.
+        record.outcome = await colors(scope.locator('.ol-row'), 'outcome', outcomeAsks - 1);
         await shot('outcome');
         assert.deepEqual(record.errors, []);
         console.log(label, 'passed');
