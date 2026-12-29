@@ -96,6 +96,7 @@ export class DossierFill {
       for (const [root, job] of this.active) {
         const next = candidates.get(root);
         if (job.cursor !== next?.cursor || job.limit !== next?.limit) job.stale = true;
+        globalThis[Symbol.for('theseus.chatTrace1907')]?.('job', root, job.cursor, job.limit, next?.cursor, next?.limit, Boolean(job.stale));
       }
       for (const [root, { cursor, limit }] of candidates) {
         if (this.active.size >= 3) break;
@@ -104,6 +105,7 @@ export class DossierFill {
         if (this.active.has(root) || this.manual.has(root) || same && !last.retry) continue;
         const job = { cursor, limit, retried: same };
         this.active.set(root, job);
+        globalThis[Symbol.for('theseus.chatTrace1907')]?.('queued', root, cursor, limit);
         this.attempts.set(root, job);
         job.done = this.fill(root, job);
       }
@@ -113,9 +115,11 @@ export class DossierFill {
     const valid = () => this.current() && !job.stale;
     try {
       const result = await this.read(root, job.cursor, job.limit, valid);
+      globalThis[Symbol.for('theseus.chatTrace1907')]?.('done', root, result === EVICTED ? 'evicted' : result, Boolean(job.stale));
       if (result === EVICTED && !job.retried && valid()) job.retry = true;
     } catch (error) {
       // A failed automatic read leaves the existing Earlier control usable.
+      globalThis[Symbol.for('theseus.chatTrace1907')]?.('failed', root, Boolean(job.stale));
       if (valid()) this.failed(error);
     } finally {
       this.active.delete(root);

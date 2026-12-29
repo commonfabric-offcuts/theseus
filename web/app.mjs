@@ -10,6 +10,7 @@ import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, fileOp
 import { fileArchive } from './image-rail-menu.mjs';
 let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
+globalThis[Symbol.for('theseus.chatTrace1907')]?.('app.start', appStarted);
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
 import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, pendingSendOf, adoptPendingSend, reconcilePlacedSend, clearPendingSends, hasPendingSendCards, needsPendingPaint, keepPendingSendPlace } from './pending-sends.mjs';
 import { sendFailureReason } from './send-failure.mjs';
@@ -242,7 +243,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose(); openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); globalThis[Symbol.for('theseus.chatTrace1907')]?.('retire.pins'); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; globalThis[Symbol.for('theseus.chatTrace1907')]?.('retire.chrome'); clearPendingSends(ids.get('messages')); globalThis[Symbol.for('theseus.chatTrace1907')]?.('retire.sends'); retired = ids; clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); globalThis[Symbol.for('theseus.chatTrace1907')]?.('retire.documents'); retireFeedPictures(ids); globalThis[Symbol.for('theseus.chatTrace1907')]?.('retire.images'); olderFeed?.dispose(); openDossiers?.dispose(); globalThis[Symbol.for('theseus.chatTrace1907')]?.('retire.dossiers'); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   connectionNotice: text => {
     if (!releaseToasts) return false;
     releaseToasts.transport('opening', text, () => {
@@ -9877,6 +9878,7 @@ function chatCandidates(paging) {
     const root = stack.id, cursor = paging.replies.get(root);
     if (!cursor || root !== stack.dossier || state.savedLevels.get(root)?.view !== 'chat') continue;
     const section = state.sections.get(root);
+    globalThis[Symbol.for('theseus.chatTrace1907')]?.('candidate', root, section?.dataset.fold, section?.isConnected, cursor);
     if (section?.dataset.fold !== 'open' || !section.isConnected || !section.getClientRects().length) continue;
     const limit = missingReplies(stack.replies, cursor, paging.preferences?.reply_count ?? 7, paging.earlierCounts.get(root));
     if (limit) jobs.set(root, { cursor, limit });
@@ -9992,9 +9994,13 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
     const pages = wanted ? await readNamedMessagePages(ids, batch => readPage({ topic_id, message_ids: batch }), readCurrent)
       : [{ page: await readPage({ topic_id, dossier_id: root, exchange_layout: true, limit: chatLimit ?? (background ? 30 : 12),
         ...(cursor === null ? {} : { cursor }) }) }];
-    if (chatLimit != null) await paging.chatFill.group();
+    if (chatLimit != null) {
+      globalThis[Symbol.for('theseus.chatTrace1907')]?.('decoded', root, pages?.[0]?.page?.items?.map(item => item.id), epoch, views.windowEpoch);
+      await paging.chatFill.group();
+    }
     if (background && stackFeed?.singleDossierWorkflow?.flight) await stackFeed.singleDossierWorkflow.flight;
     await pressHold.over();
+    if (chatLimit != null) globalThis[Symbol.for('theseus.chatTrace1907')]?.('before.admit', root, paging.chatFill.active.get(root)?.stale, access, listAccessEpoch);
     if (!readCurrent() || !pages || pages.some(({ batch, page }) => !Array.isArray(page.items) ||
         batch && (page.next_cursor !== null || page.items.length !== batch.length ||
           new Set(page.items.map(item => item.id)).size !== batch.length) ||
@@ -10012,6 +10018,7 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
       for (const page of admittedPages) {
         const applied = views.messagesPage(page, { anchored: true, cursor: Number.MAX_SAFE_INTEGER, sparse: true,
           draw: false, windowReadStart, reserveArrival: keepPage, ...(background ? { windowEpoch: epoch } : {}) });
+        if (chatLimit != null) globalThis[Symbol.for('theseus.chatTrace1907')]?.('inserted', root, Boolean(applied), page.items.filter(item => views.messages.has(item.id)).map(item => item.id));
         if (!applied) return chatLimit != null && epoch !== views.windowEpoch ? EVICTED : false;
         // Refreshing the layout for an address must not send Earlier back
         // over pages already read. A null cursor means we reached the start.
@@ -12857,6 +12864,7 @@ async function initialize() {
       // The atomic opening carries dossier previews, not a contiguous sequence.
       messageAnswer = partner ? checkedView(await displayView(api, 'topic_messages',
         { topic_id:topicId, audience:'all', direction:'before', limit:30 }), bootstrap.instance_id) : opening.feed;
+      globalThis[Symbol.for('theseus.chatTrace1907')]?.('opening.consume');
       openTiming?.burstAnswered();
       if (newTopicArrival && !partner) {
         workspace = await displayView(api, 'workspace', { workspace_id: topic.workspace_id })
@@ -13842,6 +13850,7 @@ async function initialize() {
       wakes: projection => wakeLights.load(projection, () => recordedCurrent() ? participantsPanel : null),
       tagRows: () => stackFeed?.shelf?.tags?.refreshRows?.(views.unreadAt),
       participants: seatChanged => {
+        globalThis[Symbol.for('theseus.chatTrace1907')]?.('participants', seatChanged);
         if (seatChanged) return refreshSeatPeople();
         participantsPanel?.paint(); return true;
       } },
@@ -14799,6 +14808,7 @@ function followCommits(load, changes = null, before = Promise.resolve(), outline
       }
     }
     const dirty = full || !batch ? null : batch.dirty;
+    globalThis[Symbol.for('theseus.chatTrace1907')]?.('refresh', full, Boolean(batch), dirty ? Array.from(dirty) : null, openingTrigger);
     full = false;
     try {
       if (!dirty || dirty.size) owed = await load(dirty, outlineReturn && dirty !== null, openingTrigger, batch?.windows) === false;

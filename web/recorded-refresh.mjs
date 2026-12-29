@@ -157,6 +157,7 @@ export function recordedActionRefresh({ follow, live, bootstrap, workspaceId, to
   const reload = follow(async (dirty, _outlineReturn, openingTrigger, windows) => {
     if (!current()) return false;
     const selected = dirty ?? recordedReads(), results = [];
+    globalThis[Symbol.for('theseus.chatTrace1907')]?.('recorded', Boolean(dirty), [...selected]);
     if (selected.has('pipeline') || selected.has('topics')) results.push(await owners.sections(dirty, openingTrigger));
     for (const name of ['conversation', 'marks', 'unread', 'tagRows', 'read', 'shown', 'wakes', 'participants']) {
       if (!current()) return false;

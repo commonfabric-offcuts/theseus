@@ -380,6 +380,7 @@ export function levelOf(state, id) {
 // a link drew where it sits stays drawn there (here). Its earlier-messages row
 // closes again, and what it showed whole folds back to rows (item 476).
 export function setLevel(state, stack, level, { save = false } = {}) {
+  globalThis[Symbol.for('theseus.chatTrace1907')]?.('setLevel', stack.id, level, save);
   if (state.singleDossierRoot && stack.dossier === state.singleDossierRoot) {
     // The center keeps its fold for this visit without changing the full Feed's view.
     if (level === 'open') {
@@ -751,6 +752,7 @@ export function headClick(list, entry, event) {
   // there shows it whole, for this visit (item 476); the tab acts as before.
   if (state.earlierRows.has(stack.id) && onEarlierRow(entry, event?.target)) { state.whole.add(stack.id); state.again(); return true; }
   const open = levelOf(state, stack.id) === 'open', row = Boolean(event?.target?.closest?.('.stack-head'));
+  globalThis[Symbol.for('theseus.chatTrace1907')]?.('headClick', stack.id, open, row, act);
   if (act === 'hide' || (open && row)) {
     state.on?.acted?.(stack.id);
     setLevel(state, stack, 'folded', { save: true }); state.again();
@@ -2507,6 +2509,7 @@ function paintStack(section, stack, byId, context) {
   const focusedSentAsk = active?.parentElement === section && active.dataset.pendingQuestion === sent;
   const coordination = state.coordination.has(stack.id);
   const drawnOpen = !single && level === 'open';
+  globalThis[Symbol.for('theseus.chatTrace1907')]?.('paint', stack.id, level, state.savedLevels.get(stack.id)?.level, state.writing.has(stack.id), stack.replies.map(item => item.id));
   if (level === 'open') covered.clear();
   const folded = !state.only && level !== 'open' && (!single || askDefault)
     ? foldedView(state, stack, state.headerUnread ?? unread, covered) : null;

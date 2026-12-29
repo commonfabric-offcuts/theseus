@@ -259,6 +259,9 @@ export class MessageMenu {
     // Ask choices, body links, and agent names act on their first tap.
     // A tap on blank space can still light the card.
     const cardClick = event => {
+      const who1907 = event.target.closest?.('.stack-who');
+      if (who1907) globalThis[Symbol.for('theseus.chatTrace1907')]?.('author.tap', who1907.closest('.reply-stack')?.dataset.stack,
+        this.touch, this.before?.dataset.id, this.lit?.dataset.id, who1907.closest('.message-card')?.dataset.folded);
       if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji, .dossier-end-status')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
@@ -317,6 +320,7 @@ export class MessageMenu {
           && cardIn(entry).dataset.folded !== 'true') {
         this.light(entry);
         // The reply arrow answers its own first tap with its words (card-reading.mjs).
+        if (who1907) globalThis[Symbol.for('theseus.chatTrace1907')]?.('author.lit', entry.dataset.id);
         if (event.target.closest?.('.replied-mark')) return;
         event.preventDefault(); event.stopPropagation();
       }

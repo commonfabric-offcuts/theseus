@@ -2325,6 +2325,7 @@ export class StackFeed {
     return true;
   }
   setDossierLevel(stack, level, { undoable = true } = {}) {
+    globalThis[Symbol.for('theseus.chatTrace1907')]?.('save.level', stack.id, level);
     if (stack?.dossier === this.singleDossierRoot && this.singleDossierRoot) return;
     if (level === 'open') (this.openedThisVisit ??= new Set()).add(dossierOf(stack));
     const root = this.rootOf(stack);

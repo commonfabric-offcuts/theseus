@@ -758,6 +758,7 @@ export class Api {
     this.positionFormat = answer?.instance_id && answer.actor && !answer.error ? offeredPositionFormat(answer) : null;
   }
   bootstrap(options) {
+    globalThis[Symbol.for('theseus.chatTrace1907')]?.('read', 'bootstrap');
     const token = this.token, read = ++this.formatRead;
     return this.request('/api/bootstrap', undefined, options).then(answer => {
       if (this.token === token && read === this.formatRead) this.adoptReadFormats(answer);
@@ -821,6 +822,7 @@ export class Api {
   }
 
   view(name, args = {}, options) {
+    globalThis[Symbol.for('theseus.chatTrace1907')]?.('read', name, args?.dossier_id, options?.readClass);
     const deferred = this.deferredOpeningRead(name, args, options);
     if (deferred) return deferred.resume(options).then(() => this.view(name, args, options));
     const positions = name === 'topic_messages' || name === 'stack_positions';
