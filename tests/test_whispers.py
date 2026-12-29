@@ -1345,9 +1345,9 @@ MESSAGE_READS = {
     "aim_next/drafts.py": ("The prior reply and unsent checks match the exact send operation of an actor-owned "
                            "submission. No other writer's drafts are exposed.", 3),
     "aim_next/removal.py": ("Horizons and exposure tracking stay internal. _editable checks the author's message. "
-                            "Reply and quote existence checks for Unsend include private rows, affecting the action "
-                            "without returning their IDs or words. Receipts follow the owned answer. Wait recovery "
-                            "uses addressed Asks and summary repair uses surviving public posts.", 16),
+                            "Unsend checks replies and quoting messages under whispers.VISIBLE for the author. "
+                            "Receipts follow the owned answer. Wait recovery uses addressed Asks and summary "
+                            "repair uses surviving public posts.", 17),
     "aim_next/withdrawal.py": ("one ask's id/topic/sequence/author/intent/addressees/private status only, after _editable "
                                 "uses canonical _message_access (visible plus topic/delivered reach), checks its author "
                                 "and open outcome; private messages are then refused as NOT_A_QUESTION, no words read "
