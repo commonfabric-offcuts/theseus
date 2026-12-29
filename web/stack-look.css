@@ -3950,6 +3950,8 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 /* A reply keeps the same card, selection, star and reaction controls in
    both views. The title, cover, editor and structured replies stay full width. */
 #messages .reply-stack[data-view=chat] > .stack-replies {
+  /* Agent tags follow the page palette even on a dark grey card. */
+  --chat-face-ink:var(--ink);
   --chat-width:68%;
   --chat-gutter:2.25rem;
   /* Leave three rem beyond the opposite face, even for a full line. */
@@ -4071,7 +4073,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     height:1.8rem;
     border-radius:.45rem;
     background:var(--chat-face);
-    color:var(--ink);
+    color:var(--chat-face-ink);
     font-size:.75rem;
     font-weight:650;
     line-height:1;
@@ -4102,9 +4104,16 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
      resting cue on the outline and face, using the usual wake states. */
   &[data-chat-bubble=outline][data-talk=agents] {
     opacity:1;
-    &::before, & > .chat-surface {
+    & > .chat-surface {
       opacity:var(--talk-frame-opacity,.62);
       transition:inherit;
+    }
+    /* Fade the tag fill alone. Keep enough of a light tag over grey folders
+       for the initials to remain readable even before the card wakes. */
+    &::before {
+      background-color:color-mix(in srgb,var(--chat-face) calc(var(--talk-frame-opacity,.7) * 100%),transparent);
+      transition:inherit;
+      transition-property:background-color;
     }
     & > .message-author { color:var(--muted); }
     /* In light mode Black uses deeper palette tags for its folder fill. */

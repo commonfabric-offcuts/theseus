@@ -27,7 +27,11 @@ function measure(card, probe) {
   const ctx = pixel(), group = pixel();
   const opacity = Number(style(card).opacity);
   const layers = [];
-  for (let node = card.parentElement; node; node = node.parentElement) layers.unshift(style(node).backgroundColor);
+  function readFolder() {
+    layers.length = 0;
+    for (let node = card.parentElement; node; node = node.parentElement) layers.unshift(style(node).backgroundColor);
+  }
+  readFolder();
   const fill = (context, colors) => {
     context.clearRect(0, 0, 1, 1);
     for (const color of colors) {
@@ -37,7 +41,7 @@ function measure(card, probe) {
   };
   // Card opacity, if present, applies to its words and backgrounds as a group.
   const paint = (alpha, ...colors) => {
-    fill(group, [style(card).backgroundColor, surface ? style(surface).backgroundColor : 'transparent', ...colors]);
+    fill(group, [style(card).backgroundColor, surface && !probe?.faces ? style(surface).backgroundColor : 'transparent', ...colors]);
     fill(ctx, layers);
     ctx.globalAlpha = alpha;
     ctx.drawImage(group.canvas, 0, 0);
@@ -48,12 +52,52 @@ function measure(card, probe) {
     .map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
     .reduce((sum, value, i) => sum + value * [.2126, .7152, .0722][i], 0);
   const sample = (node, alpha = opacity) => {
-    const { color, backgroundColor, fontSize, lineHeight, fontWeight } = style(node);
+    const { color, backgroundColor, fontSize, lineHeight, fontWeight } = probe?.faces ? getComputedStyle(node, '::before') : style(node);
     const bg = paint(alpha, backgroundColor);
     const fg = paint(alpha, backgroundColor, color);
     const a = luminance(bg), b = luminance(fg);
     return { color, bg, fg, fontSize, lineHeight, fontWeight, contrast: (Math.max(a, b) + .05) / (Math.min(a, b) + .05) };
   };
+  // The initials and their fill are one group beside the bubble. Measure
+  // them over the folder, including the pseudo-element's own fade.
+  if (probe?.faces) {
+    const folder = card.closest('.reply-stack');
+    const root = document.documentElement;
+    const { className: cardClass } = card;
+    const { className: folderClass } = folder;
+    const saved = { color: folder.dataset.color, palette: root.dataset.agentColors };
+    const face = getComputedStyle(card, '::before');
+    const read = () => sample(card, opacity * Number(face.opacity));
+    const results = [{ ...read(), content: face.content, initials: card.dataset.chatFace }];
+    if (card.dataset.chatBubble === 'own') return results;
+    try {
+      if (card.dataset.chatBubble === 'peer') card.classList.add('person-card');
+      // A coloured person's folder keeps its tint when agent folders go grey.
+      for (const palette of ['quiet', 'vivid']) for (const hue of probe.faces) {
+        root.dataset.agentColors = palette;
+        for (const tone of probe.faces) card.classList.toggle('agent-' + tone, tone === hue);
+        folder.dataset.color = 'agent';
+        folder.className = folderClass + ' agent-' + hue;
+        for (const agent of [false, true]) {
+          folder.toggleAttribute('data-agent-tint', agent);
+          readFolder();
+          for (const fade of card.getAnimations({ subtree: true })) {
+            if (fade.transitionProperty === 'background-color') fade.finish();
+          }
+          results.push({ palette, hue, agent, ...read() });
+        }
+      }
+    } finally {
+      card.className = cardClass;
+      folder.className = folderClass;
+      folder.removeAttribute('data-agent-tint');
+      if (saved.color == null) delete folder.dataset.color;
+      else folder.dataset.color = saved.color;
+      if (saved.palette == null) delete root.dataset.agentColors;
+      else root.dataset.agentColors = saved.palette;
+    }
+    return results;
+  }
   const bold = preview.querySelector('strong'), code = preview.querySelector('.md-code');
   const words = { plain: sample(bold.parentElement), strong: sample(bold), code: sample(code) };
   if (surface && code.classList.contains('inline-code-click')) {
@@ -75,7 +119,9 @@ function measure(card, probe) {
     background: style(card).backgroundColor };
   if (surface && card.dataset.talk === 'agents') {
     const author = card.querySelector('.message-author');
-    row.frame = [Number(style(surface).opacity), Number(getComputedStyle(card, '::before').opacity)];
+    const face = getComputedStyle(card, '::before');
+    fill(group, [face.backgroundColor]);
+    row.frame = [Number(style(surface).opacity), Number(face.opacity) * group.getImageData(0, 0, 1, 1).data[3] / 255];
     row.byline = sample(author.querySelector('.author-name') ?? author);
     row.bylineOpacity = Number(style(author).opacity);
     row.folder = style(card.closest('.reply-stack')).backgroundColor;
@@ -153,12 +199,21 @@ async function capture(card, state, out, key) {
   await card.scrollIntoViewIfNeeded();
   if (state.endsWith('awake')) await card.focus();
   await card.evaluate(async node => {
-    const fades = node.getAnimations({ subtree: true }).filter(a => a.transitionProperty === 'opacity');
+    const fades = node.getAnimations({ subtree: true }).filter(a => ['opacity', 'background-color'].includes(a.transitionProperty));
     await Promise.all(fades.map(a => a.finished));
   });
   const row = { state, ...await card.evaluate(measure, false) };
   if (state.endsWith('rest') || state.endsWith('awake')) {
     await card.page().screenshot({ path: join(out, key + '-' + state + '.png'), animations: 'disabled' });
+  }
+  if (!before && row.side && (row.side !== 'own' || await card.getAttribute('data-chat-face'))) {
+    row.faces = await card.evaluate(measure, { faces: AGENT_PALETTE });
+    const [face] = row.faces;
+    assert.ok(face.initials && face.content === JSON.stringify(face.initials), key + ' ' + state);
+    if (row.side !== 'own') assert.equal(row.faces.length, 1 + 4 * AGENT_PALETTE.length);
+    for (const value of row.faces) {
+      if (!(value.contrast >= 4.5)) failures.push({ key, state, tag: 'initials', value });
+    }
   }
   if (row.frame) row.folders = await folders(card, key, state);
   return row;
@@ -206,7 +261,9 @@ try {
           if (state === 'rest') assert.equal(row.folders.length, 2 * AGENT_PALETTE.length);
           const cue = !before && state === 'rest' ? .62 : 1;
           for (const sample of [row, ...row.folders]) {
-            assert.deepEqual(sample.frame, [cue, cue], key);
+            assert.equal(sample.frame[0], cue, key);
+            if (cue === 1) assert.equal(sample.frame[1], 1, key);
+            else assert.ok(sample.frame[1] > 0 && sample.frame[1] < 1, key);
             assert.equal(sample.bylineOpacity, 1, key);
             if (state === 'rest') resting.push(sample);
             for (const [tag, value] of Object.entries({ byline: sample.byline, ...sample.words })) {
