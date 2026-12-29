@@ -5,7 +5,7 @@ Writes PRE-MERGE-BACKUP.json, BACKUP-SPACE.json and, last, BACKUP-VERIFIED.json 
 from pathlib import Path
 import sys, json, datetime, subprocess, os
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import config  # noqa: E402
+import backup_claims, config  # noqa: E402
 OUT = Path(sys.argv[1]).resolve()
 SETTINGS = config.load()
 LIVE = SETTINGS['live']
@@ -52,13 +52,13 @@ destination = str(backups / ('pre-merge-' + ITEM + '-' + datetime.datetime.now()
 before = free()
 result = backup(profile.db_path, profile.instance_id, expected_binding=profile.binding, bundle_path=destination)
 after = free()
-(OUT / 'PRE-MERGE-BACKUP.json').write_text(json.dumps(result, indent=2) + '\n')
+backup_claims.write(OUT, 'PRE-MERGE-BACKUP.json', result)
 manifest = inspect(result['bundle_path'], expected_digest=result['bundle_digest'])
 database = os.stat(Path(result['bundle_path']) / 'data.sqlite3')
-(OUT / 'BACKUP-SPACE.json').write_text(json.dumps({'bundle_path': result['bundle_path'], 'written_by_head': BASE,
+backup_claims.write(OUT, 'BACKUP-SPACE.json', {'bundle_path': result['bundle_path'], 'written_by_head': BASE,
     'free_bytes_before': before[0], 'read_before': before[1], 'free_bytes_after': after[0], 'read_after': after[1],
     'free_bytes_used': before[0] - after[0], 'database_bytes': database.st_size, 'database_allocated_bytes': database.st_blocks * 512,
-    'media_files': len(manifest['media']), 'media_bytes': sum(row['size'] for row in manifest['media'])}, indent=2) + '\n')
+    'media_files': len(manifest['media']), 'media_bytes': sum(row['size'] for row in manifest['media'])})
 result = {'verified': True, 'bundle_path': result['bundle_path'], 'bundle_digest': result['bundle_digest'], 'at': datetime.datetime.now().astimezone().isoformat()}
-(OUT / 'BACKUP-VERIFIED.json').write_text(json.dumps(result, indent=2) + '\n')
+backup_claims.write(OUT, 'BACKUP-VERIFIED.json', result)
 print(json.dumps(result))

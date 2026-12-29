@@ -103,7 +103,7 @@ def verify_rollback(path, digest):
                               expected={key: row[key] for key in ('size', 'sha256')}, code='BUNDLE_INVALID')
 
 
-def retire_backups(settings, specs, releases, instance_id):
+def retire_backups(settings, specs, releases, instance_id, *, worktrees=None):
     instance = Path(settings['instance']).resolve()
     backup_root = config.backup_setting(settings)
     result = {'rollback': None, 'removed': [], 'archived': [], 'expired': [], 'retained': []}
@@ -112,9 +112,12 @@ def retire_backups(settings, specs, releases, instance_id):
     try:
         root = config.backup_directory(instance, backup_root)
     except config.BackupMountUnavailable as error:
+        result.update(warnings=[str(error)], reclaimed_bytes=0)
         result['retained'].append({'path': backup_root, 'reason': str(error)})
         return result
     if root.is_symlink() or not root.is_dir():
+        if backup_root is not None:
+            result.update(warnings=['Configured backup directory unavailable'], reclaimed_bytes=0)
         return result
     setting = settings.get('archive_root')
     overflow = archive.available_root(setting) if setting else None
@@ -128,10 +131,28 @@ def retire_backups(settings, specs, releases, instance_id):
     lock = os.open(root / '.release-retention.lock', os.O_CREAT | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
     with os.fdopen(lock, 'wb') as mutex:
         fcntl.flock(mutex, fcntl.LOCK_EX)
-        keep_count = 2 if backup_root is not None else 1
-        legacy = instance / 'backups'
+        if backup_root is not None:
+            from tools.landing import ssd_backup_retention
+            return ssd_backup_retention.sweep(settings, root, releases, instance_id, worktrees,
+                                              overflow, namespace, result)
         return retire_locked(root, overflow, bool(setting), namespace, specs, releases, instance_id, result,
-                             legacy=legacy, keep_count=keep_count)
+                             legacy=instance / 'backups', keep_count=1)
+
+
+def keep_manifest(folder, path):
+    target = folder / 'PREMERGE-MANIFEST.json'
+    data = (path / 'manifest.json').read_bytes()
+    if target.exists() or target.is_symlink():
+        with archive.regular_file(target) as stored:
+            if stored.read() != data:
+                raise ValueError('The retained pre-merge manifest differs from the source')
+    else:
+        with NamedTemporaryFile(dir=folder) as staged:
+            staged.write(data)
+            staged.flush()
+            os.fsync(staged.fileno())
+            os.link(staged.name, target)
+    archive.sync_directory(folder)
 
 
 def remove_recorded(path, digest, before_remove):
@@ -192,22 +213,7 @@ def retire_locked(root, overflow, overflow_configured, namespace, specs, release
             if not path.exists() and not path.is_symlink():
                 continue
             try:
-                def keep_manifest():
-                    target = folder / 'PREMERGE-MANIFEST.json'
-                    data = (path / 'manifest.json').read_bytes()
-                    if target.exists() or target.is_symlink():
-                        with archive.regular_file(target) as stored:
-                            if stored.read() != data:
-                                raise ValueError('The retained pre-merge manifest differs from the source')
-                    else:
-                        with NamedTemporaryFile(dir=folder) as staged:
-                            staged.write(data)
-                            staged.flush()
-                            os.fsync(staged.fileno())
-                            os.link(staged.name, target)
-                    archive.sync_directory(folder)
-
-                remove_recorded(path, digest, keep_manifest)
+                remove_recorded(path, digest, lambda: keep_manifest(folder, path))
                 result['removed'].append(str(path))
             except (backup.RecoveryError, OSError, ValueError) as error:
                 result['retained'].append({'path': str(path), 'reason': str(error)})

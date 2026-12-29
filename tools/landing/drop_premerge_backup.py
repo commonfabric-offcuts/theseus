@@ -46,10 +46,11 @@ pm, dm = rx.fullmatch(os.path.basename(pre)), dx.fullmatch(os.path.basename(depl
 B = os.path.dirname(pre)
 try:
     legacy = config.backup_directory(SETTINGS['instance'])
+    configured = config.backup_setting(SETTINGS)
+    if configured and B == str(config.backup_directory(SETTINGS['instance'], configured)):
+        refuse('configured backups require verified publication cleanup')
     if B != str(legacy):
-        selected = config.backup_directory(SETTINGS['instance'], config.backup_setting(SETTINGS))
-        if B != str(selected):
-            refuse('the pre-merge bundle is outside the configured backup directory')
+        refuse('the pre-merge bundle is outside the legacy backup directory')
 except (OSError, ValueError) as error:
     refuse(str(error))
 if not (pm and dm and os.path.dirname(deploy_path) == B and pre != deploy_path):

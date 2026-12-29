@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -75,6 +75,26 @@ class ReleasedWork(unittest.TestCase):
         with patch.object(cleanup, 'releases', return_value=self.records), redirect_stdout(io.StringIO()):
             return cleanup.clean(self.settings, item, release)
 
+    def test_configured_drive_warns_even_without_any_publication_proof(self):
+        drive = self.parent / 'landing-backups-fixture'
+        drive.mkdir(mode=0o700)
+        copy = drive / 'abandoned'
+        copy.mkdir()
+        Path(self.settings['instance']).mkdir()
+        coordinator = Path(self.settings['coordinator'])
+        coordinator.mkdir()
+        (coordinator / 'deploy-trains.json').write_text(json.dumps(
+            dict(instance=self.settings['instance'], backup_root=str(drive))))
+        err = io.StringIO()
+        with patch.object(cleanup, 'Recorder', return_value=Mock(binding={'instance_id': 'fixture'})), \
+                patch.object(cleanup.audit_copies, 'retire', return_value=[]), redirect_stderr(err):
+            for _ in range(2):
+                result = self.clean()['backups']
+                self.assertEqual(result['retained_count'], 1)
+                self.assertEqual(result['reclaimed_bytes'], 0)
+                self.assertTrue(copy.exists())
+        self.assertIn('Backup retention warning:', err.getvalue())
+
     def test_lost_disk_attachment_reply_reuses_the_receipt_before_another_sweep(self):
         self.settings.update(workspace='w', profile='/fixture/profile.json')
 
@@ -103,10 +123,11 @@ class ReleasedWork(unittest.TestCase):
 
         actor = SimpleNamespace(
             options=SimpleNamespace(repo=str(self.live), base=self.head, head=self.head, piece='p-old',
-                                    broker=None, profile='/fixture/profile.json', work_copy=[], keep_evidence=[]),
+                                    broker=None, profile='/fixture/profile.json', work_copy=[], keep_evidence=[],
+                                    check_design=False),
             profile=SimpleNamespace(db_path=self.parent / 'instance' / 'data.sqlite3'),
             binding={'instance_id': 'fixture', 'actor_id': 'blue'},
-            view=Mock(return_value={'workspace_id': 'w', 'piece_revision': 6}),
+            view=Mock(return_value={'workspace_id': 'w', 'piece_revision': 6, 'design_source': None}),
             command=Mock(side_effect=cleanup.Refused('closed piece')),
         )
         with patch.object(cli_outcome, 'source_diff', return_value=[]), patch.object(
@@ -122,12 +143,13 @@ class ReleasedWork(unittest.TestCase):
 
         seat = self.parent / 'seat-bound'
         options = SimpleNamespace(repo=str(self.live), base=self.head, head=self.head, piece='p-old',
-                                  broker='/fixture/socket', profile=None, work_copy=[], keep_evidence=[])
+                                  broker='/fixture/socket', profile=None, work_copy=[], keep_evidence=[],
+                                  check_design=False)
         actor = SimpleNamespace(
             options=options, profile=SimpleNamespace(db_path=self.parent / 'instance' / 'data.sqlite3',
                                                      outbox_path=seat / 'outbox'),
             binding={'instance_id': 'fixture', 'actor_id': 'blue'},
-            view=Mock(return_value={'workspace_id': 'w', 'piece_revision': 6}),
+            view=Mock(return_value={'workspace_id': 'w', 'piece_revision': 6, 'design_source': None}),
             command=Mock(return_value={'freeze': {'judged': False, 'piece_revision': 7}}),
             out=Mock(),
         )
@@ -464,7 +486,9 @@ class ReleasedWork(unittest.TestCase):
         (declared / 'proof').write_text('before')
         drive = self.parent / 'archive'
         self.settings['archive_root'] = str(drive)
-        self.assertTrue(self.clean()['archive_unavailable'])
+        # A missing folder under a mounted /Volumes drive is creatable.
+        with patch.object(os.path, 'ismount', return_value=False):
+            self.assertTrue(self.clean()['archive_unavailable'])
         self.assertTrue(declared.is_dir())
         self.assertTrue((folder / 'attempts').is_dir())
         drive.mkdir()
@@ -755,10 +779,14 @@ class PublishedWork(kit_fixture.Seat):
         self.assertEqual(attached.returncode, 0, attached.stdout + attached.stderr)
         record = self.released_work_records(seat_work)[-1]
         self.assertEqual(record['disk-freed']['release'], 10)
-        self.assertEqual(record['backups']['rollback'], str(newest_rollback))
-        self.assertIn(str(premerge), record['backups']['removed'])
-        self.assertFalse(premerge.exists())
-        self.assertTrue((folder / 'PREMERGE-MANIFEST.json').is_file())
+        # Reattaching the SSD does not authorize retirement. This fixture
+        # has no writer identity for pre-merge or current hold inventory.
+        self.assertIsNone(record['backups']['rollback'])
+        self.assertEqual(record['backups']['removed'], [])
+        self.assertTrue(record['backups']['warnings'])
+        self.assertIn('Backup retention warning:', attached.stderr)
+        self.assertTrue(premerge.exists())
+        self.assertFalse((folder / 'PREMERGE-MANIFEST.json').exists())
         self.assertTrue(rollback.is_dir())
         self.assertTrue(newest_rollback.is_dir())
         self.assertTrue(legacy.is_file())
@@ -896,6 +924,24 @@ class PublishedWork(kit_fixture.Seat):
         completed, = folder.glob('publish-*/postpublication-complete')
         self.assertIn('verify exit 0', (completed.parent / 'phases.txt').read_text())
         self.assertIn('on-live not reached', (completed.parent / 'phases.txt').read_text())
+
+    def test_backup_warning_reaches_stderr_without_masking_the_cleanup_result(self):
+        folder, attempt, *_ = self.published_fixture()
+        script = self.kit / 'cleanup_released_work.py'
+        for code, warning in [(0, False), (2, True), (0, True)]:
+            script.write_text('import os, sys\nfrom pathlib import Path\n'
+                              'run = Path(os.environ["THESEUS_PUBLICATION_ATTEMPT"])\n'
+                              'assert run.parent == Path(sys.argv[3]).resolve().parent.parent\n'
+                              'assert (run / "verify.exit").read_text().strip() == "0"\n'
+                              'assert not (run / "phases.txt").exists()\n'
+                              + ('print("Backup retention warning: low space", file=sys.stderr)\n'
+                                 if warning else '') + 'raise SystemExit(%s)\n' % code)
+            result = self.run_kit('publish.sh', '1300', attempt)
+            self.assertEqual('Backup retention warning: low space' in result.stderr, warning)
+            # The empty-output case has cleanup.exit 0 but step rejects it.
+            accepted = code == 0 and warning
+            self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+            self.assertEqual(bool(list(folder.glob('publish-*/postpublication-complete'))), accepted)
 
     def test_judged_publication_uses_the_same_verification_and_cleanup(self):
         folder, attempt, checkout, _, _ = self.published_fixture()

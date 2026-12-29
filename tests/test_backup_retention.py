@@ -143,6 +143,16 @@ class DropPremergeBackup(unittest.TestCase):
             env['THESEUS_LANDING_CONFIG'] = str(config)
             argv = [sys.executable, '-I', str(DROP), str(landing)]
             premerge.mkdir()
+            # Even an explicit backup_root alias for the legacy layout must
+            # go through the normal publication and hold checks.
+            trains = root / 'deploy-trains.json'
+            save(trains, dict(instance=str(instance), backup_root=str(backups)))
+            deferred = subprocess.run(argv, capture_output=True, text=True, env=env)
+            self.assertEqual(deferred.returncode, 2, deferred.stderr)
+            self.assertIn('verified publication cleanup', deferred.stdout)
+            self.assertTrue(premerge.is_dir())
+            self.assertFalse((landing / 'PREMERGE-DROPPED.json').exists())
+            trains.unlink()
             save(deploy / '13-backup-retention.json', {'kept': [premerge.name, deploy_bundle.name]})
             protected = subprocess.run(argv, check=True, capture_output=True, text=True, env=env)
             self.assertTrue(json.loads(protected.stdout)['retained'])

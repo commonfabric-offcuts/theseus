@@ -218,15 +218,85 @@ To inspect or make a recovery copy, use the bundle path and digest saved in
 `deploy/04-backup.json` or `BACKUP-VERIFIED.json`. A code-only rollback uses
 the existing database after checking predecessor and schema compatibility.
 
-After verifying publication, cleanup removes the pre-merge bundle named by the
-landing. It keeps the two newest receipt-backed pre-deploy bundles in the
-configured backup directory, verified against their manifests and ordered by
-release number. The legacy `instance/backups` layout continues to keep one
-verified rollback in this pass. Superseded verified bundles go under
-`release-backups/` on `archive_root`, where their checksummed copies expire
-after 24 hours. If the archive is unavailable, those bundles stay in place.
-Without an archive setting, the pass removes superseded verified bundles.
-Unverified and in-use bundles stay available.
+With a configured SSD, publication cleanup reports each retained entry and
+its reason in `cleanup.out` and the cleanup ledger. Warnings also go to
+stderr, including the detached landing log. Landing settings accept positive
+integer `backup_start_gib` (default 60), `backup_stop_gib` (100) and
+`backup_warn_count` (8). The stop threshold must exceed the start. A pass
+starts retiring below the start threshold and stops above the stop threshold
+or when no eligible copy remains. Cleanup measures free space again just
+before writing each intent and after the final landing scan. If space has
+recovered, it keeps the copy, clears any intent it just wrote and ends the
+pass without claiming reclaimed bytes for that copy. The count warning
+excludes the two protected rollbacks. Unknown sizes are counted separately.
+Logical bytes can differ from measured free space because of clones and
+other writers.
+
+Build Master maintains a private, regular `backup-holds.json` (mode 0600) under
+the configured landing `work` directory. Publish a complete replacement
+atomically under the existing `.released-work.lock`, outside cleanup. It must
+contain exactly these four fields.
+
+| Field | Required value |
+|---|---|
+| `instance_id` | The bound instance ID |
+| `expires_ms` | Integer Unix time in milliseconds, in the future and at most 24 hours away |
+| `releases` | Array of positive release numbers under hold, including Release 1219 |
+| `paths` | Array of canonical absolute paths for preserved copies, incident and recovery material, seat evidence and any additional worktrees |
+
+Refresh the file within 24 hours and before expiry. Missing, stale, ambiguous
+or unreadable protection data stops SSD retirement. A hold protects the
+entire path including its parents and children. Release 1219 remains
+protected even if omitted. The pass also checks registered worktrees and
+other landings' references, including stopped attempts.
+
+The oldest eligible release goes first. An eligible copy is at least 24
+hours old and has an exact writer receipt, matching directory device and
+inode, instance, path and manifest digest. For pre-merge, match
+`PRE-MERGE-BACKUP.json` to `BACKUP-VERIFIED.json`. For pre-deploy, check
+`deploy/04-backup.json` and the writer's returned JSON. Failed and discarded
+copies cannot serve as rollbacks. Publication can reuse the original
+`published-release` marker on retry. A retired copy needs successful
+verification, `cleanup.exit` zero and `postpublication-complete` for its
+release together in exactly one completed attempt. Every attempt needs
+a finished `phases.txt` record. Directory times cannot establish retry order.
+The current and previous pre-deploy rollbacks must both be newer and pass
+a fresh content check. During cleanup the publisher identifies its own
+verified attempt with `THESEUS_PUBLICATION_ATTEMPT`. That single unfinished
+attempt can supply the current rollback. Its backups stay in place.
+
+Before discard, cleanup locks the landing work directory itself and scans
+every landing again, including open and stopped work. The kit takes a
+shared lock on that directory to start a publication or install a new
+backup reference. Cleanup skips a busy writer. For manual references,
+first put the copy on hold under `.released-work.lock` as described above.
+
+Cleanup checks for open files under the exclusive bundle lease before
+saving the manifest or archive, then on both sides of the final landing
+scan. The last check runs immediately before discard with both the lease
+and the landing work directory lock held. On Darwin, the verbose lsof
+report must show only the lease and explicitly
+account for each unused file and subdirectory. A partial report, a warning
+or an unknown format keeps the source. A pre-merge manifest is saved
+in the landing. A configured archive must be verifiably on another device
+and its copy must pass readback before the pre-deploy original can go.
+A missing or same-device archive leaves the original in place. The SSD
+pass leaves archived evidence for separate review. With no archive set,
+eligible originals can be retired directly. The standalone pre-merge
+removal tool defers configured backups to this pass.
+
+Each retirement writes a durable intent and completion receipt in
+`work/.backup-retirements/`. The receipts bind the path, writer identity,
+release and digest to the rollback releases, logical bytes and measured
+free-space change. An unmatched intent stops the next pass. Preserve it
+and inspect the recorded path, rollback copies and any archive with Build
+Master before resuming. Never infer success from a missing source alone.
+
+The legacy `instance/backups` layout without a configured SSD continues to
+keep one verified rollback in this pass. Superseded verified bundles can go
+under `release-backups/` on `archive_root`, where legacy checksummed copies
+expire after 24 hours. Without an archive setting the legacy pass removes
+superseded verified bundles. Unverified and in-use bundles stay available.
 Direct deploys using a configured backup directory defer SSD retention and
 record that verified publication receipts are required. The publication pass
 uses those receipts to establish release order and verify the replacement

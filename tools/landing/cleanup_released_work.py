@@ -719,8 +719,16 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
     archive_skips = []
     seat_retained = (clean_hosted(settings, recorder, areas, registered, by_release,
                                   keep | {release}, archive_root, archived, archive_skips) if areas else [])
-    backups = (release_backup_cleanup.retire_backups(settings, proof_specs, by_release, recorder.binding['instance_id'])
-               if proof_specs else {})
+    # Inventory the configured SSD even when every landing lacks publication
+    # proof. In that case the sweep can only report pressure and skipped copies.
+    backups = {}
+    if proof_specs or config.backup_setting(settings) is not None:
+        recorder = recorder or Recorder(settings)
+        backups = release_backup_cleanup.retire_backups(
+            settings, proof_specs, by_release, recorder.binding['instance_id'],
+            worktrees=lambda: set(registered_worktrees(live)) | set(registered_worktrees(settings['clone'])))
+        for warning in backups.get('warnings', ()):
+            print('Backup retention warning:', ' '.join(warning.splitlines()), file=sys.stderr)
     verified = {folder: spec for folder, spec in proof_specs if spec_shipped(spec, by_release)
                 and release_backup_cleanup.verified_publication(folder, by_release[spec['release']], recorder.binding['instance_id'])}
     compacted = {}

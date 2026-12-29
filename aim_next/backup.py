@@ -145,10 +145,13 @@ def reading_bundle(bundle):
         yield
 
 
-def discard(bundle, identity):
+def discard(bundle, identity, *, locked_fd=None):
     """Discard an owned bundle while holding its directory lock."""
     folder = io.canonical(str(bundle))
-    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    # A retention pass already has an exclusive lease. Duplicating its
+    # descriptor preserves that lock across the final identity checks.
+    fd = (os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+          if locked_fd is None else os.dup(locked_fd))
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         info = io.check_info(os.fstat(fd), directory=True, code='BUNDLE_INVALID')

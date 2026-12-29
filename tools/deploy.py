@@ -54,7 +54,7 @@ from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
 from aim_next.tailnet_route import verify_tailnet_route
 from tools import backup_retention, release_speed, release_speed_seed, sqlite_build
-from tools.landing import backup_space, config as landing_config
+from tools.landing import backup_claims, backup_space, config as landing_config
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
 PYTHON = "/usr/bin/python3"
@@ -265,7 +265,13 @@ def now():
 
 
 def record(evidence, name, data):
-    (evidence / (name + ".json")).write_text(json.dumps(data, indent=1, default=str) + "\n")
+    path = evidence / (name + ".json")
+    text = json.dumps(data, indent=1, default=str) + "\n"
+    if name == "04-backup" and evidence.name in ("deploy", "deploy-resume") and evidence.parent.name.endswith("-land"):
+        with backup_claims.lock(evidence.parent.parent):
+            path.write_text(text)
+    else:
+        path.write_text(text)
     print(name, json.dumps(data, default=str)[:400])
 
 

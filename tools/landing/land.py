@@ -8,7 +8,7 @@ from pathlib import Path
 # MERGE-BODY.txt), with this seat's settings from config.py. --preflight stops before any effect.
 KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT))
-import config, decisions, execution_compare, github_commands, land_detached, runner_visible  # noqa: E402
+import backup_claims, config, decisions, execution_compare, github_commands, land_detached, runner_visible  # noqa: E402
 import startup_archive_carry  # noqa: E402
 from github_commands import run  # noqa: E402
 from shipping_instance import configured_instance, select_instance  # noqa: E402
@@ -500,7 +500,8 @@ try:
         print('LANDING PATH refresh receipt could not be written:', error, flush=True)
 except BaseException as error:
     if not ((PREFLIGHT or RECONCILE_GROUP) and isinstance(error, SystemExit) and error.code == 0):
-        save('STOP.json',{'at':now(),'phase':phase,'error':str(error)[:4000]});print('STOP',phase,str(error)[:1500],flush=True)
+        backup_claims.write(OUT, 'STOP.json', {'at':now(),'phase':phase,'error':str(error)[:4000]})
+        print('STOP',phase,str(error)[:1500],flush=True)
     raise
 finally:
     group_runner_hold.close()
