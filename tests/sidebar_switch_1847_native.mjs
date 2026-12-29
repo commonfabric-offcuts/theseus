@@ -45,7 +45,7 @@ try {
   open[orchard.outcome] = false;
   await page.addInitScript(({instance, actor, open}) => {
     performance.setResourceTimingBufferSize(4000);
-    localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance,actor]), JSON.stringify(open));
+    sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance,actor]), JSON.stringify(open));
     const state = window.traceSwitch = {reads:[]};
     const send = window.fetch;
     window.fetch = async (url, init) => {
@@ -190,7 +190,7 @@ try {
   await shot('changed');
   if (!phone || !baseline) {
     await page.evaluate(({actor,instance,open,id}) => {
-      localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance,actor]),JSON.stringify({...open,[id]:true}));
+      sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance,actor]),JSON.stringify({...open,[id]:true}));
       Object.assign(window.traceSwitch,{release:null,list:id});
     },{actor,instance,open,id:orchard.outcome});
     const opened = await switchTo(home,null,true);
