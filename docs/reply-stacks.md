@@ -466,7 +466,10 @@ replies in their time slots under their own exchange headings, including
 replies also held by a star or a note. When an arrival would file only addressed
 cards that must stay whole, it creates no new Record. A new reply to a
 settled exchange stays visible under its heading without expanding the other
-members. The dossier keeps its earlier-replies row, and closing it shows
+members. This also holds when the reply arrived in Chat or the reader
+switches to Chat and back. Chat keeps its own reply window. Folding the
+exchange or closing the dossier ends this exception for the live reply.
+The dossier keeps its earlier-replies row, and closing it shows
 the first and newest messages.
 An existing Record still updates. If the addressed replies leave it with
 nothing to hide, the “··· earlier replies” row still offers any older

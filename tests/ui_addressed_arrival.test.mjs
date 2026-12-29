@@ -688,6 +688,61 @@ for (const [name, extra] of [
     page.draw();
   }
 });
+for (const atArrival of ['cards', 'chat']) {
+  test('a live follow-up arriving in ' + atArrival + ' survives switching views until the reader folds its exchange', () => {
+    const page = addressedHistory();
+    const change = view => {
+      page.state.savedLevels.set('m1', { view, level: 'open' });
+      page.draw();
+      assert.equal(page.state.sections.get('m1').dataset.view, view);
+    };
+    change(atArrival);
+    const id = page.arrive('agent-b', { reply_to: 'm2' });
+    for (const view of [atArrival, 'chat', 'cards', 'chat', 'cards']) {
+      change(view);
+      for (const reply of ['m2', 'm3', id]) {
+        assert.equal(page.shown(reply), true, view + ' shows ' + reply);
+        assert.equal(drawn(page.list, reply), true, view + ' draws ' + reply);
+      }
+      assert.equal(page.recordRow(), null);
+    }
+    const access = () => page.rows('.stack-exchange-toggle')[0];
+    assert.equal(access().getAttribute('aria-expanded'), 'false');
+    access().onclick({});
+    access().onclick({});
+    change('chat');
+    change('cards');
+    assert.equal(page.shown(id), false);
+    assert.equal(drawn(page.list, id), false);
+    assert.equal(page.shown('m2'), true);
+    assert.equal(page.shown('m3'), true);
+  });
+}
+test('Fold all releases a live follow-up without hiding addressed replies', () => {
+  const page = addressedHistory();
+  const id = page.arrive('agent-b', { reply_to: 'm2' });
+  const all = () => page.rows('.stack-exchanges-all')[0];
+  assert.equal(page.shown(id), true);
+  all().onclick();
+  assert.equal(all().textContent, 'Fold all');
+  all().onclick();
+  assert.equal(page.shown(id), false);
+  assert.equal(drawn(page.list, id), false);
+  for (const reply of ['m2', 'm3', 'm4']) assert.equal(page.shown(reply), true);
+});
+test('a live follow-up is released when the reader closes the dossier after switching to Chat', () => {
+  const page = addressedHistory();
+  const id = page.arrive('agent-b', { reply_to: 'm2' });
+  page.state.savedLevels.set('m1', { view: 'chat', level: 'open' });
+  page.draw();
+  assert.equal(page.shown(id), true);
+  page.setTo('folded');
+  page.state.savedLevels.set('m1', { view: 'cards', level: 'open' });
+  page.setTo('open');
+  assert.equal(page.shown(id), false);
+  assert.equal(drawn(page.list, id), false);
+  assert.equal(page.shown('m2'), true);
+});
 test('new replies in a settled exchange respect an explicit collapse and do not expose other members', () => {
   const page = addressedHistory();
   const ids = page.arriveMany([{ extra: { reply_to: 'm2' } }, { extra: { reply_to: 'm3' } }]);

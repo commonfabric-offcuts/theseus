@@ -106,9 +106,12 @@ export function forgetStackMessages(list, retained) {
   for (const view of state.openRuns.values()) for (const set of [view.kept, view.opened, view.shown]) {
     for (const id of set) if (!retained.has(id)) set.delete(id);
   }
+  for (const section of state.sections.values()) {
+    const live = parts.get(section)?.liveReplies;
+    if (live) for (const id of live) if (!retained.has(id)) live.delete(id);
+  }
   for (const view of state.exchangeViews.values()) if (view) {
     for (const id of view.members.keys()) if (!retained.has(id)) view.members.delete(id);
-    for (const id of view.liveReplies ?? []) if (!retained.has(id)) view.liveReplies.delete(id);
     const groups = new Set(view.members.values());
     for (const id of view.open) if (!groups.has(id)) view.open.delete(id);
     for (const id of view.summaries.keys()) if (!groups.has(id)) view.summaries.delete(id);
@@ -2346,6 +2349,7 @@ function paintExchangeHeading(section, grouped, { state, doc }) {
   detailText(title, `Exchanges · ${groups.length}`);
   detailText(toggle, allOpen ? 'Fold all' : 'Open all');
   toggle.onclick = () => {
+    if (allOpen) parts.get(section).liveReplies?.clear();
     for (const row of groups) {
       if (allOpen) grouped.view.open.delete(row.id);
       else grouped.view.open.add(row.id);
@@ -2400,7 +2404,8 @@ function paintExchange(section, row, view, { state, doc, nameOf }) {
     }
     if (row.open) {
       view.open.delete(row.id);
-      if (view.liveReplies) for (const item of row.items) view.liveReplies.delete(item.id);
+      const live = parts.get(section).liveReplies;
+      if (live) for (const item of row.items) live.delete(item.id);
     } else view.open.add(row.id);
     state.again();
   };
@@ -2605,11 +2610,12 @@ function paintStack(section, stack, byId, context) {
     ? dossierExchangeRows(historyReplies, exchangeView) : null;
   const exchangeShown = grouped && !arrival && !center && readerFeed(state) &&
     (staying.size || state.stayedAtArrival.has(stack.id)) ? new Set() : null;
-  // Skipping a first Record leaves the exchange layout in charge. A live
-  // answer must still show under its settled parent, without expanding the
-  // other members. Keep that choice through redraws for this opening only.
-  if (exchangeShown && !askDefault && onArrival?.skippedArchive) {
-    const live = grouped.view.liveReplies ??= new Set();
+  // Chat discards the Cards exchange layout. Remember live answers on the
+  // open dossier so switching either way keeps a reply to a settled parent
+  // visible in Cards, even when it arrived in Chat. Chat keeps its own tail.
+  if (!prepareCenter && (!drawnOpen || onArrival?.record)) p.liveReplies = null;
+  if ((exchangeShown || chatOpen) && !askDefault && onArrival?.skippedArchive) {
+    const live = p.liveReplies ??= new Set();
     for (const item of historyReplies) {
       if (onArrival.skippedArchive.has(item.id)) live.delete(item.id);
       else if (context.arrivals.has(item.id)) live.add(item.id);
@@ -2760,7 +2766,7 @@ function paintStack(section, stack, byId, context) {
     landed: item => state.landingPeeks.has(item.id), earlier: earlierOpen, held, headWhole: open, record };
   const withJoin = row => stack.joins.has(row.item.id)
     ? [{ kind: 'join', item: row.item, join: stack.joins.get(row.item.id) }, row] : [row];
-  const liveReplies = exchangeShown && grouped.view.liveReplies;
+  const liveReplies = exchangeShown && p.liveReplies;
   const exchangeRows = grouped?.rows.flatMap(row => {
     if (row.kind === 'reply') return withJoin(row);
     // A live reply placed among filed cards stays whole on its own. Holding
