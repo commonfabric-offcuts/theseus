@@ -1810,26 +1810,26 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
    The byline can also have a previous, longer date. Size that cell to today's
    time while keeping its actual text and the existing history control. */
 #messages .message-card > .message-author:not(.message-window-header)[data-edit-reservation] {
-  &[data-edit-reservation="first"] {
-    & .message-edit-revision-space::before {
-      content:"·\00a0revised " var(--edit-time);
-      visibility:hidden; margin-inline-start:.25em;
-    }
-    &::after { content:"Changes"; visibility:hidden; }
+  & .message-edit-revision-space::before {
+    content:"\00b7\00a0revised " var(--edit-time);
+    visibility:hidden; margin-inline-start:.25em;
+  }
+  &:not([data-edit-reservation="revised"])::after {
+    content:"Changes"; visibility:hidden;
   }
   /* Keep today's actual time at its natural width. Even an equal string
      can round differently in generated content and lose its AM or PM. */
-  &[data-edit-reservation="revised"] .message-edited {
+  & .message-edited {
     display:inline-grid; vertical-align:baseline;
-    &::after { grid-area:1/1; content:"·\00a0revised " var(--edit-time); visibility:hidden; white-space:nowrap; }
+    &::after { grid-area:1/1; content:"\00b7\00a0revised " var(--edit-time); visibility:hidden; white-space:nowrap; }
     & > span { grid-area:1/1; white-space:nowrap; }
   }
-  &[data-edit-reservation="revised"] .message-edited > span[data-time-day="dated"] {
+  & .message-edited > span[data-time-day="dated"] {
     contain:inline-size; min-width:0; overflow:hidden; text-overflow:ellipsis;
   }
 }
 .message-edit-history-button,
-#messages .message-card > .message-author:not(.message-window-header)[data-edit-reservation="first"]::after {
+#messages .message-card > .message-author:not(.message-window-header)[data-edit-reservation]::after {
   display:inline-block; margin-inline-start:.45rem; font-size:.78rem;
 }
 .message-edit-history-button{color:var(--ink);text-decoration:underline;text-underline-offset:.14em;cursor:pointer}

@@ -258,8 +258,10 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   // changes toggle at its natural width so its press target stays intact.
   const reserve = !edited && Boolean(changes?.reserveRevision);
   if (reserve) author.dataset.editReservation = 'first';
-  else if (changes?.reserveRevision && !changes.struck) author.dataset.editReservation = 'revised';
-  else if (author.dataset.editReservation) delete author.dataset.editReservation;
+  else if (changes?.reserveRevision && !changes.struck) {
+    // An older edit without a timestamp has no Changes button yet.
+    author.dataset.editReservation = revisedAt === null ? 'untimed' : 'revised';
+  } else if (author.dataset.editReservation) delete author.dataset.editReservation;
   const shows = JSON.stringify([marks, name, principal, sent, sent === null ? null : shownTime(sent),
     marked, edited, changes?.struck, changes?.shown(), revisedAt, reserve]);
   if (author.dataset.shows === shows) {

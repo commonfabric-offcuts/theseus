@@ -254,7 +254,7 @@ test('a repeated edit reserves the revised time only while saving and leaves the
   const mark = author.querySelector('.message-edited');
   assert.equal(mark.children[0].tagName, 'SPAN', 'undated Edited shares the revision grid cell');
   draw(true);
-  assert.equal(author.dataset.editReservation, 'revised');
+  assert.equal(author.dataset.editReservation, 'untimed');
   assert.equal(author.querySelector('.message-edited'), mark, 'the byline can keep the same nodes');
   draw(false);
   assert.equal(author.dataset.editReservation, undefined);
@@ -262,7 +262,7 @@ test('a repeated edit reserves the revised time only while saving and leaves the
   assert.ok(author.querySelector('.message-changes-toggle'));
   assert.equal(author.dataset.editReservation, undefined);
   draw(true);
-  assert.equal(author.dataset.editReservation, 'revised');
+  assert.equal(author.dataset.editReservation, 'untimed');
   draw(false);
   assert.equal(author.dataset.editReservation, undefined);
 });
