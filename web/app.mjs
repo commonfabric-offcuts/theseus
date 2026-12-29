@@ -22,6 +22,7 @@ import { readNamedMessagePages } from './named-message-reads.mjs';
 import { OlderFeed } from './older-feed.mjs';
 import { NOTICE_DOCK_ROOT, OpenDossiers } from './open-dossiers.mjs';
 import { dossierCalendarKey } from './dossier-calendar.mjs';
+import { dossierRailSetting } from './dossier-rail-view.mjs';
 import { topicCloseUI } from './topic-close-ui.mjs';
 import { QuestionStates, configureQuestionStates, isDismissOnlyMessage, questionOf, questionPill, Resolutions, terminalQuestion } from './question-state.mjs';
 import { DiscardReview, copyId, readableCopy, pendingReplies, discardCopy, canClear, clearEarlierReply, earlierId, settledReply } from './recovery-discard.mjs';
@@ -232,7 +233,7 @@ import { connectionRow, failedRefresh, showLine, showLineVisibility, lineText } 
 let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitle = null, mentionNotices = null, dossierTags = null, wikiFiling = null, dossierLift = null;
 let notebookWindows = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
-let desktopJump, topicPins = null;
+let desktopJump, topicPins = null, railSetting = null;
 let outcomePageLayout = null, outcomeWheelhouse = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, readingChoices=null, openDossiers = null;
 let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null, stopForYouActivation = null;
@@ -249,6 +250,7 @@ const thisRun = shell.begin({ open: openRailDestination, retire: ids => { person
   // pagehide, but exclude the old feed from layout as the Dock clears.
   const feed = ids.get('messages');
   if (openDossiers && feed) feed.hidden = true;
+  railSetting?.dispose();
   openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); readingChoices?.dispose(); },
   connectionNotice: text => {
     if (!releaseToasts) return false;
@@ -12440,6 +12442,14 @@ async function initialize() {
     ? finishNewPersonTextDisplay(bootstrap.instance_id, bootstrap.actor, displayStorage) : null;
   textDisplayPreferences = new TextDisplayPreferences(bootstrap.instance_id, bootstrap.actor, displayStorage);
   messageChanges = new MessageChanges(bootstrap.instance_id, bootstrap.actor, displayStorage);
+  railSetting?.dispose();
+  railSetting = dossierRailSetting({ doc: document, shell, bootstrap, waitForPeople: () => client.waitForPeople(),
+    current: () => !retired && !client.signedOut && !shell.peopleFenced && api === client && shell.page === thisRun,
+    authority: () => registry?.runtime.current ?? bootstrap.authority, operationId: () => crypto.randomUUID(),
+    send: (request, options) => client.command(request, options),
+    refresh: async () => checkedView(await client.view('capabilities', {}), instance).dossier_rail_view,
+    changed: view => openDossiers?.setRailView(view),
+  });
   readingChoices?.dispose();
   readingChoices = readingSettings({ doc: document, bootstrap,
     current: () => !retired && !client.signedOut && !shell.peopleFenced && api === client && shell.page === thisRun,
@@ -12960,6 +12970,7 @@ async function initialize() {
       openLink: root => window.open(routeHref({ ...topicTarget(topicId, root), land: 'dossier' }), '_blank',
         'noopener,noreferrer'),
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
+      railView: railSetting?.view,
       calendarKey: bootstrap.actor_kind === 'human' ? dossierCalendarKey(bootstrap.instance_id, bootstrap.actor, topicId) : null,
       currentChanged: syncForYouDossier, chooseView: bootstrap.actor_kind === 'human' ? chooseDossierView : null,
       openNotices: openDockNotices,

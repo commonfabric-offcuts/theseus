@@ -76,6 +76,13 @@ function dossier(count, level, over = {}, options = {}) {
     return ids;
   };
   const arrive = (author = 'agent-b', extra = {}) => arriveMany([{ author, extra }])[0];
+  const receiveOwnReply = () => {
+    // A local send receipt redraws the stack without an incoming arrival.
+    const sent = message(++next, { author_id: reader, author_kind: 'human' });
+    add(sent);
+    draw();
+    return sent.id;
+  };
   const stack = (id = 'm1') => state.stacks.find(each => each.id === id);
   const setTo = to => { setLevel(state, stack(), to); draw(); };
   // Each message as W (whole), f (its one-line row) or - (not shown).
@@ -110,11 +117,91 @@ function dossier(count, level, over = {}, options = {}) {
   // it, null to leave it open (web/stack-feed.mjs).
   const afterSend = (id = 'm3') => StackFeed.prototype.dossierToFoldAfterSend.call(
     { list, state, stackFor: () => stack(), openedThisVisit: null }, cards.get(id).children[0]);
-  return { state, messages, cards, list, draw, arrive, arriveMany, setTo, stack, look, shown, rows, recordRow, earlierOffered, hidden, archive, lines, afterSend };
+  return { state, messages, cards, list, draw, arrive, arriveMany, receiveOwnReply, setTo, stack, look, shown, rows, recordRow, earlierOffered, hidden, archive, lines, afterSend };
 }
 const tells = { 3: toReader, 4: toReader, 5: toReader, 6: toReader, 7: toReader, 8: toReader };
 const plainClosed = 'm1:W m2:- m3:- m4:- m5:- m6:- m7:- m8:- m9:- m10:- m11:- m12:W m13:W';
 const openWithTells = 'm1:W m2:- m3:W m4:W m5:W m6:W m7:W m8:W m9:- m10:- m11:- m12:W';
+
+test('the first own receipt cancels the pending Cards fold and a closed dossier stays closed', () => {
+  const open = dossier(12, 'open');
+  assert.equal(open.afterSend(), 'm1', 'a fold is possible before the first receipt');
+  for (let pass = 0; pass < 2; pass++) {
+    const id = open.receiveOwnReply();
+    assert.equal(open.afterSend(id), null, 'foldAfterSend rechecks the sent entry');
+    assert.equal(open.shown(id), true);
+    assert.notEqual(open.cards.get(id).dataset.folded, 'true');
+    assert.equal(open.state.arrivalFolds.has('m1'), false);
+  }
+  const closed = dossier(12, 'folded', { 3: { author_id: reader, author_kind: 'human' } });
+  for (let pass = 0; pass < 2; pass++) {
+    const id = closed.receiveOwnReply();
+    assert.equal(closed.afterSend(id), null);
+    assert.equal(closed.state.levels.get('m1'), 'folded');
+    assert.equal(closed.shown('m3'), false);
+    assert.equal(closed.shown(id), true);
+  }
+});
+
+test('Fold through releases earlier own replies but leaves a later one whole in Cards and Chat', () => {
+  const own = { author_id: reader, author_kind: 'human' };
+  for (const view of ['cards', 'chat']) {
+    const page = dossier(20, 'open', { 2: own, 4: own, 6: own });
+    page.state.savedLevels.set('m1', { view, level: 'open' });
+    page.draw();
+    const feed = {
+      list: page.list, state: page.state, messages: () => page.messages, undos: [],
+      actsOf: id => page.messages.get(id).acts, remember() {}, settled() {}, say() {},
+      act(kind, item, args, shown, { committed }) {
+        assert.equal(kind, 'message.fold_through');
+        const folds = shown.map(([id, acts]) => {
+          Object.assign(page.messages.get(id).acts, acts);
+          return { message_id: id };
+        });
+        committed({ folds });
+      },
+      cardAct: () => page.draw(),
+    };
+    for (const id of ['m2', 'm4', 'm6']) assert.ok(drawn(page.list, id));
+    StackFeed.prototype.foldThrough.call(feed, page.stack(), page.messages.get('m4'));
+    for (const id of ['m2', 'm4']) {
+      assert.equal(page.messages.get(id).acts.folded, true);
+      assert.ok(!drawn(page.list, id) || page.cards.get(id).dataset.folded === 'true');
+    }
+    assert.ok(drawn(page.list, 'm6'));
+    assert.notEqual(page.cards.get('m6').dataset.folded, 'true');
+  }
+});
+
+test('16 own replies stay whole across arrivals and Cards/Chat switches without taking over the recent tail', () => {
+  const ids = Array.from({ length: 16 }, (_, i) => 2 + i * 2);
+  const own = Object.fromEntries(ids.map(n => [n, { author_id: reader, author_kind: 'human' }]));
+  const page = dossier(40, 'open', own);
+  const latest = Array.from({ length: 7 }, (_, i) => 'm' + (34 + i));
+  const visible = () => [...page.messages.keys()].slice(1).filter(id => drawn(page.list, id));
+  const check = () => {
+    for (const n of ids) {
+      const id = 'm' + n;
+      assert.ok(drawn(page.list, id), id);
+      assert.notEqual(page.cards.get(id).dataset.folded, 'true', id);
+    }
+    assert.equal(page.afterSend('m2'), null);
+  };
+  check();
+  for (let pass = 0; pass < 2; pass++) {
+    page.state.savedLevels.set('m1', { view: 'chat', level: 'open' });
+    page.draw();
+    check();
+    assert.deepEqual(visible(), [...ids.map(n => 'm' + n), ...latest]);
+    const incoming = page.arrive();
+    latest.push(incoming);
+    check();
+    page.state.savedLevels.set('m1', { view: 'cards', level: 'open' });
+    page.draw();
+    check();
+    latest.shift();
+  }
+});
 
 test('switching between Chat and Cards preserves the Chat tail and the addressed replies in the arrival Record', () => {
   const page = dossier(12, 'open', tells);
@@ -184,10 +271,19 @@ test('open: the reader\'s own fold files a message that names them, at an arriva
   assert.equal(page.shown('m5'), true);
 });
 test('open: a message that names the reader and was withdrawn, or the reader\'s own, is filed as before', () => {
-  const page = dossier(12, 'open', { ...tells, 4: { ...toReader, withdrawal: { note: 'Question withdrawn' } }, 6: { ...toReader, author_id: reader, author_kind: 'human' } });
+  // The reader has folded their own reply. Arrival must still file it.
+  const page = dossier(12, 'open', { ...tells, 4: { ...toReader, withdrawal: { note: 'Question withdrawn' } }, 6: { ...toReader, author_id: reader, author_kind: 'human', acts: { folded: true } } });
   page.arrive();
   assert.equal(page.shown('m4'), false);
   assert.equal(page.shown('m6'), false);
+  assert.equal(page.shown('m5'), true);
+});
+test('open: a withdrawn message is filed while the reader’s own reply stays whole', () => {
+  const page = dossier(12, 'open', { ...tells, 4: { ...toReader, withdrawal: { note: 'Question withdrawn' } }, 6: { ...toReader, author_id: reader, author_kind: 'human' } });
+  page.arrive();
+  assert.equal(page.shown('m4'), false);
+  assert.equal(page.shown('m6'), true);
+  assert.equal(page.cards.get('m6').dataset.folded === 'true', false);
   assert.equal(page.shown('m5'), true);
 });
 test('open, by its runs: the rule is asked at each draw, and the dossier\'s stored kept set is the release\'s', () => {
@@ -359,7 +455,10 @@ test('a reply sent from a dossier in which no message stays is handled as in the
   assert.equal(page.state.arrivalFolds.has('m1'), true);
   assert.equal(page.afterSend(), null);
   const other = dossier(12, 'open', { 5: { addressees: ['agent-z'] }, 6: { ...toReader, acts: { folded: true } }, 7: { ...toReader, author_id: reader, author_kind: 'human' } });
-  assert.equal(other.afterSend(), 'm1', 'to others, folded by the reader, the reader\'s own: none stays');
+  assert.equal(other.afterSend(), null, 'the reader’s own reply keeps the dossier open');
+  other.messages.get('m7').acts.folded = true;
+  other.draw();
+  assert.equal(other.afterSend(), 'm1', 'all protected replies are now personally folded');
 });
 test('a reply sent from an open dossier that holds a message that names the reader never folds it', () => {
   const page = small(smallTells);
