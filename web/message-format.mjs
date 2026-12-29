@@ -1678,8 +1678,8 @@ export function literalWords(host, text, revision, {
   const source = String(text), words = Mapped.of(source);
   const literal=(from,to)=>placed(doc.createTextNode(words.text.slice(from,to)),{words:words.slice(from,to)});
   const nodes=[];
-  const hasCode = inlineCode && (words.text.includes('`') || copyCode && words.text.includes('~~~'));
-  if (fences || hasCode || namedLinks && words.text.includes('](')) {
+  const showCode = fences || inlineCode && (words.text.includes('`') || copyCode && words.text.includes('~~~'));
+  if (showCode || namedLinks && words.text.includes('](')) {
     const blocks = fences || /^ {0,3}(?:`{3}|~{3})/m.test(words.text) ? parseBlocks(words.text, { partial }) : [];
     if (fences && blocks.length === 1 && blocks[0].fenced && blocks[0].complete && fenceOpen(words.text)?.end >= 0) {
       nodes.push(blockNode(blocks[0],doc,false,undefined,false,false));
@@ -1690,7 +1690,7 @@ export function literalWords(host, text, revision, {
           // Only explicitly named destinations use the link renderer here.
           // A bare ID must never initiate a lookup from a choice label.
           if (!span || from + span.start < at) continue;
-          if (!(inlineCode && span.kind === 'code') && !(namedLinks && span.inner && span.link?.href)) continue;
+          if (!(showCode && span.kind === 'code') && !(namedLinks && span.inner && span.link?.href)) continue;
           const start = from + span.start, end = from + span.end;
           if (start > at) nodes.push(literal(at, start));
           nodes.push(...inlineNodes(words.slice(start, end), { doc }));
