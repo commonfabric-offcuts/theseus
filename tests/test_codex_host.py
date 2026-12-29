@@ -24,7 +24,7 @@ import unittest
 from unittest import mock
 
 from aim_next import Store, initialize
-from aim_next import broker_routes, codex_host, owner_signal
+from aim_next import broker_routes, codex_host, hosted_permissions, owner_signal
 from aim_next.health import FAILING_AFTER, WHY, why_words
 from aim_next.profile import write_profile
 
@@ -193,7 +193,10 @@ class HostCase(unittest.TestCase):
         self.act("opening.save", {"workspace_id": "w1", "topic_id": topic, "title": "Count read-through tests",
                                   "participants": [AGENT], "body": body, "attachments": []},
                  {"opening_id": opening}, {"opening_revision": 0})
-        return self.act("opening.publish", {}, {"opening_id": opening}, {"opening_revision": 1})
+        result = self.act("opening.publish", {}, {"opening_id": opening}, {"opening_revision": 1})
+        # A lease renewal can otherwise add a Wheelhouse request to the deliveries under test.
+        self.act("topic.pulse_cadence", {"cadence": "hand"}, {"topic_id": topic}, {"cadence_revision": 0})
+        return result
 
     def post(self, body, topic="t1"):
         return self.act("message.post", {"body": body}, {"topic_id": topic})
@@ -340,6 +343,8 @@ class HostedProofCase(HostCase):
         # S3: one reply holding the table and the total; both deliveries acked by the agent.
         self.assertEqual(self.replies(), ["tests/test_agent_loop.py 4\nTotal 4"])
         self.assertEqual(self.pending(), [])
+        self.assertEqual([(entry["cli"], entry["code"]) for entry in self.wire() if "cli" in entry],
+                         [("post", 0), ("ack", 0)])
         rows = self.turns_rows()
         self.assertEqual([row["mode"] for row in rows], ["start", "steer"])
         self.assertEqual({row["turn_id"] for row in rows}, {ended["turn"]})
@@ -396,9 +401,19 @@ class HostedProofCase(HostCase):
         spawned = [entry["spawn"] for entry in self.wire() if "spawn" in entry]
         children = [row[0] for row in self.sql("SELECT pid FROM hosted_children ORDER BY spawned_ms")]
         self.assertEqual(children, spawned[1:], "every child after provisioning is recorded at spawn")
+        # Each workspace child has its own broker socket. Match the entire launch
+        # to the single profile selected when that child started or resumed the thread.
+        settings = {entry["pid"]: entry["in"]["params"] for entry in self.wire()
+                    if entry.get("in", {}).get("method") in ("thread/start", "thread/resume")}
         for entry in self.wire():
             if "spawn" in entry:
-                self.assertEqual(entry["argv"], ["app-server", "--listen", "stdio://"])
+                params = settings[entry["spawn"]]
+                name = params["permissions"]
+                profile = {name: params["config"]["permissions"][name]}
+                self.assertEqual(entry["argv"], ["app-server", "--listen", "stdio://",
+                                                 "-c", "features.network_proxy=true",
+                                                 "-c", 'default_permissions=":read-only"',
+                                                 "-c", "permissions=" + hosted_permissions._toml(profile)])
                 self.assertEqual(entry["path"], "/usr/bin:/bin:/usr/sbin:/sbin")
         # The event log holds fixed fields only: no message bodies or reply text.
         log = (self.host_dir / "events.jsonl").read_text()
