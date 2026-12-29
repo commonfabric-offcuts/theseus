@@ -5,6 +5,7 @@ import json
 import datetime
 import hashlib
 import re
+import time
 from pathlib import Path
 
 from tools import base_move, train, releases, runner_runtime
@@ -16,6 +17,7 @@ DEV_EARLY_BRANCH = 'release/first-01-lookahead'
 DEV_LOOKAHEAD_WORKFLOW = '.github/workflows/dev-lookahead-verdict.yml'
 LOOKAHEAD_CHECK_INPUTS = ('.github/workflows/checks.yml', '.github/check-baseline.json',
                           '.github/check-weights.json')
+_PIPELINE_CHANGED = 'The admission pipeline changed while it was being read; read it afresh'
 
 
 class Refused(Exception):
@@ -52,6 +54,17 @@ def approved(config, run):
     binding = _json_call(run, argv + ['binding']).get('binding')
     require(isinstance(binding, dict) and binding.get('instance_id') == instance,
             'The admission binding belongs to another instance')
+    for delay in (0, 0.05, 0.1):
+        if delay:
+            time.sleep(delay)
+        snapshot = _approved_pages(run, argv, binding, instance, outcome)
+        if snapshot is not None:
+            return snapshot
+    raise Refused(_PIPELINE_CHANGED)
+
+
+def _approved_pages(run, argv, binding, instance, outcome):
+    """Return None only for a revision crossing. Never carry state into a retry."""
     cursor, seen, pieces, expected, waiting = 0, set(), {}, None, None
     unseen = object()
     open_release = unseen
@@ -63,12 +76,17 @@ def approved(config, run):
                 'The admission pipeline belongs to another instance or outcome')
         require(isinstance(page.get('pipeline'), dict) and page['pipeline'].get('enabled') is True and
                 page['pipeline'].get('ships_in_releases') is True, 'Admission needs the enabled release pipeline')
-        version = (page.get('relevant_versions') or {}).get('pipeline')
-        require(type(version) is int and version > 0 and (expected is None or version == expected),
-                'The admission pipeline changed while it was being read; read it afresh')
+        versions = page.get('relevant_versions')
+        version = versions.get('pipeline') if isinstance(versions, dict) else None
+        require(type(version) is int and version > 0, _PIPELINE_CHANGED)
+        changed = expected is not None and version != expected
+        if changed:
+            # Validate this page in isolation before retrying. Its approvals,
+            # release and pieces need not agree with a different revision.
+            waiting, open_release, pieces = None, unseen, {}
         expected = version
-        facts = page.get('facts') or {}
-        numbers = facts.get('approved_waiting')
+        facts = page.get('facts')
+        numbers = facts.get('approved_waiting') if isinstance(facts, dict) else None
         require(isinstance(numbers, list) and all(type(n) is int and n > 0 for n in numbers),
                 'The admission pipeline omitted its approved/unshipped facts')
         require(waiting is None or set(numbers) == waiting, 'The admission pipeline has inconsistent approval facts')
@@ -86,14 +104,21 @@ def approved(config, run):
         require(open_release is unseen or open_release == next_release,
                 'The admission pipeline changed its open release while paging')
         open_release = next_release
+        pending = waiting | (set(open_release['items']) if open_release else set())
         require(isinstance(page.get('pieces'), list) and isinstance(page.get('items'), list) and 'next_cursor' in page,
                 'The admission pipeline answer is incomplete')
         for piece in page['pieces']:
             require(isinstance(piece, dict) and isinstance(piece.get('id'), str) and isinstance(piece.get('items'), list) and
-                    all(type(n) is int and n > 0 for n in piece['items']), 'The admission pipeline has a malformed piece')
+                    all(type(n) is int and n > 0 for n in piece['items']) and
+                    (piece.get('stage') is None or isinstance(piece['stage'], dict)),
+                    'The admission pipeline has a malformed piece')
             value = {'id': piece['id'], 'items': piece['items'], 'freeze': piece.get('freeze'),
                      'version': piece.get('version'), 'stage': (piece.get('stage') or {}).get('stage_id'),
                      'approval': piece.get('approval')}
+            # A later revision can invalidate the snapshot, never a local
+            # classification error on this page or an earlier one.
+            if not pending.isdisjoint(value['items']):
+                _freeze(value)
             require(piece['id'] not in pieces or pieces[piece['id']] == value,
                     'The admission pipeline changed a piece while paging')
             pieces[piece['id']] = value
@@ -107,19 +132,32 @@ def approved(config, run):
             value = {'id': release['id'], 'items': release['items'], 'freeze': release.get('freeze'),
                      'version': release['version'], 'stage': release['stage']['stage_id'], 'release': open_release['release'],
                      'train_sources': release.get('train_sources'), 'train_candidate': release.get('train_candidate')}
+            _freeze(value)
+            sources, candidate = value['train_sources'], value['train_candidate']
+            if sources is not None or candidate is not None:
+                # Combine stores the whole judged snapshot on its release,
+                # even when the ordinary pipeline pieces span several pages.
+                single = len(value['items']) == 1
+                # For one item the optional commit is only a hint. _sources
+                # checks exact identity when admission needs a producer.
+                require(isinstance(sources, list) and (single or isinstance(candidate, str) and SHA.fullmatch(candidate)),
+                        'The open judged bundle has no exact candidate/source snapshot')
+                _source_records(sources, set(value['items']), allow_missing_approval=single)
             require(value['id'] not in pieces or pieces[value['id']] == value,
                     'The admission pipeline changed a release while paging')
             pieces[value['id']] = value
         else:
             require(page.get('release_piece') is None, 'The admission pipeline has an unaccounted open release')
         next_cursor = page['next_cursor']
+        if next_cursor is not None:
+            require(type(next_cursor) is int and next_cursor > cursor and next_cursor not in seen,
+                    'The admission pipeline did not complete its pages')
+        if changed:
+            return None
         if next_cursor is None:
-            pending = waiting | (set(open_release['items']) if open_release else set())
             require(pending <= {n for p in pieces.values() for n in p['items']},
                     'The admission pipeline omitted an approved piece')
             return list(pieces.values()), pending, expected
-        require(type(next_cursor) is int and next_cursor > cursor and next_cursor not in seen,
-                'The admission pipeline did not complete its pages')
         seen.add(cursor); cursor = next_cursor
     raise Refused('The admission pipeline exceeded its bounded read; no judged work is authorized')
 
@@ -390,6 +428,20 @@ def _sources(config, pieces, waiting, items, candidate, run, git, judged_head):
         else:
             require(set(piece['items']) <= waiting, 'The judged bundle includes an unapproved source')
             selected.append(piece)
+    result = _source_records(selected, items)
+    for source in result:
+        freeze = source['freeze']
+        git('merge-base', '--is-ancestor', freeze['head_commit'], candidate)
+        try:
+            paths = source_diff(config.live, freeze['base_commit'], freeze['head_commit'], run=run)
+        except ValueError as error:
+            raise Refused('The judged bundle frozen source could not be read: ' + str(error))
+        require(sorted(paths) == sorted(freeze['files']), 'The judged bundle frozen files differ from actual source')
+    return sorted(result, key=lambda source: (source['approval']['at_ms'], source['approval']['seq']))
+
+
+def _source_records(selected, items, *, allow_missing_approval=False):
+    """Validate a complete source list without any Git or producer reads."""
     seen, identities, result = set(), set(), []
     for piece in selected:
         require(isinstance(piece, dict) and isinstance(piece.get('id'), str) and piece['id'] not in identities and
@@ -400,16 +452,10 @@ def _sources(config, pieces, waiting, items, candidate, run, git, judged_head):
         identities.add(piece['id']); seen.update(piece['items'])
         freeze = _freeze(piece)
         require(freeze is not None and freeze['judged'], 'The judged bundle needs every approved judged freeze')
-        approval = _approval(piece)
-        git('merge-base', '--is-ancestor', freeze['head_commit'], candidate)
-        try:
-            paths = source_diff(config.live, freeze['base_commit'], freeze['head_commit'], run=run)
-        except ValueError as error:
-            raise Refused('The judged bundle frozen source could not be read: ' + str(error))
-        require(sorted(paths) == sorted(freeze['files']), 'The judged bundle frozen files differ from actual source')
+        approval = None if allow_missing_approval and piece.get('approval') is None else _approval(piece)
         result.append({'piece_id': piece['id'], 'items': piece['items'], 'freeze': freeze, 'approval': approval})
     require(seen == items, 'The judged bundle has missing or unapproved items')
-    return sorted(result, key=lambda source: (source['approval']['at_ms'], source['approval']['seq']))
+    return result
 
 
 def lookahead_facts(repo, branch, candidate, sources, *, predecessor=None):
