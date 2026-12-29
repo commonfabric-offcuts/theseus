@@ -102,7 +102,11 @@ export class TopicPins {
     }
     // A separate picture tab can add the first private pin or remove the last
     // without emitting a change key. Coalesce tab, window and history returns.
-    const onReturn = () => { if (this.doc.visibilityState === 'visible') this.schedule(true); };
+    const onReturn = () => {
+      if (this.doc.visibilityState !== 'visible') return;
+      this.railChanged?.();
+      this.schedule(true);
+    };
     const options = { signal: this.abort.signal };
     win?.addEventListener?.('pageshow', event => { if (event.persisted) onReturn(); }, options);
     win?.addEventListener?.('focus', onReturn, options);
@@ -177,6 +181,11 @@ export class TopicPins {
 
   // No item means the changes cursor expired. Recheck every open panel.
   changed(item) {
+    const kind = item?.resource_kind;
+    // Check the cross-topic rail before filtering this feed's own strip.
+    const lost = !item || lostContent.has(kind) || kind === 'workspace' || kind === 'participation';
+    if (lost || summaryChanges.has(kind) || panelChanges.has(kind) || kind === 'waiting')
+      this.railChanged?.(lost, kind);
     // Core projects a workspace page change onto the actor cursor as
     // linked_knowledge, identifying the outcome instead of the page.
     if (item?.resource_kind === 'knowledge_page' || item?.resource_kind === 'linked_knowledge') {
@@ -389,6 +398,7 @@ export class TopicPins {
       // row can also disappear before the write is confirmed.
       if (!pinned) this.remember(pin, false);
       if (!this.current() || this.abort.signal.aborted) return;
+      if (pin.kind === 'dossier' || pin.kind === 'message') this.railChanged?.();
       await this.loading;
       if (pin.kind === 'page' && !pinned) this.workspacePages.delete(pin.id);
       if (pin.kind === 'wiki_page' && !this.abort.signal.aborted) {
