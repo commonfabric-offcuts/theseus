@@ -24,7 +24,7 @@ import unittest
 from unittest import mock
 
 from aim_next import Store, initialize
-from aim_next import broker_routes, codex_host, hosted_permissions, owner_signal
+from aim_next import broker_routes, codex_host, owner_signal
 from aim_next.health import FAILING_AFTER, WHY, why_words
 from aim_next.profile import write_profile
 
@@ -410,10 +410,13 @@ class HostedProofCase(HostCase):
                 params = settings[entry["spawn"]]
                 name = params["permissions"]
                 profile = {name: params["config"]["permissions"][name]}
+                # These inline TOML tables contain only strings, booleans and tables.
+                # Check their '=' separators independently of the launch serializer.
+                table = json.dumps(profile, separators=(",", "="))
                 self.assertEqual(entry["argv"], ["app-server", "--listen", "stdio://",
                                                  "-c", "features.network_proxy=true",
                                                  "-c", 'default_permissions=":read-only"',
-                                                 "-c", "permissions=" + hosted_permissions._toml(profile)])
+                                                 "-c", "permissions=" + table])
                 self.assertEqual(entry["path"], "/usr/bin:/bin:/usr/sbin:/sbin")
         # The event log holds fixed fields only: no message bodies or reply text.
         log = (self.host_dir / "events.jsonl").read_text()
