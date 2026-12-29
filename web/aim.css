@@ -1726,8 +1726,10 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .deck-title{margin:0;font-size:1rem;font-weight:700;line-height:1.35}.deck-words{margin-top:.3rem;font-size:.92rem;line-height:1.55;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}.deck-words:empty{display:none}
 .deck-card:not(.deck-asking)>.deck-words:not(.deck-expanded){-webkit-line-clamp:8}
 .deck-words.deck-expanded{display:block;-webkit-line-clamp:unset;overflow:visible}
-/* Use actual blank line boxes. Keep them outside the resting card’s line clamp. */
-.deck-words > .md-p::before{content:var(--deck-blank-lines,none);display:flow-root;white-space:pre}
+/* Closed cards keep the line clamp's original paragraph margins. Expanded
+   cards use blank line boxes with the same line height as the editor. */
+.deck-words:not(.deck-expanded) > .md-p{margin-block-start:var(--deck-blank-margin,0px)}
+.deck-words.deck-expanded > .md-p::before{content:var(--deck-blank-lines,none);display:flow-root;white-space:pre}
 .deck-disclosure{display:inline-flex;align-items:center;min-height:2rem;margin-top:.4rem;padding:.15rem .65rem;border-radius:999px;font-size:.78rem;font-weight:500}.deck-disclosure[hidden]{display:none}
 @media(pointer:coarse){.deck-disclosure{min-height:44px}}
 .deck-writing{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:color-mix(in srgb,var(--soft) 45%,var(--panel))}.deck-editor{overflow:hidden}

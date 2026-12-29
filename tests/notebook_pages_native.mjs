@@ -1015,17 +1015,23 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     cardCases.push({width, variant: 'bottom', look: 'paper', type: 'system',
       pointer: width < 760 ? 'touch' : 'mouse', theme: 'light', state: 'normal', surface: 'sheet'});
   }
-  for (const {width, theme, state, surface, look, type, pointer, variant} of cardCases) {
+  for (const blankRows of [1, 2]) {
+    cardCases.push({width: 390, variant: 'preview', blankRows, look: 'paper', type: 'system',
+      pointer: 'touch', theme: 'light', state: 'normal', surface: 'sheet'});
+  }
+  for (const {width, theme, state, surface, look, type, pointer, variant, blankRows = 1} of cardCases) {
     const touch = pointer ? pointer === 'touch' : width < 760;
     const bottom = variant === 'bottom';
-    const label = look ? [bottom ? 'item 2059' : 'item 1978', variant, look, type, pointer].filter(Boolean).join(' ') : 'item 644';
-    await check(`notebook ${label} ${width} ${theme} ${state} ${surface}: opening, using and closing a card composer holds the page`, async () => {
+    const preview = variant === 'preview';
+    const label = look ? [bottom || preview ? 'item 2059' : 'item 1978', variant, preview && blankRows, look, type, pointer].filter(Boolean).join(' ') : 'item 644';
+    const description = preview ? 'the closed card keeps eight lines' : 'opening, using and closing a card composer holds the page';
+    await check(`notebook ${label} ${width} ${theme} ${state} ${surface}: ${description}`, async () => {
       const id = `${label.replaceAll(' ', '-')}-card-${width}-${theme}-${state}-${surface}`;
       const image = look ? id : `item-644-${width}-${theme}-${state}-${surface}`;
       const list = variant === 'list' || variant === 'list-wrap';
       const title = variant === 'list-wrap' ? 'Long card — Notes for our next design review' : 'Long card';
-      const lines = Array.from({length: 36}, (_, i) => `Line ${i + 1} stays where it was.`);
-      const words = list ? lines.map(line => '- ' + line).join('\n') : lines.join('\n\n');
+      const lines = Array.from({length: preview ? 12 : 36}, (_, i) => `Line ${i + 1} stays where it was.`);
+      const words = list ? lines.map(line => '- ' + line).join('\n') : lines.join('\n'.repeat(blankRows + 1));
       const body = state === 'empty' ? '## Empty\n' : `## ${title}\n\n${words}\n\n## Next\n\nUntouched.\n`;
       let topic = 't1';
       if (state === 'read-only') {
@@ -1076,6 +1082,26 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       const status = (surface === 'sheet' ? '#notebook-sheet-dialog .notebook-sheet-status' : host) + ' .deck-status';
       const recovery = () => p.evaluate(`[...document.querySelectorAll('${status} button')].filter(b=>!b.disabled && b.checkVisibility({opacityProperty:true,visibilityProperty:true})).map(b=>b.textContent)`);
       await until(() => evaluate("document.body.dataset.ready==='true' && Boolean(document.querySelector('#deck-page .deck-card'))"), 'the card shows');
+      if (preview) {
+        try {
+          const closed = await evaluate(`(() => {
+            const words = document.querySelector('#deck-page .deck-card > .deck-words');
+            const bounds = words.getBoundingClientRect();
+            const range = new Range();
+            const visible = [...words.querySelectorAll(':scope > .md-p')].flatMap(paragraph => {
+              range.selectNodeContents(paragraph);
+              return [...range.getClientRects()].filter(rect => rect.height && rect.top >= bounds.top && rect.bottom <= bounds.bottom + 1)
+                .map(rect => rect.top - bounds.top);
+            });
+            return { visible, height: bounds.height };
+          })()`);
+          observations.push({id, closed});
+          await shot(p, image + '-closed');
+          assert.equal(closed.visible.length, 8, 'blank rows preserve all eight complete preview lines');
+          assert.deepEqual(p.errors, []);
+        } finally { await p.close(); }
+        return;
+      }
       if (surface === 'sheet') {
         // B1: prove the instrument sees the actual overflow owner, including a
         // transient jump. The spacer makes this control apply to empty cards too.

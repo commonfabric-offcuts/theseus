@@ -1602,6 +1602,7 @@ export function formatWords(host, text, options = {}) {
       if (blankRows > 0 && !between.trim()) {
         const blankLines = ' ' + '\\A  '.repeat(blankRows - 1);
         next.style.setProperty('--deck-blank-lines', '"' + blankLines + '"');
+        next.style.setProperty('--deck-blank-margin', blankRows + 'lh');
       }
     }
   }

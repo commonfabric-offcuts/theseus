@@ -123,6 +123,7 @@ test('1978 Notebook card paragraphs keep blank rows, formatting and source posit
   const paragraphs = byClass(words, 'md-p');
   assert.deepEqual(texts(paragraphs), ['First line', 'Second line', 'Third line']);
   assert.deepEqual(paragraphs.map(paragraph => paragraph.style.props['--deck-blank-lines']), [undefined, '" "', '" \\A  "']);
+  assert.deepEqual(paragraphs.map(paragraph => paragraph.style.props['--deck-blank-margin']), [undefined, '1lh', '2lh']);
   assert.deepEqual(texts(byTag(words, 'strong')), ['Second line']);
   assert.equal(format.sourcePosition(paragraphs[2].childNodes[0], 0), source.indexOf('Third'));
   assert.ok(byClass(render(source), 'md-p').every(paragraph => !paragraph.style.props['--deck-blank-lines']));
