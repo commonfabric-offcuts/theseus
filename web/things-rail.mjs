@@ -459,11 +459,13 @@ export class ThingsRail {
     const action = keyAction(event), { details, summary, disclosure } = part;
     const consume = () => { event.preventDefault(); event.stopPropagation(); };
     // Walk the Dock's heading buttons before the tree steps into its rows.
-    const dock = (action === 'left' || action === 'right') && event.target.closest?.('.dossier-dock-controls');
+    const dock = details.dataset.key === 'dossiers' && (action === 'left' || action === 'right')
+      && summary.querySelector('.dossier-dock-controls');
     if (dock) {
       const stops = [disclosure, ...controls(dock)];
       const index = stops.indexOf(event.target);
-      const next = index < 0 ? null : stops[index + (action === 'left' ? -1 : 1)];
+      const entering = event.target === summary && action === 'right' && details.open;
+      const next = entering ? disclosure : index >= 0 && stops[index + (action === 'left' ? -1 : 1)];
       if (next) {
         consume();
         next.focus({ preventScroll: true, focusVisible: true });

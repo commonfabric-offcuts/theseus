@@ -105,6 +105,14 @@ test('2029 the Dock arrows reach the view switches and Hide quiet before the dos
     assert.equal(event.defaultPrevented, true);
     assert.ok(doc.activeElement === to, name + ' reaches the next stop');
   };
+  const focusDisclosure = disclosure.focus.bind(disclosure);
+  let focusOptions;
+  disclosure.focus = options => {
+    focusOptions = options;
+    focusDisclosure();
+  };
+  step(summary, 'ArrowRight', disclosure);
+  assert.deepEqual(focusOptions, { preventScroll: true, focusVisible: true });
   const order = [disclosure, create, one, all, calendar, hide];
   for (let at = 1; at < order.length; at++) {
     step(order[at - 1], 'ArrowRight', order[at]);
