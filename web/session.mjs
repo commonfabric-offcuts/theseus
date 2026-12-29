@@ -98,6 +98,7 @@ export class EditorSession {
     // An older tab could journal a private history copy after a peer sent.
     // Drop only those copies. Never replay them or let them block a real send.
     this.attempts = copy(snapshot?.attempts ?? []).filter(entry => entry?.envelope?.kind !== 'submission.keep_discarded_reply');
+    this.dispatchWrites = new WeakMap();
     this.queue = null;
     this.sends = new Map();
     this.preparingSends = new Set();
@@ -248,8 +249,13 @@ export class EditorSession {
     return next;
   }
 
-  snapshot() {
-    return { ...this.editor.snapshot(), attempts: copy(this.attempts),
+  snapshot(checkpoint = null) {
+    const attempts = copy(this.attempts);
+    for (const [index, entry] of this.attempts.entries()) {
+      const write = this.dispatchWrites.get(entry);
+      if (write && !write.committed && entry !== checkpoint) attempts[index].dispatched = false;
+    }
+    return { ...this.editor.snapshot(), attempts,
       activeAuthority: copy(this.authority), authorityRecovery: copy(this.recovery) };
   }
 
@@ -268,19 +274,38 @@ export class EditorSession {
     this.noticeTimer = setTimeout(() => { this.noticeTimer = undefined; this.changed(this.editor); }, 0);
   }
 
-  async persist(timing, typing = false) {
+  async persist(timing, replaceable = false, checkpoint = null) {
     if (this.coverReplacement) await this.coverReplacement.catch(() => {});
-    const snapshot = this.snapshot(), meaningful = meaningfulSnapshot(snapshot);
+    const snapshot = this.snapshot(checkpoint), meaningful = meaningfulSnapshot(snapshot);
+    const pendingDispatch = this.attempts.map(entry => entry !== checkpoint && this.dispatchWrites.get(entry));
     const sameAuthority = () => same(authorityPair(this.authority), authorityPair(this.runtime.current));
     if (!sameSnapshot(meaningful, this.acknowledgedSnapshot) || !sameAuthority()) this.acknowledgedSnapshot = null;
     try {
-      const stamp = this.editor.uploadState
-        ? await this.journal.saveLatest(this.editor.key, () => this.snapshot(), () => this.registered?.() !== false,
-          () => sameAuthority() && sameSnapshot(meaningfulSnapshot(this.snapshot()), this.acknowledgedSnapshot), timing)
-        : await this.journal.save(snapshot, () => sameAuthority() && sameSnapshot(meaningful, this.acknowledgedSnapshot),
-          timing, typing && this);
+      let written = null;
+      // Picture transactions update the editor in the journal queue. Keep
+      // those updates while preserving the dispatch checkpoint's own attempt.
+      const withImages = Boolean(this.editor.uploadState);
+      const current = () => this.registered?.() !== false;
+      const latest = () => {
+        if (written) return written;
+        if (withImages) return written = this.snapshot(checkpoint);
+        for (const [index, write] of pendingDispatch.entries()) {
+          // Only an earlier checkpoint that actually reached disk can add
+          // its dispatch flag to the snapshot this caller queued.
+          if (write?.committed) snapshot.attempts[index].dispatched = true;
+        }
+        return written = snapshot;
+      };
+      const stamp = withImages || pendingDispatch.some(Boolean)
+        ? await this.journal.saveLatest(this.editor.key, latest, current, () => {
+          return sameAuthority() && sameSnapshot(meaningfulSnapshot(latest()), this.acknowledgedSnapshot);
+        }, timing, replaceable && this)
+        : await this.journal.save(snapshot, () => {
+          written = snapshot;
+          return sameAuthority() && sameSnapshot(meaningful, this.acknowledgedSnapshot);
+        }, timing, replaceable && this, replaceable ? current : undefined);
       this.editor.journalError = null;
-      if (stamp) this.persisted(this, snapshot);
+      if (stamp && written) this.persisted(this, written);
       return stamp;
     } catch (error) {
       this.editor.journalError = error.message;
@@ -546,8 +571,16 @@ export class EditorSession {
           answer.status !== 'unknown' || answer.recorded !== false || answer.error) return null;
       entry.dispatched = false;
     }
+    const write = { committed: false };
+    this.dispatchWrites.set(entry, write);
     entry.dispatched = true;
-    try { await this.persist(timing); } catch (error) { entry.dispatched = false; throw error; }
+    try {
+      await this.persist(timing, false, entry);
+      write.committed = true;
+    } catch (error) {
+      entry.dispatched = false;
+      throw error;
+    } finally { this.dispatchWrites.delete(entry); }
     // Validate the journaled act locally; no preflight read can replace Core's
     // atomic comparison if authority changes while this write is in flight.
     if (!await this.permitsDispatch(entry)) {
