@@ -203,8 +203,8 @@ import { linkURL } from './workspace-links.mjs';
 import { parseDeck } from './deck.mjs';
 import { cardDetails } from './card-details.mjs';
 import { PressHold } from './press-hold.mjs';
-import { archiveReaderSteps, readerSteps } from './stack-order.mjs';
-import { headerClick, refreshFoldCue, dossierHandle, preparedDossierOf, wholeFoldedReplies } from './reply-stacks.mjs';
+import { archiveReaderSteps, readerSteps, messagePinned } from './stack-order.mjs';
+import { headerClick, refreshFoldCue, dossierHandle, preparedDossierOf, wholeFoldedReplies, setMessagePins } from './reply-stacks.mjs';
 import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
@@ -1656,48 +1656,63 @@ async function stepArchive(presentation, ref) {
   try { await opening; }
   finally { clearTimeout(timer); }
 }
-// The position includes stars beyond the loaded reply window. Read only
+// Stars and confirmed message pins can fall outside the reply window. Read only
 // missing cards for displayed dossiers. A sparse read repaints the list, so
 // keep an attempt per ID until the next opening to avoid eviction loops.
-const starReads = new WeakMap();
-function loadDossierStars(center) {
+const starReads = new WeakMap(), pinReads = new WeakMap();
+function loadDossierStarsAndPins(center) {
   const paging = views?.dossierPaging;
   if (!paging || readingStopped || !openDossierPage(paging, listAccessEpoch)) return;
   const state = stackState($('messages'));
   if (state.only) return;
+  // A named read admits every requested card or none. Keep a stale pin from
+  // blocking the existing star read, and never count a pin as a star.
+  const starred = (root, id) => state.starredMembers?.get(root)?.ids.includes(id);
   for (const [root, { ids }] of state.starredMembers ?? []) {
-    if (center && center.dataset.dossier !== root) continue;
+    load(root, ids, starReads, id => starred(root, id), item => item.acts?.starred === true);
+  }
+  if (!state.messagePins.size) return;
+  const missingPins = new Map();
+  for (const [id, root] of state.messagePins) {
+    if (views.messages.has(id) || starred(root, id)) continue;
+    if (!missingPins.has(root)) missingPins.set(root, []);
+    missingPins.get(root).push(id);
+  }
+  for (const [root, ids] of missingPins) {
+    load(root, ids, pinReads, id => state.messagePins.get(id) === root, item => messagePinned(item, state.messagePins));
+  }
+  function load(root, ids, reads, belongs, keptCard) {
+    if (center && center.dataset.dossier !== root) return;
     const missing = ids.filter(id => !views.messages.has(id));
-    if (!missing.length) continue;
+    if (!missing.length) return;
     const section = dossierSection(root);
-    if (!section) continue;
-    let visit = starReads.get(section);
+    if (!section) return;
+    let visit = reads.get(section);
     if (visit?.root !== root || visit.fold !== section.dataset.fold && !visit.pending) {
       visit = { root, fold: section.dataset.fold, attempted: new Set() };
-      starReads.set(section, visit);
+      reads.set(section, visit);
     }
-    if (visit.pending) continue;
+    if (visit.pending) return;
     // A named read includes the root if the ordinary page has lost it.
     const batch = missing.filter(id => !visit.attempted.has(id)).slice(0, views.messages.has(root) ? 100 : 99);
-    if (!batch.length) continue;
-    const current = () => !state.only && dossierSection(root) === section &&
-      batch.every(id => state.starredMembers.get(root)?.ids.includes(id));
+    if (!batch.length) return;
+    const current = () => !state.only && dossierSection(root) === section && batch.every(belongs);
     visit.pending = true;
     for (const id of batch) visit.attempted.add(id);
-    void loadDossierMembers(root, null, batch, current, { background: true, stars: true })
+    void loadDossierMembers(root, null, batch, current, { background: true, keptCard })
       .then(applied => {
         visit.pending = false;
-        if (!applied) starReads.delete(section);
+        if (!applied) reads.delete(section);
         // Continue only while advancing through this visit's bounded batches.
-        if (paging === views?.dossierPaging && section.isConnected && (applied || !current())) loadDossierStars(section);
-      }, () => starReads.delete(section));
+        if (paging === views?.dossierPaging && section.isConnected && (applied || !current())) loadDossierStarsAndPins(section);
+      }, () => reads.delete(section));
   }
 }
 // Everything placed by what the page shows is placed again each time the
 // stacks are drawn (More opened or closed, Only new, an act, another device):
 // the Reader's ↑ and ↓, the New line and Earlier messages.
 function stacksRedrawn(center = null) {
-  loadDossierStars(center);
+  loadDossierStarsAndPins(center);
   views?.dossierPaging?.chatFill?.changed();
   if (center) {
     paintDossierEnds(center);
@@ -9971,7 +9986,7 @@ async function loadEarlierDossiers(focus = false, gap = null) {
   }
 }
 async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true,
-  { background = false, pin = null, stopAt = null, keepPage = false, batch = null, keepEarlier = false, stars = false, chatLimit = null } = {}) {
+  { background = false, pin = null, stopAt = null, keepPage = false, batch = null, keepEarlier = false, keptCard = null, chatLimit = null } = {}) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
   const returning = keepPage && !background && singleDossier?.returning?.place?.root === root;
@@ -10018,8 +10033,8 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
         batch && (page.next_cursor !== null || page.items.length !== batch.length ||
           new Set(page.items.map(item => item.id)).size !== batch.length) ||
         page.items.some(item => item.topic_id !== topic_id || batch && !batch.includes(item.id) ||
-          (!background || !wanted || stars) && item.stack_position?.root_id !== root ||
-          stars && wantedIds.includes(item.id) && (item.withheld || item.acts?.starred !== true)))) return false;
+          (!background || !wanted || keptCard) && item.stack_position?.root_id !== root ||
+          keptCard && wantedIds.includes(item.id) && (item.withheld || !keptCard(item))))) return false;
     // A restored dossier stops at the saved older boundary even if the server page extends past it.
     const admittedPages = pages.map(({ page }) => Number.isSafeInteger(stopAt) && page.items[0]?.seq < stopAt
       ? { ...page, items: page.items.filter(item => item.seq >= stopAt), next_cursor: stopAt } : page);
@@ -14259,6 +14274,9 @@ async function initialize() {
     stackFeed.pinItems = item => pins.menuItems(item);
     pins.pinsChanged = () => {
       if (!current()) return;
+      pressHold.after('message-pins', () => {
+        if (current() && topicPins === pins) setMessagePins(stackFeed.state, pins.rows.values());
+      });
       shell.topicPanels?.pinsReady(true);
       if (menu?.lit) menu.paintBar();
     };

@@ -356,10 +356,19 @@ export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () 
   return new Set(recent.filter(item => !keep.has(item.id)).map(item => item.id));
 }
 
-// Keep active cards in place, followed by the remaining stars oldest first.
+// A topic pin shares a star's placement only. It never changes the reader's
+// star count, their personal fold or the dossier's position in the archive.
+export function messagePinned(item, pins) {
+  const root = pins?.get(item.id);
+  return !!root && (!item.stack_position || item.stack_position.root_id === root) &&
+    !item.withdrawal && !item.removal && !item.withheld && !actsOf(item).trashed;
+}
+export const starredOrPinned = (item, pins) => actsOf(item).starred === true || messagePinned(item, pins);
+
+// Keep active cards in place, followed by stars and pins oldest first.
 // Older pages can arrive newest first. Never reorder the underlying history.
-export function closedStarOrder(stack, active) {
-  const star = item => actsOf(item).starred && !active(item);
+export function closedStarOrder(stack, active, pins) {
+  const star = item => starredOrPinned(item, pins) && !active(item);
   const stars = stack.replies.filter(star);
   if (!stars.length) return stack;
   const replies = stack.replies.filter(item => !star(item));
@@ -377,12 +386,12 @@ export function closedStarOrder(stack, active) {
 function replySelection(stack, options) {
   const { level = 'folded', kept = () => false, writing = () => false, newReply = () => false,
     revealed = () => true, earlier = false, held = null, reading = () => false,
-    record = null, peeked = () => false, landed = () => false, openKeep = null } = options;
+    record = null, peeked = () => false, landed = () => false, openKeep = null, pins } = options;
   const all = stack.replies, latest = newestReply(stack);
   const earliest = openKeep ? [] : earlierOf(stack, level, { held }), earlierIds = new Set(earliest.map(item => item.id));
   const selected = new Set(), context = new Set();
   for (const item of all) {
-    const heldReply = actsOf(item).starred === true || writing(item) || item.yours?.note === true;
+    const heldReply = starredOrPinned(item, pins) || writing(item) || item.yours?.note === true;
     const openReply = record !== null
       ? record || newReply(item) || reading(item) || peeked(item)
       : stack.filled?.has(item.id) && revealed(item) ||
@@ -413,12 +422,11 @@ export function shown(stack, item, options = {}) {
 }
 
 // Whether a message reads as its one-line row: the reader folded it (their
-// own act, kept in Core), it is not starred (a star keeps a message in view),
+// own act, kept in Core), no star or message pin keeps it in view,
 // and it was not opened for this view by a link, search or Starred
 // (peeked(item)), which shows it whole without unfolding it.
-export function rowFolded(item, { peeked = () => false } = {}) {
-  const acts = actsOf(item);
-  return acts.folded === true && acts.starred !== true && item.yours?.note !== true && !peeked(item);
+export function rowFolded(item, { peeked = () => false, pins } = {}) {
+  return actsOf(item).folded === true && !starredOrPinned(item, pins) && item.yours?.note !== true && !peeked(item);
 }
 export function newestReply(stack) {
   const newest = stack.replies.reduce((most, item) =>
@@ -441,11 +449,11 @@ const messages = n => (n === 1 ? 'message' : 'messages');
 // earlier: true } in its place. A first message shown whole by a landing
 // (headWhole, 875) is omitted from that row's count and press target, without
 // moving the held boundary for the newest seven.
-export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, reading = () => false, record = null, landed = () => false, openKeep = null } = {}) {
-  const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, reading, record, peeked, landed, openKeep });
+export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, reading = () => false, record = null, landed = () => false, openKeep = null, pins } = {}) {
+  const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, reading, record, peeked, landed, openKeep, pins });
   const rows = [], all = stack.replies;
   // Keep the seven-message boundary, but count and focus only what the line hides.
-  const hiddenEarlier = earliest.filter(item => actsOf(item).starred !== true &&
+  const hiddenEarlier = earliest.filter(item => !starredOrPinned(item, pins) &&
     !writing(item) && item.yours?.note !== true && (!headWhole || item !== stack.head));
   if (hiddenEarlier.length && !earlier) rows.push({ kind: 'earlier', items: hiddenEarlier, words: `${hiddenEarlier.length} earlier ${(headWhole ? replies : messages)(hiddenEarlier.length)}`, fresh: hiddenEarlier.filter(unread).length });
   let run = [], before = true;
@@ -462,8 +470,8 @@ export function rowsOf(stack, { level = 'folded', kept, writing = () => false, u
     if (stack.joins.has(item.id)) rows.push({ kind: 'join', item, join: stack.joins.get(item.id) });
     const whole = level === 'folded' && newReply(item);
     const recordRow = record === true && !whole && !writing(item) && item.yours?.note !== true &&
-      actsOf(item).starred !== true && !reading(item) && !peeked(item);
-    const folded = !whole && (recordRow || !writing(item) && rowFolded(item, { peeked }) || context.has(item.id) && !peeked(item));
+      !starredOrPinned(item, pins) && !reading(item) && !peeked(item);
+    const folded = !whole && (recordRow || !writing(item) && rowFolded(item, { peeked, pins }) || context.has(item.id) && !peeked(item));
     rows.push({ kind: 'reply', item, folded, context: context.has(item.id),
       ...(recordRow && { record: true }), ...(earlierIds.has(item.id) && { earlier: true }) });
   }
