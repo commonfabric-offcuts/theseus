@@ -271,7 +271,7 @@ def _fold_choice(row):
     # It still fences writes, but neither Fold nor Unfold is a repeat of it.
     if row["actor_id"] != row["owner"]:
         return None
-    return {"folded": json.loads(row["value"])["folded"]}
+    return json.loads(row["value"])
 
 
 def _fold_snapshot(db, actor, message_id):
@@ -283,6 +283,9 @@ def _fold_snapshot(db, actor, message_id):
 
 def _shown(kind, row):
     """An act's row as a reader reads it, in the item's `acts` fields."""
+    if kind == "fold":
+        value = _fold_choice(row) or NONE["fold"]
+        return {"folded": value["folded"]}
     value = json.loads(row["value"])
     if kind == "level":
         return {"level": value["level"], "view": value.get("view")}
@@ -401,8 +404,6 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
                         acts["answered_choices_at_ms"] = row["at_ms"]
         elif kind in ("cover_refresh", "message_refresh"):
             acts[kind] = json.loads(row["value"])
-        elif kind == "fold":
-            acts.update(_fold_choice(row) or NONE["fold"])
         elif kind == "place":
             if "place_floor" not in context:
                 context["place_floor"] = dossier_order.place_floor(db, actor)
