@@ -886,7 +886,7 @@ function joinInlineCodeLines(text) {
 
 // Use the same complete source block for the card's emphasis and its
 // decision to omit a redundant choice heading. Offsets include reply context.
-const leadingAddresses = /^(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u;
+const leadingAddresses = /^\s*(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u;
 export function matchingAskBlock(ask, row) {
   if (!row?.text || !ask?.body) return null;
   const body = replyWords(ask.body, ask.reply_basis, ask.author_kind === 'agent' && Boolean(ask.reply_to));
@@ -903,9 +903,9 @@ export function matchingAskBlock(ask, row) {
   // aim_next.cli._ask_wait_text joins adjacent lines, even a heading
   // and its details. Only the first block needs emphasis in that case.
   const lines = [];
-  let first, end = 0;
+  let first, from, to, end = 0;
   const finishParagraph = () => {
-    const match = lines.length && matches(lines.join(' ')) ? range(first) : null;
+    const match = lines.length && matches(lines.join(' ')) ? { ...range(first), from, to } : null;
     lines.length = 0;
     return match;
   };
@@ -920,15 +920,26 @@ export function matchingAskBlock(ask, row) {
     end = block.end;
     const raw = body.slice(block.start, end).trim();
     if (matches(block.words.text.trim()) || block.kind === 'heading' && matches(raw)) return range(block);
-    for (const line of joinInlineCodeLines(raw).split('\n')) {
-      const words = line.trim().replace(leadingAddresses, '');
+    // An address-only line splits CLI paragraphs inside one Markdown
+    // paragraph. Save the bounds in the same CRLF-normalized words that
+    // we draw. Joining a code newline replaces one character with one space.
+    let at = 0;
+    const source = block.kind === 'heading' ? raw : block.words.text;
+    for (const line of joinInlineCodeLines(source).split('\n')) {
+      const trimmed = line.trimEnd();
+      const words = trimmed.trimStart().replace(leadingAddresses, '');
       if (words && !words.startsWith('>')) {
-        if (!lines.length) first = block;
+        if (!lines.length) {
+          first = block;
+          from = at + trimmed.length - words.length;
+        }
+        if (block === first) to = at + trimmed.length;
         lines.push(words);
       } else {
         const match = finishParagraph();
         if (match) return match;
       }
+      at += line.length + 1;
     }
   }
   return finishParagraph();
@@ -1237,12 +1248,14 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
   if (block.askQuestion) {
     // Split the mapped source before formatting so links and code keep
     // their original offsets. The address stays at normal body weight.
-    const prefix = leadingAddresses.exec(block.words.text)?.[0].length ?? 0;
-    const question = block.words.slice(prefix);
+    const { from, to = block.words.text.length } = block.askQuestion;
+    const prefix = from ?? leadingAddresses.exec(block.words.text)?.[0].length ?? 0;
+    const question = block.words.slice(prefix, to);
     children = prefix ? inline(block.words.slice(0, prefix), false) : [];
-    const words = inline(question);
+    const words = inline(question, cut && to === block.words.text.length);
     if (words.length === 1 && words[0].tagName === 'STRONG') children.push(words[0]);
     else if (words.length) children.push(el(doc, 'strong', 'ask-body-question', words, { start: question.left, end: question.end() }));
+    if (to < block.words.text.length) children.push(...inline(block.words.slice(to)));
   } else children = inline(block.words);
   return sentencePart(el(doc, 'span', 'md-block md-p', children, span), block);
 }
@@ -1361,7 +1374,7 @@ export function formatNodes(text, { doc = globalThis.document, partial = false, 
   if (!blocks.length) return wordNodes(String(text ?? ''), { doc, partial });
   const nodes = blocks.map((block, n) => {
     if (askBlock && block.kind === 'paragraph' && block.start >= askBlock.start && block.end <= askBlock.end)
-      block = { ...block, askQuestion: true };
+      block = { ...block, askQuestion: askBlock };
     return blockNode(block, doc, partial && n === blocks.length - 1, meter, copyFences, html ? { source: String(text ?? '') } : false, linkLabelRanges);
   });
   return basis ? [basisMark(basis, doc), ...nodes] : nodes;

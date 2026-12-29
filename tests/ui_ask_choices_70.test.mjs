@@ -55,6 +55,29 @@ test('2063 the linked question stays strong in place without styling addresses, 
   }
 });
 
+test('2063 an address-only line can split a paragraph before or after the question', () => {
+  const card = choiceHost();
+  for (const [before, after] of [
+    ['Intro.\n@reader,\n', ''],
+    ['  @reader, ', ''],
+    ['', '\n@reader:\nDetails.'],
+    ['Intro.\r\n @reader,\r\n  @amy: ', '  \r\n@reader,\r\nDetails.'],
+  ]) {
+    const body = '> Context.\n\n' + before + mapQuestion.replace(' for', '\r\nfor') + after;
+    const ask = { id: row.ask_id, body, author_kind: 'agent', reply_to: 'root',
+      question: { choice_rows: [{ ...row, text: mapQuestion }] } };
+    const preview = paintCardWords(card, ask, cardWordOptions(ask, { revision: 4 }));
+    const marked = preview.querySelectorAll('strong');
+    assert.deepEqual(marked.map(n => n.text), ['Use the map\nfor the visitor guide?'], body);
+    assert.equal(drawnText(preview), body);
+    assert.equal(sourceSpan(marked[0]).start, body.indexOf('Use'));
+    assert.equal(sourceSpan(marked[0]).end, body.indexOf('?') + 1);
+    assert.equal(sourceSpan(marked[0].querySelector('a')).start, body.indexOf('['));
+    assert.equal(preview.text, body.replaceAll('\r', '').replace('[the map](https://example.test/map)', 'the map')
+      .replace('> Context.\n\n', 'Context.'));
+  }
+});
+
 for (const [name, body, text] of [
   ['wrapped question', mapQuestion.replace(' for', '\nfor'), mapQuestion],
   ['leading mention', '@reader, ' + mapQuestion, mapQuestion],
