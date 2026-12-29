@@ -98,6 +98,17 @@ function readingActionRow(card) {
   return card.querySelector(scrollsPastControls(card) ? ':scope > .message-reactions' : READING_ACTION_ROW);
 }
 
+function keepFooterBelowByline(card, row) {
+  const view = card.ownerDocument.defaultView;
+  const bottom = card.ownerDocument.documentElement.clientHeight -
+    (Number.parseFloat(view.getComputedStyle(row).insetBlockEnd) || 0);
+  const words = card.querySelector(':scope > .message-preview');
+  const top = (words ?? card).getBoundingClientRect().top;
+  // Keep a full touch target of clearance before sticking over the words.
+  // Otherwise a tap on the blank row can be snapped to the byline.
+  return bottom - Math.max(44, row.offsetHeight) - top >= 44;
+}
+
 // Put the fade on the scrolling contents, so the row and its gaps stay clear.
 function readingFade(host, card) {
   const cutoffs = new Map();
@@ -105,6 +116,11 @@ function readingFade(host, card) {
   if (!host.contains(card) || (!page && (!scrollsUnderControls(card) ||
       card.scrollTop + card.clientHeight >= card.scrollHeight - 1))) return cutoffs;
   const row = readingActionRow(card);
+  if (page && row) {
+    const clear = keepFooterBelowByline(card, row);
+    card.toggleAttribute('data-footer-near-byline', !clear);
+    if (!clear) return cutoffs;
+  }
   const controls = row?.getBoundingClientRect();
   if (!controls?.height) return cutoffs;
 
@@ -244,10 +260,14 @@ export class MessageMenu {
     });
     // What was lit when the press began: the press itself focuses the card,
     // which lights it, before its click arrives.
+    let blankStickyFooter = null;
     doc.addEventListener('pointerdown', event => {
       const pill = event.target.closest?.('[data-reply-pill]');
       this.pillPress = pill && { pill, edit: pill.hasAttribute('data-edit-pill') };
       reverseTab = null; this.touch = event.pointerType === 'touch'; this.before = this.lit;
+      const hit = this.touch ? doc.elementFromPoint(event.clientX, event.clientY) : null;
+      blankStickyFooter = hit && !hit.closest('button,a,[data-react]') ?
+        hit.closest('[data-tall-dossier-end]:not([data-footer-near-byline]) > .message-reactions') : null;
       touchPopPress = this.touch && Boolean(event.target.closest?.(POP_OUT_TOOL));
       if (touchPopPress) event.preventDefault();
       cardToolInput(this.touch);
@@ -258,6 +278,23 @@ export class MessageMenu {
       // Every tap starts afresh, including the second tap in the rail drawer.
       pointer = this.touch ? null : { x: event.screenX, y: event.screenY };
     }, true);
+    const releaseReplyPill = () => {
+      const press = this.pillPress;
+      if (!press) return;
+      // The release can flush an arrival before the browser dispatches click.
+      // Leave the pressed Edit in the row until its click has been heard.
+      doc.defaultView.requestAnimationFrame(() => {
+        if (this.pillPress === press) this.pillPress = null;
+        const card = press.repaint;
+        if (!card?.isConnected) return;
+        const item = this.item(card.dataset.id);
+        if (item) this.paintReplyActions(card, item);
+      });
+    };
+    for (const event of ['pointerup', 'pointercancel', 'contextmenu']) {
+      doc.addEventListener(event, releaseReplyPill, true);
+    }
+    doc.defaultView.addEventListener('blur', releaseReplyPill);
     // Hiding the pressed tool can retarget the touch click to its card.
     doc.addEventListener('click', event => {
       if (!touchPopPress || event.detail === 0) return;
@@ -273,6 +310,16 @@ export class MessageMenu {
       if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji, .dossier-end-status')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
+      const blank = blankStickyFooter;
+      blankStickyFooter = null;
+      // Touch target adjustment can snap a blank footer tap to an author
+      // button a few pixels away. Keep the action on the footer's card.
+      if (event.detail && blank?.parentElement === cardIn(entry) && !blank.contains(event.target)) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.light(entry);
+        return;
+      }
       if (event.target.closest?.('.message-changes-toggle, .message-edit-history-button, .designed-card-toggle')) return;
       // A tap on a message is an action for its visit-only arrival mark.
       // Stack controls act on their own target; expanding preserves replies.
@@ -388,12 +435,15 @@ export class MessageMenu {
     doc.addEventListener('keydown', event => this.key(event));
     doc.addEventListener('copy', event => this.copySelection(event));
     this.tallEnds = new Set();
-    doc.defaultView.addEventListener('scroll', () => {
-      this.place();
+    const refreshTallFades = () => {
       for (const card of this.tallEnds) {
         if (host.contains(card)) this.refreshReadingFade(card);
         else this.tallEnds.delete(card);
       }
+    };
+    doc.defaultView.addEventListener('scroll', () => {
+      this.place();
+      refreshTallFades();
     }, { passive: true });
     cardLayer?.addEventListener('scroll', () => this.place(), { passive: true, capture: true });
     const fading = new WeakMap(), fadeCards = new Set();
@@ -478,6 +528,11 @@ export class MessageMenu {
     };
     this.refreshTools = refreshTools;
     doc.defaultView.addEventListener('resize', () => refreshTools());
+    doc.defaultView.visualViewport?.addEventListener('scroll', refreshTallFades, { passive: true });
+    doc.defaultView.visualViewport?.addEventListener('resize', () => {
+      refreshTools();
+      refreshTallFades();
+    });
     doc.fonts?.addEventListener('loadingdone', () => refreshTools());
     doc.addEventListener('load', event => {
       const entry = this.entryOf(event.target);
@@ -935,12 +990,15 @@ export class MessageMenu {
   }
   paintReplyActions(card, item) {
     const dossier = card.closest('[data-center-dossier]');
-    if (!dossier || !this.editChoice?.(item, card)) {
-      paintReplyPill(card, false);
+    const final = dossier && (dossier.dataset.fullLatest || dossier.dataset.dossier);
+    const editable = Boolean(dossier && this.editChoice?.(item, card));
+    const action = editable && item.id === final ? 'beside' : editable;
+    const press = this.pillPress;
+    if (action !== 'beside' && press?.pill.dataset.cardTool === 'edit' && card.contains(press.pill)) {
+      press.repaint = card;
       return;
     }
-    const final = dossier.dataset.fullLatest || dossier.dataset.dossier;
-    paintReplyPill(card, item.id === final ? 'beside' : true);
+    paintReplyPill(card, action);
   }
   paintThumbAction(button, item) {
     button.hidden = !mayThumb(item, this.viewer);
@@ -965,17 +1023,22 @@ export class MessageMenu {
     if (card.classList.contains('dm-bubble')) return { full:false, pop:false };
     const waiting = card.dataset.endRead && card.dataset.endRead !== 'failed';
     const full = !waiting && !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
-    const view = this.doc.defaultView;
-    const dossier = card.dataset.dossierEnd && card.closest('.reply-stack');
+    const dossier = card.dataset.dossierEnd && card.closest?.('.reply-stack');
     const final = dossier && (dossier.dataset.fullLatest || dossier.dataset.dossier);
-    const tallEnd = final === item.id && this.host.contains(card) &&
-      card.getBoundingClientRect().height > (view.visualViewport?.height ?? view.innerHeight);
+    let tallEnd = false;
+    if (final && final === item.id && this.host.contains(card)) {
+      const view = this.doc.defaultView;
+      tallEnd = card.getBoundingClientRect().height > (view.visualViewport?.height ?? view.innerHeight);
+    }
     return { full, pop: this.canPopOut?.(item) === true, tallEnd };
   }
   paintCardTools(card, { full, pop, tallEnd = false }) {
     card.toggleAttribute('data-tall-dossier-end', tallEnd);
     if (tallEnd) this.tallEnds?.add(card);
-    else this.tallEnds?.delete(card);
+    else {
+      this.tallEnds?.delete(card);
+      card.removeAttribute('data-footer-near-byline');
+    }
     this.refreshReadingFade?.(card);
     let line = card.querySelector(':scope > .message-reactions');
     let tools = line?.querySelector(':scope > .message-card-tools');

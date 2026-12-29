@@ -2333,9 +2333,18 @@ a.cover-wait-source:hover{text-decoration:underline}
   inset-block-end:calc(.45rem + max(env(safe-area-inset-bottom),100dvh - var(--vv-top,0px) - var(--vv-height,100dvh)));
   background:transparent
 }
+#messages .message-card[data-tall-dossier-end][data-footer-near-byline]>.message-reactions{
+  position:static
+}
+body:has(#new-message-sheet[open]) #messages .message-card[data-tall-dossier-end]>.message-reactions{
+  position:static
+}
 #messages .message-card:is(.scroll-in-place:not([data-dossier-end]),[data-tall-dossier-end])>[data-reading-fade]{
   mask-image:linear-gradient(to bottom,#000 calc(var(--reading-edge) - 16px),transparent var(--reading-edge));
   clip-path:inset(0 0 max(0px,calc(100% - var(--reading-edge))) 0)
+}
+body:has(#new-message-sheet[open]) #messages .message-card[data-tall-dossier-end]>[data-reading-fade]{
+  mask-image:none;clip-path:none
 }
 .message-card.scroll-in-place:not([data-dossier-end])>.message-reactions:has(>.message-card-tools)
   >:is(.reaction-first,.reaction-count,.reaction-choice:not([data-result=chosen]),.reaction-pending,
