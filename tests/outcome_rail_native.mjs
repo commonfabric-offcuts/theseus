@@ -4,6 +4,7 @@ import { pointTopicSettings, topicSettingsChoice } from './topic-settings-native
 import { desktopOutcomeDisclosure944Checks } from './desktop_outcome_disclosure_944_native.mjs';
 import { fileURLToPath } from 'node:url';
 import { withPageCleanup } from './native-page-cleanup.mjs';
+import { KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS } from '../web/pane-keys.mjs';
 
 import { item715Checks } from './outline_stars_native.mjs';
 import { arrowPartsChecks } from './arrow_parts_564_native.mjs';
@@ -2141,13 +2142,82 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     }
   });
 
+  // Tab stops on each disclosure independently. Only the selected tree row
+  // is roving. Open its owner before checking that Tab actually reaches it.
+  const tabToReading = async (p, workspace = 'w1', topic = 't1') => {
+    const owner = `#outline .ol-outcome[data-workspace-id="${workspace}"]`;
+    const disclosure = owner + ' > .ol-row > .ol-disclosure';
+    if (!(await outline(p)).outcomes[workspace].open) await press(p, disclosure);
+    const row = owner + ` [data-topic-id="${topic}"][aria-current="page"]`;
+    await until(() => p.evaluate(`[...document.querySelectorAll(${JSON.stringify(row)})]
+      .some(e=>e.checkVisibility()&&e.tabIndex===0&&e.getAttribute('role')==='treeitem')`), 'the visible reading row owns the tree stop');
+    assert.equal(await p.evaluate(`[...document.querySelectorAll('#outline [role=treeitem]')].filter(e=>e.checkVisibility()&&e.tabIndex===0).length`), 1,
+      'disclosures are separate from the single roving tree stop');
+    await fromLogo(p);
+    const stops = await p.evaluate(`[...document.querySelectorAll('#rail :is(a[href],button,summary,input,select,textarea,[tabindex])')]
+      .filter(e=>e.checkVisibility()&&!e.disabled&&e.tabIndex>=0).length`);
+    let crossed = false;
+    for (let n = 0; n < stops; n++) {
+      await p.key('Tab');
+      const at = await p.evaluate(`(e=>e.matches(${JSON.stringify(disclosure)})?'disclosure':
+        e.matches(${JSON.stringify(row)})?'reading':e.closest('#outline [role=treeitem]')?'other row':'other')(document.activeElement)`);
+      assert.notEqual(at, 'other row', 'only the reading row is a tree Tab stop');
+      if (at === 'disclosure') {
+        assert.deepEqual(await p.evaluate(`(e=>[e.getAttribute('role'),e.getAttribute('aria-expanded'),e.getAttribute('aria-controls')])(document.activeElement)`),
+          [null, 'true', 'ol-topics-' + workspace], 'the separate disclosure controls this open outcome');
+        crossed = true;
+      }
+      if (at === 'reading') {
+        assert.ok(crossed, 'Tab visits the disclosure before the reading row');
+        assert.equal(await keyedAt(p), 'topic:' + topic);
+        return;
+      }
+    }
+    assert.fail('Tab did not reach ' + topic + ' in the visible rail');
+  };
+  // An open dossier's header is a stop of its own immediately before its message.
+  const atChevron = p => p.evaluate("document.activeElement.matches('#messages .reply-stack > .stack-toggle')");
+  const intoMessages = async p => {
+    await p.key('ArrowRight');
+    if (await atChevron(p)) {
+      const id = await p.evaluate("document.activeElement.parentElement.dataset.stack");
+      await p.key('ArrowDown');
+      assert.equal(await keyedAt(p), 'message:' + id, '↓ from an open dossier reaches its own message');
+    }
+    assert.match(await keyedAt(p), /^message:/, '→ from the outline reaches the messages');
+  };
+  const backToReading = async p => {
+    // With both rails visible, Left leaves the feed before any stack folds.
+    assert.match(await keyedAt(p), /^message:/);
+    await p.key('ArrowLeft');
+    assert.equal(await keyedAt(p), 'topic:t1', 'one ← from the messages returns to the topic being read');
+  };
+  const enterOutcome = async (p, workspace) => {
+    const { conversation } = await view('conversation', { workspace_id: workspace });
+    assert.ok(conversation?.topic_id, 'the outcome has a Conversation');
+    const start = await placeOf(p);
+    await p.key('Enter');
+    await arrived(p, '?topic=' + encodeURIComponent(conversation.topic_id), null, 'Return opens the resolved Conversation');
+    assert.equal((await placeOf(p)).origin, start.origin, 'in place, with no load');
+    await until(async () => await keyedAt(p) === 'name:' + workspace, 'the keys stay on this outcome');
+  };
+
   await check('rail the arrows move through the outline as a tree: ↑ ↓ Home End, ← to the outcome, ⌘← ⌘→ and ← → fold and open it, and Return opens a topic or a Conversation in place with the keys kept on the row', async () => {
     const p = await open('rail-kbd-tree', '/?topic=t1');
     await settled(p, 'the topic is up');
-    assert.deepEqual(await p.evaluate("(()=>{const k=document.getElementById('outline-keys');return [k.querySelector('summary').textContent,[...k.querySelectorAll('dl')].map(l=>[...l.querySelectorAll('dt')].map(d=>d.textContent)),k.querySelector('.ol-keys-part')?.textContent]})()"),
-      ['Keys', [['↑ ↓', 'Return', '⌘→ ⌘←', '⇧⌘→ ⇧⌘←', '→ ←', '⌘Return', '⌘↑ ⌘↓', '⌘Z'], ['↑ ↓', '⌘↑ ⌘↓', '→ ←', '⇧⌘↑ ⇧⌘↓', 'x', '⌘Z']], 'In the messages'],
-      'the outline lists its keys, then the messages\' keys');
-    await tabToOutline(p);
+    await press(p, '#settings-open');
+    await until(() => p.evaluate("document.querySelector('#settings-dialog[open] [data-section=Help]')?.checkVisibility()"), 'Settings lists Help');
+    await press(p, '#settings-dialog [data-section=Help]');
+    await until(() => p.evaluate("document.querySelector('.guide-shortcuts')?.checkVisibility()"), 'the guide links to Keyboard shortcuts');
+    await press(p, '.guide-shortcuts');
+    await until(() => p.evaluate("document.querySelector('#keyboard-shortcuts')?.checkVisibility()"), 'Keyboard shortcuts is visible');
+    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#keyboard-shortcuts dl')].map(list=>
+      [...list.querySelectorAll('dt')].map(term=>[term.textContent,term.nextElementSibling.textContent]))`),
+      [KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS], 'the guide lists the outline, message and dossier shortcuts in order');
+    assert.deepEqual(await p.evaluate("[...document.querySelectorAll('#keyboard-shortcuts h3')].map(e=>e.textContent)"), ['In the messages', 'In Dossiers']);
+    await p.key('Escape');
+    await until(() => p.evaluate("!document.getElementById('settings-dialog').open"), 'Escape closes Settings');
+    await tabToReading(p);
     assert.equal(await keyedAt(p), 'topic:t1');
     assert.equal((await keyTree(p)).ring, 'solid', 'the row the keys are on has a ring');
     const rows = (await keyTree(p)).rows, here = rows.indexOf('topic:t1');
@@ -2161,6 +2231,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.equal(await keyedAt(p), rows[0], 'Home is the first');
     const name = 'name:w1', expanded = () => p.evaluate("document.querySelector('.ol-outcome[data-workspace-id=w1] .ol-name').getAttribute('aria-expanded')");
     for (let n = 0; n < rows.length && await keyedAt(p) !== 'topic:t1'; ++n) await p.key('ArrowDown');
+    assert.equal(await keyedAt(p), 'topic:t1', '↓ returns to the reading topic before the fold');
     // ⌘← on a topic folds its outcome, the keys on the outcome.
     await p.key('ArrowLeft', 4);
     await until(async () => await expanded() === 'false', '⌘← on a topic folds its outcome');
@@ -2175,15 +2246,11 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await until(async () => await expanded() === 'true', '→ on a folded one opens it');
     assert.equal(await keyedAt(p), name);
     await p.key('ArrowDown');
-    assert.equal(await keyedAt(p), (await keyTree(p)).rows[(await keyTree(p)).rows.indexOf(name) + 1], '↓ on an open outcome goes to its first row');
+    assert.ok(await p.evaluate("document.activeElement.matches('.ol-outcome[data-workspace-id=w1] .ol-conversation-control')"), '↓ reaches this outcome’s balloon');
     await p.key('ArrowLeft');
     assert.equal(await keyedAt(p), name, '← on a row goes to its outcome');
     // Return on the outcome opens its Conversation in place, the keys kept on it.
-    const start = await placeOf(p);
-    await p.key('Enter');
-    await arrived(p, '?conversation=w1', null, 'Return on the outcome opens its Conversation');
-    assert.equal((await placeOf(p)).origin, start.origin, 'in place, with no load');
-    await until(async () => await keyedAt(p) === name, 'the keys stay on the outcome');
+    await enterOutcome(p, 'w1');
     assert.deepEqual(p.errors, []); await p.close();
   });
 
@@ -2595,24 +2662,37 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   await check('rail → on a folded outcome opens it, the next → lands on its pencil with a ring, and the next goes into the messages; Return on the pencil opens the New topic line; ↑ from the first outcome lands on the Outcomes pencil, where Return opens the New outcome line', async () => {
     const p = await open('rail-open-right', '/?topic=t1');
     await settled(p, 'the topic is up');
-    await keysTo(p, 'name:w1');
+    await tabToReading(p);
+    const downFromHome = async target => {
+      await p.key('Home');
+      assert.equal(await keyedAt(p), 'outline:outline-new-outcome');
+      const rows = (await keyTree(p)).rows;
+      assert.ok(rows.includes(target), target + ' is visible');
+      for (let n = 0; n < rows.length && await keyedAt(p) !== target; ++n) await p.key('ArrowDown');
+      assert.equal(await keyedAt(p), target, '↓ reaches ' + target);
+    };
+    await downFromHome('name:w1');
     const expanded = () => p.evaluate("document.querySelector('.ol-outcome[data-workspace-id=w1] .ol-name').getAttribute('aria-expanded')");
     // What has the keys, with its ring and how much of it shows.
     const keyed = () => p.evaluate(`(()=>{const e=document.activeElement;return {id:e.id,ring:getComputedStyle(e).outlineStyle,shown:Number(getComputedStyle(e).opacity)}})()`);
-    // The keys on an outcome's name show its pencil, and no other's.
+    // The heading stays available. The two row controls belong to w1 alone.
+    const expected = ['outline-new-outcome', 'ol-folder-plus-w1', 'ol-pencil-w1'];
     const shownPencils = () => p.evaluate(`[...document.querySelectorAll('#outline .ol-pencil')].filter(e=>e.getClientRects().length&&Number(getComputedStyle(e).opacity)>0).map(e=>e.id)`);
     await p.point('#topic-title', 'move');
-    assert.deepEqual(await shownPencils(), ['ol-pencil-w1'], 'the keys on the outcome\'s name show its pencil, and only its');
+    assert.deepEqual(await shownPencils(), expected, 'only the heading and the focused outcome show creation actions');
     // ← folds it; → opens it and shows its topics, the keys kept on it.
     await p.key('ArrowLeft');
     await until(async () => await expanded() === 'false', '← folds the open outcome');
     // Folded, its pencil is no row of the tree, and says it is none, though the keys on the name still show it.
-    assert.deepEqual([(await keyTree(p)).rows.includes('outline:ol-pencil-w1'), await p.evaluate("document.getElementById('ol-pencil-w1').getAttribute('role')"), await shownPencils()],
-      [false, null, ['ol-pencil-w1']], 'folded, the outcome\'s pencil is no row of the tree and says it is none; the keys on its name still show it');
+    await until(() => p.evaluate("!document.querySelector('#ol-pencil-w1[role],#ol-folder-plus-w1[role]')"), 'the folded creation buttons leave the tree');
+    assert.deepEqual((await keyTree(p)).rows.filter(row => /^outline:ol-(pencil|folder-plus)-w1$/.test(row)), []);
+    assert.deepEqual(await shownPencils(), expected, 'both controls remain visible on the focused name');
     await p.key('ArrowRight');
     await until(async () => await expanded() === 'true' && (await outline(p)).outcomes.w1.topics.length > 0, '→ on the folded outcome opens it and shows its topics');
     assert.equal(await keyedAt(p), 'name:w1', 'and the keys stay on it, not in the messages');
-    // The next → lands on its pencil, which shows with a ring; the outcome stays open.
+    await p.key('ArrowRight');
+    assert.ok(await p.evaluate("document.activeElement.matches('.ol-outcome[data-workspace-id=w1] .ol-conversation-control')"), '→ reaches the balloon first');
+    assert.equal(await ringed(p), 'solid');
     await p.key('ArrowRight');
     assert.deepEqual(await keyed(), { id: 'ol-pencil-w1', ring: 'solid', shown: 1 }, 'the next → lands on its pencil, shown and ringed');
     assert.equal(await expanded(), 'true', 'and leaves the outcome open');
@@ -2622,18 +2702,26 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.equal(await placeOf(p).then(at => at.search), '?topic=t1', 'and the page stays where it was');
     await p.key('Escape');
     await until(() => p.evaluate("!document.getElementById('ol-new-topic-w1') && document.activeElement?.id==='ol-pencil-w1'"), 'Escape closes the line and gives the pencil the keys');
-    // The next → goes on into the messages; ← comes back to the topic being read.
+    // New folder follows the pencil. The next step enters the first child
+    // and Right from a leaf goes on to the feed.
     await p.key('ArrowRight');
-    assert.match(await keyedAt(p), /^message:/, 'the next → goes into the messages');
+    assert.deepEqual(await keyed(), { id: 'ol-folder-plus-w1', ring: 'solid', shown: 1 });
+    await p.key('ArrowRight');
+    assert.ok(await p.evaluate(`document.activeElement===[...document.querySelectorAll('.ol-outcome[data-workspace-id=w1] [role=treeitem]')]
+      .find(e=>e.checkVisibility()&&!e.matches('.ol-pencil,.ol-name,.ol-conversation-control'))`), '→ enters the first ordinary child of w1');
+    await downFromHome('topic:t1');
+    await intoMessages(p);
     assert.equal(await expanded(), 'true', 'and leaves the outcome open');
-    await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), 'topic:t1', '← from the messages comes back to the topic being read');
+    await backToReading(p);
     // ↑ from the first outcome lands on the Outcomes heading's pencil, shown and ringed; ↓ goes back.
     const first = (await outcomeOrder(p))[0];
     for (let n = 0; n < 40 && await keyedAt(p) !== 'name:' + first; ++n) await p.key('ArrowUp');
     assert.equal(await keyedAt(p), 'name:' + first, '↑ reaches the first outcome');
     await p.key('ArrowUp');
-    assert.deepEqual(await keyed(), { id: 'outline-new-outcome', ring: 'solid', shown: 1 }, '↑ from the first outcome lands on the Outcomes pencil, shown and ringed');
+    // The dense rail keeps the heading pencil at 70% opacity even with focus.
+    const heading = await keyed();
+    assert.ok(heading.shown >= 0.7 && await p.evaluate('document.activeElement.checkVisibility()'), 'the heading pencil is visible');
+    assert.deepEqual([heading.id, heading.ring], ['outline-new-outcome', 'solid'], '↑ from the first outcome lands on the ringed New outcome button');
     assert.deepEqual((await keyTree(p)).rows[0], 'outline:outline-new-outcome', 'the first row of the outline\'s tree');
     await p.key('ArrowDown');
     assert.equal(await keyedAt(p), 'name:' + first, '↓ goes back to the first outcome');
@@ -2711,58 +2799,85 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   });
 
   await check('rail ↑ from the top message reaches the buttons at the top of the feed, with a ring: ← and → move along them and on to the outline and the right rail, ↓ comes back, Return presses one', async () => {
-    // A check before this one leaves t1 Ready for review, which puts ✅ Done
-    // among the header's buttons; this one walks a plainly Active topic's two.
+    // Check an active topic. New dossier now belongs to the Dock.
     await control({ method: 'topic_state', operation_id: 'rail-header-keys-active', topic_id: 't1', args: { state: 'active', note: '' } });
     const p = await open('rail-header-keys', '/?topic=t1');
     await settled(p, 'the topic is up');
     await until(() => p.evaluate("document.querySelectorAll('#messages [data-id]').length > 1"), 'the messages are drawn');
     const titleActions = await p.evaluate(`[...document.querySelectorAll('#main > .topic-header .title-row button')]
       .filter(button => !button.hidden && ['new-message', 'topic-menu'].includes(button.id)).map(button => button.id)`);
-    assert.deepEqual(titleActions, ['new-message', 'topic-menu']);
+    assert.deepEqual(titleActions, ['topic-menu']);
+    const create = '#things .dossier-dock-controls #new-message';
+    await until(() => p.evaluate(`document.querySelector(${JSON.stringify(create)})?.checkVisibility()`), 'New dossier shows in the Dock');
+    assert.deepEqual(await p.evaluate(`(e=>[e.getAttribute('aria-label'),e.getAttribute('aria-controls'),e.disabled])(document.querySelector(${JSON.stringify(create)}))`),
+      ['New dossier', 'new-message-sheet', false]);
     const inHeader = () => p.evaluate(`Boolean(document.activeElement.closest('.topic-header, .topic-header-bar, #outline-elsewhere, .feed-filters'))`);
     const inTitle = () => p.evaluate(`Boolean(document.activeElement.closest('.topic-header'))`);
     const firstId = await p.evaluate("[...document.querySelectorAll('#messages [data-id]')].find(e=>e.checkVisibility()).dataset.id");
-    await tabToOutline(p);
-    await p.key('ArrowRight');
-    assert.match(await keyedAt(p), /^message:/, '→ goes into the messages');
+    await tabToReading(p);
+    await intoMessages(p);
     // Up through the messages to the first: ↑ from the second goes to the first, not the header.
     for (let n = 0; n < 40 && await keyedAt(p) !== 'message:' + firstId; ++n) await p.key('ArrowUp');
     assert.equal(await keyedAt(p), 'message:' + firstId, '↑ reaches the message at the top');
     await p.key('ArrowDown');
+    const between = await atChevron(p);
+    if (between) await p.key('ArrowDown');
     const second = await keyedAt(p);
+    assert.match(second, /^message:/);
+    assert.notEqual(second, 'message:' + firstId);
     await p.key('ArrowUp');
+    assert.equal(await atChevron(p), between, '↑ retraces the same dossier stop');
+    if (between) await p.key('ArrowUp');
     assert.equal(await keyedAt(p), 'message:' + firstId, '↑ from the second message goes to the first, not to the header');
     await p.key('ArrowUp');
+    const above = await atChevron(p);
+    if (above) {
+      assert.equal(await p.evaluate("document.activeElement.parentElement.dataset.stack"), firstId);
+      await p.key('ArrowUp');
+    }
     assert.equal(await inHeader(), true, '↑ from the top message reaches the lowest header row');
     assert.equal(await ringed(p), 'solid', 'the header control wears the keys’ ring');
     const lowest = await keyedAt(p);
     await p.key('ArrowDown');
+    assert.equal(await atChevron(p), above, '↓ returns by the same route');
+    if (above) await p.key('ArrowDown');
     assert.equal(await keyedAt(p), 'message:' + firstId, '↓ from the lowest row returns to the message');
     await p.key('ArrowUp');
+    if (above) await p.key('ArrowUp');
     assert.equal(await keyedAt(p), lowest, '↑ returns to the header control last used');
     for (let n = 0; n < 4 && !await inTitle(); n++) await p.key('ArrowUp');
     assert.equal(await inTitle(), true, '↑ reaches the title row through the header rows');
-    await p.evaluate("document.getElementById('new-message').focus()");
+    // Follow the shown title controls from the first to the last and back.
+    // The Dock opener must never stand in for a title-row stop.
+    const buttons = await p.evaluate(`[...document.querySelectorAll('#main > .topic-header :is(button,a[href])')]
+      .filter(e=>e.checkVisibility()&&!e.disabled&&!e.closest('[inert]')).map(e=>e.id||e.localName)`);
+    const menu = buttons.indexOf('topic-menu');
+    assert.ok(menu >= 0 && !buttons.includes('new-message'));
+    for (const [i, button] of buttons.entries()) {
+      if (i) await p.key('ArrowRight');
+      assert.equal(await keyedAt(p), button, '→ reaches each header action in order');
+      if (button === 'topic-menu') assert.equal(await ringed(p), 'solid');
+    }
     await p.key('ArrowRight');
-    assert.equal(await keyedAt(p), 'topic-menu', '→ from New message reaches the topic menu');
-    assert.equal(await ringed(p), 'solid');
-    for (let n = 0; n < 12 && await inTitle(); n++) await p.key('ArrowRight');
     assert.match(await keyedAt(p), /^things:/, '→ past the title controls goes to the right rail');
     await p.evaluate("document.getElementById('topic-menu').focus()");
+    for (const button of buttons.slice(0, menu).reverse()) {
+      await p.key('ArrowLeft');
+      assert.equal(await keyedAt(p), button, '← returns through the preceding title controls');
+    }
     await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), 'new-message', '← from the topic menu reaches New message');
-    for (let n = 0; n < 12 && await inTitle(); n++) await p.key('ArrowLeft');
     assert.equal(await keyedAt(p), 'topic:t1', '← past the title controls goes to the outline');
-    assert.notEqual(second, 'message:' + firstId);
-    await p.evaluate("document.getElementById('new-message').focus()");
-    await p.key('ArrowRight');
+    await p.evaluate("document.getElementById('topic-menu').focus()");
     await p.key('Enter');
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(topicSettingsChoice)}))`), 'Return opens the topic menu');
     await p.point(topicSettingsChoice);
     await until(() => p.evaluate("document.getElementById('topic-settings').open"), 'the menu opens Topic settings');
     await p.key('Escape');
     await until(() => p.evaluate("!document.getElementById('topic-settings').open"), 'Escape closes it');
+    await press(p, create);
+    await until(() => p.evaluate("document.getElementById('new-message-sheet').open"), 'New dossier opens the composer');
+    await p.key('Escape');
+    await until(() => p.evaluate("!document.getElementById('new-message-sheet').open"), 'Escape closes the composer');
     assert.deepEqual(p.errors, []); await p.close();
   });
 
@@ -3707,17 +3822,25 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await notebookOutcomes();
     const p = await open('rail-nb-keys', '/?topic=rail-nb-t');
     await settled(p, 'the topic is up');
-    // The rows under rail-nb-o as the tree lists them, and the outcome after it.
+    // A balloon can have no text. Identify it by its outcome. The two
+    // creation buttons are reached with Right, outside the vertical walk.
+    const labelRow = `e=>e.matches('.ol-conversation-control')?'conversation:'+e.closest('.ol-outcome').dataset.workspaceId:
+      e.matches('.ol-name')?'name:'+e.dataset.workspaceId:e.dataset.topicId?'topic:'+e.dataset.topicId:'outline:'+(e.id||e.textContent.trim())`;
     const span = async () => {
-      const rows = (await keyTree(p)).rows, from = rows.indexOf('name:rail-nb-o');
+      const rows = await p.evaluate(`[...document.querySelectorAll('#outline .ol-list [role=treeitem]')]
+        .filter(e=>e.checkVisibility()&&!e.matches('.ol-new-topic,.ol-new-folder')).map(${labelRow})`);
+      const from = rows.indexOf('name:rail-nb-o');
       const next = rows.findIndex((row, n) => n > from && row.startsWith('name:'));
       assert.ok(from >= 0 && next > from, 'the outline lists the outcome and one after it: ' + rows);
       return { under: rows.slice(from, next), next: rows[next] };
     };
     // Where the keys are, and whether what holds the focus is a row on show in the outline.
-    const keyed = async () => ({ at: await keyedAt(p), live: await p.evaluate("(e=>Boolean(e&&e.isConnected&&e.checkVisibility()&&e.closest('#outline')&&e.getAttribute('role')==='treeitem'))(document.activeElement)") });
+    const keyed = () => p.evaluate(`(e=>({at:(${labelRow})(e),live:e.isConnected&&e.checkVisibility()&&e.matches('#outline [role=treeitem]')}))(document.activeElement)`);
     const walk = async (start, label) => {
       const { under, next } = await span();
+      assert.equal(under[1], 'conversation:rail-nb-o', 'the balloon follows its own outcome');
+      assert.ok(under.includes('topic:rail-nb-t') && under.includes(start), 'the open outcome includes the topic and the starting row');
+      assert.deepEqual(await keyed(), { at: start, live: true });
       assert.deepEqual(under.filter(row => /^outline:(|Rail plan|More pages|.*Notebook.*)$/.test(row)), [], `${label}: no Notebook row under the outcome: ${under}`);
       // ↓ from where the keys are visits every row after it in turn, skipping none, to the next outcome.
       const seen = [];
@@ -3728,15 +3851,13 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.deepEqual(await keyed(), { at: under.at(-1), live: true }, `${label}: ↑ comes back to the last row under the outcome`);
       return under;
     };
-    await tabToOutline(p);
+    await tabToReading(p, 'rail-nb-o', 'rail-nb-t');
     assert.equal(await keyedAt(p), 'topic:rail-nb-t', 'the keys start on the topic being read');
     await walk('topic:rail-nb-t', 'on the topic');
     // Return on the outcome's row opens its Conversation in place; the keys stay in the outline and walk the same.
     for (let n = 0; n < 12 && (await keyedAt(p)) !== 'name:rail-nb-o'; n++) await p.key('ArrowUp');
     assert.equal(await keyedAt(p), 'name:rail-nb-o');
-    await p.key('Enter');
-    await arrived(p, '?conversation=rail-nb-o', null, 'Return on the outcome opens its Conversation in place');
-    await until(async () => (await keyedAt(p)) === 'name:rail-nb-o', 'the keys stay on the outcome');
+    await enterOutcome(p, 'rail-nb-o');
     await settled(p, 'the Conversation is up');
     await walk('name:rail-nb-o', 'on the Conversation');
     assert.deepEqual(p.errors, []); await p.close();
@@ -4310,9 +4431,12 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await q.send('Emulation.setDeviceMetricsOverride', ARROW_SIZES[size]);
     if (ARROW_SIZES[size].mobile) await q.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
   } });
+  // walk stops on a repeated value. Adjacent outcomes can have identical
+  // titles, but their independent disclosure buttons control different lists.
   const focusAt = p => p.evaluate(`(()=>{const e=document.activeElement;if(!e||e===document.body||e===document.documentElement)return 'page';
     const pane=e.closest('dialog[open]')?'dialog':e.closest('.message-bar')?'bar':e.closest('#rail')?'rail':e.closest('#things')?'things':e.closest('#main')?'main':'elsewhere';
     const m=e.closest('#messages [data-id]');if(m&&pane==='main')return 'message:'+m.dataset.id;
+    if(e.matches('#outline .ol-disclosure'))return pane+':disclosure:'+e.getAttribute('aria-controls');
     if(e.getAttribute('role')==='treeitem')return pane+':row:'+(e.dataset?.topicId||e.textContent.trim().replace(/\\s+/g,' ').slice(0,40));
     return pane+':'+(e.id||e.dataset?.act||e.dataset?.topicId||(e.getAttribute('aria-label')??e.textContent).trim().replace(/\\s+/g,' ').slice(0,40))})()`);
   // Whether the focused control shows in the window, whole enough to see.
@@ -4521,7 +4645,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     for (const theme of ['light', 'dark']) {
       const p = await arrowsAt('rail-arrows-outline-' + theme, '/?topic=t1', 'laptop', theme);
       await settled(p, 'the topic is up');
-      await tabToOutline(p);
+      await tabToReading(p);
       // The outline's first row is the Outcomes heading's pencil, New outcome (item 305): Home lands on it, and it is
       // just above the first outcome.
       await p.key('Home');
@@ -4535,34 +4659,34 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.ok(up.length > 2 && up.slice(1).every(at => at.startsWith('rail:') && !at.startsWith('rail:row:')), '↑ above New outcome goes on up the side rail, out of the outline: ' + up.join(' → '));
       assert.ok(up.some(at => /^rail:(Theseus Outcomes|health-link|How Theseus answers)/.test(at)), '↑ reaches the logo block: ' + up.join(' → '));
       await shot(p, 'rail-arrows-logo-laptop-' + theme);
-      // Back down, into the outline's one stop.
-      const down = await walk(p, 'ArrowDown', 30, at => at.startsWith('rail:row:'));
+      // Allow a stop per visible disclosure in addition to the controls
+      // outside the tree and the presses that scroll without moving focus.
+      const railSteps = 30 + await p.evaluate("[...document.querySelectorAll('#outline .ol-disclosure')].filter(e=>e.checkVisibility()).length");
+      const down = await walk(p, 'ArrowDown', railSteps, at => at.startsWith('rail:row:'));
       assert.ok(!down.includes('page'), 'no arrow loses the focus coming down: ' + down.join(' → '));
+      assert.ok(down.at(-1).startsWith('rail:row:'), '↓ from the logo reaches an outline tree item: ' + down.join(' → '));
       assert.match(await keyedAt(p), /^(name:|topic:|outline:outline-new-outcome$)/, '↓ comes back into the outline: ' + down.join(' → '));
       // → from New outcome, a row with nothing under it, goes on into the messages (docs/interaction.md, "Between the
       // panes"): the side rail's way on to the page. ← comes back.
       await p.key('Home');
       assert.equal(await keyedAt(p), 'outline:outline-new-outcome', 'Home is New outcome again');
-      await p.key('ArrowRight');
-      assert.match(await keyedAt(p), /^message:/, '→ from New outcome goes on into the messages');
-      await p.key('ArrowLeft');
-      assert.match(await keyedAt(p), /^(name|topic):/, '← from the messages comes back to the outline');
-      // Below the last row: Keys, and ↑ from it back to the outline.
+      await intoMessages(p);
+      await backToReading(p);
+      // Keyboard shortcuts and Health now live in Settings at the foot.
       await p.key('End');
       const last = await keyedAt(p);
-      await p.key('ArrowDown');
-      assert.equal(await keyedAt(p), 'outline:Keys', `↓ below the last row (${last}) reaches Keys`);
-      assert.equal(await focusInView(p), true, 'Keys comes into view');
-      // Below Keys, the rail's foot (item 628): the guide's ?, then Health under it; ↑ goes back the same way.
-      await p.key('ArrowDown');
-      assert.match(await focusAt(p), /^rail:How Theseus answers/, '↓ below Keys reaches the guide\'s ? at the rail\'s foot');
-      assert.equal(await focusInView(p), true, 'the guide\'s ? comes into view');
-      await p.key('ArrowDown');
-      assert.equal(await focusAt(p), 'rail:health-link', '↓ again reaches Health, under it');
-      await p.key('ArrowUp'); await p.key('ArrowUp');
-      assert.equal(await keyedAt(p), 'outline:Keys', '↑ twice comes back to Keys');
-      await p.key('ArrowUp');
-      assert.ok((await focusAt(p)).startsWith('rail:row:'), '↑ from Keys comes back to the outline');
+      assert.equal(last, (await keyTree(p)).rows.at(-1), 'End reaches the last row');
+      const foot = await walk(p, 'ArrowDown', 30, at => at === 'rail:settings-open');
+      assert.ok(!foot.includes('page'), 'no arrow loses focus below the outline: ' + foot.join(' → '));
+      assert.equal(foot.at(-1), 'rail:settings-open', '↓ below the last row reaches Settings');
+      assert.equal(await focusInView(p), true, 'Settings comes into view');
+      await p.key('Enter');
+      await until(() => p.evaluate("document.querySelector('#settings-dialog[open] [data-section=Health]')?.checkVisibility()"), 'Settings offers Health');
+      await p.key('Escape');
+      await until(() => p.evaluate("!document.getElementById('settings-dialog').open && document.activeElement.id==='settings-open'"), 'Escape restores the foot');
+      const back = await walk(p, 'ArrowUp', railSteps, at => at.startsWith('rail:row:'));
+      assert.ok(!back.includes('page'), 'no arrow loses focus returning from Settings: ' + back.join(' → '));
+      assert.ok(back.at(-1).startsWith('rail:row:'), '↑ from Settings returns to the outline');
       if (theme === 'light') {
         const { missing, lost, dead, count } = await arrowClosure(p, '#rail', treeStart(p, '#outline'));
         assert.ok(count > 5, 'the side rail has its controls: ' + count);
