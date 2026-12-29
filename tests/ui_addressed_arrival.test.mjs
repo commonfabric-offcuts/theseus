@@ -561,6 +561,41 @@ test('open, by exchange: in the opened Record a message that names the reader si
   assert.equal(page.cards.get('m9').dataset.dossierExchange, 'm8');
   for (const id of page.messages.keys()) if (id !== 'm1') assert.equal(drawn(page.list, id), page.shown(id), id);
 });
+// The first arrival would archive only m2 and m3. Without a Record the
+// exchange rows still draw the live reply, even if its parent has settled.
+const addressedHistory = () => dossier(4, 'open', {
+  2: { ...toReader, exchange: 'Access', dossier_exchange: exchange('m2', 'settled', 2, 3) },
+  3: { ...toReader, dossier_exchange: exchange('m2', 'settled', 2, 3) },
+  4: { ...toReader, exchange: 'Schedule', dossier_exchange: exchange('m4', 'open', 4, 4) },
+});
+for (const [name, extra] of [
+  ['everyone', {}], ['another agent', { addressees: ['agent-z'] }], ['the reader', toReader],
+  ['everyone with a new summary', { dossier_exchange: exchange('m2', 'settled', 2, 5) }],
+]) test('a reply to ' + name + ' stays visible in a settled exchange when only addressed replies would be filed', () => {
+  const page = addressedHistory();
+  const id = page.arrive('agent-b', { reply_to: 'm2', ...extra });
+  for (let pass = 0; pass < 2; pass++) {
+    assert.equal(page.shown(id), true);
+    assert.equal(drawn(page.list, id), true);
+    assert.equal(page.cards.get(id).dataset.dossierExchange, 'm2');
+    assert.equal(page.recordRow(), null);
+    assert.equal(page.rows('.stack-exchange-toggle')[0].getAttribute('aria-expanded'), 'false');
+    page.draw();
+  }
+});
+test('new replies in a settled exchange respect an explicit collapse and do not expose other members', () => {
+  const page = addressedHistory();
+  const ids = page.arriveMany([{ extra: { reply_to: 'm2' } }, { extra: { reply_to: 'm3' } }]);
+  page.messages.get('m3').acts = { folded: true };
+  page.draw();
+  assert.equal(page.shown('m3'), false);
+  for (const id of ids) assert.equal(page.shown(id), true);
+  page.rows('.stack-exchange-toggle')[0].onclick({});
+  page.rows('.stack-exchange-toggle')[0].onclick({});
+  for (const id of ids) assert.equal(drawn(page.list, id), false);
+  assert.equal(page.shown('m2'), true);
+});
+
 // Every read reply is its author's newest, so the arrival folds nothing; it follows up a settled exchange.
 const settled = () => dossier(4, 'open', {
   2: { exchange: 'Access', dossier_exchange: exchange('m2', 'settled', 2, 2), author_id: 'agent-a' },

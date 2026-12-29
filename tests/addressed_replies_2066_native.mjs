@@ -66,7 +66,7 @@ async function sceneAt({ origin, actor, agent }, width, pass, scene) {
   const long = ['long', 'dense', 'edge', 'plain', 'defer'].includes(scene);
   const sending = scene === 'send' || scene === 'send1';
   const all = sending || scene === 'tells';
-  const count = long ? 20 : all ? 4 : scene === 'exchange' ? 0 : 6;
+  const count = long ? 20 : all ? 4 : scene.startsWith('exchange') ? 0 : 6;
   const names = n => all || (scene === 'long' || scene === 'defer' ? n === 4 || n === 9 : scene === 'dense' ? n % 2 === 0
     : scene === 'edge' ? true : ['live', 'closed', 'reopen'].includes(scene) && [4, 5].includes(n));
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Orchard walk' }] });
@@ -85,7 +85,11 @@ async function sceneAt({ origin, actor, agent }, width, pass, scene) {
     labels[result.message_id] = label;
     return result.message_id;
   }
-  if (scene === 'exchange') {
+  if (scene === 'exchange-arrival') {
+    ids.access = await reply('access', 'The studio opens at nine.', true, { join: true, exchange: 'Access' });
+    await reply('access-note', 'The side door stays locked.', true, { exchange: 'Access' });
+    await reply('schedule', 'The last session ends at noon.', true, { exchange: 'Schedule', read: true });
+  } else if (scene === 'exchange') {
     await reply('access', 'The studio opens at nine.', true, { join: true, exchange: 'Access' });
     await reply('access-note', 'The side door stays locked.', false, { exchange: 'Access' });
     await reply('supplies', 'The brushes are ready.', false, { exchange: 'Supplies' });
@@ -154,14 +158,26 @@ async function sceneAt({ origin, actor, agent }, width, pass, scene) {
       }
       return;
     }
+    if (scene === 'exchange-arrival') {
+      const arrived = await step('arrival', async () => {
+        const id = await reply('follow-up', 'The gate is open to everyone.', false,
+          { sender: 'fixture-outside-agent', join: true, parent: ids.access, exchange: 'Access' });
+        await dossier.locator('.message-card[data-id="' + id + '"]').waitFor({ state: 'attached' });
+      });
+      if (side === 'head') {
+        assert.ok(arrived.shown.some(r => r.card === 'follow-up' && !r.folded && r.drawn));
+        assert.equal(arrived.filed, null);
+      }
+      return;
+    }
     if (scene === 'exchange') {
-      await step('arrival', () => arrive(1));
       const row = dossier.locator('.stack-exchange-toggle').filter({ hasText: 'Access' }).first();
       await step('toggle', () => press(row));
       const again = await step('restore', () => press(row));
       if (side === 'head') for (const state of [opened, again]) {
         assert.ok(state.shown.some(r => r.card === 'access' && !r.folded && r.drawn));
       }
+      await step('arrival', () => arrive(1));
       return;
     }
     if (long) {
@@ -277,7 +293,7 @@ try {
     report.version = browser.version();
   }
   for (const width of browser ? [390, 1280] : [390]) for (const pass of browser ? [1, 2] : [1]) {
-    for (const scene of ['closed', 'pair', 'long', 'send', 'send1', 'tells', 'live', 'reopen', 'edge', 'plain', 'dense', 'defer', 'exchange']) {
+    for (const scene of ['closed', 'pair', 'long', 'send', 'send1', 'tells', 'live', 'reopen', 'edge', 'plain', 'dense', 'defer', 'exchange', 'exchange-arrival']) {
       try { await sceneAt(setup, width, pass, scene); }
       catch (err) {
         const record = report.cases.at(-1);

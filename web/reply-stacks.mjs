@@ -107,6 +107,7 @@ export function forgetStackMessages(list, retained) {
   }
   for (const view of state.exchangeViews.values()) if (view) {
     for (const id of view.members.keys()) if (!retained.has(id)) view.members.delete(id);
+    for (const id of view.liveReplies ?? []) if (!retained.has(id)) view.liveReplies.delete(id);
     const groups = new Set(view.members.values());
     for (const id of view.open) if (!groups.has(id)) view.open.delete(id);
     for (const id of view.summaries.keys()) if (!groups.has(id)) view.summaries.delete(id);
@@ -2392,8 +2393,10 @@ function paintExchange(section, row, view, { state, doc, nameOf }) {
       state.again();
       return;
     }
-    if (row.open) view.open.delete(row.id);
-    else view.open.add(row.id);
+    if (row.open) {
+      view.open.delete(row.id);
+      if (view.liveReplies) for (const item of row.items) view.liveReplies.delete(item.id);
+    } else view.open.add(row.id);
     state.again();
   };
   continuation.hidden = summary.state !== 'moved_on' || !summary.continues_in;
@@ -2463,7 +2466,7 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
     else if (!now?.lifted.size || now.items.length) {
       for (const id of fold.ids) if (!state.landingPeeks.has(id)) state.peeked.delete(id);
       state.arrivalFolds.set(stack.id, fold);
-    }
+    } else return { skippedArchive: ids };
   }
   const fold = state.arrivalFolds.get(stack.id);
   if (!fold) return null;
@@ -2472,7 +2475,7 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   for (const id of gone) archive.delete(id);
   // Scroll anchoring and fold motion read the effective ids directly.
   fold.ids = new Set(items.map(item => item.id));
-  return { ...fold, items, lifted };
+  return { record: { ...fold, items, lifted } };
 }
 
 // The topic counts can name questions beyond the first page. Read just those
@@ -2573,7 +2576,7 @@ function paintStack(section, stack, byId, context) {
   // Keep the ordinary arrival history up to date for when the Ask settles.
   const onArrival = center ? null : arrivalRecord(stack, byId, level, context, p.keepOpening, folded, staying,
     stayedBefore || staying.size > 0);
-  const arrival = askDefault ? null : onArrival;
+  const arrival = askDefault ? null : onArrival?.record;
   if (!prepareCenter) p.arrivalShown = arrival?.shown;
   const arrivalOpen = Boolean(arrival && state.recordOpen.has(stack.id));
   const groupExchanges = (arrival ? arrivalOpen : drawnOpen) && state.headerUnread && !state.only && stack.dossier === stack.id;
@@ -2588,6 +2591,16 @@ function paintStack(section, stack, byId, context) {
     ? dossierExchangeRows(historyReplies, exchangeView) : null;
   const exchangeShown = grouped && !arrival && !center && readerFeed(state) &&
     (staying.size || state.stayedAtArrival.has(stack.id)) ? new Set() : null;
+  // Skipping a first Record leaves the exchange layout in charge. A live
+  // answer must still show under its settled parent, without expanding the
+  // other members. Keep that choice through redraws for this opening only.
+  if (exchangeShown && !askDefault && onArrival?.skippedArchive) {
+    const live = grouped.view.liveReplies ??= new Set();
+    for (const item of historyReplies) {
+      if (onArrival.skippedArchive.has(item.id)) live.delete(item.id);
+      else if (context.arrivals.has(item.id)) live.add(item.id);
+    }
+  }
   if (!prepareCenter) p.exchangeShown = exchangeShown;
   if (groupExchanges) state.exchangeViews.set(stack.id, grouped?.view ?? (arrival ? undefined : null));
   else if (!arrival) state.exchangeViews.delete(stack.id);
@@ -2733,6 +2746,7 @@ function paintStack(section, stack, byId, context) {
     landed: item => state.landingPeeks.has(item.id), earlier: earlierOpen, held, headWhole: open, record };
   const withJoin = row => stack.joins.has(row.item.id)
     ? [{ kind: 'join', item: row.item, join: stack.joins.get(row.item.id) }, row] : [row];
+  const liveReplies = exchangeShown && grouped.view.liveReplies;
   const exchangeRows = grouped?.rows.flatMap(row => {
     if (row.kind === 'reply') return withJoin(row);
     const displayed = row.items.some(item => item.id === state.heldReply ||
@@ -2741,7 +2755,8 @@ function paintStack(section, stack, byId, context) {
     // A folded exchange keeps a star in view, and a message that stays for the reader too
     // (staying): its author settling the exchange is not the reader folding the message.
     const members = row.items.map(item => ({ kind: 'reply', item, exchange: row.id,
-      exchangeHidden: !row.open && !item.acts?.starred && !staying.has(item.id) }));
+      exchangeHidden: !row.open && !item.acts?.starred && !staying.has(item.id) &&
+        !(liveReplies?.has(item.id) && !item.acts?.folded) }));
     return [{ kind: 'exchange', row }, ...(row.open ? editMarkerRows(members.flatMap(withJoin), { ...stack, replies: row.items }, null) : members)];
   });
   const exchangeHeading = grouped && paintExchangeHeading(section, grouped, context);
