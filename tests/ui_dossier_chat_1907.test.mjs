@@ -521,9 +521,11 @@ test('1907 menu switches one dossier and a late fold receipt cannot reset its vi
   const requests = [];
   for (const view of ['cards', 'chat']) {
     const { first, last } = stackMenuItems({ head: true, view }, (...args) => requests.push(args));
-    const choice = [...first, ...last].find(row => row.key === 'dossier-view');
-    assert.equal(choice.dossierView, view === 'cards' ? 'chat' : 'cards');
-    choice.act();
+    const choices = [...first, ...last].filter(row => row.dossierView);
+    assert.deepEqual(choices.map(row => [row.dossierView, row.checked]), [
+      ['cards', view === 'cards'], ['chat', view === 'chat'],
+    ]);
+    for (const choice of choices) choice.act();
   }
   assert.deepEqual(requests, [['dossier-view', 'chat'], ['dossier-view', 'cards']]);
   const known = { level: 'open', view: 'chat', level_revision: 5 };
