@@ -73,6 +73,11 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
   const items = new Map(['A', 'B', 'H'].map(id => [id, { id }])), calls = [];
   const tools = make('div', 'stack-tools', section), dossierReply = make('button', '', tools);
   dossierReply.dataset.tool = 'reply'; dossierReply.click = () => calls.push(['reply', 'H', 'H']);
+  const clickCapture = [], listen = host.addEventListener.bind(host);
+  host.addEventListener = (type, fn, capture) => {
+    if (type === 'click' && capture) clickCapture.push(fn);
+    listen(type, fn, capture);
+  };
   const menu = new MessageMenu({ host, messages: messages ?? (() => items), viewer: 'fixture', kind: 'human', doc, mac: true,
     reply: (id, card) => calls.push(['reply', id, card.dataset.id]), quote: (id, card, chosen) => calls.push(['quote', id, card.dataset.id, chosen]),
     ...(distinctReply ? { inlineReply: (id, card) => calls.push(['inlineReply', id, card.dataset.id]) } : {}),
@@ -97,9 +102,39 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
     for (const l of listeners.filter(l => l.type === 'pointermove')) l.fn({ target, pointerType: 'mouse', screenX: ++move.x, screenY: 10, buttons: 0 });
   };
   move.x = 0;
-  const pointerDown = target => { for (const l of listeners.filter(l => l.type === 'pointerdown')) l.fn({ target, pointerType: 'mouse', screenX: 10, screenY: 10 }); };
-  return { doc, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, make, move, native: () => native };
+  const pointerDown = (target, pointerType = 'mouse', cancel = false) => {
+    for (const type of cancel ? ['pointerdown', 'pointercancel'] : ['pointerdown'])
+      for (const l of listeners.filter(l => l.type === type)) l.fn({ target, pointerType, screenX: 10, screenY: 10 });
+  };
+  return { doc, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, clickCapture, make, move, native: () => native };
 }
+
+test('1907 a phone press on a Chat author that lands on header metadata selects without folding', () => {
+  const { section, h, make, menu, pointerDown, clickCapture } = fixture();
+  Object.assign(section.dataset, { view: 'chat', fold: 'open', headOpen: 'true' });
+  const tab = make('span', 'stack-head', h);
+  const author = make('span', 'stack-who', tab), meta = make('span', 'stack-meta', tab);
+  const press = (down, target, type = 'touch', detail = 1, cancel = false) => {
+    // Even a lit head would otherwise pass the click through to headClick.
+    menu.light(h);
+    pointerDown(down, type, cancel);
+    const event = { target, detail, preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.stopped = true; } };
+    for (const capture of clickCapture) capture(event);
+    assert.equal(Boolean(event.defaultPrevented), Boolean(event.stopped));
+    return Boolean(event.stopped);
+  };
+  assert.equal(press(author, meta), true);
+  assert.equal(press(author, author), false);
+  assert.equal(press(meta, meta), false);
+  assert.equal(press(author, meta, 'mouse'), false);
+  assert.equal(press(author, meta, 'touch', 0), false);
+  assert.equal(press(author, meta, 'touch', 1, true), false);
+  section.dataset.fold = 'folded';
+  assert.equal(press(author, meta), false);
+  Object.assign(section.dataset, { fold: 'open', view: 'cards' });
+  assert.equal(press(author, meta), false);
+});
 
 test('1972 opening reactions, deferred clipping and window repaint each read one fresh feed map', async () => {
   const heads = new DossierHeads({ topicId: 't' });

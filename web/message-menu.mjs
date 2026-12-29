@@ -183,6 +183,7 @@ export class MessageMenu {
     // and fire pointerover. Only actual pointer movement takes the light from
     // the keyboard; otherwise repeated arrows can bounce between stacks.
     let pointer = pressOf(doc).pointer, reverseTab = null, touchPopPress = false;
+    let chatAuthorPress = null;
     const cardToolInput = touch => {
       // One mode change covers the loaded cards and their floating copies.
       if (touch) {
@@ -237,6 +238,8 @@ export class MessageMenu {
       const pill = event.target.closest?.('[data-reply-pill]');
       this.pillPress = pill && { pill, edit: pill.hasAttribute('data-edit-pill') };
       reverseTab = null; this.touch = event.pointerType === 'touch'; this.before = this.lit;
+      chatAuthorPress = this.touch && event.target.closest?.('.stack-who')
+        ? event.target.closest('.reply-stack[data-view=chat][data-fold=open]') : null;
       touchPopPress = this.touch && Boolean(event.target.closest?.(POP_OUT_TOOL));
       if (touchPopPress) event.preventDefault();
       cardToolInput(this.touch);
@@ -247,6 +250,7 @@ export class MessageMenu {
       // Every tap starts afresh, including the second tap in the rail drawer.
       pointer = this.touch ? null : { x: event.screenX, y: event.screenY };
     }, true);
+    doc.addEventListener('pointercancel', () => { chatAuthorPress = null; }, true);
     // Hiding the pressed tool can retarget the touch click to its card.
     doc.addEventListener('click', event => {
       if (!touchPopPress || event.detail === 0) return;
@@ -259,9 +263,21 @@ export class MessageMenu {
     // Ask choices, body links, and agent names act on their first tap.
     // A tap on blank space can still light the card.
     const cardClick = event => {
+      const pressed = chatAuthorPress;
+      chatAuthorPress = null;
       if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji, .dossier-end-status')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
+      // Switching to touch tools can move the byline before the native
+      // click. A press that slipped onto its header only selects the
+      // dossier. A deliberate second tap on the author still folds it.
+      if (pressed && event.detail > 0 && pressed.dataset.view === 'chat' && pressed.dataset.fold === 'open' &&
+          event.target.closest?.('.stack-head')?.closest('.reply-stack') === pressed &&
+          !event.target.closest('.stack-who')) {
+        this.light(entry);
+        event.preventDefault(); event.stopPropagation();
+        return;
+      }
       if (event.target.closest?.('.message-changes-toggle, .message-edit-history-button, .designed-card-toggle')) return;
       // A tap on a message is an action for its visit-only arrival mark.
       // Stack controls act on their own target; expanding preserves replies.
