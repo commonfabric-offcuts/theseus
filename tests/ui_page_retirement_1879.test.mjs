@@ -21,7 +21,7 @@ test('the page runs all 41 retirement steps plus cleanup of the outgoing feed pi
     'participantsPanel.clearTopicUndo', 'stopImageUpdates', 'imageWindows.dispose', 'closeWindowAgentCard',
     'closeTopicAgents', 'teamRefresh.dispose', 'stopPeopleAdminSessionCheck', 'peopleAdminPage.leave',
     'dossierTags.close', 'actionTimings.dispose', 'anchorWatch.stop', 'roomy', 'clearPendingSends',
-    'clearConnectionRows', 'leaveEdit', 'dropCardDocuments', 'retireFeedPictures', 'olderFeed.dispose', 'openDossiers.dispose',
+    'desktopJump.dispose', 'clearConnectionRows', 'leaveEdit', 'dropCardDocuments', 'retireFeedPictures', 'olderFeed.dispose', 'openDossiers.dispose',
     'singleDossier.wheelhouse.clear', 'mentionNotices.dispose', 'notebookWindows.dispose', 'notebookSheet.retire',
     'outcomeColorPicker.dispose', 'conversationMenu.close', 'outcomeTitle.dispose', 'outcomeReferences.dispose',
     'outcomeWheelhouse.clear', 'outcomePageLayout.dispose', 'outcomePencil.dispose', 'paragraphSwitch.dispose',
@@ -38,7 +38,7 @@ test('the page runs all 41 retirement steps plus cleanup of the outgoing feed pi
   const ids = new Map([['messages', {}]]);
   const state = run(...Object.values(ports))(ids);
   assert.deepEqual(calls.map(call => call.name), expected);
-  assert.equal(calls.length + 2, 42);
+  assert.equal(calls.length + 2, 43); // Original 41, feed pictures and the jump sheet.
   assert.equal(calls.find(call => call.name === 'retireFeedPictures').args[0], ids);
   assert.equal(state.retired, ids);
   assert.equal(state.roomy, null);

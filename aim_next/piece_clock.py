@@ -33,6 +33,22 @@ CLASSES = ("page", "core", "database")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 
 
+def busy_lane_prefix(workspace_id):
+    # Both identifiers may contain colons. Quote the first one unambiguously.
+    return "lane_busy.v1:" + _json(workspace_id) + ":"
+
+
+def record_busy_lane(db, actor, envelope, now):
+    # A coordinator checking somebody else's lane is not a request by that builder.
+    args = envelope["args"]
+    if args.get("take_next") is True and args["clock"]["lane"] == actor:
+        workspace_id = envelope["target"]["workspace_id"]
+        _save(db, busy_lane_prefix(workspace_id) + actor, {
+            "workspace_id": workspace_id, "lane": actor,
+            "operation_id": envelope["operation_id"], "recorded_ms": now,
+        })
+
+
 def moment(value, name):
     if type(value) is not int or not 0 <= value <= 9007199254740991:
         raise Refusal("INVALID_ARGUMENT", name + " is an epoch millisecond integer")
@@ -312,6 +328,8 @@ class PieceClock:
             previous_lane = state["lane"]
             state["lanes"].append(dict(event, previous=previous_lane, work_class=args["work_class"]))
             state["lane"], state["work_class"] = lane, args["work_class"]
+            if lane != previous_lane:
+                db.execute("DELETE FROM metadata WHERE key=?", (busy_lane_prefix(workspace["id"]) + lane,))
             if lane != previous_lane and entry and entry["stage_id"] == "build" and entry["left_ms"] is None:
                 from .builder_wake import lane_taken
                 lane_taken(db, workspace["id"], lane)
