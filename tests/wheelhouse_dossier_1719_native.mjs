@@ -1,6 +1,6 @@
 // Run from either checkout with OUTPUT and chromium or webkit.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Api } from '../web/api.mjs';
@@ -8,8 +8,11 @@ import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
+const before = process.argv.includes('--control');
+const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 await mkdir(out, { recursive: true });
-const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-question.mjs', 'wheelhouse.css', 'topic-navigation.mjs', 'topic-opening.mjs']);
+const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-question.mjs', 'wheelhouse.css', 'topic-navigation.mjs', 'topic-opening.mjs',
+  'ask-choice-controls.mjs', 'message-format.mjs']);
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--opaque-people-637']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -133,6 +136,27 @@ try {
       if (!legacy && id === ask) {
         assert.deepEqual(trace.filter(({ name, args }) => name === 'dossier_cover_revisions' ||
           (name === 'topic_messages' && args.dossier_id === root && args.cursor != null)), []);
+        // The landing can be right even when the card repeats its question
+        // under the linked paragraph. Check each independent route.
+        const card = stack.locator('.message-card[data-id="' + ask + '"]:visible');
+        const question = 'Use the map for the visitor guide?';
+        const raw = 'Use [the map](' + map + ') for the visitor guide?';
+        const preview = card.locator(':scope > .message-preview');
+        assert.ok((await preview.innerText()).includes('This concerns the whole plan.'));
+        assert.equal((await preview.textContent()).split(question).length, 2);
+        assert.equal(await preview.getByRole('link', { name: 'the map', exact: true }).getAttribute('href'), map);
+        const choices = card.locator(':scope > .message-ask-choices');
+        assert.deepEqual(await choices.locator('.ask-choice-question').allTextContents(), before ? [raw] : []);
+        assert.equal(await choices.locator('.ask-choice-group').getAttribute('aria-label'), before ? raw : question);
+        assert.deepEqual(await choices.locator('button[data-option]:visible:enabled').evaluateAll(
+          buttons => buttons.map(button => button.dataset.option)), ['Use it', 'Not yet']);
+        if (gesture === 'click' || gesture === 'row') {
+          await p.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          });
+          await card.screenshot({ path: join(out, width + '-' + gesture + '-ask.png'), animations: 'disabled' });
+        }
       }
       await shot(gesture, p);
     };
@@ -246,6 +270,6 @@ try {
 } finally {
   await browser?.close();
   fixture.stdin.end();
-  await writeFile(join(out, 'results.json'), JSON.stringify({ results, failures }, null, 2));
+  await writeFile(join(out, 'results.json'), JSON.stringify({ head, engine, before, results, failures }, null, 2));
   assert.equal((await exit).code, 0, errors());
 }

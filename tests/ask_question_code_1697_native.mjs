@@ -27,7 +27,9 @@ try {
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Harbor access' }] });
   const ask = await control({ method: 'agent_message', operation_id: 'harbor-ask', topic_id: topic,
     sender: agent, join: true, member: true, whole_topic: true, read: true,
-    body: text + '\n\nThe morning crew inspected the east gate. The ramp is clear.',
+    // A separate choice heading only appears when the message does not
+    // already contain the question. Keep the code in that heading.
+    body: 'The morning crew inspected the east gate. The ramp is clear.',
     post_args: { intent: 'ask', go_ahead: false, addressees: [actor], divergence_reason: 'Decide when to reopen the pier.',
       ask_wait: { root_id: null, cover_revision: 0, questions: [
         { actor_id: actor, text, options, default: options[0], reason: null },
@@ -59,10 +61,14 @@ try {
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       }, type);
       assert.equal(await page.locator('html').getAttribute('data-look'), look);
-      assert.equal(await question.textContent(), before ? text : 'Can we reopen Pier 7 today?' + extra, key);
-      assert.equal(await question.locator('a, em, strong, pre').count(), 0, key);
+      const linked = !before && !reader && markup;
+      const shown = value => linked ? value.replace('[Map](https://example.org)', 'Map') : value;
+      assert.equal(await question.textContent(), before ? text : shown('Can we reopen Pier 7 today?' + extra), key);
+      assert.equal(await question.locator('em, strong, pre').count(), 0, key);
+      assert.deepEqual(await question.locator('a').evaluateAll(nodes => nodes.map(node => node.href)),
+        linked ? ['https://example.org/'] : [], key);
       assert.equal(await question.locator('.md-code').count(), before ? 0 : 1, key);
-      assert.equal(await panel.locator('.ask-choice-group').getAttribute('aria-label'), text);
+      assert.equal(await panel.locator('.ask-choice-group').getAttribute('aria-label'), shown(text));
       assert.deepEqual(await panel.locator('.ask-choice-label').allTextContents(), options);
       assert.equal(await panel.locator('.ask-choice-group .md-code').count(), 0, key);
       const sample = await card.evaluate(measure, reader);

@@ -6885,7 +6885,7 @@ function paintCardChoiceRows(card, item) {
   const writable = !topic?.archived && !topic?.replaced_by && !outcomeReached && !topicUnavailable;
   paintChoiceRows(host, rows, { viewer: bootstrap.actor, nameOf: displayActor, readOnly: !writable, replyAfterEdit: writable,
     reviewReply: (ask, opener) => replyMessage(ask.id, opener) },
-    { showQuestion: rows.length > 1 || item.preview || rows[0]?.text !== item.body.trim(), ask: { ...item, question }, checks });
+    { messageCard: true, ask: { ...item, question }, checks });
 }
 function paintCardAuthor(author, item) {
   rememberActorHistory(historicalActors, item);

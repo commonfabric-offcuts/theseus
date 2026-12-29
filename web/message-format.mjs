@@ -872,20 +872,20 @@ export function inlineLinkNodes(input, { limit, ...options }) {
   return nodes;
 }
 
-// The reply classifier needs the authored words with paired emphasis removed.
-// Leave other markup, including the literal contents of code spans, intact.
-export function withoutInlineEmphasis(text) {
-  if (!/[*_]/u.test(text)) return text;
+// The reply classifier keeps links verbatim. A card's accessible question
+// can use the labels of accepted links. Code stays literal in either case.
+export function withoutInlineEmphasis(text, { linkLabels = false } = {}) {
+  if (!/[*_]/u.test(text) && !(linkLabels && text?.includes(']('))) return text;
   const source = Mapped.of(text);
-  if (!/^ {0,3}(?:`{3}|~{3})/m.test(text)) return stripInlineMarks(source, true);
+  if (!/^ {0,3}(?:`{3}|~{3})/m.test(text)) return stripInlineMarks(source, true, linkLabels);
   // Tilde fences may contain literal emphasis delimiters. Leave the entire
   // fenced region intact so the title and its Copy control agree.
   let at = 0, result = '';
   for (const block of parseBlocks(source.text)) if (block.fenced) {
-    result += stripInlineMarks(source.slice(at, block.start), true) + source.text.slice(block.start, block.end);
+    result += stripInlineMarks(source.slice(at, block.start), true, linkLabels) + source.text.slice(block.start, block.end);
     at = block.end;
   }
-  return result + stripInlineMarks(source.slice(at), true);
+  return result + stripInlineMarks(source.slice(at), true, linkLabels);
 }
 
 // Drop paired delimiters, never the literal marks inside code or bare URLs.
@@ -894,10 +894,10 @@ export function inlineWords(input) {
   return stripInlineMarks(input instanceof Mapped ? input : Mapped.of(String(input ?? '')), false);
 }
 
-function inlineMarks(source, spans, emphasisOnly) {
+function inlineMarks(source, spans, emphasisOnly, linkLabels = false) {
   const marks = new Uint8Array(source.text.length);
   for (const span of spans) {
-    if (!span || (emphasisOnly && span.kind !== 'em' && span.kind !== 'strong')) continue;
+    if (!span || (emphasisOnly && span.kind !== 'em' && span.kind !== 'strong' && !(linkLabels && span.inner && span.link?.href))) continue;
     if (span.kind === 'escape') marks[span.start] = 1;
     if (!span.inner) continue;
     marks.fill(1, span.start, span.inner[0]);
@@ -906,8 +906,8 @@ function inlineMarks(source, spans, emphasisOnly) {
   return marks;
 }
 
-function stripInlineMarks(source, emphasisOnly) {
-  const marks = inlineMarks(source, readInlineSpans(source, { labelsOnly: !emphasisOnly }), emphasisOnly);
+function stripInlineMarks(source, emphasisOnly, linkLabels = false) {
+  const marks = inlineMarks(source, readInlineSpans(source, { labelsOnly: !emphasisOnly }), emphasisOnly, linkLabels);
   return source.text.split('').filter((_, index) => !marks[index]).join('');
 }
 
@@ -1669,24 +1669,28 @@ export function literalTextAt(doc, text, offset) {
   return placed(doc.createTextNode(text), { words: new Mapped(text, [[0, offset]], offset) });
 }
 
-// Literal labels keep their marks and links. Compact Ask titles can show
-// inline code. Notebook display titles can also show a complete fence.
+// Literal labels keep their marks and links by default. Ask titles opt into
+// inline code and, on message cards, explicitly named links.
 export function literalWords(host, text, revision, {
   doc = host.ownerDocument ?? globalThis.document, fences = false, copyCode = false, inlineCode = copyCode, partial = false,
-  showFenceMarkers = true,
+  showFenceMarkers = true, namedLinks = false,
 } = {}) {
   const source = String(text), words = Mapped.of(source);
   const literal=(from,to)=>placed(doc.createTextNode(words.text.slice(from,to)),{words:words.slice(from,to)});
   const nodes=[];
-  if (fences || inlineCode && (words.text.includes('`') || copyCode && words.text.includes('~~~'))) {
+  const hasCode = inlineCode && (words.text.includes('`') || copyCode && words.text.includes('~~~'));
+  if (fences || hasCode || namedLinks && words.text.includes('](')) {
     const blocks = fences || /^ {0,3}(?:`{3}|~{3})/m.test(words.text) ? parseBlocks(words.text, { partial }) : [];
     if (fences && blocks.length === 1 && blocks[0].fenced && blocks[0].complete && fenceOpen(words.text)?.end >= 0) {
       nodes.push(blockNode(blocks[0],doc,false,undefined,false,false));
     } else {
       let at = 0;
-      const drawCode = (from, to) => {
+      const drawInline = (from, to) => {
         for (const span of readInlineSpans(words.slice(from, to))) {
-          if (span?.kind !== 'code' || from + span.start < at) continue;
+          // Only explicitly named destinations use the link renderer here.
+          // A bare ID must never initiate a lookup from a choice label.
+          if (!span || from + span.start < at) continue;
+          if (!(inlineCode && span.kind === 'code') && !(namedLinks && span.inner && span.link?.href)) continue;
           const start = from + span.start, end = from + span.end;
           if (start > at) nodes.push(literal(at, start));
           nodes.push(...inlineNodes(words.slice(start, end), { doc }));
@@ -1697,7 +1701,7 @@ export function literalWords(host, text, revision, {
       // open or close a code span in the prose on either side.
       let from = 0;
       if (!fences) for (const block of blocks) if (block.fenced) {
-        drawCode(from, block.start);
+        drawInline(from, block.start);
         if (copyCode && block.words.text) {
           if (at < block.start) nodes.push(literal(at, block.start));
           nodes.push(askFence(doc, words, block, showFenceMarkers));
@@ -1705,7 +1709,7 @@ export function literalWords(host, text, revision, {
         }
         from = block.end;
       }
-      drawCode(from, words.text.length);
+      drawInline(from, words.text.length);
       if (at < words.text.length || !nodes.length) nodes.push(literal(at, words.text.length));
     }
     if(fences) host.classList.add('formatted');

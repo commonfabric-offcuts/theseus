@@ -6,7 +6,8 @@ import { clock, spokenNode, timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
 import { canSnooze, snoozeChip, snoozeTime } from './ask-snooze.mjs';
 import { glyph } from './glyphs.mjs';
-import { literalWords, withoutInlineEmphasis } from './message-format.mjs';
+import { literalWords, parseBlocks, withoutInlineEmphasis } from './message-format.mjs';
+import { replyWords } from './reply-basis.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit, watchAskReviewAge } from './ask-check-age.mjs';
 import { choiceUndo, confirmDone } from './mark-done.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
@@ -775,11 +776,31 @@ export function noResponseLine(doc, entry, context, owner) {
   return line;
 }
 
-export function paintChoiceRows(host, rows, context, { showQuestion = true, ask = null, checks = [] } = {}) {
+// Only the extra heading can be omitted. The card keeps its original words,
+// including the reply context, other paragraphs, links and quote offsets.
+function cardHasQuestion(ask, row) {
+  if (!row?.text || !ask?.body || ask.preview) return false;
+  const body = replyWords(ask.body, ask.reply_basis, ask.author_kind === 'agent' && Boolean(ask.reply_to));
+  const prompt = row.text.trim();
+  if (body.trim() === prompt) return true;
+  // Compare whole prose paragraphs. A matching quote, list item or code
+  // example is not the question. Never discard a destination only the
+  // heading supplies, even when its label matches the body's words.
+  const question = withoutInlineEmphasis(prompt);
+  return parseBlocks(body).some(block => {
+    if (block.kind !== 'paragraph') return false;
+    const words = block.words.text.trim();
+    return withoutInlineEmphasis(words) === question ||
+      words.includes('](') && withoutInlineEmphasis(words, { linkLabels: true }) === question;
+  });
+}
+
+export function paintChoiceRows(host, rows, context, { showQuestion = true, messageCard = false, ask = null, checks = [] } = {}) {
+  if (messageCard && rows.length === 1 && cardHasQuestion(ask, rows[0])) showQuestion = false;
   const now = clock.now();
   const times = checks.map(check => check.closed_ms == null
     ? askCheckTier({ wait: { ...ask, ...check, ask_id: ask.id } }, now) : now - check.closed_ms >= checkDayLimit);
-  const key = JSON.stringify([context.viewer, rows, showQuestion, context.readOnly, context.replyAfterEdit, checks, times, ask?.id,
+  const key = JSON.stringify([context.viewer, rows, showQuestion, messageCard, context.readOnly, context.replyAfterEdit, checks, times, ask?.id,
     ask?.revision, ask?.question?.can_close_no_response, ask?.question?.no_response_retracted_through, ask?.question?.no_response, ask?.question?.no_responses,
     ask?.question?.can_reopen, ask?.question?.snoozed, canSnooze(ask?.question, context.viewer)]);
   if (host.dataset.key === key) return;
@@ -793,7 +814,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
   const reviews = new Map(checks.map(check => [check.reader_id, askReview(doc, { ask, check, now }, context)]));
   for (const row of rows) {
     const review = reviews.get(row.actor_id);
-    const group = choiceControls(doc, row, { ...context, review, snooze: eligible,
+    const group = choiceControls(doc, row, { ...context, review, snooze: eligible, messageCard,
       otherLabel: eligible ? 'Reply…' : context.otherLabel });
     if (eligible && group?.querySelector('.ask-snooze')) offered = true;
     if (!group) continue;
@@ -802,7 +823,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
     if (showQuestion) {
       const question = doc.createElement('p');
       question.className = 'ask-choice-question';
-      literalWords(question, withoutInlineEmphasis(row.text), row.revision, { copyCode: true });
+      literalWords(question, withoutInlineEmphasis(row.text), row.revision, { copyCode: true, namedLinks: messageCard });
       panel.append(question);
     }
     if (review?.line && review.position === 'before') panel.append(review.line);
@@ -846,7 +867,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
   host.hidden = panels.length === 0;
 }
 
-export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
+export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices, messageCard = false,
   current = () => true, replyAfterEdit = false, answering, committing, otherReply, withCoverNote, withCoverReply, review, chatCard, snooze = false,
   inlineClose = false, leadingControls = [], otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true, optionsOnly = false } = {}) {
   if (!hasChoiceOptions(row)) return null;
@@ -863,7 +884,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   const edited = replyAfterEdit && row.can_reply_after_edit === true;
   const otherActionable = actionable || (edited && row.actor_id === viewer && !answer && Boolean(owner));
   const defaultOrdinal = optionsOnly ? -1 : row.options.indexOf(row.default), defaultWords = '\u00a0· default';
-  group.setAttribute('role', 'group'); group.setAttribute('aria-label', withoutInlineEmphasis(row.text));
+  group.setAttribute('role', 'group'); group.setAttribute('aria-label', withoutInlineEmphasis(row.text, { linkLabels: messageCard }));
   const key = keyOf(row), settled = owner?.learn(row);
   const controls = [...leadingControls];
   let other, close, reopen, timer;
