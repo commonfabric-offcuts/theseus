@@ -56,7 +56,8 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     .rail,#things{--paper:var(--look-deep);--focus:#b1b8b6;--rail-hover:#171b1c;--row-hover:#171b1c;--row-current:#232828;background:transparent;border-right-color:transparent}
     /* Keep dimmed titles legible without changing the outcome heading. */
     #outline :is(.ol-topics,.ol-adopted){--dim-ink:color-mix(in srgb,var(--ink) 56%,var(--paper))}
-    .things-sec[data-key=notebook]{--focus:#56534d;--row-hover:#ece9e2;--tile-hover-ring:#7a7468}
+    .things-sec[data-key=notebook]{--row-hover:#ece9e2;--tile-hover-ring:#7a7468}
+    .things-sec[data-key=notebook]>.things-body{--focus:#56534d}
     main#main{background:var(--look-floor);border-radius:1.1rem;margin-block:var(--main-block-margin);min-height:calc(100dvh - 1rem)}
     &{--stack-ring-gap:var(--look-floor);}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor){--paper:#f2eee5;--panel:#f2eee5;--ink:#27241f;--muted:#7a7468;--line:#e0dacd;--soft:#e8e2d4;
