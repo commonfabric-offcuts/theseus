@@ -137,6 +137,8 @@ On phones, hold the row for its menu.
 On desktop, Command K (Control K off Mac) opens a temporary search sheet.
 In an editor this key still inserts a link. Add Shift to open the sheet from
 an editor. Escape backs out of an agent before closing and returning focus.
+The search field stays in place as results change. The list grows below it
+until the sheet fills 70% of the window height, then the list scrolls.
 Message choices use the existing dossier landing route at the selected ID.
 
 The sheet reads `stars` in star order with `jump: true` for the canonical

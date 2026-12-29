@@ -81,6 +81,19 @@ try {
       });
       assert.ok(await focus(input));
     }
+    async function measure(phase) {
+      const position = await input.evaluate(field => {
+        const {top, height} = field.closest('dialog').getBoundingClientRect();
+        return {top, height, fieldTop:field.getBoundingClientRect().top};
+      });
+      result.positions ??= [];
+      result.positions.push({phase,...position});
+      const initial = result.positions[0];
+      const viewport = page.viewportSize().height;
+      assert.ok(Math.abs(position.top - viewport * .15) <= 1 && position.height <= viewport * .7 + 1, phase);
+      assert.equal(position.top, initial.top, 'sheet moved at ' + phase);
+      assert.equal(position.fieldTop, initial.fieldTop, 'search field moved at ' + phase);
+    }
     if (phone || mode === 'control') {
       for (const key of ['k','Shift+k']) await press(cmd + key);
       assert.equal(await sheet.count(),0);
@@ -98,7 +111,8 @@ try {
         result.geometry ??= [];
         result.geometry.push({round,rect,hints});
         assert.ok(rect.height <= 595 && Math.abs(rect.width - 560) <= 1);
-        assert.ok(Math.abs(rect.x + rect.width/2 - width/2) <= 1 && Math.abs(rect.y + rect.height/2 - 425) <= 1);
+        assert.ok(Math.abs(rect.x + rect.width/2 - width/2) <= 1);
+        await measure('today-' + round);
         assert.ok(Math.abs(rect.y + rect.height - hints.y - hints.height) <= 2, 'no empty panel below the hints');
         assert.deepEqual(await sheet.locator('.jump-section').allTextContents(),['Today','Starred']);
         const name = await rows.first().locator('.jump-main').textContent();
@@ -109,8 +123,11 @@ try {
         if (round === 1) await shot('today');
         await input.fill('canvas bag');
         assert.equal(await rows.count(),1);
+        await measure('mid-filter-' + round);
+        if (round === 1 && width === 1280) await shot('mid-filter');
         await input.fill('Saturday market');
         assert.equal(await starred.count(),2);
+        await measure('expanded-' + round);
         await input.fill(name);
         await input.evaluate(el => el.setSelectionRange(1,1));
         await press('ArrowRight');
@@ -129,6 +146,7 @@ try {
         await press('ArrowDown');
         assert.match(await selected.innerText(),/south entrance/);
         await press('ArrowUp');
+        await measure('messages-' + round);
         if (round === 1) await shot('messages');
         await input.evaluate(el => el.setSelectionRange(0,0));
         await press('ArrowLeft');
@@ -224,12 +242,15 @@ try {
           await page.goto(origin + '/' + route);
           await page.locator('body[data-ready=true]').waitFor();
           await show(true);
+          await measure(key + '-open');
           await input.fill(phrase);
+          await measure(key + '-filtered');
           await press('Enter');
           assert.equal(await rows.count(),3);
           await press('ArrowDown');
           assert.match(await selected.innerText(),/west gate/);
           // A second client removes the selected row, then the remaining matches.
+          await measure(key + '-before-removal');
           if (key === 'topic-1') await shot('before-removal');
           await unsend(west);
           await selected.filter({hasText:'east gate'}).waitFor();
@@ -237,15 +258,18 @@ try {
           assert.doesNotMatch(await sheet.innerText(),/west gate/);
           assert.equal(await input.inputValue(),phrase);
           assert.ok(await focus(input) && await sheet.locator('.jump-back').isVisible());
+          await measure(key + '-after-removal');
           if (key === 'topic-1') await shot('after-removal');
           await unsend(east);
           await selected.filter({hasText:'south gate'}).waitFor();
           assert.equal(await rows.count(),1);
+          await measure(key + '-one-left');
           await unsend(south);
           await sheet.locator('.jump-status').filter({hasText:'No matches'}).waitFor();
           assert.equal(await input.inputValue(),phrase);
           assert.ok(await focus(input) && await sheet.locator('.jump-back').isVisible());
           assert.equal(await rows.count(),0);
+          await measure(key + '-after-last-match');
           if (key === 'topic-1') await shot('after-last-match');
           await press('Escape');
           assert.ok(await focus(input));

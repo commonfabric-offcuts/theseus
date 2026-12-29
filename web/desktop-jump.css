@@ -1,8 +1,9 @@
 dialog.desktop-jump {
   color-scheme: dark;
   position: fixed;
-  inset: 0;
-  margin: auto;
+  /* Anchor the search field at the top of the centered 70vh area. */
+  inset: 15vh 0 auto;
+  margin: 0 auto;
   padding: 0;
   box-sizing: border-box;
   width: min(560px, 100vw - 32px);
