@@ -123,7 +123,12 @@ def cli(values=None):
     """The board's CLI after checking the profile's database against the selected instance."""
     if values is None:
         values = load()
-    # Read profile metadata without opening the database named in it.
+    checked_database(values)
+    return ['/usr/bin/python3', '-I', str(Path(values['live']) / 'bin' / 'aim-next'), '--profile', values['profile']]
+
+
+def checked_database(values):
+    """Return the selected path and private profile's instance ID without opening the database."""
     try:
         with open(values['profile'], 'rb', opener=_open_profile) as source:
             info = os.fstat(source.fileno())
@@ -141,7 +146,7 @@ def cli(values=None):
             raise ValueError('the landing profile does not bind to the selected seat')
     except (OSError, ValueError, RuntimeError) as error:
         raise SystemExit('REFUSED: cannot use the landing profile: %s' % error) from error
-    return ['/usr/bin/python3', '-I', str(Path(values['live']) / 'bin' / 'aim-next'), '--profile', values['profile']]
+    return database, profile.get('instance_id')
 
 
 def _open_profile(path, flags):

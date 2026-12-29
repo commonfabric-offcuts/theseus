@@ -172,8 +172,9 @@ and Cards entries read back. For a judged release, use
 `bash tools/landing/publish.sh ITEM LANDING_FOLDER --judged` after the deploy
 has verified Live and the dossier and card drafts are ready. Retrying either
 publication uses the saved board operations. The publication marker records
-the completed posting and seat hook before verification or cleanup. A retry
-after that marker resumes verification and cleanup without rerunning the hook.
+the completed posting and seat hook before verification or cleanup. When
+cleanup has yet to succeed, a retry resumes verification and cleanup
+without rerunning the hook.
 
 The publication attempt saves `RELEASE-VERIFICATION.json` with the bound release,
 the actual Git tree, and the approved ancestors. It reconstructs an ordinary
@@ -183,6 +184,49 @@ versioned asset including startup modules. It records the static schedule
 activation findings from the released source. A later retry of an older
 publication uses the original deployment health receipt and identifies it as
 historical evidence.
+
+Before the first release with the kit’s warm pass, stop the old host
+follower and confirm no queued or running read remains. Keep it disabled
+while the kit owns warming. Two independent readers would scan the same
+database twice.
+
+`publish.sh` holds the landing folder’s exclusive `.publication.lock`
+through cleanup and the read. A concurrent retry for that folder stops
+before creating another attempt. The optional `on_live` hook receives only
+standard input, output and error so background work cannot retain locks.
+Cleanup takes the housekeeping lock
+(`.released-work.lock`) on a descriptor shared with the publisher. The
+publisher keeps that lock through the completion marker and first read,
+so a queued sweep cannot enter between them. A recovery that needs only
+the read waits up to 30 seconds for a separate sweep. A timeout leaves
+the read unclaimed and reports a warning.
+After cleanup succeeds, `publish.sh` writes the release number to
+`postpublication-complete`. In that same attempt the kit checks both exit
+receipts, current service verification, the instance ID against the
+landing profile and the Live commit. With normal
+macOS memory pressure it reads the selected instance’s `data.sqlite3`
+sequentially once, up to its size at open. The landing’s own exclusive
+pending and running locks cover both backups and publication. Standalone
+publication takes both locks shared without waiting and skips the read if
+another landing holds either. Historical releases never warm a later deployment.
+
+The publication directory keeps `warm-database.cmd`, `warm-database.exit`
+and `warm-database.out`. A warning leaves the successful publication intact.
+The landing folder’s `warm-RELEASE.started` names the attempt that claimed
+the read, including after an interruption. A retry cannot repeat that read.
+After a matching completion marker, ordinary, judged and group retries
+reuse the verified cleanup. If the read was never claimed, recovery runs
+just the missing read and saves separate receipts under `warm-recovery-*`.
+Losing the final shell result cannot cause another sweep after the read.
+Use `cleanup_released_work.py` directly for a later housekeeping sweep.
+Confirm one `read` result across publication and recovery attempts for
+the matching instance ID, release and commit. A start claim alone does
+not prove a completed read. The JSON receipt records deployment, marker
+and completion times and bytes read. Check residency separately on an
+isolated full-size database for normal and delayed publication.
+Report the time to 95% from both deployment
+and cleanup, then check sustained residency and server disk reads. The
+two-minute target starts at the matching cleanup marker.
 
 Set `cleanup_root` to the build-master seat’s work directory. In each
 `SPEC.json`, declare the seat’s own source and control checkout paths with

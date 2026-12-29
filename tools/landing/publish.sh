@@ -17,6 +17,13 @@ else
   F=$(cd "$A/../.." && pwd -P) || exit 2
 fi
 REL=$(spec "$F" release) || exit 2
+if [ -z "${THESEUS_PUBLICATION_FD:-}" ]; then
+  exec /usr/bin/python3 -IB "$K/publication_lock.py" "$F" "$@"
+fi
+/usr/bin/python3 -IB "$K/publication_lock.py" "$F" || exit 2
+unset THESEUS_PUBLICATION_FD
+# Only cleanup and its following read should share this open description.
+export -n THESEUS_CLEANUP_FD
 EVIDENCE=(/usr/bin/python3 -I "$K/dossier_evidence.py" "$ITEM" "$POSTS/dossier-$ITEM.txt" "$A")
 if [ "$MODE" = "--verified-group" ]; then
   /usr/bin/python3 -I "$K/release_group.py" verify-publication "$F" "$A" || exit 2
@@ -28,7 +35,6 @@ else
   [ -z "$MODE" ] || { echo "STOP: unknown publication mode $MODE"; exit 2; }
   [ "$(cat "$A/land.exit" 2>/dev/null)" = 0 ] || { echo "STOP: $A holds no successful deploy (land.exit); nothing to publish"; exit 2; }
 fi
-P=$(mktemp -d "$F/publish-$(date '+%Y%m%d-%H%M%S')-XXXXXX") || exit 2
 PHASES="evidence dossier card"
 EXTRA=$(/usr/bin/python3 -I -c '
 import json, sys
@@ -56,6 +62,12 @@ if [ -n "$EXTRA" ]; then
 fi
 PHASES="$PHASES on-live verify cleanup"
 finish() { phases "$P" $PHASES; seal "$P"; echo "$1"; exit "$2"; }
+warm() {
+  # A cache read is advisory. Never undo a successful publication for it.
+  if ! step "$1" warm-database "" /usr/bin/python3 -IB "$K/warm_database.py" "$2" "$REL" >/dev/null; then
+    echo "WARNING: database warm pass incomplete for release $REL. See $1/warm-database.out"
+  fi
+}
 PUBLISHED=no
 for marker in "$F"/publish-*/published-release; do
   if [ -f "$marker" ] && [ ! -L "$marker" ] && [ ! -L "$(dirname "$marker")" ] &&
@@ -64,6 +76,24 @@ for marker in "$F"/publish-*/published-release; do
     break
   fi
 done
+if [ "$PUBLISHED" = yes ] || [ -e "$F/warm-$REL.started" ]; then
+  COMPLETE=$(/usr/bin/python3 -IB "$K/warm_database.py" --completed "$F" "$REL") ||
+    { echo "STOP: cannot confirm prior cleanup for release $REL"; exit 2; }
+  if [ -n "$COMPLETE" ]; then
+    [ "$PUBLISHED" = yes ] || { echo "STOP: missing publication receipt for release $REL"; exit 2; }
+    if [ ! -e "$F/warm-$REL.started" ]; then
+      if R=$(mktemp -d "$F/warm-recovery-XXXXXX"); then
+        warm "$R" "$COMPLETE"
+        seal "$R"
+      else
+        echo "WARNING: cannot save warm recovery receipts for release $REL"
+      fi
+    fi
+    echo "PUBLISHED $ITEM release $REL: already verified and cleaned in $COMPLETE"
+    exit 0
+  fi
+fi
+P=$(mktemp -d "$F/publish-$(date '+%Y%m%d-%H%M%S')-XXXXXX") || exit 2
 if [ "$PUBLISHED" = no ]; then
   if [ -f "$POSTS/release-$REL.post.txt" ]; then EVIDENCE=(/usr/bin/grep "^Evidence:" "$POSTS/release-$REL.post.txt"); fi
   step "$P" evidence "Evidence:" "${EVIDENCE[@]}" || finish "NOT PUBLISHED $ITEM: evidence; see $P" 3
@@ -76,14 +106,26 @@ if [ "$PUBLISHED" = no ]; then
     done
   fi
   ON_LIVE=$(cfg on_live)
-  if [ -n "$ON_LIVE" ]; then step "$P" on-live "" bash -c "$ON_LIVE \"\$1\" \"live \$2\"" on-live "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: on_live; see $P" 3; fi
+  if [ -n "$ON_LIVE" ]; then
+    # A hook may leave a background child. Give it stdio only, so neither
+    # it nor its descendants can keep publication, cleanup or landing locks.
+    step "$P" on-live "" /usr/bin/python3 -IB -c '
+import os, subprocess, sys
+os.environ.pop("LANDING_LOCK_HELD", None)
+status = subprocess.call(sys.argv[1:], close_fds=True)
+sys.exit(status if status >= 0 else 128 - status)
+' bash -c "$ON_LIVE \"\$1\" \"live \$2\"" on-live "$ITEM" "$REL" ||
+      finish "NOT PUBLISHED $ITEM: on_live; see $P" 3
+  fi
   printf '%s\n' "$REL" > "$P/published-release" || finish "PUBLISHED $ITEM. Could not record publication in $P." 3
 fi
 step "$P" verify "verified published release" /usr/bin/python3 -I "$K/verify_published_release.py" "$F" "$ITEM" "$REL" "$P/RELEASE-VERIFICATION.json" ||
   finish "PUBLISHED $ITEM. Verification needs attention in $P." 3
 CLEANUP=(/usr/bin/python3 -I "$K/cleanup_released_work.py" "$ITEM" "$REL")
 [ "$MODE" = --judged ] || CLEANUP+=("$A")
+export THESEUS_CLEANUP_FD
 step "$P" cleanup "" "${CLEANUP[@]}" ||
   finish "PUBLISHED $ITEM. Cleanup needs attention in $P." 3
 printf '%s\n' "$REL" > "$P/postpublication-complete" || finish "PUBLISHED $ITEM. Could not record completed verification and cleanup in $P." 3
+warm "$P" "$P"
 finish "PUBLISHED $ITEM release $REL: $(cat "$POSTS/release-$REL.id" 2>/dev/null)" 0
