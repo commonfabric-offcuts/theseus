@@ -8363,8 +8363,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // earlier message's row once the row is opened, stays shown where it was. Changing the dossier's state counts them
   // again. At a laptop's width and 390, 375 and 320 on a phone.
   await check('reading stacks a message arriving in an open dossier hides nothing being read: the seven are counted when it opened, the row and the cards stay where they were, and changing its state counts again', async () => {
-    const arrivalSeed = (topic, n) => seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Arrival root.\nIts second line.', read: true }],
-      ...Array.from({ length: n - 1 }, (_, k) => [`r${k + 1}`, { sender: k % 2 ? 'aim-ux' : other, join: k === 1, reply_to: 'root', addressees: [facts.actor], body: `Arrival reply ${k + 1}.`, read: true }])]);
+    // Seed ordinary read history so the earlier replies can fold. Only the
+    // new replies address the reader and exercise the arrival behavior.
+    const arrivalSeed = (topic, n) => seed(topic, [['root', { sender: other, join: true, addressees: [], body: 'Arrival root.\nIts second line.', read: true }],
+      ...Array.from({ length: n - 1 }, (_, k) => [`r${k + 1}`, { sender: k % 2 ? 'aim-ux' : other, join: k === 1, reply_to: 'root', addressees: [], body: `Arrival reply ${k + 1}.`, read: true }])]);
     const arrive = async (topic, root, name) => (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-${name}`, topic_id: topic, source: 'topic', sender: other,
       addressees: [facts.actor], reply_to: root, body: `Arrives while a card is read (${name}).` })).result.message_id;
     // Topic pages fold eligible read cards into the Record on arrival.
