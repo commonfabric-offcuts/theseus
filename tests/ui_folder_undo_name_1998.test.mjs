@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+import { mountToast } from '../web/toast-tray.mjs';
 import { FolderSelection } from '../web/folder-selection.mjs';
 
 function scenario() {
@@ -52,10 +54,12 @@ test('a late initial rename cannot update a later creation, another outcome or a
   assert.equal(second.status.textContent, first.words);
   await s.rename('b', 'Birch');
   assert.equal(second.status.textContent, 'Made folder “Birch”');
-  const expired = await s.create('c');
+  const expired = await s.create('c'), oldStatus = expired.status;
+  expired.status = null; // The tray removed this notice when its timer ran out.
   expired.expires = Date.now() - 1;
   await s.rename('c', 'Cedar');
-  assert.equal(expired.status.textContent, 'Made folder “New folder”');
+  assert.equal(oldStatus.textContent, 'Made folder “New folder”');
+  assert.equal(expired.words, oldStatus.textContent);
   assert.equal(s.saved(), null);
   s.selection.undoNotice = null;
   await s.rename('c', 'Cedar');
@@ -101,4 +105,78 @@ test('naming a folder made from a selection keeps the count and the original Und
   assert.equal(original.status.textContent, 'Made folder “Alder” with 2 topics');
   assert.equal(s.saved().undo.operationId, 'create-group');
   assert.deepEqual(s.counts(), [1, 2]);
+});
+
+function trayScenario(t) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
+  const s = scenario(), doc = miniDocument();
+  doc.body = doc.byId('body');
+  s.selection.doc = doc;
+  delete s.selection.presentUndo; // Use the actual tray and its pausable timer.
+  return { ...s, doc, tick: ms => t.mock.timers.tick(ms) };
+}
+
+for (const pause of ['pointerenter', 'focusin']) {
+  test(`a creation Undo paused by ${pause} takes a late saved name without extending its lifetime`, async t => {
+    const { create, rename, selection, doc, saved, tick } = trayScenario(t);
+    const notice = await create('a'), { expires, change } = notice;
+    const toast = doc.body.querySelector('.kept-dossier-toast'), button = toast.querySelector('button');
+    const status = toast.querySelector('[role=status]');
+    tick(1000);
+    if (pause === 'focusin') button.focus();
+    toast.listeners[pause]();
+    tick(6000);
+    await rename('a', 'Alder');
+    assert.equal(status.textContent, 'Made folder “Alder”');
+    assert.equal(notice.words, status.textContent);
+    assert.equal(selection.undoNotice, notice);
+    assert.equal(notice.expires, expires);
+    assert.equal(saved(), null, 'tab recovery has expired');
+    assert.equal(doc.body.querySelector('button'), button);
+    if (pause === 'focusin') {
+      assert.equal(doc.activeElement, button);
+      let target;
+      selection.undo = value => { target = value; };
+      button.onclick();
+      assert.equal(target, change);
+      assert.equal(selection.undoNotice, null);
+    } else {
+      toast.listeners.pointerleave();
+      tick(4999);
+      assert.ok(button.isConnected);
+      tick(1);
+    }
+    assert.equal(button.isConnected, false);
+    assert.ok(!notice.status);
+    assert.equal(saved(), null);
+  });
+}
+
+test('a late saved name cannot revive a dismissed or timed-out creation Undo', async t => {
+  const { create, rename, selection, doc, saved, tick } = trayScenario(t);
+  for (const id of ['dismissed', 'expired']) {
+    const notice = await create(id), status = doc.body.querySelector('[role=status]');
+    if (id === 'dismissed') selection.dismissUndo();
+    tick(7000);
+    assert.ok(!notice.status);
+    await rename(id, 'Alder');
+    assert.equal(status.textContent, 'Made folder “New folder”');
+    assert.equal(doc.body.querySelector('.kept-dossier-toast'), null);
+    assert.equal(saved(), null);
+  }
+});
+
+test('a creation Undo waiting for room shows the saved name when the tray admits it', async t => {
+  const { create, rename, selection, doc, saved, tick } = trayScenario(t);
+  const blockers = Array.from({ length: 3 }, () => mountToast(doc, doc.createElement('div'), { persistent: true }));
+  const notice = await create('a'), { expires } = notice;
+  tick(7000);
+  await rename('a', 'Alder');
+  assert.equal(doc.body.querySelector('.kept-dossier-toast'), null);
+  blockers.shift().dismiss();
+  assert.equal(doc.body.querySelector('[role=status]').textContent, 'Made folder “Alder”');
+  assert.equal(notice.expires, expires);
+  assert.equal(saved(), null);
+  selection.dismissUndo();
+  for (const blocker of blockers) blocker.dismiss();
 });

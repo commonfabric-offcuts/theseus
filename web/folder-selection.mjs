@@ -1159,10 +1159,11 @@ export class FolderSelection {
     }
     if (mode === 'rename') {
       // Only the receipt for this creation can relabel its original Undo.
-      // Remounting would reset the tray clock and replace the focused button.
+      // The tray can pause or queue Undo past the tab recovery deadline.
+      // Its removal callback clears status when the offer is gone.
       const notice = this.undoNotice;
       if (creationId && notice?.change?.operationId === creationId &&
-          notice.change.outcome.id === outcome.id && notice.expires > Date.now()) {
+          notice.change.outcome.id === outcome.id && (notice.status || notice.expires > Date.now())) {
         notice.words = madeFolder(result.folder.name, notice.creationDetail);
         if (notice.status) notice.status.textContent = notice.words;
       }
