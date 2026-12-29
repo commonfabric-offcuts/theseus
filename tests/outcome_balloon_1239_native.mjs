@@ -138,9 +138,10 @@ try {
       await open(name.locator('.ol-title'));
       await navigated(facts.conversation);
       await toggleState(true);
+      await wide.locator('a[data-topic-id="wide-topic"] .rail-need').waitFor();
       await expandedBadge.waitFor();
-      assert.equal(await expandedBadge.textContent(), '2 Asks');
-      assert.equal(await expandedBadge.getAttribute('title'), '2 Asks waiting on you');
+      assert.equal(await expandedBadge.textContent(), 'Ask');
+      assert.equal(await expandedBadge.getAttribute('title'), '1 Ask waiting on you');
       assert.equal(await badge.count(), 0);
       summary.openedFromChild = true;
 

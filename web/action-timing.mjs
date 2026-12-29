@@ -660,8 +660,12 @@ export class TopicOpeningTiming {
     this.scriptUrl = scriptUrl;
   }
 
-  cardsShown() {
-    this.firstCard ??= new Promise(resolve => this.paint(() => this.paint(() => resolve(this.clock()))));
+  cardsShown(topicId) {
+    this.firstCard ??= new Promise(resolve => this.paint(() => this.paint(() => {
+      const at = this.clock();
+      if (topicId) globalThis[Symbol.for('theseus.dossierMilestone')]?.(topicId, 'first_card', this.start, at);
+      resolve(at);
+    })));
   }
 
   burstAnswered() { this.burstTime ??= this.clock(); }
@@ -681,6 +685,7 @@ export class TopicOpeningTiming {
     if (this.finished) return;
     this.finished = true;
     const ready = this.clock();
+    if (!outcome && topicId) globalThis[Symbol.for('theseus.dossierMilestone')]?.(topicId, 'ready', this.start, ready);
     const stars = starsStarted ? this.settleStars(starsStarted, starsCurrent) : null;
     const publish = async () => {
       if (!current()) return;

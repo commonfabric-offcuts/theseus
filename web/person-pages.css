@@ -159,14 +159,18 @@ body[data-person-page] #messages > .wh-topic .wh-first { display:none }
 /* A DM has no dossier count or rename pencil to reserve space for. */
 body[data-person-page]:has(#messages[data-direct]) .topic-title-area > #topic-title { max-inline-size:100% }
 
+/* Private transcripts and Chat dossiers use the same bubble palette. */
+#messages {
+  --dm-own: #3d7a62;
+  --dm-own-text: white;
+  --dm-peer: #262628;
+  --dm-text: var(--ink);
+}
+
 /* A private transcript flows forward. Keep the registered composer beside
    the messages so its drafts and uploads survive switches between tabs. */
 #messages[data-direct] {
-  --dm-own: #3d7a62;
-  --dm-own-text: white;
   --dm-badge-gap: 3px;
-  --dm-peer: #262628;
-  --dm-text: var(--ink);
   --dm-width: 68%;
   display: flex;
   flex-direction: column;
@@ -181,9 +185,9 @@ body[data-person-page]:has(#messages[data-direct]) .topic-title-area > #topic-ti
   overflow-anchor: none;
 }
 @media (prefers-color-scheme: light) {
-  :root:not([data-look]) #messages[data-direct] { --dm-peer: #e9e9eb }
+  :root:not([data-look]) #messages { --dm-peer: #e9e9eb }
 }
-:root[data-look=paper] #messages[data-direct] { --dm-peer: #e9e9eb; --dm-text: #111 }
+:root[data-look=paper] #messages { --dm-peer: #e9e9eb; --dm-text: #111 }
 body[data-person-tab=messages]:has(#messages[data-direct]) :is(#things[data-person],.open-dossiers-count),
 body[data-person-page]:not([data-person-tab=messages]) #messages[data-direct],
 body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-pins, .feed-filters, #agent-coordination-show),

@@ -8,7 +8,7 @@ export const capture785 = `(()=>{const candidates=[...document.querySelectorAll(
  let range=null;if(b.top<0&&text?.nodeType===3&&e.contains(text)){range=document.createRange();range.setStart(text,offset);range.setEnd(text,Math.min(text.length,offset+1));if(!range.getClientRects().length)range=null}
  window.__reading785={e,range,text:range?text:null,offset:range?offset:null,words:range?text.data:null};return {id:e.dataset.id,top:range?range.getBoundingClientRect().top:b.top,cardTop:b.top,words:range?text.data:null,offset:range?offset:null,y:scrollY}})()`;
 export const read785 = `(()=>{const a=window.__reading785;if(!a)return null;return {id:a.e.dataset.id,connected:a.e.isConnected,top:a.range?a.range.getBoundingClientRect().top:a.e.getBoundingClientRect().top,cardTop:a.e.getBoundingClientRect().top,words:a.text?.data??null,offset:a.offset,y:scrollY}})()`;
-export const pill785 = String.raw`(()=>{const e=document.querySelector('.new-above');if(!e||e.hidden)return null;const r=e.getBoundingClientRect(),m=document.querySelector('#messages').getBoundingClientRect(),s=getComputedStyle(e),colour=s.backgroundColor,rgba=colour.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)$/);return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width,height:r.height,centre:(r.left+r.right)/2,columnCentre:(m.left+m.right)/2,inlineLeft:parseFloat(e.style.left),supports:CSS.supports('left','anchor(--message-column center)'),opacity:Number(s.opacity),alpha:rgba?Number(rgba[1]):colour==='transparent'?0:1,shadow:s.boxShadow,transform:s.transform,text:e.textContent,hit:e.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)),viewport:innerWidth,coarse:matchMedia('(pointer:coarse)').matches}})()`;
+export const pill785 = String.raw`(()=>{const e=document.querySelector('.new-above');if(!e||e.hidden)return null;const bar=document.querySelector('.topic-header-bar:is([data-phone],[data-pinned]):not([hidden])'),r=e.getBoundingClientRect(),m=document.querySelector('#messages').getBoundingClientRect(),s=getComputedStyle(e),colour=s.backgroundColor,rgba=colour.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)$/);return {headerBottom:bar?.getBoundingClientRect().bottom??0,phoneBar:bar?.hasAttribute('data-phone')??false,top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width,height:r.height,centre:(r.left+r.right)/2,columnCentre:(m.left+m.right)/2,inlineLeft:parseFloat(e.style.left),supports:CSS.supports('left','anchor(--message-column center)'),opacity:Number(s.opacity),alpha:rgba?Number(rgba[1]):colour==='transparent'?0:1,shadow:s.boxShadow,transform:s.transform,text:e.textContent,hit:e.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)),viewport:innerWidth,coarse:matchMedia('(pointer:coarse)').matches}})()`;
 export const frames785 = `new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))`;
 export function held785(before, after) {
  assert.equal(after?.connected,true,'real reading anchor remains connected');
@@ -19,7 +19,8 @@ export function held785(before, after) {
 }
 export function solid785(p,{fallback=false}={}) {
  assert.ok(p,'New above is offered');
- assert.ok(Math.abs(p.top-12)<=T785.pillTopPx,'pill top is 12px within pillTopPx=1');
+ const gap=p.phoneBar?8:12;
+ assert.ok(Math.abs(p.top-p.headerBottom-gap)<=T785.pillTopPx,'pill top clears the drawn edge by '+gap+'px within pillTopPx=1');
  assert.ok(p.left>=-T785.viewportClipPx&&p.right<=p.viewport+T785.viewportClipPx,'whole pill fits viewport within viewportClipPx=1');
  if (!fallback&&p.supports) assert.ok(Math.abs(p.centre-p.columnCentre)<=T785.columnCentrePx,'pill centred on message column within columnCentrePx=1');
  else assert.ok(Math.abs(p.left-p.inlineLeft)<=T785.columnCentrePx,'unsupported CSS retains old inline left edge');
@@ -83,7 +84,6 @@ Object.assign(expressions785,{
    }
    return card.contains(document.elementFromPoint(x,y))?{x,y}:null;
  })()`,
- headerBottom:`document.querySelector('.topic-header-bar[data-pinned]')?.getBoundingClientRect().bottom??0`,
  readerWords:`document.querySelector('#reader[open] #source-body')?.textContent??null`,
  // WebKit has no lexical debugger. Observe the actual page requests on both
  // engines, without changing their answers or approximating a cursor from DOM.

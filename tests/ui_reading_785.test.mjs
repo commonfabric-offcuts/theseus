@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { held785, solid785, capture785, read785, pill785, rect785, frames785, allExpressions785, expressions785, staleInit785 } from './reading_785_oracle.mjs';
-import { reading785Checks, names785, withRestored785, dossierCursor785, nextDossierRoot785, runtimeSolid785, moreLanding785, dossierOrder785, withDiagnostics785 } from './reading_785_native.mjs';
+import { reading785Checks, names785, withRestored785, dossierCursor785, nextDossierRoot785, moreLanding785, dossierOrder785, withDiagnostics785 } from './reading_785_native.mjs';
 import { seedMessage } from './posting_seed.mjs';
 import { readingChecks } from './topic_reading_native.mjs';
 import { traceInit785, sourceProbes785, installTrace785, traceBegin785, traceMark785, traceReceipt785, traceRead785, frontier785, landing785, settlement785, TRACE_LIMIT785, SETTLEMENT_FRAMES785, wheelSettlement785 } from './reading_785_trace.mjs';
@@ -46,6 +46,23 @@ function model(s=source) {
     for(const f of events.get(target+':'+kind)??[])f(input);
   },flush:()=>{for(const id of [...frames.keys()]){const callback=frames.get(id);frames.delete(id);callback?.();}}};
 }
+test('1907 the first whole reply owns the Chat switch paint and keeps its position', () => {
+  const m = model(), reply = m.nodes[1];
+  m.document.querySelectorAll = () => [];
+  m.context.readingFeedTop = () => 0;
+  m.context.getComputedStyle = () => ({ visibility: 'visible' });
+  const top = reply.getBoundingClientRect().top;
+  const held = () => vm.runInContext('heldReadingCard', m.context);
+  for (let n = 0; n < 2; n++) {
+    m.api.keepListAnchor(() => {
+      assert.equal(held(), reply);
+      reply.y += 35;
+    }, null, { chatChange: true });
+    assert.equal(reply.getBoundingClientRect().top, top);
+    assert.equal(held(), null);
+  }
+});
+
 function holdControl(s) {const m=model(s),held=m.nodes[0],before=held.getBoundingClientRect().top,saved=m.api.captureListAnchor();m.record(saved,135);m.api.restoreListAnchor(saved);assert.equal(held.getBoundingClientRect().top,before,'actual source absorbs 135px displacement');}
 test('item 785 source geometry: repaint height changes hold real identity and successor',()=>{
  holdControl(source);const m=model(),saved=m.api.captureListAnchor(),successor=m.nodes[1],before=successor.getBoundingClientRect().top;m.nodes[0].hidden=true;m.record(saved,70);m.api.restoreListAnchor(saved);assert.equal(successor.getBoundingClientRect().top,before,'1335: first surviving successor retains its own viewport position');
@@ -183,7 +200,7 @@ test('item 785 exact generated expressions compile and execute with escaped iden
  const ctx=vm.createContext({window:{},document:{querySelectorAll:()=>[e],querySelector:()=>e,caretPositionFromPoint:()=>null},innerWidth:600,scrollY:0,requestAnimationFrame:f=>f()});
  const before=vm.runInContext(capture785,ctx);const after=vm.runInContext(read785,ctx);held785(before,after);assert.equal(before.id,e.dataset.id);assert.equal(vm.runInContext(rect785('escaped"\\\n'),ctx).top,40);await vm.runInContext(frames785,ctx);
  const pill={getBoundingClientRect:()=>({top:12,bottom:48,left:160,right:280,width:120,height:36}),hidden:false,style:{left:'20px'},textContent:'New above · 1 ↑',contains:()=>true};
- ctx.document.querySelector=s=>s==='.new-above'?pill:e;ctx.document.elementFromPoint=()=>pill;ctx.getComputedStyle=()=>({backgroundColor:'rgb(4, 5, 6)',opacity:'1',boxShadow:'0px 4px 16px rgba(0, 0, 0, 0.18)',transform:'matrix(1,0,0,1,-60,0)'});ctx.CSS={supports:()=>true};ctx.matchMedia=()=>({matches:false});solid785(vm.runInContext(pill785,ctx));
+ ctx.document.querySelector=s=>s==='.new-above'?pill:s==='#messages'?e:null;ctx.document.elementFromPoint=()=>pill;ctx.getComputedStyle=()=>({backgroundColor:'rgb(4, 5, 6)',opacity:'1',boxShadow:'0px 4px 16px rgba(0, 0, 0, 0.18)',transform:'matrix(1,0,0,1,-60,0)'});ctx.CSS={supports:()=>true};ctx.matchMedia=()=>({matches:false});solid785(vm.runInContext(pill785,ctx));
  // Instrument corruption uses the very same assertion called by native cases.
  for(const change of [{top:48},{id:'wrong real anchor'},{offset:3},{words:'wrong writing'}])assert.throws(()=>held785(before,{...after,...change}),{name:'AssertionError'});
  const good=vm.runInContext(pill785,ctx);for(const change of [{top:0},{centre:good.centre+8},{alpha:0.5},{shadow:'none'},{left:-8}])assert.throws(()=>solid785({...good,...change}),{name:'AssertionError'});
@@ -252,7 +269,7 @@ test('item 785 event label survives a separately named mutant phase',()=>{
 
 function pillContext785(colour) {
  const pill={hidden:false,style:{left:'160px'},textContent:'New above · 1 ↑',contains:()=>true,getBoundingClientRect:()=>({top:12,bottom:48,left:160,right:280,width:120,height:36})};
- return vm.createContext({document:{querySelector:()=>pill,elementFromPoint:()=>pill},getComputedStyle:()=>({backgroundColor:colour,opacity:'1',boxShadow:'0 4px 16px rgba(0,0,0,.18)',transform:'none'}),CSS:{supports:()=>true},matchMedia:()=>({matches:false}),innerWidth:600});
+ return vm.createContext({document:{querySelector:s=>s==='.new-above'||s==='#messages'?pill:null,elementFromPoint:()=>pill},getComputedStyle:()=>({backgroundColor:colour,opacity:'1',boxShadow:'0 4px 16px rgba(0,0,0,.18)',transform:'none'}),CSS:{supports:()=>true},matchMedia:()=>({matches:false}),innerWidth:600});
 }
 test('item 785 exact generated pill expression reads rgba alpha and solid/transparent/translucent surfaces',()=>{
  const cases=[['rgba(4, 5, 6, 0)',0],['rgba(4, 5, 6, 0.5)',0.5],['rgba(4, 5, 6, 1)',1],['transparent',0],['rgb(4, 5, 6)',1]];
@@ -321,8 +338,19 @@ test('item 785 the second press uses the stored dossier cursor and admits a fres
 test('item 785 measures the same 12px New above gap with and without a pinned topic bar',()=>{
  const pill=vm.runInContext(pill785,pillContext785('rgb(4, 5, 6)'));
  for(const headerBottom of [0,48]){
-  runtimeSolid785({...pill,headerBottom,top:headerBottom+12});
-  for(const gap of [0,10,14])assert.throws(()=>runtimeSolid785({...pill,headerBottom,top:headerBottom+gap}),/pill top/);
+  solid785({...pill,headerBottom,top:headerBottom+12});
+  for(const gap of [0,8,10,14])assert.throws(()=>solid785({...pill,headerBottom,top:headerBottom+gap}),/pill top/);
+ }
+});
+
+test('New above clears the phone bar by 8px as it scrolls and pins',()=>{
+ for(const bottom of [48,293.5]){
+  const ctx=pillContext785('rgb(4, 5, 6)'),select=ctx.document.querySelector;
+  const bar={hasAttribute:name=>name==='data-phone',getBoundingClientRect:()=>({bottom})};
+  ctx.document.querySelector=s=>s.startsWith('.topic-header-bar')?bar:select(s);
+  const pill=vm.runInContext(pill785,ctx);
+  solid785({...pill,top:bottom+8});
+  for(const top of [12,bottom,bottom+6,bottom+10,bottom+12])assert.throws(()=>solid785({...pill,top}),/pill top/);
  }
 });
 

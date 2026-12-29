@@ -1,6 +1,7 @@
 import { withReaderArchive } from './fixtures/reader_archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { startAnswerFeedback, finishAnswerFeedback } from '../web/answer-feedback.mjs';
 import { OutlineRail, Opened } from '../web/outline-rail.mjs';
 import { TopicPages, TopicRail, landsOnUnread, paintUnread } from '../web/topic-navigation.mjs';
 import { RailRenameClick } from '../web/rail-rename.mjs';
@@ -17,6 +18,7 @@ function fixture(t, { phone = false, expanded = true, items = null } = {}) {
     node.contains = other => node === other || [...node.descendants()].includes(other);
     let words = '';
     Object.defineProperties(node, {
+      parentElement: { get: () => node.parent },
       firstChild: { get: () => node.children[0] ?? null },
       lastChild: { get: () => node.children.at(-1) ?? null },
       textContent: { get: () => words, set: value => { words = String(value); node.replaceChildren(); } },
@@ -297,4 +299,228 @@ test('1568 a read Ask on a folded outcome keeps a pip and a gold count independe
   assert.equal(f.outcome.unreadMark.querySelector('.rail-need').getAttribute('title'), '1 Ask waiting on you');
   assert.equal(f.rail.newCount.textContent, '1');
   assert.equal(f.rail.waitingCount.textContent, '1');
+});
+
+function badgeFixture(t, total, phone = false) {
+  const waits = questions => ({ questions, to_accept: 0 });
+  const f = fixture(t, { phone, items: [{ id: 'w1', title: 'Trips', unread: 2, addressed: 1, wait_counts: waits(total) }] });
+  const { rail, outcome } = f, root = rail.ownRail(outcome);
+  const topic = (id, n, extra) => ({ id, title: id, workspace_id: 'w1', list_position: 1, wait_counts: waits(n), ...extra });
+  const page = (items, extra) => ({ instance_id: '1164-fixture', items, next_cursor: null, ...extra });
+  const check = (n, header = total) => {
+    const { waitingBadge, balloon } = outcome;
+    const title = n === 1 ? '1 Ask waiting on you' : n + ' Asks waiting on you';
+    assert.equal(waitingBadge.hidden, !n);
+    assert.equal(waitingBadge.textContent, !n ? '' : n === 1 ? 'Ask' : n + ' Asks');
+    assert.equal(waitingBadge.getAttribute('title'), n ? title : null);
+    assert.equal(balloon.getAttribute('aria-label'), 'Trips, its page' + (n ? ', ' + title : ''));
+    assert.equal(rail.waitingCount.textContent, String(header));
+    assert.deepEqual(f.reads, []);
+  };
+  return { ...f, root, topic, page, check };
+}
+
+for (const phone of [false, true]) test('2056 only drawn topic Asks leave the open outcome total on ' + (phone ? 'phone' : 'desktop'), t => {
+  const { rail, root, outcome, topic, page, check } = badgeFixture(t, 2, phone);
+  const one = topic('a', 1, { unread: 2 }), two = topic('b', 1, { list_position: 0 });
+  for (let pass = 0; pass < 2; pass++) {
+    root.pages.accept(page([one], { next_cursor: '0:1:a' }));
+    root.paint();
+    check(1); // A topic on a later page still counts.
+    root.pages.accept(page([two]), root.pages.next);
+    root.paint();
+    assert.equal(outcome.topics.querySelectorAll('.rail-need').length, 2);
+    check(0);
+    rail.filter = 'new'; rail.paint(); check(1); // The read Ask is filtered out.
+    rail.filter = 'waiting'; rail.paint(); check(0);
+    rail.filter = null; rail.setOpen(outcome, false);
+    assert.equal(outcome.unreadMark.querySelector('.rail-need').textContent, '2 Asks');
+    assert.equal(outcome.waitingBadge.hidden, true);
+    rail.setOpen(outcome, true, { load: false }); check(0);
+    root.pages.accept(page([])); root.paint(); check(2);
+  }
+});
+
+test('2056 a folded parent hides its nested topic but an open alias still counts it once', t => {
+  const { rail, root, outcome, topic, page, check } = badgeFixture(t, 4);
+  const { folders } = outcome;
+  rail.refreshFolders = () => {};
+  folders.load = folders.createActions = () => {};
+  const tree = [{ id: 'parent', parent_id: null }, { id: 'child', parent_id: 'parent' }, { id: 'alias', parent_id: null }]
+    .map(folder => ({ ...folder, name: folder.id }));
+  root.pages.accept(page([], { folders: tree }));
+  root.paint();
+  const [parent, child, alias] = [...folders.rows.values()];
+  folders.counts = new Map([['parent', { wait_counts: { questions: 2, to_accept: 0 } }]]);
+  folders.paint();
+  for (const folder of [child, alias]) {
+    folder.rail = rail.folderRail(outcome, folder);
+    folder.rail.pages.accept(page([topic('a', 2, { home: 'child', aliases: ['alias'] })]));
+    folder.rail.paint();
+  }
+  folders.setOpen(child, true);
+  for (let pass = 0; pass < 2; pass++) {
+    check(4);
+    folders.setOpen(parent, true); check(2);
+    folders.setOpen(alias, true); check(2);
+    folders.setOpen(parent, false); check(2);
+    folders.setOpen(alias, false); check(4);
+    assert.equal(parent.marks.querySelector('.rail-need').textContent, '2 Asks');
+  }
+});
+
+test('2056 hidden groups, withheld rows, direct replies and Conversation leave their Asks on the outcome', t => {
+  const { rail, root, outcome, topic, page, check } = badgeFixture(t, 3);
+  const done = root.lists.find(list => list.name === 'done');
+  done.pages.accept(page([topic('done', 1, { state: 'done', unread: 1 })]));
+  const reply = topic('reply', 0, { unread: 1, rail_badges: { asks: 0, replies: 2, oldest_reply_id: 'm', oldest_reply_topic_id: 'reply' } });
+  root.pages.accept(page([reply, topic('a', 1)], { conversation_topic: topic('chat', 1, { kind: 'conversation' }) }));
+  root.paint();
+  const link = root.links.get('a');
+  for (let pass = 0; pass < 2; pass++) {
+    check(2);
+    done.details.open = true; root.paint(); check(1);
+    rail.filter = 'new'; rail.paint(); check(3);
+    rail.filter = null; rail.paint(); check(1);
+    done.details.open = false; root.paint(); check(2);
+    outcome.fold.foldNode(link); outcome.fold.afterMeasure(); check(3);
+    outcome.fold.unfoldNode(link); outcome.fold.afterMeasure(); check(2);
+  }
+});
+
+test('2056 answering a visible Ask leaves the unseen one counted until its row loads', t => {
+  const { doc, rail, root, outcome, topic, page, check } = badgeFixture(t, 2);
+  const current = topic('a', 1, { asks: [{ message_id: 'ask', actor_id: 'reader' }] });
+  rail.handles.topic = current;
+  rail.handles.askDossier = () => ({ root: 'dossier' });
+  root.pages.accept(page([current])); root.paint(); check(1);
+  for (let pass = 0; pass < 2; pass++) {
+    const record = startAnswerFeedback(doc, 'ask', 'reader', 1, 0);
+    rail.paintWaitingCount();
+    assert.equal(rail.waitingCount.textContent, '1');
+    assert.equal(outcome.waitingBadge.textContent, 'Ask');
+    finishAnswerFeedback(record, 'refused');
+    rail.paintWaitingCount(); check(1);
+  }
+});
+
+for (const remaining of [0, 1]) {
+  test('2056 failed alias reopen keeps the Conversation Ask when home drops to ' + remaining,
+    t => failedAliasReopen(t, remaining, false));
+  test('2056 renaming before a failed alias reopen preserves the Conversation Ask when home drops to ' + remaining,
+    t => failedAliasReopen(t, remaining, true));
+  test('2056 a visit holding the previous topic through a partial refresh preserves the Conversation Ask at ' + remaining,
+    async t => {
+      const { rail, root, outcome, topic, page, check, tree, row, home, open } = aliasFixture(t, remaining);
+      await open(true);
+      home(remaining);
+      rail.handles.topic = row(remaining);
+      root.updateCurrent(rail.handles.topic);
+      rail.renameTopicShown(outcome, { topic_id: 'a', title: 'Renamed', version: 2 });
+      root.paintActorNames();
+      rail.paintWaitingCount();
+      check(1, remaining + 1);
+
+      // A partial answer can omit the old selection without settling its
+      // absence. Its held home row still outranks the older, visible alias.
+      const next = topic('b', 0, { home: null, aliases: [], list_position: 2 });
+      const tail = topic('c', 0, { home: null, aliases: [], list_position: 0 });
+      rail.startTopicVisit(outcome, next.id);
+      assert.equal(root.visitPrevious?.title, 'Renamed');
+      root.updateCurrent(next);
+      root.read = async () => page([next, tail], { folders: tree, next_cursor: '0:0:c',
+        conversation_topic: topic('chat', 1, { kind: 'conversation' }) });
+      for (let pass = 0; pass < 2; pass++) {
+        assert.equal(await root.load(false, true), true);
+        assert.equal(root.pages.loaded.has('a'), false);
+        assert.equal(outcome.topics.querySelectorAll('a[data-topic-id]').filter(link => link.dataset.topicId === 'a').length, 2);
+        check(1, remaining + 1);
+      }
+      outcome.fold.invalidate = () => {}; // No layout scheduler in the fixture.
+      rail.finishTopicVisit();
+      assert.equal(root.visitPrevious, null);
+    });
+}
+
+function aliasFixture(t, remaining) {
+  const fixture = badgeFixture(t, remaining + 2);
+  const { rail, root, outcome, topic, page, data } = fixture;
+  const { folders } = outcome;
+  rail.refreshFolders = () => {};
+  folders.createActions = () => {};
+  const tree = [{ id: 'alias', name: 'Also', parent_id: null }];
+  const row = n => topic('a', n, { version: 1, home: null, aliases: ['alias'] });
+  const home = n => {
+    root.pages.accept(page([row(n)], { folders: tree, conversation_topic: topic('chat', 1, { kind: 'conversation' }) }));
+    root.paint();
+    data[0] = { ...data[0], wait_counts: { questions: n + 1, to_accept: 0 } };
+    rail.paint();
+  };
+  home(remaining + 1);
+  const alias = folders.rows.get('alias');
+  alias.rail = rail.folderRail(outcome, alias);
+  let fail = false;
+  alias.rail.read = async () => {
+    if (fail) throw Error('Failed reopen.');
+    return page([{ ...row(remaining + 1), unread: 1 }]);
+  };
+  const open = async success => {
+    fail = !success;
+    folders.setOpen(alias, true);
+    assert.equal(await alias.rail.loading, success);
+    assert.equal(alias.rail.retry.hidden, success);
+  };
+  return { ...fixture, tree, row, home, alias, open };
+}
+
+async function failedAliasReopen(t, remaining, rename) {
+  const { rail, root, outcome, topic, check, row, home, alias, open } = aliasFixture(t, remaining);
+  const { folders } = outcome;
+  for (let pass = 0; pass < 2; pass++) {
+    await open(true);
+    check(1);
+    folders.setOpen(alias, false);
+    home(remaining);
+    check(1, remaining + 1);
+    // With no list watermark the earlier alias in the DOM must still lose
+    // to a newer home count, even when a rename replaces both loaded rows.
+    if (rename) {
+      for (const list of [root, alias.rail]) list.updateCurrent(row(remaining));
+      rail.renameTopicShown(outcome, { topic_id: 'a', title: 'Renamed', version: 2 });
+      for (const list of [root, alias.rail]) {
+        assert.equal(list.pages.loaded.get('a').title, 'Renamed');
+        list.updateCurrent(topic('b', 0, { home: null, aliases: [] }));
+      }
+    }
+    await open(false);
+    const copies = outcome.topics.querySelectorAll('a[data-topic-id]').filter(link => link.dataset.topicId === 'a');
+    assert.equal(copies[0] === alias.rail.links.get('a') && copies[1] === root.links.get('a'), true);
+    assert.equal(alias.rail.links.get('a').querySelector('.rail-need').textContent, remaining ? '2 Asks' : 'Ask');
+    check(1, remaining + 1);
+    alias.rail.paint(); // A repaint of retained data is not a fresh read.
+    rail.filter = 'new'; rail.paint(); check(1, remaining + 1);
+    rail.filter = null;
+    folders.setOpen(alias, false);
+    home(remaining + 1);
+  }
+}
+
+test('2056 a fresh alias can raise or lower the count despite a later paint of older home data', t => {
+  const { rail, root, outcome, topic, page, check } = badgeFixture(t, 3);
+  const { folders } = outcome;
+  rail.refreshFolders = () => {};
+  folders.load = folders.createActions = () => {};
+  const tree = [{ id: 'alias', name: 'Also', parent_id: null }];
+  const copy = (n, version) => page([topic('a', n, { home: null, aliases: ['alias'] })], { folders: tree, commit_seq: version });
+  root.pages.accept(copy(0, 2)); root.paint();
+  const alias = folders.rows.get('alias');
+  alias.rail = rail.folderRail(outcome, alias);
+  folders.setOpen(alias, true);
+  for (const version of [3, 6]) {
+    alias.rail.pages.accept(copy(2, version)); alias.rail.paint(); check(1);
+    root.pages.accept(copy(0, version - 1)); root.paint(); check(1);
+    alias.rail.pages.accept(copy(1, version + 1)); alias.rail.paint(); check(2);
+    root.pages.accept(copy(2, version)); root.paint(); check(2);
+    root.pages.accept(copy(0, version + 2)); root.paint(); check(3);
+  }
 });

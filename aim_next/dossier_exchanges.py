@@ -298,7 +298,7 @@ def _dossier(store, db, actor, topic, root, *, for_feed=False, cache_pass=None):
     return snapshot
 
 
-def page(store, db, actor, topic, root, before, limit, *, layout=False):
+def page(store, db, actor, topic, root, before, limit, *, layout=False, bounds=None):
     members, *projection = _dossier(store, db, actor, topic, root)
     if layout and before is None and len(members) < LIMITS["page_max"] and _can_group(projection[1]):
         limit = len(members) + 2
@@ -306,6 +306,8 @@ def page(store, db, actor, topic, root, before, limit, *, layout=False):
     head = [root] if before is None else []
     take = limit - len(head)
     window = members[max(last - take, 0):last]
+    if bounds is not None:
+        bounds.update(total=len(members), end=last)
     return head + [identity for _, identity in reversed(window)], projection, limit - 1
 
 
@@ -349,7 +351,7 @@ def _eligible(db, actor, root):
         """, {"actor": actor, "root": root}).fetchone() is not None
 
 
-def feed_layouts(store, db, actor, topic, roots, preview_ids, attention_ids, row_limit, *, cache_pass=None):
+def feed_layouts(store, db, actor, topic, roots, preview_ids, attention_ids, row_limit, *, cache_pass=None, include=None):
     """Use spare rows in this feed page for complete, eligible dossiers."""
     if not roots or not _has_labels(db):
         return {}
@@ -359,7 +361,7 @@ def feed_layouts(store, db, actor, topic, roots, preview_ids, attention_ids, row
     for root in roots:
         if remaining <= 0:
             break
-        if not _eligible(db, actor, root):
+        if not _eligible(db, actor, root) or (include is not None and not include(root)):
             continue
         snapshot = _dossier(store, db, actor, topic, root, for_feed=True, cache_pass=cache_pass)
         if snapshot is None or len(snapshot[0]) >= LIMITS["page_max"]:
