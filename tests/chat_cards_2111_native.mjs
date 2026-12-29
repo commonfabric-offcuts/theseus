@@ -217,8 +217,11 @@ async function checkFolds(facts, width) {
   const result = { name, errors: [] };
   report.folds.push(result);
   const { ids } = await seed(facts, name, true);
+  // Keep the fixture's real timestamps, but show them at 11 AM or 11 PM.
+  // The widest hour must still leave room for the first few letters.
+  const east = 11 - new Date().getUTCHours() % 12;
   const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: true,
-    isMobile: true, colorScheme: 'light', reducedMotion: 'reduce' });
+    isMobile: true, colorScheme: 'light', reducedMotion: 'reduce', timezoneId: east ? 'Etc/GMT-' + east : 'UTC' });
   page.setDefaultTimeout(6500);
   page.on('pageerror', e => result.errors.push(e.message));
   const card = id => page.locator('#messages .message-card[data-id="' + id + '"]');
@@ -238,8 +241,9 @@ async function checkFolds(facts, width) {
         range.selectNodeContents(el.querySelector('.message-folded .folded-words').lastChild);
         return { card: el.getBoundingClientRect().toJSON(), sender: box('.folded-author'), words: box('.folded-words'),
           image: box('.fold-picture'), thumb: box('.folded-thumb'), start: range.getBoundingClientRect().left,
-          face: el.dataset.chatFace };
+          time: el.querySelector('.message-folded .reply-echo-marker')?.dataset.words, face: el.dataset.chatFace };
       });
+      assert.match(result[key].time, /\d\d:\d\d/);
     }
     await page.screenshot({ path: join(out, name + '.png') });
     if (!before) {
@@ -248,10 +252,11 @@ async function checkFolds(facts, width) {
         assert.ok(row.thumb.width >= 44 && row.thumb.height >= 44);
         for (const part of [row.sender, row.words, row.thumb, ...(row.image ? [row.image] : [])]) {
           assert.ok(part.left >= row.card.left && part.right <= row.card.right && part.width > 0);
+          assert.ok(part.top >= row.card.top && part.bottom <= row.card.bottom && part.height > 0);
         }
       }
       assert.ok(result.photo.image.width >= 22 && result.photo.image.height >= 22);
-      assert.ok(result.text.words.right - result.text.start >= 36, 'room for preview words after the time');
+      assert.ok(result.text.words.right - result.text.start >= 30, 'room for “Bri…” after the two-digit hour');
       const [response] = await Promise.all([page.waitForResponse(r => new URL(r.url()).pathname === '/api/command'
         && r.request().postDataJSON()?.kind === 'message.thumb'), thumb.tap()]);
       assert.equal(response.request().postDataJSON().target.message_id, ids.photo);
