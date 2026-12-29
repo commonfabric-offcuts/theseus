@@ -52,9 +52,13 @@ export function movingDossiers(rows) {
   return { moving: arrivals.concat(working), more };
 }
 
+const expansionRequests = new WeakMap();
+
 export function movingList(section, { node, link, current, openDock, more, visit, expand, failed, actions, body }) {
   const compact = Boolean(actions);
   const summaryToggle = compact ? actions.querySelector('.wh-show-all') ?? node('button', 'wh-show-all') : null;
+  // A fresh section takes over the mounted button without waiting for an old read.
+  if (summaryToggle && expansionRequests.delete(summaryToggle)) summaryToggle.disabled = false;
   let signature, expandedAt, boundedRows;
   const paint = rows => {
     // The Dock timer can finish after Show all, for the very commit whose
@@ -111,7 +115,10 @@ export function movingList(section, { node, link, current, openDock, more, visit
         let all = rows;
         if (paged) {
           const version = visit.rowVersion;
-          const valid = () => current() && show.isConnected && version === visit.rowVersion && !visit.pending;
+          const request = {};
+          expansionRequests.set(show, request);
+          const ownsRequest = () => expansionRequests.get(show) === request;
+          const valid = () => ownsRequest() && current() && show.isConnected && version === visit.rowVersion && !visit.pending;
           show.disabled = true;
           try {
             all = await expand(valid, true);
@@ -120,7 +127,10 @@ export function movingList(section, { node, link, current, openDock, more, visit
             if (valid()) failed(error);
             return;
           } finally {
-            show.disabled = false;
+            if (ownsRequest()) {
+              expansionRequests.delete(show);
+              show.disabled = false;
+            }
           }
         }
         visit.showAll = true;

@@ -159,6 +159,51 @@ test('2034 Show less collapses a paged phone Feed to the latest bounded rows', a
   assert.equal(action().text, 'Show all');
 });
 
+test('2034 a refreshed Show all owns its pagination while the old read settles', async () => {
+  const doc = miniDocument(), card = doc.byId('summary');
+  const node = (tag, className, textContent) => Object.assign(doc.createElement(tag), { className, textContent });
+  const actions = node('div', 'wh-moving-actions');
+  const body = node('div', 'wh-summary-body');
+  const visit = { rowVersion: 1 };
+  const pages = [];
+  const entries = Array.from({ length: 8 }, (_, i) => ({ root_id: 'm' + i, title: 'Report ' + i, stage: 'Working' }));
+  const partial = { total: 8, items: entries.slice(0, 7), more: 0, commit_seq: 1 };
+  const complete = { ...partial, items: entries, commit_seq: 2 };
+  card.append(actions, body);
+  const drawSection = rows => {
+    const section = node('section', 'wh-moving');
+    section.ownerDocument = doc;
+    body.replaceChildren(section);
+    const draw = movingList(section, { node, visit, actions, body, current: () => section.isConnected,
+      link: (id, text, style) => node('a', style, text),
+      expand: () => new Promise(resolve => pages.push(resolve)) });
+    draw(rows);
+    return draw;
+  };
+  drawSection(partial);
+  const toggle = actions.querySelector('.wh-show-all');
+  const oldRead = toggle.onclick();
+  assert.equal(toggle.disabled, true);
+
+  const draw = drawSection(complete);
+  assert.equal(actions.querySelector('.wh-show-all'), toggle);
+  assert.equal(toggle.disabled, false, 'a replacement list enables the reused toggle immediately');
+
+  draw({ ...partial, commit_seq: 3 });
+  const newRead = toggle.onclick();
+  assert.equal(toggle.disabled, true);
+  pages[0](complete);
+  await oldRead;
+  assert.equal(visit.showAll, undefined, 'the obsolete read cannot expand the current list');
+  assert.equal(toggle.disabled, true, 'the obsolete read cannot unlock the current request');
+
+  pages[1](complete);
+  await newRead;
+  assert.equal(toggle.disabled, false);
+  assert.equal(toggle.text, 'Show less');
+  assert.equal(body.querySelectorAll('.wh-moving-row').length, entries.length);
+});
+
 test('Feed coalesces Dock changes, drops stale pages and never repaints a retired visit', async () => {
   const reads = [], painted = [];
   const wheelhouse = new TopicWheelhouse({ topicId: 'a', bootstrap: { authority: {} }, current: feed => feed,
