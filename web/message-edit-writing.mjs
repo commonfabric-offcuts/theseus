@@ -442,7 +442,9 @@ export class MessageEditWriting {
   // operation first, and only an operation it does not know is sent again;
   // after a busy answer the same request goes again.
   async retry() {
-    if (this.closed || this.sending || !this.pending) return null;
+    // A second Reader shortcut can arrive before send() owns the request.
+    // The envelope must finish its device write (or receipt lookup) first.
+    if (this.closed || this.sending || this.state === 'saving' || !this.pending) return null;
     if (this.state === 'uncertain') {
       this.state = 'saving'; this.notify();
       let answer;
@@ -516,33 +518,33 @@ export class MessageEditWriting {
   close(after = null) {
     if (this.closed || this.deviceClosing) return this.deviceClosing;
     this.cancelDraft();
-    if (!this.over && this.images?.captures.size) {
-      const kept = Promise.allSettled([after, this.images.keepCaptures()]).then(() => { this.closed = true; });
-      return this.deviceClosing = this.store.close(kept);
-    }
-    const finish = () => {
+    // The Reader calls close() without an explicit release. Keep the lock
+    // through the last input and any file capture, even if either fails.
+    const capturing = !this.over && this.images?.captures.size ? this.images.keepCaptures() : null;
+    if (!capturing) {
       this.closed = true;
       this.images?.stop();
+    }
+    this.deviceClosing = Promise.allSettled([this.serial, after, capturing]).then(() => {
+      this.closed = true;
       return this.store.close?.();
-    };
-    // The save caller owns the result and journalError. Closing still waits
-    // for a failed write to settle before releasing the device store.
-    if (after) return this.deviceClosing = after.then(finish, finish);
-    return finish();
+    });
+    this.store.keepUntil?.(this.deviceClosing);
+    return this.deviceClosing;
   }
 }
 
 // The device copy of one message's edit, for this instance and person only.
 // A Web Lock keeps a second tab from replacing this tab's unconfirmed Save;
 // another device is fenced by the base revision and the session's holder.
-const keepingImageEdits = new Map();
+const keepingEdits = new Map();
 
 export async function messageEditStore(binding, win = globalThis) {
   if (!win.navigator?.locks || !win.indexedDB) throw Error('Editing a message needs device storage, which this browser does not offer here.');
   const key = JSON.stringify(binding);
-  // A same-page reopen can wait for its own file capture without changing
+  // A same-page reopen can wait for its own writes and captures without changing
   // the exclusive-lock refusal for a different tab.
-  const keeping = keepingImageEdits.get(key);
+  const keeping = keepingEdits.get(key);
   if (keeping) await keeping;
   let release, unlocked;
   const acquired = new Promise((resolve, reject) => {
@@ -563,9 +565,12 @@ export async function messageEditStore(binding, win = globalThis) {
     });
   } catch (error) { release(); throw error; }
   const transaction = (mode, act) => new Promise((resolve, reject) => {
-    const tx = db.transaction('writing', mode);
+    const tx = db.transaction('writing', mode, mode === 'readwrite' ? { durability: 'strict' } : undefined);
     let result;
-    try { result = act(tx.objectStore('writing')); } catch (error) { tx.abort(); reject(error); return; }
+    try {
+      if (mode === 'readwrite' && tx.durability !== 'strict') throw Error('Strict recovery durability is unavailable. Keep this page open.');
+      result = act(tx.objectStore('writing'));
+    } catch (error) { tx.abort(); reject(error); return; }
     tx.oncomplete = () => resolve(typeof result === 'function' ? result() : result);
     tx.onerror = tx.onabort = () => reject(tx.error ?? Error('Device storage failed.'));
   });
@@ -574,14 +579,11 @@ export async function messageEditStore(binding, win = globalThis) {
     put: value => transaction('readwrite', writing => { writing.put(value, key); }),
     delete: () => transaction('readwrite', writing => { writing.delete(key); }),
     images: editImageStorage(key, transaction),
-    close: kept => {
-      const close = () => { db.close(); release(); return unlocked; };
-      if (!kept) return close();
-      const finished = kept.finally(close);
-      keepingImageEdits.set(key, finished);
-      const forget = () => keepingImageEdits.delete(key);
+    close: () => { db.close(); release(); return unlocked; },
+    keepUntil: finished => {
+      keepingEdits.set(key, finished);
+      const forget = () => keepingEdits.delete(key);
       finished.then(forget, forget);
-      return finished;
     },
   };
 }

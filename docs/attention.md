@@ -152,7 +152,10 @@ The callers sharing a write wait for the same transaction and receive
 the stamp of the copy that landed. If it fails, they all see the failure.
 An edit already confirmed by the server can skip the device write.
 Leaving a topic still waits for local recovery. Message edits also share
-waiting input writes, and Done waits for its own saved request.
+waiting input writes. Escape keeps the device lock until the last write
+and any picture captures settle. Reopening in the same tab waits for
+that lock. Done and repeated Save shortcuts wait for the request's
+strict device transaction to commit before sending it.
 
 The drawer preview and private question total can reuse a successful read
 within the same live version and reader. The directory still reads its own

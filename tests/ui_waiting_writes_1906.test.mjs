@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Editor, restoreEditor } from '../web/editor.mjs';
 import { RecoveryJournal } from '../web/journal.mjs';
-import { MessageEditWriting } from '../web/message-edit-writing.mjs';
+import { MessageEditWriting, messageEditStore } from '../web/message-edit-writing.mjs';
 import { EditorSession, RuntimeAuthority } from '../web/session.mjs';
 
 function deferred() {
@@ -286,6 +286,135 @@ test('1906 closing a message edit waits for failed coalesced input and releases 
   assert.equal(closed, 1);
   assert.deepEqual(commands, []);
 });
+
+// Hold the actual store's transactions until the test delivers oncomplete.
+function editDevice({ strict = true } = {}) {
+  let locked = false, saved;
+  const writes = [], events = [];
+  const locks = {
+    async request(key, options, run) {
+      if (locked) return run(null);
+      locked = true;
+      events.push('lock');
+      try { await run({ name: key }); }
+      finally { locked = false; events.push('unlock'); }
+    },
+  };
+  const indexedDB = {
+    open() {
+      let closed = false;
+      const request = { result: {
+        close() { closed = true; events.push('close'); },
+        transaction(name, mode, options) {
+          if (closed) throw Error('Device is closed');
+          const tx = {
+            durability: strict ? options?.durability : 'default',
+            abort() { events.push('abort'); },
+            objectStore: () => ({
+              get() { queueMicrotask(() => tx.oncomplete()); return { result: structuredClone(saved) }; },
+              put(row) {
+                writes.push({ row, tx, commit() { saved = structuredClone(row); tx.oncomplete(); } });
+              },
+            }),
+          };
+          return tx;
+        },
+      } };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+  };
+  const binding = { instance_id: 'fixture', actor_id: 'person', message_id: 'message' };
+  return { open: () => messageEditStore(binding, { navigator: { locks }, indexedDB }), writes, events };
+}
+
+const editOptions = { message: { id: 'message', body: 'Original', revision: 1 },
+  bootstrap: { instance_id: 'fixture', actor: 'person', authority: {} } };
+
+for (const capture of [false, true]) {
+  test('1906 Reader Escape holds the lock until queued text' + (capture ? ' and picture capture' : '') + ' settle', async () => {
+    const { open, writes, events } = editDevice();
+    const store = await open();
+    const editing = new MessageEditWriting({ ...editOptions, store });
+    const picture = deferred();
+    if (capture) editing.images = { captures: new Set([picture.promise]), keepCaptures: () => picture.promise };
+    editing.edit('A');
+    await tick();
+    editing.edit('AB');
+    editing.edit('ABC');
+    const closing = editing.close();
+    assert.equal(editing.close(), closing);
+    const reopened = open().catch(error => error);
+    await tick();
+    assert.deepEqual(events, ['lock']);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].row.value, 'A');
+    writes[0].commit();
+    await tick();
+    assert.equal(writes[1].row.value, 'ABC');
+    assert.deepEqual(writes.map(write => write.tx.durability), ['strict', 'strict']);
+    assert.deepEqual(events, ['lock']);
+    writes[1].commit();
+    await tick();
+    if (capture) {
+      assert.deepEqual(events, ['lock']);
+      picture.resolve();
+    }
+    await closing;
+    const next = await reopened;
+    assert.ok(!(next instanceof Error), next.message);
+    assert.deepEqual(events, ['lock', 'close', 'unlock', 'lock']);
+    const back = new MessageEditWriting({ ...editOptions, store: next });
+    await back.load();
+    assert.equal(back.value, 'ABC');
+    assert.equal(back.pending, null);
+    await back.close();
+  });
+}
+
+test('1906 message edits refuse a downgraded write before sending', async () => {
+  const { open, writes, events } = editDevice({ strict: false });
+  const commands = [];
+  const editing = new MessageEditWriting({ ...editOptions, store: await open(), api: { command: row => commands.push(row) } });
+  editing.value = 'New words';
+  await editing.save();
+  assert.match(editing.journalError, /Strict recovery durability/);
+  assert.equal(editing.pending, null);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(commands, []);
+  await editing.close();
+  assert.deepEqual(events, ['lock', 'abort', 'close', 'unlock']);
+});
+
+for (const success of [false, true]) {
+  test('1906 repeated Reader Save waits for a picture envelope that ' + (success ? 'commits' : 'fails'), async () => {
+    const held = deferred(), writes = [], commands = [];
+    const store = { put(row) { writes.push(row); return held.promise; } };
+    const api = { async command(row) { commands.push(row); throw Error('fixture offline'); } };
+    const editing = new MessageEditWriting({ ...editOptions, store, api });
+    editing.value = 'Exact words ';
+    editing.images = { refs: [{ id: 'ready' }] };
+    const saving = editing.save();
+    await tick();
+    assert.equal(writes.length, 1);
+    const second = editing.save();
+    await tick();
+    assert.deepEqual(commands, []);
+    if (success) held.resolve();
+    else held.reject(Error('device full'));
+    await Promise.all([saving, second]);
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].pending.args, { body: 'Exact words ', attachments: [{ id: 'ready' }] });
+    assert.deepEqual(commands, success ? [writes[0].pending] : []);
+    if (success) {
+      await editing.retry();
+      assert.deepEqual(commands, [writes[0].pending, writes[0].pending]);
+    } else {
+      assert.equal(editing.pending, null);
+      assert.equal(editing.journalError, 'device full');
+    }
+  });
+}
 
 test('1906 a committed dispatch survives a waiting edit while the command is unanswered', async () => {
   const { writes, backend, journal } = browserJournal();
