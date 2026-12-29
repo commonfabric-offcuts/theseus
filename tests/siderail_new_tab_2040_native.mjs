@@ -69,7 +69,10 @@ try {
     }));
     const showMenu = async (p, row) => {
       const menu = p.locator('.message-menu-list[role=menu]');
-      if (!phone) return row.click({ button: 'right' });
+      // Use the same real context click as the tab-isolation check for
+      // WebKit links. A synthetic touch hold can end without opening a menu.
+      if (!phone || (engine === 'webkit' && await row.getAttribute('data-topic-id')))
+        return row.click({ button: 'right' });
       await row.scrollIntoViewIfNeeded();
       const box = await row.boundingBox();
       const at = { pointerType: 'touch', isPrimary: true, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
