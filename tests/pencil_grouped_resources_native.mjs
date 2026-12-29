@@ -60,7 +60,7 @@ try {
       const activate = target => phone ? target.tap() : target.click();
       const sheet = page.locator('#new-message-sheet');
       const open = async () => {
-        await activate(page.locator('#new-message'));
+        await activate(page.locator(phone ? '#phone-note' : '#new-message'));
         await activate(sheet.getByRole('tab', { name: 'Search' }));
         await activate(sheet.getByRole('group', { name: 'Search scope' }).getByRole('button', { name: 'Isolated wiring', exact: true }));
       };
@@ -68,7 +68,7 @@ try {
       const query = sheet.getByRole('combobox', { name: 'Search this outcome' });
       const search = 'violet';
       await query.fill(search);
-      const labels = ['Dossiers 1', 'Notebook pages 1', 'Files 1', 'Links 1'];
+      const labels = ['Dossiers 1', 'Notebook 1', 'Files 1', 'Links 1'];
       const groups = labels.map(name => sheet.getByRole('group', { name, exact: true }));
       for (const [index, match] of ['Violet survey itinerary', 'Trail notes', 'Violet habitat.png', 'Field guide'].entries()) {
         const row = groups[index].getByRole('option');

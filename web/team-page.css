@@ -1863,7 +1863,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 /* Home controls and Links stay on the Black ground on either system appearance. */
 :is(.topic-knowledge, .wiki-filing),
 :root[data-look=black] .topic-knowledge-home > :is(.knowledge-home-head, .knowledge-home-search,
-  .topic-wikis, .knowledge-all-facts, .knowledge-materials, #outcome-knowledge-tags) {
+  .topic-wikis, .knowledge-all-facts, .knowledge-materials) {
   --knowledge-ink: #ebe6de;
   --knowledge-muted: #a29d94;
   --knowledge-paper: #171d20;
@@ -1899,7 +1899,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
    these controls sit directly on that column. */
 @media (prefers-color-scheme: dark) {
   :root[data-look=paper] .topic-knowledge-home > :is(.knowledge-home-head, .knowledge-home-search,
-    .topic-wikis, .knowledge-all-facts, .knowledge-materials, #outcome-knowledge-tags) {
+    .topic-wikis, .knowledge-all-facts, .knowledge-materials) {
     --knowledge-ink: var(--ink);
     --knowledge-muted: #adb7b4;
     --knowledge-paper: var(--panel);
@@ -2252,7 +2252,7 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
   display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .5rem;
   min-block-size: 1.5rem; margin-block: .1rem .6rem; color: var(--knowledge-muted);
 }
-.knowledge-home-head .knowledge-eyebrow, #outcome-knowledge-tags h2, .knowledge-materials-head h2 {
+.knowledge-home-head .knowledge-eyebrow, .knowledge-materials-head h2 {
   color: var(--knowledge-muted); font-size: .6875rem; font-weight: 650; letter-spacing: .1em;
   text-transform: uppercase; margin: 0;
 }

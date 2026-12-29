@@ -130,7 +130,8 @@ try {
       await addLink();
       assert.equal(await url.inputValue(), draftUrl, 'closing the form keeps the new Link address');
       assert.equal(await title.inputValue(), draftTitle, 'closing the form keeps the new Link title');
-      await title.press('Escape');
+      // Escape on a button closes without saving. Inside the title it submits.
+      await form.getByRole('button', { name: 'Cancel' }).press('Escape');
       await form.waitFor({ state: 'hidden' });
       await addLink();
       assert.equal(await url.inputValue(), draftUrl, 'Escape keeps the address');

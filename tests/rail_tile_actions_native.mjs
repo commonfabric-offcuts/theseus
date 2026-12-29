@@ -68,7 +68,8 @@ try {
         const read = request.postDataJSON();
         if (refuseArchiveRead && read?.name === 'topic_messages' && read.args?.message_ids?.includes(posted.result.message_id)) {
           refuseArchiveRead = false;
-          return route.abort('failed');
+          return route.fulfill({ json: { instance_id,
+            error: { code: 'INTERNAL', message: 'Fixture archive position unavailable', retryable: false } } });
         }
         if (/(?:_tags|_tag_names|_by_tag)$/.test(read?.name)) retiredReads.push(read.name);
       }
@@ -147,6 +148,7 @@ try {
         await list.waitFor({ state: 'detached' });
         await checkShortcut(tile);
         list = await menu(tile, name);
+        if (withArchiveFailure) await list.getByRole('menuitem', { name: /^Archive its message/ }).waitFor();
         assert.equal(await list.getByRole('menuitem', { name: /^Tags…/ }).count(), 0);
         await page.keyboard.press('Escape');
         await list.waitFor({ state: 'detached' });

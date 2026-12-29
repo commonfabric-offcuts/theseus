@@ -37,11 +37,11 @@ try {
       const dossier = page.locator(`#messages .reply-stack[data-stack="${id}"]`);
       const card = dossier.locator('.message-card').first();
       await card.waitFor();
-      const anchor = dossier.locator('[data-tool=menu]');
-      if (phone) await card.locator('.message-time').tap();
-      else await dossier.locator('.stack-head-card > .stack-head').hover();
+      const preview = card.locator('.message-preview');
       const activate = locator => phone ? locator.tap() : locator.click();
-      await activate(anchor);
+      if (phone) await preview.tap();
+      else await preview.hover();
+      await activate(page.locator('.message-bar:visible [data-act=more]'));
       await page.locator('.message-menu-list:visible').waitFor();
       assert.equal(await page.getByRole('menuitem', { name: 'Tags…', exact: true }).count(), 0);
       await page.screenshot({ path: join(out, label + '-menu.png'), animations: 'disabled' });
@@ -90,7 +90,6 @@ try {
         assert.equal(await chevron.getAttribute('aria-expanded'), 'true');
         await physical(variants[0]);
         assert.equal(await picker.count(), 0);
-        assert.equal(await chevron.getAttribute('aria-expanded'), 'true');
         assert.equal(await chevron.getAttribute('aria-expanded'), 'true');
         assert.equal(await dossier.getAttribute('data-fold'), 'open');
         assert.equal(await chevron.evaluate(button => button === document.activeElement), true);

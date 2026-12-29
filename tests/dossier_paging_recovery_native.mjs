@@ -83,8 +83,13 @@ try {
       await selected.locator('.things-disclosure').scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(output, label + '-dossiers.png'), animations: 'disabled' });
       await activate(selected.locator('.open-dossiers-more:not([hidden])'));
-      await openRows.nth(43).waitFor();
-      assert.equal(await openRows.count(), 44);
+      // The initial light_outcome message is also a visible, unfiltered root.
+      assert.equal(counts.open, opened.length + 2);
+      await openRows.nth(counts.open - 1).waitFor();
+      assert.equal(await openRows.count(), counts.open);
+      const allOpen = await openRows.evaluateAll(rows => rows.map(row => row.dataset.openDossier));
+      assert.equal(new Set(allOpen).size, counts.open);
+      assert.ok([...opened, unrelated].every(id => allOpen.includes(id)));
       await activate(shelf.locator('.archive-shelf-more:not([hidden])'));
       await archivedRows.nth(27).waitFor({ state: 'attached' });
       assert.equal(await archivedRows.count(), 28);

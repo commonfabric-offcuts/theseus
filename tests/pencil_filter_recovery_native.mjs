@@ -46,12 +46,13 @@ try {
       await page.locator('body[data-ready=true]').waitFor();
       const served = await verifyPencilBuild(page, build);
       const activate = locator => phone ? locator.tap() : locator.click();
-      await activate(page.locator('#new-message'));
+      await activate(page.locator(phone ? '#phone-note' : '#new-message'));
       const sheet = page.locator('#new-message-sheet');
       await activate(sheet.getByRole('tab', { name: 'Search' }));
       const input = sheet.locator('#inline-search-query');
       const status = sheet.locator('#inline-search-status');
       const options = sheet.getByRole('group', { name: /^Dossiers/ }).getByRole('option');
+      await activate(sheet.getByRole('group', { name: 'Search scope' }).getByRole('button', { name: 'Isolated wiring', exact: true }));
       await input.fill('tag:fern');
       await status.filter({ hasText: 'Choose Starred, Archived or Trash' }).waitFor();
       assert.equal(await options.count(), 0);
@@ -71,7 +72,7 @@ try {
       await result.waitFor();
       assert.equal(await options.count(), 1);
       assert.equal(await options.filter({ hasText: 'Autumn greenhouse orders' }).count(), 0);
-      assert.equal(await result.locator('mark', { hasText: 'greenhouse' }).count(), 1);
+      assert.equal(await result.locator('mark').textContent(), 'Spring');
       assert.deepEqual(calls.map(call => [call.query, call.workspace_id]), [
         ['tag:fern', 'w1'],
         ['fern', 'w1'],

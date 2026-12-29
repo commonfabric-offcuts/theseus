@@ -68,10 +68,12 @@ try {
         await row.click({ button: 'right' });
         await palette.waitFor();
         await page.setViewportSize({ width: 980, height: 860 });
+        // A Notebook menu stays keyboard-operable across a desktop resize.
+        await page.waitForFunction(() => innerWidth === 980);
+        await palette.locator('[data-notebook-action=open]:focus').waitFor();
+        await page.keyboard.press('Escape');
         await palette.waitFor({ state: 'detached' });
-        await row.waitFor();
-        await row.focus();
-        assert.equal(await row.evaluate(node => node === document.activeElement), true);
+        await row.and(page.locator(':focus')).waitFor();
       }
       assert.deepEqual(current.errors, []);
       current.ok = true;

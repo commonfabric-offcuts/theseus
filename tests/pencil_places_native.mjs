@@ -62,7 +62,7 @@ try {
       await page.locator('body[data-ready=true]').waitFor();
       const served = await verifyPencilBuild(page, build);
       const activate = locator => phone ? locator.tap() : locator.click();
-      await activate(page.locator('#new-message'));
+      await activate(page.locator(phone ? '#phone-note' : '#new-message'));
       const sheet = page.locator('#new-message-sheet');
       await activate(sheet.getByRole('tab', { name: 'Search' }));
       const input = sheet.locator('#inline-search-query');
