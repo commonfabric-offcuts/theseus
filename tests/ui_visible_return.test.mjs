@@ -118,8 +118,8 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
     host.listeners.mousedown?.({ target, preventDefault() { prevented = true; } });
     return prevented;
   }
-  function captureClick(target, detail = 1, pointerId) {
-    const event = { target, detail, pointerId, defaultPrevented: false, stopped: false,
+  function captureClick(target, detail = 1, pointerId, pointerType) {
+    const event = { target, detail, pointerId, pointerType, defaultPrevented: false, stopped: false,
       preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; },
       stopImmediatePropagation() { this.stopped = true; this.immediate = true; } };
     for (const fn of clickCapture) { fn(event); if (event.immediate) break; }
@@ -343,6 +343,22 @@ test('2025 touches on two parts of the open tab select the dossier then fold it 
   assert.deepEqual(f.captureClick(count), [true, true]);
   assert.deepEqual(levels, [['H', 'folded']]);
   assert.deepEqual(lit, [], 'neither touch lit the opening, even transiently');
+});
+
+test('2025 a WebKit compatibility click belongs to the touch even when the mouse ID differs', () => {
+  const f = fixture(), { tab, levels } = openTab(f);
+  const count = f.make('span', 'stack-count', tab), star = f.make('span', 'stack-act stack-star', tab);
+  f.pointerDown(count, 'touch', 0);
+  assert.deepEqual(f.captureClick(star, 1, 1, 'mouse'), [true, true]);
+  assert.equal(f.doc.activeElement === tab, true);
+  assert.deepEqual(levels, []);
+  f.pointerDown(count, 'touch', 0);
+  assert.deepEqual(f.captureClick(star, 1, 1, 'mouse'), [true, true]);
+  assert.deepEqual(levels, [['H', 'folded']]);
+  f.pointerDown(count, 'touch', 0);
+  f.pointerDown(star, 'mouse', 1);
+  assert.deepEqual(f.captureClick(star, 1, 1, 'mouse'), [false, false], 'a real mouse press owns the star');
+  assert.equal(levels.length, 1);
 });
 
 test('2025 a different tab or a lit opening does not count as selecting this tab', () => {

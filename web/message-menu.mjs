@@ -360,9 +360,11 @@ export class MessageMenu {
         event.preventDefault(); event.stopPropagation();
         return;
       }
-      // Compatibility clicks may have no pointer ID. Keyboard clicks and
-      // clicks from another pointer do not complete the saved touch.
-      const press = event.detail && (event.pointerId == null || event.pointerId === tabPress?.pointerId) ? tabPress : null;
+      // WebKit reports a touch as a mouse click with a different ID. An
+      // actual mouse down already cleared tabPress. Keyboard clicks and
+      // clicks from a different finger cannot complete the saved touch.
+      const compatibility = event.pointerId == null || event.pointerType === 'mouse';
+      const press = event.detail && (compatibility || event.pointerId === tabPress?.pointerId) ? tabPress : null;
       if (press) tabPress = null;
       if (press?.tab.contains(event.target)) {
         // WebKit can redirect a metadata tap to a nearby control. Consume

@@ -1047,7 +1047,10 @@ their acts.
   first of them when they were on the row. A tap on the row lights nothing.
   In Cards on a phone, the first tap on an open dossier's tab selects it.
   A second tap on that same tab folds it to latest and unread. Neither tap
-  lights the opening message. A message the reader folded keeps
+  lights the opening message. On the narrowest touch screens (up to 23rem)
+  the tools appear below the details, leaving the title still and the count
+  at least 44 pixels wide and tall. The title, star and chevron keep their
+  own actions. A message the reader folded keeps
   its own row and a starred one shows whole. A press on a row (one tap on a
   phone) shows that message whole in its place, its images with it, and from
   there it opens in the Reader as any card does. Under Only new, which shows
