@@ -1555,7 +1555,8 @@ class Conversation:
         dismissed = data_subjects.answer_dismissals(args)
         if "cursor" not in args and counts["knowledge_unread"] and self._actor_kind(db, actor) == "human":
             counts.update(data_subjects.discussion_answers(db, actor, topic=topic["id"], dismissed=dismissed))
-        members = recent_members(db, actor, topic["id"], roots[:limit])
+        sent = {}
+        members = recent_members(db, actor, topic["id"], roots[:limit], sent=sent)
         preview_ids = []
         for root, replies in members.items():
             preview_ids.append(root)
@@ -1564,17 +1565,24 @@ class Conversation:
                 moved = latest_moved_reply(db, actor, root, context)
                 if moved is not None and moved not in preview_ids:
                     preview_ids.append(moved)
+        # A sparse sent row must never move the contiguous history cursor,
+        # duplicate an edited reply or displace another dossier's opening.
+        row_limit = min(OPENING_CARDS, LIMITS["page_max"]) if opening_budget is not None else LIMITS["page_max"]
+        for root in members:
+            if root in sent and len(preview_ids) < row_limit and sent[root]["id"] not in preview_ids:
+                preview_ids.append(sent[root]["id"])
         known = set(preview_ids)
         preview_waits = dict.fromkeys(members, ())
         preview_unread = {root: set() for root in members}
         ancestry = context.setdefault("roots", StackRoots(db, actor))
-        unread_rows = (collect_unread_preview(db, actor, topic["id"], ancestry, known, preview_unread)
+        followups = {}
+        unread_rows = (collect_unread_preview(db, actor, topic["id"], ancestry, known, preview_unread,
+                                              sent=sent, followups=followups)
                        if members else None)
         counts.update(self._topic_agent_attention(db, actor, topic["id"], unread_rows=unread_rows,
                                                   preview_waits=preview_waits))
         # Keep the contiguous preview first, then attention rows even when
         # there is too little room to fit their full exchange layouts.
-        row_limit = min(OPENING_CARDS, LIMITS["page_max"]) if opening_budget is not None else LIMITS["page_max"]
         room = max(0, row_limit - len(preview_ids))
         attention_ids = dict.fromkeys(islice(attention_preview_ids(preview_waits, preview_unread, known), room))
         # Only Cards groups exchange labels. Expanding those groups for a
@@ -1632,6 +1640,12 @@ class Conversation:
                 earlier = min(shown) if shown else replies[0]["seq"] + 1
             dossiers.append({"root_id": root, "message_cursor": earlier,
                              "view": handed[root]["stack_position"]["view"]})
+            # The bounded preview can omit the middle of a long unread run.
+            # Give the page its size and landing target, never the omitted text.
+            if earlier and root in followups and followups[root][0] > 3 and sent[root]["id"] in handed:
+                count, (_, first) = followups[root]
+                dossiers[-1]["new_after_sent"] = {"sent_id": sent[root]["id"], "count": count,
+                                                   "first_id": first, "through": replies[0]["seq"]}
         chat_reply_totals(db, actor, dossiers)
         for row in dossiers:
             if "reply_total" in row:

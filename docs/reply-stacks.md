@@ -939,6 +939,14 @@ their acts.
   Opening an agent-only dossier to latest plus unread applies the same star rule.
   Coming back also returns off-screen fully open stacks to the partial view.
 
+  When later replies follow your last reply, a closed dossier in the feed
+  keeps your reply on one line, even after you reload. The opening includes
+  that reply separately from the two newest replies, so loading earlier
+  history still starts at the same cursor. The three latest new replies
+  after yours show in full. Press **··· N more new** below your row to open
+  the dossier at the first new reply. Stars, pins, waiting questions, notes
+  and active editors keep their own places.
+
   During the fold-after-send trial, a confirmed reply from an open dossier
   in the feed closes it for the visit. The sent row keeps focus and its
   writing position, and the cover, context and unread replies remain

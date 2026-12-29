@@ -395,6 +395,18 @@ export function messagePinned(item, pins) {
 }
 export const starredOrPinned = (item, pins) => actsOf(item).starred === true || messagePinned(item, pins);
 
+// A loaded history page may be reversed and an edit can move a card.
+// Only send order determines which reply was the reader's last one.
+export function lastSentBeforeReplies(stack, viewer) {
+  let sent = null, latest = 0;
+  for (const item of stack.replies) {
+    if (item.removal || item.withdrawal || item.withheld) continue;
+    if (item.author_id === viewer && item.seq > (sent?.seq ?? 0)) sent = item;
+    latest = Math.max(latest, item.seq);
+  }
+  return sent && sent.seq < latest ? sent : null;
+}
+
 // Keep active cards in place, followed by stars and pins oldest first.
 // Older pages can arrive newest first. Never reorder the underlying history.
 export function closedStarOrder(stack, active, pins) {

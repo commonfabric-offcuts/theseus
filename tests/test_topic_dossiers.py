@@ -221,6 +221,56 @@ class TopicDossiersCase(StackCase):
         self.assertEqual([row["id"] for row in older_replies["items"]], replies[-7:-2])
         self.assertIsNotNone(older_replies["next_cursor"])
 
+    def test_last_sent_reply_survives_four_new_replies_without_moving_history(self):
+        root = self.post("Closed dossier")
+        self.committed(self.command("stack.level", {"level": "folded"}, {"message_id": root},
+                                    {"level_revision": 0}))
+        previous = self.post("Older writing", actor="owner", reply_to=root)
+        sent = self.post("My last reply", actor="owner", reply_to=previous)
+        replies = [self.post("New %d" % n, reply_to=root, addressees=["owner"], intent="tell")
+                   for n in range(4)]
+        for page in (self.page(), self.store.view("owner", "topic_opening", {"topic_id": "t1"})["feed"]):
+            members = [item for item in page["items"] if item["stack_position"]["root_id"] == root]
+            self.assertEqual([item["id"] for item in members], [root, sent, *replies])
+            self.assertEqual([item["id"] for item in members[2:] if item["unread"]], replies)
+            cursor = page["dossiers"][0]["message_cursor"]
+            self.assertEqual(cursor, members[-2]["seq"])
+            earlier = self.store.view("owner", "topic_messages", {
+                "topic_id": "t1", "dossier_id": root, "cursor": cursor, "limit": 8})
+            self.assertEqual([item["id"] for item in earlier["items"]], [previous, sent, *replies[:2]])
+
+    def test_long_new_run_after_a_send_keeps_the_first_and_newest_three(self):
+        root = self.post("A long run")
+        sent = self.post("My reply", actor="owner", reply_to=root)
+        replies = [self.post("Report %d" % n, reply_to=root, addressees=["owner"], intent="tell")
+                   for n in range(14)]
+        page = self.page(limit=1)
+        self.assertLessEqual(len(page["items"]), 10)
+        ids = [row["id"] for row in page["items"]]
+        self.assertEqual(ids[:3], [root, sent, replies[0]])
+        self.assertEqual(ids[-3:], replies[-3:])
+        self.assertEqual(page["dossiers"][0]["new_after_sent"],
+                         {"sent_id": sent, "count": 14, "first_id": replies[0], "through": page["items"][-1]["seq"]})
+
+    def test_sent_preview_follows_visible_membership_beyond_the_recent_window(self):
+        root = self.post("A shared dossier")
+        public = self.post("Before the whisper", actor="owner", reply_to=root)
+        sent = self.post("Private follow-up", actor="owner", reply_to=public, addressees=["agent-a"], whisper=True)
+        for n in range(3):
+            self.post("Later %d" % n, reply_to=root)
+        # Simulate a full topic probe without the older writing.
+        for n in range(64):
+            self.post("Elsewhere %d" % n, reply_to=self.opening["id"])
+        page = self.page()
+        writing = [row["id"] for row in page["items"] if row["author_id"] == "owner"
+                   and row["stack_position"]["root_id"] == root]
+        self.assertEqual(writing, [sent])
+        self.participation("agent-b", True)
+        other = self.store.view("agent-b", "topic_dossiers", {"topic_id": "t1"})
+        self.assertNotIn("error", other)
+        self.assertNotIn(sent, {row["id"] for row in other["items"]})
+        self.assertNotIn(public, {row["id"] for row in other["items"]})
+
     def test_opening_projects_unread_and_read_waiting_replies_without_skipping_pages(self):
         self.archive(self.opening["id"])
         root = self.post("Folded dossier", actor="owner")

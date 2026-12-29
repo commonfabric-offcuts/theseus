@@ -585,14 +585,14 @@ def chat_reply_totals(db, actor, dossiers):
             dossier["reply_total"] = totals[dossier["root_id"]]
 
 
-def recent_members(db, actor, topic_id, roots):
-    """Read the newest replies, looking beyond the topic tip only where needed."""
+def recent_members(db, actor, topic_id, roots, *, sent=None):
+    """Read the contiguous tail and, separately, the reader's last reply."""
     replies = {root["id"]: [] for root in roots}
     if not replies:
         return replies
     probe = 64
     recent = db.execute(
-        "SELECT m.id,m.seq FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND " + VISIBLE +
+        "SELECT m.id,m.seq,m.author_id FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND " + VISIBLE +
         " ORDER BY m.seq DESC LIMIT :probe", {"topic": topic_id, "actor": actor, "probe": probe}).fetchall()
     ancestry = StackRoots(db, actor)
     complete = len(recent) < probe
@@ -601,8 +601,11 @@ def recent_members(db, actor, topic_id, roots):
         for row in recent:
             root = ancestry.root(row["id"])
             found = replies.get(root)
-            if found is not None and row["id"] != root and len(found) <= REPLIES:
-                found.append(row)
+            if found is not None and row["id"] != root:
+                if len(found) <= REPLIES:
+                    found.append(row)
+                if sent is not None and row["author_id"] == actor:
+                    sent.setdefault(root, row)
     except Refusal as error:
         if error.code != "STACK_CHANGED":
             raise
@@ -614,17 +617,29 @@ def recent_members(db, actor, topic_id, roots):
                 # Seek each member before sorting. A message-first plan can
                 # walk unrelated history backwards to satisfy ORDER BY.
                 replies[root] = db.execute(
-                    MEMBERS + " SELECT m.id,m.seq FROM members p CROSS JOIN messages m ON m.id=p.id"
+                    MEMBERS + " SELECT m.id,m.seq,m.author_id FROM members p CROSS JOIN messages m ON m.id=p.id"
                     " WHERE m.id<>:root ORDER BY m.seq DESC LIMIT :limit",
                     {"actor": actor, "root": root, "limit": REPLIES + 1}).fetchall()
+            if sent is None or root in sent:
+                continue
+            own = next((row for row in replies[root] if row["author_id"] == actor), None)
+            if own is None and len(replies[root]) > REPLIES:
+                # Limit the fallback to this visible dossier, including current
+                # joins. No unrelated writing or message bodies are needed.
+                own = db.execute(
+                    MEMBERS + " SELECT m.id,m.seq FROM members p CROSS JOIN messages m ON m.id=p.id"
+                    " WHERE m.author_id=:actor AND m.id<>:root ORDER BY m.seq DESC LIMIT 1",
+                    {"actor": actor, "root": root}).fetchone()
+            if own is not None:
+                sent[root] = own
     return replies
 
 
-def collect_unread_preview(db, actor, topic_id, ancestry, known, preview):
+def collect_unread_preview(db, actor, topic_id, ancestry, known, preview, *, sent, followups):
     """Yield the rows used for counts while retaining a bounded preview for this page."""
     eligible = dossier_unread_rows(db, actor, topic_id, roots=ancestry)
     while batch := list(islice(eligible, 64)):
-        candidates = [row for row in batch if row["id"] not in known]
+        candidates = batch if sent else [row for row in batch if row["id"] not in known]
         ancestry.prefetch(row["id"] for row in candidates)
         for row in candidates:
             try:
@@ -634,10 +649,18 @@ def collect_unread_preview(db, actor, topic_id, ancestry, known, preview):
                     raise
                 continue
             replies = preview.get(root)
-            if replies is not None:
-                replies.add((row["seq"], row["id"]))
+            key = (row["seq"], row["id"])
+            if root in sent and row["seq"] > sent[root]["seq"]:
+                # Count through the same reader-scoped scan, even for replies
+                # already in the contiguous tail. Retain only the first key.
+                count, first = followups.get(root, (0, key))
+                followups[root] = (count + 1, min(first, key))
+            if replies is not None and row["id"] not in known:
+                replies.add(key)
                 if len(replies) > ATTENTION_REPLIES:
-                    replies.remove(max(replies))
+                    # Keep the start of the unread run for navigation, but
+                    # reserve its newest three cards after a reader's send.
+                    replies.remove(sorted(replies)[-4] if root in followups else max(replies))
         yield from batch
 
 
