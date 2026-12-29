@@ -714,10 +714,43 @@ IDs, message IDs, answer text and options. Opaque request IDs join timing
 phases inside an observation. The command uses the normal retry path and
 receipt lookups can still share a read.
 
+An edit has two independent observations. `edit_open` runs from Edit to
+focus and caret placement. `edit_save` runs from Done or an explicit retry
+to the confirmed revision drawn on the original card or Reader. Neither
+includes typing. A pending draft contributes only its remaining wait to
+the save. The confirmation, editor close, targeted message read and redraw
+are distinct browser milestones. Frame callbacks can follow the recorded
+endpoint. A read can already be under way or unnecessary. Only a current
+read of the confirmed revision supplies the read and redraw intervals.
+Missing intervals stay unknown. Switching away before focus or redraw
+leaves an incomplete sample. Edit observations share the privacy rules
+for Star and Choose and report only when terminal.
+
+For an image-only Reader save, the endpoint requires the confirmed
+picture controls in the current Reader and the editor closed. If the
+local descriptors are missing, the existing source refresh supplies
+them. This measures DOM installation. Image decoding can finish later.
+The picture identifiers stay local and no words milestone is recorded.
+
+When the editor shows the submitted words while the save is pending,
+the first visible preview frame can add one browser milestone, `edit_shown`.
+Health then leads with “Done to words” and shows confirmation and the
+final card or Reader update separately. Showing words never completes
+the save. A failure or switch can leave confirmation or redraw unknown.
+Without an observed preview, the row keeps its original confirmed redraw
+label. The recorder never infers first display from a click or receipt.
+
+A committed human timing batch with no delegated writer preserves the
+browser content stamp. A real notice still advances it, and a gap in
+prior stamp history still falls back to the preceding commit. The Health
+commit rule is independent. An edit or send alone advances Health. A
+batch containing Agents, Wiki, Fold, Star or Choose retains the existing
+conditional commit rule even when it also contains edits or idle.
+
 Health shows the five slowest non-idle actions and then the latest completed
-send per loaded build by action start time. Both lists use the same capped
-hour of own-tab observations. Idle observations still count in totals,
-per-kind counts and unfinished actions.
+send, editor opening and save per loaded build by action start time.
+These lists use the same capped hour of own-tab observations. Idle
+observations still count in totals, per-kind counts and unfinished actions.
 
 When the browser cannot confirm a thumb or send preparation, Health shows
 “unconfirmed” for a failed observation with code `unknown`. An incomplete
@@ -729,7 +762,11 @@ and retries unchanged.
 These observations join the existing view reads and neither refresh the page
 nor clear an in-flight view. One terminal observation is queued per action.
 Sending the batch does not hold the user action. A retry uses the same batch
-identity and words.
+identity and words. On an in-place switch the tab makes a best-effort report
+if the reporter is free. Newer samples can be lost when a batch is already
+in flight. Closing or reloading the document stops the timers without
+starting another upload. That can also discard samples waiting in the tab.
+This has no effect on saving the edit or looking up its receipt.
 
 ## Topic opening observations
 

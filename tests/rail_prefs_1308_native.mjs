@@ -13,8 +13,8 @@ const { control, exit, errors } = fixtureControl(fixture);
 const runs = [];
 let browser;
 const defaults = {
-  density: 'regular', oneOutcome: '', prose: 'brief', dim: '0', look: 'paper', bench: '', agentColors: 'vivid',
-  agentPills: '', agentCards: '', highlight: '2', type: 'editorial', paragraphs: 'on',
+  density: 'regular', oneOutcome: '', dossierRailView: 'automatic', prose: 'brief', dim: '0', look: 'paper', bench: '', agentColors: 'vivid',
+  agentPills: '', agentCards: '', highlight: '2', type: 'editorial', paragraphs: 'on', newDossiers: 'cards', chatReplies: '7',
   pointerLight: '', lightColour: '', foldOnSwipe: '',
 };
 
@@ -91,7 +91,7 @@ async function verify(page, { origin, token }, run) {
   else { await start.focus(); await start.press('Enter'); }
   await reset.waitFor();
   assert.deepEqual(await panel.locator('[data-section]').evaluateAll(rows => rows.map(row => row.dataset.section)),
-    ['You','Appearance','Reading','Side rail','Gestures','Keyboard shortcuts','Notifications','People','Health','Help']);
+    ['You','Appearance','Reading','Side rail','Gestures','Keyboard shortcuts','Notifications','People','Group chats','Health','Help']);
   for (const label of ['Appearance', 'Reading', 'Side rail', 'Gestures', 'Notifications']) {
     const button = panel.locator('button[data-section="' + label + '"]');
     assert.equal((await button.textContent()).slice(1), label);

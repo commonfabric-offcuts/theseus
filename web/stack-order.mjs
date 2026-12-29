@@ -296,18 +296,13 @@ export function earlierOf(stack, level, { held = null } = {}) {
   return all.length > RECENT ? all.slice(0, all.length - RECENT) : [];
 }
 
-// Whether a message names the reader and the reader has not folded it. The page
-// draws such a message whole in a feed dossier drawn open (reply-stacks.mjs,
-// stayingIn) until the reader folds it: their own fold on it, or Fold through
-// over it, which records the same personal fold (1101). Reading, replying,
-// reacting and Mark read never release it. A message to everyone names no one,
-// and the reader's own messages are not addressed to them; both keep the
-// ordinary rules, and so does a message its author withdrew or that was removed
-// or withheld. No stored set holds the answer: it is asked again at each draw.
+// In an open feed dossier protect incoming messages naming the reader and
+// the reader's own replies. An own root alone must not keep a dossier open.
+// A personal fold (including Fold through) ends protection on the next draw.
 export function staysForReader(item, viewer) {
-  return viewer !== null && viewer !== undefined && item.author_id !== viewer &&
-    item.addressees?.includes(viewer) === true && actsOf(item).folded !== true &&
-    !item.withdrawal && !item.removal && !item.withheld;
+  return viewer !== null && viewer !== undefined &&
+    (item.author_id === viewer ? Boolean(item.reply_to) : item.addressees?.includes(viewer) === true) &&
+    actsOf(item).folded !== true && !item.withdrawal && !item.removal && !item.withheld;
 }
 
 // Item 556: retain the first message and the useful points in the loaded
@@ -394,6 +389,23 @@ export function messagePinned(item, pins) {
     !item.withdrawal && !item.removal && !item.withheld && !actsOf(item).trashed;
 }
 export const starredOrPinned = (item, pins) => actsOf(item).starred === true || messagePinned(item, pins);
+
+// A loaded history page may be reversed and an edit can move a card.
+// Only send order determines which reply was the reader's last one.
+export function lastSentBeforeReplies(stack, viewer) {
+  // Hiding the reader's withdrawn opening Ask promotes a real reply to
+  // head. A partial page whose root is simply absent cannot prove this.
+  const promoted = stack.id !== stack.dossier;
+  if (promoted && (stack.sourceStack?.id !== stack.dossier ||
+      !ownWithdrawnQuestion(stack.sourceStack.head, viewer))) return null;
+  let sent = null, latest = 0;
+  for (const item of promoted ? [stack.head, ...stack.replies] : stack.replies) {
+    if (item.removal || item.withdrawal || item.withheld) continue;
+    if (item.author_id === viewer && item.seq > (sent?.seq ?? 0)) sent = item;
+    latest = Math.max(latest, item.seq);
+  }
+  return sent && sent.seq < latest ? sent : null;
+}
 
 // Keep active cards in place, followed by stars and pins oldest first.
 // Older pages can arrive newest first. Never reorder the underlying history.
