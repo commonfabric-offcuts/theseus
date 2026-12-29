@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 from tools import deploy
 from tools.landing import admission_preflight as explain
@@ -42,7 +43,10 @@ if sys.argv[-1]=='binding':
 else:
  request=json.load(sys.stdin);args=request['view']['args'];pages=json.loads((root/'pages').read_text())
  with (root/'cursors').open('a') as f:f.write(str(args.get('cursor',0))+'\\n')
- print(json.dumps(pages[str(args.get('cursor',0))]))
+ if isinstance(pages,list):
+  print(json.dumps(pages[len((root/'cursors').read_text().splitlines())-1]))
+ else:
+  print(json.dumps(pages[str(args.get('cursor',0))]))
 ''')
         self.config = SimpleNamespace(live=self.repo, python='/usr/bin/python3', pipeline_broker=self.root/'core.sock',
             pipeline_profile=None, pipeline_outcome='work987', pipeline_instance='scratch987')
@@ -67,6 +71,166 @@ else:
 
     def pages(self, values):
         (self.root/'pages').write_text(json.dumps(values))
+
+    def test_2019_revision_change_discards_the_whole_attempt(self):
+        stale = self.page([self.piece(42)], [42], cursor=100)
+        moved = self.page()
+        moved['relevant_versions']['pipeline'] = 2
+        fresh = self.page([self.piece(77, True)], [77], cursor=100)
+        last = self.page(approved=[77])
+        for page in (fresh, last):
+            page['relevant_versions']['pipeline'] = 3
+        self.pages([stale, moved, fresh, last])
+        with mock.patch('time.sleep') as sleep:
+            pieces, waiting, revision = deploy.gauntlet_admission.approved(self.config, deploy.run)
+        self.assertEqual(([p['id'] for p in pieces], waiting, revision), (['p-77'], {77}, 3))
+        self.assertEqual((self.root/'cursors').read_text().splitlines(), ['0', '100', '0', '100'])
+        self.assertEqual((self.root/'reads').read_text().count('"binding"'), 1)
+        sleep.assert_called_once_with(0.05)
+
+    def test_2019_persistent_drift_exhausts_only_two_retries(self):
+        moved = self.page()
+        moved['relevant_versions']['pipeline'] = 2
+        self.pages({0: self.page(cursor=100), 100: moved})
+        with mock.patch('time.sleep') as sleep, self.assertRaises(deploy.Refused) as refusal:
+            deploy.admit(self.config, self.head)
+        self.assertEqual(str(refusal.exception), 'The admission pipeline changed while it was being read; read it afresh')
+        self.assertEqual((self.root/'cursors').read_text().splitlines(), ['0', '100'] * 3)
+        self.assertEqual(sleep.call_args_list, [mock.call(0.05), mock.call(0.1)])
+
+    def test_2019_invalid_revision_or_inconsistent_facts_are_not_drift(self):
+        for bad, reason in [(dict(self.page(), relevant_versions={'pipeline': True}), 'changed while'),
+                            (dict(self.page(), relevant_versions=[1]), 'changed while'),
+                            (self.page(approved=[42]), 'inconsistent approval facts'),
+                            ({'error': {'code': 'UNAVAILABLE'}}, 'refused its read')]:
+            with self.subTest(reason=reason), mock.patch('time.sleep') as sleep:
+                cursors = self.root/'cursors'
+                cursors.unlink(missing_ok=True)
+                self.pages({0: self.page(cursor=100), 100: bad})
+                with self.assertRaisesRegex(deploy.gauntlet_admission.Refused, reason):
+                    deploy.gauntlet_admission.approved(self.config, deploy.run)
+                sleep.assert_not_called()
+                self.assertEqual(cursors.read_text().splitlines(), ['0', '100'])
+
+    def test_2019_revision_change_cannot_mask_a_malformed_page(self):
+        moved = self.page()
+        moved['relevant_versions']['pipeline'] = 2
+        incomplete = moved.copy()
+        del incomplete['pieces']
+        release = dict(self.piece(42), kind='release', release_number=7, freeze={'judged': True})
+        owner = {'release': 7, 'piece_id': release['id'], 'items': [42], 'stage': release['stage']}
+        for bad, reason in [(incomplete, 'answer is incomplete'),
+                            (dict(moved, pieces=[{}]), 'malformed piece'),
+                            (dict(moved, pieces=[dict(self.piece(42), stage=[1])]), 'malformed piece'),
+                            (dict(moved, next_cursor=100), 'did not complete its pages'),
+                            (dict(moved, release_piece={}), 'unaccounted open release'),
+                            (dict(moved, release_piece=release, facts=dict(moved['facts'], next_release=owner)),
+                             'no source freeze owner'),
+                            (dict(moved, facts=[1]), 'omitted its approved/unshipped facts'),
+                            (dict(moved, facts={}), 'omitted its approved/unshipped facts')]:
+            with self.subTest(reason=reason), mock.patch('time.sleep') as sleep:
+                # A third read would erroneously authorize the candidate.
+                cursors = self.root/'cursors'
+                cursors.unlink(missing_ok=True)
+                self.pages([self.page(cursor=100), bad, self.page()])
+                with self.assertRaisesRegex(deploy.gauntlet_admission.Refused, reason):
+                    deploy.gauntlet_admission.approved(self.config, deploy.run)
+                sleep.assert_not_called()
+                self.assertEqual(cursors.read_text().splitlines(), ['0', '100'])
+
+    def test_2019_malformed_waiting_freeze_stops_before_revision_retry(self):
+        piece = self.piece(42)
+        piece['freeze']['head_commit'] = 'bad'
+        first = self.page(approved=[42], cursor=100)
+        second = dict(self.page(approved=[42]), relevant_versions={'pipeline': 2})
+        fresh = dict(self.page(), relevant_versions={'pipeline': 3})
+        for pages, reads in [
+                ([dict(first, pieces=[piece]), second, fresh], ['0']),
+                ([first, dict(second, pieces=[piece]), fresh], ['0', '100']),
+                ([first, self.page([piece], [42])], ['0', '100'])]:
+            with self.subTest(pages=pages), mock.patch('time.sleep') as sleep:
+                cursors = self.root/'cursors'
+                cursors.unlink(missing_ok=True)
+                self.pages(pages)
+                with self.assertRaisesRegex(deploy.Refused, 'malformed or inconsistent freeze'):
+                    deploy.admit(self.config, self.head)
+                sleep.assert_not_called()
+                self.assertEqual(cursors.read_text().splitlines(), reads)
+
+    def test_2019_revision_change_checks_the_release_source_snapshot(self):
+        source = self.piece(42, True)
+        release = dict(self.piece(42, True), id='release-42', kind='release', release_number=7)
+        release['freeze'].update(source_piece_id=source['id'], source_piece_version=4)
+        owner = {'release': 7, 'piece_id': release['id'], 'items': [42], 'stage': release['stage']}
+        moved = dict(self.page(), relevant_versions={'pipeline': 2})
+        moved['facts']['next_release'] = owner
+        fresh = dict(self.page(), relevant_versions={'pipeline': 3})
+        for sources, reason in [
+                ([{}], 'malformed source identities'),
+                ([dict(source, freeze=None)], 'every approved judged freeze'),
+                ([dict(source, approval=[1])], 'canonical approval timing'),
+                ([self.piece(77, True)], 'missing or unapproved items'),
+                ([source], None)]:
+            with self.subTest(sources=sources), mock.patch('time.sleep') as sleep:
+                cursors = self.root/'cursors'
+                cursors.unlink(missing_ok=True)
+                moved['release_piece'] = dict(release, train_sources=sources)
+                self.pages([self.page(cursor=100), moved, fresh])
+                if reason:
+                    with self.assertRaisesRegex(deploy.Refused, reason):
+                        deploy.admit(self.config, self.head)
+                    sleep.assert_not_called()
+                    self.assertEqual(cursors.read_text().splitlines(), ['0', '100'])
+                else:
+                    # A single judged item may have no train commit or approval.
+                    self.assertTrue(deploy.admit(self.config, self.head)['judged'])
+                    sleep.assert_called_once_with(0.05)
+                    self.assertEqual(cursors.read_text().splitlines(), ['0', '100', '0'])
+
+        # Core accepts a short commit hint for a single judged item.
+        cursors.unlink()
+        moved['release_piece'] = dict(release, train_sources=[source], train_candidate=self.head[:8])
+        self.pages([moved])
+        self.assertTrue(deploy.admit(self.config, self.head)['judged'])
+        self.assertEqual(cursors.read_text().splitlines(), ['0'])
+
+    def test_2019_preflight_retries_fresh_pages_and_reports_the_new_blocker(self):
+        candidate = self.proposed_merge(self.base, self.head, 987)
+        moved = self.page()
+        fresh = self.page(approved=[42], cursor=100)
+        last = self.page([self.piece(42)], [42])
+        for page in (moved, fresh, last):
+            page['relevant_versions']['pipeline'] = 2
+        self.pages([self.page(cursor=100), moved, fresh, last])
+        report = explain.preflight(deploy, self.config, self.repo, candidate, [987])
+        self.assertEqual(report['status'], 'refused')
+        self.assertIn('p-42', report['refusal'])
+        self.assertEqual(report['pipeline_revision'], 2)
+        self.assertEqual([row['piece_id'] for row in report['observed_waiters']], ['p-42'])
+        self.assertEqual((self.root/'cursors').read_text().splitlines(), ['0', '100', '0', '100'])
+
+    def test_2019_preflight_does_not_reuse_a_discarded_page_after_a_read_error(self):
+        candidate = self.proposed_merge(self.base, self.head, 987)
+        moved = self.page()
+        moved['relevant_versions']['pipeline'] = 2
+        self.pages([self.page(cursor=100), moved])
+        run = deploy.run
+        cursors = []
+
+        def stop_on_restart(argv, **kwargs):
+            if argv[-2:] == ['view', '-']:
+                cursors.append(json.loads(kwargs['input'])['view']['args']['cursor'])
+                if len(cursors) == 3:
+                    raise OSError('could not start reader')
+            return run(argv, **kwargs)
+
+        with mock.patch.object(deploy, 'run', stop_on_restart):
+            report = explain.preflight(deploy, self.config, self.repo, candidate, [987])
+        self.assertEqual(cursors, [0, 100, 0])
+        self.assertEqual(report['status'], 'refused')
+        self.assertEqual(report['refusal'], 'could not start reader')
+        self.assertEqual(report['snapshot_refusal'], report['refusal'])
+        self.assertIsNone(report['pipeline_revision'])
 
     def test_987_blocker_after_first_page_names_piece_and_prevents_all_effects(self):
         self.pages({0:self.page(approved=[42],cursor=20),20:self.page([self.piece(42)], [42])})
@@ -118,7 +282,6 @@ else:
     def test_987_direct_deploy_floor_refuses_before_host_effects(self):
         self.pages({0:self.page([self.piece(42)],[42])})
         evidence=self.root/'not-created'
-        from unittest import mock
         from test_tools_deploy import summary
         file=self.root/'summary.json';file.write_text(json.dumps(summary()))
         with mock.patch.object(deploy.release_check,'judge_summary',return_value=([],[])), \
@@ -388,7 +551,10 @@ else:
         candidate = self.proposed_merge(self.base, self.head, 987)
         answer = explain.preflight(deploy, self.config, self.repo, candidate, [987])
         self.assertEqual(answer['status'], 'refused')
-        self.assertIn('has no attribute', answer['refusal'])
+        self.assertEqual(answer['refusal'], 'The admission pipeline omitted its approved/unshipped facts')
+        self.assertEqual(answer['snapshot_refusal'], answer['refusal'])
+        self.assertIsNone(answer['pipeline_revision'])
+        self.assertEqual((self.root/'cursors').read_text().splitlines(), ['0'])
 
 
     def test_315_folded_pipeline_values_stay_under_their_commit(self):
