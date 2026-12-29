@@ -24,7 +24,7 @@ export function pairFeedFence(anchor, control) {
   fences.set(control, anchor);
 }
 
-export function feedCopyBounds(anchor, control, edge, previewClip) {
+export function feedCopyBounds(anchor, control, chatPreview) {
   const inline = anchor.classList.contains('md-code');
   const rect = inline ? [...anchor.getClientRects()].at(-1) : anchor.getBoundingClientRect();
   if (!rect?.width || !rect.height) return null;
@@ -37,13 +37,13 @@ export function feedCopyBounds(anchor, control, edge, previewClip) {
   if (control.dataset.linkedCode !== undefined) {
     // Leave the whole chip available to open its link, including short labels.
     const beside = rtl ? rect.left - width : rect.right;
-    edge ??= anchor.closest('.message-card, .reading-pane article, .deck-card, .wiki-notes-editor, .formatted')?.getBoundingClientRect();
+    const edge = chatPreview ?? anchor.closest('.message-card, .reading-pane article, .deck-card, .wiki-notes-editor, .formatted')?.getBoundingClientRect();
     if (!edge) left = beside;
     else {
-      const clip = previewClip ?? previewBounds(anchor.closest('.message-preview'), win) ?? edge;
+      const clip = chatPreview ?? previewBounds(anchor.closest('.message-preview'), win) ?? edge;
       const first = Math.max(edge.top, clip.top), last = Math.min(edge.bottom, clip.bottom);
       // Do not clamp a hidden link's button up onto the last visible line.
-      if (previewClip && (rect.top >= last || rect.bottom <= first)) return null;
+      if (chatPreview && (rect.top >= last || rect.bottom <= first)) return null;
       if (beside >= edge.left && beside + width <= edge.right) {
         left = beside;
         if (last - first >= height) top = Math.max(first, Math.min(top, last - height));
@@ -71,14 +71,15 @@ export function mountFeedFences(host) {
   const cuts = new WeakMap();
   function clipFor(card, preview, edge) {
     if (!card.dataset.chatCap) return previewBounds(preview, win);
-    if (card.dataset.chatCap === 'open') return null;
     let cut = cuts.get(card);
     if (cut?.preview !== preview) {
       const rect = preview.getBoundingClientRect();
-      cut = { preview, top: rect.top - edge.top, bottom: rect.bottom - edge.top };
+      cut = { preview, top: rect.top - edge.top, bottom: rect.bottom - edge.top,
+        left: rect.left - edge.left, right: rect.right - edge.left };
       cuts.set(card, cut);
     }
-    return { top: edge.top + cut.top, bottom: edge.top + cut.bottom };
+    return { top: edge.top + cut.top, bottom: edge.top + cut.bottom,
+      left: edge.left + cut.left, right: edge.left + cut.right };
   }
   let cancel = null;
   function position() {
@@ -95,7 +96,7 @@ export function mountFeedFences(host) {
         previews.set(preview, clipFor(card, preview, clip));
       }
       const previewClip = previews.get(preview) ?? clip;
-      const bounds = feedCopyBounds(anchor, control, clip, previewClip);
+      const bounds = feedCopyBounds(anchor, control, card.dataset.chatCap && previews.get(preview));
       if (!bounds) { placements.push([control, null]); continue; }
       // The control can scroll out while some of its code is still visible.
       const hidden = bounds.top < Math.max(clip.top, previewClip.top) - 1 ||

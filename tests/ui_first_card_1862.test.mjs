@@ -190,7 +190,7 @@ test('2113 fenced and linked Copy controls reuse the Chat cut on scroll and refr
   const rect = (left, y, width, height) => ({ left, top: y, width, height, right: left + width, bottom: y + height });
   const card = { dataset: { id: 'chat', chatCap: 'closed' }, closest: () => card,
     getBoundingClientRect: () => rect(0, top, 400, 300) };
-  const preview = { closest: () => card, getBoundingClientRect() { reads++; return rect(0, top + 20, 400, height); } };
+  const preview = { closest: () => card, getBoundingClientRect() { reads++; return rect(0, top + 20, 160, height); } };
   win.ResizeObserver = class extends win.ResizeObserver {
     observe(node) {
       super.observe(node);
@@ -200,24 +200,30 @@ test('2113 fenced and linked Copy controls reuse the Chat cut on scroll and refr
   doc.createElement = () => ({ append() {}, addEventListener() {}, remove() {} });
   win.getComputedStyle = node => node === preview ? { overflowY: 'clip' } :
     { width: '30px', height: '20px', direction: 'ltr' };
-  const anchors = [false, true].map(linked => {
-    const bounds = () => rect(10, top + 90, 100, 20);
+  const anchors = [10, 10, 60].map((left, index) => {
+    const linked = index > 0;
+    const bounds = () => rect(left, top + 90, 100, 20);
     const anchor = { ownerDocument: doc, classList: { add() {}, contains: () => linked },
-      closest: selector => selector.startsWith('.message-card') ? card : selector === '.message-preview' ? preview : null,
+      closest: selector => selector === '.message-card' ? card :
+        selector === '.message-preview' || selector.includes('.formatted') ? preview : null,
       getClientRects: () => [bounds()], getBoundingClientRect: bounds };
     pairFeedFence(anchor, { dataset: linked ? { linkedCode: '' } : {}, classList: { add() {} }, setAttribute() {}, style: {} });
     return anchor;
   });
   mountFeedFences({ ownerDocument: doc, after() {}, addEventListener() {}, querySelectorAll: () => anchors });
-  const [fence, link] = anchors.map(feedControl);
+  const [fence, link, atEdge] = anchors.map(feedControl);
   frame(); layout();
   assert.equal(fence.hidden, true);
   assert.equal(link.style.top, '175px');
+  assert.equal(atEdge.style.left, '130px', 'a link at the preview edge keeps Copy above it inside the bubble');
+  assert.equal(atEdge.style.top, '170px');
   top -= 60;
   listeners.get('scroll')(); frame(); layout();
-  assert.equal(reads, 1, 'the two controls share one preview read across both frames');
+  assert.equal(reads, 1, 'the three controls share one preview read across both frames');
   assert.equal(fence.hidden, true);
   assert.equal(link.style.top, '115px');
+  assert.equal(atEdge.style.left, '130px');
+  assert.equal(atEdge.style.top, '110px');
   height = 120;
   resized(); frame(); layout();
   assert.equal(reads, 2);
