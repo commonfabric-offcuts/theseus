@@ -14,9 +14,10 @@ export function learnDefaults(paging, value) {
 export function defaultChoices({ default_view, reply_count }, save) {
   return [
     ...views.map(view => ({ key: 'new-' + view, label: view === 'chat' ? 'New dossiers as Chat' : 'New dossiers as Cards',
-      checked: view === default_view, act: () => view !== default_view && save({ view }) })),
+      glyph: view === 'chat' ? 'conversation' : 'stack', checked: view === default_view,
+      act: () => view !== default_view && save({ view }) })),
     ...counts.map(count => ({ key: 'recent-' + count, label: 'Show ' + count + ' recent replies in Chat',
-      checked: count === reply_count, act: () => count !== reply_count && save({ count }) })),
+      glyph: 'latest', checked: count === reply_count, act: () => count !== reply_count && save({ count }) })),
   ];
 }
 

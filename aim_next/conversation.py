@@ -1541,7 +1541,8 @@ class Conversation:
 
     def _topic_dossiers(self, db, actor, args, *, opening_budget, opening_attention):
         from .dossier_feed import (
-            ATTENTION_PREVIEW_BYTES, OPENING_CARDS, PAGE_SIZE, REPLIES, attention_preview_ids, collect_unread_preview,
+            ATTENTION_PREVIEW_BYTES, ATTENTION_REPLIES, OPENING_CARDS, PAGE_SIZE, REPLIES,
+            attention_preview_ids, collect_unread_preview,
             chat_reply_totals, cursor_key, key, page_roots, recent_members,
         )
         from .edit_placement import latest_moved_reply
@@ -1556,26 +1557,47 @@ class Conversation:
         dismissed = data_subjects.answer_dismissals(args)
         if "cursor" not in args and counts["knowledge_unread"] and self._actor_kind(db, actor) == "human":
             counts.update(data_subjects.discussion_answers(db, actor, topic=topic["id"], dismissed=dismissed))
-        members = recent_members(db, actor, topic["id"], roots[:limit])
-        preview_ids = []
+        sent = {}
+        members = recent_members(db, actor, topic["id"], roots[:limit], sent=sent)
+        required = {}
         for root, replies in members.items():
-            preview_ids.append(root)
-            preview_ids.extend(row["id"] for row in replies[:REPLIES])
+            group = required[root] = [root, *(row["id"] for row in replies[:REPLIES])]
             if replies:
                 moved = latest_moved_reply(db, actor, root, context)
-                if moved is not None and moved not in preview_ids:
-                    preview_ids.append(moved)
-        known = set(preview_ids)
+                if moved is not None and moved not in group:
+                    group.append(moved)
+            if root in sent and sent[root]["id"] not in group:
+                group.append(sent[root]["id"])
+        known = {mid for group in required.values() for mid in group}
         preview_waits = dict.fromkeys(members, ())
         preview_unread = {root: set() for root in members}
         ancestry = context.setdefault("roots", StackRoots(db, actor))
-        unread_rows = (collect_unread_preview(db, actor, topic["id"], ancestry, known, preview_unread)
+        followups = {}
+        unread_rows = (collect_unread_preview(db, actor, topic["id"], ancestry, known, preview_unread,
+                                              sent=sent, followups=followups)
                        if members else None)
         counts.update(self._topic_agent_attention(db, actor, topic["id"], unread_rows=unread_rows,
                                                   preview_waits=preview_waits))
-        # Keep the contiguous preview first, then attention rows even when
-        # there is too little room to fit their full exchange layouts.
+        # Admit a dossier together with its sent row, landing target and
+        # newest new replies before optional attention or exchange cards.
+        # Stop at a root boundary so the next page can take the whole group.
         row_limit = min(OPENING_CARDS, LIMITS["page_max"]) if opening_budget is not None else LIMITS["page_max"]
+        preview_ids = []
+        admitted = {}
+        for root, group in required.items():
+            if root in followups:
+                _, first, newest = followups[root]
+                extra = dict.fromkeys(mid for _, mid in [*newest, first] if mid not in known)
+                group.extend(extra)
+                remaining = sorted(row for row in preview_unread[root] if row[1] not in extra)
+                preview_unread[root] = remaining[:ATTENTION_REPLIES - len(extra)]
+            if len(preview_ids) + len(group) > row_limit:
+                break
+            preview_ids.extend(group)
+            admitted[root] = members[root]
+        members = admitted
+        preview_waits = {root: preview_waits[root] for root in members}
+        known = set(preview_ids)
         room = max(0, row_limit - len(preview_ids))
         attention_ids = dict.fromkeys(islice(attention_preview_ids(preview_waits, preview_unread, known), room))
         # Only Cards groups exchange labels. Expanding those groups for a
@@ -1623,6 +1645,12 @@ class Conversation:
         for root, replies in members.items():
             if root not in handed:
                 break
+            # The byte bound trims the end of preview_ids. Defer a split
+            # group to the next page, unless it is the only root that fit.
+            # In that case keep its ordinary history cursor for progress.
+            if dossiers and root in sent and not all(mid in handed for mid in required[root]):
+                answer["items"] = [item for item in answer["items"] if item["stack_position"]["root_id"] != root]
+                break
             # Derive the cursor from the contiguous send preview. A moved
             # reply added for display may also be the one lookahead row.
             shown = [row["seq"] for row in replies[:REPLIES] if row["id"] in handed]
@@ -1633,6 +1661,12 @@ class Conversation:
                 earlier = min(shown) if shown else replies[0]["seq"] + 1
             dossiers.append({"root_id": root, "message_cursor": earlier,
                              "view": handed[root]["stack_position"]["view"]})
+            # The bounded preview can omit the middle of a long unread run.
+            # Give the page its size and landing target, never the omitted text.
+            if earlier and root in followups and followups[root][0] > 3 and sent[root]["id"] in handed:
+                count, (_, first), _ = followups[root]
+                dossiers[-1]["new_after_sent"] = {"sent_id": sent[root]["id"], "count": count,
+                                                   "first_id": first, "through": replies[0]["seq"]}
         chat_reply_totals(db, actor, dossiers)
         for row in dossiers:
             if "reply_total" in row:
