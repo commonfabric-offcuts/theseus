@@ -1289,3 +1289,34 @@ test('2077 an unclassified thumb or receipt cannot refresh a page-only topic', a
   pins.changed({ resource_kind: 'memory', resource_id: page.id });
   assert.ok(pins.timer, 'the page itself must stay current');
 });
+
+test('2077 Wiki archive and restore recheck open receipt cards without reading the rail', async t => {
+  const receipt = { wiki_id: 'routes', topic_id: topic, name: 'Routes' };
+  let wiki = receipt;
+  const reads = [];
+  const { pins, calls } = renderedPins(t, [source('a', { kind: 'message' }), source('folded')], args => {
+    reads.push(args.message_ids);
+    return { items: [{ id: 'a', topic_id: topic, body: 'Routes', author_id: 'writer', revision: 1,
+      stack_position: { root_id: 'a' }, ...(wiki && { wiki_done: wiki }) }] };
+  });
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  const change = { resource_kind: 'topic_knowledge', resource_id: topic };
+  pins.changed({ ...change, resource_id: 'other' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reads.splice(0), [['a']]);
+  for (wiki of [undefined, receipt]) {
+    pins.changed(change);
+    pins.changed(change);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(reads.splice(0), [['a']]);
+    assert.equal(row.items.get('a').wiki_done, wiki);
+  }
+  pins.changed(change);
+  pins.close(row);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reads, []);
+  assert.equal(calls.length, 1);
+  assert.ok(!pins.timer);
+});

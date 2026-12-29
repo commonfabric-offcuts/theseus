@@ -575,8 +575,10 @@ A private `has_attachment_pins` flag keeps edit notifications active while
 an edit temporarily hides the last pinned attachment. An edit session
 matches only the saved carrier. The Feed's live page
 identifies new replies without deliveries. A generic topic version alone
-does not refresh pins. A move or access change masks the old controls until
-the topic confirms its contents again.
+does not refresh pins. A topic Knowledge change rechecks Wiki receipts
+on open message and dossier cards without fetching the pin list. A move
+or access change masks the old controls until the topic confirms its
+contents again.
 
 When several saved dossier pins share a root after a join, the root's
 own Unpin comes first. The menu names each other saved dossier using

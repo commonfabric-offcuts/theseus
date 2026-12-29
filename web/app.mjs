@@ -11619,7 +11619,9 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     keys: item => {
       if (item.resource_kind === 'topic_pulse' || item.resource_kind === 'topic_pulse_refresh' || item.resource_kind === 'topic_pulse_cadence')
         return [{ key: 'wheelhouse', version: item.seq }];
-      topicPins?.changed(item);
+      // This cursor requests topic_knowledge, so only its specific Wiki
+      // signal needs to recheck open receipts. Feed arrivals carry the roots.
+      if (item.resource_kind !== 'topic') topicPins?.changed(item);
       if (item.resource_kind === 'topic_knowledge') {
         if (topicKnowledge) {
           topicKnowledge.invalidated = true;

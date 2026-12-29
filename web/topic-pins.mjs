@@ -71,7 +71,7 @@ export async function picturePagePin({ source, attachment }, { view, send }, cur
 const INITIAL_ROWS = 5;
 const replyCount = count => (count ?? 0) + (count === 1 ? ' reply' : ' replies');
 const footerText = count => (count > 0 ? replyCount(count) + ' · ' : '') + 'Open in topic ›';
-const topicChanges = new Set(['acts', 'topic', 'dossier_move', 'whisper', 'source_cover']);
+const topicChanges = new Set(['acts', 'dossier_move', 'whisper', 'source_cover']);
 const summaryChanges = new Set([...topicChanges, 'delivery', 'mark', 'edit', 'removal', 'withdrawal',
   'memory', 'workspace', 'file_carriers', 'edit_session', 'reaction']);
 const messageChanges = new Set(['reaction', 'delivery', 'mark', 'edit', 'removal', 'withdrawal',
@@ -217,10 +217,26 @@ export class TopicPins {
       if ([...this.rows.values()].some(row => row.pin.kind === 'link')) this.schedule();
       return;
     }
+    // Wiki archive and restore change the receipt on an open card without
+    // changing the message revision. A hidden receipt leaves no ID to match.
+    // Coalesce the change page and leave the summary and folded rows alone.
+    if (kind === 'topic_knowledge' || kind === 'topic') {
+      if (item.resource_id !== this.topicId) return;
+      for (const row of this.rows.values()) {
+        if (!row.open || row.refreshPanel || !['message', 'dossier'].includes(row.pin.kind)) continue;
+        const { open, read } = row;
+        row.refreshPanel = true;
+        queueMicrotask(() => {
+          if (row.open === open && row.read === read && row.refreshPanel && this.current() && row.host.isConnected)
+            this.reloadPanel(row, 'background');
+        });
+      }
+      return;
+    }
     if (item && !summaryChanges.has(kind) && !panelChanges.has(kind) && kind !== 'participation') return;
     if (kind === 'workspace' && item.resource_id !== this.workspaceId ||
         kind === 'participation' && item.resource_id !== this.topicId) return;
-    if (kind === 'topic' || kind === 'whisper') return; // arrived() handles the actual messages.
+    if (kind === 'whisper') return; // arrived() handles the actual messages.
     // A page-only summary does not opt into pin_hit. An unclassified
     // private message key then has no rows to update. During first load
     // we still need a replacement if the pending snapshot is stale.
@@ -314,11 +330,7 @@ export class TopicPins {
       this.rail?.update(answer.pins);
       if (this.menuState?.rail && !this.menuState.current()) this.closeMenu();
       this.pinsChanged?.();
-      for (const row of next.values()) if (row.open && row.refreshPanel) {
-        row.refreshPanel = false;
-        const opened = row.open;
-        void this.load(row, null, () => this.current() && row.open === opened && row.host.isConnected, row.pages);
-      }
+      for (const row of next.values()) if (row.open && row.refreshPanel) this.reloadPanel(row);
       return true;
     }).catch(error => {
       if (this.abort.signal.aborted || !this.current()) return false;
@@ -917,6 +929,12 @@ export class TopicPins {
       };
     } else row.line.hidden = true;
     await this.load(row, null, current, 1, readClass);
+  }
+
+  reloadPanel(row, readClass) {
+    row.refreshPanel = false;
+    const opened = row.open;
+    void this.load(row, null, () => this.current() && row.open === opened && row.host.isConnected, row.pages, readClass);
   }
 
   async load(row, cursor, still, pageCount = 1, readClass = 'foreground') {
