@@ -1131,6 +1131,8 @@ class Handler(BaseHTTPRequestHandler):
                 result["prose"] = capabilities["prose"]
             if "steady_dossier_order" in capabilities:
                 result["steady_dossier_order"] = capabilities["steady_dossier_order"]
+            if "dossier_rail_view" in capabilities:
+                result["dossier_rail_view"] = capabilities["dossier_rail_view"]
             if capabilities["actor_kind"] == "human" and self.request_actor == self.server.operator_actor:
                 result["people_admin"] = True
             if capabilities.get("operator_delegation") is True:

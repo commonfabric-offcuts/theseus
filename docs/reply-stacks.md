@@ -2149,10 +2149,24 @@ When the message predates saved send times, ordinary and tagged Dock rows
 omit the field and Calendar groups the row under “Date unavailable.”
 Calendar orders the loaded Dock rows by this date while continuing to load
 pages on demand with the ordinary Dock cursor. Sticky groups and row dates
-use the reader's local calendar. The browser remembers the reader's Calendar
-choice separately for each topic. A topic starts in Calendar when its Dock
-count reaches 20 before the reader makes a choice. This does not move
-dossiers in the feed or change their saved places.
+use the reader's local calendar. Settings › Side rail › Dossiers view
+selects a personal default for all topics and devices. Automatic switches
+to Calendar once the Dock count reaches 20. Calendar and List force the
+corresponding default at every count. The Calendar button in the Dock and
+popup remembers an override per instance, reader, topic and browser. Choosing
+the effective default again clears that override. A change in Settings leaves
+explicit overrides alone, even if they now coincide with the default.
+This does not move dossiers in the feed or change their saved places.
+
+For a person, capabilities and bootstrap include `dossier_rail_view` with
+`revision` and `view`. Missing metadata means revision 0 and `automatic`.
+The person-only command `dossier_rail_view.set` takes an empty target,
+expected `rail_view_revision` and one argument, `view` (`automatic`,
+`calendar` or `list`). It returns the two fields plus `changed`. A changed
+choice increments the revision in `dossier-rail-view:<reader>`. The browser
+uses the bootstrap value before first paint and repaints the open Dock and
+popup on confirmation. Other devices pick up the change on reload. Resetting
+device preferences leaves this choice alone.
 
 `topic_files_by_tag`, `topic_pages_by_tag` and `topic_links_by_tag` take
 `topic_id`, `name` and optional `limit` and `cursor`. The first page
