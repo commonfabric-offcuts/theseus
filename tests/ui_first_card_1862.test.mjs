@@ -71,7 +71,7 @@ test('1862 the non-rendering host preserves read, write and cancellation without
   assert.deepEqual(calls, ['read', 'write']);
 });
 
-function opening({ place = null, loaded = true, visible = true } = {}) {
+function opening({ place = null, loaded = true, visible = true, atWaiting = false } = {}) {
   const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
   const source = app.slice(app.indexOf('  const initialLanding ='), app.indexOf('  const firstReading ='));
   const { doc, win, frame, layout, frames } = clock(), calls = [];
@@ -80,7 +80,7 @@ function opening({ place = null, loaded = true, visible = true } = {}) {
     singleDossier: { enabled: false }, views: { messages: new Map(loaded ? [['root', {}], ['saved', {}]] : []) },
     messageAnswer: { unread_dossier_id: 'root', oldest_unread: { id: 'reply' } },
     place, hasSavedPlace: Boolean(place?.root), document: doc, window: win,
-    dossierPaging: {}, route: {}, anchored: null, pageAnchor: null, atUnread: false, atLatest: false,
+    dossierPaging: {}, route: {}, anchored: null, pageAnchor: null, atUnread: false, atLatest: false, atWaiting,
     notebookReturning: () => false, readingGesture: 0, landingSerial: 0, retired: false, topicUnavailable: false,
     openingBackground: { waiting: Promise.resolve() }, onLayout: paint.onLayout,
     landAtDossierHeader(root, offset, wanted, options) {
@@ -91,6 +91,15 @@ function opening({ place = null, loaded = true, visible = true } = {}) {
   const done = runInNewContext(source + '\ninitialLanding()', scope);
   return { scope, calls, frame, layout, frames, done };
 }
+
+test('1869 a waiting badge without a message skips the saved and unread positions', async () => {
+  for (const place of [null, { root: 'saved', offset: -37 }]) {
+    const { calls, done, frames } = opening({ atWaiting: true, place });
+    assert.equal(frames.size, 0);
+    await done;
+    assert.deepEqual(calls, []);
+  }
+});
 
 test('1862 an automatic feed landing measures the incoming header at layout and keeps saved places ahead of unread', async () => {
   for (const place of [null, { root: 'saved', offset: -37 }]) {
