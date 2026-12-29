@@ -5362,7 +5362,7 @@ function registerOneDossierWorkflow(view) {
   const open = id => { if (target() && view.enabled) void Promise.resolve(view.open(id)).catch(status); };
   const wheelOptions = {
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
-    bootstrap, topicId, viewer: bootstrap.actor,
+    bootstrap, topicId, viewer: bootstrap.actor, pressHold,
     read: (view, args) => readRecordCover(view, args, 'wheelhouse'), nameOf: displayActor,
     openDestination, openComingUp,
     open: id => view.enabled ? open(id) : run(() => jumpOpenDossier(id, target)),
@@ -15371,7 +15371,7 @@ async function initializeOutcomePage(route) {
     let refreshSerial=0,permitted=false;
     let targetReady = false;
     outcomeWheelhouse = new TopicWheelhouse({
-      bootstrap, workspaceId: route.id, viewer: bootstrap.actor,
+      bootstrap, workspaceId: route.id, viewer: bootstrap.actor, pressHold,
       read: async (name, args) => checkedView(
         await api.view(name, args, { readClass: 'foreground', readCause: 'wheelhouse' }), bootstrap.instance_id), openComingUp,
       authority: () => bootstrap.authority, command: (request, options) => api.command(request, options),

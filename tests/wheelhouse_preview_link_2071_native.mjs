@@ -7,7 +7,7 @@ import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
-const build = pencilBuild(['wheelhouse.mjs', 'stack-look.css', 'wheelhouse.css', 'ask-preview.mjs']);
+const build = pencilBuild(['press-hold.mjs', 'wheelhouse.mjs', 'stack-look.css', 'wheelhouse.css', 'ask-preview.mjs']);
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 
 async function check(out, long) {
@@ -29,7 +29,8 @@ async function check(out, long) {
     assert.equal(seed.status, 'committed');
     const root = seed.result.message_id;
     const text = 'Use [the map](' + map + ') for the visitor guide?';
-    const prefix = long ? 'The harbor trail is closed until Friday. '.repeat(8) + '[late note](https://example.test/late). ' : '@reader, ';
+    const early = 'https://example.test/early';
+    const prefix = long ? '[Notice](' + early + ') ' + 'The harbor trail is closed until Friday. '.repeat(8) + '[late note](https://example.test/late). ' : '@reader, ';
     const { message_id: id } = await commit({ method: 'agent_message', topic_id: topic, sender: agent,
       body: prefix + text.replace(' for', '\nfor') + '\n\nKeep the route details.', read: true, whole_topic: true,
       post_args: { intent: 'ask', addressees: [actor], reply_to: root, reply_without_quote: 'The whole plan.',
@@ -46,6 +47,7 @@ async function check(out, long) {
         isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
       context.setDefaultTimeout(6500);
       context.on('weberror', error => failures.push(error.error().message));
+      await context.route(early, route => route.fulfill({ contentType: 'text/plain', body: 'Notice' }));
       await context.route(map, route => route.fulfill({ contentType: 'text/plain', body: 'Harbor map' }));
       const press = target => phone ? target.tap() : target.click();
       try {
@@ -66,20 +68,6 @@ async function check(out, long) {
           const dossier = row.locator('a.wh-ask').filter({ hasText: 'Open dossier' });
           assert.equal(await link.getAttribute('href'), map);
           const excerpt = row.locator('.ask-excerpt');
-          if (long) {
-            // Tab beyond line three, then press the map while the late
-            // link still has focus. The excerpt must not move the map.
-            await row.evaluate(el => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
-            const late = excerpt.locator('a[href="https://example.test/late"]');
-            const box = await excerpt.boundingBox();
-            assert.ok((await late.boundingBox()).y >= box.y + box.height);
-            await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
-            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
-            assert.ok(await late.evaluate(el => {
-              const bounds = el.closest('.ask-excerpt').getBoundingClientRect(), rect = el.getBoundingClientRect();
-              return el === document.activeElement && rect.top >= bounds.top && rect.bottom <= bounds.bottom + 1;
-            }));
-          } else assert.equal((await excerpt.innerText()).trim(), '@reader,');
           const reads = [];
           page.on('request', request => {
             if (request.url() === origin + '/api/view') {
@@ -89,6 +77,38 @@ async function check(out, long) {
             }
           });
           const shot = name => page.screenshot({ path: join(out, [width, attempt, name].join('-') + '.png') });
+          const resting = await excerpt.boundingBox();
+          if (long) {
+            const first = excerpt.locator('a[href="' + early + '"]');
+            const late = excerpt.locator('a[href="https://example.test/late"]');
+            assert.ok((await late.boundingBox()).y >= resting.y + resting.height);
+            await shot('rest');
+            // Hold a mouse press even at phone width to inspect the frame
+            // between down and up. The map below also gets a native tap.
+            const box = await first.boundingBox();
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+            await page.mouse.down();
+            await shot('held');
+            assert.deepEqual(await first.boundingBox(), box);
+            assert.deepEqual(await excerpt.boundingBox(), resting);
+            const [note] = await Promise.all([context.waitForEvent('page'), page.mouse.up()]);
+            await note.waitForURL(early);
+            await note.close();
+            await page.mouse.move(0, 0);
+            // Tab beyond line three, then press the map without blurring
+            // the late link first. Refolding must wait for release.
+            await row.evaluate(el => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
+            const tab = engine === 'webkit' ? 'Alt+Tab' : 'Tab';
+            await page.keyboard.press(tab);
+            assert.ok(await first.evaluate(el => el === document.activeElement));
+            await page.keyboard.press(tab);
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+            assert.ok(await late.evaluate(el => {
+              const host = el.closest('.ask-excerpt'), bounds = host.getBoundingClientRect(), rect = el.getBoundingClientRect();
+              return el === document.activeElement && rect.top >= bounds.top && rect.bottom <= bounds.bottom + 1 &&
+                host.scrollTop === 0 && host.scrollHeight <= host.clientHeight + 1;
+            }));
+          } else assert.equal((await excerpt.innerText()).trim(), '@reader,');
           await shot('before');
           // Observe the native targets, without cancelling or synthesizing events.
           await page.evaluate(() => {
@@ -100,7 +120,15 @@ async function check(out, long) {
           const result = { width, attempt, long };
           results.push(result);
           try {
-            const [resource] = await Promise.all([context.waitForEvent('page'), press(link)]);
+            if (long && !phone) {
+              const box = await link.boundingBox();
+              await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+              await page.mouse.down();
+              await shot('map-held');
+              assert.deepEqual(await link.boundingBox(), box);
+            }
+            const [resource] = await Promise.all([context.waitForEvent('page'),
+              long && !phone ? page.mouse.up() : press(link)]);
             await resource.waitForURL(map);
             assert.equal(await resource.locator('body').innerText(), 'Harbor map');
             await resource.close();
@@ -113,7 +141,10 @@ async function check(out, long) {
           assert.deepEqual(result.presses.map(p => p.type), ['pointerdown', 'pointerup', 'click']);
           assert.deepEqual(result.presses.map(p => p.href), [map, map, map]);
           assert.deepEqual(result.linkReads, []);
-          if (long) assert.equal(await excerpt.evaluate(el => el.scrollTop), 0);
+          if (long) {
+            assert.equal(await excerpt.evaluate(el => el.scrollTop), 0);
+            assert.equal((await excerpt.boundingBox()).height, resting.height);
+          }
           await press(dossier);
           await page.locator('#messages .message-card[data-id="' + id + '"]:focus.waiting-landing').waitFor();
           assert.equal(new URL(page.url()).searchParams.get('topic'), topic);

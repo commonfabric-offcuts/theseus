@@ -117,12 +117,11 @@ try {
       const clamped = async opening => {
         const size = await opening.evaluate(el => {
           const style = getComputedStyle(el);
-          return { wheelhouseExcerpt: el.matches('.wh-question .ask-excerpt'),
-            clamp: style.webkitLineClamp, overflow: style.overflow, height: el.clientHeight,
+          return { clamp: style.webkitLineClamp, overflow: style.overflow, height: el.clientHeight,
             full: el.scrollHeight, leading: parseFloat(style.lineHeight) };
         });
         assert.equal(size.clamp, '3');
-        assert.equal(size.overflow, size.wheelhouseExcerpt ? 'clip' : 'hidden');
+        assert.equal(size.overflow, 'hidden');
         assert.ok(Math.abs(size.height - 3 * size.leading) <= 2, JSON.stringify(size));
         assert.ok(size.full > size.height, JSON.stringify(size));
       };

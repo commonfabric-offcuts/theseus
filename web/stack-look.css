@@ -3854,13 +3854,12 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 .agent-card-wait-source.ask-prompt,
 :is(.ask-opening,.for-you-context):focus-within {overflow:visible;-webkit-line-clamp:unset}
 .ask-opening:not(.ask-expanded, .ask-includes-question, :has(.md-fence), :focus-within),
-.ask-opening:not(.ask-expanded, :focus-within) .ask-excerpt {
+.ask-opening:not(.ask-expanded, :focus-within) .ask-excerpt,
+.wh-question .ask-opening:not(.ask-expanded) .ask-excerpt {
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden;
 }
-/* Keep the question still between press and release, even when leaving
-   a link inside the excerpt. Tab scrolls that link into the same space.
-   Clipping on blur resets the excerpt to its first line. */
-.wh-question .ask-opening:not(.ask-expanded) .ask-excerpt:not(:focus-within) {
-  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:clip;
+/* WebKit can paint past the third line when a clamped link is an inline grid. */
+.wh-question .ask-excerpt .for-you-link {display:inline-flex}
+.wh-question .ask-opening .ask-excerpt.wh-revealed {
+  display:block; -webkit-line-clamp:unset; overflow:visible;
 }
-.wh-question .ask-excerpt:focus-within {display:block;max-block-size:3lh;overflow:auto}
