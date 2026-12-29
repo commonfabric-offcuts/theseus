@@ -386,16 +386,21 @@ class AIMHTTPServer(ThreadingHTTPServer):
     last_refusal_buckets = None
     next_refusal_sample = 0
     serving_started_ms = None
-    warm_index_on_start = False
+    owns_index = False
 
-    def serve_forever(self, poll_interval=0.5):
+    def start_index_warmup(self):
+        if not self.owns_index:
+            return
+        try:
+            threading.Thread(target=_warm_index, args=(self.build,), name="index-warmup", daemon=True).start()
+        except RuntimeError as error:
+            _stderr({"event": "index_warmup_failed", "error": type(error).__name__})
+
+    def serve_forever(self, poll_interval=0.5, *, warm_index=True):
         self.serving_started_ms = int(time.time() * 1000)
         try:
-            if self.warm_index_on_start:
-                try:
-                    threading.Thread(target=_warm_index, args=(self.build,), name="index-warmup", daemon=True).start()
-                except RuntimeError as error:
-                    _stderr({"event": "index_warmup_failed", "error": type(error).__name__})
+            if warm_index:
+                self.start_index_warmup()
             return super().serve_forever(poll_interval)
         finally:
             self.serving_started_ms = None
@@ -1500,7 +1505,7 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     # The page's files, read once: the server serves this build until it stops (aim_next/web_build.py).
     server.build = web_build.load(web_root)
     # The people listener shares this build. The outside-agent listener has no page.
-    server.warm_index_on_start = "index.html" in server.build.files
+    server.owns_index = "index.html" in server.build.files
     script_src = " ".join(["'self'"] + ["'%s'" % digest for digest in server.build.script_hashes])
     server.csp = ("default-src 'self'; script-src %s; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; "
                   "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" % script_src)
