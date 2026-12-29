@@ -404,13 +404,20 @@ test('2056 answering a visible Ask leaves the unseen one counted until its row l
   }
 });
 
-for (const remaining of [0, 1]) test('2056 failed alias reopen keeps the Conversation Ask when home drops to ' + remaining, async t => {
+for (const remaining of [0, 1]) {
+  test('2056 failed alias reopen keeps the Conversation Ask when home drops to ' + remaining,
+    t => failedAliasReopen(t, remaining, false));
+  test('2056 renaming before a failed alias reopen preserves the Conversation Ask when home drops to ' + remaining,
+    t => failedAliasReopen(t, remaining, true));
+}
+
+async function failedAliasReopen(t, remaining, rename) {
   const { rail, root, outcome, topic, page, check, data } = badgeFixture(t, remaining + 2);
   const { folders } = outcome;
   rail.refreshFolders = () => {};
   folders.createActions = () => {};
   const tree = [{ id: 'alias', name: 'Also', parent_id: null }];
-  const row = n => topic('a', n, { home: null, aliases: ['alias'] });
+  const row = n => topic('a', n, { version: 1, home: null, aliases: ['alias'] });
   const home = n => {
     root.pages.accept(page([row(n)], { folders: tree, conversation_topic: topic('chat', 1, { kind: 'conversation' }) }));
     root.paint();
@@ -437,7 +444,19 @@ for (const remaining of [0, 1]) test('2056 failed alias reopen keeps the Convers
     folders.setOpen(alias, false);
     home(remaining);
     check(1, remaining + 1);
+    // With no list watermark the earlier alias in the DOM must still lose
+    // to a newer home count, even when a rename replaces both loaded rows.
+    if (rename) {
+      for (const list of [root, alias.rail]) list.updateCurrent(row(remaining));
+      rail.renameTopicShown(outcome, { topic_id: 'a', title: 'Renamed', version: 2 });
+      for (const list of [root, alias.rail]) {
+        assert.equal(list.pages.loaded.get('a').title, 'Renamed');
+        list.updateCurrent(topic('b', 0, { home: null, aliases: [] }));
+      }
+    }
     await open(false);
+    const copies = outcome.topics.querySelectorAll('a[data-topic-id]').filter(link => link.dataset.topicId === 'a');
+    assert.equal(copies[0] === alias.rail.links.get('a') && copies[1] === root.links.get('a'), true);
     assert.equal(alias.rail.links.get('a').querySelector('.rail-need').textContent, remaining ? '2 Asks' : 'Ask');
     check(1, remaining + 1);
     alias.rail.paint(); // A repaint of retained data is not a fresh read.
@@ -446,7 +465,7 @@ for (const remaining of [0, 1]) test('2056 failed alias reopen keeps the Convers
     folders.setOpen(alias, false);
     home(remaining + 1);
   }
-});
+}
 
 test('2056 a fresh alias can raise or lower the count despite a later paint of older home data', t => {
   const { rail, root, outcome, topic, page, check } = badgeFixture(t, 3);

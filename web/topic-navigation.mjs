@@ -960,7 +960,12 @@ export class TopicRail {
 
   // Apply a fenced title receipt to each loaded appearance of the topic.
   renameTopic({ topic_id: id, title, version }) {
-    const renamed = item => ({ ...item, title, version, title_truncated: false });
+    const renamed = item => {
+      const copy = { ...item, title, version, title_truncated: false };
+      // A title receipt changes neither the Ask count nor when it was read.
+      if (topicReadOrder.has(item)) topicReadOrder.set(copy, topicReadOrder.get(item));
+      return copy;
+    };
     if (this.selected?.id === id && this.selected.version < version) this.selected = renamed(this.selected);
     for (const { pages } of this.lists) {
       const item = pages.loaded.get(id);
