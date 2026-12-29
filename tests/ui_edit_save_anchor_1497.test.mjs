@@ -33,23 +33,14 @@ function fixture({ floating = false, offset = 300, shift = 0 } = {}) {
     getBoundingClientRect: () => ({ top: origin + position - port.scrollTop }),
   };
   const field = { ...card, getBoundingClientRect: () => ({ top: card.getBoundingClientRect().top + 90 }) };
-  const topic = { id: 't1' }, receipts = [];
-  const views = {
-    learnEditReceipt(id, fields) {
-      receipts.push([id, fields.body, fields.revision, fields.preview]);
-      return true;
-    },
-    paint(reason) { receipts.push(reason); },
-  };
   const session = {
-    id: 'edited', topicId: topic.id, opener: card,
-    writing: { result: { body: 'Saved', revision: 2 }, cancelDraft() {}, close() {} },
+    id: 'edited', opener: card, writing: { result: { revision: 2 }, cancelDraft() {}, close() {} },
     host: { isConnected: true, contains: () => false, remove() {} },
   };
   const context = vm.createContext({
     card, session, messageEdit: session, menu: null, freshness: null, shell: { messageEdited() {} },
     document: { scrollingElement: floating ? null : port, body: {} }, window: {}, $: () => port,
-    reducedWritingViewport: () => null, readingGesture: 0, listAccessEpoch: 1, topic, views, registry: {},
+    reducedWritingViewport: () => null, readingGesture: 0, listAccessEpoch: 1, views: {}, registry: {},
     topicUnavailable: false, retired: false, authorityReviewPending: () => false,
     keepListAnchor: paint => paint(),
     stackMessages() { position += shift; if (floating) origin += 35; },
@@ -60,7 +51,7 @@ function fixture({ floating = false, offset = 300, shift = 0 } = {}) {
   }
   const callback = source.match(/beforeSave: (.*),\n\s*cancel: \(\) => leaveEdit\(session\)/)[1];
   vm.runInContext('(' + callback + ')', context)(field);
-  return { card, port, scrolls, receipts, context, session, finish: () => context.finishEdit(session, 'saved') };
+  return { card, port, scrolls, context, session, finish: () => context.finishEdit(session, 'saved') };
 }
 
 for (const floating of [false, true]) {
@@ -69,7 +60,6 @@ for (const floating of [false, true]) {
     const f = fixture({ floating, offset: 0 });
     f.finish();
     assert.equal(f.context.messageEdit, null);
-    assert.deepEqual(f.receipts, [['edited', 'Saved', 2, false], 'edited']);
     assert.deepEqual(f.scrolls, []);
   });
   test(`1497 ${surface} restores only the card's local shift in the closing paint`, () => {
@@ -87,7 +77,7 @@ for (const floating of [false, true]) {
 
 for (const [reason, change] of Object.entries({
   gesture: f => f.context.readingGesture++,
-  navigation: f => { f.context.views = { ...f.context.views }; },
+  navigation: f => { f.context.views = {}; },
   disconnected: f => { f.card.isConnected = false; },
   hidden: f => { f.card.getClientRects = () => []; },
   unmounted: f => { f.session.host.isConnected = false; },

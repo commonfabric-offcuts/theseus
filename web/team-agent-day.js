@@ -315,17 +315,8 @@ export class TeamAgentDay {
     });
   }
 
-  refreshOpeningReplies(id) {
-    return Promise.all([...this.with_you.cards.values()]
-      .filter(({ replies }) => id === undefined || replies.rows.has(id))
-      .map(({ replies }) => replies.load()));
-  }
-
-  forEachOpeningReply(id, visit) {
-    for (const { replies } of this.with_you.cards.values()) {
-      const row = replies.rows.get(id);
-      if (row?.current()) visit(this.openingReplySurface(row.card));
-    }
+  refreshOpeningReplies() {
+    return Promise.all([...this.with_you.cards.values()].map(({ replies }) => replies.load()));
   }
 
   containsOpeningReply(id) {
@@ -336,14 +327,7 @@ export class TeamAgentDay {
     const root = card.closest('.agent-day-own-opening')?.dataset.dossier;
     const row = this.with_you.cards.get(root)?.replies.rows.get(card.dataset.id);
     if (row?.card !== card) return null;
-    return { card, current: row.current, get item() { return row.item; },
-      acceptEdit: fields => {
-        if (row.current() && (row.item.revision ?? 1) < fields.revision) {
-          Object.assign(row.item, fields);
-          row.paint();
-        }
-      },
-      hold: paint => this.holdOpeningPlace(paint) };
+    return { card, current: row.current, get item() { return row.item; }, hold: paint => this.holdOpeningPlace(paint) };
   }
 
   sent(topic, receipt, body) {

@@ -59,9 +59,15 @@ beside the name. Pressing the name opens the same page as the balloon and unfold
 the topics. On that page, pressing the name folds or unfolds the topics in place.
 On a phone, navigation closes the rail and folding leaves it open. The chevron
 always toggles the topics in place. The balloon opens the Conversation, or the
-existing page for a legacy outcome. Its gold count shows how many items
-need you in that outcome and disappears at zero. On a phone it has a 44 px
-target and stays beside the shortened name.
+existing page for a legacy outcome. On a phone it has a 44 px target and
+stays beside the shortened name.
+
+A folded outcome shows its full Ask count beside the name. When the outcome
+is open, the balloon counts only Asks that no visible topic row shows. That
+includes Conversation, topics hidden by a filter or fold, and topics yet to
+load. A topic shown in several folders counts once. If a folder fails to
+refresh, its old badge cannot subtract more than the latest topic count.
+The pill disappears at zero. The header still counts all Asks.
 
 With **One outcome at a time** on in Prefs, a reader with multiple outcomes
 can press initials to show just that tree. ⌘-click toggles one tree. A long touch opens
@@ -151,29 +157,27 @@ starred dossier in the left rail, or from the topic header. The new tab
 follows the link and the original tab stays in place. The action is absent
 when several rows are selected.
 
-The left rail uses three states for topics, folded folders and outcomes.
+The left rail shows activity on topics, folded folders and outcomes.
 
-- **Read** has a muted title and no mark.
-- **New** has a bright, semibold title and a short pip at the rail's left edge.
+- **Read** has a muted title and no mark when nothing waits on you.
+- **New** has a bright, semibold title and a short pip at the rail’s left edge.
   With monograms on, the pip sits on the tree guide for topics and folders.
-  The open outcome's title row has no pip in that layout.
-- **Needs you** keeps the bright title and pip and adds one gold count.
-  Core's `needs_you` counts unread messages sent to you by name and open
-  requests for you, counting an unread Ask once. Reading clears a Tell.
-  Answering the last Ask or archiving its dossier clears that wait in the
-  open topic's row, including inside a folder, as soon as attention updates.
-  This uses the existing reads. On a tie the topic list supplies the counts.
-  An Ask stays until answered, withdrawn or settled. Older pages without
-  this field use their waiting count. The two header chips still count
-  new messages and waits separately. On a highlighted topic or a folded
-  folder containing the current topic, the count reverses its colors and
-  the pip keeps its ink. Dimmed folders hide both marks. Waiting also dims
-  folded folders with unread messages but no open waits.
+  The open outcome’s title row has no pip in that layout.
+- **Direct replies** have a gray count. Press it to open the oldest unread
+  reply to you. Other unread messages, including named Tells, use the pip.
+- **Waiting Asks** have an outlined gold pill marked “Ask” or “2 Asks”.
+  Hover or hold to see “1 Ask waiting on you” or the plural count. The
+  small monogram tile uses an outlined number with the same tooltip wording.
+  The Ask takes precedence over a gray count. Screen readers announce both.
 
-Pressing a topic opens its oldest unread message when there is one. Press
-the gold count to reach a waiting question, or the oldest unread message
-if nothing is waiting. Topic status stays in the header. The right rail's
-Build rows keep their unread counts and destinations.
+Press a topic to open its oldest unread message when there is one. Press
+its Ask pill to reach the oldest waiting question. Reading an Ask leaves
+the pill in place. Answering, snoozing or withdrawing the last Ask clears
+the pill. A remaining direct reply then shows its gray count. The rail
+uses the existing page counts and applies live attention updates to the
+current row, including inside folders. The two header chips still count
+new messages and waits separately. The right rail’s Build rows keep their
+unread counts and destinations.
 
 Folders appear first inside each open outcome. A folded folder sums activity
 across its subtree, with each topic counted once. Opening it shows subfolders,
@@ -261,6 +265,25 @@ vanishes under the hand.
   an empty folder name keeps its current name. If another folder change cannot be confirmed,
   the clicked link still opens. The tab keeps the queued name and its
   original write. When the earlier change is resolved, the name can be sent.
+
+A folder addition, move or rename waits through a tab's sign-in check.
+The tab can send the original change only after confirming the same reader,
+instance, authority and destination. A busy service can retry the same
+unrecorded operation three times. A move keeps its clock while it waits.
+Other folder edits show a dot beside the field.
+
+A refusal leaves the folder in its confirmed position and keeps the typed
+name. The row names the action and folder, explains why it failed and offers
+**Try again** for a new attempt. A lost answer instead offers **Check folder
+change** for the original operation. Escape can close the editor without
+removing that check. Signing out stops dispatch. The same reader can retry
+after signing in again. The drawer reveals the recovered name and its
+retry together. Moving the same rows elsewhere retires the earlier offer.
+A move retry first checks that the destination still exists, even when
+the move had no neighbour. If the folder was removed, the row names it
+and asks for a drop somewhere else. If the folder still exists, the
+original neighbour must still belong there, even when the saved order
+is unchanged. A missing neighbour requires a fresh drop too.
 
 The outline uses the highlight color for the current open topic or outcome
 and the matching ink for its text, icons and counts. When the topic's home

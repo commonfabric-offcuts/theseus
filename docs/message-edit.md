@@ -207,11 +207,17 @@ The record is made at the boundary every agent view passes through
 - A pair grows the record when someone other than the reading agent wrote
   the message, the revision is above the one recorded, and it is not revision
   1 of a message that counts as handed with no record. If none grows, the read returns as before, with no write. If one
-  does, the read is rolled back and run again under `BEGIN IMMEDIATE` on the
-  same connection, at a fresh clock, and its answer and its record commit
-  together, so no Save can commit between the words returned and the record of
-  them. A read that meets a Save's open write is `DATABASE_BUSY`, retryable,
-  and hands nothing.
+  does, the read is rolled back and the same connection takes `BEGIN IMMEDIATE`.
+  For `topic_messages`, `source` and `knowledge_subject_messages`, Core can
+  reuse the answer and exposure candidates if the connection's `main.data_version`
+  is available and unchanged and the full set of messages held from the agent
+  still matches at the fresh clock. A handler that reads the time through
+  `_now_ms()` or `Reading.now` always runs again, because a snooze can expire
+  without a commit. Edit holds have their own check in both clock directions.
+  Other views and raw media still run again. No Save can commit
+  between that check and the recorded exposure. Core timestamps exposure and
+  Health at the writer's clock. A read that meets a Save's open write is
+  `DATABASE_BUSY`, retryable, and hands nothing.
 
 What an agent is handed is exactly what the store answered it. A client that
 shows the agent less than it read (the hosted notice previews 20 of the
@@ -478,6 +484,12 @@ the caret at the end, as do the pencil and More → Edit.
 More also offers Reply and Open in Reader on your own editable card.
 Other authors’ cards and cards you can no longer edit keep their body gestures.
 
+In a dossier’s Chat view, clicking or tapping your own bubble shows the
+toolbar below it. A second press on the words opens the Reader. Choose
+⋯ → Edit to open the full-width editor below the bubble. The bubble stays
+in place and shows the saved words after Done. In Cards view, pressing
+your editable words still opens Edit directly.
+
 While editing, click or tap the byline or empty padding to resume typing at
 the end of the message. This also works in the Reader. Press in the text to
 place the caret there, or drag to select. Controls and images keep their own
@@ -607,13 +619,7 @@ What the edit mode shows (`web/message-edit.mjs`):
 - **uncertain** (no answer came): "Not known whether this was saved: Theseus
   did not confirm it." Try again first asks Core what it recorded for the
   operation (`view('operation')`), and sends the same kept request only if it
-  recorded nothing. On reload a visible message card, a copy in Pins or the
-  Reader can recover the same pending Save after the opening paint. It shows the device's words as Saving while
-  recovering an unchanged base. A confirmed Save clears the device copy and
-  refreshes any drawn copy below the confirmed revision. If the original
-  operation is absent and any known copy has a newer revision, the page keeps
-  the words on the device and offers Try again. Unconfirmed recovery offers the same control. Try again opens
-  the kept edit and follows its normal recovery or conflict path.
+  recorded nothing. A reload while saving does the same.
 - **busy**: "Not saved: Theseus was busy." Try again sends the same request,
   under the same operation id.
 - **too long**: `BODY_TOO_LARGE` shows "Not saved: too long"; the words stay

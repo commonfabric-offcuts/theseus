@@ -10,7 +10,6 @@ import assert from 'node:assert/strict';
 import { carriesOf, carryWords, paintAuthor } from '../web/marks.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
 import { Freshness } from '../web/freshness.mjs';
-import { visibleInViewport } from '../web/pane-keys.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const INSTANCE = 'i1';
@@ -140,69 +139,4 @@ test('a page read before the person saved or sent answers late and puts back no 
   v.messagesPage(page([item('m1', 1, { yours: yours(true, false, 7) })]), { initial: true });
   v.messagesPage(page([item('m1', 1, { body: 'Edited words', revision: 2, yours: yours(false, false, 6) })]), { initial: true });
   assert.deepEqual([v.messages.get('m1').body, v.messages.get('m1').yours], ['Edited words', yours(true, false, 7)]);
-});
-
-test('an edit receipt holds its words through an older reread and takes the confirmed same revision', async () => {
-  const v = new TopicViews({ instanceId: INSTANCE, topicId: 't1' });
-  const original = item('m1', 1, { body: 'Original text', revision: 1 });
-  v.messagesPage(page([original]), { initial: true });
-  assert.equal(v.learnEditReceipt('m1', { body: 'Typed text', revision: 2, edited_ms: 100 }), true);
-  assert.equal(v.messages.get('m1').body, 'Typed text');
-
-  const confirmed = item('m1', 1, { body: 'Typed text', revision: 2, edited_ms: 100,
-    attachments: [{ id: 'confirmed-picture' }], added_edit_asks: ['agent-a'] });
-  v.messagesPage(page([original]), { initial: true });
-  assert.equal(v.messages.get('m1').body, 'Typed text');
-  assert.equal(v.messages.get('m1').revision, 2);
-  assert.equal(await v.refresh('edit:m1', 2, async () => page([confirmed])), true);
-  assert.deepEqual(v.messages.get('m1').attachments, confirmed.attachments);
-  assert.deepEqual(v.messages.get('m1').added_edit_asks, confirmed.added_edit_asks);
-  assert.equal(v.learnRevision(original), false);
-  assert.equal(v.learnEditReceipt('m1', { body: 'Late receipt', revision: 2, edited_ms: 100 }), false);
-  assert.equal(v.messages.get('m1').body, 'Typed text');
-});
-
-test('a matching targeted reread promotes the edit receipt without repainting or requoting', async () => {
-  const painted = [];
-  const v = new TopicViews({ instanceId: INSTANCE, topicId: 't1', paint: kind => painted.push(kind) });
-  v.messagesPage(page([item('m1', 1), item('m2', 2, { reply_to: 'm1', reply_to_excerpt: 'Words' })]), { initial: true });
-  assert.equal(v.learnEditReceipt('m1', { body: 'Saved', revision: 2, edited_ms: 100, added_edit_asks: [] }), true);
-  const receipt = v.messages.get('m1');
-  const { added_edit_asks: _empty, ...read } = receipt;
-  painted.length = 0;
-  v.revised.clear();
-  v.requote = () => assert.fail('the reply already quotes the saved words');
-  assert.equal(await v.refresh('edit:m1', 2, async () => page([read])), true);
-  assert.equal(v.messages.get('m1'), read);
-  assert.equal(Object.hasOwn(read, 'added_edit_asks'), false);
-  assert.equal(v.messages.get('m2').reply_to_excerpt, 'Saved');
-  assert.deepEqual([...v.revised], []);
-  assert.deepEqual(painted, []);
-});
-
-test('a targeted reread with new saved addressees repaints the edited card', async () => {
-  const painted = [];
-  const v = new TopicViews({ instanceId: INSTANCE, topicId: 't1', paint: kind => painted.push(kind) });
-  v.messagesPage(page([item('m1', 1)]), { initial: true });
-  assert.equal(v.learnEditReceipt('m1', { body: 'Saved', revision: 2, edited_ms: 100, added_edit_asks: [] }), true);
-  const read = { ...v.messages.get('m1'), added_edit_asks: ['agent-a'] };
-  painted.length = 0;
-  assert.equal(await v.refresh('edit:m1', 2, async () => page([read])), true);
-  assert.deepEqual(v.messages.get('m1').added_edit_asks, ['agent-a']);
-  assert.deepEqual(painted, ['edited']);
-});
-
-test('an edit box can have client rects while outside the viewport or clipped by the Reader', () => {
-  const rect = (top, bottom) => ({ left: 10, right: 100, top, bottom });
-  const style = { visibility: 'visible', display: 'block', opacity: '1', overflowX: 'visible', overflowY: 'visible' };
-  const doc = { defaultView: { innerWidth: 390, innerHeight: 620, getComputedStyle: node => node.style } };
-  const scroller = { style: { ...style, overflowY: 'auto' }, getBoundingClientRect: () => rect(80, 520) };
-  let box = rect(100, 140);
-  const words = { parentElement: scroller, style, isConnected: true, closest: () => null,
-    getClientRects: () => [box], getBoundingClientRect: () => box };
-  assert.equal(visibleInViewport(words, doc), true);
-  box = rect(521, 540);
-  assert.equal(visibleInViewport(words, doc), false);
-  box = rect(620, 680);
-  assert.equal(visibleInViewport(words, doc), false);
 });

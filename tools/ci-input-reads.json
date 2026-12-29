@@ -75,12 +75,6 @@
       "scope": "generated/system/product"
     }
   },
-  "tests/css_selector_nesting_1885.test.mjs": {
-    "c6537820b2d43465ab27440b1bd03fb15648df1439c0def9033fb4088f07cbb9": {
-      "inputs": [],
-      "scope": "generated/system/product"
-    }
-  },
   "tests/fixtures/fake_codex_app_server.py": {
     "32955feaced7c71e4f9cf661e84c3da37562f82c05865c24fdf19e0fc70be4a5": {
       "inputs": [],
@@ -1474,6 +1468,32 @@
     "7c2cf6c2e220f2785b057686fa03ac3cc776975e313456e03d61746174ae3b84": {
       "inputs": [],
       "scope": "generated/system/product"
+    }
+  },
+  "tests/test_fixture_sqlite_order_1892.py": {
+    "63fe43050051667c49d206143d97b76530b5974d51896df65f41123d024cbae2": {
+      "inputs": [
+        "tests/fixtures/card_preview_552.py",
+        "tests/fixtures/conversation_835.py",
+        "tests/fixtures/gauntlet_994_records.py",
+        "tests/fixtures/knowledge_home.py",
+        "tests/fixtures/outcome_balloon_1239.py",
+        "tests/fixtures/people_passkeys_358.py",
+        "tests/fixtures/refresh_829_schema55.py",
+        "tests/fixtures/removal_151_schema56.py",
+        "tests/fixtures/removal_151_schema58.py",
+        "tests/fixtures/runner_faults_1038.py",
+        "tests/fixtures/scale_1250.py",
+        "tests/fixtures/scale_history.py",
+        "tests/fixtures/ui_http.py",
+        "tests/fixtures/ui_store.py",
+        "tests/fixtures/wiki_fields_1114.py",
+        "tests/fixtures/withdrawal_366_schema54.py",
+        "tests/item799_lineage.py",
+        "tests/run_starred_unread_1163.py",
+        "tests/ui_split_sources_1268.test.mjs"
+      ],
+      "scope": "repository"
     }
   },
   "tests/test_health.py": {
@@ -4397,7 +4417,7 @@
       "scope": "generated/system/product"
     }
   },
-  "tests/ui_inline_wiring.test.mjs": {
+  "tests/ui_inline_wiring.mjs": {
     "efe949599c388362215021285147d03542ac3e05d69fa8fb9690f57c9a828b25": {
       "inputs": [],
       "scope": "generated/system/product"

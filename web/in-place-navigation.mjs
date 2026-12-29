@@ -217,7 +217,7 @@ export class Shell {
     build = buildOf(doc?.querySelector?.('script[type=module][src]')?.src), served = servedBuild,
     pause = buildPause } = {}) {
     Object.assign(this, { doc, win, load, reads, build, served, pause });
-    this.topicPreview = new TopicPreview(doc);
+    this.topicPreview = new TopicPreview(doc, listen);
     this.topicPanels = new TopicPanelSpace(doc);
     this.prefetchBuild = prefetchNewBuild(doc, win);
     // The run's guards on leaving (guard), and whether the page holds its
@@ -1361,6 +1361,12 @@ export class Shell {
     // Between runs nothing is the page: a listener a stray piece of the old
     // run adds now is its own and goes at once.
     this.scope = { add: (target, type, listener, options) => queueMicrotask(() => nativeRemove.call(target, type, listener, options)) };
+    // The outgoing dossier feed stayed connected through pagehide. Detach
+    // its main as a unit before restore mutates the rail beside it. Retired
+    // IDs still point into the intact old tree. Restore and preview transfer
+    // below stay in this same turn, before the next paint.
+    const main = ids.get('main'), feed = ids.get('messages');
+    if (feed?.hidden && main?.contains(feed)) main.remove();
     const body = this.doc.body;
     for (const name of Object.keys(body.dataset)) if (!(name in this.pristine.dataset)) delete body.dataset[name];
     body.className = this.pristine.className;

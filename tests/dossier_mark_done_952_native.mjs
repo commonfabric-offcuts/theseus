@@ -187,7 +187,7 @@ try {
     await page.waitForLoadState('networkidle');
     await cardMenu(next);
     const archived = asideReceipt(next, args => args.through !== null && !args.done);
-    await press(option('Archive'));
+    await press(option('Archive dossier'));
     const prior = await archived;
     await page.locator('.kept-dossier-toast:visible').filter({ hasText: /Archived .*Another dossier/ }).waitFor();
     await seeShelf('archive');

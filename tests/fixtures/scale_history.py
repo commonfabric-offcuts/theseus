@@ -6,7 +6,8 @@ from contextlib import closing
 from dataclasses import asdict, dataclass
 import json
 import random
-import sqlite3
+
+from aim_next.sqlite_runtime import sqlite3
 
 from .scale_1250 import Seed, open_seed, seed_ledger
 

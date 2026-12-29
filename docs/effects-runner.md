@@ -65,6 +65,14 @@ updates the WAL timestamp after the commit attempt so a reader that saw the
 previous snapshot gets another hint. An empty WAL created by a read needs
 no new read. Only SQLite confirms which work is visible.
 
+Opening the WAL from another process can change its macOS provenance
+attribute. To avoid triggering another read on every open, the watch
+compares the retained database and WAL descriptors with their last
+samples. An attribute-only event with the same device, inode, size and
+nanosecond modification time needs no read. A timestamp hint, truncation
+or write still wakes readers, even when a write and an attribute change
+arrive together.
+
 The bounded storage retry uses at most six attempts, with backoffs of 100,
 200, 400, 800 and 1,000 ms. Its monotonic retry deadline is the five-second
 SQLite write timeout plus the 2.5 seconds of backoff. A write can therefore

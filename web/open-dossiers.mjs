@@ -1,3 +1,4 @@
+import { RailPins } from './rail-pins.mjs';
 import { openDossierJoin } from './dossier-join.mjs';
 import { watchAnswerFeedback } from './answer-feedback.mjs';
 import { afterPaint, onLayout } from './after-paint.mjs';
@@ -18,14 +19,14 @@ import { glyph } from './glyphs.mjs';
 import { clock, dayStart, nextDayStart } from './times.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { attachmentTitle } from './message-preview.mjs';
-import { dossierCalendarRows, DOSSIER_CALENDAR_THRESHOLD } from './dossier-calendar.mjs';
+import { dossierCalendarRows, makeCalendarHeading, DOSSIER_CALENDAR_THRESHOLD } from './dossier-calendar.mjs';
 
 const PAGE = 40;
 const rowCursors = new WeakMap();
 export const NOTICE_DOCK_ROOT = '@notices';
 const ROW = 'button[data-open-dossier]';
 const SLEEPING = 'button[data-snoozed-dossier]';
-const DOCK_STOP = `${ROW}, ${SLEEPING}, button[data-open-notices]`;
+const DOCK_STOP = `${ROW}, ${SLEEPING}, button[data-open-notices], button[data-rail-pin]`;
 const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread]`;
 const EDITOR = 'input, textarea, select, [contenteditable]';
 const refillReleases = (fold, page) => fold.settled && fold.page === page;
@@ -400,6 +401,14 @@ export class OpenDossiers {
     return view;
   }
 
+  setRailPins(options) {
+    this.pins = new RailPins({ ...options, doc: this.doc, failed: this.failed,
+      changed: () => this.rail?.list.below.pinsChanged(),
+    });
+    if (this.rail) this.rail.list.box.prepend(this.pins.section);
+    return this.pins;
+  }
+
   mountRail(part, open, visible) {
     finishRailWheel(this.rail?.list.box, false);
     this.rail?.list.cancelSwipe();
@@ -409,6 +418,7 @@ export class OpenDossiers {
     this.rail?.viewSwitch?.remove();
     this.rail?.controls?.remove();
     const view = this.list(true);
+    if (this.pins) view.box.prepend(this.pins.section);
     view.below = this.watchRowsBelow(view, part.disclosure, true);
     const controls = element(this.doc, 'span', 'dossier-dock-controls');
     this.rail = { part, visible, list: view, controls };
@@ -445,7 +455,7 @@ export class OpenDossiers {
       if (!box.clientHeight) return null;
       const top = box.getBoundingClientRect().top + box.clientTop;
       const edge = top + box.clientHeight + .5;
-      rows ??= [...list.children, ...(box.querySelector('.snoozed-dossier-rows')?.children ?? [])]
+      rows ??= [...(rail && this.pins ? this.pins.list.children : []), ...list.children, ...(box.querySelector('.snoozed-dossier-rows')?.children ?? [])]
         .filter(row => !row.hidden && !row.matches('.dossier-calendar-heading'));
       // Search ordered row bottoms, including any row clipped at the edge.
       let first = 0, last = rows.length;
@@ -510,7 +520,7 @@ export class OpenDossiers {
       box.removeAttribute('data-rows-below');
       button.remove();
     };
-    return { button, schedule, dispose };
+    return { button, schedule, dispose, pinsChanged() { rows = null; schedule(); } };
   }
 
   open(heading, opener = this.button) {
@@ -2020,10 +2030,7 @@ export class OpenDossiers {
     for (const [group, count] of counts) {
       let item = headings.get(group);
       if (!item) {
-        item = element(this.doc, 'li', 'dossier-calendar-heading');
-        const heading = element(this.doc, 'h3');
-        heading.append(group, element(this.doc, 'span', 'dossier-calendar-count'));
-        item.append(heading);
+        item = makeCalendarHeading(this.doc, 'li', group).element;
         headings.set(group, item);
       }
       const badge = item.firstElementChild.lastElementChild;
@@ -2400,7 +2407,8 @@ export class OpenDossiers {
     for (const [node] of this.sections) this.observer.observe(node);
   }
 
-  clear() {
+  clear(hold, { disposing = false } = {}) {
+    this.pins?.clear();
     this.finishAddress();
     this.close(false);
     this.activeMenu?.close(false);
@@ -2423,11 +2431,23 @@ export class OpenDossiers {
     this.count = undefined;
     this.countAt = -1;
     this.button.hidden = true;
-    this.paint();
+    if (disposing) {
+      // WebKit pays for each removal against the outgoing page. Empty just
+      // the row lists in one operation each. If a row still has focus, let
+      // paintList move focus before it removes that row as usual.
+      for (const view of [this.popList, this.rail?.list]) {
+        if (!view?.rows.size || view.list.contains(this.doc.activeElement)) continue;
+        view.list.replaceChildren();
+        view.rows.clear();
+        view.calendarHeadings?.clear();
+      }
+    }
+    this.paint(hold);
   }
 
   dispose() {
-    this.clear();
+    // The rail survives the switch, but there is no old row position to restore.
+    this.clear({ restore() {} }, { disposing: true });
     this.pointerListeners.abort();
     this.firstWatch?.();
     this.observer?.disconnect();

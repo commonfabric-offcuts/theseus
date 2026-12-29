@@ -1,8 +1,8 @@
 import { timingCall } from './action-timing.mjs';
+import { same } from './cleanup.mjs';
 import { isBusy } from './api.mjs';
 import { editorKey as keyFor, holdsWriting } from './editor.mjs';
 import { ownsBytes, readableUploads } from './upload-state.mjs';
-import { WaitingWrites } from './waiting-writes.mjs';
 const containsBytes = (value, seen = new Set()) => {
   if (value instanceof Blob || value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return true;
   if (!value || typeof value !== 'object' || seen.has(value)) return false;
@@ -46,6 +46,14 @@ export function interruptedReply(saved) {
   });
 }
 
+function extendsText(previous, next) {
+  const { body, caret } = next.draft;
+  return previous.format === 1 && !previous.authorityRecovery && !previous.conflict &&
+    previous.localVersion > previous.ackVersion && next.localVersion === previous.localVersion + 1 &&
+    previous.draft.body && body.length > previous.draft.body.length && body.startsWith(previous.draft.body) &&
+    same(next, { ...previous, localVersion: next.localVersion, draft: { ...previous.draft, body, caret } });
+}
+
 // Unacknowledged browser work, never a replacement for AIM's canonical store.
 export class RecoveryJournal {
   constructor(backend, writerId) {
@@ -53,7 +61,7 @@ export class RecoveryJournal {
     this.backend = backend;
     this.writerId = writerId;
     this.queues = new Map();
-    this.waitingWrites = new WaitingWrites();
+    this.queuedTyping = new WeakMap();
   }
   id(editorKey) { return JSON.stringify([editorKey, this.writerId]); }
   row(snapshot) {
@@ -70,25 +78,35 @@ export class RecoveryJournal {
     next.then(() => { if (this.queues.get(editorKey) === next) this.queues.delete(editorKey); }, () => { if (this.queues.get(editorKey) === next) this.queues.delete(editorKey); });
     return next;
   }
-  save(snapshot, alreadyAcknowledged = () => false, timing, replaceable, guard) {
+  save(snapshot, alreadyAcknowledged = () => false, timing, typing) {
+    // While disk is busy, consecutive extensions of the same reply can
+    // share one waiting write. Never replace an in-flight write or cross
+    // a ticket, receipt, read or any other queued operation. Each caller
+    // waits for the strict transaction that includes its text.
     const row = this.row(snapshot);
-    return this.queueWrite(snapshot.key, async () => {
-      if (guard && !guard()) throw Error('This editor was replaced.');
-      if (alreadyAcknowledged()) return null;
-      await this.put(row, guard, timing);
-      return row.stamp;
-    }, timing, replaceable);
+    const tail = this.queues.get(snapshot.key);
+    const pending = typing && this.queuedTyping.get(tail);
+    if (pending && pending.owner === typing && extendsText(pending.row.snapshot, snapshot)) {
+      pending.row = row;
+      pending.acknowledged = alreadyAcknowledged;
+      return tail;
+    }
+    const job = { row, owner: typing, acknowledged: alreadyAcknowledged };
+    const saved = this.enqueue(snapshot.key, async () => {
+      if (typing) this.queuedTyping.delete(saved);
+      if (job.acknowledged()) return null;
+      await this.put(job.row, undefined, timing); return job.row.stamp;
+    }, timing);
+    if (typing) this.queuedTyping.set(saved, job);
+    return saved;
   }
-  saveLatest(key, snapshot, guard = () => true, acknowledged = () => false, timing, replaceable) {
-    return this.queueWrite(key, async () => {
+  saveLatest(key, snapshot, guard = () => true, acknowledged = () => false, timing) {
+    return this.enqueue(key, async () => {
       if (!guard()) throw Error('This image editor was replaced.');
       if (acknowledged()) return null;
       const row = this.row(snapshot());
       await this.put(row, guard, timing); return row.stamp;
-    }, timing, replaceable);
-  }
-  queueWrite(key, write, timing, replaceable) {
-    return this.waitingWrites.push(this.queues.get(key), run => this.enqueue(key, run, timing), write, replaceable);
+    }, timing);
   }
   transition(key, snapshot, mutate, guard = () => true, timing) {
     return this.enqueue(key, async () => {
