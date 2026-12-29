@@ -346,6 +346,32 @@ class IMessageTest(unittest.TestCase):
         self.drain()
         self.assertEqual(self.sent, [(PHONE, TEXT, [])])
 
+    def test_status_only_never_publishes_on_absent_corrupt_or_late_receipt(self):
+        request_id = 'reply.0DCA7BD8-2222-4333-8888-AAAAAAAAAAAA.1'
+        key = spool.key_for(request_id)
+        path = self.receipts / (key + '.json')
+        with patch.object(sender, 'publish', side_effect=AssertionError('status published')):
+            self.assertEqual(sender.check_receipt(request_id, spool=self.root), 'no receipt')
+            path.write_bytes(b'{')
+            self.assertEqual(sender.check_receipt(request_id, spool=self.root), 'no receipt')
+            for status in ('failed', 'sent', 'refused'):
+                path.write_bytes(json.dumps(dict(key=key, status=status)).encode())
+                self.assertEqual(sender.check_receipt(request_id, spool=self.root), status)
+        self.assertEqual(list(self.requests.iterdir()), [])
+
+    def test_prepared_reply_uses_pinned_image_bytes_and_rechecks_consent(self):
+        image = self.file('picture.png', PNG)
+        _, request = spool.pack(dict(self.request, attachments=[image]))
+        Path(image).unlink()
+        def paused():
+            raise PermissionError()
+        with self.assertRaises(PermissionError):
+            sender.send_imessage(request, spool=self.root, packed=True, before_publish=paused)
+        self.assertEqual(list(self.requests.iterdir()), [])
+        with patch.object(sender.time, 'sleep', side_effect=lambda _: self.drain()):
+            self.assertEqual(sender.send_imessage(request, spool=self.root, packed=True, timeout=5), 'sent')
+        self.assertEqual(self.sent, [(PHONE, TEXT, [PNG])])
+
     def test_receipt_must_match_and_contain_no_extra_data(self):
         key = spool.key_for(self.request['id'])
         path = self.receipts / (key + '.json')

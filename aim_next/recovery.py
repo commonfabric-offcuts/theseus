@@ -304,7 +304,7 @@ def _candidate_fixed(request, record=None, staged=None):
     if staged is not None:
         require(io.facts(before) == staged['database_stat'] and io.identity(directory_info) == staged['directory_identity']
                 and io.identity(media_info) == staged['media_identity'], 'CANDIDATE_INVALID')
-    metadata = io.read_metadata(path, policy='live' if record is not None else 'immutable')
+    metadata = io.read_metadata(path, policy='live' if record is not None else 'staged')
     require(_metadata_matches(metadata, request, _epoch(request)), 'CANDIDATE_INVALID')
     after = io.checked(path, code='CANDIDATE_INVALID')
     require(io.identity(after) == io.identity(before), 'CANDIDATE_INVALID')
@@ -472,7 +472,7 @@ def _original(request, record, staged):
         path = Path(record['db_path'])
         before = io.original_checked(path)
         require(io.identity(before) == [record['db_device'], record['db_inode']], 'ORIGINAL_UNAVAILABLE')
-        metadata = io.read_metadata(path, 'ORIGINAL_UNAVAILABLE', require_delete=False, policy='original')
+        metadata = io.read_metadata(path, 'ORIGINAL_UNAVAILABLE', policy='original')
         require(_metadata_matches(metadata, request, record['epoch']), 'ORIGINAL_UNAVAILABLE')
         require(io.identity(io.original_checked(path)) == io.identity(before), 'ORIGINAL_UNAVAILABLE')
     except (RecoveryError, OSError, sqlite3.Error) as error:

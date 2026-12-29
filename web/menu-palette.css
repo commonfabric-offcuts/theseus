@@ -54,7 +54,7 @@
 
 .reader-palette .palette-seg, .menu-palette .palette-pin-choices {flex-wrap:wrap}
 @media(max-width:430px){
-  .dossier-palette .palette-pair:has(.palette-pin-choices){column-gap:.25rem}
+  .dossier-palette .palette-pair[data-pins]{column-gap:.25rem}
   .dossier-palette .palette-pin-choices{gap:.2rem}
   .message-menu-list.menu-palette .palette-pin-choices button{padding-inline:.25rem}
 }

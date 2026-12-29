@@ -153,6 +153,27 @@ test('topic Live private writing commits do not reload any sidebar projection; r
   f.emit({kind:'state',state:'live'});await flush();assert.equal(f.loads.length,1);assert.equal(f.loads[0],null);
 });
 
+test('1826 private dossier saves advance the sidebar checkpoint without masking a simultaneous star', async () => {
+  const f = railFixture();
+  await flush();
+  f.loads.length = 0;
+  f.calls.length = 0;
+  const actor = (kind, seq, id = 't') => ({ ...key(kind, id, seq), scope: 'actor' });
+  f.set([actor('draft', 1, 'd'), actor('dossier_draft', 2)], 2);
+  f.emit({ kind: 'commit', seq: 2 });
+  await flush();
+  assert.deepEqual(f.loads, []);
+  f.set([actor('dossier_draft', 3), actor('acts', 4)], 4);
+  f.emit({ kind: 'commit', seq: 4 });
+  await flush();
+  assert.deepEqual(f.calls.filter(c => c.args.scope.kind === 'actor').map(c => c.args.cursor.after_seq), [0, 2]);
+  assert.equal(f.loads.length, 1);
+  const [dirty] = f.loads;
+  assert.deepEqual([...dirty].sort(), ['counts', 'stars', 'topics']);
+  assert.deepEqual([...dirty.starTopics], ['t']);
+  assert.deepEqual([...dirty.topicWorkspaces], ['w']);
+});
+
 test('an actual topic change selects its workspace and only already-starred dossier projections',async()=>{
   const f=railFixture();await flush();f.loads.length=0;
   f.set([{...key('topic'),scope:'workspace'}]);f.emit({kind:'commit',outcomes:'first'});await flush();
@@ -173,7 +194,7 @@ test('failed selected views retain their checkpoint, and a retired run publishes
 test('scoped Notebook/private star changes and opaque outcome keys preserve exact owners',async()=>{
   assert.ok(owner,'sidebar change owner exists');
   const ctx=context();
-  for(const [scope,kind,id,wanted] of [['actor','acts','other',['counts','stars']],['actor','memory_star','new-page',['pages']],['actor','memory_read','n',['pages']],['topic','memory','n',['pages']],['workspace','workspace','w',['counts','outcomes','pages','stars','topics']]]) {
+  for(const [scope,kind,id,wanted] of [['actor','acts','other',['counts','stars','topics']],['actor','memory_star','new-page',['pages']],['actor','memory_read','n',['pages']],['topic','memory','n',['pages']],['workspace','workspace','w',['counts','outcomes','pages','stars','topics']]]) {
     const dirty=owner.sidebarInvalidation([{scope:{kind:scope,id:scope==='workspace'?'w':'t'},items:[key(kind,id)]}],ctx);
     assert.deepEqual([...dirty].sort(),wanted);
   }

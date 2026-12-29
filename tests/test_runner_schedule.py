@@ -10,6 +10,7 @@ import time
 import unittest
 from unittest import mock
 
+from aim_next import journal
 from aim_next import store as store_module
 from aim_next.authority import AuthorityError
 from aim_next.contract import Refusal, StoreError
@@ -119,7 +120,7 @@ class ScheduleCase(runner_tests.RunnerCase):
         return result
 
     def test_fixture_health(self):
-        self.assertEqual(self.sql("PRAGMA journal_mode"), [("delete",)])
+        self.assertEqual(self.sql("PRAGMA journal_mode"), [(journal.preferred(),)])
         self.assertEqual(self.sql("SELECT count(*) FROM deliveries WHERE state='pending'"), [(1,)])
         self.assertEqual(self.sql("SELECT state,version FROM runner_state"), [("idle", 1)])
         self.assertEqual(self.pending()["items"][0]["recipient_id"], "agent-a")
@@ -127,7 +128,7 @@ class ScheduleCase(runner_tests.RunnerCase):
     def test_connect_success_leaves_handle_owned_by_caller(self):
         with observed_connections() as observed:
             db, runtime = store_module._connect(self.path)
-            self.assertEqual(runtime, dict(journal_mode="delete", synchronous=3, fullfsync=1,
+            self.assertEqual(runtime, dict(journal_mode=journal.preferred(), synchronous=3, fullfsync=1,
                                            foreign_keys=1, busy_timeout=250))
             self.assertEqual(db.close_calls, 0)
             self.assertEqual(tuple(db.execute("SELECT 1").fetchone()), (1,))
@@ -195,33 +196,33 @@ class ScheduleCase(runner_tests.RunnerCase):
 
     def test_reserved_writer_allows_committed_read_and_exclusive_is_retryable(self):
         expected = self.expected_schedule()
-        writer = sqlite3.connect(str(self.path), isolation_level=None)
-        try:
-            for begin, busy in (("BEGIN IMMEDIATE", False), ("BEGIN EXCLUSIVE", True)):
+        for begin, busy in (("BEGIN IMMEDIATE", False), ("BEGIN EXCLUSIVE", True)):
+            writer = sqlite3.connect(str(self.path), isolation_level=None)
+            try:
+                if busy:
+                    writer.execute("PRAGMA locking_mode=EXCLUSIVE")
                 writer.execute(begin)
-                try:
-                    with observed_connections() as observed:
-                        started = time.monotonic()
-                        if busy:
-                            with self.assertRaises(RunnerError) as caught:
-                                self.schedule()
-                            self.assertEqual(caught.exception.code, "DATABASE_BUSY")
-                            self.assertIs(caught.exception.retryable, True)
-                        else:
-                            try:
-                                result = self.schedule()
-                            except RunnerError as error:
-                                self.fail("a reserved writer must not block a scheduling read: " + error.code)
-                            self.assertEqual(result, expected)
-                        self.closed(observed)
-                        print(json.dumps({"phase": "schedule_contention", "begin": begin,
-                                          "seconds": time.monotonic() - started}))
-                    self.fence_released()
-                finally:
-                    writer.rollback()
-                self.assertEqual(self.unchanged_schedule(), expected)
-        finally:
-            writer.close()
+                with observed_connections() as observed:
+                    started = time.monotonic()
+                    if busy:
+                        with self.assertRaises(RunnerError) as caught:
+                            self.schedule()
+                        self.assertEqual(caught.exception.code, "DATABASE_BUSY")
+                        self.assertIs(caught.exception.retryable, True)
+                    else:
+                        try:
+                            result = self.schedule()
+                        except RunnerError as error:
+                            self.fail("a reserved writer must not block a scheduling read: " + error.code)
+                        self.assertEqual(result, expected)
+                    self.closed(observed)
+                    print(json.dumps({"phase": "schedule_contention", "begin": begin,
+                                      "seconds": time.monotonic() - started}))
+                self.fence_released()
+            finally:
+                # Exclusive WAL locking lasts until the handle closes.
+                writer.close()
+            self.assertEqual(self.unchanged_schedule(), expected)
 
     def test_setup_and_read_errors_close_and_remain_unconfirmed(self):
         for target in ("PRAGMA synchronous=EXTRA", "SELECT * FROM runner_state WHERE id=1"):
@@ -307,7 +308,7 @@ class ScheduleCase(runner_tests.RunnerCase):
                 self.path.rename(replacement)
                 original.rename(self.path)
 
-    def test_single_snapshot_blocks_interleaved_commit_between_schedule_queries(self):
+    def test_single_snapshot_is_stable_across_interleaved_schedule_writes(self):
         expected = self.expected_schedule()
         writer = sqlite3.connect(str(self.path), isolation_level=None, timeout=0)
         attempted = []
@@ -317,9 +318,12 @@ class ScheduleCase(runner_tests.RunnerCase):
                 writer.execute("BEGIN IMMEDIATE")
                 writer.execute("UPDATE runner_state SET version=version+1")
                 writer.execute("UPDATE recipient_schedule SET next_due_ms=next_due_ms+100")
-                with self.assertRaises(sqlite3.OperationalError) as caught:
+                if journal.preferred() == "wal":
                     writer.commit()
-                self.assertIn("locked", str(caught.exception))
+                else:
+                    with self.assertRaises(sqlite3.OperationalError) as caught:
+                        writer.commit()
+                    self.assertIn("locked", str(caught.exception))
                 attempted.append(True)
         try:
             with observed_connections(after=interleave):

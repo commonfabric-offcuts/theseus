@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AskChoices, paintChoiceRows } from '../web/ask-choice-controls.mjs';
+import { cardWordOptions, paintCardWords } from '../web/message-card-content.mjs';
 import { drawnRevision, drawnText, sourcePosition, sourceSpan } from '../web/message-format.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
@@ -12,6 +13,221 @@ function choiceHost() {
   doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc });
   return doc.createElement('div');
 }
+
+test('2063 card keeps the linked question in the authored words and the named answer group below', () => {
+  const host = choiceHost();
+  const text = 'Use the map for the visitor guide?';
+  const linked = '**Use [the map](https://example.test/map) for the visitor guide?**';
+  const choices = new AskChoices({});
+  for (const title of [linked, text]) {
+    const choice = Object.freeze({ ...row, text: title });
+    for (const body of [linked, '> This concerns the whole plan.\n\n' + linked,
+      '> Quoted words.\n\nDetails first.\n\n' + linked + '\n\nDetails last.']) {
+      const ask = Object.freeze({ id: row.ask_id, body, author_kind: 'agent', reply_to: 'root' });
+      paintChoiceRows(host, [choice], { viewer: row.actor_id, choices }, { ask, messageCard: true });
+      assert.equal(host.querySelector('.ask-choice-question'), null, body);
+      assert.equal(host.querySelector('.ask-choice-group').getAttribute('aria-label'), text);
+      assert.deepEqual(host.querySelectorAll('.ask-choice-label').map(label => label.text), row.options);
+      assert.ok(host.querySelector('.ask-choice-other'));
+    }
+  }
+});
+
+// These are the waits derived by aim_next.cli._ask_wait_text, including
+// the Markdown heading marks that are absent from a parsed heading's words.
+const mapQuestion = 'Use [the map](https://example.test/map) for the visitor guide?';
+test('2063 the linked question stays strong in place without styling addresses, context or details', () => {
+  const card = choiceHost();
+  for (const address of ['', '@reader,\n\n', '@reader, ', '@reader\r\n']) {
+    const body = '> Context.\n\n' + address + mapQuestion.replace(' for', '\nfor') + '\n\nDetails.';
+    const ask = { id: row.ask_id, body, author_kind: 'agent', reply_to: 'root',
+      question: { choice_rows: [{ ...row, text: mapQuestion }] } };
+    const paint = item => paintCardWords(card, item, cardWordOptions(item, { revision: 4 }));
+    const preview = paint(ask);
+    const marked = preview.querySelectorAll('strong');
+    assert.deepEqual(marked.map(n => n.text), ['Use the map\nfor the visitor guide?']);
+    assert.equal(drawnText(preview), body);
+    const link = marked[0].querySelector('a');
+    assert.equal(sourceSpan(link).start, body.indexOf('['));
+    assert.equal(sourcePosition(marked[0].children[0], 1), body.indexOf('Use') + 1);
+    assert.equal(paint({ ...ask, question: null }).querySelector('strong'), null);
+    assert.equal(paint({ ...ask, question: { choice_rows: [{ ...row, text: 'Another question?' }] } }).querySelector('strong'), null);
+  }
+});
+
+for (const displayRules of [[], ['break-out-paragraphs']]) test('2063 an address-only line splits the question, display rules ' + displayRules.length, () => {
+  const card = choiceHost();
+  for (const [before, after] of [
+    ['Intro.\n@reader,\n', ''],
+    ['  @reader, ', ''],
+    ['', '\n@reader:\nDetails.'],
+    ['Intro.\r\n @reader,\r\n  @amy: ', '  \r\n@reader,\r\nDetails.'],
+  ]) {
+    const body = '> Context.\n\n' + before + mapQuestion.replace(' for', '\r\nfor') + after;
+    const ask = { id: row.ask_id, body, author_kind: 'agent', reply_to: 'root',
+      question: { choice_rows: [{ ...row, text: mapQuestion }] } };
+    const preview = paintCardWords(card, ask, cardWordOptions(ask, { revision: 4, displayRules }));
+    const marked = preview.querySelectorAll('strong');
+    assert.equal(marked.map(n => n.text).join(''), 'Use the map\nfor the visitor guide?', body);
+    assert.equal(drawnText(preview), body);
+    assert.equal(sourceSpan(marked[0]).start, body.indexOf('Use'));
+    assert.equal(sourceSpan(marked.at(-1)).end, body.indexOf('?') + 1);
+    assert.equal(sourceSpan(marked[0].querySelector('a')).start, body.indexOf('['));
+    assert.equal(preview.text, body.replaceAll('\r', '').replace('[the map](https://example.test/map)', 'the map')
+      .replace('> Context.\n\n', 'Context.'));
+  }
+});
+
+test('2063 a mention in a later sentence stays part of the question', () => {
+  const card = choiceHost();
+  const text = 'Check the plan? @alice should confirm?';
+  for (const prefix of ['', '@reader, ']) for (const displayRules of [[], ['break-out-paragraphs']]) {
+    const body = prefix + text;
+    const ask = { id: row.ask_id, body, question: { choice_rows: [{ ...row, text }] } };
+    const preview = paintCardWords(card, ask, cardWordOptions(ask, { revision: 4, displayRules }));
+    const marked = preview.querySelectorAll('strong');
+    assert.equal(marked.map(n => n.text).join(''), text);
+    assert.equal(drawnText(preview), body);
+    assert.equal(sourceSpan(marked[0]).start, prefix.length);
+    if (displayRules.length) assert.equal(sourceSpan(marked[1]).start, body.indexOf('@alice'));
+  }
+});
+
+test('2063 each displayed sentence gets only its share of a multi-sentence question', () => {
+  const card = choiceHost();
+  const body = 'Earlier.\r\n@reader,\r\nOne. Two? Three?\r\n@reader,\r\nAfter.';
+  const ask = { id: row.ask_id, body, question: { choice_rows: [{ ...row, text: 'One. Two? Three?' }] } };
+  const preview = paintCardWords(card, ask, cardWordOptions(ask, { revision: 4, displayRules: ['break-out-paragraphs'] }));
+  const marked = preview.querySelectorAll('strong');
+  assert.ok(marked.length > 1);
+  assert.equal(marked.map(n => n.text).join(''), 'One. Two? Three?');
+  for (const node of marked) {
+    const { start, end } = sourceSpan(node);
+    assert.equal(body.slice(start, end), node.text);
+  }
+});
+
+for (const [name, body, text] of [
+  ['wrapped question', mapQuestion.replace(' for', '\nfor'), mapQuestion],
+  ['leading mention', '@reader, ' + mapQuestion, mapQuestion],
+  ['heading above details', '## ' + mapQuestion + '\n\nDetails.', '## ' + mapQuestion],
+  ['heading beside details', '## ' + mapQuestion + '\nDetails.', '## ' + mapQuestion + ' Details.'],
+  ['address and wrap', '@amy: @reader, ' + mapQuestion.replace(' for', '  \r\n   for'), mapQuestion],
+  ['address on its own line', '@reader\n' + mapQuestion + '\n\nDetails.', mapQuestion],
+  ['inline code', '@reader: Use `Pier  7`\ntoday?', 'Use `Pier  7` today?'],
+  ['wrapped code', '@reader Use `Pier\n@west gate`?', 'Use `Pier @west gate`?'],
+  ['heading as decision', '## ' + mapQuestion + '\nDetails.', '## ' + mapQuestion],
+]) test('2063 card recognizes the CLI wait for ' + name, () => {
+  const host = choiceHost();
+  const ask = { id: row.ask_id, body: '> Context.\n\n' + body, author_kind: 'agent', reply_to: 'root' };
+  paintChoiceRows(host, [{ ...row, text }], { viewer: row.actor_id, readOnly: true }, { ask, messageCard: true });
+  assert.equal(host.querySelector('.ask-choice-question'), null);
+  const label = host.querySelector('.ask-choice-group').getAttribute('aria-label');
+  assert.equal(label, text.replace(/^## /, '').replace('[the map](https://example.test/map)', 'the map'));
+  assert.deepEqual(host.querySelectorAll('.ask-choice-label').map(label => label.text), row.options);
+});
+
+test('2063 emphasis preserves existing strong text, headings and inline code', () => {
+  const card = choiceHost();
+  const paint = (body, text) => {
+    const ask = { body, question: { choice_rows: [{ ...row, text }] } };
+    return paintCardWords(card, ask, cardWordOptions(ask, { revision: 4 }));
+  };
+  assert.equal(paint('**Map?**', 'Map?').querySelectorAll('strong').length, 1);
+  const heading = paint('## Map?\nDetails.', '## Map? Details.');
+  assert.equal(heading.querySelector('.md-heading').text, 'Map?');
+  assert.equal(heading.querySelector('strong'), null);
+  const text = 'Open `Pier 7` today?';
+  const code = paint(text, text).querySelector('strong').querySelector('code');
+  assert.equal(sourcePosition(code.children[0], 1), text.indexOf('Pier') + 1);
+});
+
+test('2063 CLI comparisons preserve different destinations, code, prose and cut blocks', () => {
+  const host = choiceHost();
+  for (const [body, text, preview = false] of [
+    ['@reader ' + mapQuestion.replace('/map)', '/west)'), mapQuestion],
+    ['@reader Use `Pier  7`\ntoday?', 'Use `Pier 7` today?'],
+    ['@reader Use `Pier\n@west gate`?', 'Use `Pier gate`?'],
+    ['@reader Use `Pier  \n  7`?', 'Use `Pier 7`?'],
+    ['@reader Use\n\nthis map?', 'Use this map?'],
+    ['@reader Use\n> Context.\nthis map?', 'Use this map?'],
+    ['@reader Use\n@reader\nthis map?', 'Use this map?'],
+    ['@reader Use\n- a guide\nthis map?', 'Use this map?'],
+    ['@reader Use `Pier 7`\ntoday?', 'Use Pier 7 today?'],
+    ['Send to @reader\ntoday?', 'Send to today?'],
+    ['@reader ' + mapQuestion + ' More in this paragraph.', mapQuestion],
+    ['@reader ' + mapQuestion, mapQuestion, true],
+    ['## ' + mapQuestion, '## ' + mapQuestion, true],
+  ]) {
+    paintChoiceRows(host, [{ ...row, text }], { viewer: row.actor_id, readOnly: true },
+      { ask: { id: row.ask_id, body, preview }, messageCard: true });
+    assert.ok(host.querySelector('.ask-choice-question'), body);
+  }
+});
+
+test('2063 a complete heading or paragraph counts even when later details are cut', () => {
+  const host = choiceHost(), choice = { ...row, text: 'Use the map?' };
+  const paint = (body, preview) => {
+    paintChoiceRows(host, [choice], { viewer: row.actor_id, readOnly: true },
+      { messageCard: true, ask: { id: row.ask_id, body, preview } });
+    return host.querySelector('.ask-choice-question');
+  };
+  for (const words of ['## Use [the map](https://example.test/map)?', choice.text]) {
+    assert.equal(paint(words + '\n\nDetails.', false), null);
+    assert.ok(paint(words, true));
+    assert.equal(paint('> Context\r\n\r\n' + words + '\r\n\r\nMore det', true), null);
+    assert.ok(paint(words.slice(0, -1), true));
+    assert.equal(paint(words, false), null);
+  }
+});
+
+test('2063 card preserves a distinct question, its link and code, and changes back on repaint', () => {
+  const host = choiceHost(), context = { viewer: row.actor_id, readOnly: true };
+  const text = 'Use [the map](https://example.test/west) at `Pier 7`?';
+  const choice = { ...row, text };
+  const paint = (body, preview = false, rows = [choice]) =>
+    paintChoiceRows(host, rows, context, { ask: { id: row.ask_id, body, preview }, messageCard: true });
+  for (const body of ['Use [the map](https://example.test/east) at `Pier 7`?', 'Use the map at `Pier 7`?',
+    '> ' + text, '~~~\n' + text + '\n~~~', '- ' + text, 'A separate detail.']) {
+    paint(body);
+    const question = host.querySelector('.ask-choice-question');
+    assert.equal(question.text, 'Use the map at Pier 7?');
+    const link = question.querySelector('a');
+    assert.equal(link.href, 'https://example.test/west');
+    assert.equal(link.rel, 'noopener noreferrer');
+    assert.equal(drawnText(question), text);
+    assert.equal(drawnRevision(question), row.revision);
+    const { start, end, atomic } = sourceSpan(link);
+    assert.deepEqual([start, end, atomic], [text.indexOf('['), text.indexOf(')') + 1, true]);
+    assert.equal(sourcePosition(question.querySelector('code').children[0], 2), text.indexOf('Pier') + 2);
+    paint(text);
+    assert.equal(host.querySelector('.ask-choice-question'), null);
+  }
+  paint(text, true);
+  assert.ok(host.querySelector('.ask-choice-question'));
+  paint(text, false, [choice, { ...choice, actor_id: 'another' }]);
+  assert.equal(host.querySelectorAll('.ask-choice-question').length, 2);
+});
+
+test('2063 card leaves rejected links, code, fences and options inert', () => {
+  const host = choiceHost(), link = '[Map](https://example.test/map)';
+  const text = '[No](javascript:bad) or `' + link + '`?\n~~~\n' + link + '\n~~~';
+  paintChoiceRows(host, [{ ...row, text, options: [link, 'Wait'] }], { viewer: row.actor_id, readOnly: true },
+    { ask: { body: 'Only a detail.' }, messageCard: true });
+  assert.equal(host.querySelector('a'), null);
+  assert.equal(host.querySelector('.ask-choice-label').text, link);
+  assert.equal(host.querySelector('code').text, link);
+});
+
+test('1731 Other keeps its explicit reply action and consumes the card click', () => {
+  const host = choiceHost(), calls = [];
+  const choices = new AskChoices({ other: (question, button) => calls.push([question.ask_id, button]) });
+  paintChoiceRows(host, [{ ...row, text: 'Which day?' }], { viewer: row.actor_id, choices });
+  const other = host.querySelector('.ask-choice-other');
+  assert.equal(other.textContent, 'Other…');
+  other.onclick({ stopPropagation: () => calls.push('stopped') });
+  assert.deepEqual(calls, ['stopped', [row.ask_id, other]]);
+});
 
 test('Ask choices remove paired emphasis from the question and accessible group name', () => {
   const host = choiceHost();

@@ -3,6 +3,7 @@ from __future__ import annotations
 """Read-only, bounded observations of a stopped ownership handoff (1330)."""
 
 from contextlib import ExitStack
+import fcntl
 import hashlib
 import json
 import os
@@ -13,8 +14,9 @@ import unicodedata
 
 from . import destination_profiles as profiles, profile, recovery_io as io
 from .authority import AuthorityError
-from .contract import Refusal
+from .contract import Refusal, StoreError
 from .recovery_io import RecoveryError, require
+from .store import Store
 
 MAX_ENTRIES = 16384
 MAX_DEPTH = 32
@@ -141,16 +143,48 @@ def _raw_manifest(path):
     return b''.join(chunks)
 
 
+def _bound_reader(selected):
+    # As in Store.read_capabilities, bind without a normal Store open. Even
+    # constructing a Store on the target can change the captured directory.
+    reader = Store.__new__(Store)
+    reader.path = selected.db_path
+    reader._bind(selected.instance_id, selected.binding, None)
+    return reader
+
+
+def _sealed_facts(path):
+    # Only definite absence permits a main-file read. Never replay, remove
+    # or overlook a journal, even a dangling link or an empty WAL.
+    for suffix in ('-journal', '-wal', '-shm'):
+        try:
+            os.lstat(str(path) + suffix)
+        except FileNotFoundError:
+            continue
+        raise RecoveryError('HANDOFF_CHANGED')
+    return io.facts(io.checked(path)), io.facts(io.checked(path.parent, True))
+
+
+def _capabilities(reader, actor, db, fence):
+    # The normal capabilities path checks actor, scope and enabled status.
+    # It rolls back the borrowed transaction, so start and check a fresh
+    # one for each actor under the same exclusive guard and sealed handle.
+    db.execute('BEGIN')
+    fence.verify()
+    reader._check_instance(db)
+    runtime = dict(io.RUNTIME, journal_mode=db.execute('PRAGMA journal_mode').fetchone()[0])
+    result = reader._view(actor, 'capabilities', {}, opening=(db, runtime, fence))
+    require(type(result) is dict and not result.get('error') and result.get('instance_id') == reader.instance_id
+            and isinstance(result.get('limits'), dict), 'HANDOFF_ACTOR_UNAVAILABLE')
+
+
 def _context(store, actor, request, root, output, old, fence, runner_fd):
     fence.verify()
+    record = fence.record
     for path in (store.path, store._authority.path, Path(str(store._authority.path)+'.lock'),
                  Path(str(store._authority.path)+'.runner.lock')):
         require(path.is_relative_to(root) and path != root, 'HANDOFF_ROOT_MISMATCH')
     lineage = profiles._receipt(request['publication_receipt'], request['profiles_request'],
                                 store, fence.record, old)
-    actor_result = store.view(actor, 'capabilities', {})
-    require(type(actor_result) is dict and not actor_result.get('error')
-            and actor_result.get('instance_id') == store.instance_id, 'HANDOFF_ACTOR_UNAVAILABLE')
     observed = profiles.inspect_destination_profiles(request['profiles_request'])
     result = request['profiles_result']
     require(type(result) is dict and set(result) ==
@@ -166,14 +200,30 @@ def _context(store, actor, request, root, output, old, fence, runner_fd):
     require(manifest['publication_receipt'] == request['publication_receipt'], 'HANDOFF_MANIFEST_CHANGED')
     actual = profiles._identities(store, fence, runner_fd)
     _original_pairs(manifest['identities'], actual)
-    actors = []
-    for entry in manifest['entries']:
-        loaded = profile.load_profile(output/entry['profile'])
-        require(loaded.actor_id == entry['actor_id'] and loaded.instance_id == store.instance_id
-                and loaded.db_path == store.path and loaded.binding == store.binding, 'HANDOFF_PROFILE_CHANGED')
-        actors.append(loaded.actor_id)
-    metadata = io.read_metadata(store.path, policy='live')
+    # Both guards are held exclusively here. Only this stopped, sidecar-free
+    # interval can use the sealed reader and its real header/version check.
+    # Ordinary mode=ro can itself create a WAL and update shared memory.
+    before = _sealed_facts(store.path)
+    with io.connection(store.path, policy='staged', code='HANDOFF_CHANGED') as db:
+        require(_sealed_facts(store.path) == before, 'HANDOFF_CHANGED')
+        db.execute('BEGIN')
+        fence.verify()
+        require(fence.record == record, 'HANDOFF_CHANGED')
+        metadata = io.metadata(db, 'HANDOFF_CHANGED')
+        db.rollback()
+        db.row_factory = sqlite3.Row
+        _capabilities(store, actor, db, fence)
+        actors = []
+        for entry in manifest['entries']:
+            loaded = profile.read_binding(output/entry['profile'])
+            require(loaded.actor_id == entry['actor_id'] and loaded.instance_id == store.instance_id
+                    and loaded.db_path == store.path and loaded.binding == store.binding, 'HANDOFF_PROFILE_CHANGED')
+            _capabilities(_bound_reader(loaded), loaded.actor_id, db, fence)
+            actors.append(loaded.actor_id)
+        require(_sealed_facts(store.path) == before, 'HANDOFF_CHANGED')
+    require(_sealed_facts(store.path) == before, 'HANDOFF_CHANGED')
     fence.verify()
+    require(fence.record == record, 'HANDOFF_CHANGED')
     return dict(binding=profiles._binding(store), lineage=_copy(lineage),
                 original_pairs=_copy(manifest['identities']), current_pairs=actual,
                 commit=dict(seq=metadata['commit_seq'], id=metadata['commit_id']), actors=actors)
@@ -195,19 +245,39 @@ def _stable(entries):
     return result
 
 
+def _walk_shared(guard, root, root_fd, budget):
+    # Keep the runner lock and both original descriptors. Allow a command
+    # during each walk so a broken stop is detected by the next context.
+    # flock conversions can drop the old lock. Revalidate after each one.
+    fd, _ = guard.pass_fds
+    record = guard.record
+    def convert(mode):
+        try:
+            fcntl.flock(fd, mode | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RecoveryError('AUTHORITY_BUSY', retryable=True) from error
+        guard.verify()
+        require(guard.record == record, 'HANDOFF_CHANGED')
+    convert(fcntl.LOCK_SH)
+    entries = _walk(root, root_fd, budget)
+    convert(fcntl.LOCK_EX)
+    return entries
+
+
 def _observe(store, actor, request):
     request, root, output, old = _request(request)
     require(io.identifier(actor), 'HANDOFF_INVALID_REQUEST')
     with ExitStack() as stack:
         root_fd = stack.enter_context(io.opened(root, True))
-        fence = stack.enter_context(store._authority.shared())
-        runner_fd = stack.enter_context(io.opened(Path(str(store._authority.path)+'.runner.lock')))
+        fence = stack.enter_context(store._authority.runner_guard('ownership-handoff', exclusive=True))
+        _, runner_fd = fence.pass_fds
+        io.check_info(os.fstat(runner_fd))
         before = _context(store, actor, request, root, output, old, fence, runner_fd)
         base = dict(v=1, actor=actor, request=request, root_identity=io.identity(os.fstat(root_fd)), **before)
         budget = MAX_BYTES-len(io.encode(dict(base, inventory=[])))
-        first = _walk(root, root_fd, budget)
+        first = _walk_shared(fence, root, root_fd, budget)
         between = _context(store, actor, request, root, output, old, fence, runner_fd)
-        second = _walk(root, root_fd, budget)
+        second = _walk_shared(fence, root, root_fd, budget)
         after = _context(store, actor, request, root, output, old, fence, runner_fd)
         require(before == between == after and first == second, 'HANDOFF_CHANGED')
         require(_info(os.fstat(root_fd), '', second[0]['device']) == second[0], 'HANDOFF_CHANGED')
@@ -216,8 +286,12 @@ def _observe(store, actor, request):
     return result
 
 
-def _run(store, actor, value, expected=None, capture=False):
+def _run(store, actor, value, expected=None, capture=False, *, profile_path=None):
     try:
+        if store is None:
+            require(profile_path is not None, 'HANDOFF_INVALID_REQUEST')
+            selected = profile.read_binding(profile_path)
+            store, actor = _bound_reader(selected), selected.actor_id
         if capture:
             request, _, _, _ = _request(value)
             require(os.getuid() == request['source_uid'] and os.geteuid() == request['source_uid'],
@@ -251,7 +325,7 @@ def _run(store, actor, value, expected=None, capture=False):
         raise RecoveryError(error.code, retryable=error.retryable) from error
     except Refusal as error:
         raise RecoveryError(error.code) from error
-    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, UnicodeError, RecursionError,
+    except (OSError, sqlite3.Error, StoreError, ValueError, TypeError, KeyError, UnicodeError, RecursionError,
             RuntimeError, profile.ProfileError) as error:
         raise RecoveryError('HANDOFF_UNCONFIRMED') from error
 
@@ -264,3 +338,13 @@ def capture_handoff_inventory(store, actor, request):
 def verify_handoff_inventory(store, actor, snapshot, expected_snapshot_digest):
     """Observe requested current ownership without adoption, repair or durable writes."""
     return _run(store, actor, snapshot, expected_snapshot_digest)
+
+
+def capture_handoff_from_profile(profile_path, request):
+    """Start a stopped capture from an explicit destination profile without a live open."""
+    return _run(None, None, request, capture=True, profile_path=profile_path)
+
+
+def verify_handoff_from_profile(profile_path, snapshot, expected_snapshot_digest):
+    """Verify in a fresh target process without touching the directory through Store startup."""
+    return _run(None, None, snapshot, expected_snapshot_digest, profile_path=profile_path)

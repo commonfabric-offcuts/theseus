@@ -1,3 +1,5 @@
+import { onLayout } from './after-paint.mjs';
+
 // A feed card is a native button. Its Copy buttons live outside it and point
 // back to the fence that owns their text, geometry and place in the tab order.
 const controls = new WeakMap();
@@ -58,25 +60,36 @@ export function mountFeedFences(host) {
   layer.className = 'feed-fence-controls';
   host.after(layer);
   const active = new Map(), observedCards = new Set();
-  let frame = 0;
+  let cancel = null;
   function position() {
-    frame = 0;
+    cancel = null;
+    const placements = [], cards = new Map(), previews = new Map();
     for (const [anchor, control] of active) {
       const card = anchor.closest('.message-card');
       if (!card) continue;
-      const bounds = feedCopyBounds(anchor, control);
-      const clip = card.getBoundingClientRect();
+      const bounds = !anchor.closest('[hidden], [inert]') && feedCopyBounds(anchor, control);
+      if (!bounds) { placements.push([control, null]); continue; }
+      if (!cards.has(card)) cards.set(card, card.getBoundingClientRect());
+      const clip = cards.get(card);
       const preview = anchor.closest('.message-preview');
-      const previewClip = preview && win.getComputedStyle(preview).overflowY === 'hidden' ? preview.getBoundingClientRect() : clip;
+      if (preview && !previews.has(preview)) {
+        previews.set(preview, win.getComputedStyle(preview).overflowY === 'hidden' ? preview.getBoundingClientRect() : null);
+      }
+      const previewClip = previews.get(preview) ?? clip;
       // The control can scroll out while some of its code is still visible.
-      control.hidden = !bounds || Boolean(anchor.closest('[hidden], [inert]')) ||
-        bounds.top < Math.max(clip.top, previewClip.top) - 1 ||
+      const hidden = bounds.top < Math.max(clip.top, previewClip.top) - 1 ||
         bounds.bottom > Math.min(clip.bottom, previewClip.bottom) + 1 ||
         bounds.left < clip.left - 1 || bounds.right > clip.right + 1;
-      if (!control.hidden) positionFeedCopy(control, bounds);
+      placements.push([control, hidden ? null : bounds]);
     }
+    return () => {
+      for (const [control, bounds] of placements) {
+        if (control.hidden !== !bounds) control.hidden = !bounds;
+        if (bounds) positionFeedCopy(control, bounds);
+      }
+    };
   }
-  const schedule = () => { if (!frame) frame = win.requestAnimationFrame(position); };
+  const schedule = () => { if (active.size) cancel ??= onLayout(win, position); };
   const resize = new win.ResizeObserver(schedule);
   function reconcile() {
     const seen = new Set(), cards = new Set();
@@ -116,7 +129,7 @@ export function mountFeedFences(host) {
   layer.addEventListener('focusin', event => copyFocus(event, true));
   layer.addEventListener('focusout', event => copyFocus(event, false));
   const mutation = new win.MutationObserver(reconcile);
-  mutation.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden','class','data-folded','data-head-open'] });
+  mutation.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden','inert','class','data-folded','data-head-open'] });
   resize.observe(host);
   doc.addEventListener('scroll', schedule, true); win.addEventListener('resize', schedule);
   for (const el of [host, layer]) {
@@ -127,7 +140,7 @@ export function mountFeedFences(host) {
   win.addEventListener('pageshow', schedule);
   win.addEventListener('pagehide', event => {
     if (event.persisted) return;
-    mutation.disconnect(); resize.disconnect(); win.cancelAnimationFrame(frame);
+    mutation.disconnect(); resize.disconnect(); cancel?.();
     doc.removeEventListener('scroll', schedule, true); win.removeEventListener('resize', schedule); win.removeEventListener('pageshow', schedule); layer.remove();
   });
 }

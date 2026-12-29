@@ -1,3 +1,4 @@
+import { isDismissOnlyMessage } from './question-state.mjs';
 import { revealCoverDetails } from './cover-sections.mjs';
 import { DossierWindowRecord } from './dossier-window-record.mjs';
 import { cardIn, opened } from './fold.mjs';
@@ -493,13 +494,16 @@ export class MessageWindows {
   }
 
   replyActions(id) {
-    return insideReplyActions(this.doc, this.messages().get(id)?.author_id === this.viewer, {
+    const item = this.messages().get(id);
+    const actions = insideReplyActions(this.doc, item?.author_id === this.viewer, {
       thumb: () => {
         const moved = this.moved.get(id);
         if (moved && this.current()) this.thumb(moved.entry);
       },
       reply: () => this.reply(id, cardIn(this.moved.get(id)?.entry)),
     });
+    if (isDismissOnlyMessage(item, this.viewer)) actions.reply.hidden = true;
+    return actions;
   }
 
   canOpen() {
@@ -1606,12 +1610,19 @@ export class MessageWindows {
     if (update) update.hidden = index.folded;
   }
 
+  maximumWidth() {
+    return this.win.innerWidth - 16;
+  }
+
   minimumWidth() {
-    return this.doc.getElementById('things')?.getBoundingClientRect().width || 240;
+    // During a desktop transition WebKit can still measure the phone drawer.
+    // It starts at the left edge even when a scrollbar reduces its width.
+    const rail = this.doc.getElementById('things')?.getBoundingClientRect();
+    return rail?.left > 0 && rail.width > 0 && rail.width <= this.maximumWidth() ? rail.width : 240;
   }
 
   size(index) {
-    index.width = clamp(index.width, index.minWidth, this.win.innerWidth - 16);
+    index.width = clamp(index.width, index.minWidth, this.maximumWidth());
     index.panel.style.width = index.width + 'px';
     // A ceiling lets the grid fit its header, body and footer as their
     // intrinsic height changes, without losing the person's chosen height.

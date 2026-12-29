@@ -6,7 +6,7 @@ export async function waitingQuestions372Checks({ check, page, until, control, v
   const ask = (operation, topic, body) => control({ method:'agent_message', operation_id:operation,
     topic_id:topic, whole_topic:true, body, post_args:{intent:'ask',addressees:[facts.actor],go_ahead:false,
       divergence_reason:'Separate synthetic372 question',ask_wait:{root_id:null,cover_revision:0,
-        questions:[{actor_id:facts.actor,text:body,options:[],default:null,reason:'Synthetic factual question without choices or default'}]}} });
+        questions:[{actor_id:facts.actor,text:body,options:['Proceed','Wait'],default:'Wait',reason:null}]}} });
   for (const width of [320, 375, 390, 1280]) for (const theme of ['light', 'dark']) {
     await check(`reading item 372 ${width} ${theme}: four source identities, next and wrap, same-page topic cycle`, async () => {
       const oid = `q372-${width}-${theme}`, a = oid + '-a', b = oid + '-b';

@@ -88,7 +88,7 @@ function dossierPaletteParts(items, showRename) {
   const byKey = new Map(items.map(item => [keyOf(item), item]));
   const pick = order => order.map(key => byKey.get(key)).filter(Boolean);
   const rows = [
-    ...pick(['floating-window', 'open-tab', 'open-window', 'Snooze', 'keep-dossier', 'mark-done', 'aside',
+    ...pick(['floating-window', 'open-tab', 'open-window', 'dossier-view', 'Snooze', 'keep-dossier', 'mark-done', 'aside',
       COVER_REQUEST_KEY, 'File to wiki…', 'Tags…', ...pin.choices.keys(), ...quote.choices.keys(),
       ...move.choices.keys(), 'split-sources', ...(showRename ? ['rename'] : [])]),
     ...items.filter(item => keyItems.has(keyOf(item)) && item.description !== undefined),
@@ -154,7 +154,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   };
   const separator=()=>{const node=element('div','palette-sep');node.setAttribute('role','separator');return node;};
   const marksRow=element('div','palette-marks'),markButtons=parts.marks.map(item=>{
-    const button=buttonFor(item),on=pressed.has(item.label),name=item.label+(item.keys?' '+item.keys:'');
+    const button=buttonFor(item),on=pressed.has(item.label)||keyOf(item)==='aside'&&item.glyph==='back',name=item.label+(item.keys?' '+item.keys:'');
     button.classList.add('palette-icon');
     if (!arranged || ['star', 'Mark read', 'Mark unread'].includes(keyOf(item))) {
       button.setAttribute('role','menuitemcheckbox');
@@ -186,7 +186,10 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
       const { group, entries } = entry;
       const isPin = group === pin || group === readerPin;
       const opening = group === pin && entries.some(item => item.openingPin);
-      if (opening) choices.classList.add('palette-pin-choices');
+      if (opening) {
+        pair.setAttribute('data-pins', '');
+        choices.classList.add('palette-pin-choices');
+      }
       const unpin = isPin && !opening && entries.every(item => item.glyph === 'unpin');
       const groupLabel = unpin ? 'Unpin' : group.label;
       pair.setAttribute('role','group');pair.setAttribute('aria-label',groupLabel);words.textContent=groupLabel;

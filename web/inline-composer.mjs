@@ -1,4 +1,5 @@
 import { afterPaint } from './after-paint.mjs';
+import { paintAttribute, paintValue } from './repaint.mjs';
 import { NotebookStart, notebookWriting } from './quick-create.mjs';
 import { paintAddress, visitingAddressTip } from './people.mjs';
 import { paintOutsideWriting } from './outside-agent.mjs';
@@ -7,7 +8,7 @@ import { paintImageRows } from './image-rows.mjs';
 import { knowledgeLinks, writingWords, withLinks, changeLinks } from './knowledge-draft.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { HistoryField } from './send-history.mjs';
-import { replyChoiceContext, paintChoice, chosen, choiceOf, canWhisper, unnamed, sending, naming, whisperDraft } from './whisper-choice.mjs';
+import { replyChoiceContext, paintChoice, sendWord, chosen, choiceOf, canWhisper, unnamed, sending, naming, whisperDraft } from './whisper-choice.mjs';
 import { addressedTo, broadcasts, excludeMention, pickedMention, proseNames } from './at-names.mjs';
 import { broadcastChoice, broadcastWriting, wakeAudience, wakeScope } from './dossier-wake.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
@@ -16,7 +17,7 @@ import { showAgentSendReceipt } from './agent-send-receipt.mjs';
 import { ComposeBar } from './compose-bar.mjs';
 import { holdPlace } from './sheet-holder.mjs';
 import { topicBehindPencil } from './topic-navigation.mjs';
-import { currentImages, imageBarrier } from './upload-state.mjs';
+import { currentImages, imageBarrier, openingCheck } from './upload-state.mjs';
 import { composerWidth } from './composer-width.mjs';
 import { PencilHeight } from './pencil-height.mjs';
 import { ReaderLayout } from './layout.mjs';
@@ -66,17 +67,48 @@ function wikiMessageHasContent(editor) {
     currentImages(editor).length > 0 || imageBarrier(editor);
 }
 
+function clearOpeningCheck(node) {
+  if (node.dataset.openingCheck === undefined) return;
+  delete node.dataset.openingCheck;
+  node.removeAttribute('title');
+}
+
 // A pencil save can lose its second clause, then its first, as the row
 // narrows. Keep the whole announcement on the same live region throughout.
 function paintSaveStatus(node, message, sign) {
   const compact = (sign === 'saving' || sign === 'saved') && node.closest?.('#new-message-sheet');
-  node.dataset.save = sign;
-  node.ariaLabel = compact ? message : null;
-  const split = compact && sign === 'saving' ? message.indexOf(' — ') : -1;
-  if (split < 0) {
-    node.textContent = message;
+  paintValue(node.dataset, 'save', sign);
+  paintValue(node.dataset, 'saveMessage', message ? 'yes' : '');
+  paintValue(node, 'ariaLabel', compact ? message : null);
+  // Only this transient check may share the normal docked status slot.
+  // Keep the full live announcement and leave retry and device warnings
+  // in their own rows, even when they also have no save sign.
+  if (message === openingCheck && node.id === 'inline-save-state' &&
+      node.closest?.('#messages:not([data-direct]) > #new-message-sheet:not([open], .notebook-mode) > ' +
+        '#inline-composer:not([data-agent-day-composer], [data-kind=dossier-reply])')) {
+    paintValue(node.dataset, 'openingCheck', '');
+    paintValue(node, 'title', message);
+    if (node.childNodes?.length === 2 && node.firstChild.className === 'sr-only' &&
+        node.firstChild.textContent === message && node.lastChild.getAttribute?.('aria-hidden') === 'true' &&
+        node.lastChild.textContent === 'Checking…') return;
+    const full = node.ownerDocument.createElement('span'), short = node.ownerDocument.createElement('span');
+    full.className = 'sr-only';
+    full.textContent = message;
+    short.setAttribute('aria-hidden', 'true');
+    short.textContent = 'Checking…';
+    node.replaceChildren(full, short);
     return;
   }
+  clearOpeningCheck(node);
+  const split = compact && sign === 'saving' ? message.indexOf(' — ') : -1;
+  if (split < 0) {
+    // The same words can move between a split save, a receipt and plain text.
+    if (node.firstElementChild || node.textContent !== message) node.textContent = message;
+    return;
+  }
+  if (node.childNodes?.length === 2 && node.firstChild.nodeType === 3 &&
+      node.firstChild.data === message.slice(0, split) && node.lastChild.tagName === 'SPAN' &&
+      node.lastChild.textContent === message.slice(split)) return;
   const detail = node.ownerDocument.createElement('span');
   detail.textContent = message.slice(split);
   node.replaceChildren(message.slice(0, split), detail);
@@ -321,9 +353,8 @@ export class InlineComposer {
         this.clearRoutedReceipt();
         this.addressAgentDay(editor);
         this.callbacks.edit(editor, this.presentation);
-        this.paintStatus();
         if (this.bar.panel === 'who') this.paintRecipients();
-        this.paintChoice();
+        this.paintStatus({ clearChoiceWithoutEditor: true });
         this.images?.update();
         this.destinationPick?.update();
       },
@@ -644,6 +675,7 @@ export class InlineComposer {
     this.routedReceipt = receipt;
   }
   paintRoutedReceipt(status, receipt) {
+    clearOpeningCheck(status);
     if (receipt.link && status.contains(receipt.link)) return;
     const label = status.ownerDocument.createElement('span');
     label.textContent = 'Sent to ' + destinationName(receipt.target);
@@ -960,7 +992,7 @@ export class InlineComposer {
       if (currentRead()) this.paintStatus();
     }
   }
-  paintKind() {
+  paintKind(choiceWord) {
     const mode = this.mode ?? this.kind;
     const searching = mode === 'search';
     const replying = mode === 'dossier-reply' && Boolean(this.dossierReply);
@@ -968,78 +1000,100 @@ export class InlineComposer {
     const canNote = this.callbacks.notebook?.mayWrite === true;
     const fixedDestination = this.agentDay;
     const canChoose = !fixedDestination && (canNote || Boolean(this.search || this.conversation || this.dossierReply));
+    const busy = this.pageBusy();
     if (this.callbacks.headerNote) {
-      this.callbacks.headerNote.hidden = fixedDestination || !canNote;
-      this.callbacks.headerNote.disabled = this.pageBusy() || !this.admits();
+      paintValue(this.callbacks.headerNote, 'hidden', Boolean(fixedDestination) || !canNote);
+      paintValue(this.callbacks.headerNote, 'disabled', busy || !this.admits());
     }
     // A Note is written on the Notebook's paper (paper-flight.css).
     const pencil = document.getElementById('inline-composer');
-    if (!this.cardReply || pencil?.dataset.kind !== 'dossier-reply') pencil?.setAttribute('data-kind', mode);
+    if (pencil && (!this.cardReply || pencil.dataset.kind !== 'dossier-reply')) paintValue(pencil.dataset, 'kind', mode);
     const replyHost = this.$('center-dossier-reply');
     if (replyHost && !this.cardReply) {
       const showing = !replyHost.hidden;
-      replyHost.hidden = !replying;
+      paintValue(replyHost, 'hidden', !replying);
       if (replying && !showing) this.dossierReply.show(replyHost);
-      if (!replying) this.root.style.minBlockSize = '';
+      if (!replying && this.root.style.minBlockSize) this.root.style.minBlockSize = '';
     }
     if (this.search) {
-      this.root.toggleAttribute('data-searching', searching);
+      if (this.root.hasAttribute('data-searching') !== searching) this.root.toggleAttribute('data-searching', searching);
       this.search.setActive(searching);
     }
-    this.$('kind').hidden = !canChoose;
+    paintValue(this.$('kind'), 'hidden', !canChoose);
     for (const kind of this.kinds) {
       const button = this.$('kind-' + kind);
-      button.setAttribute('aria-selected', String(kind === mode)); button.tabIndex = kind === mode ? 0 : -1;
-      button.hidden = kind === 'note-card' && !canNote || kind === 'dossier-reply' && !this.dossierReply;
-      button.disabled = this.pageBusy() || button.hidden;
+      paintAttribute(button, 'aria-selected', String(kind === mode));
+      paintValue(button, 'tabIndex', kind === mode ? 0 : -1);
+      paintValue(button, 'hidden', kind === 'note-card' && !canNote || kind === 'dossier-reply' && !this.dossierReply);
+      paintValue(button, 'disabled', busy || button.hidden);
     }
     if (!this.cardReply) {
       const panel = this.$('mode-panel'), status = this.$('mode-status');
-      status.hidden = !canChoose;
+      paintValue(status, 'hidden', !canChoose);
+      paintAttribute(panel, 'role', canChoose ? 'tabpanel' : null);
+      paintAttribute(panel, 'aria-labelledby', canChoose ? this.$('kind-' + (searching ? this.kind : mode)).id : null);
       if (canChoose) {
         const tab = this.$('kind-' + mode);
-        panel.setAttribute('role', 'tabpanel');
-        panel.setAttribute('aria-labelledby', this.$('kind-' + (searching ? this.kind : mode)).id);
         const words = tab.textContent + ' mode';
         if (status.textContent !== words) status.textContent = words;
-      } else {
-        panel.removeAttribute('role');
-        panel.removeAttribute('aria-labelledby');
       }
     }
-    this.$('who-chip').hidden = Boolean(fixedDestination) || note;
-    for (const name of ['plus-button', 'attachments']) this.$(name).hidden = false;
-    if (note) for (const name of ['who-panel', 'writing-to']) this.$(name).hidden = true;
+    paintValue(this.$('who-chip'), 'hidden', Boolean(fixedDestination) || note);
+    for (const name of ['plus-button', 'attachments']) paintValue(this.$(name), 'hidden', false);
+    if (note) for (const name of ['who-panel', 'writing-to']) paintValue(this.$(name), 'hidden', true);
     const select = this.$('note-page');
     if (select) {
-      select.hidden = searching || !note || !canNote; select.disabled = this.pageBusy();
+      paintValue(select, 'hidden', searching || !note || !canNote);
+      paintValue(select, 'disabled', busy);
       const pages = [{ id: '', name: 'New page' }, ...this.notePages];
       // A removed choice remains named until the person changes it: pressing
       // Add card must refuse, never silently create a different page.
       if (this.noteTarget && !pages.some(page => page.id === this.noteTarget)) pages.push({ id: this.noteTarget, name: 'Unavailable page' });
-      select.replaceChildren(...pages.map(page => { const option = document.createElement('option'); option.value = page.id; option.textContent = page.name; return option; }));
-      select.value = this.noteTarget;
+      const options = select.children;
+      if (options.length !== pages.length || pages.some((page, index) =>
+        options[index].value !== page.id || options[index].textContent !== page.name)) {
+        select.replaceChildren(...pages.map(page => {
+          const option = document.createElement('option');
+          option.value = page.id;
+          option.textContent = page.name;
+          return option;
+        }));
+      }
+      // With no selection the browser also reports '', the id of New page.
+      if (select.selectedIndex === -1 || select.value !== this.noteTarget) select.value = this.noteTarget;
     }
     const agentLabel = this.direct ? this.field.placeholder : this.agentDay ? `Message ${this.agentDay.name}` : null;
-    this.$('writing-title').textContent = agentLabel ?? (this.cardReply ? 'Reply' : searching ? 'Search this outcome' : note ? this.noteTarget ? 'Add a Notebook card' : 'New Notebook page' : 'New message');
-    this.field.setAttribute('aria-label', agentLabel ?? (this.cardReply ? this.callbacks.replyLabel ?? 'Reply' :
+    paintValue(this.$('writing-title'), 'textContent', agentLabel ?? (this.cardReply ? 'Reply' : searching ? 'Search this outcome' :
+      note ? this.noteTarget ? 'Add a Notebook card' : 'New Notebook page' : 'New message'));
+    paintAttribute(this.field, 'aria-label', agentLabel ?? (this.cardReply ? this.callbacks.replyLabel ?? 'Reply' :
       note ? 'Note' : 'New message'));
-    if (note) this.$('send').querySelector('.send-word').textContent = this.noteTarget ? 'Add card' : 'Start page';
-    if (this.conversation) this.paintDestination(this.selectedPost());
+    const selected = this.conversation && this.selectedPost();
+    if (this.conversation) this.paintDestination(selected);
+    this.paintSendWord(note ? (this.noteTarget ? 'Add card' : 'Start page') : choiceWord, selected);
   }
   paintDestination(selected) {
-    const { pending, sending, checking } = this.conversation;
+    const { pending, sending } = this.conversation;
     const chip = this.$('post-destination');
-    chip.hidden = !selected;
+    paintValue(chip, 'hidden', !selected);
     if (selected) {
       const name = destinationName(selected);
-      chip.firstElementChild.textContent = 'New dossier in ' + name;
-      chip.setAttribute('title', name);
-      chip.setAttribute('aria-label', 'Clear destination ' + name);
-      chip.disabled = Boolean(pending || sending || this.postingSelected || this.waitingImageSend());
-    } else chip.removeAttribute('title');
-    if (this.destinationMode()) this.$('send').querySelector('.send-word').textContent =
-      selected && pending && !sending && !checking && !this.postingSelected ? 'Retry send' : 'Send';
+      paintValue(chip.firstElementChild, 'textContent', 'New dossier in ' + name);
+      paintAttribute(chip, 'title', name);
+      paintAttribute(chip, 'aria-label', 'Clear destination ' + name);
+      paintValue(chip, 'disabled', Boolean(pending || sending || this.postingSelected || this.waitingImageSend()));
+    } else paintAttribute(chip, 'title', null);
+  }
+  paintSendWord(choiceWord, selected = this.conversation && this.selectedPost()) {
+    const { pending, sending, checking } = this.conversation ?? {};
+    const retry = selected && pending && !sending && !checking && !this.postingSelected;
+    const label = this.editor?.peopleSignedOut ? 'Sign in to send' : retry ? 'Retry send' : choiceWord;
+    if (!label) return;
+    const send = this.$('send'), word = send.querySelector('.send-word');
+    if (!word) return;
+    // The visible word names the button in the same write. Only the direct
+    // dock hides it behind an arrow and needs a separate accessible name.
+    paintValue(word, 'textContent', label);
+    if (this.direct) paintAttribute(send, 'aria-label', label === 'Send' ? 'Send message' : label);
   }
   offerPages(error = null, p = this.presentation, editor = this.editor) {
     const jobs = this.pageJobs(editor).filter(job => job.id || job.starter.pending);
@@ -1239,7 +1293,7 @@ export class InlineComposer {
     host.append(this.root);
     this.setDirectName(name);
     this.bar.expand();
-    this.$('send').setAttribute('aria-label', 'Send message');
+    this.paintSendWord(this.$('send').querySelector('.send-word')?.textContent);
   }
   setDirectName(name) {
     if (!this.direct) return;
@@ -1316,8 +1370,7 @@ export class InlineComposer {
     this.resourceSent = sent;
     this.callbacks.edit(editor, p);
     this.paintRecipients();
-    this.paintStatus();
-    this.paintChoice();
+    this.paintStatus({ clearChoiceWithoutEditor: true });
   }
   popDestination(target, returnFocus) {
     if (!this.conversation || !this.admits() || this.agentDay) return;
@@ -1481,7 +1534,7 @@ export class InlineComposer {
     // As with Discuss, only the addressed opening can follow its confirmed send.
     this.resourceSent = onSent;
     if (hasWriting) this.callbacks.edit(editor, this.presentation);
-    this.paintRecipients(); this.paintStatus(); this.paintChoice();
+    this.paintRecipients(); this.paintStatus({ clearChoiceWithoutEditor: true });
     this.historyField?.refreshOffer();
     return true;
   }
@@ -1512,7 +1565,7 @@ export class InlineComposer {
       ? `To ${p.topic.title} · private` : `To ${p.topic.outcome_title ?? p.topic.title}`;
     if (keepOpen && this.selectedPost()) this.recoverConversationWriting();
     if (keepOpen && this.selectedPost()) this.checkSelectedPost();
-    this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice();
+    this.drawEditor(); this.paintRecipients(); this.paintStatus({ clearChoiceWithoutEditor: true });
     const request = this.requestedDestination;
     this.requestedDestination = null;
     if (request && keepOpen && this.sheet.open && request.opening === this.opening && this.mode === 'message')
@@ -1551,7 +1604,7 @@ export class InlineComposer {
     this.drawEditor();
     this.field.focus({ preventScroll: true });
     this.field.scrollTop = body ? this.field.scrollHeight : 0;
-    this.paintStatus(); this.paintChoice();
+    this.paintStatus({ clearChoiceWithoutEditor: true });
     return true;
   }
 
@@ -1644,16 +1697,18 @@ export class InlineComposer {
         loadImage: file => uploads.preview(file.id) } });
   }
   // Whisper, Tell or Ask (whisper-choice.mjs), and who will see it, above the writing.
-  paintChoice(status = this.state()) {
-    const { readOnly, sendDisabled } = status;
+  // A status paint supplies the state and owns the final kind and button
+  // paint. A choice made on its own must still update the button directly.
+  paintChoice(status, { inStatus = false } = {}) {
     const editor = this.editor;
     if (!editor || this.kind && this.kind !== 'message') {
       paintOutsideWriting(this.field, []);
       this.designPicker?.update(null);
       this.input?.paintMentionProblem(null);
-      if (editor) this.paintKind();
+      if (editor && !inStatus) this.paintKind();
       return;
     }
+    const { readOnly, sendDisabled } = status ?? this.state();
     const day = this.agentDay;
     const report = (problem, start) => this.input?.paintMentionProblem(readOnly ? null : problem,
       matches => this.bar.openMentionChoices(matches, () => { if (this.editor) this.paintRecipients(); }), start);
@@ -1667,10 +1722,10 @@ export class InlineComposer {
     paintOutsideWriting(this.field, privateMessage ? outside.filter(person => names.length === 1 && names[0] === person.actor_id) : outside);
     const everyone = this.$('recipient-everyone');
     if (everyone) {
-      everyone.hidden = Boolean(day) || privateMessage || (wake ? Boolean(wake.broadcast) && !names.length : !names.length);
+      paintValue(everyone, 'hidden', Boolean(day) || privateMessage || (wake ? Boolean(wake.broadcast) && !names.length : !names.length));
       const label = wake ? '@everyone' : 'Everyone here';
       if (everyone.textContent !== label) everyone.textContent = label;
-      everyone.disabled = readOnly;
+      paintValue(everyone, 'disabled', readOnly);
     }
     const choice = paintChoice(this.$('intent-row'), { draft,
       names, kindOf: this.kindOf, wake,
@@ -1678,21 +1733,28 @@ export class InlineComposer {
       everyone: selected ? [] : this.callbacks.people?.().everyone ?? [],
       place: selected ? 'the destination' : null,
       privateTo: this.presentation?.topic?.workspace_id === 'w-people' ? this.presentation.topic.title : null,
-      send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
+      field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyContext(this, editor),
       to: day || this.cardReply && !wake && !this.root?.closest?.('#inline-center-dossier-reply') ? null : this.$('writing-to'),
       recipientTip: id => visitingAddressTip(id, this.callbacks.reach?.(id, editor.context.topicId), this.callbacks.actorLabel),
       onChoose: choice => this.choose(choice) });
+    // A routed retry sends the pending submission even if the new draft
+    // awaits a recipient.
+    const send = this.$('send');
     const waitingForRecipient = !this.conversation?.pending?.target && choice.waitingForRecipient === true;
-    this.$('send').disabled = sendDisabled || editor.peopleSignedOut === true || waitingForRecipient;
+    paintValue(send, 'disabled', sendDisabled || editor.peopleSignedOut === true || waitingForRecipient);
+    const label = sendWord(choice, names);
+    if (!inStatus) this.paintSendWord(label, selected);
     if (day) this.paintAgentDayTo(names);
     if (this.designPicker) this.paintDesign(names, readOnly, draft);
+    return label;
   }
   paintAgentDayTo(names) {
     const to = this.$('writing-to'), doc = to.ownerDocument;
     const labels = names.map(this.callbacks.actorLabel);
     const key = JSON.stringify(labels);
-    if (!to.firstElementChild || to.dataset.agentDayNames !== key) {
+    const hasContent = labels.length ? to.firstElementChild : to.textContent === 'To ';
+    if (!hasContent || to.dataset.agentDayNames !== key) {
       const chips = labels.map(label => {
         const chip = doc.createElement('span');
         chip.className = 'person-pill';
@@ -1700,9 +1762,9 @@ export class InlineComposer {
         return chip;
       });
       to.replaceChildren('To ', ...chips);
-      to.dataset.agentDayNames = key;
+      paintValue(to.dataset, 'agentDayNames', key);
     }
-    to.hidden = false;
+    paintValue(to, 'hidden', false);
   }
   choose(choice) {
     const p = this.presentation, editor = this.editor;
@@ -1796,34 +1858,41 @@ export class InlineComposer {
       finally { if (control.isConnected) control.disabled = !this.admits(p, editor) || this.state().readOnly; this.paintStatus(); }
     }, id => uploads.preview(id));
   }
-  paintStatus() {
+  paintStatus({ clearChoiceWithoutEditor = false } = {}) {
     const chip = this.wikiSubjectChip, subject = this.editor?.draft.wiki_subject;
     if (chip) {
-      chip.hidden = !subject || (this.mode ?? this.kind) !== 'message';
+      paintValue(chip, 'hidden', !subject || (this.mode ?? this.kind) !== 'message');
       if (!chip.hidden) {
         const target = this.wikiSubjectTarget;
         const title = target?.id === (subject.page_id ?? subject.wiki_id) ? target.name
           : subject.page_id ? 'this Wiki page' : 'this Wiki';
         const label = 'About ' + title + ': ×';
         if (chip.textContent !== label) chip.textContent = label;
-        chip.setAttribute('aria-label', 'Remove subject: ' + title);
-        chip.disabled = this.state().readOnly;
+        paintAttribute(chip, 'aria-label', 'Remove subject: ' + title);
+        paintValue(chip, 'disabled', this.state().readOnly);
       }
     }
-    if (!this.editor) return;
+    if (!this.editor) {
+      if (clearChoiceWithoutEditor) this.paintChoice();
+      return;
+    }
     const state = this.state(), editor = this.editor, active = this.admits();
     if (editor.restoredVersion === editor.localVersion && this.field.value !== writingWords(editor)) this.drawEditor();
-    this.root.inert = !active; this.field.readOnly = state.readOnly;
+    paintValue(this.root, 'inert', !active);
+    paintValue(this.field, 'readOnly', state.readOnly);
     this.historyField?.sync();
     if(state.readOnly||!active)this.input?.mentions?.close();
     const unconfirmed = this.presentation.availabilityUnconfirmed;
     const review = this.callbacks.reviewState?.(editor);
     const status = this.$('save-state');
-    status.dataset.retrySend = editor.retryNotice && !unconfirmed ? 'yes' : '';
+    paintValue(status.dataset, 'retrySend', editor.retryNotice && !unconfirmed ? 'yes' : '');
     // A saved current draft and a different recoverable version can coexist.
     // Keep a real warning with its action, never an unexplained link by a green dot.
     const compact = state.sign === 'saved' || state.sign === 'saving';
-    const warning = !this.cardReply && compact && !review?.hidden && review?.warning;
+    // The device sign also carries access loss. Keep that warning and any
+    // recovery action, but leave routine saves out of the DM live region.
+    const quietSave = this.direct && (compact || (state.sign === 'device' && !editor.unavailable));
+    const warning = !this.cardReply && (compact || quietSave) && !review?.hidden && review?.warning;
     const receipt = this.routedReceipt;
     if (receipt && (holdsWriting(editor.draft) || !this.destinationMode() || !active)) this.clearRoutedReceipt();
     const showingReceipt = this.routedReceipt && compact && !unconfirmed;
@@ -1831,40 +1900,44 @@ export class InlineComposer {
     // needs attention. Keep both the receipt and the reason to review.
     const detail = this.$('recovery-warning');
     if (detail) {
-      detail.hidden = !showingReceipt || !warning;
+      paintValue(detail, 'hidden', !showingReceipt || !warning);
       if (!detail.hidden && detail.textContent !== warning) detail.textContent = warning;
     }
     if (showingReceipt) this.paintRoutedReceipt(status, receipt);
     else if (this.conversation?.checking || this.postingSelected) paintSaveStatus(status,
       this.conversation?.checking ? 'Checking send…' : 'Sending…', '');
     else if (warning && !unconfirmed) paintSaveStatus(status, warning, 'attention');
+    else if (quietSave && !unconfirmed) paintSaveStatus(status, '', '');
     else paintSaveStatus(status, unconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message,
       unconfirmed ? '' : state.sign);
     if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign ||
-      warning || showingReceipt
+      this.direct || warning || showingReceipt
       ? null : this.callbacks.savedAt(editor));
     const retryRecovery = editor.openingRecovery === 'retry';
-    this.$('retry').textContent = retryRecovery ? 'Retry recovery' : 'Retry access';
-    this.$('retry').hidden = Boolean(editor.authorityRecovery || this.presentation.availabilityChecking ||
-      !(retryRecovery || this.presentation.availabilityUnconfirmed || editor.unavailable));
-    this.$('send').disabled = state.sendDisabled || editor.peopleSignedOut === true;
-    this.$('recipient-input').disabled = state.readOnly;
-    this.paintChoice(state);
-    this.$('choose-image').hidden = Boolean(editor.imageReservation); this.$('choose-image').disabled = state.addDisabled;
-    this.$('add-image').hidden = this.$('choose-image').hidden || !this.pasteReady; this.$('add-image').disabled = state.addDisabled;
-    this.$('add-image').textContent = this.pasteReady ? 'Paste image' : 'Add image';
-    this.$('cancel-image').hidden = !editor.imageReservation;
-    this.$('review-versions').hidden = review ? review.hidden ||
-      (!this.cardReply && !review.warning) : !this.callbacks.needsReview(editor);
-    this.$('review-versions').disabled = editor.openingRecovery === 'checking';
-    if (review) {
-      const button = this.$('review-versions');
-      button.textContent = review.text;
+    const retry = this.$('retry');
+    paintValue(retry, 'textContent', retryRecovery ? 'Retry recovery' : 'Retry access');
+    paintValue(retry, 'hidden', Boolean(editor.authorityRecovery || this.presentation.availabilityChecking ||
+      !(retryRecovery || this.presentation.availabilityUnconfirmed || editor.unavailable)));
+    if (this.kind && this.kind !== 'message') paintValue(this.$('send'), 'disabled', state.sendDisabled || editor.peopleSignedOut === true);
+    paintValue(this.$('recipient-input'), 'disabled', state.readOnly);
+    const choiceWord = this.paintChoice(state, { inStatus: true });
+    const choose = this.$('choose-image'), add = this.$('add-image'), versions = this.$('review-versions');
+    paintValue(choose, 'hidden', Boolean(editor.imageReservation));
+    paintValue(choose, 'disabled', state.addDisabled);
+    paintValue(add, 'hidden', choose.hidden || !this.pasteReady);
+    paintValue(add, 'disabled', state.addDisabled);
+    // The Paste image action checks this assignment by forcing the fallback label.
+    if (add.textContent !== (this.pasteReady ? 'Paste image' : 'Add image')) {
+      this.$('add-image').textContent = this.pasteReady ? 'Paste image' : 'Add image';
     }
+    paintValue(this.$('cancel-image'), 'hidden', !editor.imageReservation);
+    paintValue(versions, 'hidden', review ? review.hidden ||
+      (!this.cardReply && !review.warning) : !this.callbacks.needsReview(editor));
+    paintValue(versions, 'disabled', editor.openingRecovery === 'checking');
+    if (review) paintValue(versions, 'textContent', review.text);
     // Status updates do not touch text or caret, even when uploads finish.
     this.paintImages(); this.callbacks.renderPending(this.$('pending'), editor, this.presentation);
-    this.paintKind?.();
-    if (editor.peopleSignedOut) this.$('send').querySelector('.send-word').textContent = 'Sign in to send';
+    this.paintKind?.(choiceWord);
   }
   async paste(event) {
     return pasteImages(event, files => this.addImages(files));
@@ -2027,6 +2100,7 @@ export class InlineComposer {
   }
 
   async send(pencilCurrent = null, coverHistory = null) {
+    if (this.callbacks.sendPaused?.(this.$('notice'))) return;
     this.input?.mentions?.close();
     const p = this.presentation, editor = this.editor, opening = this.opening;
     if (this.mode === 'search' || this.mode === 'dossier-reply' || editor?.peopleSignedOut || !this.admits(p, editor)) return;
@@ -2102,7 +2176,7 @@ export class InlineComposer {
       const history = coverHistory ?? (historyScope ? { scope: historyScope } : null);
       const sent = this.callbacks.send(editor, p, archive, design, agentPageAddressee, choice.whisper ? names[0] : null, history);
       if (this.admits(p, editor) && editor.draft !== draft) {
-        this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice();
+        this.drawEditor(); this.paintRecipients(); this.paintStatus({ clearChoiceWithoutEditor: true });
         if (this.cardReply && this.root?.closest?.('#inline-center-dossier-reply')?.closest('#new-message-sheet')?.open)
           this.focusWritingEnd(this.field);
         else this.field.focus({ preventScroll: true });
@@ -2113,13 +2187,16 @@ export class InlineComposer {
         item: editor.submissions?.find(item => item.status === 'preparing' && !item.detached) };
       this.sendOpening = completion;
       if (captureSend && completion.item) captureSend(completion.item);
-      // Register the usual landing immediately, but keep a keyboard send in
-      // the sheet until this submission is confirmed.
-      if (!openSent && completion.item && this.callbacks.pending?.(p, editor, completion.item) === true && !pencilCurrent) {
+      // The visible pending card owns this send while the journal and Core
+      // catch up. A docked DM keeps focus for the next message.
+      if (!openSent && completion.item && this.callbacks.pending?.(p, editor, completion.item, pencilCurrent) === true) {
         completion.leftPending = true;
-        this.bar.fold();
-        if (this.sheet?.open) { this.sentClosing = completion; this.sheet.close(); }
-        this.callbacks.pendingFocus?.(completion.item);
+        if (!this.direct) {
+          this.bar.fold();
+          if (this.sheet?.open) { this.sentClosing = completion; this.sheet.close(); }
+          if (this.cardReply && pencilCurrent?.()) this.replyPencil.sheet.close();
+          this.callbacks.pendingFocus?.(completion.item);
+        }
       }
       const result = await sent;
       if (result?.status === 'refused' && !result.detached && pencilCurrent?.() &&

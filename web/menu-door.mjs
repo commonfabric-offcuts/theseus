@@ -13,6 +13,65 @@ function intersectsRow(selection, row) {
   return false;
 }
 
+// A range spanning paragraphs includes whole element boxes, even the
+// empty space after short lines. Measure only selected text at the target.
+function* selectedTextRects(range, target) {
+  if (range.startContainer === range.endContainer && range.startContainer.nodeType === 3) {
+    yield* range.getClientRects();
+    return;
+  }
+  const doc = target.ownerDocument;
+  const walker = doc.createTreeWalker(target, 4 /* SHOW_TEXT */);
+  const part = doc.createRange();
+  for (let text; (text = walker.nextNode());) {
+    if (!range.intersectsNode(text)) continue;
+    part.setStart(text, text === range.startContainer ? range.startOffset : 0);
+    part.setEnd(text, text === range.endContainer ? range.endOffset : text.length);
+    if (!part.collapsed) yield* part.getClientRects();
+  }
+}
+
+// A wrapped selection can leave the point between two highlighted lines.
+function selectedAt(selection, { target, clientX: x, clientY: y }) {
+  if (!selection || selection.isCollapsed) return false;
+  for (let i = 0; i < selection.rangeCount; ++i) {
+    const range = selection.getRangeAt(i);
+    if (!range.intersectsNode(target)) continue;
+    for (const rect of selectedTextRects(range, target)) {
+      if (x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom) return true;
+    }
+  }
+  return false;
+}
+
+// WebKit can select a word between pointerdown and contextmenu. Chrome
+// may keep text highlighted elsewhere. Only the original press decides.
+export function messageMenuAtPress(root, open) {
+  const doc = root.ownerDocument;
+  let press;
+  const reset = () => { press = null; };
+  root.addEventListener('pointerdown', event => {
+    reset();
+    if (event.pointerType !== 'mouse' || !(event.button === 2 || event.button === 0 && event.ctrlKey)) return;
+    press = { target: event.target, id: event.pointerId, x: event.clientX, y: event.clientY,
+      selected: selectedAt(doc.getSelection(), event) };
+  }, true);
+  // Some platforms dispatch contextmenu after pointerup.
+  for (const kind of ['keydown', 'pointercancel', 'scroll', 'click', 'auxclick']) root.addEventListener(kind, reset, true);
+  return event => {
+    const prior = press;
+    reset();
+    if (!prior || prior.target !== event.target || (event.pointerType && event.pointerType !== 'mouse') ||
+        (event.pointerId != null && event.pointerId !== prior.id) ||
+        Math.hypot(event.clientX - prior.x, event.clientY - prior.y) > 8) return open(event);
+    if (prior.selected || event.defaultPrevented) return;
+    open(event, false);
+    // Remove a word selected by this press only when the app took the menu.
+    const selection = doc.getSelection();
+    if (event.defaultPrevented && selectedAt(selection, event)) selection.removeAllRanges();
+  };
+}
+
 // Shared doors for rail menus. A hold owns only its subsequent synthetic click;
 // moving, scrolling or lifting before the threshold leaves navigation alone.
 export function menuDoor(root, locate, open, {
@@ -22,9 +81,12 @@ export function menuDoor(root, locate, open, {
   let hold = null, timer = null, suppress = null, secondary = null;
   const cancel = () => { if (timer !== null) clock.clearTimeout(timer); timer = null; hold = null; };
   const clearSuppression = () => {
-    if (suppress) selectedMenuPresses.delete(suppress);
+    if (suppress) selectedMenuPresses.delete(suppress.row);
     suppress = null;
   };
+  // The rail can use a child link as the menu anchor for a hold on its
+  // parent's padding. Touchend and touchcancel keep the original target.
+  const heldPress = event => suppress && (event.target === suppress.target || suppress.row.contains(event.target));
   const samePointer = (press, event) => event.pointerId == null || event.pointerId === press.pointerId;
   const followsContext = (row, event) => secondary?.contextMenu && secondary.row === row &&
     samePointer(secondary, event) && event.button === 0 && event.detail > 0 && row.contains(event.target);
@@ -56,7 +118,7 @@ export function menuDoor(root, locate, open, {
       if (!press?.clearSelection || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) return;
       if (!press.rowOnly || intersectsRow(selection, row)) selection.removeAllRanges();
     }
-    if (suppress === row) { event.preventDefault(); event.stopPropagation(); return; }
+    if (suppress?.row === row) { event.preventDefault(); event.stopPropagation(); return; }
     if (press) press.opened = true;
     show(event, row, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null);
   });
@@ -81,12 +143,13 @@ export function menuDoor(root, locate, open, {
     if (event.pointerType !== 'touch' || event.isPrimary === false ||
         !(typeof touchHold === 'function' ? touchHold(event) : touchHold)) return;
     const row = locate(event.target); if (!row) return;
-    hold = { row, x: event.clientX, y: event.clientY };
+    hold = { row, target: event.target, x: event.clientX, y: event.clientY };
     timer = clock.setTimeout(() => {
       const pending = hold; cancel();
       if (!pending || pending.row.isConnected === false || doc.getSelection?.()?.isCollapsed === false) return;
-      const row = suppress = pending.row, at = { x: pending.x, y: pending.y };
-      selectedMenuPresses.set(row, event => suppress === row && row.contains(event.target));
+      suppress = pending;
+      const row = pending.row, at = { x: pending.x, y: pending.y };
+      selectedMenuPresses.set(row, heldPress);
       if ((context || keyboard) && row.getAttribute('aria-selected') === 'true' &&
           doc.defaultView.matchMedia?.('(max-width: 760px)').matches && setMenu(row, at)) return;
       open(row, at);
@@ -99,7 +162,7 @@ export function menuDoor(root, locate, open, {
   // outside the root. Ordinary taps and scrolls have no suppressed row.
   if (guardSheetRelease) {
     const finishHold = event => {
-      if (!suppress?.contains(event.target)) return;
+      if (!heldPress(event)) return;
       if (event.type === 'touchend') event.preventDefault();
       // No compatibility click will follow to clear this guard. The next
       // activation may come from a keyboard without another pointerdown.
@@ -111,14 +174,14 @@ export function menuDoor(root, locate, open, {
   for (const kind of ['pointercancel', 'scroll']) root.addEventListener(kind, () => { cancel(); secondary = null; }, true);
   root.addEventListener('mousedown', event => {
     // The compatibility mouse press after a hold must leave focus in the menu.
-    if (suppress?.contains(event.target)) event.preventDefault();
+    if (heldPress(event)) event.preventDefault();
   }, true);
   root.addEventListener('click', event => {
     // WebKit can emit a primary click after the contextmenu from this mouse press.
     const trailing = followsContext(secondary?.row, event);
     if (secondary) selectedMenuPresses.delete(secondary.row);
     secondary = null;
-    if (trailing || suppress?.contains(event.target)) {
+    if (trailing || heldPress(event)) {
       clearSuppression();
       event.preventDefault(); event.stopPropagation();
     }

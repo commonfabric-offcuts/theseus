@@ -37,6 +37,16 @@ class MovedPointersCase(ReaderCase):
         self.assertNotIn('error', answer, answer)
         return answer
 
+    def test_only_mark_owner_gets_both_topic_invalidations_when_a_mark_moves(self):
+        self.quiet_topic('destination')
+        root = self.post('Move this marked dossier', actor='agent-a')
+        self.committed(self.command('message.mark', {'marked': True}, {'message_id': root},
+                                    {'mark_revision': 0}))
+        self.move(root)
+        self.assertEqual(self.sql("SELECT scope_kind,scope_id,resource_id FROM changes "
+                                  "WHERE resource_kind='moved_marks' ORDER BY seq"),
+                         [('actor', 'owner', 't1'), ('actor', 'owner', 'destination')])
+
     def test_pending_subscriptions_move_without_recounting_unrelated_deliveries(self):
         self.quiet_topic('destination')
         self.committed(self.command('participation.set', {'actor_id': 'agent-a', 'present': True},

@@ -146,6 +146,7 @@ test('1260 dossier pin choices keep independent acts and have no title tooltips'
     const { menu } = opening(t, { label, items: [...offered(), ...choices] });
     const pinGroup = menu.root.querySelectorAll('.palette-pair').find(group => group.getAttribute('aria-label') === 'Pin to top');
     const options = buttons(pinGroup);
+    assert.equal(pinGroup.getAttribute('data-pins'), null);
     assert.deepEqual(names(pinGroup), ['Whole dossier', 'Unpin cover card']);
     assert.equal(options[index].title, '');
     press(options[index]);
@@ -157,6 +158,7 @@ test('1260 dossier pin choices keep independent acts and have no title tooltips'
   ] });
   const group = menu.root.querySelector('.palette-pair');
   assert.equal(group.getAttribute('aria-label'), 'Unpin');
+  assert.equal(group.getAttribute('data-pins'), null);
   assert.deepEqual(names(group), ['Whole dossier', 'Cover card']);
 });
 
@@ -198,6 +200,7 @@ test('1307 Reader reuses dossier rows, keeps three pin targets distinct and adds
     assert.deepEqual(buttons(root).map(b => b.dataset.menuKey), order);
     assert.deepEqual(root.querySelectorAll('.palette-pair').map(pair => pair.getAttribute('aria-label')),
       ['Quote in', 'Open in', 'Pin to top', 'Layout']);
+    for (const pair of root.querySelectorAll('.palette-pair')) assert.equal(pair.getAttribute('data-pins'), null);
     assert.deepEqual(buttons(root.querySelector('.palette-marks')).map(b => b.dataset.menuKey), order.slice(1, 7));
     assert.deepEqual(root.querySelectorAll('kbd').map(cap => cap.textContent), Object.values(keys));
     const find = k => buttons(root).find(b => b.dataset.menuKey === k);
@@ -234,6 +237,8 @@ test('1495 the opening card and dossier palettes offer three ordered pin choices
       const { menu } = opening(t, { ...options, items: items.reverse() });
       const group = menu.root.querySelector('.palette-pair');
       assert.equal(group?.getAttribute('aria-label'), 'Pin to top');
+      assert.equal(group.getAttribute('data-pins'), '');
+      assert.ok(group.querySelector('.palette-pin-choices'));
       assert.deepEqual(names(group), labels);
       press(buttons(group)[2]);
       assert.deepEqual(calls, ['message']);

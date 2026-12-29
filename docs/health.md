@@ -19,6 +19,15 @@ a Tell to a person or an Ask to a person without choices or Go ahead. The
 `ask_refusals.choices_needed` on affected agent rows. Counts survive restart,
 count each recorded operation once and include no message or recipient text.
 
+For readers of the release pipeline, `health` includes `lane_busy` on an
+agent's row when its own `piece --take-next` was refused with `LANE_BUSY`.
+The object contains `workspace_id`, `lane` (the row's `actor_id`),
+`operation_id` and `recorded_ms`. Core keeps only the latest refusal per
+outcome and lane. A new lane binding clears it. Replaying a saved operation
+neither refreshes nor restores it. A watch can deduplicate by outcome, lane
+and operation ID. Check Next separately because Core checks the lane first,
+even when the queue is empty.
+
 Runner catch-all pauses include the safe originating exception class and a
 bounded diagnostic beside the reason (1038). Core keeps the diagnostic with the
 pause and transfers it to the previous run on acquisition. Its existing guard
@@ -131,8 +140,14 @@ shows is one pure function of what it has (`standing` in
   other write the act made, the notices it posts included, and kept with the
   number of the commit it is true at, so it is what the views answer at that
   commit. The live feed sends it with that number:
-  `{"seq": N, "health": {"red": [...], "seq": N}}`. On a current server the
-  link follows the feed alone and reads nothing.
+  `{"seq": N, "health": {"red": [...], "seq": N, "release": null}}`.
+  A notifier can put a public release observation in the kept light.
+  The stream carries the phase, release number, commit, start time,
+  applicable failure or live time and optional build and dossier.
+  An explicit null means no notice. The link and release observer use
+  this frame without a second read. An older stream carrying only red
+  keys updates the link. The opening and visibility reads still check
+  for release notices on those servers.
 - A commit the feed sends without it (an older server, or a commit that did
   not settle what is red, such as a migration) is read through the
   `health_light` view, whose answer names the commit it was read at
@@ -206,6 +221,44 @@ reading for each sensor establishes its baseline. Unknown readings do not
 reset it. Each crossing and its notice are committed together, so reopening
 the runner on the same database cannot queue the same crossing again. The
 usual batching and receipt handling apply. Health notices link to Health.
+
+### A hosted seat that cannot be woken
+
+When a hosted claim with work waiting settles as `unavailable` or `error`,
+Health starts a 15-minute clock for that agent. It counts further refusals
+and keeps the latest fixed reason. Busy claims, expired leases, traffic to
+a turn that is still running and a failed turn itself do not start this
+clock or increase the count. An empty queue or a deliberate Stop cancels
+the clock before a page. A restart, connector check or replacement thread
+does not reset it. Health keeps the deadline even when no new claim arrives.
+
+If work still waits at the deadline, Theseus sends a private notice to
+`tony-hands` in an open Conversation the operator can read, preferring the
+release outcome. It also queues a Health notice for the hosted owner's
+configured Signal sender. Seats without owner controls use the instance
+owner channel. A named owner's notice never goes to another sender.
+The configured iMessage assistant goes first when several seats are due.
+Private work qualifies for the timer. Only the on-record count, seat,
+failed wake count and fixed explanation go in the notice. An unknown
+reason gets a generic explanation. No message or connector details travel
+with it.
+
+Each channel gets one notice per outage. A missing route retries after
+a minute while work waits. Core commits each successful post or queue
+entry with the incident. Signal uses its usual batching and receipt rules.
+After a page, draining the queue does not announce recovery. Only a wake
+that gets through closes the outage. For a hosted turn that means the
+agent acts in it or it completes. A handoff alone leaves the outage open.
+Health queues one recovery per notified channel and can retry it for up to
+24 hours. Ending the seat closes the record silently.
+
+Each seat keeps its latest notice identifier. A recovery displaces a delayed
+outage alert. A later outage that reaches 15 minutes displaces any pending
+recovery on both channels. Signal checks the identifier before it claims a
+batch and again before sending. A queued or definitely refused alert can
+travel above its recovery in the same message if both fit. An uncertain
+receipt stays on file and its text is never replayed. Other seats in a retry
+batch keep their notices and timing.
 
 An attempt is left unanswered when it got through to the agent with work
 waiting (below) and the agent recorded no command after its wake began: a
@@ -449,7 +502,8 @@ never on a timer of its own, and never again while nothing changes.
 ## The views
 
 `health_light` (no arguments) returns `red`, the sorted keys of what is red,
-and `commit_seq`, the commit the answer was read at. The link reads it when
+and `commit_seq`, the commit the answer was read at. A current public
+release observation, when present, travels as `release`. The link reads it when
 the page opens, when it comes back into view, and for a commit the live feed
 sent without what is red.
 
@@ -467,6 +521,28 @@ returns:
 | `schema_version`, `read_ms`, `commit_seq` | the database version, when the view was read, and the commit it was read at |
 | `refresh_requests` | up to five readable requests open for at least ten minutes, newest first. Each row names the requested `kind` (`cover_refresh` or `message_refresh`), `agent`, `topic_id`, `message_id`, `topic_title` and `requested_ms`. Completion follows the changed cover or message revision. Inbox acknowledgement leaves the request open. |
 | `owner_posts` | up to five readable public Asks written by the release pipeline's owner by hand, still open for the addressed agent after five minutes, newest first. Each row includes `agent`, `topic_id`, `message_id`, `topic_title`, `sent_ms`, `owner_name` and up to 40 characters of the post's authored words in `post_preview`. Each recipient's answer clears their own row using the same Ask state as the topic. An addressed agent can also use `answered-in POST ANSWER` to clear their row with a later answer in another dossier. An inbox acknowledgment alone leaves it open. |
+
+`aim-next health --capacity` explicitly asks for the Core capacity report. The Health
+view accepts `capacity: true` and an optional `topic_id` for this read. It
+returns `core_capacity` rows with a limit name, a description, a scope,
+`count`, `limit`, `percent` and `status`. Usage warns at 80% and is marked
+at capacity at 100%. Counts above the limit are reported as a lower bound
+when the indexed probe stops at limit + 1. The instance rows are aggregate
+operational counts and include no record IDs, names or message content.
+The stage and target counts include only records with an Ask in the readable
+outcome, using the release outcome by default. The front-page limit applies to
+the reader's open dossier roots in one topic. Its history budget counts messages
+the reader can see, including their own whisper conversations. Use
+`health --topic TOPIC` for a different readable topic. By default, the report
+uses the active topic with the most public messages in the readable release
+outcome, using its saved summary.
+Above 1,024 active topics or without a readable default, the report asks for
+a topic explicitly.
+The outcome probes bound the history they can inspect before counting the
+matching rows. If an outcome history or the chosen topic's message history
+exceeds its read budget, that count is unavailable. Routine CLI and page Health
+reads, normal topic reads, the rail and the committed Health light do not run
+the probes or cache the report.
 
 For either watcher report, `more` means additional matching rows are waiting.
 Health links to the source and shows the reader's current authorized view.
@@ -529,6 +605,18 @@ first), parked agents, and a Mac whose 1-minute load is
 above its core count (never when either could not be read). With nothing
 wrong it says so in one line.
 
+CLI and board Health warn when an enabled external seat's oldest visible
+pending delivery and its last public pickup are both more than 15 minutes
+old. The pickup must be less than seven days old. Only the seat's first
+deliberate acknowledgment of a delivery visible to the reader counts.
+Posts, whispers, repeat acknowledgments and automatic settlements do not
+count. A fresh pickup clears the warning even if older work still waits.
+A correction starts waiting when its revision was saved.
+
+Seats with a wake route, hosted execution, a hosted seat record, or an
+existing wake failure or no-answer status are excluded. Health adds
+`external_delivery_overdue: true` to the seat's row until the condition clears.
+
 Below, one line each, opening in place: the agent runner, the server, every
 agent, the Mac, and the latest release. The latest release says its release
 check's counts passed only when its record keeps them; a release from a merged
@@ -587,15 +675,56 @@ CPU/style relief is measured separately with the same fixed input after ship.
 
 ## Action phase observations
 
-The browser reports `agents_open`, `wiki_open` and `fold` through its existing
+The browser reports `agents_open`, `wiki_open`, `fold`, `star` and `choose` through its existing
 private `performance.record` batch. Agents includes the first Topic or Outcome
 grid. Wiki includes the first Contents or page content, plus any required
 module load. Fold covers a card or dossier's saved fold and the resulting
 paint. The report includes the real existing request's browser phases and the
 server's admission and store durations when supplied. Missing timings remain
-absent. These actions use the ordinary request URLs and keep request
-identifiers in the sample. The same bounded action schema and own-tab
-Health view apply.
+absent. Each view or command dispatch can carry one fixed call name,
+without URL, parameters or payload. Other milestones use the same request ID.
+Older samples can omit the name. Health shows the slowest named call with both
+dispatch and response headers observed on the same browser clock. Shared
+Agents reads assign a separate opaque ID per transport attempt without
+tagging the URL. A tab joining the read sees the whole transport duration,
+even when the request started before that tab's action. The 4 KiB and
+32-phase bounds still apply.
+
+For Send, match `response_decoded` to the `message.send` dispatch by request ID.
+The final decoded response can instead belong to a fallback read. The browser
+times receipt persistence (`send_persist`) and any center opening
+(`send_center`). The promotion span starts after message admission and ends
+when the entry is drawn. Its name records the path, `send_projected` for a
+one-message receipt, `send_page` for a bounded read or `send_resident` for a
+message already present. An optional `send_fold` covers the final placement
+callback. `send_canonical_dom` stays after that callback. Each card's
+`frame1` and `frame2` name its DOM endpoint in `request`. These browser
+callbacks cannot establish when pixels appeared. Where long tasks are
+observable, `send_pending_busy` reports only the observed overlap between
+pending insertion and its first frame callback. A missing span or frame
+is unknown. Whole-action long tasks do not establish when the work occurred.
+
+Star covers adding or removing a message or dossier star. Choose covers
+pressing an Ask option. A pending highlight cannot complete either sample.
+The tab checks the committed operation and its result before timing the
+updated card, dossier header, rail row or saved answer. If the surface
+has gone away, the observation stays incomplete. An unknown write outcome
+appears as unconfirmed in Health. These samples omit command and submission
+IDs, message IDs, answer text and options. Opaque request IDs join timing
+phases inside an observation. The command uses the normal retry path and
+receipt lookups can still share a read.
+
+Health shows the five slowest non-idle actions and then the latest completed
+send per loaded build by action start time. Both lists use the same capped
+hour of own-tab observations. Idle observations still count in totals,
+per-kind counts and unfinished actions.
+
+When the browser cannot confirm a thumb or send preparation, Health shows
+“unconfirmed” for a failed observation with code `unknown`. An incomplete
+observation with that code reads “incomplete (unconfirmed)”. Other codes
+appear beside the outcome, including `refused` for a refusal and `transport`
+for a lost connection. These labels leave recorded counts, receipt checks
+and retries unchanged.
 
 These observations join the existing view reads and neither refresh the page
 nor clear an in-flight view. One terminal observation is queued per action.
@@ -613,6 +742,19 @@ An unsupported timing source or an interval still unfinished at reporting
 has a null value. Browser resource measurements exclude URLs and request
 arguments.
 
+Fresh page reports add six optional fields from the navigation entry when
+the loaded script matches both the authenticated bootstrap and the latest
+confirmed server build at publication. This preserves the original report
+if the browser learns of a rollback while the opening is still pending.
+`document_dns_ms` and `document_connect_ms` measure lookup and connection
+durations. `document_tls_ms` measures the part of connection time from a
+positive secure connection start. `document_request_start_ms`,
+`document_response_start_ms` and `document_response_end_ms` are offsets from
+navigation start to request, first byte and last byte. Equal marks record
+zero. Missing marks and an unavailable TLS start give null. Older records and
+in-place switches omit these fields. The same release ships the browser
+reporter and Core validation so older servers keep receiving the original keys.
+
 Newer reports include the time to acquire the journal lock, open or upgrade
 IndexedDB, initialize the topic editor and start finding recoverable drafts in
 `waits_ms`. A missing phase never started or did not finish before the page was
@@ -627,6 +769,34 @@ initial page, a linked destination or Reader, a recorded change, a reading
 change, a return to visibility, or an explicit refresh after a local action.
 It contains no request arguments. Older reports have no trigger. A message
 link can record its first card from the Reader while draft discovery continues.
+
+New API reads include a bounded transport observation. `tries` counts fetch
+dispatches inside the shared request. A display retry starts a new read row and
+records the elapsed wait in that row. A busy retry stays inside the same row
+and adds an observed pause. An unretried busy answer adds no pause. Busy codes,
+refused and failed dispatches, and prepared-opening fallbacks have separate
+counts. The two optional Server-Timing durations sum observed samples across
+dispatches. Their sample counts show coverage and preserve the difference
+between an observed zero and a missing header. Store time includes work and lock
+wait. The build check keeps its own interval.
+
+For a successful single-dispatch `topic_opening` read, the server that ran
+the view can also report `transport.cache_passes`. The first entry describes
+the initial read. A second describes the fresh read under the exposure lock,
+even if another reader already recorded exposure. Each entry has only
+`front` and `exchange`. Each is `hit`, `miss` or `bypass` (no lookup).
+An expired front page is a miss. Exchange lookups include remembered
+oversized dossiers and can be `mixed` when some hit and others miss.
+These flags describe reuse. They contain no keys or identifiers.
+Missing flags mean unknown, including shared HTTP joiners, retries and
+older builds. Use the raw read alongside its Store duration. Speed and
+the aggregate transport summary do not use these flags.
+
+An authenticated opening that ends in failure or refusal can publish a private
+terminal observation. It has no destination or ready milestone, does not feed
+the Speed line, and is kept in a separate window of up to 20 attempts. Only the
+reader can see those terminal attempts. They are absent from delegated and
+outcome-scoped views.
 
 The `topic_open_timings` view returns up to 20 opens, newest first. It defaults
 to the signed-in reader. `reader` selects a reader by actor ID. To select another
@@ -659,6 +829,9 @@ opening time, browser, kind, message count, first card after reads, ready after
 the first card, four waits, and recorded and dropped foreground reads. The separate
 Speed star count can include background requests and requests after ready. In JSON,
 unavailable measurements are null and times and durations are in milliseconds.
+New entries include a `transport` summary, and terminal observations appear in
+`attempts`. Older entries can omit the transport summary. The table includes
+burst, first-card and ready offsets alongside its transport measurements.
 Timing reports never record a topic title or message content. These displays
 read saved observations without adding a request to topic opening.
 
@@ -681,7 +854,13 @@ database. Core writes each line after closing its SQLite connection. A full
 file, simultaneous trace writer, or unavailable output may drop a sample.
 A request still running when the window ends may have no line.
 
-The trace records operation names and process IDs. It includes the
+The trace records operation names and process IDs. View records include
+`read_cause`, a fixed browser refresh family such as `edit`, `changes_topic`,
+`changes_actor` or `sidebar_check`. Missing, repeated or unknown
+`X-AIM-Read-Cause` values become `other`. This label describes the request
+that ran a shared read. It cannot count the callers that joined it.
+
+The trace includes the
 connection interval, time waiting to begin a write, work before COMMIT,
 time spent in COMMIT and the transaction outcome. A successful first statement
 and the end of a deferred transaction bound its possible read-lock interval.

@@ -25,10 +25,12 @@ function feed() {
     const read = async (name, args) => {
       const page = { instance_id: 'i', topic_id: 't', version };
       if (name === 'message_acts') {
-        const items = [...views.messages.values()].filter(item => !item.reply_to && item.seq < (args.cursor ?? Infinity)).reverse().slice(0, 50)
-          .map(item => ({ message_id: item.id, seq: item.seq, acts: { ...item.acts, ...clock,
+        const selected = args.message_ids ? args.message_ids.map(id => views.messages.get(id)) :
+          [...views.messages.values()].filter(item => !item.reply_to && item.seq < (args.cursor ?? Infinity)).reverse().slice(0, 50);
+        const items = selected.map(item => ({ message_id: item.id, seq: item.seq,
+          acts: item.reply_to ? item.acts : { ...item.acts, ...clock,
             ...(item.id === 'root-0' && !positionsOnly && !offPage && changes), ...(item.id === 'root-55' && act) } }));
-        return { ...page, items, next_cursor: items.length === 50 ? items.at(-1).seq : null };
+        return { ...page, items, ...(!args.message_ids && { next_cursor: items.length === 50 ? items.at(-1).seq : null }) };
       }
       assert.equal(name, 'stack_positions');
       if (fail && args.message_ids.length < 100) throw Error('position page unavailable');

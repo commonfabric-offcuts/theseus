@@ -51,7 +51,7 @@ try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme });
     await context.addInitScript(({instance,actor,look}) => {
       if (!localStorage.getItem('973-open-seeded')) {
-        localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance,actor])}`, JSON.stringify({w1:true})); localStorage.setItem('973-open-seeded','1');
+        sessionStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance,actor])}`, JSON.stringify({w1:true})); localStorage.setItem('973-open-seeded','1');
       }
       if (look) localStorage.setItem('theseus-look',look);
     }, {instance:facts.instance_id,actor:facts.actor,look});

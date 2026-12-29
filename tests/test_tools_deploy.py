@@ -24,6 +24,7 @@ from aim_next.contract import Refusal
 from aim_next.profile import profile_bytes
 from tools import ci_known_reds, deploy, known_reds, release_check, releases
 import test_agent_cli
+import test_build_topics
 from test_pipeline_steering import PipelineCase
 import test_targets
 from deploy_store_cases import DeployAgainstStoreCases
@@ -3523,6 +3524,10 @@ class OutcomeChecksWithTheRelease(Restarting):
 
 class TheDeployAgainstAStore(DeployAgainstStoreCases, test_agent_cli.AgentCLIBase):
     """Keep the existing suite's selection and known-failure identities."""
+
+    def create_topic(self):
+        self.workspace()
+        return test_build_topics.BuildTopicsCase.topic(self, "t1", "Topic")
 
 
 if __name__ == "__main__":
