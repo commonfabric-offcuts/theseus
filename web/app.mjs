@@ -2932,8 +2932,11 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
       firstWholeReply(list);
     // Filing the parent can restore a reply label above the words. Hold
     // the selected body across that change, unless the reader moved on.
-    const body = replyOpening?.selected && (!interaction || !interaction.selection && interaction.node === replyOpening.node)
-      ? cardIn(replyOpening.node).querySelector(':scope > .message-preview') : null;
+    // A reply between others has a fold as its entry, but the pointer
+    // lands on the card inside that fold.
+    const selected = replyOpening?.selected && cardIn(replyOpening.node);
+    const body = selected && (!interaction || !interaction.selection && !interaction.writing && interaction.node === selected)
+      ? selected.querySelector(':scope > .message-preview') : null;
     const target = chatReading || (body?.getClientRects().length && body);
     const hold = target ? { node: target, writing: false } : interaction;
     const saved = captureListAnchor({ closingWriting, reading: replyOpening?.node ?? reading,

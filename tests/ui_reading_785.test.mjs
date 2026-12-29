@@ -46,6 +46,26 @@ function model(s=source) {
     for(const f of events.get(target+':'+kind)??[])f(input);
   },flush:()=>{for(const id of [...frames.keys()]){const callback=frames.get(id);frames.delete(id);callback?.();}}};
 }
+test('2027 a parked pointer on a wrapped reply keeps its text in place when the label returns', () => {
+  for (const elsewhere of [false, true]) {
+    const m = model(), entry = m.nodes[1], other = m.nodes[2];
+    const card = m.node('card', entry.y + 30), body = m.node('body', card.y + 40);
+    card.querySelector = selector => selector === ':scope > .message-preview' ? body : null;
+    m.context.cardIn = node => node === entry ? card : node;
+    m.context.interactionTarget = () => ({ node: elsewhere ? other : card, writing: false });
+    const owner = elsewhere ? other : body;
+    const before = owner.getBoundingClientRect().top;
+    m.api.keepListAnchor(() => {
+      entry.y -= 90;
+      card.y -= 90;
+      body.y += 21 - 90;
+      other.y -= 35;
+    }, null, { recordReading: 'root', replyOpening: { node: entry, selected: true } });
+    assert.equal(owner.getBoundingClientRect().top, before, elsewhere ? 'new reading target' : 'selected words');
+    assert.equal(vm.runInContext('heldReadingCard', m.context), null);
+  }
+});
+
 test('1907 the first whole reply owns the Chat switch paint and keeps its position', () => {
   const m = model(), reply = m.nodes[1];
   m.document.querySelectorAll = () => [];

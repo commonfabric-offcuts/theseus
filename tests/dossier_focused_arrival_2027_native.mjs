@@ -15,12 +15,14 @@ async function check(page, { origin, actor }, engine, width, select = '') {
   const topic = `focus-${engine}-${width}${select && '-' + select}`, other = 'aim-core', errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(10000);
-  // Old read messages are for the whole topic. An unfolded message addressed
+  // Most read messages are for the whole topic. An unfolded message addressed
   // to the viewer would stay whole after release, outside the Record.
+  const wrapped = select === 'wrapped';
   const ids = await readingSeed(control)(topic, [
     ['root', { sender: other, join: true, addressees: [], body: 'Arrival root.\nIts second line.', read: true }],
     ...Array.from({ length: 9 }, (_, i) => [`r${i + 1}`, { sender: i % 2 ? 'aim-ux' : other,
-      join: i === 1, reply_to: 'root', addressees: [], body: `Arrival reply ${i + 1}.`, read: true }]),
+      join: i === 1, reply_to: 'root', addressees: wrapped && i === 2 ? ['aim-ux'] : [],
+      body: `Arrival reply ${i + 1}.`, read: true }]),
   ]);
   await control({ method: 'stack_act', sender: actor, kind: 'message.fold', message_id: ids.r1,
     operation_id: topic + '-fold', args: { folded: true } });
@@ -37,6 +39,11 @@ async function check(page, { origin, actor }, engine, width, select = '') {
     // The compact, read rows have no selectable body. Open both before
     // arrival so a click to open them cannot release the pending fold.
     for (const key of ['r2', 'r3']) {
+      if (wrapped && key === 'r3') {
+        const line = stack.locator(`.message-fold[data-id="${ids.r3}"] > .fold-line`);
+        await press(line);
+        assert.equal(await line.getAttribute('aria-expanded'), 'true');
+      }
       const row = card(key).locator(':scope > .message-earlier');
       if (await row.isVisible()) await press(row.locator('.folded-words'));
       await card(key).locator(':scope > .message-preview').waitFor();
@@ -111,9 +118,10 @@ async function check(page, { origin, actor }, engine, width, select = '') {
       return document.activeElement?.closest('.message-card')?.dataset.id ?? null;
     });
   };
-  if (select === 'before') {
+  if (select === 'before' || wrapped) {
     await card('r2').evaluate(node => node.scrollIntoView({ block: 'center' }));
-    const { selected } = await dragReplies();
+    const { selected, end } = await dragReplies();
+    if (wrapped) await page.mouse.move(end.x - 3, end.y);
     const endTop = () => card('r3').evaluate(node => {
       return { card: node.getBoundingClientRect().top,
         body: node.querySelector(':scope > .message-preview').getBoundingClientRect().top,
@@ -123,6 +131,8 @@ async function check(page, { origin, actor }, engine, width, select = '') {
     await arrive('n1');
     const during = await endTop();
     assert.ok(Math.abs(during.body - before.body) <= 1, 'arrival holds the selected reply');
+    if (wrapped) assert.ok(await card('r3').evaluate(node => node.contains(document.elementFromPoint(...window.dragPoint))),
+      'the pointer rests on the selected reply inside the fold');
     await checkSelection(selected);
     await record.waitFor();
     assert.equal(await record.getAttribute('aria-expanded'), 'false');
@@ -228,7 +238,7 @@ try {
   for (const [engine, driver] of Object.entries({ webkit, chromium })) {
     const browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
     try {
-      for (const [width, select] of [[1280, ''], [390, ''], [1280, 'before'], [1280, 'after'], [1280, 'parked']]) {
+      for (const [width, select] of [[1280, ''], [390, ''], [1280, 'before'], [1280, 'wrapped'], [1280, 'after'], [1280, 'parked']]) {
         const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 },
           hasTouch: width === 390, isMobile: width === 390 });
         try { await check(page, facts, engine, width, select); }
