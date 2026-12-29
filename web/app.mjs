@@ -7135,8 +7135,8 @@ function paintPinnedAuthor(author, item) {
 
 function paintMessageByline(author, item, struck) {
   const changes = { struck, item,
-    reserveRevision: Boolean(messageEdit?.preview && messageEdit.opener === author.parentElement &&
-      !author.classList.contains('message-window-header')),
+    // Only the byline beside the pending words has a local time to reserve.
+    reserveRevision: Boolean(author.style?.getPropertyValue?.('--edit-time')),
     read: async ref =>
       checkedView(await api.view('source', { source_ref: ref }, { readClass: 'foreground' }), bootstrap.instance_id),
     shown: () => messageChanges?.shown(item.id, revisionOf(item)) ?? true,
@@ -9606,7 +9606,7 @@ async function showCardEditor(id, point, surface, clock) {
         cardMembers: () => whisperPeople().members(source.topic_id ?? shownTopicId),
         submit: act => submitEdit(session, act),
         previewDrawn: (node, value) => timingCall(pendingEditDraws.get(id), 'preview', session, node, value),
-        previewLayout: body => {
+        previewLayout: (body, pending) => {
           if (messageEdit !== session || retired || surface) return;
           const shown = item();
           if (!shown) return;
@@ -9615,7 +9615,17 @@ async function showCardEditor(id, point, surface, clock) {
           const author = card.querySelector(':scope > .message-author');
           if (author && !wasEdited(shown)) paintCardAuthor(author, shown);
           // A list, photo or long edit can split or join a run of bubbles.
-          if (card.closest('.reply-stack[data-view=chat] .stack-replies')) stackMessages();
+          if (card.closest('.reply-stack[data-view=chat] .stack-replies')) {
+            const bubble = card.dataset.chatBubble;
+            stackMessages();
+            // The field copied the original typography. On a transition use
+            // the destination preview's metrics while the receipt is pending.
+            if (bubble !== card.dataset.chatBubble) {
+              const style = window.getComputedStyle(words);
+              pending.style.fontSize = style.fontSize;
+              pending.style.lineHeight = style.lineHeight;
+            }
+          }
         },
         beforeSave: () => { session.savePlace = captureWritingPlace(card); },
         cancel: () => leaveEdit(session), done: state => run(() => finishEdit(session, state)) });

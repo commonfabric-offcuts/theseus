@@ -133,6 +133,7 @@ async function captureSaveDisplay(page, origin, topic, key, edits) {
     held.release();
   }
   await retry.waitFor();
+  assert.equal(await page.locator('#page-notices .command-check').count(), 0, 'only the editor offers retry');
   assert.equal(await retry.evaluate(node => node === document.activeElement), true);
   await frame('retry', field);
   const blocked = held.reads;
@@ -145,6 +146,7 @@ async function captureSaveDisplay(page, origin, topic, key, edits) {
   try {
     await retry.click();
     await pending.waitFor();
+    assert.equal(await page.locator('#page-notices .command-check').count(), 0);
     retrying = await frame('retrying', pending);
   } finally { receiptGate.resolve(); }
   await field.waitFor({ state: 'detached' });
@@ -252,8 +254,13 @@ async function captureChatSave(page, origin, actor, agent, topic, key, press, ed
     if (!results.length) assert.equal(await preview.isVisible(), true, 'Chat keeps its bubble above the open editor');
     const prior = edits.length;
     const held = await holdCommand(page, 'message.edit', { loseReply: step === 'chat' && 'automatic' });
+    const styles = {};
     const capture = async (words, phase) => {
       await words.waitFor();
+      styles[phase] = await words.evaluate(node => {
+        const { fontSize, lineHeight } = getComputedStyle(node);
+        return { fontSize, lineHeight };
+      });
       await page.screenshot({ path: join(out, key + '-' + step + '-' + phase + '.png') });
       assert.equal(await card.getAttribute('data-chat-bubble'), bubble, step + ' ' + phase);
       if (bubble) assert.equal(await words.textContent(), next);
@@ -271,9 +278,10 @@ async function captureChatSave(page, origin, actor, agent, topic, key, press, ed
     const confirmed = await capture(preview, 'confirmed');
     if (!results.length) assert.ok(held.reads > 0, 'automatic confirmation used the saved operation');
     assert.equal(edits.length, prior + 1);
+    assert.deepEqual(styles.done, styles.confirmed, step + ' typography');
     for (const axis of ['x', 'y', 'width', 'height'])
       assert.ok(Math.abs(confirmed[axis] - pending[axis]) <= 1, JSON.stringify({ step, axis, pending, confirmed }));
-    results.push({ step, pending, confirmed, reads: held.reads });
+    results.push({ step, pending, confirmed, styles, reads: held.reads });
   }
   return { ...results[0], transitions: results.slice(1) };
 }

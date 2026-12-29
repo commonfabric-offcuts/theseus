@@ -255,7 +255,7 @@ export class MessageEdit {
     if (resuming) this.byline?.style.removeProperty('--edit-time');
     if (starting || resuming) {
       // Layout work must never prevent the journal write or receipt lookup.
-      try { this.previewLayout?.(starting ? preview : null); } catch {}
+      try { this.previewLayout?.(starting ? preview : null, this.savingWords); } catch {}
     }
     // The field follows the writing when the writing changed without it:
     // words kept from an earlier Edit, read after the cursor was put in the

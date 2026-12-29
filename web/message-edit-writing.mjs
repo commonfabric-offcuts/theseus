@@ -389,7 +389,7 @@ export class MessageEditWriting {
       if (timing) timingCall(draft, 'apply', timing);
       let receipt;
       this.inFlight++;
-      try { receipt = await this.api.command(copy(this.pending), { timing }); }
+      try { receipt = await this.api.command(copy(this.pending), { timing, messageEditSave: true }); }
       catch (error) { this.inFlight--; this.unknown = unconfirmed(error) && !isBusy(error); return this.unanswered(error); }
       this.inFlight--;
       return this.take(receipt, timing);
