@@ -50,6 +50,7 @@ test('1425 the pill holds its action under the pointer and restores the draft an
   slot.className = 'message-reply-slot';
   slot.firstElementChild = pill;
   card.append(foot); foot.append(slot); slot.append(pill);
+  pill.parentElement = slot;
   card.hasAttribute = key => card.getAttribute(key) !== null;
   const label = doc.createElement('span'), key = doc.createElement('kbd');
   label.className = 'message-reply-label';
@@ -76,4 +77,14 @@ test('1425 the pill holds its action under the pointer and restores the draft an
   assert.equal(key.hidden, false);
   assert.equal(pill.getAttribute('aria-keyshortcuts'), 'R');
   assert.equal(pill.getAttribute('aria-label'), 'Draft reply to Me');
+  paintReplyPill(card, 'beside');
+  const companion = slot.querySelector(':scope > [data-card-tool="edit"]');
+  assert.deepEqual(slot.children, [pill, companion]);
+  assert.equal(pill.getAttribute('aria-label'), 'Draft reply to Me');
+  assert.equal(companion.getAttribute('aria-label'), 'Edit');
+  paintReplyPill(card);
+  assert.deepEqual(slot.children, [pill, companion], 'draft updates retain the separate action');
+  paintReplyPill(card, true);
+  assert.deepEqual(slot.children, [pill], 'an earlier editable card returns to its single Edit action');
+  assert.equal(pill.getAttribute('aria-label'), 'Edit');
 });

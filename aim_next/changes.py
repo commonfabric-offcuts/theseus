@@ -89,9 +89,14 @@ class Changes:
     def _view_changes(self, db, actor, args):
         if "windows" in args:
             return self._page_change_windows(db, actor, args)
-        if set(args) - {"scope", "cursor", "limit", "topic_knowledge"}:
+        if set(args) - {"scope", "cursor", "limit", "topic_knowledge", "pin_topic"}:
             raise Refusal("INVALID_ARGUMENT", "Use one exact scope or a bounded set of windows")
         scope, limit = _scope(args.get("scope")), _page_size(args)
+        pin_topic = None
+        if "pin_topic" in args:
+            if scope["kind"] != "actor":
+                raise Refusal("INVALID_ARGUMENT", "Pin changes belong to the reader")
+            pin_topic = _identifier(args["pin_topic"], "pin topic")
         topic_knowledge = args.get("topic_knowledge", False)
         if type(topic_knowledge) is not bool or (topic_knowledge and scope["kind"] != "topic"):
             raise Refusal("INVALID_ARGUMENT", "Knowledge signals need one exact topic scope")
@@ -138,9 +143,14 @@ class Changes:
             {"scope_kind": source["kind"], "scope_id": source["id"], "after": cursor["after_seq"],
              "upper": upper, "limit": limit + 1, "actor": actor}).fetchall()), key=lambda row: row["seq"])[:limit + 1]
         items, consumed = [], cursor["after_seq"]
+        if pin_topic:
+            from .topic_pins import pin_change_page
+            rows, hits = pin_change_page(self, db, actor, pin_topic, rows, consumed, upper, limit)
         for index, row in enumerate(rows[:limit]):
             if row["resource_id"] is not None:
                 key = dict(row)
+                if pin_topic and key["seq"] in hits:
+                    key["pin_hit"] = hits[key["seq"]]
                 if scope["kind"] == "actor" and key["resource_kind"] == "mark":
                     # The private message key alone cannot tell an open page
                     # about a mark on an older, unloaded message. Reveal its
@@ -221,7 +231,7 @@ class Changes:
             raise Refusal('INVALID_ARGUMENT', 'Name one bounded set of change windows')
         seen = set()
         for window in windows:
-            if type(window) is not dict or set(window) - {'scope', 'cursor', 'topic_knowledge', 'delivery_topics', 'include_wakes'}:
+            if type(window) is not dict or set(window) - {'scope', 'cursor', 'topic_knowledge', 'delivery_topics', 'include_wakes', 'pin_topic'}:
                 raise Refusal('INVALID_ARGUMENT', 'Use an exact scope and its original cursor')
             scope = _scope(window.get('scope'))
             for option, kind in (('topic_knowledge', 'topic'), ('delivery_topics', 'actor'), ('include_wakes', 'actor')):

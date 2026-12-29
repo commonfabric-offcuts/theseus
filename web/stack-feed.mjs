@@ -28,7 +28,7 @@ import { openDossierJoin } from './dossier-join.mjs';
 // stacks are drawn again whenever an answer changes what they show. Explicit
 // dossier levels and individual message folds are separate personal Core acts.
 import { cardIn } from './fold.mjs';
-import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, foldableClosedReply, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji, toggleDossierArchive, dossierHandle } from './reply-stacks.mjs';
+import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, foldableClosedReply, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji, toggleDossierArchive, dossierHandle, staysOpenAfterSend } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition, compareDossierMembers } from './stack-order.mjs';
 import { archiveDossierKey, keyAction, pageItself, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
@@ -146,7 +146,7 @@ function learned(kind, result, viewer, now) {
   if (kind === 'message.star') return { starred: result.starred, ...revision };
   if (kind === 'message.deal') return { dealt: result.dealt, ...revision };
   if (kind === 'message.fold' || kind === 'message.fold_through') return { folded: result.folded, ...revision };
-  if (kind === 'stack.level') return { level: result.level, ...revision };
+  if (kind === 'stack.level') return { level: result.level, ...('view' in result && { view: result.view }), ...revision };
   if (kind === 'stack.place') return { placed: result.key, ...revision };
   if (kind === 'stack.name') return { name: result.name ? { text: result.name, by: viewer, at_ms: now } : null, ...revision };
   return { joined: result.into ? { into: result.into, by: viewer, at_ms: now } : null, ...revision };
@@ -156,7 +156,7 @@ function learned(kind, result, viewer, now) {
 // the rail.
 const CARD_WORDS = 40;
 const DOING = {
-  'stack.level': args => args.level === null ? 'restoring the default view of' : args.level === 'open' ? 'opening' : 'collapsing',
+  'stack.level': args => args.view ? 'switching the view of' : args.level === null ? 'restoring the default view of' : args.level === 'open' ? 'opening' : 'collapsing',
   'stack.aside': args => args.through === null ? 'bringing back' : args.keep ? 'docking' : args.done ? 'marking done' : 'archiving',
   'stack.trash': args => args.trashed ? 'moving to Trash' : 'moving out of Trash',
   'stack.tag': args => args.applied ? `adding “${args.name}” to` : `removing “${args.name}” from`,
@@ -221,7 +221,7 @@ function notSaved(what, { kind, why }, again = '') {
 const AGAIN = { 'message.thumb': 'Press again: Core keeps one of each.', 'message.answer': 'Press again: Core keeps one of each.', 'message.mark': 'Choose it again to send the same request.' };
 // What an act shows at once, before Core answers.
 function shownAct(kind, args, viewer, now) {
-  if (kind === 'stack.level') return { level: args.level };
+  if (kind === 'stack.level') return { ...args };
   if (kind === 'stack.trash') return { trashed: args.trashed };
   if (kind === 'stack.aside') return { aside: args.through, aside_until_ms: undefined, archived_by: undefined, aside_keep: args.keep === true, aside_done: args.done ? { manual: true } : null,
     ...(typeof args.key === 'number' ? { order_key: args.key } : {}) };
@@ -253,13 +253,13 @@ export class StackFeed {
   // the menu a right-click on a message opens, from anchor (a title bar's ⋯). colorOf: as arrangeStacks takes it.
   constructor({ list, messages, viewer, instanceId, authority, send, beginTiming, keep, unread, headerUnread, nameOf, actorName = nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, previewStar = null, status = () => {}, line = () => null,
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, replyToDossier = null, canReplyToDossier = () => true, menu = () => {},
-    earlierReplies = null, readCoverRevisions = null, readCoverRevision = null, archiveCounts = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
+    earlierReplies = null, chatCount = () => 7, readCoverRevisions = null, readCoverRevision = null, archiveCounts = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, dockShortcuts = false, unsent = () => false, dossierNotice = null, doneFiling = null, archiveFiling = null,
     focusOpenHeading = null, foldArchive = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
     openCover = null, coverSlot = null, floatingEntry = null, readerStar = null, dossierCount = null,
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
-    Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, previewStar, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCounts, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
+    Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, previewStar, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, chatCount, archiveCounts, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
     this.replyToDossier = replyToDossier;
     this.canReplyToDossier = canReplyToDossier;
@@ -380,7 +380,8 @@ export class StackFeed {
       // revision, including when the first message is outside the loaded page.
       const root = stack_position?.root_id, known = messages.get(root) ?? this.standIns.get(root);
       if (known && (known.acts?.level_revision ?? -1) > (stack_position?.level_revision ?? -1)) {
-        stack_position = { ...stack_position, level: known.acts.level, level_revision: known.acts.level_revision };
+        stack_position = { ...stack_position, level: known.acts.level, level_revision: known.acts.level_revision,
+          ...(known.acts.view && { view: known.acts.view }) };
       }
       if (known && (known.acts?.trash_revision ?? -1) > (stack_position?.trash_revision ?? -1)) {
         stack_position = { ...stack_position, trashed: known.acts.trashed, trash_revision: known.acts.trash_revision };
@@ -394,6 +395,7 @@ export class StackFeed {
       }
       for (const pending of this.pending.get(root) ?? []) {
         if ('level' in pending) stack_position = { ...stack_position, level: pending.level };
+        if (pending.view) stack_position = { ...stack_position, view: pending.view };
         if ('aside' in pending) stack_position = { ...stack_position, through: pending.aside, below: pending.aside !== null, aside_keep: pending.aside_keep, aside_until_ms: pending.aside_until_ms,
           archived_by: undefined, aside_done: pending.aside_done, ...('order_key' in stack_position && pending.aside === null ? { order_key: pending.order_key ?? Math.min(0, ...this.state.stacks.map(keyOf)) - 1 } : {}) };
         if ('name' in pending) stack_position = { ...stack_position, name: pending.name };
@@ -556,7 +558,8 @@ export class StackFeed {
       exchangeEntry: this.exchangeEntry, entryFor: id => this.entryFor(id),
       floatingEntry: this.floatingEntry,
       openCover: this.openCover, coverSlot: this.coverSlot,
-      earlierReplies: this.earlierReplies,
+      earlierReplies: this.earlierReplies, chatCount: this.chatCount,
+      revealChat: paint => this.hold(paint, null, { chatChange: true }),
       readCoverRevisions: this.readCoverRevisions,
       readCoverRevision: this.readCoverRevision,
       focusRecordMessage: id => this.focusOn(id),
@@ -1976,8 +1979,11 @@ export class StackFeed {
   dossierToFoldAfterSend(card) {
     const entry = entryOf(this.list, card);
     const stack = entry && this.stackFor(entry.dataset.id);
-    if (!stack?.replies.length || this.state.only || levelOf(this.state, stack.id) !== 'open' ||
+    if (!stack?.replies.length || this.state.only || this.state.savedLevels?.get(stack.id)?.view === 'chat' ||
+        levelOf(this.state, stack.id) !== 'open' ||
         this.state.arrivalFolds.has(stack.id) || this.openedThisVisit?.has(dossierOf(stack))) return null;
+    // A dossier that holds a message addressed to the reader stays open through a send.
+    if (staysOpenAfterSend(this.state, stack)) return null;
     return dossierOf(stack);
   }
 
@@ -2310,6 +2316,16 @@ export class StackFeed {
   // The explicit gesture is saved through the same queue/retry/refusal path
   // as other personal acts. Undo restores the prior stored preference (null
   // means the applicable default), never a temporary link reveal or quiet head.
+  setDossierView(stack, view) {
+    const root = this.rootOf(stack);
+    if (!root || !root.position.view || !('level_revision' in root.position)) {
+      this.say('Read this dossier again before changing its saved view');
+      this.reread(); return false;
+    }
+    this.act('stack.level', root.item, { view }, [], { quiet: true });
+    this.arrange();
+    return true;
+  }
   setDossierLevel(stack, level, { undoable = true } = {}) {
     if (stack?.dossier === this.singleDossierRoot && this.singleDossierRoot) return;
     if (level === 'open') (this.openedThisVisit ??= new Set()).add(dossierOf(stack));
@@ -2343,7 +2359,8 @@ export class StackFeed {
     // joined and placed by it.
     item.acts = laterActs(item.acts, { aside: position.through, aside_keep: position.aside_keep, aside_until_ms: position.aside_until_ms,
       aside_revision: position.aside_revision, archived_by: position.archived_by, aside_done: position.aside_done,
-      ...('level_revision' in position ? { level: position.level, level_revision: position.level_revision } : {}),
+      ...('level_revision' in position ? { level: position.level, level_revision: position.level_revision,
+        ...(position.view && { view: position.view }) } : {}),
       ...('name_revision' in position ? { name: position.name, name_revision: position.name_revision } : {}),
       ...(!this.messages().has(root) && 'join_revision' in position ? { join_revision: position.join_revision } : {}),
       ...(!this.messages().has(root) && 'place_revision' in position ? { placed: position.placed, place_revision: position.place_revision } : {}) });
@@ -3460,7 +3477,7 @@ export class StackFeed {
       keepDossier: (reader && centerDossier) || (this.keepArchivedStarred && this.canKeepDossier(stack)),
       dockShortcuts: this.dockShortcuts, dockMoves: sourceAnchor?.matches?.('button[data-open-dossier]'),
       keepOnArchive: reader && this.keepArchivedStarred && Boolean(stack && this.state.starred.has(dossierOf(stack))),
-      head: found?.head, centerDossier,
+      head: found?.head, centerDossier, view: position?.view,
       asideCount, bringBackCountCurrent,
       hasReplies: Boolean(stack?.replies.length || centerDossier && this.earlierReplies?.(stack.dossier)),
       position, below: position?.below,
@@ -3485,6 +3502,7 @@ export class StackFeed {
         ? toggleDossierArchive(this.state, stack) : this.setAside(stack, value, { at: line(), focus: !reader });
       if (key === 'trash') return this.trashStack(stack);
       if (key === 'fold') return this.setFold(item, value, { focus: !reader, readerView });
+      if (key === 'dossier-view') return this.setDossierView(stack, value);
       if (key === 'level') {
         if (this.singleDossierRoot && stack.dossier === this.singleDossierRoot)
           return this.foldCenterDossier(stack, value === 'open' ? 'open' : 'folded', true);

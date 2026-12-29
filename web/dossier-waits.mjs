@@ -25,7 +25,16 @@ export function needsYou(item, fallback = waitTotal(item?.wait_counts)) {
   return Number.isSafeInteger(item?.needs_you) && item.needs_you >= 0 ? item.needs_you : fallback;
 }
 
-export const needWords = n => n + (n === 1 ? ' needs you' : ' need you');
+export const askTitle = n => n + (n === 1 ? ' Ask' : ' Asks') + ' waiting on you';
+
+export function paintAskBadge(badge, n) {
+  const text = n ? n === 1 ? 'Ask' : n + ' Asks' : '';
+  if (badge.textContent !== text) badge.textContent = text;
+  const title = n ? askTitle(n) : null;
+  if (badge.getAttribute('title') === title) return;
+  if (title) badge.setAttribute('title', title);
+  else badge.removeAttribute('title');
+}
 
 export function visibleWaitTotal(counts, roots, dismissed) {
   const total = waitTotal(counts);

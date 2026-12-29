@@ -3,7 +3,7 @@ import { PeopleRail } from './person-pages.mjs';
 import { RailForYou } from './rail-for-you.mjs';
 import { SoftMonograms, startMonograms, homeMonograms } from './soft-monograms.mjs';
 import { swipeLanding } from './after-paint.mjs';
-import { validWaitCounts, waitTotal, waitWords, needWords } from './dossier-waits.mjs';
+import { validWaitCounts, waitTotal, waitWords, askTitle, paintAskBadge } from './dossier-waits.mjs';
 import { nameForId } from './actor-names.mjs';
 import { outcomeColors, validOutcomeColor } from './outcome-colors.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
@@ -48,7 +48,7 @@ import { displayRead } from './read-notices.mjs';
 // it is still the page, and a run that has gone draws nothing.
 import { readTopicList, revealTopicGroup, bindPencilLink, isPencilClick, pencilTarget, TopicRail, TopicPages,
   WorkspacePages, reread, routeHref, topicTarget, paintRailPip, paintRailMarks, landsOnUnread, landsOnReply,
-  railBadges, validRailBadges, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR,
+  railBadges, validRailBadges, topicAskSnapshot, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR,
   hasReaderWait, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
@@ -84,6 +84,47 @@ export const asksIn = item => item?.light?.light === 'waiting' && item.light.sho
 // Older retained outline snapshots predate the reader's shared dossier count.
 export const waitingIn = item => validWaitCounts(item?.wait_counts)
   ? waitTotal(item.wait_counts) : asksIn(item) + count(item?.cover_waiting);
+// Count the links actually drawn, including held rows and visible aliases.
+// Match the New filter in rails.css without forcing a style or layout read.
+function visibleTopicAsks(topics, onlyNew, feedback) {
+  const latest = new Map(), visible = new Map();
+  for (const link of topics.querySelectorAll('a[data-topic-id]')) {
+    const copy = topicAskSnapshot(link);
+    if (!copy) continue;
+    const id = link.dataset.topicId, prior = latest.get(id);
+    // A fresh zero can invalidate an old Ask even if New hides the home row.
+    // Some list responses have no watermark. Compare read order in that case.
+    const byVersion = prior?.version && copy.version && copy.version !== prior.version;
+    if (!prior || (byVersion ? copy.version > prior.version : copy.order > prior.order)) latest.set(id, copy);
+    if (!copy.asks || onlyNew && !link.querySelector('.rail-pip[data-lands],.unread-count')) continue;
+    let node = link;
+    while (node && node !== topics && !node.hidden &&
+        !(node.tagName === 'DETAILS' && (!node.open || onlyNew))) node = node.parentElement;
+    if (node === topics) visible.set(id, Math.max(visible.get(id) ?? 0, copy.asks));
+  }
+  let total = 0;
+  for (const [id, shown] of visible) {
+    // Never subtract more than a visible row shows or the latest read confirms.
+    const pending = feedback?.topicId === id ? feedback.remaining : Infinity;
+    total += Math.min(shown, latest.get(id).asks, pending);
+  }
+  return total;
+}
+
+// Topic pages, folders and the local fold can change independently of the
+// outline total. Repaint just this balloon from the last projected total.
+function paintConversationAsks(outcome, filter, feedback) {
+  const { item, topics, balloon, waitingBadge, askTotal } = outcome;
+  if (askTotal === undefined) return;
+  const number = askTotal && !topics.hidden
+    ? Math.max(0, askTotal - visibleTopicAsks(topics, filter === 'new', feedback)) : askTotal;
+  const label = `${item.title}, its page${number ? ', ' + askTitle(number) : ''}`;
+  if (balloon.getAttribute('aria-label') !== label) balloon.setAttribute('aria-label', label);
+  const hideBadge = !number || topics.hidden;
+  if (waitingBadge.hidden !== hideBadge) waitingBadge.hidden = hideBadge;
+  paintAskBadge(waitingBadge, hideBadge ? 0 : number);
+}
+
 // Speak the total and enable the oldest-unread destination only when
 // folded. An expanded outcome leaves that detail to its topics.
 export function rowCount(item, { open = false } = {}) {
@@ -1258,6 +1299,7 @@ export class OutlineRail {
         });
       },
       changed: row => {
+        paintConversationAsks(outcome, this.filter, this.waitCountAtPress);
         this.tree.soon();
         const run = this.run;
         if (row && this.handles) void outcome.folders.load(row, () => run === this.run);
@@ -1267,6 +1309,7 @@ export class OutlineRail {
     outcome.fold = new RailTopicFold({ area: own, host, footer, button: foldButton, workspaceId: id,
       scope: () => this.bootstrap ? JSON.stringify([this.bootstrap.instance_id, this.bootstrap.actor]) : null,
       storage: this.storage, doc, listen: this.listen, afterMeasure: () => {
+        paintConversationAsks(outcome, this.filter, this.waitCountAtPress);
         this.finishPendingTopicName(outcome);
         if (this.single?.id === id) this.single.restore();
       } });
@@ -2119,6 +2162,7 @@ export class OutlineRail {
             outcome.folders.dispose();
           }
         }
+        paintConversationAsks(outcome, this.filter, this.waitCountAtPress);
         this.folderSelection?.moves?.paint(outcome.id, level?.rail);
         if (this.folderSelection?.outcome === outcome) this.folderSelection.paint();
         this.topicRename?.position();
@@ -2430,7 +2474,7 @@ export class OutlineRail {
     const oldOutcome = this.outcomes.get(previous?.workspace_id);
     const oldRail = oldOutcome && [oldOutcome.rail, ...[...oldOutcome.folders.rows.values()].map(row => row.rail)]
       .find(rail => rail?.links.get(previous.id)?.getAttribute('aria-current') === 'page');
-    if (oldRail) oldRail.visitPrevious = oldRail.rowItems.get(oldRail.links.get(previous.id));
+    oldRail?.retainForVisit(previous.id);
     const fold = outcome.fold;
     fold.visitRows = new Set([...(fold.visibleIds ?? []), id]);
     if (oldOutcome === outcome && previous) fold.visitRows.add(previous.id);
@@ -2757,7 +2801,8 @@ export class OutlineRail {
     if (!pending) { this.waitCountAtPress = null; return total; }
     const reported = waitingIn(items.find(item => item.id === topic.workspace_id));
     const scope = JSON.stringify([topic.id, topic.asks.filter(ask => !projected.asks.includes(ask)).map(ask => ask.message_id)]);
-    if (this.waitCountAtPress?.scope !== scope) this.waitCountAtPress = { scope, reported };
+    if (this.waitCountAtPress?.scope !== scope) this.waitCountAtPress = { scope, reported, topicId: topic.id };
+    this.waitCountAtPress.remaining = validWaitCounts(projected.wait_counts) ? waitTotal(projected.wait_counts) : projected.asks.length;
     // The outline's count can reread before the topic's exact Asks do.
     const visible = Math.min(reported, Math.max(0, this.waitCountAtPress.reported - pending));
     return total - reported + visible;
@@ -2771,7 +2816,7 @@ export class OutlineRail {
     const topic = this.handles?.currentTopic?.() ?? this.handles?.topic;
     for (const outcome of this.outcomes.values()) {
       this.paintConversation(outcome);
-      const { item, balloon, waitingBadge } = outcome;
+      const { item } = outcome;
       const quiet = this.following && this.following.has(item.id) !== false;
       const facts = railBadges(item, waitingIn(item));
       const number = quiet ? 0 : Math.max(0, facts.asks +
@@ -2794,12 +2839,8 @@ export class OutlineRail {
           else paintRailPip(outcome.unreadMark, counted);
         }
       }
-      const label = `${item.title}, its page${number ? ', ' + needWords(number) : ''}`;
-      if (balloon.getAttribute('aria-label') !== label) balloon.setAttribute('aria-label', label);
-      const hideBadge = !number || !open;
-      if (waitingBadge.hidden !== hideBadge) waitingBadge.hidden = hideBadge;
-      const badge = number ? String(number) : '';
-      if (waitingBadge.textContent !== badge) waitingBadge.textContent = badge;
+      outcome.askTotal = number;
+      paintConversationAsks(outcome, this.filter, this.waitCountAtPress);
     }
     this.paintWaitingFavicon?.(waiting > 0 && !this.sessionFenced());
     const split = { questions: 0, to_accept: 0 };

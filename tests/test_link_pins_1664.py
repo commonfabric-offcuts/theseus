@@ -58,6 +58,30 @@ class LinkPinsCase(ReaderCase):
             self.assertEqual([p["id"] for p in self.pins(topic=topic)], [str(first)])
         self.assertEqual(self.public_state(), before)
 
+    def test_private_pin_cursor_tracks_alias_changes_without_exposing_link_ids(self):
+        seq = self.link()
+        self.committed(self.link_pin(seq))
+        scope = {"kind": "actor", "id": "owner"}
+        cursor = self.store.view("owner", "changes", {"scope": scope})["checkpoint"]
+        self.link("https://example.test/different", title="Unrelated")
+        self.link("https://example.test/a/%2e./work", title="Alias")
+        page = self.store.view("owner", "changes", {"scope": scope, "cursor": cursor, "pin_topic": "t1"})
+        self.assertEqual([i["resource_id"] for i in page["items"] if i["resource_kind"] == "pin_workspace"], ["t1"])
+        self.assertNotIn("Alias", str(page))
+
+    def test_pin_window_rechecks_outcome_access_on_every_read(self):
+        actor = "other-reader"
+        self.participation(actor, True)
+        self.member(True)
+        self.committed(self.link_pin(self.link(), actor=actor))
+        scope = {"kind": "actor", "id": actor}
+        cursor = self.store.view(actor, "changes", {"scope": scope})["checkpoint"]
+        self.member(False)
+        self.link(title="Private update", revision=1)
+        page = self.store.view(actor, "changes", {"scope": scope, "cursor": cursor, "pin_topic": "t1"})
+        self.assertNotIn("error", page)
+        self.assertNotIn("pin_workspace", str(page))
+
     def test_newest_alias_rename_and_unpin_by_either_identity(self):
         url, alias = "https://example.test/work", "https://example.test/a/%2e./work"
         with patch("aim_next.workspace_links._now_ms", return_value=100):

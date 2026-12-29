@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { planTopicWindow, retainedRuns, boundMap } from '../web/topic-working-set.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
+import { rememberEarlier } from '../web/dossier-fill.mjs';
 import { DossierHeads } from '../web/stack-order.mjs';
 import { VisitNew } from '../web/visit-new.mjs';
 import { CardReplies } from '../web/card-replies.mjs';
@@ -195,8 +196,11 @@ test('818 a dossier window keeps its cursor when the next page would crowd out a
   for (const row of [...initial.items, ...earlier.items])
     row.stack_position = { root_id: 'm1', at: { acts: 0, messages: 10 } };
   assert.equal(views.messagesPage(initial, { initial: true }), true);
-  views.dossierPaging = { topicId: 't', replies: new Map([['m1', 8]]) };
+  const list = miniDocument().createElement('section');
+  earlier.earlier_count = 2;
+  views.dossierPaging = { topicId: 't', replies: new Map([['m1', 8]]), earlierCounts: new Map([['m1', 6]]) };
   const load = appFunctions('async function loadDossierMembers(', 'async function dossierRootForMessage(', {
+    rememberEarlier, stackState, $: () => list,
     views, windowTargets, stackFeed: null, listAccessEpoch: 0, bootstrap: { instance_id: 'i' }, openDossierPage: () => true,
     api: { view: async () => structuredClone(earlier) }, pressHold: { over: async () => {} },
     checkedView: answer => answer, paintViews: () => {},
@@ -204,12 +208,14 @@ test('818 a dossier window keeps its cursor when the next page would crowd out a
   const loadEarlier = () => load('m1', 8, null, () => true, { background: true, keepPage: true });
   assert.equal(await loadEarlier(), false);
   assert.equal(views.dossierPaging.replies.get('m1'), 8);
+  assert.equal(views.dossierPaging.earlierCounts.get('m1'), 6);
   assert.deepEqual([...views.messages.keys()], ['m1', 'm8', 'm9', 'm10']);
   assert.equal(windowTargets.size, 0);
 
   held.delete('m10');
   assert.equal(await loadEarlier(), true);
   assert.equal(views.dossierPaging.replies.get('m1'), 4);
+  assert.equal(views.dossierPaging.earlierCounts.get('m1'), 2);
   for (const row of earlier.items) {
     assert.ok(views.messages.has(row.id));
     held.add(row.id);

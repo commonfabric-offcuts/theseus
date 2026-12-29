@@ -1,6 +1,6 @@
 import { linkHref, railLink } from './rail-links.mjs';
 import { appendRailClock, clockLines } from './coming-up-clock.mjs';
-import { waitTotal, validWaitCounts, needsYou, waitWords } from './dossier-waits.mjs';
+import { waitTotal, validWaitCounts, needsYou, waitWords, paintAskBadge } from './dossier-waits.mjs';
 import { closingTopics, projectClosingTopics } from './topic-close-projection.mjs';
 import { validCardId } from './card-details.mjs';
 import { currentImages, imageBarrier, uploadWork } from './upload-state.mjs';
@@ -45,7 +45,7 @@ export function routeKey(route) {
   const fields = {root:[],health:[],people:[],person:['id'],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
   const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
   const validField = key => {
-    if (key === 'land') return [true, 'dossier', 'waiting', 'question', 'cover', 'preview'].includes(route[key]);
+    if (key === 'land') return [true, 'dossier', 'waiting', 'question', 'cover', 'ask', 'preview'].includes(route[key]);
     if (key === 'wikiSection') {
       const section = route[key];
       return typeof section === 'string' && section.trim().length > 0 && [...section].length <= 500;
@@ -118,7 +118,7 @@ export function parseRoute(url) {
   else if (keys.length===1 && p.get('work-through')==='') route={kind:'work-through'};
   else if (keys.length===1 && p.has('topic')) route={kind:'topic',id:p.get('topic')};
   else if (keys.length===2 && p.has('topic') && p.has('message')) route={kind:'topic',id:p.get('topic'),message:p.get('message')};
-  else if (keys.length===3 && p.has('topic') && p.has('message') && ['only', 'dossier', 'waiting', 'question', 'cover', 'preview'].includes(p.get('land')))
+  else if (keys.length===3 && p.has('topic') && p.has('message') && ['only', 'dossier', 'waiting', 'question', 'cover', 'ask', 'preview'].includes(p.get('land')))
     route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:p.get('land') === 'only' ? true : p.get('land')};
   // A topic opened at its oldest unread message: what its unread count leads to (item 613).
   else if (keys.length===2 && p.has('topic') && p.has('at')) route={kind:'topic',id:p.get('topic'),at:p.get('at')};
@@ -282,6 +282,13 @@ function currentRow(retained, current) {
   return row;
 }
 
+// Folder pages refresh independently. Repainting a retained alias (for
+// example, after a failed retry) must not make its snapshot newer.
+const topicReadOrder = new WeakMap();
+let nextTopicRead = 0;
+const paintedAsks = new WeakMap();
+export const topicAskSnapshot = link => paintedAsks.get(link);
+
 // Only workspace navigation data lives here. Existing sessions own all writing.
 export class TopicPages {
   // apart: the open topics are listed apart from the outcome's Build topics,
@@ -346,8 +353,10 @@ export class TopicPages {
     // may omit a watermark. The draft captures the attention version before
     // the read, so an update arriving during the request can still win.
     const read_ms = answer.read_ms ?? answer.commit_seq ?? this.current?.wait_counts_at;
+    const readOrder = ++nextTopicRead;
     const snapshot = item => {
       const row = structuredClone(item);
+      topicReadOrder.set(row, readOrder);
       if (read_ms != null) row.read_ms = read_ms;
       else if (validWaitCounts(row.wait_counts)) row.read_ms ??= 0;
       return row;
@@ -838,7 +847,7 @@ export class TopicRail {
     this.paint(true);
   }
 
-  row(item, labelsOnly = false) {
+  row(item, labelsOnly = false, source = item) {
     // Pointer hold freezes placement only. A stale read must not repaint
     // the old name while the pointer remains in the list.
     const arrival = this.creating.get(item.id);
@@ -893,6 +902,10 @@ export class TopicRail {
       if (alias) link.setAttribute('data-folder-alias', '');
       else if (this.aliasOf) link.removeAttribute('data-folder-alias');
     }
+    // A newer read can confirm the same count, including zero, without a DOM change.
+    if (this.outline && !labelsOnly) paintedAsks.set(link, {
+      asks: badges.asks, version: item.wait_counts_at ?? item.read_ms ?? 0, order: topicReadOrder.get(source) ?? 0,
+    });
     if (this.selectTopic) link.draggable = hasPlacement(item);
     if ((Number.isSafeInteger(waiting) && waiting > 0) || (this.outline && showWaitBadge)) link.setAttribute('data-cover-waiting', '');
     else link.removeAttribute('data-cover-waiting');
@@ -912,6 +925,14 @@ export class TopicRail {
     }
     this.rowItems.set(link, item);
     return link;
+  }
+  retainForVisit(id) {
+    const link = this.links.get(id);
+    this.visitPrevious = this.rowItems.get(link);
+    // The selected row may be a display copy. A partial refresh can keep
+    // that copy on screen after the loaded source supplying its order is gone.
+    const order = paintedAsks.get(link)?.order;
+    if (this.visitPrevious && order) topicReadOrder.set(this.visitPrevious, order);
   }
   paintActorNames() {
     for (const link of this.links.values()) {
@@ -947,7 +968,12 @@ export class TopicRail {
 
   // Apply a fenced title receipt to each loaded appearance of the topic.
   renameTopic({ topic_id: id, title, version }) {
-    const renamed = item => ({ ...item, title, version, title_truncated: false });
+    const renamed = item => {
+      const copy = { ...item, title, version, title_truncated: false };
+      // A title receipt changes neither the Ask count nor when it was read.
+      if (topicReadOrder.has(item)) topicReadOrder.set(copy, topicReadOrder.get(item));
+      return copy;
+    };
     if (this.selected?.id === id && this.selected.version < version) this.selected = renamed(this.selected);
     for (const { pages } of this.lists) {
       const item = pages.loaded.get(id);
@@ -1031,7 +1057,8 @@ export class TopicRail {
         items.push(previous);
         items.sort((a, b) => compare(listKey(a), listKey(b)));
       }
-      return (mixed || list.name === 'done' ? items : arrangeItems(items, saved)).map(item => this.row(item));
+      const ordered = mixed || list.name === 'done' ? items : arrangeItems(items, saved);
+      return ordered.map(item => this.row(item, false, list.pages.loaded.get(item.id)));
     });
     // Folder labels and disclosure facts update even while the pointer
     // holds the current arrangement of topic rows.
@@ -1371,12 +1398,13 @@ export function paintRailMarks(host, item, badges = railBadges(item), waiting = 
   if (!asks && !replies) return;
   const badge = host.ownerDocument.createElement('span');
   badge.className = asks ? 'rail-need' : 'rail-reply';
-  badge.textContent = String(asks || replies);
+  if (asks) paintAskBadge(badge, asks);
+  else badge.textContent = String(replies);
   badge.setAttribute('role', 'img');
-  const questions = asks && (waitTotal(item.wait_counts) === asks ? waitWords(item.wait_counts)
-    : `${asks} question${asks === 1 ? '' : 's'}`);
+  const questions = asks && badge.getAttribute('title');
+  const detail = item.wait_counts?.to_accept && waitTotal(item.wait_counts) === asks && waitWords(item.wait_counts);
   const replyWords = replies && `${replies} ${replies === 1 ? 'reply' : 'replies'} to you`;
-  badge.setAttribute('aria-label', [questions, replyWords].filter(Boolean).join(' · '));
+  badge.setAttribute('aria-label', [questions, detail, replyWords].filter(Boolean).join(' · '));
   if (asks && waiting) badge.dataset.lands = 'waiting';
   else if (!asks && badges.oldest_reply_id) {
     badge.dataset.lands = 'reply';
@@ -1394,6 +1422,7 @@ export function paintMarks(host, item, reader, nameOf, showWaitBadge = false) {
   }
   paintState(host, item, reader, nameOf, showWaitBadge);
   paintWork(host, item, reader, nameOf);
+  return count;
 }
 // The count, or null when nothing waits unread.
 export function paintUnread(host, item) {
