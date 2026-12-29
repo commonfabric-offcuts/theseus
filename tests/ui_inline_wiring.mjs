@@ -430,15 +430,15 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
 // Outcome cards are a projection of the shell's real outline owner. Mount
 // that owner beside the actual app initializer for the checks which follow
 // its reads; the generic inline fixture otherwise mounts no shell rail.
-function mountOutcomeOutline(f) {
+function mountOutcomeOutline(f, tabStorage = null) {
   f.get('topic-navigation').append(f.get('topics'), f.get('topics-status'), f.get('retry-topics'));
-  return f.runObservation(`(() => {
-    const outline = new OutlineRail({ host: document.getElementById('outline'),
+  return f.runObservation(`(tabStorage => {
+    const outline = new OutlineRail({ host: document.getElementById('outline'), tabStorage,
       read: (name, args, readClass) => shell.view(name, args, readClass),
       open: (target, title) => shell.open(target, title) });
     shell.follow(outline);
     return outline;
-  })()`);
+  })`)(tabStorage);
 }
 const outcomeCards = f => walk(f.get('topic-navigation')).filter(node => node.classList?.contains('outcome-topic-card'));
 const outcomeCardTitles = f => outcomeCards(f).map(card => card.children[0].textContent);

@@ -800,10 +800,23 @@ test('a commit while a reload reads the outcomes is read after it, and a failed 
   assert.equal(f.get('retry-workspaces').hidden, true);
 });
 
+// A new tab opens its destination. The one-list read budgets below describe
+// a reader who folded this outcome, leaving just the home cards visible.
+function outcomeTab(f, folded = false) {
+  const values = new Map();
+  const key = 'aim-next.outline-open.' + JSON.stringify([f.bootstrap.instance_id, f.bootstrap.actor]);
+  if (folded) values.set(key, JSON.stringify({ w1: false }));
+  return {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  };
+}
+
 // The shell's single outcome-list answer also serves the body's Also waiting.
 // The main column does not show the old outcomes list.
 test('on an outcome page a commit refreshes the shared outline and republishes its cards beside the other outcome reads', async () => {
-  const f = fixture('https://fixture/?workspace=w1'), live = stream(), outline = mountOutcomeOutline(f);
+  const f = fixture('https://fixture/?workspace=w1'), live = stream(), outline = mountOutcomeOutline(f, outcomeTab(f, true));
   f.inject({ api: f.api, bootstrap: f.bootstrap }); f.useLive(live);
   const view = f.api.view;
   let title = 'Before the commit';
@@ -1021,7 +1034,7 @@ for (const [route, lists] of [['?', ['workspaces']], ['?workspace=w1', ['workspa
 }
 
 test('847 the outline republishes failed topic reads, reconnect recovery and Retry to the outcome cards', async () => {
-  const f = fixture('https://fixture/?workspace=w1'), live = stream(), outline = mountOutcomeOutline(f);
+  const f = fixture('https://fixture/?workspace=w1'), live = stream(), outline = mountOutcomeOutline(f, outcomeTab(f, true));
   f.inject({ api: f.api, bootstrap: f.bootstrap }); f.useLive(live);
   const view = f.api.view, opened = [];
   let failure = null, title = 'Before disconnection', unreadCount = 2;
@@ -3791,9 +3804,9 @@ test('905 B2 an unchanged coordinator does not repaint the real Reader again', a
   assert.equal(choicePaints, 1, 'the already painted destination note is not repainted');
 });
 
-function outcomeReads923({ conversation = false } = {}) {
+function outcomeReads923({ conversation = false, folded = false } = {}) {
   const f = fixture('https://fixture/?workspace=w1');
-  const outline = mountOutcomeOutline(f), calls = [], original = f.api.view;
+  const outline = mountOutcomeOutline(f, outcomeTab(f, folded)), calls = [], original = f.api.view;
   const conversationTopic = { ...f.topic, id: 'conversation-923', kind: 'conversation', version: 1, activity_ms: 1, list_position: 1 };
   f.api.view = async (name, args) => {
     calls.push({ name, args });
@@ -3805,6 +3818,20 @@ function outcomeReads923({ conversation = false } = {}) {
   };
   return { f, outline, calls };
 }
+
+test('2055 a fresh outcome tab reads both visible lists and a folded tab reads only its home cards', async () => {
+  for (const folded of [false, true]) {
+    const { f, outline, calls } = outcomeReads923({ folded });
+    await f.initialize(); await drain();
+    assert.equal(outline.isOpen('w1'), !folded);
+    assert.deepEqual(outcomeCardTitles(f), ['Fixture']);
+    const reads = calls.filter(call => call.name === 'workspace_topics');
+    assert.equal(reads.length, folded ? 1 : 2);
+    assert.ok(reads.every(({ args }) => args.workspace_id === 'w1' && args.scope === 'root' && !args.cursor));
+    assert.equal(calls.filter(call => call.name === 'conversation').length, reads.length);
+    if (!folded) assert.equal(outline.outcomes.get('w1').rail.pages.items[0].id, f.topic.id);
+  }
+});
 
 test('923 actual outcome topics are asked before outcomes and paint while team and panels are held', async () => {
   const { f, calls } = outcomeReads923(), gate = defer(), view = f.api.view;
@@ -3819,7 +3846,7 @@ test('923 actual outcome topics are asked before outcomes and paint while team a
 });
 
 for (const conversation of [false, true]) test(`923 actual outline shares its one Conversation answer (${conversation ? 'present' : 'absent'})`, async () => {
-  const { f, outline, calls } = outcomeReads923({ conversation });
+  const { f, outline, calls } = outcomeReads923({ conversation, folded: true });
   await f.initialize(); await drain();
   assert.equal(calls.filter(call => call.name === 'conversation').length, 1);
   assert.deepEqual(outcomeCardTitles(f), conversation ? ['Fixture', 'Fixture'] : ['Fixture']);
@@ -3991,7 +4018,7 @@ test('923 B2 a star commit during More reads a fresh star page before settling',
 
 for (const legacy of [false, true]) for (const conversation of [false, true])
 test(`923 actual app read trace reaches topics in bounded rounds (${legacy ? 'older Core, ' : ''}${conversation ? 'Conversation' : 'no Conversation'})`, async t => {
-  const { f } = scopedOutcome923({ conversation }), pending = [], trace = [];
+  const { f } = scopedOutcome923({ conversation, folded: true }), pending = [], trace = [];
   async function network(name, args) {
     if (name !== 'workspace_opening') return f.api.view(name, args);
     if (legacy) return { instance_id: 'fixture', error: { code: 'UNKNOWN_VIEW', message: 'Older Core' } };

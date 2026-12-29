@@ -101,8 +101,16 @@ try {
     };
     const outcome = (p, id, open) => set(row(p, id).locator('.ol-disclosure'), open);
     const start = async (name, topic, fromLink = null) => {
-      const p = current = fromLink ? (await Promise.all([context.waitForEvent('page', { timeout: 12000 }),
-        fromLink.click({ modifiers: ['Meta'] })]))[0] : await context.newPage();
+      // In the outline a modified click can select a row for a folder action.
+      // Use the same explicit menu command as the Open in new tab browser check.
+      let p;
+      if (fromLink) {
+        await fromLink.click({ button: 'right' });
+        const action = fromLink.page().locator('.message-menu-list:visible [data-menu-key=open-link-tab]');
+        await action.waitFor();
+        [p] = await Promise.all([context.waitForEvent('page', { timeout: 12000 }), action.click()]);
+      } else p = await context.newPage();
+      current = p;
       p.setDefaultTimeout(12000);
       p.on('pageerror', e => report.faults.push([name, e.message]));
       p.on('request', r => {
@@ -213,7 +221,8 @@ try {
       const body = 'Garden report ' + width + ' round ' + round;
       await field.fill(body);
       const sent = a.waitForResponse(r => r.url().endsWith('/api/command') && r.request().postDataJSON()?.kind === 'message.send');
-      await field.press('Meta+Enter');
+      if (phone) await a.locator('#new-message-sheet #inline-send').tap();
+      else await field.press('Meta+Enter');
       const receipt = await (await sent).json();
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
       current = b;
