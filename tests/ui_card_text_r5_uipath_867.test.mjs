@@ -5,7 +5,7 @@
 // and (c) a followed-commit sync() (app.mjs: followCommits(()=>page.load()) -> load() -> sync()) runs after the confirm.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { text867, card, details, A, B, metaOf, parseDeck } from './fixtures/card_text_867.mjs';
+import { checkMissingSave867, text867, card, details, A, B, metaOf, parseDeck } from './fixtures/card_text_867.mjs';
 const sh=rows=>rows.map(r=>`${r.title}:${r.id?r.id.slice(2,3):'-'}${r.aliases.length?'/'+r.aliases.map(a=>a.slice(2,3)).join(''):''}/${r.color??'-'}`).join('  ');
 const span=(v,i)=>{const d=parseDeck(v);let s=d.opening.length;for(let k=0;k<i;k++)s+=d.cards[k].raw.length;return {start:s,end:s+d.cards[i].raw.length,raw:d.cards[i].raw};};
 const editWords=(h,i,from,to)=>{const v=h.p.text.value,s=span(v,i),k=s.raw.indexOf(from);assert.ok(k>=0,'words present '+from+' in '+JSON.stringify(s.raw));return h.input(s.start+k,s.start+k+from.length,to);};
@@ -27,6 +27,7 @@ test(`D3u${followed?'c':''} Cards: Copy link confirms the id${followed?', follow
  console.log('D3u after color value',sh(val(h)),'| base',sh(base(h)));
  textMode(h);
  const rows=editWords(h,0,'one','one!');console.log('D3u typed',sh(rows));
+ await checkMissingSave867(h);
  h.api.command=send;await h.w.flush();await h.w.flush();
  console.log('D3u saved',sh(base(h)));
  assert.deepEqual(rows.map(r=>[r.id,r.color]),[[id,'green'],[B,'rose']]);

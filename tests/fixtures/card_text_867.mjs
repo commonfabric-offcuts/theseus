@@ -85,3 +85,20 @@ async function text867(t,raw){
 }
 
 export { A, B, C, card, details, hidden, metaOf, text867, writingPort, documentPort, menuPage, NotebookPage, deckBody, cardText, parseDeck, cardDetails, stripDetails, CardTextProjection, cardTextValue };
+
+// The offline command never reached this memory port. Check again must read
+// its receipt without sending it or replacing it with the newer card text.
+export async function checkMissingSave867({w,api,calls}) {
+ const pending=structuredClone(w.pending), count=calls.length, {view,command}=api, reads=[], sends=[];
+ assert.ok(pending && w.checkRequired);
+ assert.ok(!calls.some(call=>call.operation_id===pending.operation_id));
+ api.view=async (name,args)=>{
+  reads.push([name,args]);
+  return {instance_id:pending.instance_id,operation_id:args.operation_id,status:'unknown',recorded:false};
+ };
+ api.command=async request=>{sends.push(request);throw Error('unexpected retry');};
+ try {await w.flush();} finally {Object.assign(api,{view,command});}
+ assert.deepEqual(sends,[]);
+ assert.deepEqual(reads,[['operation',{operation_id:pending.operation_id}]]);
+ assert.equal(calls.length,count);assert.deepEqual(w.pending,pending);assert.equal(w.checkRequired,false);
+}

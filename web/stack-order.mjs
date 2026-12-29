@@ -47,6 +47,7 @@ export function laterActs(known, answer) {
     if (!known || !(revision in known)) continue;
     if (!(revision in answer) || answer[revision] < known[revision]) { acts[field] = known[field]; acts[revision] = known[revision]; }
   }
+  if ((known?.level_revision ?? -1) > (answer.level_revision ?? -1) && 'view' in known) acts.view = known.view;
   const aside = (answer.aside_revision ?? -1) >= (known?.aside_revision ?? 0) ? answer : known;
   for (const field of ['archived_by', 'aside_keep', 'aside_done', 'aside_until_ms']) {
     if (aside?.[field] === undefined) delete acts[field];
@@ -295,6 +296,20 @@ export function earlierOf(stack, level, { held = null } = {}) {
   return all.length > RECENT ? all.slice(0, all.length - RECENT) : [];
 }
 
+// Whether a message names the reader and the reader has not folded it. The page
+// draws such a message whole in a feed dossier drawn open (reply-stacks.mjs,
+// stayingIn) until the reader folds it: their own fold on it, or Fold through
+// over it, which records the same personal fold (1101). Reading, replying,
+// reacting and Mark read never release it. A message to everyone names no one,
+// and the reader's own messages are not addressed to them; both keep the
+// ordinary rules, and so does a message its author withdrew or that was removed
+// or withheld. No stored set holds the answer: it is asked again at each draw.
+export function staysForReader(item, viewer) {
+  return viewer !== null && viewer !== undefined && item.author_id !== viewer &&
+    item.addressees?.includes(viewer) === true && actsOf(item).folded !== true &&
+    !item.withdrawal && !item.removal && !item.withheld;
+}
+
 // Item 556: retain the first message and the useful points in the loaded
 // conversation. An answer whose parent is off the page stands on its own.
 export function importantOpenMessages(stack, { viewer = null, unread = () => false } = {}) {
@@ -341,6 +356,17 @@ export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () 
   return new Set(recent.filter(item => !keep.has(item.id)).map(item => item.id));
 }
 
+// Keep active cards in place, followed by the remaining stars oldest first.
+// Older pages can arrive newest first. Never reorder the underlying history.
+export function closedStarOrder(stack, active) {
+  const star = item => actsOf(item).starred && !active(item);
+  const stars = stack.replies.filter(star);
+  if (!stars.length) return stack;
+  const replies = stack.replies.filter(item => !star(item));
+  replies.splice(replies.findLastIndex(active) + 1, 0, ...stars.sort((a, b) => compareReplies(a, b, stack.dossier)));
+  return { ...stack, replies };
+}
+
 // Whether a reply shows at the stack's level. A reader's stars stay visible;
 // kept(item) holds replies that were unread or starred when this partial view
 // drew them (reply-stacks.mjs). A fold never decides this:
@@ -356,12 +382,12 @@ function replySelection(stack, options) {
   const earliest = openKeep ? [] : earlierOf(stack, level, { held }), earlierIds = new Set(earliest.map(item => item.id));
   const selected = new Set(), context = new Set();
   for (const item of all) {
-    const heldReply = writing(item) || item.yours?.note === true;
+    const heldReply = actsOf(item).starred === true || writing(item) || item.yours?.note === true;
     const openReply = record !== null
-      ? record || newReply(item) || reading(item) || peeked(item) || actsOf(item).starred === true
+      ? record || newReply(item) || reading(item) || peeked(item)
       : stack.filled?.has(item.id) && revealed(item) ||
         (level === 'open' && (openKeep ? openKeep.has(item.id) || peeked(item) || reading(item) : earlier || !earlierIds.has(item.id))) ||
-        (level === 'folded' && (actsOf(item).starred === true || item.seq === latest || reading(item) ||
+        (level === 'folded' && (item.seq === latest || reading(item) ||
           kept(item) || newReply(item) || stack.branches?.has(item.id)));
     if (heldReply || openReply) selected.add(item.id);
   }
@@ -418,7 +444,9 @@ const messages = n => (n === 1 ? 'message' : 'messages');
 export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, reading = () => false, record = null, landed = () => false, openKeep = null } = {}) {
   const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, reading, record, peeked, landed, openKeep });
   const rows = [], all = stack.replies;
-  const hiddenEarlier = earliest.filter(item => !writing(item) && item.yours?.note !== true && (!headWhole || item !== stack.head));
+  // Keep the seven-message boundary, but count and focus only what the line hides.
+  const hiddenEarlier = earliest.filter(item => actsOf(item).starred !== true &&
+    !writing(item) && item.yours?.note !== true && (!headWhole || item !== stack.head));
   if (hiddenEarlier.length && !earlier) rows.push({ kind: 'earlier', items: hiddenEarlier, words: `${hiddenEarlier.length} earlier ${(headWhole ? replies : messages)(hiddenEarlier.length)}`, fresh: hiddenEarlier.filter(unread).length });
   let run = [], before = true;
   const flush = () => {
@@ -647,6 +675,21 @@ export function stepTarget(candidate, page) {
   if (position?.trashed || page.hiddenRoots.has(position?.root_id ?? candidate.id) || (position?.below && !page.asideShown)) return null;
   if (page.only && !page.only(candidate)) return null;
   return candidate;
+}
+
+// An explicitly inspected closed dossier isn't in the queue. Follow its
+// own admitted cards, including folded replies, in the same order as an
+// open dossier. Never fall through to a different dossier at either end.
+export function archiveReaderSteps(current, root, messages, viewer) {
+  const members = [];
+  for (const item of messages) {
+    if (root && item.stack_position?.root_id === root && !item.stack_position.trashed &&
+        !item.withheld && !ownWithdrawnQuestion(item, viewer)) members.push(item);
+  }
+  members.sort((a, b) => compareDossierMembers(a, b, root));
+  const at = members.findIndex(item => item.id === current);
+  const ref = item => item ? { kind: 'message', id: item.id } : null;
+  return { next: ref(members[at - 1]), previous: at < 0 ? null : ref(members[at + 1]) };
 }
 
 // The Reader's neighbours of current (its source_ref), from Core's (core:

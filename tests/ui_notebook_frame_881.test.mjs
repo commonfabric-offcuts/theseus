@@ -54,7 +54,16 @@ function frameStyle(node, width, scheme, source = css) {
 }
 
 test('881 common whole-frame rule reads both dossier tokens and both schemes supply them', () => {
-  const frame = rules(css).filter(rule => rule.selectors.includes('dialog.notebook-sheet-dialog[open]'));
+  const open = rules(css).filter(rule => rule.selectors.includes('dialog.notebook-sheet-dialog[open]'));
+  const frame = open.filter(rule => !rule.media.length);
+  const phone = open.filter(rule => rule.media.length);
+  // The phone follows the visual viewport. Its rule must leave the shared frame intact.
+  assert.equal(phone.length, 1);
+  assert.deepEqual(phone[0].media, ['@media(max-width:760px)']);
+  assert.deepEqual(phone[0].declarations, {
+    top: 'var(--vv-top,0px)', bottom: 'auto',
+    height: 'var(--vv-height,100dvh)', 'max-height': 'var(--vv-height,100dvh)',
+  });
   assert.equal(frame.length, 1);
   assert.equal(frame[0].declarations['box-shadow'], 'var(--stack-cover-inset)');
   assert.equal(frame[0].declarations['border-radius'], 'var(--stack-r-sheet)');

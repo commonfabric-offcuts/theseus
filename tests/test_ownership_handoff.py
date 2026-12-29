@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, closing, contextmanager
 import copy
 import fcntl
 import hashlib
@@ -9,13 +9,15 @@ import json
 import os
 from pathlib import Path
 import shutil
-import sqlite3
+import subprocess
+import sys
 import unittest
 from unittest import mock
 from types import SimpleNamespace
 
-from aim_next import Store, destination_profiles as profiles, profile, recovery_io as io
+from aim_next import Store, destination_profiles as profiles, journal, profile, recovery_io as io
 from aim_next.authority import AuthorityError
+import sqlite3
 import test_destination_profiles as fixture
 
 AVAILABLE = importlib.util.find_spec('aim_next.ownership_handoff') is not None
@@ -87,6 +89,160 @@ class HandoffCase(unittest.TestCase):
         self.assertEqual({entry['path'] for entry in captured['snapshot']['inventory']}, expected)
         self.assertEqual(result['entries_checked'], len(expected))
 
+    def test_closed_capture_and_fresh_profile_verifier_leave_every_path_and_stat_unchanged(self):
+        path = Path(self.staged['manifest_path']).parent/'fixture-owner.profile.json'
+        def inventory():
+            return {str(p.relative_to(self.root)): io.facts(p.lstat())
+                    for p in [self.root, *self.root.rglob('*')]}
+        before = inventory()
+        contents = self.bytes()
+        connect, walk = sqlite3.connect, handoff._walk
+        handles = []
+        def check_open(database, **kwargs):
+            self.assertEqual(database, self.store.path.as_uri() + '?mode=ro&immutable=1')
+            self.assertTrue(kwargs['uri'])
+            with self.assertRaises(AuthorityError) as caught:
+                with self.store._authority.shared():
+                    self.fail('another reader admitted during the sealed read')
+            self.assertEqual(caught.exception.code, 'AUTHORITY_BUSY')
+            db = connect(database, **kwargs)
+            handles.append(db)
+            return db
+        def check_closed():
+            for db in handles:
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    db.execute('SELECT 1')
+            self.assertEqual(inventory(), before)
+        def checked_walk(*args):
+            check_closed()
+            return walk(*args)
+        with mock.patch.object(Store, '_open', side_effect=AssertionError('normal startup')), \
+                mock.patch.object(sqlite3, 'connect', side_effect=check_open), \
+                mock.patch.object(handoff, '_walk', side_effect=checked_walk):
+            captured = handoff.capture_handoff_from_profile(path, self.request)
+        self.assertEqual(len(handles), 3)
+        check_closed()
+        self.assertEqual({entry['path'] for entry in captured['snapshot']['inventory']},
+                         {'' if name == '.' else name for name in before})
+        child = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from aim_next import Store, journal, ownership_handoff
+import sqlite3
+def no_open(*args, **kwargs):
+    raise AssertionError('normal startup in the target process')
+Store._open = no_open
+connect = sqlite3.connect
+def sealed_only(database, **kwargs):
+    if database != sys.argv[3] or not kwargs.get('uri') or journal.preferred() != sys.argv[4]:
+        raise AssertionError('wrong target database, open mode or runtime')
+    return connect(database, **kwargs)
+sqlite3.connect = sealed_only
+saved = json.load(sys.stdin)
+print(json.dumps(ownership_handoff.verify_handoff_from_profile(
+    sys.argv[2], saved['snapshot'], saved['snapshot_digest'])))
+"""
+        result = subprocess.run([sys.executable, '-I', '-B', '-c', child, str(Path(__file__).resolve().parents[1]),
+                                 str(path), self.store.path.as_uri() + '?mode=ro&immutable=1', journal.preferred()],
+                                input=json.dumps(captured), text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        observed = json.loads(result.stdout)
+        self.assertEqual(observed['status'], 'ownership_observed')
+        self.assertEqual(observed['snapshot_digest'], captured['snapshot_digest'])
+        self.assertEqual(inventory(), before)
+        self.assertEqual(self.bytes(), contents)
+
+    def test_any_sidecar_refuses_before_sqlite_without_replay_or_cleanup(self):
+        captured = self.capture()
+        for suffix in ('-wal', '-shm', '-journal'):
+            path = Path(str(self.store.path) + suffix)
+            for dangling in (False, True):
+                with self.subTest(suffix=suffix, dangling=dangling):
+                    if dangling:
+                        path.symlink_to('absent')
+                    else:
+                        path.touch(mode=0o600, exist_ok=False)
+                    try:
+                        before = io.facts(path.lstat())
+                        with mock.patch.object(sqlite3, 'connect', side_effect=AssertionError('opened with sidecar')):
+                            self.refused(self.capture, 'HANDOFF_CHANGED')
+                            self.refused(lambda: self.verify(captured), 'HANDOFF_CHANGED')
+                        self.assertEqual(io.facts(path.lstat()), before)
+                    finally:
+                        path.unlink()
+
+    def test_wrong_header_mode_refuses_before_immutable_sqlite_can_report_delete(self):
+        before = self.bytes()
+        other = 'delete' if journal.preferred() == 'wal' else 'wal'
+        with mock.patch.object(journal, 'preferred', return_value=other), \
+                mock.patch.object(sqlite3, 'connect', side_effect=AssertionError('wrong header accepted')):
+            self.refused(self.capture, 'HANDOFF_CHANGED')
+        self.assertEqual(self.bytes(), before)
+
+    def test_sidecar_appearing_at_last_close_is_refused_and_left_alone(self):
+        sidecar = Path(str(self.store.path) + '-shm')
+        connection = io.connection
+        closed = []
+        created = {}
+        @contextmanager
+        def at_close(*args, **kwargs):
+            with connection(*args, **kwargs) as db:
+                yield db
+            closed.append(True)
+            if len(closed) == 3:
+                sidecar.touch(mode=0o600, exist_ok=False)
+                created.update(io.facts(sidecar.lstat()))
+        with mock.patch.object(io, 'connection', side_effect=at_close):
+            self.refused(self.capture, 'HANDOFF_CHANGED')
+        self.assertEqual(len(closed), 3)
+        self.assertEqual(created['size'], 0)
+        self.assertEqual(io.facts(sidecar.lstat()), created)
+
+    def test_reader_arriving_during_walk_blocks_reacquisition_and_allows_retry(self):
+        walk = handoff._walk
+        with ExitStack() as readers:
+            def race(*args):
+                entries = walk(*args)
+                readers.enter_context(self.store._authority.shared())
+                return entries
+            with mock.patch.object(handoff, '_walk', side_effect=race):
+                self.assertTrue(self.refused(self.capture, 'AUTHORITY_BUSY').retryable)
+        self.verify(self.capture())
+
+    @unittest.skipUnless(journal.preferred() == 'wal', 'needs SQLite with the WAL reset fix')
+    def test_uncheckpointed_commit_is_not_ignored_or_checkpointed(self):
+        with closing(sqlite3.connect(self.store.path)) as db:
+            db.execute('PRAGMA wal_autocheckpoint=0')
+            with db:
+                db.execute("UPDATE actors SET enabled=0 WHERE id='fixture-owner'")
+            wal = Path(str(self.store.path) + '-wal')
+            self.assertGreater(wal.stat().st_size, 32)
+            before = self.bytes()
+            self.refused(self.capture, 'HANDOFF_CHANGED')
+            self.assertEqual(self.bytes(), before)
+
+    def test_stopped_read_requires_both_guards_and_releases_after_busy(self):
+        with self.store.runner_guard('other-handoff-runner'):
+            self.assertTrue(self.refused(self.capture, 'blocked_by_guard').retryable)
+        with self.store._authority.shared():
+            self.assertTrue(self.refused(self.capture, 'AUTHORITY_BUSY').retryable)
+        self.verify(self.capture())
+
+    def test_lost_runner_close_result_releases_authority_and_allows_same_process_retry(self):
+        runner = os.stat(str(self.store._authority.path) + '.runner.lock')
+        close = os.close
+        lost = []
+        def lose_result(fd):
+            match = os.path.samestat(os.fstat(fd), runner)
+            close(fd)
+            if match:
+                lost.append(fd)
+                raise OSError('lost runner close result')
+        with mock.patch.object(os, 'close', side_effect=lose_result):
+            self.refused(self.capture, 'HANDOFF_UNCONFIRMED')
+        self.assertEqual(len(lost), 1)
+        self.verify(self.capture())
+
     def test_whole_target_uid_family_refuses_declared_other_uid_on_actual_current_uid(self):
         target = 501 if os.getuid() != 501 else 502
         request = dict(self.request, target_uid=target); captured = self.capture(request)
@@ -123,7 +279,8 @@ class HandoffCase(unittest.TestCase):
         self.refused(lambda: self.verify(captured), 'HANDOFF_SNAPSHOT_MISMATCH')
 
     def test_wrong_actor_cannot_use_another_actors_capture(self):
-        self.refused(lambda: self.verify(self.capture(), actor='other'), 'HANDOFF_SNAPSHOT_MISMATCH')
+        captured = self.capture()
+        self.refused(lambda: self.verify(captured, actor='other'), 'HANDOFF_SNAPSHOT_MISMATCH')
 
     def test_internally_inconsistent_historical_uid_or_root_pair_is_not_a_capture(self):
         captured = self.capture()
@@ -151,7 +308,7 @@ class HandoffCase(unittest.TestCase):
         value.update(choice='Continue', revision=19); control.write_bytes(io.encode(value))
         io.write_record(operator/'home-thread.json', dict(home='/historical/private/home',thread='opaque-thread',
             plan_revision=23, control_revision=19, requires_adoption=True))
-        with sqlite3.connect(str(self.store.path)) as db:
+        with closing(sqlite3.connect(str(self.store.path))) as db:
             version = db.execute("SELECT version FROM workspaces WHERE id='private-work'").fetchone()[0]
         pin = {key:self.store.binding[key] for key in ('authority_id', 'authority_epoch')}
         added = self.store.command('fixture-owner', dict(v=1, instance_id=self.store.instance_id,
@@ -173,7 +330,7 @@ class HandoffCase(unittest.TestCase):
             expected={'authority':pin, 'execution_revision':1}, args={'desired':'stopped'}))
         self.assertEqual(stopped['status'], 'committed', stopped)
         def records():
-            with sqlite3.connect(str(self.store.path)) as db:
+            with closing(sqlite3.connect(str(self.store.path))) as db:
                 control = db.execute('SELECT value FROM metadata WHERE key=?', ('hosted_control.v1:'+actor,)).fetchone()[0]
                 plan = db.execute('SELECT plan,version,owner_id FROM hosted_seats WHERE id=?', (seat['id'],)).fetchone()
                 owner = db.execute('SELECT owner_id FROM workspaces WHERE id=?', ('private-work',)).fetchone()[0]
@@ -311,6 +468,7 @@ class HandoffCase(unittest.TestCase):
             if not changed: changed.append(True); self.new_write()
             return value
         with mock.patch.object(handoff, '_walk', side_effect=race): self.refused(self.capture, 'HANDOFF_CHANGED')
+        self.assertEqual(changed, [True])
 
     def test_named_root_replacement_discards_held_old_directory_observation(self):
         walk = handoff._walk; changed = []
@@ -342,9 +500,14 @@ class HandoffCase(unittest.TestCase):
                 self.refused(lambda:self.verify(changed))
 
     def test_disabled_actor_does_not_pass_normal_acceptance(self):
+        self.store.register_actor('operator', 'human', 'Other operator')
         captured=self.capture()
-        with sqlite3.connect(str(self.store.path)) as db:db.execute('UPDATE actors SET enabled=0 WHERE id=?',('fixture-owner',))
-        self.refused(lambda:self.verify(captured))
+        with closing(sqlite3.connect(str(self.store.path))) as db, db:
+            db.execute('UPDATE actors SET enabled=0 WHERE id=?', ('fixture-owner',))
+        self.refused(lambda: self.verify(captured), 'HANDOFF_ACTOR_UNAVAILABLE')
+        # A separate, enabled caller must still validate every profile actor.
+        self.refused(lambda: handoff.capture_handoff_inventory(self.store, 'operator', self.request),
+                     'HANDOFF_ACTOR_UNAVAILABLE')
 
     def test_changed_current_profile_bytes_and_binding_are_not_adopted(self):
         captured=self.capture();path=Path(self.staged['manifest_path']).parent/'fixture-owner.profile.json'

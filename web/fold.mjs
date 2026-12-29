@@ -48,8 +48,17 @@ export function show(fold, open) {
   const state = folds.get(fold), { line, card, item } = state;
   state.open = open;
   const ownNote = item.yours?.note === true;
-  line.hidden = ownNote;
-  card.hidden = !open && !ownNote; line.setAttribute('aria-expanded', String(open || ownNote));
+  line.hidden = ownNote || Boolean(state.chat);
+  card.hidden = !open && !ownNote && !state.chat; line.setAttribute('aria-expanded', String(!card.hidden));
+}
+
+// The outlined Chat bubble temporarily replaces a between-others line.
+// Preserve whether the reader opened the card before switching views.
+export function chatFold(entry, chat) {
+  const state = folds.get(entry);
+  if (!state || Boolean(state.chat) === chat) return;
+  state.chat = chat;
+  show(entry, state.open);
 }
 
 // The card a list entry shows: a fold's card, or the entry itself.

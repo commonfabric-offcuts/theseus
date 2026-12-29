@@ -105,6 +105,7 @@ export class OutcomeRail {
   }
   // The same list paints the Outcomes home, where links stay native.
   destination(link,item) {
+    link.dataset.workspaceId = item.id;
     const href = routeHref(this.target(item));
     if (this.host.closest?.('#rail')) railLink(link, href);
     else link.href = href;

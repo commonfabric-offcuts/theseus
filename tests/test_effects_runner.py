@@ -10,6 +10,7 @@ import signal
 import select
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ import unittest
 from unittest import mock
 
 from aim_next import Store
-from aim_next import broker_routes, wake_adapter
+from aim_next import broker_routes, journal, wake_adapter
 from aim_next.effects_watch import NativeWatch
 from aim_next.profile import ProfileError, load_profile, write_profile
 from aim_next.route_pins import RoutePinError
@@ -892,6 +893,13 @@ class EffectsRunnerCase(unittest.TestCase):
 
     def test_native_commit_hint_drives_one_actual_claim_before_reconciliation(self):
         api=self.api();self.clock_patch.stop()
+        if self.sql('PRAGMA journal_mode') == [('wal',)]:
+            # Require a wake before a checkpoint can write the main file,
+            # even if every other handle closes in the meantime.
+            reader = sqlite3.connect(self.path, isolation_level=None)
+            self.addCleanup(reader.close)
+            reader.execute('BEGIN')
+            reader.execute('SELECT * FROM metadata').fetchall()
         started=time.monotonic();failures=[];threads=[];watches=[]
         def write():
             try:self.create_topic()
@@ -925,6 +933,16 @@ class EffectsRunnerCase(unittest.TestCase):
         print(json.dumps(dict(native_commit_to_settlement_seconds=time.monotonic()-started,
                               events=self.trace)))
 
+    def require_reader_blocked_commit(self):
+        # A WAL reader cannot block COMMIT. Keep the rollback-journal
+        # retry and cleanup scenarios real on both supported runtimes.
+        if journal.preferred() == 'wal':
+            from aim_next.migrations import migrate
+            migrate(self.path, 'test-instance', self.binding, journal_mode='delete')
+            rollback = mock.patch.object(journal, 'preferred', return_value='delete')
+            rollback.start()
+            self.addCleanup(rollback.stop)
+
     def blocker(self, mode='writer'):
         code='''import sqlite3,sys
 db=sqlite3.connect(sys.argv[1],isolation_level=None,timeout=.25)
@@ -934,7 +952,7 @@ print('held',flush=True)
 sys.stdin.readline()
 db.rollback();db.close()
 '''
-        child=subprocess.Popen(['/usr/bin/python3','-I','-B','-c',code,str(self.path),mode],
+        child=subprocess.Popen([sys.executable,'-I','-B','-c',code,str(self.path),mode],
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         def release():
             if child.returncode is None:
@@ -957,6 +975,7 @@ db.rollback();db.close()
         self.assertEqual(self.sql('SELECT state FROM runner_state'),[('stopped',)])
 
     def test_real_busy_claim_commit_rolls_back_before_retry(self):
+        self.require_reader_blocked_commit()
         self.api();self.create_topic()
         calls=[];original=self.store.claim_wakes;releases=[]
         def claim(*args,**kwargs):
@@ -994,6 +1013,7 @@ db.rollback();db.close()
         self.assertEqual(self.sql('SELECT state FROM runner_state'),[('stopped',)])
 
     def test_hosted_write_retries_after_six_second_reader_lock_with_same_lease(self):
+        self.require_reader_blocked_commit()
         api = self.api()
         original = api.EffectsLoop._read
         observations = []
@@ -1084,6 +1104,7 @@ db.rollback();db.close()
             self.assertAlmostEqual(self.clock.elapsed, 2.5)
 
     def test_foreground_records_deferred_stop_after_host_closes_under_the_guard(self):
+        self.require_reader_blocked_commit()
         api = self.api()
         observed = []
 
@@ -1135,7 +1156,7 @@ except sqlite3.OperationalError:
 finally:db.close()
 '''
         def contender():
-            result=subprocess.run(['/usr/bin/python3','-I','-B','-c',code,str(self.path)],
+            result=subprocess.run([sys.executable,'-I','-B','-c',code,str(self.path)],
                 capture_output=True,text=True,timeout=3)
             self.assertEqual(result.returncode,0,result.stderr)
             return result.stdout.strip()
@@ -1176,7 +1197,9 @@ finally:db.close()
         self.assertEqual({n:signal.getsignal(n) for n in originals},originals)
 
     def _native_spill(self, commit):
-        # Every step waits on the event it needs, never on a timer: the writer
+        # In WAL the runner must finish a hinted read of the old snapshot
+        # before the writer may finish. A second hint must lead to a fresh
+        # schedule read after commit or rollback. In DELETE the writer
         # starts after the runner's first read, holds its spilled transaction
         # until the runner's own read is refused by it, and the runner is
         # stopped once it has read the finished transaction and has nothing
@@ -1189,10 +1212,11 @@ finally:db.close()
         # - a read is refused before the writer has started. Nothing writes
         #   beside the runner then (its own writes end before its reads
         #   begin), so the refusal is itself the fault: a lock left held, or
-        #   storage refused from its first call. The writer starts only on
-        #   the first ok read, so while such a refusal lasts no stop below is
-        #   reached: the loop reads on behind its backoff gate, and when its
-        #   lease is refused too it never renews;
+        #   storage refused from its first call. The writer needs a successful
+        #   first read. If storage also refuses renewals the loop could keep
+        #   retrying without reaching a later stop;
+        # - in WAL, the runner reaches renewal without going idle after the
+        #   startup health write, so the writer never started;
         # - the first read begun after the writer is done is refused (a lock
         #   outlived its transaction);
         # - the runner begins two lease renewals with no read begun between
@@ -1202,9 +1226,6 @@ finally:db.close()
         #   renews at most once before it reads. So a hint that never comes,
         #   or a backoff gate that never reopens, ends in this stop, measured
         #   by the runner's own lease cadence, not by a timer here.
-        # An ok read begun after the writer is done is success's stop: with no
-        # refusal before it (no lock held, as in WAL), it ends a test whose
-        # assertions then fail.
         api=self.api();self.clock_patch.stop()
         self.workspace()
         source=dict(kind='new_topic',id='spill-opening',workspace_id='w1')
@@ -1214,9 +1235,12 @@ finally:db.close()
         writing=threading.Event();at_commit=threading.Event();done=threading.Event()
         release=threading.Event();final=threading.Event()
         hints=[];reads=[];asked=[];errors=[];receipts=[];threads=[];spill_settings=[];locked=[]
+        wal = self.sql('PRAGMA journal_mode') == [('wal',)]
+        wal_sizes = []
         stops=[];quiet=[0]
         started=time.monotonic();original_connect=sqlite3.connect
         original_read=Store.runner_schedule;original_loop_read=api.EffectsLoop._read
+        original_wait = api.EffectsLoop._wait
         original_renew=Store.renew_runner
         def stop(reason):
             # Runs on the runner's own thread, so the stop is seen at its next step.
@@ -1225,26 +1249,33 @@ finally:db.close()
             # A reader that never waits: refused now only if the spill holds the lock.
             db=original_connect(str(self.path),isolation_level=None,timeout=0)
             try:
-                db.execute('SELECT count(*) FROM sqlite_master').fetchone();return 'readable'
+                if db.execute("SELECT name FROM sqlite_master WHERE name='fixture_spill_pages'").fetchone():
+                    return 'uncommitted schema visible'
+                return 'readable'
             except sqlite3.OperationalError as error:
                 return str(error)
             finally:db.close()
         class Spill(sqlite3.Connection):
             def commit(db):
                 # After Core releases its SAVEPOINT, force actual dirty-page
-                # eviction in this same uncommitted DELETE-journal transaction.
+                # eviction in this same uncommitted transaction.
                 # A large application value alone did not reliably spill.
                 db.execute('PRAGMA cache_spill=ON')
                 spill_settings.append({key:db.execute('PRAGMA '+key).fetchone()[0]
                     for key in ('journal_mode','cache_size','cache_spill')})
+                if wal:wal_sizes.append(Path(str(self.path)+'-wal').stat().st_size)
                 db.execute('CREATE TABLE fixture_spill_pages (value BLOB)')
                 for _ in range(64):db.execute('INSERT INTO fixture_spill_pages VALUES (zeroblob(4096))')
+                if wal:wal_sizes.append(Path(str(self.path)+'-wal').stat().st_size)
                 locked.append(probe())
                 at_commit.set()
-                # Held until the runner's read has been refused (or, if nothing
-                # spilled, at once, and the lock assertion below says so).
-                if locked[-1]=='readable':release.set()
-                release.wait()
+                if wal:
+                    if not release.wait(10):
+                        raise AssertionError('no hinted runner read while the WAL spill was held')
+                else:
+                    # A missing DELETE spill fails the lock check below.
+                    if locked[-1]=='readable':release.set()
+                    release.wait()
                 if commit:super().commit()
                 else:
                     db.rollback();raise RuntimeError('controlled spill rollback')
@@ -1260,32 +1291,68 @@ finally:db.close()
             except BaseException as error:
                 if commit or str(error)!='controlled spill rollback':errors.append(repr(error))
             finally:done.set()
+        def start_writer():
+            thread = threading.Thread(target=write, name='theseus-spill-writer')
+            threads.append(thread)
+            thread.start()
+        def loop_wait(loop, timeout):
+            # The first health sample writes immediately after the initial
+            # schedule read. Holding the WAL writer then would block the loop
+            # before it could service the hint that releases that writer.
+            # Wait for the recorded sample and drain any startup hints first.
+            if (wal and not threads and reads and timeout > 0
+                    and loop.machine_due > 0 and loop.dirty_at is None):
+                start_writer()
+                if not at_commit.wait(10):
+                    release.set()
+                    stop('the WAL writer never reached the spill')
+            return original_wait(loop, timeout)
         def loop_read(loop,hint):
             asked.append(hint);return original_loop_read(loop,hint)
         def renew(store,*args,**kwargs):
+            if wal and not threads:
+                stop('the runner never went idle after the startup health write')
             if at_commit.is_set():
                 quiet[0]+=1
                 if quiet[0]==2:stop('the runner renewed twice with no read while the writer was at COMMIT or done')
             return original_renew(store,*args,**kwargs)
+        def wal_schedule(store, routed, row):
+            # Observe the runner's own schedule transaction. A different
+            # connection can see a different snapshot.
+            next_due = store._next_due
+            def observe(db, *args, **kwargs):
+                due = next_due(db, *args, **kwargs)
+                row['snapshot'] = tuple(db.execute(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='fixture_spill_pages'),"
+                    " (SELECT count(*) FROM deliveries)").fetchone())
+                return due
+            with mock.patch.object(store, '_next_due', observe):
+                return original_read(store, routed)
         def read(store,routed):
             quiet[0]=0;after_done=done.is_set()
-            row=dict(hint=asked[-1] if asked else None,after_done=after_done)
+            row=dict(hint=asked[-1] if asked else None,after_done=after_done,hint_count=len(hints))
             try:
-                value=original_read(store,routed)
+                value=wal_schedule(store, routed, row) if wal else original_read(store,routed)
             except RunnerError as error:
                 reads.append(dict(row,at=time.monotonic()-started,status=error.code))
-                if error.code=='DATABASE_BUSY':release.set()
+                if wal:
+                    release.set()
+                    stop('the WAL schedule read was refused')
+                elif error.code=='DATABASE_BUSY':release.set()
                 if not threads:stop('a read was refused before the writer started')
                 if after_done:stop('a read begun after the writer was done was refused')
                 raise
             # An ok read after a refused one read the ended transaction: the
             # lock that refused the earlier read is held until the end. So did
             # an ok read begun after the writer was done.
-            if after_done or any(r['status']=='DATABASE_BUSY' for r in reads):final.set()
+            if after_done or (not wal and any(r['status']=='DATABASE_BUSY' for r in reads)):final.set()
             reads.append(dict(row,at=time.monotonic()-started,status='ok',due=value['next_due_ms']))
-            if not threads:
-                thread=threading.Thread(target=write,name='theseus-spill-writer')
-                threads.append(thread);thread.start()
+            if not wal and not threads:
+                start_writer()
+            elif wal and row['hint'] and hints and not release.is_set():
+                release.set()
+                if not done.wait(10):
+                    stop('the WAL writer did not finish after the runner read')
             return value
         class Watch(NativeWatch):
             def close(watch):
@@ -1307,6 +1374,7 @@ finally:db.close()
         try:
             with mock.patch.object(sqlite3,'connect',connect),mock.patch.object(Store,'runner_schedule',read), \
                     mock.patch.object(api.EffectsLoop,'_read',loop_read),mock.patch.object(Store,'renew_runner',renew), \
+                    mock.patch.object(api.EffectsLoop, '_wait', loop_wait), \
                     mock.patch.object(api,'NativeWatch',Watch):
                 result=api.run_foreground(self.profile_path,'spill-loop',self.map_path,
                     selected_executable=str(self.broker),emit=emit)
@@ -1318,11 +1386,28 @@ finally:db.close()
         self.assertFalse(errors)
         self.assertEqual(stops,[],'the runner was stopped because the behaviour under test did not happen')
         self.assertTrue(done.is_set());self.assertTrue(at_commit.is_set())
-        self.assertEqual(locked,['database is locked'],'the spill must hold the lock before COMMIT')
-        self.assertTrue(any(not row['writer_done'] for row in hints),
-                        'a genuine vnode write hint must precede transaction completion')
-        self.assertTrue(any(row['status']=='DATABASE_BUSY' and row['hint'] for row in reads),
-                        'real cache spill must block the read its write hint asked for')
+        if wal:
+            self.assertGreater(wal_sizes[1],wal_sizes[0],'the uncommitted spill must reach the WAL')
+            self.assertEqual(locked,['readable'],'a reader must see only the previous snapshot')
+            hinted = [r for r in reads if r['hint'] and r['hint_count'] and r['status']=='ok']
+            self.assertGreaterEqual(len(hinted), 2, 'need separate runner reads before and after release')
+            held, finished = hinted[:2]
+            self.assertFalse(held['after_done'])
+            self.assertTrue(hints[held['hint_count']-1]['at_commit'])
+            self.assertFalse(hints[held['hint_count']-1]['writer_done'])
+            self.assertEqual(held['snapshot'], (0, 0))
+            self.assertIsNone(held['due'])
+            self.assertTrue(finished['after_done'])
+            self.assertGreater(finished['hint_count'], held['hint_count'])
+            self.assertTrue(hints[finished['hint_count']-1]['writer_done'])
+            self.assertEqual(finished['snapshot'], (1, 1) if commit else (0, 0))
+            self.assertEqual(finished['due'] is not None, commit)
+        else:
+            self.assertEqual(locked,['database is locked'],'the spill must hold the lock before COMMIT')
+            self.assertTrue(any(not row['writer_done'] for row in hints),
+                            'a genuine vnode write hint must precede transaction completion')
+            self.assertTrue(any(row['status']=='DATABASE_BUSY' and row['hint'] for row in reads),
+                            'real cache spill must block the read its write hint asked for')
         self.assertTrue(final.is_set(),'the runner must read the finished transaction')
         self.assertEqual(result['status'],'stopped')
         expected=[('accepted',)] if commit else []
@@ -1827,7 +1912,7 @@ with mock.patch.object(Store,'view',side_effect=OSError('fixture storage-stage f
 sys.exit(result)
 """
         expected=dict(broker_routes.profile_binding(self.profile),actor_id='agent-a')
-        completed=subprocess.run(['/usr/bin/python3','-I','-X','pycache_prefix='+sys.pycache_prefix+'/broker-child',
+        completed=subprocess.run([sys.executable,'-I','-X','pycache_prefix='+sys.pycache_prefix+'/broker-child',
             '-c',source,root,str(self.root/'agent-a.config'),str(report),str(rpc),json.dumps(expected)],
             stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=5)
         self.assertEqual(completed.returncode,1,completed.stderr.decode())

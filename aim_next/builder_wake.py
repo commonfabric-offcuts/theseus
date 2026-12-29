@@ -455,7 +455,7 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
             due = max(due, assignment_ms) + QUIET_MS
         # A refused or expired dispatch did not necessarily start a turn.
         # Its exact native start is reconciled before another is sent.
-        if previous and previous["source"] == ended["source"]:
+        if previous and previous["source"] == ended["source"] and not previous.get("checks_superseded"):
             finished = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
                                   (previous["attempt"],)).fetchone()
             if finished is not None:
@@ -481,15 +481,25 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
         next_offer = _next_offer(store, db, actor)
         if next_offer is not None:
             selected[actor] = next_offer
-    check = checks_watch.ready(store, db, actors)
-    if check and selected.get(check["actor"], {}).get("notice", {}).get("kind") != "restart":
-        previous = queue_wake._record(db, CLAIM + check["actor"])
-        if previous and previous["source"] == check["source"]:
-            failed = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
-                                (previous["attempt"],)).fetchone()
-            if failed:
-                check["due"] = max(check["due"], failed["finished_ms"] + delivery.REWAKE_MS)
-        selected[check["actor"]] = check
+    for check in checks_watch.ready(store, db, actors):
+        actor = check["actor"]
+        existing = selected.get(actor)
+        batch = checks_watch.results(check["notice"])
+        previous = queue_wake._record(db, CLAIM + actor)
+        # Taking over an older watch can change the first result. A retry
+        # must still wait for any failed result carried in this notice.
+        if previous and not previous.get("checks_superseded") and checks_watch.overlaps(
+                batch, checks_watch.results(previous["notice"]), previous["source"]):
+            finished = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
+                                  (previous["attempt"],)).fetchone()
+            if finished:
+                check["due"] = max(check["due"], finished["finished_ms"] + delivery.REWAKE_MS)
+        if existing and existing["notice"]["kind"] == "restart":
+            # Keep the interrupted turn's identity, release gate and retry delay.
+            existing["notice"]["additional_checks"] = batch
+            existing["due"] = max(existing["due"], check["due"])
+        else:
+            selected[actor] = check
     return sorted(selected.values(), key=lambda offer: (offer["due"], offer["actor"]))
 
 
@@ -511,6 +521,21 @@ def selected_claim(db, actor, token):
     return claim if claim and claim["token"] == token else None
 
 
+def supersede_recovered_checks(db, claim, pending):
+    """The replacement cannot send a batch containing an already recovered result."""
+    batch = checks_watch.results(claim["notice"])
+    if not batch:
+        return False
+    source = pending["wake_source"]
+    prior = pending.get("wake_checks", ())
+    if claim["source"] != source and not checks_watch.overlaps(batch, prior, source):
+        return False
+    # An unsent replacement imposes no retry delay, even if its lease
+    # expires before the host settles it. Keep its source for validation.
+    queue_wake._save(db, CLAIM + claim["actor"], dict(claim, checks_superseded=True))
+    return True
+
+
 def start_status(store, db, actor, token, now):
     claim = selected_claim(db, actor, token)
     if not claim:
@@ -521,6 +546,8 @@ def start_status(store, db, actor, token, now):
         # the old runner's open turn. Give that newly known continuation
         # the fresh start, with the original inbox work carried along.
         return "restart_pending" if offers(store, db, store._runner_state(db), (actor,), now) else "current"
+    if claim.get("checks_superseded"):
+        return "stale"
     state = store._runner_state(db)
     current = offers(store, db, state, (actor,), now)
     # A verified release can arrive while native start is being prepared.
@@ -529,7 +556,11 @@ def start_status(store, db, actor, token, now):
     # current only while it names the same eligible item in the same outcome.
     work_fields = (("kind", "workspace", "next_item", "reason") if claim["notice"]["kind"] in ("ship", "handoff")
                    else ("kind", "item", "topic", "with_deliveries", "reason"))
+    # More results can arrive while preparing the turn. Never send a result
+    # that has since settled or whose coordinator lost authority.
+    captured = checks_watch.results(claim["notice"])
     matches = any(offer["source"] == claim["source"] and offer["piece"] == claim["piece"] and
+                  checks_watch.still_ready(captured, offer["notice"]) and
                   all(offer["notice"].get(key) == claim["notice"].get(key) for key in work_fields) for offer in current)
     return "current" if matches else "stale"
 
@@ -565,9 +596,11 @@ def consume_superseded(db, actor, token):
                            (SUPERSEDED + actor, json.dumps(token))).rowcount)
 
 
-def record_delivery(db, actor, source, attempt, kind=None):
+def record_delivery(db, actor, source, attempt, kind=None, checks=()):
     if isinstance(source, str) and source.startswith(checks_watch.SOURCE):
-        return checks_watch.record_delivery(db, actor, source, attempt)
+        return checks_watch.record_delivery(db, actor, source, attempt, checks)
+    if checks:
+        checks_watch.record_delivery(db, actor, source, attempt, checks)
     next_item = _next_identity(source)
     if next_item is not None:
         workspace, event, number = next_item
@@ -635,4 +668,5 @@ def record_delivery(db, actor, source, attempt, kind=None):
 def record_hand(db, actor, token):
     claim = selected_claim(db, actor, token)
     if claim:
-        record_delivery(db, actor, claim["source"], claim["attempt"], claim["notice"]["kind"])
+        record_delivery(db, actor, claim["source"], claim["attempt"], claim["notice"]["kind"],
+                        checks_watch.results(claim["notice"]))

@@ -16,12 +16,20 @@ from aim_next.web_build import load
 from item_783_builds import Builds783, hashes783
 
 
-def qualify(build):
+def qualify(build, phase="restored"):
     reply = build.files["reply-stacks.mjs"]
     css = build.files["stack-look.css"]
-    assert b"...(p.cover ? [p.cover] : []), head," in reply, "order"
-    assert b"background:var(--stack-folder);box-shadow:var(--stack-cover-inset)" in css, "folder/inset"
-    assert css.count(b"--stack-cover-inset:inset") == 2, "both themes"
+    if phase in ("original", "flat"):
+        # The frozen flat Build already had the right order, but used the folder color.
+        assert b"...(p.cover ? [p.cover] : []), head," in reply, "order"
+    else:
+        slot = reply.find(b"...(coverSlot ? [coverSlot] : []),")
+        head = reply.find(b"...(headEcho ? [headEcho] : []), head,")
+        assert 0 <= slot < head, "order"
+    panel = css.partition(b".reply-stack > .dossier-cover {")[2].partition(b"}")[0]
+    assert b"--panel: #090b0b;" in panel and b"background: var(--panel);" in panel, "panel"
+    assert b"--line: #252d2c;" in panel and b"border: 1px solid var(--line);" in panel, "line"
+    assert b"box-shadow: none;" in panel, "shadow"
 
 
 def main(phase):
@@ -38,8 +46,11 @@ def main(phase):
         else:
             assert server.build.stamp != candidate.stamp, "actual differing Build applied"
             try:
-                qualify(server.build)
+                qualify(server.build, phase)
             except AssertionError as error:
+                expected = {"original": "order", "flat": "panel", "wrong-order": "order",
+                            "wrong-background": "panel", "wrong-border": "line", "outer-shadow": "shadow"}
+                assert str(error) == expected[phase], (phase, error)
                 receipt["caught"] = str(error)
             else:
                 raise AssertionError("source control failed to catch " + phase)

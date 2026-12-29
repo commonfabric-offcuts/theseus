@@ -39,7 +39,8 @@ function fixture(count = 3) {
     crypto: { randomUUID: () => 'operation-' + ++operations }, api: { command: async envelope => {
       envelopes.push(envelope);
       const answer = await receipt;
-      return !answer?.result ? answer : { ...answer, result: { seen_revisions: envelope.args.seen_revisions, ...answer.result } };
+      return !answer?.result ? answer : { instance_id: envelope.instance_id, kind: envelope.kind,
+        operation_id: envelope.operation_id, ...answer, result: { ...envelope.args, ...envelope.target, ...answer.result } };
     } },
     IntersectionObserver: class { constructor(callback, options) { this.callback = callback; this.options = options; this.targets = new Set(); observers.push(this); }
       observe(entry) { this.targets.add(entry); } unobserve(entry) { this.targets.delete(entry); } disconnect() { this.targets.clear(); } },
@@ -280,6 +281,62 @@ test('1263 repeated actual window retirement bounds candidate and observer refer
     assert.equal(f.context.seenEntries.size, 0); assert.equal(f.context.halfShown.size, 0);
     assert.ok(f.observers.every(observer => observer.targets.size === 2));
     assert.equal(f.records.size, 2); assert.equal(f.entries.size, 2);
+  }
+});
+
+test('1829 a partial receipt settles only its matching words and a subsequent sighting can still confirm the edit', async () => {
+  const f = fixture(2);
+  const views = new TopicViews({ instanceId: 'fixture1263', topicId: 't', reader: 'viewer', paint() {}, invalidate() {} });
+  views.dossierPaging = {};
+  views.messages = f.records;
+  for (const item of f.records.values()) item.unread = true;
+  f.context.feedOf = () => ({ updateReading() {} });
+  f.context.views = views;
+  const gate = deferred();
+  f.receipt(gate.promise);
+  f.half(f.nodes);
+  await f.flush();
+  assert.deepEqual(f.envelopes[0].args.seen_revisions, { m1: 1, m2: 1 });
+  f.records.get('m2').revision = 2;
+  gate.resolve({ recorded: true, status: 'committed', result: { acknowledged: 1, seen_revisions: { m1: 1 } } });
+  await f.flush();
+  assert.deepEqual([...views.dossierSeen], [['m1', 1]]);
+  assert.deepEqual(f.context.readThrough.topics.get('t').confirmed.map(([a, b]) => [a, b]), [[1, 1]]);
+  f.nodes[1].face.revision = 2;
+  f.receipt({ recorded: true, status: 'committed', result: { acknowledged: 1 } });
+  f.actions.noteRead();
+  await f.flush();
+  assert.equal(f.envelopes[1].args.seen_revisions.m2, 2);
+  assert.equal(views.dossierSeen.get('m2'), 2);
+});
+
+test('1829 stale identity, unrelated receipts and higher boundaries cannot settle the visible message', async () => {
+  for (const wrong of [{ instance_id: 'another' }, { kind: 'topic.update' }, { operation_id: 'later' },
+    { recorded: false }, { status: 'unknown' }, { error: { code: 'FORBIDDEN' } }, { result: { topic_id: 'elsewhere' } },
+    { result: { from_seq: 0 } }, { result: { seq: 2 } }, { result: { seen_revisions: null } },
+    { result: { seen_revisions: { other: 1 } } }, { result: { seen_revisions: { m1: 2 } } },
+    'actor', 'authority_id', 'authority_epoch', 'retired', 'access']) {
+    const f = fixture(1), gate = deferred();
+    const views = new TopicViews({ instanceId: 'fixture1263', topicId: 't', reader: 'viewer', paint() {}, invalidate() {} });
+    views.dossierPaging = {};
+    views.messages = f.records;
+    f.context.feedOf = () => ({ updateReading() {} });
+    f.records.get('m1').unread = true;
+    f.context.views = views;
+    f.receipt(gate.promise);
+    f.half(f.nodes);
+    await f.flush();
+    assert.equal(f.envelopes.length, 1);
+    const b = f.context.bootstrap;
+    if (wrong === 'actor') b.actor = 'other';
+    if (wrong === 'authority_id' || wrong === 'authority_epoch') b.authority[wrong] = 'new';
+    if (wrong === 'retired') f.context.retired = true;
+    if (wrong === 'access') ++f.context.listAccessEpoch;
+    gate.resolve({ recorded: true, status: 'committed', result: { acknowledged: 1 },
+      ...(typeof wrong === 'object' ? wrong : {}) });
+    await f.flush();
+    assert.equal(views.dossierSeen.size, 0, JSON.stringify(wrong));
+    assert.equal(f.context.readThrough.topics.get('t').confirmed.length, 0, JSON.stringify(wrong));
   }
 });
 
