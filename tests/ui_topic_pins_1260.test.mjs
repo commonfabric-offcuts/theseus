@@ -1139,3 +1139,137 @@ test('1665 alias Unpin shares the strip request and notice, and Undo uses the ne
   await notices[0].querySelector('button').onclick();
   assert.deepEqual(writes.at(-1), [8, true]);
 });
+
+test('2077 only affected arrivals and private delivery or mark changes schedule a pin read', async t => {
+  const { pins } = setup(t, [source('pinned')]);
+  await pins.start();
+  assert.ok(pins.watchMessages());
+  for (const item of [
+    { resource_kind: 'file_carriers', resource_id: 'another' },
+    { resource_kind: 'edit_session', resource_id: 'different' },
+    { resource_kind: 'reaction', resource_id: 'different', pin_hit: false },
+    { resource_kind: 'delivery', resource_id: 'd1', version: 1, pin_hit: false },
+    { resource_kind: 'delivery', resource_id: 'd1', version: 2, pin_hit: false },
+    { resource_kind: 'mark', resource_id: 'other', topic_id: topic, pin_hit: false },
+    { resource_kind: 'acts', resource_id: topic, pin_hit: false },
+    { resource_kind: 'delivery', resource_id: 'd2', topic_id: 'another', pin_hit: true },
+    { resource_kind: 'topic', resource_id: topic },
+    { resource_kind: 'waiting', resource_id: topic },
+    { resource_kind: 'whisper', resource_id: topic },
+    { resource_kind: 'workspace', resource_id: 'another' },
+  ]) pins.changed(item);
+  pins.arrived([{ id: 'elsewhere', stack_position: { root_id: 'other' } }]);
+  assert.ok(!pins.timer);
+  for (const kind of ['delivery', 'mark', 'question', 'acts', 'reaction']) {
+    pins.changed({ resource_kind: kind, resource_id: kind === 'acts' ? topic : 'off-page', pin_hit: true });
+    assert.ok(pins.timer);
+    clearTimeout(pins.timer);
+    pins.timer = null;
+  }
+  pins.arrived([{ id: 'own-reply', stack_position: { root_id: 'pinned' } }]);
+  assert.ok(pins.timer);
+});
+
+test('2077 an older summary cannot restore a masked rail after a move or access change', async t => {
+  const { pins } = setup(t, [source('one')]);
+  const updates = [];
+  pins.rail = { update: items => updates.push(items.map(pin => pin.id)), mask: () => updates.push('masked'), clear() {} };
+  await pins.start();
+  const original = pins.read;
+  for (const kind of ['participation', 'dossier_move']) {
+    let complete;
+    pins.read = () => new Promise(resolve => { complete = resolve; });
+    const stale = pins.refresh();
+    pins.changed({ resource_kind: kind, resource_id: topic });
+    assert.equal(updates.at(-1), 'masked');
+    complete({ instance_id: instance, topic_id: topic, pins: [source('older')] });
+    assert.equal(await stale, false);
+    assert.equal(updates.at(-1), 'masked');
+    clearTimeout(pins.timer);
+    pins.timer = null;
+    pins.read = original;
+    await pins.refresh();
+    assert.deepEqual(updates.at(-1), ['one']);
+  }
+});
+
+test('2077 an overflow rail action targets its original identity only while both pins are current', async t => {
+  const { pins, host, calls } = setup(t, Array.from({ length: 8 }, (_, i) => source(String(i))));
+  await pins.start();
+  const row = [...pins.rows.values()].at(-1);
+  assert.equal(row.host.hidden, true);
+  const opening = source(row.pin.id, { kind: 'message' });
+  pins.rows.set(JSON.stringify([opening.id, 'message', null]), { pin: opening });
+  let actions, active = true;
+  pins.openMenu = ({ items }) => { actions = items; };
+  pins.railMenu(row.pin, host, null, { opening, open() {}, current: () => active });
+  assert.deepEqual(actions.slice(-2).map(item => item.label), ['Unpin dossier', 'Unpin message']);
+  active = false;
+  for (const item of actions.slice(-2)) await item.act();
+  assert.equal(calls.length, 1);
+  pins.rows.delete(JSON.stringify([opening.id, 'message', null]));
+  active = true;
+  await actions.at(-1).act();
+  assert.equal(calls.length, 1);
+});
+
+test('2077 a removal during the first read discards stale rows and schedules a replacement', async t => {
+  const { pins, calls } = setup(t, [source('survivor')]);
+  const read = pins.read;
+  let finish;
+  pins.read = () => new Promise(resolve => { finish = resolve; });
+  const first = pins.start();
+  pins.changed({ resource_kind: 'removal', resource_id: 'gone' });
+  pins.read = read;
+  finish({ instance_id: instance, topic_id: topic, pins: [source('gone')] });
+  assert.equal(await first, false);
+  assert.equal(pins.rows.size, 0);
+  await new Promise(resolve => setTimeout(resolve, 220));
+  assert.equal(calls.length, 1);
+  assert.deepEqual([...pins.rows.values()].map(row => row.pin.id), ['survivor']);
+});
+
+test('2077 a masked read can be retried and a refusal clears both surfaces', async t => {
+  const { RailPins } = await import('../web/rail-pins.mjs');
+  const { pins, items } = setup(t, [source('old')]);
+  const doc = pins.doc, create = doc.createElement;
+  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc, style: {} });
+  const rail = pins.rail = new RailPins({ doc, current: pins.current, changed() {} });
+  await pins.start();
+  assert.equal(rail.items[0].pin.id, 'old');
+  const read = pins.read;
+  pins.changed({ resource_kind: 'withdrawal', resource_id: 'old' });
+  assert.equal(rail.rows.size, 0);
+  clearTimeout(pins.timer);
+  pins.timer = null;
+  pins.read = async () => { throw new TypeError('Offline'); };
+  assert.equal(await pins.refresh(), false);
+  assert.equal(rail.list.children.length, 0);
+  assert.equal(rail.more.textContent, 'Pinned rows did not load. Try again.');
+  assert.equal(rail.more.hidden, false);
+  items.clear();
+  items.set('current', source('current'));
+  pins.read = read;
+  assert.ok(await rail.more.onclick());
+  assert.equal(rail.items[0].pin.id, 'current');
+  assert.equal(rail.more.hidden, true);
+  pins.read = async () => ({ error: { code: 'FORBIDDEN' } });
+  await pins.refresh();
+  assert.equal(rail.section.hidden, true);
+  assert.equal(rail.rows.size, 0);
+  assert.equal(pins.rows.size, 0);
+  assert.ok(pins.abort.signal.aborted);
+});
+
+test('2077 a hidden attachment can return on its own edit closing without watching unrelated drafts', async t => {
+  const { pins } = setup(t);
+  const read = pins.read;
+  pins.read = async (...args) => ({ ...await read(...args), has_attachment_pins: true });
+  await pins.start();
+  assert.ok(pins.watchMessages());
+  pins.changed({ resource_kind: 'edit_session', resource_id: 'other', pin_hit: false });
+  pins.changed({ resource_kind: 'file_carriers', resource_id: 'other-topic' });
+  assert.ok(!pins.timer);
+  pins.changed({ resource_kind: 'edit_session', resource_id: 'carrier', pin_hit: true });
+  assert.ok(pins.timer);
+});

@@ -550,19 +550,41 @@ uses the item ID, a wiki pin uses the wiki page ID (`kp-…`) and a Link pin
 uses the original sequence as a decimal string. All other pins use the message ID. Picture and file pins also keep `attachment_id` so two files
 on one message pin independently.
 
-`rail_pins {limit?, cursor?}` gives the signed-in person their pinned
-dossiers and messages across readable topics and Conversations. It returns
-`items`, the visible `total` and `next_cursor`. The rail starts with eight.
-Show all reads larger pages. Restart from the beginning if the visible pin
-set changes between pages. Newest pin comes first. Ties use topic ID and
-then reverse saved order. Replies do not change this order.
+The Pinned section of the right rail uses the same `topic_pins` response
+as the Feed. It lists only visible, local dossiers and messages in the open
+topic or Conversation. It disappears on an empty list or when the reader
+leaves the topic. The first eight rows are ordered by decreasing `pinned_ms`,
+with ties in reverse saved order. Show all expands the verified list locally.
 
-Each row has `topic_id`, `topic_title`, `kind`, `id`, `pinned_ms`, `root_id`
-and `title`. Message rows include `author_name` and open the exact message.
-Dossiers include `unread`, `oldest_unread` and the open list’s `waits` and
-optional `wait_counts`. Open the first unread message or the root when read.
-The rail omits moved targets, inaccessible messages and trashed dossiers
-from both rows and totals. The topic strip still owns unpinning and restore.
+Each row shows the author and first words or dossier name on one line.
+Dossiers include `author_name`, `unread`, `waits` and optional `wait_counts`
+using the same rules as the open list. Opening one checks the current first
+unread message and falls back to the root. Message pins open the exact card.
+If both a dossier and its opening card are pinned, the later pin places the
+row and the dossier supplies its marks. A pinned reply keeps a separate row.
+Right-click offers Unpin on a single pin, or Unpin dossier and Unpin message
+for the pair. Each uses its own saved kind and ID and supports Undo.
+
+An actor `changes` read or actor window may include `pin_topic` for this
+reader's open topic. Core can then attach a boolean `pin_hit` to message,
+delivery and act changes. It checks current topic access and visible roots
+without adding message IDs to delivery keys. This includes acknowledgements
+from `topic.read_through`, even for unloaded replies. Reactions carry the
+same signal because adding or removing a thumb can answer or reopen an Ask.
+A private `has_attachment_pins` flag keeps edit notifications active while
+an edit temporarily hides the last pinned attachment. An edit session
+matches only the saved carrier. The Feed's live page
+identifies new replies without deliveries. A generic topic version alone
+does not refresh pins. A move or access change masks the old controls until
+the topic confirms its contents again.
+
+When several saved dossier pins share a root after a join, the root's
+own Unpin comes first. The menu names each other saved dossier using
+`joined_title`. Removing one leaves the others intact after a split.
+
+The older `rail_pins {limit?, cursor?}` view remains available to existing
+clients. It pages across readable topics and Conversations and returns
+`items`, `total` and `next_cursor`. The web rail no longer calls it.
 
 Unnamed dossiers and covers use the first readable line of the opening card
 as their title. A table line uses the words from its cells.

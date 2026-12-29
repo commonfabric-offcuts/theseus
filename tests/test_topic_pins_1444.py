@@ -102,6 +102,20 @@ class PicturePagePinsCase(ReaderCase):
             self.committed(self.picture(self.root))
         self.assertEqual([p["attachment_id"] for p in self.pins()], ["photo"])
 
+    def test_edit_session_signal_targets_only_the_saved_carrier_even_while_held(self):
+        self.committed(self.file_pin(self.root, "photo"))
+        other = self.post("Notes")
+        scope = {"kind": "actor", "id": "owner"}
+        for action in ("open", "close"):
+            cursor = self.store.view("owner", "changes", {"scope": scope})["checkpoint"]
+            for mid in (other, self.root):
+                self.committed(self.command("message.edit_" + action, {"holder": "writer"}, {"message_id": mid}))
+            summary = self.store.view("owner", "topic_pins", {"topic_id": "t1"})
+            self.assertTrue(summary["has_attachment_pins"])
+            self.assertEqual(len(summary["pins"]), int(action == "close"))
+            page = self.store.view("owner", "changes", {"scope": scope, "cursor": cursor, "pin_topic": "t1"})
+            self.assertEqual([i["pin_hit"] for i in page["items"] if i["resource_kind"] == "edit_session"], [False, True])
+
     def test_file_pin_kind_is_part_of_identity_and_requires_saved_attachment_id(self):
         self.committed(self.picture(self.root))
         self.committed(self.file_pin(self.root, "photo"))

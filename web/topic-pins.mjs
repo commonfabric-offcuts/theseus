@@ -73,7 +73,7 @@ const replyCount = count => (count ?? 0) + (count === 1 ? ' reply' : ' replies')
 const footerText = count => (count > 0 ? replyCount(count) + ' · ' : '') + 'Open in topic ›';
 const topicChanges = new Set(['acts', 'topic', 'dossier_move', 'whisper', 'source_cover']);
 const summaryChanges = new Set([...topicChanges, 'delivery', 'mark', 'edit', 'removal', 'withdrawal',
-  'memory', 'workspace', 'file_carriers', 'edit_session']);
+  'memory', 'workspace', 'file_carriers', 'edit_session', 'reaction']);
 const lostContent = new Set(['whisper', 'removal', 'withdrawal', 'dossier_move']);
 const panelChanges = new Set([...lostContent, ...topicChanges, 'edit', 'message_design', 'question', 'answered_in']);
 
@@ -104,7 +104,6 @@ export class TopicPins {
     // without emitting a change key. Coalesce tab, window and history returns.
     const onReturn = () => {
       if (this.doc.visibilityState !== 'visible') return;
-      this.railChanged?.();
       this.schedule(true);
     };
     const options = { signal: this.abort.signal };
@@ -141,6 +140,7 @@ export class TopicPins {
 
   dispose({ retiring = false } = {}) {
     this.closeMenu();
+    this.rail?.clear();
     this.abort.abort();
     for (const dismiss of this.pinNotices.values()) dismiss();
     this.pinNotices.clear();
@@ -179,13 +179,24 @@ export class TopicPins {
         [...this.rows.values()].some(row => row.pin.kind === 'link'))) this.schedule(true);
   }
 
+  watchMessages() {
+    return this.hasTrashedPins || this.hasAttachmentPins || [...this.rows.values()].some(({ pin }) => pin.root_id);
+  }
+
+  // A topic version alone says nothing about which stack changed. The
+  // existing live page also covers our own posts, which have no delivery.
+  arrived(items) {
+    const roots = new Set(items.map(item => item.stack_position?.root_id ?? item.reply_to ?? item.id));
+    for (const row of this.rows.values()) {
+      if (!roots.has(row.pin.root_id)) continue;
+      if (row.open) row.refreshPanel = true;
+      this.schedule();
+    }
+  }
+
   // No item means the changes cursor expired. Recheck every open panel.
   changed(item) {
     const kind = item?.resource_kind;
-    // Check the cross-topic rail before filtering this feed's own strip.
-    const lost = !item || lostContent.has(kind) || kind === 'workspace' || kind === 'participation';
-    if (lost || summaryChanges.has(kind) || panelChanges.has(kind) || kind === 'waiting')
-      this.railChanged?.(lost, kind);
     // Core projects a workspace page change onto the actor cursor as
     // linked_knowledge, identifying the outcome instead of the page.
     if (item?.resource_kind === 'knowledge_page' || item?.resource_kind === 'linked_knowledge') {
@@ -204,12 +215,26 @@ export class TopicPins {
       if ([...this.rows.values()].some(row => row.pin.kind === 'link')) this.schedule();
       return;
     }
-    if (item && !summaryChanges.has(item.resource_kind) && !panelChanges.has(item.resource_kind)) return;
+    if (item && !summaryChanges.has(kind) && !panelChanges.has(kind) && kind !== 'participation') return;
+    if (kind === 'workspace' && item.resource_id !== this.workspaceId ||
+        kind === 'participation' && item.resource_id !== this.topicId) return;
+    if (kind === 'topic' || kind === 'whisper') return; // arrived() handles the actual messages.
+    if (kind === 'file_carriers' && (item.resource_id !== this.topicId || !this.hasAttachmentPins)) return;
+    if (kind === 'edit_session' && !this.hasAttachmentPins && !this.loading) return;
+    if (kind === 'source_cover' && ![...this.rows.values()].some(({ pin }) => pin.kind === 'cover')) return;
+    if (item?.topic_id && item.topic_id !== this.topicId) return;
+    if (item?.pin_hit === false && ![...this.rows.values()].some(({ pin, items }) =>
+      pin.id === item.resource_id || pin.root_id === item.resource_id || items?.has(item.resource_id))) return;
     if (item && topicChanges.has(item.resource_kind) && item.resource_id !== this.topicId) {
       // A second move names the previous and new topics, not the original one.
       if (item.resource_kind === 'dossier_move' && [...this.rows.values()].some(({ pin }) =>
         attachmentPin(pin.kind) && pin.moved && pin.destination?.id === item.resource_id)) this.schedule();
       return;
+    }
+    if (!item || lostContent.has(kind) || kind === 'workspace' || kind === 'participation') {
+      this.rail?.mask();
+      if (this.menuState?.rail) this.closeMenu();
+      this.accessEpoch = (this.accessEpoch ?? 0) + 1;
     }
     for (const row of this.rows.values()) {
       // A page revision or attachment key in the summary owns its preview.
@@ -239,7 +264,7 @@ export class TopicPins {
     }
     // A page can return from Trash or the last attachment from an edit hold.
     const wikiWorkspace = item?.resource_kind === 'workspace' && item.resource_id === this.workspaceId && this.wikiPages.size > 0;
-    this.schedule(!item || wikiWorkspace || item.resource_kind === 'memory' || item.resource_kind === 'edit_session');
+    this.schedule(this.loading != null || !item || wikiWorkspace || item.resource_kind === 'memory' || item.resource_kind === 'edit_session');
   }
 
   async view(name, args, readClass, current = this.current) {
@@ -254,11 +279,13 @@ export class TopicPins {
   refresh() {
     if (!this.current() || !this.started || this.abort.signal.aborted) return;
     if (this.loading) { this.readAgain = true; return this.loading; }
+    const epoch = this.accessEpoch;
     this.loading = this.view('topic_pins', {}, 'background').then(answer => {
       // A move can retire the page after view resolves but before this turn.
-      if (!answer || this.abort.signal.aborted || !this.current()) return false;
+      if (!answer || epoch !== this.accessEpoch || this.abort.signal.aborted || !this.current()) return false;
       if (!Array.isArray(answer.pins)) throw Error('Pins could not be read.');
       this.hasTrashedPins = answer.has_trashed_pins === true;
+      this.hasAttachmentPins = answer.has_attachment_pins === true || answer.pins.some(pin => attachmentPin(pin.kind));
       const focus = this.doc.activeElement;
       const before = [...this.rows.values()].filter(row => !row.host.hidden);
       const focused = before.findIndex(row => row.host.contains(focus));
@@ -278,6 +305,8 @@ export class TopicPins {
         if (next.size) this.focusPin([...next.values()].at(-1));
         else this.focusFeed?.();
       }
+      this.rail?.update(answer.pins);
+      if (this.menuState?.rail && !this.menuState.current()) this.closeMenu();
       this.pinsChanged?.();
       for (const row of next.values()) if (row.open && row.refreshPanel) {
         row.refreshPanel = false;
@@ -288,6 +317,10 @@ export class TopicPins {
     }).catch(error => {
       if (this.abort.signal.aborted || !this.current()) return false;
       if (['forbidden', 'authority', 'resync'].includes(readFailure(error).kind)) this.dispose();
+      else if (epoch === this.accessEpoch) {
+        this.rail?.interrupted(() => this.refresh());
+        if (this.menuState?.rail) this.closeMenu();
+      }
       return false;
     }).finally(() => {
       this.loading = null;
@@ -399,7 +432,6 @@ export class TopicPins {
       // row can also disappear before the write is confirmed.
       if (!pinned) this.remember(pin, false);
       if (!this.current() || this.abort.signal.aborted) return;
-      if (pin.kind === 'dossier' || pin.kind === 'message') this.railChanged?.();
       await this.loading;
       if (pin.kind === 'page' && !pinned) this.workspacePages.delete(pin.id);
       if (pin.kind === 'wiki_page' && !this.abort.signal.aborted) {
@@ -577,7 +609,7 @@ export class TopicPins {
       if (row.heading) row.heading.textContent = row.fullTitle || (pin.kind === 'picture' && !pin.moved ? panelPicture(pin).title : row.title.textContent);
       row.unread.textContent = pin.unread > 0 ? pin.unread + ' new' : '';
       row.unread.hidden = !(pin.unread > 0);
-      if (this.menuState?.row === row && (!show || !this.menuState.current())) this.closeMenu(row);
+      if (this.menuState?.row === row && ((!show && !this.menuState.rail) || !this.menuState.current())) this.closeMenu(row);
       if (row.sheet) {
         row.sheetTitle.textContent = pin.title;
         row.excerpt.textContent = pin.excerpt ?? '';
@@ -750,8 +782,18 @@ export class TopicPins {
     return position?.root_id === pin.root_id && !position.trashed && !(position.below && position.aside_done) ? item : null;
   }
 
-  menu(row, anchor, at) {
-    if (!this.available(row)) return;
+  railMenu(pin, anchor, at, rail) {
+    const row = this.rows.get(pinKey(pin));
+    if (row) this.menu(row, anchor, at, rail);
+  }
+
+  menu(row, anchor, at, rail) {
+    // A row in the rail may be under Show all in the Feed. Check both
+    // saved identities again at activation, even if the menu stayed open.
+    const available = () => rail ? this.current() && !this.abort.signal.aborted && rail.current() &&
+      this.rows.get(pinKey(row.pin)) === row && !row.pin.moved &&
+      (!rail.opening || this.rows.get(pinKey(rail.opening))?.pin.root_id === row.pin.root_id) : this.available(row);
+    if (!available()) return;
     const panel = row.open && row.head.contains(anchor);
     const pin = panel && row.pin.kind === 'picture' ? panelPicture(row.pin) : row.pin;
     const target = panel && this.updateTarget(row);
@@ -759,7 +801,7 @@ export class TopicPins {
       pin.kind === 'picture' ? placeLink({ kind: 'image', id: pin.attachment_id, message: pin.id }) :
         messageLink(pin.destination?.id ?? this.topicId, pin.id));
     const title = (panel ? row.heading : row.title).textContent;
-    const current = () => this.available(row) && (panel ? row.heading : row.title).textContent === title &&
+    const current = () => available() && (panel ? row.heading : row.title).textContent === title &&
       (!panel || row.open && row.panel.contains(anchor) && this.updateTarget(row)?.revision === target?.revision &&
         (pin.kind !== 'picture' || panelPicture(row.pin).attachment_id === pin.attachment_id)) &&
       row.pin.gone === pin.gone && row.pin.url === pin.url && row.pin.link_seq === pin.link_seq &&
@@ -779,9 +821,9 @@ export class TopicPins {
       if (pin.kind === 'file' && !pin.moved) {
         items.push(action('Open file', 'openpage', () => this.launch(row, anchor)));
       } else if (!pin.moved || pin.kind === 'picture') {
-        items.push(action('Open in window', 'copy', () => this.launch(row, anchor)));
+        items.push(action('Open in window', 'copy', () => rail ? this.openWindow(pin, anchor, current) : this.launch(row, anchor)));
       }
-      if (pin.kind !== 'page') items.push(action('Open in topic', 'openpage', () => this.visit(row, anchor)));
+      if (pin.kind !== 'page') items.push(action('Open in topic', 'openpage', rail ? rail.open : () => this.visit(row, anchor)));
       if (target) {
         const update = pin.kind === 'cover' ? coverUpdateMenuItem(this.doc, target)
           : updateMenuItem(this.doc, target, this.updateContext());
@@ -798,11 +840,18 @@ export class TopicPins {
       })));
       items.push(action('Copy link', 'link', copy));
     }
-    items.push(action('Unpin', 'unpin', () => this.unpin(row)));
+    const joinedLabel = item => 'Unpin joined dossier · ' + item.joined_title;
+    const primary = rail && pin.joined_title ? joinedLabel(pin) :
+      rail?.opening || rail?.joined?.length ? 'Unpin dossier' : 'Unpin';
+    items.push(action(primary, 'unpin', () => this.unpin(row)));
+    if (rail?.opening) items.push(action('Unpin message', 'unpin', () => this.set(rail.opening, false)));
+    for (const alias of rail?.joined ?? []) {
+      items.push(action(joinedLabel(alias), 'unpin', () => this.set(alias, false)));
+    }
     const menu = this.openMenu({ anchor, at, heading: row.fullTitle || title, items,
       label: pin.kind === 'link' ? 'Link pin actions' : 'Pin actions', fit: pin.kind === 'link',
       sheet: true, selectRow: false, markExpanded: anchor !== row.button, requirePress: Boolean(at) });
-    this.menuState = menu ? { menu, row, current } : null;
+    this.menuState = menu ? { menu, row, current, rail } : null;
     if (menu && pin.title_cut && !row.fullTitle) {
       // Long names are the only folded page menus that need more than the summary.
       const live = () => current() && menu.root.isConnected;

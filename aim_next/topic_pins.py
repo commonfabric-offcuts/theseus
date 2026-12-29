@@ -88,12 +88,12 @@ def _act_value(kind, owner):
             + kind + "' AND a.owner=" + owner + " ORDER BY a.revision DESC LIMIT 1)")
 
 
-def _targets(db, actor, topic, ids):
+def _targets(db, actor, topic, ids, *, identity_only=False):
     """Look up pin targets and their own scope in a single indexed query."""
     if not ids:
         return {}
-    return {row["id"]: row for row in db.execute(
-        "SELECT m.id,m.topic_id,m.author_id,r.kind AS removal,x.message_id IS NOT NULL AS withdrawn,"
+    fields = "m.id,m.topic_id" if identity_only else (
+        "m.id,m.topic_id,m.author_id,r.kind AS removal,x.message_id IS NOT NULL AS withdrawn,"
         "CASE WHEN m.topic_id=:topic AND r.kind IS NULL AND x.message_id IS NULL THEN "
         + words(chars=512, plain=True) + " END AS excerpt,"
         "CASE WHEN m.topic_id=:topic OR " + READABLE + " THEN t.title END AS destination,"
@@ -103,8 +103,9 @@ def _targets(db, actor, topic, ids):
         "WHERE cw.message_id=m.id AND writer.kind='agent') AS agent_writer,"
         "json_extract(" + _act_value("name", "''") + ",'$.name') AS name,"
         "json_extract(" + _act_value("trash", ":actor") + ",'$.trashed') AS trashed,"
-        "json_extract(" + _act_value("aside", ":actor") + ",'$.through') AS through_seq "
-        "FROM json_each(:ids) wanted CROSS JOIN messages m ON m.id=wanted.value "
+        "json_extract(" + _act_value("aside", ":actor") + ",'$.through') AS through_seq")
+    return {row["id"]: row for row in db.execute(
+        "SELECT " + fields + " FROM json_each(:ids) wanted CROSS JOIN messages m ON m.id=wanted.value "
         "JOIN actors ON actors.id=m.author_id JOIN topics t ON t.id=m.topic_id "
         "JOIN workspaces w ON w.id=t.workspace_id LEFT JOIN message_removals r ON r.message_id=m.id "
         "LEFT JOIN message_withdrawals x ON x.message_id=m.id "
@@ -230,6 +231,77 @@ def _reply_counts(db, actor, branches, unread):
         "FROM members p CROSS JOIN messages m ON m.id=p.id "
         "LEFT JOIN unread u ON u.id=m.id LEFT JOIN message_removals r ON r.message_id=m.id GROUP BY p.branch",
         {"actor": actor, "branches": _json(branches), "unread": _json(unread)})}
+
+
+def affected_pins(store, db, actor, topic, rows):
+    """Classify a bounded private change page without returning message or root IDs.
+
+    Delivery keys are opaque and acknowledgements can be for off-page replies.
+    Only the requesting reader's deliveries, marks and readable acts can match.
+    An ordinary changes reader pays nothing for this projection.
+    """
+    changed, deliveries, acts, sessions = {}, {}, {}, set()
+    for row in rows:
+        kind, ident, seq = row["resource_kind"], row["resource_id"], row["seq"]
+        if not ident:
+            continue
+        if kind == "delivery":
+            deliveries[seq] = ident
+        elif kind == "acts" and ident == topic:
+            acts[seq] = row["version"]
+        elif kind in ("mark", "edit", "edit_session", "reaction", "withdrawal", "removal",
+                      "question", "answered_in", "message_design"):
+            changed[seq] = ident
+            if kind == "edit_session":
+                sessions.add(seq)
+    # A single read-through can acknowledge an entire page of deliveries.
+    # Resolve each group in one indexed query, preserving repeated keys.
+    if deliveries:
+        by_id = dict(db.execute(
+            "SELECT d.id,d.message_id FROM json_each(?) wanted CROSS JOIN deliveries d ON d.id=wanted.value "
+            "WHERE d.recipient_id=? AND d.topic_id=?", (_json(list(deliveries.values())), actor, topic)))
+        changed.update((seq, by_id.get(key)) for seq, key in deliveries.items())
+    if acts:
+        # Joining or splitting can also change the old root. Leave those
+        # keys unclassified so the reader rechecks the local summary.
+        by_id = dict(db.execute(
+            "SELECT a.id,a.message_id FROM json_each(?) wanted CROSS JOIN message_acts a ON a.id=wanted.value "
+            "WHERE a.topic_id=? AND a.owner IN ('',?) AND a.kind!='join'", (_json(list(acts.values())), topic, actor)))
+        changed.update((seq, by_id[key]) for seq, key in acts.items() if key in by_id)
+    ids = set(changed.values()) - {None}
+    hits = dict.fromkeys(changed, False)
+    if not ids:
+        return hits
+    try:
+        store._topic(db, actor, topic)
+    except Refusal:
+        return hits
+    pins = _saved(db, _key(actor, topic))
+    attachments = {p["id"] for p in pins if p["kind"] in ATTACHMENT_KINDS}
+    saved = attachments | {p["id"] for p in pins if p["kind"] in MESSAGE_KINDS}
+    if not saved:
+        return hits
+    targets = _targets(db, actor, topic, saved | ids, identity_only=True)
+    local = {mid for mid, row in targets.items() if row["topic_id"] == topic}
+    if not local & ids:
+        return hits
+    roots = StackRoots(db, actor)
+    roots.prefetch(local)
+    watched = {roots.root(mid) for mid in saved & local}
+    # Opening an edit hides only its carrier, and closing it restores that
+    # attachment even if the summary was empty while the edit was held.
+    for seq, mid in changed.items():
+        hits[seq] = mid in local and (mid in attachments if seq in sessions else roots.root(mid) in watched)
+    return hits
+
+
+def _pin_waits(items, waits, counts):
+    for item in items:
+        root = item["root_id"]
+        kind = waits.get(root)
+        item["waits"] = kind in ("questions", "to_accept")
+        if item["waits"]:
+            item["wait_counts"] = dict(questions=counts.get(root, 0), to_accept=int(kind == "to_accept"))
 
 
 class TopicPins:
@@ -467,10 +539,8 @@ class TopicPins:
         for item in page[:limit]:
             if item["kind"] == "dossier":
                 root = item["root_id"]
-                kind = waits.get(root)
-                item.update(unread[item["topic_id"]][root], waits=kind in ("questions", "to_accept"))
-                if item["waits"]:
-                    item["wait_counts"] = dict(questions=counts.get(root, 0), to_accept=int(kind == "to_accept"))
+                item.update(unread[item["topic_id"]][root])
+        _pin_waits((item for item in page[:limit] if item["kind"] == "dossier"), waits, counts)
         return _bounded_page(dict(instance_id=self.instance_id, total=len(rows)), page, limit,
                              lambda item: item, lambda item: [stamp, start + page.index(item) + 1])
 
@@ -484,6 +554,8 @@ class TopicPins:
         pages = self._pin_pages(db, actor, scope, pins, summary=True)
         wiki_pages = self._pin_wiki_pages(db, actor, scope, pins, summary=True)
         links = self._pin_links(db, actor, scope, pins, summary=True)
+        if any(pin["kind"] in ATTACHMENT_KINDS for pin in pins):
+            answer["has_attachment_pins"] = True
         attachments, pictures = _attachments(db, actor, pins)
         carriers = {mid for _, mid, _ in attachments}
         messages = {p["id"] for p in pins if p["kind"] in MESSAGE_KINDS}
@@ -575,9 +647,18 @@ class TopicPins:
             summary = dict(pin, root_id=root, title=title,
                            dimmed=root_row["through_seq"] is not None and not counts[root]["reopened"],
                            unread=counts[mid]["unread"] if kind == "message" else unread[root]["unread"])
+            if kind == "dossier":
+                summary["author_name"] = source["author_name"]
+                if mid != root:
+                    summary["joined_title"] = _pin_title(row, "message")
             if kind == "cover" and source["agent_writer"]:
                 summary["agent_writer"] = source["agent_writer"]
             if kind == "message":
                 summary.update(author_id=row["author_id"], author_name=row["author_name"], replies=counts[mid]["replies"])
             answer["pins"].append(summary)
+        dossiers = [pin for pin in answer["pins"] if pin["kind"] == "dossier" and not pin.get("moved")]
+        if dossiers:
+            wait_counts = {}
+            waits = self._dossier_wait_kinds(db, actor, None, wait_counts, topics=[topic])
+            _pin_waits(dossiers, waits, wait_counts)
         return answer

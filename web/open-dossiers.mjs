@@ -403,11 +403,10 @@ export class OpenDossiers {
 
   setRailPins(options) {
     this.pins = new RailPins({ ...options, doc: this.doc, failed: this.failed,
-      visible: () => this.doc.visibilityState === 'visible' && this.rail?.part.details.open && this.rail.visible(),
       changed: () => this.rail?.list.below.pinsChanged(),
     });
     if (this.rail) this.rail.list.box.prepend(this.pins.section);
-    this.pins.shown();
+    return this.pins;
   }
 
   mountRail(part, open, visible) {
@@ -1068,7 +1067,6 @@ export class OpenDossiers {
   }
 
   shown({ deferVisibility = false } = {}) {
-    this.pins?.shown();
     this.queuePage(this.unfiltered, deferVisibility);
     if (this.narrowed && !this.singleDossier) this.queuePage(this.narrowed, deferVisibility);
   }
