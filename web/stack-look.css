@@ -4013,6 +4013,12 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
       :root[data-agent-cards=grey]:not([data-look=black]) & { --chat-ink:var(--stack-folder-ink); }
     }
   }
+  /* The usual light Copy highlight washes out code over vivid Black folders. */
+  @media (prefers-color-scheme:light) {
+    :root[data-look=black][data-agent-colors=vivid] &[data-chat-bubble=outline] > .message-preview .md-code {
+      --reading-code-fill:rgb(0 0 0 / .12);
+    }
+  }
   /* The first visible reply shares the Cards landing position. */
   & + [data-chat-bubble] { margin-top:.55rem; }
   &:is([data-chat-run=middle],[data-chat-run=last]) { margin-top:2px; }

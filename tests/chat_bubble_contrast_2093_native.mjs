@@ -56,6 +56,11 @@ function measure(card, probe) {
   };
   const bold = preview.querySelector('strong'), code = preview.querySelector('.md-code');
   const words = { plain: sample(bold.parentElement), strong: sample(bold), code: sample(code) };
+  if (surface && code.classList.contains('inline-code-click')) {
+    code.dataset.copyFocus = '';
+    words.codeCopy = sample(code);
+    delete code.dataset.copyFocus;
+  }
   // Structured headings ordinarily keep a full card. Probe the corresponding
   // selectors in the actual preview without altering bubble eligibility.
   for (const tag of surface && !probe ? ['b', 'h1', 'h2', 'h3', 'h4', 'span'] : []) {
@@ -212,9 +217,10 @@ try {
         const { plain, ...formatted } = row.words;
         assert.equal(plain.color, row.ink, key + ' ' + state);
         assert.equal(plain.bg[3], 255);
+        if (state !== 'own') assert.ok(formatted.codeCopy, key + ' ' + state);
         if (plain.contrast < 4.5) failures.push({ key, state, tag: 'plain', value: plain });
         for (const [tag, value] of Object.entries(formatted)) {
-          if (value.contrast < 4.5 || tag !== 'code' && (value.color !== row.ink || value.fontWeight !== '600'))
+          if (value.contrast < 4.5 || !['code', 'codeCopy'].includes(tag) && (value.color !== row.ink || value.fontWeight !== '600'))
             failures.push({ key, state, tag, value });
         }
       }
