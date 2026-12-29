@@ -41,7 +41,7 @@ const pressTab = (menu, shiftKey = false) => {
 test('1460 the bar leaves Edit, thumb and Reply to the card and keeps More when pinning is unavailable', () => {
   const f = fixture();
   assert.deepEqual(visible(f.menu), ['more']);
-  assert.deepEqual(Object.keys(f.menu.buttons), ['reply', 'emoji', 'yes', 'no', 'update', 'full', 'pin', 'more', 'keep']);
+  assert.deepEqual(Object.keys(f.menu.buttons), ['thumb', 'reply', 'emoji', 'yes', 'no', 'update', 'full', 'pin', 'fold', 'more', 'keep']);
   assert.ok(f.menu.editChoice(f.item, f.card));
   f.menu.act('reply');
   assert.equal(f.calls.at(-1)[0], 'reply');
@@ -81,7 +81,7 @@ test('1907 touch reserves the measured bar below either bubble, including at the
   menu.touch = false;
   MessageMenu.prototype.place.call(menu);
   assert.equal(card.style['--chat-bar-space'], undefined);
-  assert.equal(menu.bar.style.top, '676px');
+  assert.equal(menu.bar.style.top, '682px');
 
   // Hover alone keeps the floating desktop position. The first click
   // pins the bar below, including on a card already lit by the pointer.
@@ -104,6 +104,75 @@ test('1907 touch reserves the measured bar below either bubble, including at the
   assert.equal(menu.bar.hidden, true);
   delete card.dataset.cardEdit;
   assert.equal(menu.pressOwnBubble(card), false);
+});
+
+test('2107 hover and focus anchor to the same top-right edge for either author, even for a tiny bubble', () => {
+  const { menu, card, doc } = fixture();
+  doc.documentElement = { clientWidth: 1280, clientHeight: 900 };
+  menu.feedTop = () => 48;
+  menu.fitBar = () => 220;
+  menu.bar.offsetHeight = 40;
+  card.style.removeProperty = key => { delete card.style[key]; };
+  const box = { top: 180, bottom: 224, left: 552, right: 600 };
+  card.querySelector = selector => selector === ':scope > .chat-surface' ? { getBoundingClientRect: () => box } : null;
+  for (const side of ['peer', 'outline', 'own']) {
+    card.dataset.chatBubble = side;
+    MessageMenu.prototype.place.call(menu);
+    assert.equal(menu.bar.style.left, '380px');
+    assert.equal(menu.bar.style.top, '144px');
+    assert.equal(card.style['--chat-bar-space'], undefined);
+  }
+  Object.assign(box, { top: 50, left: 60, right: 120 });
+  MessageMenu.prototype.place.call(menu);
+  assert.equal(menu.bar.style.left, '8px');
+  assert.equal(menu.bar.style.top, '52px');
+});
+
+test('2107 Chat reuses the thumb action and Fold, without leaking either button to touch or Cards', () => {
+  const { menu, card, item, calls, doc } = fixture({ author: 'peer' });
+  menu.foldMessage = message => calls.push(['fold', message.id]);
+  menu.thumb = (message, on) => calls.push(['thumb', message.id, on]);
+  card.dataset.chatBubble = 'peer';
+  menu.paintBar();
+  const { thumb, fold } = menu.buttons;
+  assert.deepEqual(visible(menu), ['thumb', 'fold', 'more']);
+  assert.equal(fold.textContent, '⌃');
+  assert.equal(fold.getAttribute('aria-label'), 'Fold message');
+  card.focus();
+  pressTab(menu);
+  assert.equal(doc.activeElement, thumb);
+  thumb.onclick();
+  assert.deepEqual(calls.at(-1), ['thumb', item.id, true]);
+  menu.pending = () => true;
+  menu.paintBar();
+  assert.equal(thumb.disabled, true);
+  card.focus();
+  pressTab(menu);
+  assert.equal(doc.activeElement, fold);
+  menu.pending = () => null;
+  item.reactions = { version: 1, thumbs: [{ actor_id: menu.viewer }], answers: [], thumb_revision: 1, answer_revision: 0 };
+  menu.paintBar();
+  assert.equal(thumb.getAttribute('aria-pressed'), 'true');
+  assert.equal(thumb.getAttribute('aria-label'), 'Remove thumbs up, 1 total');
+  thumb.onclick();
+  assert.deepEqual(calls.at(-1), ['thumb', item.id, false]);
+  fold.onclick();
+  assert.deepEqual(calls.at(-1), ['fold', item.id]);
+  item.author_id = menu.viewer;
+  card.dataset.chatBubble = 'own';
+  menu.paintBar();
+  assert.deepEqual(visible(menu), ['fold', 'more']);
+  item.author_id = 'peer';
+  card.dataset.chatBubble = 'outline';
+  menu.paintBar();
+  assert.deepEqual(visible(menu), ['thumb', 'fold', 'more']);
+  menu.touch = true;
+  menu.paintBar();
+  assert.deepEqual(visible(menu), ['more']);
+  menu.touch = false;
+  delete card.dataset.chatBubble;
+  menu.paintBar();
+  assert.deepEqual(visible(menu), ['more']);
 });
 
 test('1907 the shared bar offers Reply and emoji only on bubbles with those actions', () => {
