@@ -16,7 +16,7 @@ const action = { kind: 'action', topic_id: 't', workspace_id: 'w', topic_title: 
 const waiting = { ...action, waiting: true, next_ms: now, ask_id: 'ask' };
 const wiki = { ...action, kind: 'wiki', what: 'Harbor routes', target: { wiki_id: 'wiki-id' }, can_skip: false };
 const research = { ...wiki, kind: 'research', what: 'Compost suppliers', target: { wiki_id: 'wiki-research' } };
-const notice = { topic_id: 't', root_id: 'root', action_id: 'forecast', reply_id: 'reply', text: action.what, outcome: 'done', owner: 'neon' };
+const notice = { workspace_id: 'w', topic_id: 't', root_id: 'root', action_id: 'forecast', reply_id: 'reply', text: action.what, outcome: 'done', owner: 'neon' };
 
 function setup() {
   const doc = escapeDocument(), host = doc.createElement('section'), actions = [];
@@ -213,7 +213,8 @@ test('a stale preflight or a changed cover cannot run and an explicit warning op
 function windowFixture() {
   const doc = escapeDocument(), reads = [], arrivals = [], timers = new Map();
   const panel = Object.assign(Object.create(ForYouWindow.prototype), {
-    doc, reader: 'reader', topic: { id: 't' }, scope: { everywhere: false }, phone: { matches: false },
+    doc, reader: 'reader', workspace: 'w', topic: { id: 't' }, scope: { everywhere: false }, phone: { matches: false },
+    desktop: { matches: true }, hasHeaderItems: false,
     win: { setTimeout(fn, ms) { timers.set(fn, ms); return fn; }, clearTimeout(fn) { timers.delete(fn); } },
     now: () => now, rows: new Map(), readRows: new Map(), thumbAnswers: new Map(), listeners: new AbortController(),
     dismissed: new Map(), serial: 0, pages: 1, actionEpoch: 0, nameOf: id => id, available: () => true,
@@ -236,7 +237,7 @@ test('one reader page after first paint, notices are separate from waits, arriva
   assert.deepEqual(rows.map(r => r.element.querySelector('a').textContent),
     ['Update the forecast is done · neon', 'Update the forecast failed · Show why']);
   assert.deepEqual(panel.scopeCounts(rows), { here: '0', elsewhere: '0' });
-  assert.equal(panel.hasExtras, true);
+  assert.equal(panel.hasHeaderItems, true);
   assert.equal(timers.size, 1);
   await panel.load([10, 0, 1]);
   assert.equal(panel.rows.size, 2);
@@ -244,11 +245,49 @@ test('one reader page after first paint, notices are separate from waits, arriva
   panel.upcoming.read = async () => ({ total: 0, items: [] });
   await panel.load();
   assert.equal(panel.hasSnoozed, false);
-  assert.equal(panel.hasExtras, true);
+  assert.equal(panel.hasHeaderItems, true);
   assert.equal(timers.size, 0);
   panel.read = async () => ({ count: 0, items: [], next_cursor: null });
   await panel.load();
-  assert.equal(panel.hasExtras, false);
+  assert.equal(panel.hasHeaderItems, false);
+});
+
+test('a live result repaints the topic header in both directions while Coming up stays populated', async () => {
+  const { panel } = windowFixture();
+  panel.workspaceIds = ['other', 'w'];
+  const changes = [];
+  panel.headerChanged = () => changes.push(panel.hasHeaderItems);
+  const elsewhere = { ...notice, reply_id: 'elsewhere', workspace_id: 'other' };
+  let results = [elsewhere];
+  panel.read = async () => ({ count: 0, items: [], action_notices: results, next_cursor: null });
+  await panel.load();
+  assert.equal(panel.hasActionNotices, true);
+  assert.equal(panel.hasSnoozed, true);
+  assert.deepEqual(changes, []);
+  for (const outcome of ['done', 'failed']) {
+    results = [elsewhere, { ...notice, outcome }];
+    await panel.load();
+    await panel.load([10, 0, 1]);
+    assert.equal(panel.hasHeaderItems, true);
+    results = [elsewhere];
+    await panel.load();
+    assert.equal(panel.hasHeaderItems, false);
+  }
+  assert.deepEqual(changes, [true, false, true, false]);
+});
+
+test('only live checking or deadline counts can raise the header beside future entries', async () => {
+  const { panel } = windowFixture();
+  for (const counts of [{ checking_count: 1 }, { wiki_deadline_count: 1 }, { elsewhere_deadlines: 1 }]) {
+    const empty = { count: 0, items: [], checking: [], checking_count: 0, next_cursor: null };
+    panel.read = async () => ({ ...empty, ...counts });
+    await panel.load();
+    assert.equal(panel.hasHeaderItems, true);
+    panel.read = async () => empty;
+    await panel.load();
+    assert.equal(panel.hasSnoozed, true);
+    assert.equal(panel.hasHeaderItems, false);
+  }
 });
 
 test('a delayed notice acknowledgement respects a dismissed phone sheet and can outlive its own row', async () => {
