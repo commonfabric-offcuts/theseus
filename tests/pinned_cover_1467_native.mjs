@@ -76,7 +76,7 @@ async function exercise(page, sample, control, phone) {
   };
   await page.addInitScript(({ look, instance_id, actor }) => {
     localStorage.setItem('theseus-look', look);
-    localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance_id, actor]), JSON.stringify({ w1: true }));
+    sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance_id, actor]), JSON.stringify({ w1: true }));
   }, { look: sample.look, instance_id, actor });
   // In Paper, start in a different dossier so the pin must address an
   // opening that isn't the selected dossier.

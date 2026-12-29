@@ -78,7 +78,7 @@ try {
     document.addEventListener('click', event => {
       if (event.target.closest('#phone-note')) window.noteHits.push(location.search);
     }, true);
-    localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance_id, actor]), JSON.stringify({ w1: true }));
+    sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance_id, actor]), JSON.stringify({ w1: true }));
   }, { look, instance_id, actor, type });
   await page.goto(origin + '/?topic=' + home.id);
   await page.locator('body[data-ready=true] #topic-title').filter({ hasText: home.title }).waitFor();

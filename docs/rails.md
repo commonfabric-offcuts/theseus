@@ -185,7 +185,7 @@ then its own topics. Alias rows keep the topic's marks and destination and
 show where it lives. Done and Archived at the bottom of a folder count and
 list its home topics. The outcome's own Done and Archived lines are for
 unfiled topics. A person's
-folder disclosures are kept on their device. A double-click on a folder name
+folder disclosures are kept in their current tab. A double-click on a folder name
 selects the name in the inline rename box. The two clicks toggle immediately,
 leaving the folder in the state where it began. The first click identifies
 the name, even if folding puts a badge under the second click. Return saves
@@ -212,7 +212,7 @@ When topics fold, a `"＋ N more topics"` button (`"＋ 1 more topic"` when one 
 folded, `aria-expanded="false"`) sits after the visible rows in the rail's key
 tree. Pressing it opens every topic in place in list order and turns the button
 at the list's end into `"− Show fewer"` (`aria-expanded="true"`), keeping focus
-on the button and remembering the open choice per outcome in local storage
+on the button and remembering the open choice per outcome in this tab
 until `"− Show fewer"` is pressed. Outcomes with seven or fewer topics show no
 button. Starred dossier rows fold and unfold with their topic, the Done and
 Archived foot stays unchanged, and changes to which topics need the reader wait
@@ -347,12 +347,23 @@ rail.
   overrides both states with a white boat on red. Clearing it restores the
   current waiting highlight or green. The PNG, home-screen icon, passkey
   pages and tab title keep their existing behavior.
-- **Open and folded.** Each outcome keeps its own open or folded state in
-  localStorage on this device, scoped to the reader and instance. Each change
-  merges with the latest stored choices, so another tab's navigation cannot
-  overwrite a fold. Navigation and reload preserve every manual choice (944).
-  Before an all command, desktop outcomes without a saved choice start folded.
-  A phone retains its open-current arrival behavior.
+- **Open and folded.** A new tab on an outcome or topic opens that outcome
+  alone. Tab and Window in a floating dossier start the same way.
+  On upgrade, the first tab for each reader and instance inherits their old
+  shared folds once, even if it opens on Home. Other tabs that were open
+  before the upgrade inherit those folds on their first reload or history
+  return. When a topic press meets a new release, the departing tab saves
+  its outline. A matching reader and session identify that tab even though
+  the browser reports a new navigation. The saved rows still need their
+  normal freshness checks. Fresh tabs open their destination and keep their choices
+  on reload. A tab's existing choices take priority over the import.
+  Desktop moves and reloads preserve manual choices, even a folded
+  current outcome. A phone opens the current outcome on arrival. Outcome
+  and folder choices are scoped to this tab, reader and instance. The tab
+  also keeps the rail scroll position, topic disclosures, right rail sections,
+  shelf folds and last Settings section. Switching tabs still brings in
+  live updates. Appearance, widths, hotkeys, archive layout and Wheelhouse
+  detail stay on the device.
   The existing keys open
   or fold one outcome or all outcomes (⌘→ ⌘←, → ←, ⇧⌘→ ⇧⌘←;
   docs/interaction.md, "Keys across the panes"). Open-all and Fold-all keep a
@@ -361,8 +372,10 @@ rail.
   New/Waiting filters temporarily open all outcomes they show and leave the
   kept choices intact. Each disclosure is an ordinary Tab-reachable button
   with `aria-expanded` and `aria-controls`; the name row also retains the
-  tree's expanded state. If device storage is unavailable, choices hold for
-  the current page. Cross-device dossier state is separate work (858).
+  tree's expanded state. If tab storage is unavailable, choices hold for
+  the current page. If a fresh tab cannot record that it skipped the
+  upgrade and storage recovers before reload, it may then inherit the
+  old folds. Cross-device dossier state is separate work (858).
 - **Order.** Outcomes keep the order the `workspaces` view gives them, and
   topics their stable default position, newest topics first, until the reader places them with ⌘↑
   and ⌘↓: then their own order, which Core keeps for them on every device
