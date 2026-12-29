@@ -11,7 +11,7 @@ from dossier_speed_1908.run import arguments, check_toggles, record_pair
 from dossier_speed_1908.fixture import HISTORY, SHAPE, TOPICS, build_seed, preferences, resolve, toggle_board
 from dossier_speed_1908.stats import (
     ENDPOINTS, accepted, anchor_stats, assess, check_reads, common_frames, fill_peak, fill_stats, milestones, newest,
-    opening_order, spread, star_batches,
+    opening_order, read_mix, spread, star_batches,
 )
 
 
@@ -199,6 +199,45 @@ class DossierTiming(unittest.TestCase):
                 check(dict(row, queued=[]))
             with self.assertRaises(ValueError):
                 check(row, 2)
+
+    def test_typing_lookup_after_paint_is_counted_separately_from_all_eight_fills(self):
+        roots = list("abcdefgh")
+        replies = {root: list(range(1, 61)) for root in roots}
+        opening = {"page": [dict(root=root, cursor=i) for i, root in enumerate(roots)]}
+        row = dict(typing=True, painted=90, marks=[dict(seq=1, at=1), dict(seq=2, at=2)],
+                   queued=[], reads=[], filled={})
+        for i, root in enumerate(roots):
+            at, seq = 10 * (i + 1), 3 * (i + 1)
+            row["queued"].append(dict(topic="t", root=root, at=at, seq=seq))
+            row["reads"].append(dict(view="topic_messages", topic="t", root=root, cursor=i, layout=True,
+                                     dispatch_seq=seq + 1, decode_seq=seq + 2, read_class="background",
+                                     at=at + 1, end=at + 2, status=200, bytes=360, limit=5, ids=list(range(54, 59))))
+            row["filled"][root] = dict(at=at + 3)
+
+        def check(trace, target=roots[-3]):
+            return fill_stats(trace, "t", 0, opening, replies, dict.fromkeys(roots, 7), typing_root=target)
+
+        fills, peak, lookups = check(row)
+        self.assertEqual((len(fills), peak, lookups), (8, 1, []))
+        lookup = dict(view="topic_messages", topic="t", held=0, read_class="background",
+                      at=100, end=101, dispatch_seq=27, decode_seq=28, status=200, bytes=732, ids=["f"])
+        row["reads"].append(lookup)
+        self.assertEqual(check(row), (fills, peak, [lookup]))
+        self.assertEqual(read_mix(row["reads"], {})["background_reads"], ["topic_messages"])
+        for target in (None, "e"):
+            with self.assertRaises(ValueError):
+                check(row, target)
+        for trace in (dict(row, typing=False), dict(row, queued=row["queued"][1:]),
+                      dict(row, reads=row["reads"][1:]), dict(row, reads=row["reads"] + [lookup]),
+                      dict(row, reads=row["reads"] + [row["reads"][0]])):
+            with self.assertRaises(ValueError):
+                check(trace)
+        for patch in (dict(topic="departed"), dict(ids=[]), dict(ids=["f", "g"]), dict(ids=["e"]),
+                      dict(cursor=None), dict(limit=1), dict(layout=True), dict(root=None), dict(error="busy"),
+                      dict(status=500), dict(bytes=0), dict(read_class="foreground"), dict(held=3),
+                      dict(at=89), dict(end=99), dict(dispatch_seq=26), dict(decode_seq=27)):
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                check(dict(row, reads=row["reads"][:-1] + [dict(lookup, **patch)]))
 
     def test_clock_tie_needs_inline_marks_and_actual_fetch_order(self):
         row = dict(record=dict(topic_id="t", opening="switch", started_ms=510, first_card_ms=20, ready_ms=20),

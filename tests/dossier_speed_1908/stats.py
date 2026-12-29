@@ -67,8 +67,8 @@ def read_mix(reads, before):
     actual = {k: sorted(r["view"] for r in group) for k, group in before.items()}
     foreground = {k: sorted(r["view"] for r in group if r.get("read_class") != "background")
                   for k, group in before.items()}
-    background = sorted(r["view"] for r in reads
-                        if r.get("read_class") == "background" and r["view"] != "topic_messages")
+    background = sorted(r["view"] for r in reads if r.get("read_class") == "background"
+                        and (r["view"] != "topic_messages" or "root" not in r))
     return dict(actual_fetches=actual, foreground_fetches=foreground, background_reads=background)
 
 
@@ -119,13 +119,29 @@ def milestones(row, origin, paired):
     return start, read_mix(row["reads"], fetches)
 
 
-def fill_stats(row, topic, start, opening, replies, counts):
+def fill_stats(row, topic, start, opening, replies, counts, *, typing_root=None):
     cursors = {d["root"]: d["cursor"] for d in opening["page"]}
     expected = {root: ids[-counts[root]:-2] for root, ids in replies.items() if counts[root] > 2}
     queue = row["queued"]
-    reads = [r for r in row["reads"] if r["view"] == "topic_messages"]
+    messages = [r for r in row["reads"] if r["view"] == "topic_messages"]
+    reads = [r for r in messages if "root" in r]
+    lookups = [r for r in messages if "root" not in r]
     require(Counter(q["root"] for q in queue) == Counter(expected.keys()) == Counter(r["root"] for r in reads),
             "early, missing, duplicate or stale fill")
+    # The typing exercise can refresh the selected root after the common
+    # paint. The probe records returned IDs, not the request's message_ids.
+    # Keep the entire observation, including bytes, in the measured record.
+    if lookups:
+        require(len(lookups) == 1 and typing_root in expected and row.get("typing") is True,
+                "unexpected topic_messages read without a dossier")
+        lookup = lookups[0]
+        require(lookup.get("topic") == topic and lookup.get("ids") == [typing_root]
+                and not {"limit", "cursor", "layout", "error"}.intersection(lookup)
+                and lookup.get("read_class") == "background" and lookup.get("status") == 200
+                and type(lookup.get("bytes")) is int and lookup["bytes"] > 0 and lookup.get("held") == 0
+                and max(r["decode_seq"] for r in reads) < lookup["dispatch_seq"] < lookup["decode_seq"]
+                and row["painted"] <= lookup["at"] <= lookup["end"],
+                "wrong or premature typing lookup")
     peak = fill_peak(reads)
     order = {entry["root"]: entry for entry in queue}
     samples = []
@@ -143,7 +159,7 @@ def fill_stats(row, topic, start, opening, replies, counts):
                             read_class=r["read_class"], dispatch_seq=r["dispatch_seq"], decode_seq=r["decode_seq"],
                             queue_ms=r["at"]-q["at"], end_ms=r["end"]-start, cursor=r["cursor"],
                             rows=len(r["ids"]), bytes=r["bytes"]))
-    return samples, peak
+    return samples, peak, lookups
 
 
 def anchor_stats(row, replies, exercise):
@@ -228,7 +244,8 @@ def measure(row, board, route, engine, origin, mode, limit, paired, delay, seen,
                                      "views": views, "default_view": mode, "rawHistory": False}, "real preference adapter absent or ignored")
     start, fetches = milestones(row, origin, paired)
     counts = {root: limit if view == "chat" else 2 for root, view in views.items()}
-    fills, peak = fill_stats(row, topic, start, read, replies, counts)
+    typing_root = roots[-3] if paired and exercise == "typing" and mode == "chat" else None
+    fills, peak, lookups = fill_stats(row, topic, start, read, replies, counts, typing_root=typing_root)
     common_frames(row, replies, views, counts, paired)
     anchors = anchor_stats(row, replies, exercise)
     targets = {}
@@ -256,7 +273,7 @@ def measure(row, board, route, engine, origin, mode, limit, paired, delay, seen,
                 seeded=len(roots), loaded=len(loaded), painted=len(row["final"]), gaps=working["gaps"],
                 width=width, anchors=anchors, opening_bytes=read["bytes"], **fetches,
                 opening_rows=len(read["ids"]), reads=len(row["reads"]), fill_reads=len(fills), fills=fills,
-                peak_fills=peak, star_batches=star_batches(row["reads"], start, record),
+                peak_fills=peak, typing_lookups=lookups, star_batches=star_batches(row["reads"], start, record),
                 first_queue_ms=min((f["queued_ms"] for f in fills), default=None),
                 pre_ready_reads=sorted(r["view"] for r in record["reads"]),
                 views=dict(Counter(r["view"] for r in row["reads"])))

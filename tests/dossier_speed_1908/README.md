@@ -130,6 +130,12 @@ reply limit. The 390 × 950 desktop viewport enables touch input. The
   focus, text and selection through fill and settlement. No draft text goes
   in the trace. Keep the queue snapshot for each intentional interaction
   and remeasure at the settled reading position before the first decode.
+  After all fills decode and the common frame paints, the typing case may
+  show one background `topic_messages` read returning only the addressed
+  root. Preserve that read in `typing_lookups` with its bytes and event
+  sequence and count it in background reads. It cannot satisfy a fill.
+  Reject every other unscoped message read. The original probe records
+  the returned IDs and omits the requested message IDs.
 * At 1280 px, move the final change onto the first target root's sequence.
   Post its last reply after every subsequent root. Both the opening and
   the first rendered view must show Dossier for that root and Chat for
