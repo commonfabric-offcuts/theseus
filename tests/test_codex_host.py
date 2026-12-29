@@ -187,8 +187,12 @@ class HostCase(unittest.TestCase):
 
     def open_topic(self, body, topic="t1"):
         if self.serial == 0:
-            self.act("workspace.create", {"id": "w1", "title": "Hosted proof", "purpose": "Exercise a hosted agent",
-                                          "team": [AGENT], "coordinator": AGENT}, {})
+            workspace = self.act("workspace.create", {"id": "w1", "title": "Hosted proof",
+                                                      "purpose": "Exercise a hosted agent",
+                                                      "team": [AGENT], "coordinator": AGENT}, {})
+            # A health notice in Conversation can also trigger an unrelated summary.
+            self.act("topic.pulse_cadence", {"cadence": "hand"}, {"topic_id": workspace["conversation_id"]},
+                     {"cadence_revision": 0})
         opening = "o-" + topic
         self.act("opening.save", {"workspace_id": "w1", "topic_id": topic, "title": "Count read-through tests",
                                   "participants": [AGENT], "body": body, "attachments": []},
@@ -1398,9 +1402,10 @@ class LostTurnCase(HostCase):
         self.assertEqual(self.sql("SELECT failed_wakes,failed_outcome,failed_reason FROM wake_facts WHERE recipient_id=?", (AGENT,)),
                          [(FAILING_AFTER, "expired", "expired")])
         self.assertEqual(self.store.view("lead", "health_light", {})["red"], ["failing:" + AGENT])
+        self.stopped_cleanly(runner)
         notices = [row[0] for row in self.sql("SELECT body FROM messages WHERE author_id='theseus'")]
         self.assertEqual(len(notices), 1, notices)
-        self.stopped_cleanly(runner)
+        self.assertIn("can't be woken", notices[0])
 
 
 class ConnectorRoutesCase(HostCase):
