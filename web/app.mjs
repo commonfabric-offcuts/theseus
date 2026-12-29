@@ -8397,7 +8397,10 @@ function openWindowMenu(item, anchor, at = null) {
 function cardMenuActs(item, items, anchor) {
   const feed = stackFeed;
   return feed ? items.map(choice => ({ ...choice, act: () => {
-    if (choice.key === 'dossier-view') return keepListAnchor(choice.act, null, { chatChange: true });
+    if (choice.dossierView) {
+      if (!choice.checked) return keepListAnchor(choice.act, null, { chatChange: true });
+      return;
+    }
     const folding = choice.key === 'fold' && choice.glyph === 'fold';
     const result = feed.cardAct(item.id, choice.act, anchor, { folding }), mark = listActAnchor;
     // Show full message can grow/scroll the card after its source read.
@@ -8961,8 +8964,10 @@ async function addDoneFiling({ notice, root, title, wikiOffer, current }) {
 function railDossierMenu(item, anchor, choose, notice) {
   const loaded = item.topic_id === topic?.id && views?.messages.get(item.id);
   const copy = notice ? [railMessageCopyChoice(loaded ?? item, anchor, notice)] : [];
-  if (loaded && !topicUnavailable) return [...copy, ...messageMenuItems(loaded, null, anchor).map(choice => ({ ...choice,
-    act: () => choose(choice.key ?? choice.label, choice.label) }))];
+  // A refresh while the menu is open must not turn the highlighted view into a write.
+  if (loaded && !topicUnavailable) return [...copy, ...messageMenuItems(loaded, null, anchor).map(choice =>
+    choice.dossierView && choice.checked ? choice :
+      { ...choice, act: () => choose(choice.key ?? choice.label, choice.label) })];
   const acts = item.acts ?? {}, position = item.stack_position;
   return [...copy, ...sharedMessageMenuItems(item, { anchor, remote: { choose, stack: {
     cover: firstCoverMenuItem(document, { id: item.id, dossier: item.id, head: item, replies: [] }),
@@ -14076,6 +14081,9 @@ async function initialize() {
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
   menu = new MessageMenu({ host: $('messages'), feedTop: readingFeedTop, nameOf: displayActor, cardLayer: messageWindows?.layer, acted: clearVisitNew, messages: feedMessages, viewer: bootstrap.actor, kind: bootstrap.actor_kind,
     pending: id => reactions?.pending.get(id) ?? null,
+    foldMessage: item => {
+      if (!topicUnavailable && item.topic_id === topic?.id) return stackFeed?.setFold(item, true);
+    },
     pinChoices: (item, card) => topicUnavailable ? [] : cardMenuActs(item, stackFeed?.pinItems?.(item) ?? [], card),
     keepChoice: item => {
       if (topicUnavailable || item.topic_id !== topic?.id || holdCardReplyRestores) return null;
