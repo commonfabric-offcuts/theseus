@@ -77,7 +77,7 @@ else:
         moved = self.page()
         moved['relevant_versions']['pipeline'] = 2
         fresh = self.page([self.piece(77, True)], [77], cursor=100)
-        last = self.page(approved=[77])
+        last = self.page([self.piece(77, True)], [77])
         for page in (fresh, last):
             page['relevant_versions']['pipeline'] = 3
         self.pages([stale, moved, fresh, last])
@@ -95,6 +95,36 @@ else:
         with mock.patch('time.sleep') as sleep, self.assertRaises(deploy.Refused) as refusal:
             deploy.admit(self.config, self.head)
         self.assertEqual(str(refusal.exception), 'The admission pipeline changed while it was being read; read it afresh')
+        self.assertEqual((self.root/'cursors').read_text().splitlines(), ['0', '100'] * 3)
+        self.assertEqual(sleep.call_args_list, [mock.call(0.05), mock.call(0.1)])
+
+    def test_2019_each_header_must_include_its_approved_pieces(self):
+        first = self.page([self.piece(42)], [42], cursor=100)
+        incomplete = self.page(approved=[42])
+        moved = dict(incomplete, relevant_versions={'pipeline': 2})
+        for pages, reads in [
+                ([dict(first, pieces=[]), moved, self.page()], ['0']),
+                ([first, moved, self.page()], ['0', '100']),
+                ([first, incomplete], ['0', '100'])]:
+            with self.subTest(pages=pages), mock.patch('time.sleep') as sleep:
+                cursors = self.root/'cursors'
+                cursors.unlink(missing_ok=True)
+                self.pages(pages)
+                with self.assertRaisesRegex(deploy.Refused, 'omitted an approved piece'):
+                    deploy.admit(self.config, self.head)
+                self.assertEqual(cursors.read_text().splitlines(), reads)
+                sleep.assert_not_called()
+
+    def test_2019_preflight_exhaustion_does_not_retry_cached_pages(self):
+        candidate = self.proposed_merge(self.base, self.head, 987)
+        moved = dict(self.page(), relevant_versions={'pipeline': 2})
+        self.pages({0: self.page(cursor=100), 100: moved})
+        with mock.patch('time.sleep') as sleep:
+            report = explain.preflight(deploy, self.config, self.repo, candidate, [987])
+        self.assertEqual(report['status'], 'refused')
+        self.assertEqual(report['refusal'], 'The admission pipeline changed while it was being read; read it afresh')
+        self.assertEqual(report['snapshot_refusal'], report['refusal'])
+        self.assertIsNone(report['pipeline_revision'])
         self.assertEqual((self.root/'cursors').read_text().splitlines(), ['0', '100'] * 3)
         self.assertEqual(sleep.call_args_list, [mock.call(0.05), mock.call(0.1)])
 
@@ -141,7 +171,7 @@ else:
     def test_2019_malformed_waiting_freeze_stops_before_revision_retry(self):
         piece = self.piece(42)
         piece['freeze']['head_commit'] = 'bad'
-        first = self.page(approved=[42], cursor=100)
+        first = self.page([self.piece(42)], [42], cursor=100)
         second = dict(self.page(approved=[42]), relevant_versions={'pipeline': 2})
         fresh = dict(self.page(), relevant_versions={'pipeline': 3})
         for pages, reads in [
@@ -197,7 +227,7 @@ else:
     def test_2019_preflight_retries_fresh_pages_and_reports_the_new_blocker(self):
         candidate = self.proposed_merge(self.base, self.head, 987)
         moved = self.page()
-        fresh = self.page(approved=[42], cursor=100)
+        fresh = self.page([self.piece(42)], [42], cursor=100)
         last = self.page([self.piece(42)], [42])
         for page in (moved, fresh, last):
             page['relevant_versions']['pipeline'] = 2
@@ -233,7 +263,9 @@ else:
         self.assertIsNone(report['pipeline_revision'])
 
     def test_987_blocker_after_first_page_names_piece_and_prevents_all_effects(self):
-        self.pages({0:self.page(approved=[42],cursor=20),20:self.page([self.piece(42)], [42])})
+        # Now pages item summaries, but repeats all open pieces in each header.
+        self.pages({0: self.page([self.piece(42)], [42], cursor=20),
+                    20: dict(self.page([self.piece(42)], [42]), items=[{'number': 42}])})
         effects=[]
         with self.assertRaisesRegex(deploy.Refused, '42.*p-42|p-42.*42'):
             deploy.admit(self.config,self.head)
@@ -474,7 +506,8 @@ else:
 
     def test_315_approved_waiter_and_refusal_come_from_the_guard(self):
         candidate = self.proposed_merge(self.base, self.head, 987)
-        self.pages({0: self.page(approved=[42], cursor=20), 20: self.page([self.piece(42)], [42])})
+        self.pages({0: self.page([self.piece(42)], [42], cursor=20),
+                    20: dict(self.page([self.piece(42)], [42]), items=[{'number': 42}])})
         report = explain.preflight(deploy, self.config, self.repo, candidate, [987])
         self.assertEqual(report['observed_waiters'], [{'piece_id': 'p-42', 'items': [42], 'unclassified': False, 'approval': None}])
         self.assertEqual(report['protected_verdict'], 'would read with producer context')

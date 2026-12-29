@@ -41,6 +41,15 @@ def _json_call(run, argv, request=None):
 
 
 def approved(config, run):
+    return _approved(config, run, delays=(0, 0.05, 0.1))
+
+
+def replay_approved(config, run):
+    """Explain the final recorded attempt without retrying a fixed set of pages."""
+    return _approved(config, run, delays=(0,))
+
+
+def _approved(config, run, *, delays):
     outcome = getattr(config, 'pipeline_outcome', None)
     instance = getattr(config, 'pipeline_instance', None)
     broker = getattr(config, 'pipeline_broker', None)
@@ -54,7 +63,7 @@ def approved(config, run):
     binding = _json_call(run, argv + ['binding']).get('binding')
     require(isinstance(binding, dict) and binding.get('instance_id') == instance,
             'The admission binding belongs to another instance')
-    for delay in (0, 0.05, 0.1):
+    for delay in delays:
         if delay:
             time.sleep(delay)
         snapshot = _approved_pages(run, argv, binding, instance, outcome)
@@ -122,6 +131,10 @@ def _approved_pages(run, argv, binding, instance, outcome):
             require(piece['id'] not in pieces or pieces[piece['id']] == value,
                     'The admission pipeline changed a piece while paging')
             pieces[piece['id']] = value
+        # Core pages the item summaries, but every Now header contains all
+        # open work pieces. A different page cannot fill a gap in this one.
+        require(waiting <= {n for p in page['pieces'] for n in p['items']},
+                'The admission pipeline omitted an approved piece')
         if open_release is not None:
             release = page.get('release_piece')
             require(isinstance(release, dict) and release.get('kind') == 'release' and
@@ -135,8 +148,7 @@ def _approved_pages(run, argv, binding, instance, outcome):
             _freeze(value)
             sources, candidate = value['train_sources'], value['train_candidate']
             if sources is not None or candidate is not None:
-                # Combine stores the whole judged snapshot on its release,
-                # even when the ordinary pipeline pieces span several pages.
+                # Combine stores the whole judged snapshot on its release.
                 single = len(value['items']) == 1
                 # For one item the optional commit is only a hint. _sources
                 # checks exact identity when admission needs a producer.
@@ -155,8 +167,6 @@ def _approved_pages(run, argv, binding, instance, outcome):
         if changed:
             return None
         if next_cursor is None:
-            require(pending <= {n for p in pieces.values() for n in p['items']},
-                    'The admission pipeline omitted an approved piece')
             return list(pieces.values()), pending, expected
         seen.add(cursor); cursor = next_cursor
     raise Refused('The admission pipeline exceeded its bounded read; no judged work is authorized')

@@ -1188,7 +1188,8 @@ The config names `pipeline_outcome`, `pipeline_instance`, and one absolute `pipe
 If the pipeline revision changes between pages of Now, the guard discards
 the partial read and starts again from the first page. It waits 50 ms
 before the first retry and 100 ms before the second. A third revision
-change or any other read error stops admission. The preflight report uses
-the same final read as the guard.
+change or any other read error stops admission. Each Now header must
+include every approved waiting piece, even when the item summaries span
+pages. Preflight explains the final attempt without waiting or reading again.
 
 For an authenticated `--train` merge already on the release branch, deploy checks classification, ancestry and the one-item constraint. The waiting-piece check applies before merge and on direct-summary deployment.

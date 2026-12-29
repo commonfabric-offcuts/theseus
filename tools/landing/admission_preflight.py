@@ -162,7 +162,9 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
     # A bundle can be refused before admission reads the board at all.
     replay = bool(board_reads)
     try:
-        pieces, waiting, report['pipeline_revision'] = guard.approved(config, read)
+        # Older installed guards already read just once.
+        snapshot = getattr(guard, 'replay_approved', guard.approved) if replay else guard.approved
+        pieces, waiting, report['pipeline_revision'] = snapshot(config, read)
         blocked = []
         for piece in pieces:
             if set(piece['items']) & items:
