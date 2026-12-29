@@ -118,10 +118,11 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   const parts = reader || card ? cardPaletteParts(items, { reader }) :
     dossier ? dossierPaletteParts(items, showRename) : messagePaletteParts(tab ? items.slice(1) : items, { showRename });
   if (touchSheet) {
-    // Keep the phone's second sheet reachable as a full row. Omit shortcut
-    // buttons from the keyboard focus order as well as the visible menu.
-    const moves = parts.keys.find(item => item.key === 'moves');
-    if (moves) (parts.sections?.at(-1) ?? parts.rows).push(moves);
+    // Keep the submenu and unique Reader actions as normal rows. Reader's
+    // Reply already leads the menu. Omit shortcut buttons from focus order.
+    const actions = parts.keys.filter(item => reader ? item.key !== 'reader-reply' : item.key === 'moves');
+    if (parts.sections) parts.sections.push(actions);
+    else parts.rows.push(...actions);
     parts.keys = [];
   }
   const element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});

@@ -1,4 +1,4 @@
-import { openMessageMenu } from './message-menu.mjs';
+import { openMessageMenu, touchMenuSheet } from './message-menu.mjs';
 
 // Notebook descriptors name their place; the shared menu still owns its one
 // open instance, outside press, scroll, Escape and focus return. Reparent the
@@ -8,9 +8,11 @@ export function openNotebookMenu(options) {
   const menu=openMessageMenu({...options,doc,win});if(!menu)return menu;
   const root=menu.root,buttons=[...root.children].filter(child=>!child.classList.contains("menu-heading"));root.classList.add('notebook-palette');
   if (anchor.dataset?.pageId && anchor.closest?.('#things, #outcome-references')) root.classList.add('notebook-surface');
+  // The key buttons here are the only entries for actions like Edit and Undo.
+  const touchSheet = options.sheet && touchMenuSheet(win);
   let group=null,groupName=null;
   for(let i=0;i<items.length;i++) {
-    const item=items[i],button=buttons[i],place=item.place??'row';
+    const item=items[i],button=buttons[i],place=touchSheet && item.place==='key' ? 'row' : item.place??'row';
     button.dataset.notebookAction=item.key??item.label;
     if(item.ariaLabel)button.setAttribute('aria-label',item.ariaLabel);
     if(item.description)button.setAttribute('aria-description', item.description);

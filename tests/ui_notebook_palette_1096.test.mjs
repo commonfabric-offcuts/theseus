@@ -7,7 +7,7 @@ import { notebookFixture } from './fixtures/notebook_sheet_dom.mjs';
 import { documentPort } from './fixtures/card_text_867.mjs';
 
 // DOM command/focus ports only; actual geometry, gestures and paint are native.
-function menu() {
+function menu(options = {}) {
  const doc=documentPort(),anchor=doc.createElement('button');doc.body.append(anchor);
  const acts=[],items=[
   {key:'star',place:'mark',label:'Unstar',glyph:'starred',checked:true,act:()=>acts.push('star')},
@@ -21,7 +21,7 @@ function menu() {
   {key:'delete',place:'danger',label:'Delete card',glyph:'drop',disabled:true,act:()=>acts.push('delete')},
   {key:'undo',place:'key',label:'Undo',glyph:'undo',keys:'⌘Z',act:()=>acts.push('undo')},
  ];
- const open=openNotebookMenu({doc,anchor,items,label:'This card',win:{innerWidth:1000,innerHeight:900}});
+ const open=openNotebookMenu({doc,anchor,items,label:'This card',win:{innerWidth:1000,innerHeight:900},...options});
  return {doc,anchor,acts,items,open};
 }
 const buttons=root=>root.querySelectorAll('button');
@@ -32,6 +32,14 @@ test('1096 palette groups the same live action buttons and focuses the first sta
  const swatch=buttons(open.root).find(b=>b.dataset.notebookAction==='none');
  assert.equal(swatch.getAttribute('aria-label'),'No colour');assert.equal(swatch.getAttribute('aria-pressed'),'true');assert.ok(swatch.classList.contains('no-colour'));
  const topic=buttons(open.root).find(b=>b.dataset.notebookAction==='topic');topic.onclick({stopPropagation(){}});assert.deepEqual(acts,['topic']);assert.equal(open.root.isConnected,false);
+});
+test('2095 the Notebook touch sheet names the action instead of the shortcut and still invokes it', () => {
+ const {open,acts}=menu({sheet:true,win:{matchMedia:()=>({matches:true})}});
+ const undo=buttons(open.root).find(button=>button.dataset.notebookAction==='undo');
+ assert.equal(open.root.querySelector('.notebook-menu-keys'),null);
+ assert.equal(undo.textContent,'Undo');
+ undo.onclick({stopPropagation(){}});
+ assert.deepEqual(acts,['undo']);
 });
 test('1096 left/right moves across enabled controls including keys, never a disabled Delete',()=>{
  const {doc,open}=menu();

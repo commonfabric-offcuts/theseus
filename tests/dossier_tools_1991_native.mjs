@@ -12,7 +12,7 @@ const [out, engine] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
 const driver = (await import(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'))[engine];
 const report = { build: pencilBuild(['reply-stacks.mjs', 'stack-look.css', 'menu-palette.css', 'notebook-menu.css',
-  'message-menu.mjs', 'message-palette.mjs', 'stack-menu-items.mjs']), cases: [], sheets: [], errors: [] };
+  'message-menu.mjs', 'message-palette.mjs', 'stack-menu-items.mjs', 'notebook-menu.mjs']), cases: [], sheets: [], errors: [] };
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const topic = 'garden-workshop';
@@ -259,8 +259,8 @@ async function sheetCases(browser, origin, ids) {
             await reveal(page, section);
             await tool.tap();
           } else {
-            await tool.focus();
-            await page.keyboard.press('Enter');
+            await section.locator('.stack-tab-details .stack-who').first().hover();
+            await tool.click();
           }
           row.sheet = await checkSheet(page, menu, key, touch);
           if (shape === 'three' && height === 664 && touch) assert.ok(row.sheet.overflow > 0);
