@@ -1156,6 +1156,27 @@ test('2045 applying a deferred Record observes a pin added during the hold and r
   });
 });
 
+for (const [count, addressed] of [[4, 3], [3, 2]]) {
+  test('2045 a pin before arrival preserves the Record decision with a reader message at m' + addressed, () => {
+    for (const unpinAt of ['open', 'folded']) {
+      const make = () => dossier(count, 'open', { [addressed]: toReader }, more);
+      const page = make(), control = make();
+      messagePins(page, 'm2');
+      for (const each of [page, control]) each.arrive();
+      assertPinned(page, 'm2');
+      for (const each of [page, control]) each.setTo(unpinAt);
+      assertPinned(page, 'm2');
+      messagePins(page);
+      for (const level of [unpinAt, 'folded', 'open']) {
+        for (const each of [page, control]) each.setTo(level);
+        assert.equal(page.recordRow(), control.recordRow(), level);
+        assert.equal(page.lines(), control.lines(), level);
+        assert.equal(page.hidden(), control.hidden(), level);
+      }
+    }
+  });
+}
+
 for (const when of ['before load', 'before unpin', 'after unpin']) test('2045 late pin restores the same Record when applied ' + when, () => {
   onPage(0, arrive => {
     const page = dossier(20, 'open'), control = dossier(20, 'open');

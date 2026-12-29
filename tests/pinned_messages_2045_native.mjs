@@ -80,7 +80,7 @@ async function scene({ origin, actor, agent, token, instance_id }, width) {
   };
   const write = async (on, target) => {
     const [response] = await Promise.all([
-      page.waitForResponse(r => r.url().endsWith('/api/command') && r.request().postDataJSON()?.kind === 'topic_pin.set'),
+      page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' && r.request().postDataJSON()?.kind === 'topic_pin.set'),
       press(target),
     ]);
     const request = response.request().postDataJSON();
@@ -113,7 +113,7 @@ async function scene({ origin, actor, agent, token, instance_id }, width) {
   try {
     page.on('pageerror', e => row.errors.push(e.message));
     page.on('request', request => {
-      if (!request.url().endsWith('/api/view')) return;
+      if (new URL(request.url()).pathname !== '/api/view') return;
       const { name, args } = request.postDataJSON();
       if (name === 'topic_messages' && args.message_ids?.includes(message_id)) row.reads.push(args);
     });

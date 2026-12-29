@@ -2464,7 +2464,7 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   // or the card stays for the reader and is drawn whole (lifted), or the card
   // is unread, held or opened by a link and leaves the archive for good (gone).
   // A lifted card is still archived: a dossier closed later files it again.
-  const sorted = (archive, peeked) => {
+  const sorted = (archive, peeked, pins) => {
     const items = [], lifted = new Set(), gone = [];
     let pinned = false;
     for (const item of [stack.head, ...stack.replies]) {
@@ -2472,7 +2472,7 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
       if (state.headerUnread(item) || held(item) || peeked(item)) gone.push(item.id);
       // Keep a pin beside the Record like a star, but retain its original
       // archive membership so unpinning can restore the row and count.
-      else if (messagePinned(item, state.messagePins)) pinned = true;
+      else if (messagePinned(item, pins)) pinned = true;
       else if (staying.has(item.id)) lifted.add(item.id);
       else items.push(item);
     }
@@ -2490,6 +2490,8 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
     // when the page puts a fold off (app.mjs, deferRecordFolds): closed, the
     // dossier still shows its first and newest message alone. A Record the
     // dossier already has is brought up to date as before.
+    // Decide whether to create the Record without pins. A pin only lifts
+    // a card while drawing it and must not change what unpinning restores.
     const now = staying.size && !state.arrivalFolds.has(stack.id)
       ? sorted(ids, item => state.peeked.has(item.id) && state.landingPeeks.has(item.id)) : null;
     if (state.deferredArrivalFolds.has(stack.id)) state.deferredArrivalFolds.set(stack.id, fold);
@@ -2504,7 +2506,7 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   if (!fold) return null;
   includeLatePins(stack, fold, state.messagePins, options);
   const archive = fold.archive ?? fold.ids;
-  const { items, lifted, gone, pinned } = sorted(archive, item => state.peeked.has(item.id));
+  const { items, lifted, gone, pinned } = sorted(archive, item => state.peeked.has(item.id), state.messagePins);
   for (const id of gone) {
     archive.delete(id);
     fold.outside?.add(id);
