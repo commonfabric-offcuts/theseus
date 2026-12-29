@@ -112,6 +112,64 @@ class ActionTimingCase(fixtures.StoreCase):
                     receipt = self.command("performance.record", {"records": [dict(row, **leak)]})
                     self.assertEqual(receipt.get("error", {}).get("code"), "INVALID_ARGUMENT", receipt)
 
+    def test_startup_resources_preserve_unknown_zero_and_older_cold_openings(self):
+        self.create_topic()
+        build = "1234567890abcdef1234"
+        app = dict(transfer_bytes=0, encoded_bytes=201, response_end_ms=4)
+        chunk = dict(transfer_bytes=None, encoded_bytes=None, response_end_ms=None)
+        rows = [opening(1)]
+        for i, status in enumerate((None, "completed", "timed-out", "skipped", "failed", "pending"), 2):
+            startup = dict(build=build, prefetch=status, app=app, startup_app=chunk, dependencies_end_ms=None)
+            rows.append(opening(i, build=build, startup=startup))
+        self.record(rows)
+        saved = self.store.view("owner", "topic_open_timings", {})["items"]
+        self.assertNotIn("startup", saved[-1])
+        self.assertEqual([item["startup"] for item in saved[:-1]], [item["startup"] for item in rows[:0:-1]])
+
+    def test_invalid_startup_refuses_actions_and_openings_together(self):
+        self.create_topic()
+        build = "1234567890abcdef1234"
+        chunk = dict(transfer_bytes=330, encoded_bytes=30, response_end_ms=4)
+        startup = dict(build=build, prefetch=None, app=chunk, startup_app=chunk, dependencies_end_ms=5)
+        row = opening(3, build=build, startup=startup)
+        bad = [dict(row, opening="switch", document_ms=None), dict(row, build="b" * 20),
+               dict(row, build="unversioned", startup=dict(startup, build="unversioned"))]
+        for value in (None, [], {}, dict(startup, url="/"), dict(startup, app=None),
+                      dict(startup, prefetch="unknown"), dict(startup, prefetch=True),
+                      dict(startup, dependencies_end_ms=21), dict(startup, dependencies_end_ms=3),
+                      dict(startup, dependencies_end_ms=False)):
+            bad.append(dict(row, startup=value))
+        for name in ("app", "startup_app"):
+            for invalid in (dict(chunk, path="/"), {}, dict(chunk, transfer_bytes=False),
+                            dict(chunk, transfer_bytes=-1), dict(chunk, encoded_bytes=1.5),
+                            dict(chunk, encoded_bytes=2 ** 53), dict(chunk, response_end_ms=21),
+                            dict(chunk, response_end_ms=-1), dict(chunk, response_end_ms="1")):
+                bad.append(dict(row, startup=dict(startup, **{name: invalid})))
+        self.record([opening(1)])
+        before = self.store.view("owner", "topic_open_timings", {})["items"]
+        for invalid in bad:
+            with self.subTest(invalid=invalid):
+                result = self.command("performance.record", {"records": [reading(), opening(2), invalid]})
+                self.assertEqual((result.get("error") or {}).get("code"), "INVALID_ARGUMENT", result)
+        self.assertEqual(self.store.view("owner", "topic_open_timings", {})["items"], before)
+        self.assertEqual(self.performance()["retained"], 0)
+
+    def test_startup_counts_toward_the_same_48_kib_opening_limit(self):
+        from aim_next.contract import _json, Refusal
+
+        build = "1234567890abcdef1234"
+        part = dict(transfer_bytes=0, encoded_bytes=100, response_end_ms=2)
+        startup = dict(build=build, prefetch="completed", app=part, startup_app=part, dependencies_end_ms=2)
+        row = opening(1, build=build, startup=startup)
+        size = len(_json(row).encode("utf-8"))
+        self.assertEqual(topic_open_timing.REPORT_LIMIT, 48 * 1024)
+        with patch.object(topic_open_timing, "REPORT_LIMIT", size):
+            self.assertIs(topic_open_timing.validate(row), row)
+        with patch.object(topic_open_timing, "REPORT_LIMIT", size - 1):
+            topic_open_timing.validate(opening(1, build=build))
+            with self.assertRaises(Refusal):
+                topic_open_timing.validate(row)
+
     def test_document_phases_round_trip_alongside_older_openings(self):
         self.create_topic()
         phases = dict(document_dns_ms=0, document_connect_ms=1.25, document_tls_ms=None,

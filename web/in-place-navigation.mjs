@@ -33,7 +33,7 @@ import { unavailableTopicLink } from './topic-link-route.mjs';
 import { TopicPanelSpace, TopicPreview } from './topic-preview.mjs';
 import { TopicOpeningTiming } from './action-timing.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
-import { prefetchNewBuild } from './new-build-prefetch.mjs';
+import { prefetchNewBuild, savePrefetch, takePrefetch } from './new-build-prefetch.mjs';
 import { hasPendingQuickCreate, pendingRailNameWrites } from './quick-create.mjs';
 
 const sameFileReader = (left, right) => Boolean(left && right &&
@@ -220,6 +220,7 @@ export class Shell {
     this.topicPreview = new TopicPreview(doc, listen);
     this.topicPanels = new TopicPanelSpace(doc);
     this.prefetchBuild = prefetchNewBuild(doc, win);
+    this.startupPrefetch = takePrefetch(win, build);
     // The run's guards on leaving (guard), and whether the page holds its
     // reads for a load it asked for (leave) until it goes or stays.
     this.guards = []; this.backgroundReloadGuards = []; this.leaving = false; this.peopleMoveEpoch = 0;
@@ -284,6 +285,13 @@ export class Shell {
     };
     railLinkGestures(doc, listen);
     this.places = new Places(this.win.history);
+    // The real pagehide follows a confirmed departure. In-place retirements
+    // and cancelled Reload prompts must not write a receipt.
+    listen(this.win, 'pagehide', () => {
+      const pending = this.departingPrefetch;
+      this.departingPrefetch = null;
+      if (pending) savePrefetch(this.win, pending.build, pending.status);
+    });
     listen(this.win, 'popstate', event => this.popstate(event));
     listen(this.win, 'storage', event => {
       if (isPeopleSessionChange(event)) this.peopleSessionChanged('marker');
@@ -964,7 +972,10 @@ export class Shell {
     if (!this.win?.performance || page !== this.page || !['topic', 'conversation'].includes(this.begun?.kind)) return null;
     const timing = this.enteringTiming;
     this.enteringTiming = null;
-    return timing ?? (this.inPlaceRun ? null : new TopicOpeningTiming('cold'));
+    if (timing || this.inPlaceRun) return timing ?? null;
+    const prefetch = this.startupPrefetch;
+    this.startupPrefetch = null;
+    return new TopicOpeningTiming('cold', { prefetch, doc: this.doc });
   }
   claimOpening(page, route, token) {
     const opening = this.opening;
@@ -1226,6 +1237,9 @@ export class Shell {
     this.outline?.saveSnapshot?.();
     this.dropOpening();
     if (!this.guards.some(holds => holds())) { this.reads.depart(); this.leaving = true; }
+    // Snapshot before navigation can hide the page and abort the prefetch.
+    const build = this.confirmedBuild;
+    this.departingPrefetch = build && build !== this.build ? { build, status: this.prefetchBuild.status?.(build) } : null;
     if (href === null) this.win.location.reload();
     else if (replace) this.win.location.replace(href);
     else this.win.location.assign(href);
@@ -1241,7 +1255,12 @@ export class Shell {
     listen(this.win, 'pointerdown', pressed, true); listen(this.win, 'keydown', pressed, true);
   }
   // The page asked for a load and is still here: the person stayed, so it reads again.
-  cameBack() { if (!this.leaving) return; this.leaving = false; this.reads.stay(); }
+  cameBack() {
+    this.departingPrefetch = null;
+    if (!this.leaving) return;
+    this.leaving = false;
+    this.reads.stay();
+  }
   // The newest ask while no run is up stands for every one before it.
   owe(ask) {
     if (ask.open || ask.go || ask.pop) this.page?.openingRead?.abort();

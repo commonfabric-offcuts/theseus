@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { TopicOpeningTiming } from '../web/action-timing.mjs';
+import { prefetchNewBuild, savePrefetch, takePrefetch } from '../web/new-build-prefetch.mjs';
+
+const build = 'a'.repeat(20), other = 'b'.repeat(20);
+const origin = 'https://example.test', dir = origin + '/b/' + build + '/';
+
+async function record({ entries = {}, confirmed = build, serverBuild = build, kind = 'cold', prefetch = null } = {}) {
+  const head = { querySelectorAll: () => [
+    { src: dir + 'look.mjs' }, { href: dir + 'startup-look.mjs' }, { href: dir.replace(build, other) + 'app.mjs' },
+  ] };
+  const perf = {
+    getEntriesByType: () => [{ startTime: 0 }],
+    getEntriesByName: url => entries[url] ?? [],
+  };
+  const work = [], rows = [];
+  const timing = new TopicOpeningTiming(kind, {
+    doc: { head }, perf, prefetch, clock: () => 20, Observer: null, later: fn => work.push(fn),
+  });
+  timing.modulesRan(dir + 'look.mjs', 19);
+  timing.burstAnswered();
+  const options = { topicId: 'topic', build, confirmedBuild: () => confirmed, serverBuild,
+    messageCount: 2, current: () => true, send: row => rows.push(row) };
+  timing.finish(options);
+  timing.finish(options);
+  for (const callback of work) await callback();
+  assert.equal(rows.length, 1);
+  return rows[0];
+}
+
+test('2123 cold startup uses the matching build, first entries and last startup dependency only', async () => {
+  const entries = {
+    [dir + 'look.mjs']: [{ responseEnd: 4 }],
+    [dir + 'startup-look.mjs']: [{ responseEnd: 14 }],
+    [dir + 'app.mjs']: [{ transferSize: 0, encodedBodySize: 91, responseEnd: 7 }, { transferSize: 600 }],
+    [dir + 'startup-app.mjs']: [{ transferSize: 400, encodedBodySize: 100, responseEnd: 11.25 }],
+    [dir + 'app.mjs?place=1']: [{ responseEnd: 17 }],
+    [dir.replace(build, other) + 'app.mjs']: [{ responseEnd: 19 }],
+  };
+  const row = await record({ entries, prefetch: 'completed' });
+  assert.equal(row.script_loaded_ms, 4);
+  assert.deepEqual(row.startup, { build, prefetch: 'completed', dependencies_end_ms: 14,
+    app: { transfer_bytes: 0, encoded_bytes: 91, response_end_ms: 7 },
+    startup_app: { transfer_bytes: 400, encoded_bytes: 100, response_end_ms: 11.25 } });
+  for (const changed of [{ kind: 'switch' }, { confirmed: other }, { serverBuild: other }, { serverBuild: null }])
+    assert.ok(!('startup' in await record({ entries, prefetch: 'completed', ...changed })));
+});
+
+test('2123 missing and invalid resource values stay null independently of cache zeros', async () => {
+  const entries = { [dir + 'app.mjs']: [{ encodedBodySize: 0, responseEnd: 0 }] };
+  const row = await record({ entries });
+  assert.deepEqual(row.startup, { build, prefetch: null, dependencies_end_ms: null,
+    app: { transfer_bytes: null, encoded_bytes: 0, response_end_ms: 0 },
+    startup_app: { transfer_bytes: null, encoded_bytes: null, response_end_ms: null } });
+  entries[dir + 'app.mjs'] = [{ transferSize: -1, encodedBodySize: 0.5, responseEnd: 21 }];
+  assert.deepEqual((await record({ entries })).startup.app, row.startup.startup_app);
+});
+
+test('2123 a receipt requires the departing navigation entry and build, and is consumed once even on mismatch', () => {
+  const tab = ({ id = 'source', contents } = {}) => {
+    const data = new Map(contents);
+    return { data, navigation: { currentEntry: { id }, activation: { from: { id } } },
+      sessionStorage: { getItem: key => data.get(key), removeItem: key => data.delete(key),
+        setItem: (key, value) => data.set(key, value) } };
+  };
+  const win = tab();
+  savePrefetch(win, build, 'completed');
+  assert.equal(takePrefetch(tab({ contents: win.data, id: 'copy' }), build), null);
+  assert.equal(takePrefetch(win, build), 'completed');
+  assert.equal(takePrefetch(win, build), null);
+  savePrefetch(win, build, 'pending');
+  assert.equal(takePrefetch(win, other), null);
+  assert.equal(takePrefetch(win, build), null);
+  for (const changes of [{ at: Date.now() - 61000 }, { at: Date.now() + 60000 }, { status: 'invalid' }]) {
+    savePrefetch(win, build, 'failed');
+    const [[key, value]] = win.data;
+    win.data.set(key, JSON.stringify({ ...JSON.parse(value), ...changes }));
+    assert.equal(takePrefetch(win, build), null);
+    assert.equal(win.data.size, 0);
+  }
+  const blocked = { navigation: win.navigation, get sessionStorage() { throw Error('blocked'); } };
+  savePrefetch(blocked, build, 'completed');
+  assert.equal(takePrefetch(blocked, build), null);
+});
+
+test('2123 visible prefetch tracks both chunks and preserves one attempt and the restricted-tab guard', async () => {
+  for (const outcome of ['completed', 'failed', 'timed-out', 'missing']) {
+    const hints = [];
+    let timeout, requests = 0;
+    const win = Object.assign(new EventTarget(), { location: { origin }, navigator: {},
+      setTimeout: (fn, ms) => { assert.equal(ms, 15000); timeout = fn; }, clearTimeout() {} });
+    const assets = outcome === 'missing' ? ['look.mjs', 'app.mjs'] : ['app.mjs', 'startup-app.mjs'];
+    const doc = Object.assign(new EventTarget(), { visibilityState: 'hidden',
+      head: { append(link) { hints.push(link); } },
+      createElement: name => name === 'template' ? { content: {
+        querySelectorAll: () => assets.map(path => ({ getAttribute: () => dir + path })),
+      } } : { setAttribute() {}, remove() {} },
+    });
+    const prefetch = prefetchNewBuild(doc, win, async () => {
+      requests++;
+      return new Response('<head></head>', { headers: { 'Content-Type': 'text/html' } });
+    });
+    assert.equal(prefetch.status(build), null);
+    await prefetch(build);
+    assert.equal(prefetch.status(build), 'skipped');
+    assert.equal(requests, 0);
+    doc.visibilityState = 'visible';
+    const started = prefetch(build);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(hints.length, 2);
+    hints[0].onload();
+    await prefetch(build);
+    assert.equal(prefetch.status(build), 'pending');
+    if (outcome === 'timed-out') timeout();
+    else if (outcome === 'failed') hints[1].onerror();
+    else hints[1].onload();
+    await started;
+    await prefetch(build);
+    assert.equal(prefetch.status(build), outcome === 'missing' ? 'failed' : outcome);
+    assert.equal(requests, 1);
+  }
+});

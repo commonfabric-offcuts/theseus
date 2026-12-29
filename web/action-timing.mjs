@@ -545,10 +545,39 @@ function documentPhases(nav, elapsed) {
   };
 }
 
+// The first module in the document may be look.mjs. Use the exact immutable
+// URLs from this navigation, never another build's hints or a later ?place run.
+function startupTiming(timing, build, end) {
+  if (!/^[0-9a-f]{20}$/.test(build)) return;
+  let dir;
+  try { dir = new URL('.', timing.scriptUrl); } catch { return; }
+  if (dir.pathname !== '/b/' + build + '/') return;
+  const bytes = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const entry = url => timing.perf?.getEntriesByName?.(url, 'resource')?.[0];
+  const finish = resource => {
+    const time = resource?.responseEnd;
+    return Number.isFinite(time) && time >= timing.start && time <= end ? time - timing.start : null;
+  };
+  const chunk = name => {
+    const item = entry(dir.href + name);
+    return { transfer_bytes: bytes(item?.transferSize), encoded_bytes: bytes(item?.encodedBodySize),
+      response_end_ms: finish(item) };
+  };
+  const app = chunk('app.mjs'), startup_app = chunk('startup-app.mjs');
+  const marks = [app.response_end_ms, startup_app.response_end_ms];
+  for (const url of timing.dependencies) {
+    if (url.startsWith(dir.href)) marks.push(finish(entry(url)));
+  }
+  return { build, prefetch: timing.prefetch, app, startup_app,
+    dependencies_end_ms: marks.includes(null) ? null : Math.max(...marks) };
+}
+
 export class TopicOpeningTiming {
-  constructor(kind, { clock = openingNow, started = null, paint = openingFrame, later = callback => setTimeout(callback, 0),
+  constructor(kind, { prefetch = null, doc, clock = openingNow, started = null, paint = openingFrame, later = callback => setTimeout(callback, 0),
     perf = globalThis.performance, Observer = globalThis.PerformanceObserver, agent = globalThis.navigator?.userAgent ?? '' } = {}) {
-    Object.assign(this, { kind, clock, paint, later, perf, Observer, agent });
+    Object.assign(this, { kind, clock, paint, later, perf, Observer, agent, prefetch });
+    const modules = 'script[type="module"][src], link[rel="modulepreload"][href]';
+    this.dependencies = Array.from(doc?.head?.querySelectorAll?.(modules) ?? [], node => node.src || node.href);
     this.start = kind === 'cold' ? (perf?.getEntriesByType('navigation')[0]?.startTime ?? 0) : started ?? clock();
     this.reads = [];
     this.waits = {};
@@ -718,12 +747,14 @@ export class TopicOpeningTiming {
       const cacheReads = row.reads.filter(read => read.transport?.cache_passes);
       const sameBuild = (this.kind === 'cold' || cacheReads.length) && build && build !== 'unversioned' &&
         build === serverBuild && build === confirmedBuild?.();
-      // Reserve space for document phases and number formatting under Core's 48 KiB limit.
-      if (cacheReads.length && (outcome || !sameBuild || JSON.stringify(row).length > 47 * 1024)) {
-        for (const read of cacheReads) delete read.transport.cache_passes;
-      }
       if (this.kind === 'cold' && sameBuild) {
         Object.assign(row, documentPhases(nav, row.elapsed_ms));
+        const startup = startupTiming(this, build, end);
+        if (startup) row.startup = startup;
+      }
+      // Reserve space for number formatting under Core's 48 KiB limit.
+      if (cacheReads.length && (outcome || !sameBuild || JSON.stringify(row).length > 47 * 1024)) {
+        for (const read of cacheReads) delete read.transport.cache_passes;
       }
       if (actions) await actions.reportOpening(row, send);
       else await send(row);
