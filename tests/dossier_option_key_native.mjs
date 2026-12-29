@@ -71,15 +71,10 @@ try {
       assert.deepEqual(await page.evaluate(() => window.optionKeyEvents), variants.map(symbol => [symbol, true, true]));
 
       if (colorScheme === 'light') {
-        const send = async (suffix, words) => {
-          const receipt = await control({ method: 'agent_message', source: 'topic',
-            topic_id: topic, operation_id: suffix + '-' + label,
-            ...(words.reply_to ? { reply_without_quote: 'Synthetic fixture reply.' }
-              : { divergence_reason: 'Separate synthetic fixture dossier.' }), ...words });
-          assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
-          return receipt.result.message_id;
-        };
-        await send('human-reply', { sender: actor, reply_to: id, body: 'The reading list is ready.' });
+        const reply = await control({ method: 'agent_message', sender: actor, topic_id: topic,
+          operation_id: 'human-reply-' + label, reply_to: id, reply_without_quote: 'Synthetic fixture reply.',
+          body: 'The reading list is ready.' });
+        assert.equal(reply.status, 'committed', JSON.stringify(reply));
         const chevron = dossier.locator(':scope > .stack-toggle');
         await chevron.waitFor();
         if (await dossier.getAttribute('data-fold') !== 'open') await activate(chevron);
@@ -119,17 +114,33 @@ try {
           });
         }
 
-        await send('agent-primer', { sender: 'aim-ux', join: true, addressees: [actor], body: 'Ready to review.' });
-        const internal = await send('agent-root', { sender: 'aim-core', join: true, addressees: ['aim-ux'],
-          body: 'Check between agents.' });
-        await send('agent-reply', { sender: 'aim-ux', addressees: ['aim-core'], reply_to: internal, body: 'Checked.' });
+        // A divergence reason gives an agent root a cover and a Record.
+        // Use the empty Conversation so its first exchange has neither.
+        const workspace_id = 'books-' + label;
+        for (const member of ['aim-ux', 'aim-core']) {
+          const added = await control({ method: 'outcome_change', sender: actor, workspace_id,
+            member, present: true, operation_id: 'coordination-' + member + '-' + label });
+          assert.equal(added.status, 'committed', JSON.stringify(added));
+        }
+        const { conversation } = await control({ method: 'agent_view', actor, name: 'conversation', args: { workspace_id } });
+        const agentPost = async (sender, to, body, replyTo) => {
+          const receipt = await control({ method: 'agent_message', sender, whole_topic: true, read: true,
+            operation_id: 'quiet-' + sender + '-' + label, topic_id: conversation.topic_id, body,
+            post_args: { intent: 'tell', addressees: [to],
+              ...(replyTo && { reply_to: replyTo, reply_without_quote: 'Synthetic fixture reply.' }) } });
+          assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+          return receipt.result.message_id;
+        };
+        const internal = await agentPost('aim-core', 'aim-ux', 'Check between agents.');
+        await agentPost('aim-ux', 'aim-core', 'Checked.', internal);
         const quietPage = await context.newPage();
         quietPage.on('pageerror', error => errors.push(error.message));
         // Open with the reader's existing choice to show coordination.
         await quietPage.addInitScript(key => sessionStorage.setItem(key, 'true'),
           JSON.stringify(['theseus-coordination', instanceId, actor]));
-        await quietPage.goto(origin + '/?topic=' + topic);
+        await quietPage.goto(origin + '/?topic=' + conversation.topic_id);
         await quietPage.locator('body[data-ready=true]').waitFor();
+        await quietPage.locator('#messages[data-show-coordination=true]').waitFor();
         const compact = quietPage.locator(`#messages .reply-stack[data-stack="${internal}"][data-compact=true]`);
         await compact.waitFor();
         const compactChevron = compact.locator(':scope > .stack-toggle');
@@ -141,12 +152,14 @@ try {
         assert.equal(await compact.getAttribute('data-fold'), 'head');
         assert.ok((await compact.boundingBox()).height <= 52, 'compact coordination stays one quiet row');
         await compact.screenshot({ path: join(out, label + '-compact.png'), animations: 'disabled' });
+        await quietPage.close();
         await page.bringToFront();
         (result.shortcutAndCompact ??= []).push({ label, chevronStillOpen: true, focusReturned: true, compact: true });
       }
 
       // The same event during real writing leaves the character to the browser.
-      const editor = page.locator('#inline-writing-body');
+      const editor = page.locator('#reply-' + id + '-writing-body');
+      if (!await editor.isVisible()) await activate(preview);
       await editor.waitFor();
       await editor.focus();
       await editor.fill('Reading ');
@@ -163,7 +176,7 @@ try {
       console.log('PASS', label);
     } catch (error) {
       result.failure = error.stack;
-      await context.pages()[0]?.screenshot({ path: join(out, label + '-failure.png') }).catch(() => {});
+      await context.pages().at(-1)?.screenshot({ path: join(out, label + '-failure.png') }).catch(() => {});
       throw error;
     } finally {
       await context.close();

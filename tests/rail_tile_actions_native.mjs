@@ -188,7 +188,11 @@ try {
 
       await second.bringToFront();
       await otherTile.waitFor();
-      assert.equal(await second.locator('#things [data-key=dossiers]').isHidden(), true);
+      // Only the old tag filter hid the ordinary Dossiers section here.
+      const dossiers = second.locator('#things [data-key=dossiers]');
+      await dossiers.waitFor();
+      assert.equal(await dossiers.locator('[data-open-dossier="' + posted.result.message_id + '"]').count(), 0);
+      assert.equal(await second.locator('#things .rail-tag-bar, #things .tag-switch').count(), 0);
 
       const heading = second.locator('#topic-title');
       const conversationTitle = await heading.textContent();
@@ -240,7 +244,7 @@ try {
       current.ok = true;
     } catch (error) {
       current.failure = String(error);
-      await page.screenshot({ path: join(output, label + '-failure.png'), animations: 'disabled' }).catch(() => {});
+      await context.pages().at(-1)?.screenshot({ path: join(output, label + '-failure.png'), animations: 'disabled' }).catch(() => {});
       throw error;
     } finally { await context.close(); }
   }
