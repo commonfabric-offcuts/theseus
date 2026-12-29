@@ -176,7 +176,7 @@ test('workspace commits refresh the strip and matching page changes refresh an o
 
 test('Undo restores the only wiki pin on a visible Feed until an explicit unpin', async t => {
   const { pins, state } = await setup(t);
-  const workspaceChange = () => pins.workspaceChanged();
+  const workspaceChange = () => pins.changed({ resource_kind: 'pin_workspace', resource_id: pins.topicId });
   const workspaceItem = () => pins.changed({ resource_kind: 'workspace', resource_id: workspace });
   const pageChange = () => pins.changed({ resource_kind: 'knowledge_page', resource_id: id });
   const linkedChange = () => pins.changed({ resource_kind: 'linked_knowledge', resource_id: workspace });

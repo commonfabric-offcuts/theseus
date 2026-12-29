@@ -129,7 +129,7 @@ export function changeWindows(live, bootstrap, read, defer = f => setTimeout(f, 
       const batch = collecting = { seq: live.seq, opened: live.opened, windows: new Map() };
       batch.answer = new Promise(resolve => defer(() => resolve(dispatch(batch))));
     }
-    for (const { scope, cursor, topic_knowledge, include_wakes } of requests) {
+    for (const { scope, cursor, topic_knowledge, include_wakes, pin_topic } of requests) {
       if (!cursor || cursor.kind !== 'checkpoint' || !equal(cursor.scope, scope)) continue;
       const key = JSON.stringify(scope);
       let window = collecting.windows.get(key);
@@ -142,6 +142,7 @@ export function changeWindows(live, bootstrap, read, defer = f => setTimeout(f, 
       if (!equal(window.cursor, cursor)) continue;
       if (topic_knowledge) window.topic_knowledge = true;
       if (include_wakes) window.include_wakes = true;
+      if (pin_topic) window.pin_topic = pin_topic;
     }
     return collecting.answer;
   };
@@ -193,10 +194,10 @@ export class Freshness {
     status = () => {}, contentPending = () => {}, lagStatus = null, authorityLost = async () => {}, denied = async () => {}, rebuild = async () => {},
     refreshKeys = () => [], timers: clock = timers, random = Math.random, yieldRead = () => new Promise(resolve => setTimeout(resolve, 0)),
     live = null, actorTarget = 0, fileChange = () => {}, fileWorkspaceChange = () => {}, messageChange = () => {}, tagChange = () => {},
-    actorRead = () => {}, actorChanges = () => {}, changeGap = () => {}, topicKnowledge = false }) {
+    actorRead = () => {}, actorChanges = () => {}, changeGap = () => {}, watchPins = () => false, topicKnowledge = false }) {
     Object.assign(this, { api, bootstrap: copy(bootstrap), topicId, read, keys, refresh, binding, status, contentPending, lagStatus, authorityLost, denied, rebuild,
       refreshKeys, timers: clock, random, yieldRead, live, actorTarget, fileChange, fileWorkspaceChange, messageChange, tagChange, actorRead, actorChanges, changeGap,
-      topicKnowledge });
+      watchPins, topicKnowledge });
     // settled: the last pass ran to its end and found nothing left to read.
     this.settled = false;
     this.checkpoint = copy(checkpoint); this.continuation = null; this.actorCheckpoint = copy(actorCheckpoint);
@@ -305,6 +306,10 @@ export class Freshness {
     }
     this.stopped = true; this.status(result);
   }
+  actorWindow(cursor) {
+    return { scope: actorScope(this.bootstrap), cursor, ...(this.watchPins() && { pin_topic: this.topicId }) };
+  }
+
   // A whisper in the open topic, from the reader's own scope: its key loads
   // the topic's newest messages down to it (TopicViews.refresh). A checkpoint
   // stands at the newest commit anywhere when it was read, so while the
@@ -314,7 +319,7 @@ export class Freshness {
     let input = this.actorCheckpoint;
     if (!input || this.continuation || Math.max(this.checkpoint.after_seq, this.actorTarget) <= input.after_seq) return;
     while (input && current()) {
-      const answer = actorPage(pages?.(input) ?? await read('changes', { scope: actorScope(this.bootstrap), limit: 50, cursor: input }), this.bootstrap, input);
+      const answer = actorPage(pages?.(input) ?? await read('changes', { ...this.actorWindow(input), limit: 50 }), this.bootstrap, input);
       if (!current()) return;
       this.actorChanges(answer.items);
       const files = new Map(), fileWorkspaces = new Map(), taggedTopics = new Set(), taggedWorkspaces = new Set();
@@ -451,7 +456,7 @@ export class Freshness {
           const args = { scope: { kind: 'topic', id: this.topicId }, limit: 50, cursor: input };
           if (this.topicKnowledge) args.topic_knowledge = true;
           const pages = !this.continuation && this.live?.changePages
-            ? await this.live.changePages([args, { scope: actorScope(this.bootstrap), cursor: this.actorCheckpoint }]) : null;
+            ? await this.live.changePages([args, this.actorWindow(this.actorCheckpoint)]) : null;
           if (!current()) return;
           const answer = changesPage(pages?.(input) ?? await read('changes', args), this.bootstrap, this.topicId, input);
           for (const item of answer.items) for (const entry of this.keys(item)) this.invalidate(entry.key, entry.version);
