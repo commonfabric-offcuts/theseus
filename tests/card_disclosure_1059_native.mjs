@@ -6,13 +6,16 @@ import {mkdir,mkdtemp,writeFile,readFile,rm,access} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {resolve,isAbsolute} from 'node:path';
 import net from 'node:net';
+import {chooseSheetAction} from './notebook_view_native.mjs';
 import {fixtureControl} from './fixture_control.mjs';
+import {pencilBuild,verifyPencilBuild} from './pencil_browser_build.mjs';
 const engine=process.env.AIM_ENGINE??'chromium',evidence=resolve(process.argv[2]);
 assert.ok(['chromium','webkit'].includes(engine));assert.ok(isAbsolute(process.argv[2]));
 const selected=new RegExp(process.env.AIM_1059_CASES??'.'),cellsSelected=new RegExp(process.env.AIM_1059_CELLS??'.');
 const playwright=await import(process.env.AIM_PLAYWRIGHT_CORE);await mkdir(evidence,{recursive:false});
 const hash=b=>createHash('sha256').update(b).digest('hex'),sources={};
 for(const name of ['web/deck-page.mjs','web/aim.css','web/card-disclosure.mjs'])try{sources[name]=await readFile(name);}catch(error){if(error.code!=='ENOENT')throw error;}
+const build=pencilBuild(Object.keys(sources).map(name=>name.slice(4)));
 const fixture=spawn('/usr/bin/python3',['tests/fixtures/ui_http.py','--freshness','--live'],{cwd:process.cwd(),env:process.env});
 const {control,exit,errors}=fixtureControl(fixture),results=[],observations=[],leavingReadCancellations=[],cleanup={errors:[]},owned=new Set(),fixtureOwned=new Set([fixture.pid]);
 const ps=()=>execFileSync('/bin/ps',['-axo','pid=,ppid=,comm='],{encoding:'utf8'}).trim().split('\n').flatMap(s=>{const [,pid,ppid,command]=s.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);return command==='/bin/ps'?[]:[{pid:Number(pid),ppid:Number(ppid)}];});
@@ -33,7 +36,7 @@ try{
   const cell=`${surface}-${width}-${roomy?'roomy':'compact'}-${colorScheme}`;if(!cellsSelected.test(cell))continue;
   const context=await browser.newContext({viewport:{width,height:width===390?844:1000},hasTouch:width===390,colorScheme});
   await context.addInitScript(roomy=>{
-   localStorage.setItem('theseus-rail-roomy',roomy?'1':'0');globalThis.__1059Focus=[];
+   localStorage.setItem('theseus-rail-spacing',roomy?'roomy':'compact');globalThis.__1059Focus=[];
    const retain=e=>{const n=document.activeElement;globalThis.__1059Focus.push({at:performance.now(),type:e.type,key:e.key,tag:n?.tagName,class:n?.className,index:n?.closest?.('.deck-card')?.dataset.index});if(globalThis.__1059Focus.length>200)globalThis.__1059Focus.shift();};
    for(const type of ['focusin','focusout','keydown'])document.addEventListener(type,retain,true);
   },roomy);
@@ -63,18 +66,21 @@ try{
    // A visible first paint precedes NotebookSheet.open's final focus. Its
    // actual opening memory.read receipt follows that step; wait for it.
    const opened=surface==='full'?null:page.waitForResponse(response=>{if(!response.url().endsWith('/api/command'))return false;const request=response.request().postDataJSON();return request.kind==='memory.read'&&request.target?.item_id===item;},{timeout:9000}).then(r=>r.json()).then(r=>{assert.equal(r.status,'committed');return null;},error=>error);
-   navigation=true;await page.goto(url);await page.waitForFunction(()=>document.body.dataset.ready==='true');await row(0).waitFor();
+   navigation=true;await page.goto(url);await page.waitForFunction(()=>document.body.dataset.ready==='true');
    if(opened){const error=await opened;if(error)throw error;}
    await page.evaluate(()=>document.fonts.ready);await frames();
    assert.equal(await page.evaluate(()=>document.documentElement.hasAttribute('data-rail-roomy')),roomy);
    if(surface!=='full'){
     const dialog=page.locator('#notebook-sheet-dialog[open]');await dialog.waitFor();
-    if(await dialog.evaluate(n=>n.classList.contains('notebook-docked'))!==(surface==='dock')){await dialog.locator('.notebook-menu').click();await page.getByRole('menuitemcheckbox',{name:'Side by side',exact:true}).click();}
+    if(await dialog.evaluate(n=>n.classList.contains('notebook-docked'))!==(surface==='dock'))await dialog.getByRole('button',{name:'Side by side',exact:true}).click();
     assert.equal(await dialog.evaluate(n=>n.classList.contains('notebook-docked')),surface==='dock');
+    // Fresh sheets open in Text. Use the same Cards choice as a reader.
+    await view('cards');
    }
+   await row(0).waitFor();
    if(!probed){
-    const app=await page.evaluate(()=>[...document.scripts].find(s=>s.src.includes('/app.mjs')).src);
-    for(const [name,expected]of Object.entries(sources)){const response=await page.request.get(new URL('./'+name.slice(4),app).href,{headers:{Connection:'close'}});assert.equal(response.status(),200);const bytes=await response.body();assert.deepEqual(bytes,expected,'actual served '+name);observations.push({cell,kind:'served',path:name,sha256:hash(bytes)});}
+    const served=await verifyPencilBuild(page,build);
+    for(const [name,asset] of Object.entries(served))observations.push({cell,kind:'served',path:'web/'+name,...asset});
     probed=true;
    }
    await frames();navigation=false;return item;
@@ -88,7 +94,7 @@ try{
   const press=async target=>width===390?target.tap():target.click();
   const view=async mode=>{
    if(surface==='full')await press(host().getByRole('button',{name:mode==='text'?'Text':'Cards',exact:true}));
-   else{await press(page.locator('#notebook-sheet-dialog').getByRole('button',{name:'This page',exact:true}));await press(page.getByRole('menuitemcheckbox',{name:mode==='text'?'Show as text':'Show as cards',exact:true}));}
+   else await chooseSheetAction(page,until,mode,selector=>press(page.locator(selector)));
   };
   const moveFromPill=async()=>{
    await tab(true);assert.equal(await row(0).locator('.deck-menu').evaluate(n=>document.activeElement===n),true,'native Shift-Tab reaches this card menu');
@@ -100,6 +106,43 @@ try{
    try{await act();assert.deepEqual(pageErrors,[]);}catch(e){error=e.stack;observations.push({cell,kind:'failure-state',name,events:await page.evaluate(()=>globalThis.__1059Focus).catch(()=>[]),focus:await page.evaluate(()=>({tag:document.activeElement?.tagName,className:document.activeElement?.className,card:document.activeElement?.closest('.deck-card')?.dataset.index})).catch(()=>null),cards:await Promise.all([0,1,2,3].map(i=>snap(i).catch(()=>null)))});await page.screenshot({path:`${evidence}/${cell}-${name}-failure.png`}).catch(()=>{});}
    results.push({cell,name,error:error??null,pageErrors:[...pageErrors]});retain();await writeFile(`${evidence}/observations.json`,JSON.stringify({results,observations},null,2));
   };
+  await check('disclosure-pill-size-and-alignment',async()=>{
+   const viewport=page.viewportSize(), samples=[];
+   try{
+    if(width!==390)await page.setViewportSize({...viewport,width:1280});
+    await fresh();await requirePill(0);
+    const button=pill(0);
+    // Keep both states and both cycles even when the control stretches.
+    for(let step=0;step<=4;step++){
+     const expanded=step%2===1;
+     if(step)await press(button);
+     if(expanded)await whole(0);
+     else await until(async()=>(await button.getAttribute('aria-expanded'))==='false','card collapses');
+     await button.evaluate(b=>b.scrollIntoView({block:'center',behavior:'instant'}));await frames();
+     const sample=await button.evaluate(b=>{
+      const rect=b.getBoundingClientRect(),style=getComputedStyle(b),label=document.createRange();
+      label.selectNodeContents(b);
+      const card=b.closest('.deck-card'),words=card.querySelector('.deck-words').getBoundingClientRect();
+      const trim=['paddingLeft','paddingRight','borderLeftWidth','borderRightWidth'].reduce((n,k)=>n+parseFloat(style[k]),0);
+      return {viewport:innerWidth,label:b.textContent,width:rect.width,height:rect.height,
+       fit:label.getBoundingClientRect().width+trim,left:rect.left,wordsLeft:words.left,
+       wordsWidth:words.width,wordsTop:words.top-card.getBoundingClientRect().top,wordsHeight:words.height};
+     });
+     samples.push(sample);
+     if(step<2)await page.screenshot({path:`${evidence}/${cell}-${expanded?'expanded':'collapsed'}.png`});
+    }
+    observations.push({cell,kind:'disclosure-pill',samples});
+    for(const [step,s] of samples.entries()){
+     assert.equal(s.viewport,width===390?390:1280);
+     assert.equal(s.label,step%2?'Show less':'Show all');
+     if(step%2)assert.ok(s.wordsHeight>samples[0].wordsHeight,'card expands');
+     else assert.ok(Math.abs(s.wordsHeight-samples[0].wordsHeight)<=1,'card returns to its folded height');
+     assert.ok(Math.abs(s.width-s.fit)<=2,`${s.label} should fit its label and padding (${s.width} vs ${s.fit})`);
+     assert.ok(Math.abs(s.left-s.wordsLeft)<=1,'pill starts at the text edge');
+     if(width===390)assert.ok(s.height>=44,'phone disclosure keeps its 44px target');
+    }
+   }finally{await page.setViewportSize(viewport);}
+  });
   await check('whole-content-and-collapse',async()=>{
    await fresh();const before=await current(item);await requirePill(0);const folded=await snap(0);assert.equal(folded.button.label,'Show all');assert.ok(folded.scrollHeight>folded.clientHeight+1);
    await reachPill(0);await page.keyboard.press('Enter');await whole(0);const expanded=await snap(0);assert.ok(expanded.height>folded.height+20);assert.equal(expanded.button.focused,true);assert.equal(expanded.editing,false);assert.equal((await snap(2)).button.label,'Show all');

@@ -8,7 +8,7 @@ import { askPreview, fillAskOpening } from './ask-preview.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { forYouWords } from './for-you-row.mjs';
 import { foldInMotion } from './fold-motion.mjs';
-import { splitInlineSentence, wireCodeWords } from './message-format.mjs';
+import { inlineWords, splitInlineSentence, wireCodeWords } from './message-format.mjs';
 import { topicQuestion } from './wheelhouse-question.mjs';
 import { paintComingUp, readComingUp } from './wheelhouse-coming-up.mjs';
 import { glyph } from './glyphs.mjs';
@@ -590,7 +590,8 @@ function cardFor(doc, data, context) {
       if (step.source === 'wait') {
         row.classList.add('wh-step-wait');
         const who = step.waits_on === viewer ? 'you' : nameOf(step.waits_on);
-        text.append(node('span', '', `waits on ${who}: ${step.next}`));
+        // The entire Course row already links to the dossier.
+        text.append(node('span', '', `waits on ${who}: ${inlineWords(step.next)}`));
       } else text.append(step.next);
       row.append(text);
       card.append(row);

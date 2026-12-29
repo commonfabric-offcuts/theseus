@@ -167,6 +167,7 @@ export class FeedPassages {
     if (!pointerLight(this.doc)) { this.clear(); return; }
     if (!this.supported || event.pointerType === 'touch' || event.buttons) return;
     if (!this.lights()) { this.clear(); return; }
+    if (event.target && cardIn(entry)?.dataset?.chatBubble && !this.wordsOf(entry)?.contains(event.target)) return;
     const now = { x: event.clientX, y: event.clientY };
     if (this.pointer && Math.hypot(now.x - this.pointer.x, now.y - this.pointer.y) < 2) return;
     this.pointer = now;

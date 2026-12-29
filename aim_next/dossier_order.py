@@ -62,7 +62,7 @@ def rank(db, actor, topic, root):
 def ranks(db, actor, topic, roots):
     """The same stored order or original sequence as rank(), for one reader's visible roots."""
     return {row["id"]: row for row in db.execute(
-        "SELECT m.id,coalesce(o.key,m.seq) AS key,coalesce(o.entry_key,m.seq) AS entry_key,coalesce(o.tie,m.seq) AS tie "
+        "SELECT m.id,m.seq AS root_seq,coalesce(o.key,m.seq) AS key,coalesce(o.entry_key,m.seq) AS entry_key,coalesce(o.tie,m.seq) AS tie "
         "FROM json_each(?) r CROSS JOIN messages m ON m.id=r.value "
         "LEFT JOIN dossier_order o ON o.actor_id=? AND o.topic_id=? AND o.root_id=m.id",
         (json.dumps(list(roots)), actor, topic))}

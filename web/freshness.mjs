@@ -263,7 +263,13 @@ export class Freshness {
     // other ending (a failure, a retry, an interrupted or superseded pass, work
     // left over) keeps the timer.
     if (this.live?.connected && this.settled && !this.requested && !this.dirty.size && !this.continuation) return;
-    if (this.enabled && this.visible && !this.stopped && !this.disposed) this.timer = this.timers.setTimeout(() => { this.timer = null; this.request(); }, delay);
+    if (this.enabled && this.visible && !this.stopped && !this.disposed) this.timer = this.timers.setTimeout(() => {
+      this.timer = null;
+      // A slow drain can outlive the fallback poll. While connected, a real
+      // commit already requests another pass. The drain's finally rearms
+      // polling on failure, interruption or disconnect, even without a commit.
+      if (!this.running || !this.live?.connected) this.request();
+    }, delay);
   }
   start() { if (this.visible) return this.request(); }
   setVisible(visible, options) {
