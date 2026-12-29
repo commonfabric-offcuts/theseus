@@ -762,10 +762,11 @@ and retries unchanged.
 These observations join the existing view reads and neither refresh the page
 nor clear an in-flight view. One terminal observation is queued per action.
 Sending the batch does not hold the user action. A retry uses the same batch
-identity and words. An in-place switch makes a final attempt to report
-pending observations. Closing or reloading the document stops the timers
-without starting another upload. Samples still waiting in that tab can be
-lost. This has no effect on saving the edit or looking up its receipt.
+identity and words. On an in-place switch the tab makes a best-effort report
+if the reporter is free. Newer samples can be lost when a batch is already
+in flight. Closing or reloading the document stops the timers without
+starting another upload. That can also discard samples waiting in the tab.
+This has no effect on saving the edit or looking up its receipt.
 
 ## Topic opening observations
 
