@@ -926,6 +926,14 @@ export class TopicRail {
     this.rowItems.set(link, item);
     return link;
   }
+  retainForVisit(id) {
+    const link = this.links.get(id);
+    this.visitPrevious = this.rowItems.get(link);
+    // The selected row may be a display copy. A partial refresh can keep
+    // that copy on screen after the loaded source supplying its order is gone.
+    const order = paintedAsks.get(link)?.order;
+    if (this.visitPrevious && order) topicReadOrder.set(this.visitPrevious, order);
+  }
   paintActorNames() {
     for (const link of this.links.values()) {
       const item = this.rowItems.get(link);

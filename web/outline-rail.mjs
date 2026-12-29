@@ -2474,7 +2474,7 @@ export class OutlineRail {
     const oldOutcome = this.outcomes.get(previous?.workspace_id);
     const oldRail = oldOutcome && [oldOutcome.rail, ...[...oldOutcome.folders.rows.values()].map(row => row.rail)]
       .find(rail => rail?.links.get(previous.id)?.getAttribute('aria-current') === 'page');
-    if (oldRail) oldRail.visitPrevious = oldRail.rowItems.get(oldRail.links.get(previous.id));
+    oldRail?.retainForVisit(previous.id);
     const fold = outcome.fold;
     fold.visitRows = new Set([...(fold.visibleIds ?? []), id]);
     if (oldOutcome === outcome && previous) fold.visitRows.add(previous.id);

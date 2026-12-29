@@ -409,10 +409,42 @@ for (const remaining of [0, 1]) {
     t => failedAliasReopen(t, remaining, false));
   test('2056 renaming before a failed alias reopen preserves the Conversation Ask when home drops to ' + remaining,
     t => failedAliasReopen(t, remaining, true));
+  test('2056 a visit holding the previous topic through a partial refresh preserves the Conversation Ask at ' + remaining,
+    async t => {
+      const { rail, root, outcome, topic, page, check, tree, row, home, open } = aliasFixture(t, remaining);
+      await open(true);
+      home(remaining);
+      rail.handles.topic = row(remaining);
+      root.updateCurrent(rail.handles.topic);
+      rail.renameTopicShown(outcome, { topic_id: 'a', title: 'Renamed', version: 2 });
+      root.paintActorNames();
+      rail.paintWaitingCount();
+      check(1, remaining + 1);
+
+      // A partial answer can omit the old selection without settling its
+      // absence. Its held home row still outranks the older, visible alias.
+      const next = topic('b', 0, { home: null, aliases: [], list_position: 2 });
+      const tail = topic('c', 0, { home: null, aliases: [], list_position: 0 });
+      rail.startTopicVisit(outcome, next.id);
+      assert.equal(root.visitPrevious?.title, 'Renamed');
+      root.updateCurrent(next);
+      root.read = async () => page([next, tail], { folders: tree, next_cursor: '0:0:c',
+        conversation_topic: topic('chat', 1, { kind: 'conversation' }) });
+      for (let pass = 0; pass < 2; pass++) {
+        assert.equal(await root.load(false, true), true);
+        assert.equal(root.pages.loaded.has('a'), false);
+        assert.equal(outcome.topics.querySelectorAll('a[data-topic-id]').filter(link => link.dataset.topicId === 'a').length, 2);
+        check(1, remaining + 1);
+      }
+      outcome.fold.invalidate = () => {}; // No layout scheduler in the fixture.
+      rail.finishTopicVisit();
+      assert.equal(root.visitPrevious, null);
+    });
 }
 
-async function failedAliasReopen(t, remaining, rename) {
-  const { rail, root, outcome, topic, page, check, data } = badgeFixture(t, remaining + 2);
+function aliasFixture(t, remaining) {
+  const fixture = badgeFixture(t, remaining + 2);
+  const { rail, root, outcome, topic, page, data } = fixture;
   const { folders } = outcome;
   rail.refreshFolders = () => {};
   folders.createActions = () => {};
@@ -438,6 +470,12 @@ async function failedAliasReopen(t, remaining, rename) {
     assert.equal(await alias.rail.loading, success);
     assert.equal(alias.rail.retry.hidden, success);
   };
+  return { ...fixture, tree, row, home, alias, open };
+}
+
+async function failedAliasReopen(t, remaining, rename) {
+  const { rail, root, outcome, topic, check, row, home, alias, open } = aliasFixture(t, remaining);
+  const { folders } = outcome;
   for (let pass = 0; pass < 2; pass++) {
     await open(true);
     check(1);
