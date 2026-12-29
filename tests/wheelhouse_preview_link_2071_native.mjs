@@ -1,0 +1,117 @@
+// Run from the checkout with OUTPUT and chromium or webkit.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine = 'chromium'] = process.argv.slice(2);
+await mkdir(out, { recursive: true });
+const build = pencilBuild(['wheelhouse.mjs', 'stack-look.css', 'wheelhouse.css', 'ask-preview.mjs']);
+const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--opaque-people-637']);
+const { control, exit, errors } = fixtureControl(fixture);
+const results = [], failures = [];
+let browser;
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  const commit = async args => {
+    const result = await control({ operation_id: crypto.randomUUID(), ...args });
+    assert.equal(result.status, 'committed', JSON.stringify(result));
+    return result.result;
+  };
+  await control({ method: 'coordinator', coordinator: agent, operation_id: crypto.randomUUID() });
+  const topic = 'harbor', map = 'https://example.test/map', workspace = origin + '/?workspace=w1';
+  const [seed] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Harbor access', participants: [agent] }] });
+  assert.equal(seed.status, 'committed');
+  const root = seed.result.message_id;
+  const text = 'Use [the map](' + map + ') for the visitor guide?';
+  const { message_id: id } = await commit({ method: 'agent_message', topic_id: topic, sender: agent,
+    body: '@reader, ' + text.replace(' for', '\nfor') + '\n\nKeep the route details.', read: true, whole_topic: true,
+    post_args: { intent: 'ask', addressees: [actor], reply_to: root, reply_without_quote: 'The whole plan.',
+      ask_wait: { root_id: root, cover_revision: 0, questions: [
+        { actor_id: actor, text, options: ['Use it', 'Not yet'], default: 'Use it', reason: null },
+      ] } } });
+  await commit({ method: 'agent_outcome_pulse', sender: agent, revision: 0,
+    args: { headline: 'Plan the harbor visit.', moves: [] } });
+
+  browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const width of [1280, 390]) {
+    const phone = width === 390;
+    const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 960 },
+      isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+    context.setDefaultTimeout(6500);
+    context.on('weberror', error => failures.push(error.error().message));
+    await context.route(map, route => route.fulfill({ contentType: 'text/plain', body: 'Harbor map' }));
+    const press = target => phone ? target.tap() : target.click();
+    try {
+      // Start each press outside the preview. Focusing it in advance masks
+      // the movement between pointerdown and mouseup.
+      for (const attempt of [1, 2]) {
+        const page = await context.newPage();
+        await page.goto(workspace);
+        const row = page.locator('#outcome-wheelhouse .wh-wait[data-ask="' + id + '"]');
+        await row.locator('button[data-option="Use it"]').waitFor();
+        const close = page.getByRole('button', { name: 'Close For you', exact: true });
+        if (await close.isVisible()) await press(close);
+        await page.evaluate(() => document.fonts.ready);
+        await verifyPencilBuild(page, build);
+        await row.evaluate(node => node.scrollIntoView({ block: 'center' }));
+        const link = row.locator('a.for-you-link:visible');
+        const dossier = row.locator('a.wh-ask').filter({ hasText: 'Open dossier' });
+        assert.equal(await link.getAttribute('href'), map);
+        assert.equal((await row.locator('.ask-excerpt').innerText()).trim(), '@reader,');
+        const reads = [];
+        page.on('request', request => {
+          if (request.url() === origin + '/api/view') {
+            const { name, args } = request.postDataJSON();
+            if (['topic_opening', 'topic_messages', 'dossier_cover_revisions', 'source'].includes(name))
+              reads.push({ name, args });
+          }
+        });
+        const shot = name => page.screenshot({ path: join(out, [width, attempt, name].join('-') + '.png') });
+        await shot('before');
+        // Observe the native targets, without cancelling or synthesizing events.
+        await page.evaluate(() => {
+          window.presses = [];
+          for (const type of ['pointerdown', 'pointerup', 'click']) document.addEventListener(type, event => {
+            window.presses.push({ type, href: event.target.closest('a')?.href, x: event.clientX, y: event.clientY });
+          }, true);
+        });
+        const result = { width, attempt };
+        results.push(result);
+        try {
+          const [resource] = await Promise.all([context.waitForEvent('page'), press(link)]);
+          await resource.waitForURL(map);
+          assert.equal(await resource.locator('body').innerText(), 'Harbor map');
+          await resource.close();
+        } finally {
+          result.presses = await page.evaluate(() => window.presses);
+          result.linkReads = reads.splice(0);
+          await shot('after');
+        }
+        assert.equal(page.url(), workspace);
+        assert.deepEqual(result.presses.map(p => p.type), ['pointerdown', 'pointerup', 'click']);
+        assert.deepEqual(result.presses.map(p => p.href), [map, map, map]);
+        assert.deepEqual(result.linkReads, []);
+        await press(dossier);
+        await page.locator('#messages .message-card[data-id="' + id + '"]:focus.waiting-landing').waitFor();
+        assert.equal(new URL(page.url()).searchParams.get('topic'), topic);
+        assert.equal(context.pages().length, 1);
+        await shot('dossier');
+        result.dossierReads = reads;
+        assert.deepEqual(reads.filter(read => read.name === 'topic_opening').map(read => read.args.message_id), [id]);
+        assert.deepEqual(reads.filter(({ name, args }) => name === 'dossier_cover_revisions' || name === 'source' ||
+          (name === 'topic_messages' && args.dossier_id === root && args.cursor != null)), []);
+        await page.close();
+      }
+    } finally { await context.close(); }
+  }
+  assert.deepEqual(failures, []);
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await writeFile(join(out, 'results.json'), JSON.stringify({ engine, build, results, failures }, null, 2));
+  assert.equal((await exit).code, 0, errors());
+}
