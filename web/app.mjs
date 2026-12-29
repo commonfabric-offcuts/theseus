@@ -14263,6 +14263,8 @@ async function initialize() {
     }
   });
   readyRails(topic.workspace_id, { initialRoute: route,
+    holdFeedPanel: (panel, paint) => retired || topicUnavailable || !anchorWatch || $('messages').hidden || !window.scrollY
+      ? paint() : holdFeedPanel(panel, paint),
     compose: composeFromTopic, topic, topicRail, openDossiers, openingNotebook, outlineActorCheckpoint: actorCheckpoint, sharedLinks,
     prioritizeTopicList: () => atUnread && registry.inline?.editors.reply.openingRecovery === 'checking',
     deferOutlineStars: true,

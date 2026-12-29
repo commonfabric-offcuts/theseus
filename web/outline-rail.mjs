@@ -2899,12 +2899,18 @@ export class OutlineRail {
     const line = doc.getElementById('outline-elsewhere');
     if (line) {
       const away = elsewhere(items, this.here), words = elsewhereWords(away);
-      if (line.hidden !== !words) line.hidden = !words;
-      if (words) {
+      if (line.hidden ? !words : line.children[1]?.textContent === words) return;
+      const paint = () => {
+        line.hidden = !words;
+        if (!words) return;
         const lamp = element(doc, 'span', { className: 'outcome-light' }); lamp.dataset.light = 'waiting'; lamp.setAttribute('aria-hidden', 'true'); lamp.hidden = !away.waiting;
         const arrow = element(doc, 'span', { className: 'ol-go', textContent: '›' }); arrow.setAttribute('aria-hidden', 'true');
         line.replaceChildren(lamp, element(doc, 'span', { textContent: words }), arrow);
-      }
+      };
+      // Workspace totals can arrive after the reader has aimed at a card.
+      // This phone row grows above the feed just like Pins and the summary.
+      if (this.handles?.holdFeedPanel && this.phone) this.handles.holdFeedPanel(line, paint);
+      else paint();
     }
   }
 }
