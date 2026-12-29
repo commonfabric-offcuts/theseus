@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .cover_values import STANDS_CHARS
 from .delivery import _now_ms
+from .releases import rollback_words
 
 VISIBLE_RELEASES = 40
 DAY_RELEASES = 12
@@ -35,6 +36,7 @@ SCHEMA_VERSION = re.compile(r'[0-9]+')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 LANGUAGE = 'theseus-chart'
 RELEASE_STATUS = 'Release status: '
+ROLLBACK_NOTE = re.compile(r'\n\nRelease \d+ · Rollback of Release \d+ to Release \d+(?=\n|$)')
 HEALTH_WARNING = 'Health warning: '
 PASSAGES = '\nRelease passages\n'
 LEAD_PASSAGES = '\nLead time passages\n'
@@ -289,6 +291,8 @@ def _audit_words(items):
 
 def _release_passage(row, predicted):
     fields = [f"Release {row['release']}"]
+    if 'rollback' in row:
+        fields.append(row['rollback'])
     if predicted is not None:
         difference = (row['deployed_ms'] - predicted) / MINUTE_MS
         result = 'on time' if difference == 0 else f'{_minutes(abs(difference))} {"late" if difference > 0 else "early"}'
@@ -318,6 +322,8 @@ def _whole_time(elapsed_ms):
 
 def _lead_passage(row):
     fields = [f"Release {row['release']}"]
+    if 'rollback' in row:
+        fields.append(row['rollback'])
     if row['lead_minutes'] is not None:
         fields.append(f"Lead time {_whole_time(round(row['lead_minutes'] * MINUTE_MS))}")
     for item in row['items']:
@@ -354,7 +360,10 @@ def _projected_passage(row):
 
 
 def _chart_fence(data):
-    words = _chart_json(data)
+    # Rollback words use the existing saved passages. Readers that predate
+    # this marker can still parse its chart and display the literal labels.
+    rows = [{key: value for key, value in row.items() if key != 'rollback'} for row in data['releases']]
+    words = _chart_json(dict(data, releases=rows))
     day = data.get('day') if data['version'] == 6 else None
     window = data.get('range')
     day_visible = day and day.get('time_zone') and (
@@ -524,6 +533,9 @@ def snapshot(view, workspace, *, version=4, previous_stands='', release_day=None
         releases.append({'release': record['release'], 'deployed_ms': deployed, 'gap_minutes': gaps[index],
                          'median_10_minutes': median(recent_gaps) if recent_gaps else None,
                          'lead_minutes': max(known_leads, default=None), 'items': shipped})
+        rollback = rollback_words(record)
+        if rollback:
+            releases[-1]['rollback'] = rollback
         step = schema_step(record)
         if step is not None:
             releases[-1]['schema_step'] = step
@@ -979,9 +991,17 @@ def _without_day_summary(before, previous_day):
     return before
 
 
-def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True, preserve_authored_next=False):
+def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True, preserve_authored_next=False,
+                  rollback_note=False):
     chart = {key: value for key, value in chart.items() if key != 'chart_asks'}
     before, fence, after = _parts(stands)
+    after = ROLLBACK_NOTE.sub('', after)
+    latest_rollback = next((row for row in reversed(chart['releases']) if row.get('rollback')), None) if rollback_note else None
+    if latest_rollback:
+        # Older checkout code leaves this adjacent cover text in place when
+        # it rebuilds the chart without the newer release passages.
+        note = f"\n\nRelease {latest_rollback['release']} · {latest_rollback['rollback']}"
+        after += note
     previous = _previous_chart(fence) if chart['version'] >= 3 and fence else {}
     previous_time = previous.get('projected_at_ms')
     if chart['version'] in (4, 5):

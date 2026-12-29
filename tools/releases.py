@@ -49,7 +49,8 @@ KEPT = "tools/pipeline/releases"
 # Fields of one commit in `git log --format`, each Pipeline (then Train-Item) trailer's value, and the end of each commit.
 FIELD, VALUE, END = "\x1f", "\x1d", "\x1e"
 LOG_FORMAT = ("--format=%H%x1f%s%x1f%(trailers:key=Pipeline,valueonly,separator=%x1d)"
-              "%x1f%(trailers:key=Train-Item,valueonly,separator=%x1d)%x1e")
+              "%x1f%(trailers:key=Train-Item,valueonly,separator=%x1d)"
+              "%x1f%(trailers:key=Theseus-Rollback,valueonly,separator=%x1d)%x1e")
 REVERT = re.compile(r"revert(?:\s+(.*)|$)", re.I | re.S)
 MAX_FULL_BYTES = 16 * 1024 * 1024
 # One thirty-second of Core's unchanged row bound is each section's byte share.
@@ -340,13 +341,16 @@ def _pipeline_commits(log_text):
         entry = entry.strip("\n")
         if not entry:
             continue
-        commit, subject, values, *rest = entry.split(FIELD, 3)
+        commit, subject, values, *rest = entry.split(FIELD, 4)
         try:
             named, reverts = trailer_items(values), trailer_reverts(rest[0] if rest else "")
         except Malformed as error:
             raise Malformed("commit %s (%s) has a trailer %r that does not name pipeline item numbers"
                             % (commit[:12], subject, str(error)))
-        commits.append({"commit": commit, "subject": subject, "items": named, "reverts": reverts})
+        parsed = {"commit": commit, "subject": subject, "items": named, "reverts": reverts}
+        if len(rest) > 1 and rest[1]:
+            parsed["rollback"] = rest[1]
+        commits.append(parsed)
     return commits
 
 
