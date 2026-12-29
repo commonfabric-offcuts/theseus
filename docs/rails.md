@@ -346,8 +346,10 @@ rail.
 - **Open and folded.** A new tab on an outcome or topic opens that outcome
   alone. Tab and Window in a floating dossier start the same way.
   On upgrade, the first tab for each reader and instance inherits their old
-  shared folds once, even if it opens on Home. Later tabs ignore those old
-  values. A tab's existing choices take priority over the import.
+  shared folds once, even if it opens on Home. Other tabs that were open
+  before the upgrade inherit those folds on their first reload or history
+  return. Fresh tabs start on their own destination and keep their choices
+  on reload. A tab's existing choices take priority over the import.
   Desktop moves and reloads preserve manual choices, even a folded
   current outcome. A phone opens the current outcome on arrival. Outcome
   and folder choices are scoped to this tab, reader and instance. The tab
@@ -364,7 +366,9 @@ rail.
   kept choices intact. Each disclosure is an ordinary Tab-reachable button
   with `aria-expanded` and `aria-controls`; the name row also retains the
   tree's expanded state. If tab storage is unavailable, choices hold for
-  the current page. Cross-device dossier state is separate work (858).
+  the current page. If a fresh tab cannot record that it skipped the
+  upgrade and storage recovers before reload, it may then inherit the
+  old folds. Cross-device dossier state is separate work (858).
 - **Order.** Outcomes keep the order the `workspaces` view gives them, and
   topics their stable default position, newest topics first, until the reader places them with ⌘↑
   and ⌘↓: then their own order, which Core keeps for them on every device

@@ -35,17 +35,25 @@ export function railTabStorage(win) {
   } catch { return null; }
 }
 
-// Preserve the reader's pre-upgrade folds in just the first tab. The marker
-// retires the old values without destroying them on a rollback. A lock keeps
-// two tabs restored together from both claiming them.
+// Keep the first upgrade on this device and any other already open tabs.
+// Each tab records its decision, even when a fresh link skips the old folds:
+// reloading that link later must not turn it into a pre-upgrade tab.
 export async function importRailFolds(win, { instance_id: instance, actor }) {
   const scope = JSON.stringify([instance, actor]);
   const marker = 'aim-next.rail-folds-imported.' + scope;
   try {
     const device = win.localStorage, tab = win.sessionStorage;
-    if (!device || !tab || device === tab || device.getItem(marker)) return;
+    if (!device || !tab || device === tab || tab.getItem(marker)) return;
     const transfer = () => {
-      if (device.getItem(marker)) return;
+      if (tab.getItem(marker)) return;
+      const upgraded = device.getItem(marker);
+      if (upgraded) {
+        const navigation = win.performance?.getEntriesByType?.('navigation')?.[0]?.type;
+        if (navigation !== 'reload' && navigation !== 'back_forward') {
+          tab.setItem(marker, '1');
+          return;
+        }
+      }
       const lists = 'aim-next.topic-lists.' + instance + '.' + actor;
       const keys = new Set(['aim-next.outline-open.' + scope, 'aim-next.folder-open.' + scope,
         'aim-next.things.' + instance + '.' + actor, lists,
@@ -67,14 +75,17 @@ export async function importRailFolds(win, { instance_id: instance, actor }) {
           tab.setItem(key, value);
           added.push(key);
         }
-        device.setItem(marker, '1');
+        tab.setItem(marker, '1');
+        added.push(marker);
+        if (!upgraded) device.setItem(marker, '1');
       } catch {
         // A full or unavailable store must not leave a half-imported outline.
         for (const key of added) tab.removeItem(key);
       }
     };
     const locks = win.navigator?.locks;
-    if (locks?.request) await locks.request(marker, transfer);
+    // Only simultaneous first arrivals need to elect a device importer.
+    if (!device.getItem(marker) && locks?.request) await locks.request(marker, transfer);
     else transfer();
   } catch { /* Storage or locks denied. Continue with this tab's own state. */ }
 }

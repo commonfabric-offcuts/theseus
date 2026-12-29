@@ -107,7 +107,16 @@ try {
       }, String(open));
     };
     const outcome = (p, id, open) => set(row(p, id).locator('.ol-disclosure'), open);
-    const start = async (name, topic, fromLink = null) => {
+    // Park two documents at the real URL with only the old device folds.
+    // Their first reload fetches the app, with no new tab markers installed.
+    const beforeUpgrade = async () => {
+      const p = await context.newPage(), url = origin + '/?topic=garden';
+      await p.route(url, route => route.fulfill({ contentType: 'text/html', body: '<title>Before upgrade</title>' }), { times: 1 });
+      await p.goto(url);
+      assert.equal(await p.title(), 'Before upgrade');
+      return p;
+    };
+    const start = async (name, topic, fromLink = null, existing = null) => {
       // In the outline a modified click can select a row for a folder action.
       // Use the same explicit menu command as the Open in new tab browser check.
       let p;
@@ -116,7 +125,7 @@ try {
         const action = fromLink.page().locator('.message-menu-list:visible [data-menu-key=open-link-tab]');
         await action.waitFor();
         [p] = await Promise.all([context.waitForEvent('page', { timeout: 12000 }), action.click()]);
-      } else p = await context.newPage();
+      } else p = existing ?? await context.newPage();
       current = p;
       p.setDefaultTimeout(12000);
       // Record every read or send fault. Only a stack-labelled performance
@@ -136,22 +145,38 @@ try {
         sample.reads.push({ name, view, workspace: args?.workspace_id, topic: args?.topic_id, limit: args?.limit, cursor: !!args?.cursor });
       });
       if (fromLink) await p.waitForURL(url => url.searchParams.get('topic') === topic);
+      else if (existing) await p.reload();
       else await p.goto(origin + '/?topic=' + topic);
       await shown(p);
       return p;
     };
-    const a = await start('a', 'garden');
+    const oldTabs = phone ? [] : [await beforeUpgrade(), await beforeUpgrade()];
+    const a = await start('a', 'garden', null, oldTabs[0]);
     verify('first tab', await opened(a), phone ? ['w1'] : ['park-0', 'w1']);
     await outcome(a, 'w1', true);
     if (!phone) verify('imported folder', await folderButton(a).getAttribute('aria-expanded'), 'true');
     await set(folderButton(a), true);
     await a.locator('#outline a[data-topic-id="seeds"]').first().waitFor();
     await a.screenshot({ path: join(out, width + '-arrival.png') });
-    if (!phone) await outcome(a, 'park-0', true);
+    if (!phone) {
+      const other = await start('upgrade', 'garden', null, oldTabs[1]);
+      verify('second upgraded tab', await opened(other), ['park-0', 'w1']);
+      verify('second upgraded folder', await folderButton(other).getAttribute('aria-expanded'), 'true');
+      await folderButton(other).scrollIntoViewIfNeeded();
+      await other.screenshot({ path: join(out, 'second-upgrade.png') });
+      await other.close();
+      await shown(a);
+      await outcome(a, 'park-0', true);
+    }
     const link = phone ? null : a.locator('#outline a[data-topic-id="trails"]').first();
     const b = await start('b', 'trails', link);
     verify('fresh destination', await opened(b), ['park-0']);
     await b.screenshot({ path: join(out, width + '-fresh.png') });
+    if (!phone) {
+      await b.reload();
+      await shown(b);
+      verify('fresh destination after reload', await opened(b), ['park-0']);
+    }
     await outcome(b, 'park-0', true);
     await outcome(b, 'w1', true);
     verify('fresh folder', await folderButton(b).getAttribute('aria-expanded'), 'false');

@@ -37,7 +37,7 @@ function store(seed = {}) {
     removeItem: key => values.delete(key) };
 }
 
-test('2055 only one simultaneous arrival inherits this reader’s folds, without touching preferences or another reader', async () => {
+test('2055 only one simultaneous fresh arrival inherits this reader’s folds, without touching preferences or another reader', async () => {
   const reader = { instance_id: 'inst', actor: 'me' };
   const scope = JSON.stringify(['inst', 'me']);
   const folds = { ['aim-next.outline-open.' + scope]: '{"every":false,"marks":{"w2":true}}',
@@ -51,8 +51,9 @@ test('2055 only one simultaneous arrival inherits this reader’s folds, without
   const locks = { request(key, fn) { requests++; return queue = queue.then(fn); } };
   const arrive = sessionStorage => rails.importRailFolds({ localStorage, sessionStorage, navigator: { locks } }, reader);
   await Promise.all([arrive(a), arrive(b)]);
-  assert.deepEqual(Object.fromEntries(a.values), folds);
-  assert.equal(b.length, 0);
+  const mark = { ['aim-next.rail-folds-imported.' + scope]: '1' };
+  assert.deepEqual(Object.fromEntries(a.values), { ...folds, ...mark });
+  assert.deepEqual(Object.fromEntries(b.values), mark);
   assert.equal(requests, 2);
   for (const [key, value] of Object.entries(others)) assert.equal(localStorage.getItem(key), value);
   const edits = { ...folds, 'theseus-shelf-archive': 'closed' };
@@ -60,8 +61,8 @@ test('2055 only one simultaneous arrival inherits this reader’s folds, without
   localStorage.key = () => assert.fail('later arrivals should not scan device storage');
   await arrive(a);
   await arrive(b);
-  assert.deepEqual(Object.fromEntries(a.values), edits);
-  assert.equal(b.length, 0);
+  assert.deepEqual(Object.fromEntries(a.values), { ...edits, ...mark });
+  assert.deepEqual(Object.fromEntries(b.values), mark);
   assert.equal(requests, 2);
 });
 
@@ -73,14 +74,30 @@ test('2055 a failed import can retry without consuming the legacy folds or overw
   full.setItem = (key, value) => { if (key === folders) throw Error('quota'); set(key, value); };
   await rails.importRailFolds({ localStorage, sessionStorage: full }, reader);
   assert.equal(full.length, 0);
+  const mark = 'aim-next.rail-folds-imported.["inst","me"]';
   const next = store({ [outline]: '{"w2":false}' });
+  const deviceWrite = localStorage.setItem;
+  localStorage.setItem = () => { throw Error('device full'); };
+  await rails.importRailFolds({ localStorage, sessionStorage: next }, reader);
+  assert.deepEqual(Object.fromEntries(next.values), { [outline]: '{"w2":false}' });
+  localStorage.setItem = deviceWrite;
   await rails.importRailFolds({ localStorage, sessionStorage: next }, reader);
   assert.equal(next.getItem(outline), '{"w2":false}');
   assert.equal(next.getItem(folders), '{"f":true}');
+  const other = store(), tabWrite = other.setItem;
+  const reload = () => rails.importRailFolds({ localStorage, sessionStorage: other,
+    performance: { getEntriesByType: () => [{ type: 'reload' }] } }, reader);
+  other.setItem = (key, value) => { if (key === mark) throw Error('tab full'); tabWrite(key, value); };
+  await reload();
+  assert.equal(other.length, 0);
+  other.setItem = tabWrite;
+  await reload();
+  assert.equal(other.getItem(folders), '{"f":true}');
+  assert.equal(other.getItem(mark), '1');
   await rails.importRailFolds({ get sessionStorage() { throw Error('blocked'); }, localStorage }, reader);
 });
 
-test('2055 upgrade keeps opposite topic folds for initials and ordinary layouts only in the first tab', async () => {
+test('2055 the first tab keeps opposite topic folds for initials and ordinary layouts but a fresh sibling uses defaults', async () => {
   const bootstrap = { instance_id: 'inst', actor: 'me' };
   const localStorage = store(), first = store(), sibling = store();
   const render = (storage, choose = false) => {
@@ -107,4 +124,32 @@ test('2055 upgrade keeps opposite topic folds for initials and ordinary layouts 
   assert.deepEqual(await arrive(sibling), [7, 12], 'a sibling uses each layout’s default');
   assert.deepEqual(render(first, true), [7, 12]);
   assert.deepEqual(await arrive(first), [7, 12], 'clearing both exceptions survives a second reload');
+});
+
+test('2055 two tabs open before release each import folds once, while a fresh tab stays fresh on reload', async () => {
+  const reader = { instance_id: 'inst', actor: 'me' };
+  const scope = JSON.stringify(['inst', 'me']);
+  const outline = 'aim-next.outline-open.' + scope, folder = 'aim-next.folder-open.' + scope;
+  const folds = { [outline]: '{"w1":true,"w2":true}', [folder]: '{"f":true}',
+    ['aim-next.topic-fold.' + scope + ':w1']: 'open', ['aim-next.topic-fold.monograms.' + scope + ':w1']: 'folded',
+    'aim-next.topic-lists.inst.me.f': '{"done":true}', 'aim-next.things.inst.me': '{"people":true}',
+    'theseus-shelf-archive': 'open' };
+  for (const kind of ['reload', 'back_forward']) {
+    const localStorage = store(folds), a = store(), b = store(), fresh = store();
+    const arrive = (sessionStorage, type) => rails.importRailFolds({ localStorage, sessionStorage,
+      performance: { getEntriesByType: () => [{ type }] } }, reader);
+    await arrive(a, 'reload');
+    a.setItem(folder, '{"f":false}');
+    await arrive(b, kind);
+    for (const [key, value] of Object.entries(folds)) assert.equal(b.getItem(key), value, kind + ' ' + key);
+    b.removeItem(outline);
+    await arrive(b, 'reload');
+    await arrive(a, 'reload');
+    assert.equal(b.getItem(outline), null, 'a deliberately cleared outcome must stay cleared');
+    assert.equal(a.getItem(folder), '{"f":false}');
+    await arrive(fresh, 'navigate');
+    await arrive(fresh, 'reload');
+    for (const key of Object.keys(folds)) assert.equal(fresh.getItem(key), null, key);
+    for (const [key, value] of Object.entries(folds)) assert.equal(localStorage.getItem(key), value);
+  }
 });
