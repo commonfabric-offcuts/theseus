@@ -10434,26 +10434,11 @@ async function jumpOpenDossier(root, still = () => true, { focus = true, action 
   return true;
 }
 
-async function openRailPin(row, opener) {
+async function openRailPin(row) {
   if (!canReadOpenDossiers() || shell.peopleFenced) return;
-  if (row.topic_id === topic.id) {
-    if (row.kind === 'dossier') return followDossierJump(() => jumpOpenDossierUnread(row.root_id));
-    panes.things?.leave();
-    return landOnMessage(row.id, { exact: true, highlight: true });
-  }
-  if (row.kind === 'message') return openDestination(topicTarget(row.topic_id, row.id), row.topic_title, opener);
-
-  // Another device may have cleared unread since the rail was drawn.
-  const serial = ++landingSerial, access = listAccessEpoch;
-  const current = () => canReadOpenDossiers() && !shell.peopleFenced && landingSerial === serial &&
-    access === listAccessEpoch && opener.isConnected;
-  const wanted = await readDossierUnread(row.topic_id, row.root_id, current);
-  if (!current()) return;
-  // A dossier address must name its canonical root. The message route
-  // resolves a reply's own root and fetches the reply even beyond page one.
-  const id = wanted?.id ?? row.root_id;
-  return openDestination({ ...topicTarget(row.topic_id, id), land: id === row.root_id ? 'dossier' : true },
-    row.topic_title, opener);
+  if (row.kind === 'dossier') return followDossierJump(() => jumpOpenDossierUnread(row.root_id));
+  panes.things?.leave();
+  return landOnMessage(row.id, { exact: true, highlight: true });
 }
 
 async function jumpOpenDossierUnread(root, still = () => true) {
@@ -11650,6 +11635,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     ...(topicKnowledge ? [{ key: 'knowledge', version: 0 }] : [])];
   const fileCheckpoint = shell.startFileChanges?.(actorCheckpoint) ?? actorCheckpoint;
   freshness = new Freshness({ api, bootstrap, topicId: topic.id, checkpoint, topicKnowledge: true,
+    watchPins: () => topicPins?.loading != null || topicPins?.watchMessages() || topicPins?.watchWorkspace(),
     actorCheckpoint: fileCheckpoint, actorTarget: actorCheckpoint?.after_seq ?? 0,
     fileChange: (id, seq) => {
       shell.filesChanged(id, seq);
@@ -11718,7 +11704,9 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     keys: item => {
       if (item.resource_kind === 'topic_pulse' || item.resource_kind === 'topic_pulse_refresh' || item.resource_kind === 'topic_pulse_cadence')
         return [{ key: 'wheelhouse', version: item.seq }];
-      topicPins?.changed(item);
+      // This cursor requests topic_knowledge, so only its specific Wiki
+      // signal needs to recheck open receipts. Feed arrivals carry the roots.
+      if (item.resource_kind !== 'topic') topicPins?.changed(item);
       if (item.resource_kind === 'topic_knowledge') {
         if (topicKnowledge) {
           topicKnowledge.invalidated = true;
@@ -11961,7 +11949,6 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     if (event.state === 'live') topicState?.reconnected();
     if (refreshesContent(event)) {
       checkOutcomeName();
-      topicPins?.workspaceChanged();
       if (topicKnowledge?.cardId && topicKnowledge.cardTopicId !== topic.id)
         freshness.invalidate('knowledge_card', 0, true);
       freshness.request({ contentChanged: true });
@@ -12726,6 +12713,7 @@ async function initialize() {
     archiveCountChanged: refreshArchiveCounts,
     requestRefresh: options => freshness?.request(options), holds, reading, actMessages: feedMessages, audienceChanged, arrived: items => {
     visitNew.arrive(items);
+    topicPins?.arrived(items);
     // Keep live arrivals until the feed paints, including during a held press.
     arrivalsForFeed ??= new Set();
     for (const item of items) if (inArrivalScope(item.id, item)) arrivalsForFeed.add(item.id);
@@ -13808,8 +13796,9 @@ async function initialize() {
       target: { topic_id: topicId }, expected: { authority: { authority_id, authority_epoch } },
       args: sightingArgs(from, seq, versions) }).then(receipt => {
       if (receipt?.status === 'committed' && receipt.result.acknowledged > 0) {
+        // The matching private delivery changes refresh only affected pins.
+        // This receipt alone can span many unrelated messages.
         refreshOpeningUnread(receipt);
-        readThrough.pinsChanged?.();
         if (receipt.result.topic_id === topic?.id || topicKnowledge) {
           if (views?.dossierPaging?.counts?.knowledge_unread || topicKnowledge) refreshDossierCounts();
           if (topicKnowledge && freshness) {
@@ -14248,14 +14237,10 @@ async function initialize() {
       center: (root, still) => singleDossier?.enabled ? openSingleDossier(root, { restore: false, focus: false, still, fromPins: true }) : false,
     });
     const pins = topicPins, view = singleDossier;
-    openDossiers.setRailPins({ current, open: openRailPin,
-      read: async (args, still) => checkedView(await registry.cleanup.list(options =>
-        api.view('rail_pins', args, { ...options, readClass: 'background', whileBusy: still })), bootstrap.instance_id),
+    const rail = openDossiers.setRailPins({ current, open: openRailPin,
+      menu: (pin, anchor, at, options) => pins.railMenu(pin, anchor, at, options),
     });
-    pins.railChanged = (lost, kind) => {
-      const rail = openDossiers?.pins;
-      if (rail && (rail.rows.size || !kind || lost || kind === 'acts')) rail.invalidate(lost);
-    };
+    pins.rail = rail;
     stackFeed.pinItems = item => pins.menuItems(item);
     pins.pinsChanged = () => {
       if (!current()) return;
@@ -14263,7 +14248,6 @@ async function initialize() {
       if (menu?.lit) menu.paintBar();
     };
     readThrough.pinsShown = () => pins.readShown();
-    readThrough.pinsChanged = () => { pins.schedule(); pins.railChanged(false, 'mark'); };
     void initialWriting.then(() => {
       if (current()) afterPaint(window, () => () => {
         if (!current()) return;
