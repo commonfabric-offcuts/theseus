@@ -84,6 +84,40 @@ export const asksIn = item => item?.light?.light === 'waiting' && item.light.sho
 // Older retained outline snapshots predate the reader's shared dossier count.
 export const waitingIn = item => validWaitCounts(item?.wait_counts)
   ? waitTotal(item.wait_counts) : asksIn(item) + count(item?.cover_waiting);
+// Count the links actually drawn, including held rows and visible aliases.
+// Match the New filter in rails.css without forcing a style or layout read.
+function visibleTopicAsks(topics, onlyNew, feedback) {
+  const seen = new Map();
+  for (const link of topics.querySelectorAll('a[data-topic-asks]')) {
+    if (onlyNew && !link.querySelector('.rail-pip[data-lands],.unread-count')) continue;
+    let node = link;
+    while (node && node !== topics && !node.hidden &&
+        !(node.tagName === 'DETAILS' && (!node.open || onlyNew))) node = node.parentElement;
+    if (node !== topics) continue;
+    const id = link.dataset.topicId;
+    // An optimistic answer can reach the aggregate before its row repaints.
+    const asks = Math.min(Number(link.dataset.topicAsks), feedback?.topicId === id ? feedback.remaining : Infinity);
+    seen.set(id, Math.max(seen.get(id) ?? 0, asks));
+  }
+  let total = 0;
+  for (const n of seen.values()) total += n;
+  return total;
+}
+
+// Topic pages, folders and the local fold can change independently of the
+// outline total. Repaint just this balloon from the last projected total.
+function paintConversationAsks(outcome, filter, feedback) {
+  const { item, topics, balloon, waitingBadge, askTotal } = outcome;
+  if (askTotal === undefined) return;
+  const number = askTotal && !topics.hidden
+    ? Math.max(0, askTotal - visibleTopicAsks(topics, filter === 'new', feedback)) : askTotal;
+  const label = `${item.title}, its page${number ? ', ' + askTitle(number) : ''}`;
+  if (balloon.getAttribute('aria-label') !== label) balloon.setAttribute('aria-label', label);
+  const hideBadge = !number || topics.hidden;
+  if (waitingBadge.hidden !== hideBadge) waitingBadge.hidden = hideBadge;
+  paintAskBadge(waitingBadge, hideBadge ? 0 : number);
+}
+
 // Speak the total and enable the oldest-unread destination only when
 // folded. An expanded outcome leaves that detail to its topics.
 export function rowCount(item, { open = false } = {}) {
@@ -1258,6 +1292,7 @@ export class OutlineRail {
         });
       },
       changed: row => {
+        paintConversationAsks(outcome, this.filter, this.waitCountAtPress);
         this.tree.soon();
         const run = this.run;
         if (row && this.handles) void outcome.folders.load(row, () => run === this.run);
@@ -1267,6 +1302,7 @@ export class OutlineRail {
     outcome.fold = new RailTopicFold({ area: own, host, footer, button: foldButton, workspaceId: id,
       scope: () => this.bootstrap ? JSON.stringify([this.bootstrap.instance_id, this.bootstrap.actor]) : null,
       storage: this.storage, doc, listen: this.listen, afterMeasure: () => {
+        paintConversationAsks(outcome, this.filter, this.waitCountAtPress);
         this.finishPendingTopicName(outcome);
         if (this.single?.id === id) this.single.restore();
       } });
@@ -2119,6 +2155,7 @@ export class OutlineRail {
             outcome.folders.dispose();
           }
         }
+        paintConversationAsks(outcome, this.filter, this.waitCountAtPress);
         this.folderSelection?.moves?.paint(outcome.id, level?.rail);
         if (this.folderSelection?.outcome === outcome) this.folderSelection.paint();
         this.topicRename?.position();
@@ -2757,7 +2794,8 @@ export class OutlineRail {
     if (!pending) { this.waitCountAtPress = null; return total; }
     const reported = waitingIn(items.find(item => item.id === topic.workspace_id));
     const scope = JSON.stringify([topic.id, topic.asks.filter(ask => !projected.asks.includes(ask)).map(ask => ask.message_id)]);
-    if (this.waitCountAtPress?.scope !== scope) this.waitCountAtPress = { scope, reported };
+    if (this.waitCountAtPress?.scope !== scope) this.waitCountAtPress = { scope, reported, topicId: topic.id };
+    this.waitCountAtPress.remaining = validWaitCounts(projected.wait_counts) ? waitTotal(projected.wait_counts) : projected.asks.length;
     // The outline's count can reread before the topic's exact Asks do.
     const visible = Math.min(reported, Math.max(0, this.waitCountAtPress.reported - pending));
     return total - reported + visible;
@@ -2771,7 +2809,7 @@ export class OutlineRail {
     const topic = this.handles?.currentTopic?.() ?? this.handles?.topic;
     for (const outcome of this.outcomes.values()) {
       this.paintConversation(outcome);
-      const { item, balloon, waitingBadge } = outcome;
+      const { item } = outcome;
       const quiet = this.following && this.following.has(item.id) !== false;
       const facts = railBadges(item, waitingIn(item));
       const number = quiet ? 0 : Math.max(0, facts.asks +
@@ -2794,11 +2832,8 @@ export class OutlineRail {
           else paintRailPip(outcome.unreadMark, counted);
         }
       }
-      const label = `${item.title}, its page${number ? ', ' + askTitle(number) : ''}`;
-      if (balloon.getAttribute('aria-label') !== label) balloon.setAttribute('aria-label', label);
-      const hideBadge = !number || !open;
-      if (waitingBadge.hidden !== hideBadge) waitingBadge.hidden = hideBadge;
-      paintAskBadge(waitingBadge, hideBadge ? 0 : number);
+      outcome.askTotal = number;
+      paintConversationAsks(outcome, this.filter, this.waitCountAtPress);
     }
     this.paintWaitingFavicon?.(waiting > 0 && !this.sessionFenced());
     const split = { questions: 0, to_accept: 0 };

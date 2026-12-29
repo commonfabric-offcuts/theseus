@@ -1,6 +1,7 @@
 import { withReaderArchive } from './fixtures/reader_archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { startAnswerFeedback, finishAnswerFeedback } from '../web/answer-feedback.mjs';
 import { OutlineRail, Opened } from '../web/outline-rail.mjs';
 import { TopicPages, TopicRail, landsOnUnread, paintUnread } from '../web/topic-navigation.mjs';
 import { RailRenameClick } from '../web/rail-rename.mjs';
@@ -17,6 +18,7 @@ function fixture(t, { phone = false, expanded = true, items = null } = {}) {
     node.contains = other => node === other || [...node.descendants()].includes(other);
     let words = '';
     Object.defineProperties(node, {
+      parentElement: { get: () => node.parent },
       firstChild: { get: () => node.children[0] ?? null },
       lastChild: { get: () => node.children.at(-1) ?? null },
       textContent: { get: () => words, set: value => { words = String(value); node.replaceChildren(); } },
@@ -297,4 +299,107 @@ test('1568 a read Ask on a folded outcome keeps a pip and a gold count independe
   assert.equal(f.outcome.unreadMark.querySelector('.rail-need').getAttribute('title'), '1 Ask waiting on you');
   assert.equal(f.rail.newCount.textContent, '1');
   assert.equal(f.rail.waitingCount.textContent, '1');
+});
+
+function badgeFixture(t, total, phone = false) {
+  const waits = questions => ({ questions, to_accept: 0 });
+  const f = fixture(t, { phone, items: [{ id: 'w1', title: 'Trips', unread: 2, addressed: 1, wait_counts: waits(total) }] });
+  const { rail, outcome } = f, root = rail.ownRail(outcome);
+  const topic = (id, n, extra) => ({ id, title: id, workspace_id: 'w1', list_position: 1, wait_counts: waits(n), ...extra });
+  const page = (items, extra) => ({ instance_id: '1164-fixture', items, next_cursor: null, ...extra });
+  const check = n => {
+    const { waitingBadge, balloon } = outcome;
+    const title = n === 1 ? '1 Ask waiting on you' : n + ' Asks waiting on you';
+    assert.equal(waitingBadge.hidden, !n);
+    assert.equal(waitingBadge.textContent, !n ? '' : n === 1 ? 'Ask' : n + ' Asks');
+    assert.equal(waitingBadge.getAttribute('title'), n ? title : null);
+    assert.equal(balloon.getAttribute('aria-label'), 'Trips, its page' + (n ? ', ' + title : ''));
+    assert.equal(rail.waitingCount.textContent, String(total));
+    assert.deepEqual(f.reads, []);
+  };
+  return { ...f, root, topic, page, check };
+}
+
+for (const phone of [false, true]) test('2056 only drawn topic Asks leave the open outcome total on ' + (phone ? 'phone' : 'desktop'), t => {
+  const { rail, root, outcome, topic, page, check } = badgeFixture(t, 2, phone);
+  const one = topic('a', 1, { unread: 2 }), two = topic('b', 1, { list_position: 0 });
+  for (let pass = 0; pass < 2; pass++) {
+    root.pages.accept(page([one], { next_cursor: '0:1:a' }));
+    root.paint();
+    check(1); // A topic on a later page still counts.
+    root.pages.accept(page([two]), root.pages.next);
+    root.paint();
+    assert.equal(outcome.topics.querySelectorAll('.rail-need').length, 2);
+    check(0);
+    rail.filter = 'new'; rail.paint(); check(1); // The read Ask is filtered out.
+    rail.filter = 'waiting'; rail.paint(); check(0);
+    rail.filter = null; rail.setOpen(outcome, false);
+    assert.equal(outcome.unreadMark.querySelector('.rail-need').textContent, '2 Asks');
+    assert.equal(outcome.waitingBadge.hidden, true);
+    rail.setOpen(outcome, true, { load: false }); check(0);
+    root.pages.accept(page([])); root.paint(); check(2);
+  }
+});
+
+test('2056 a folded parent hides its nested topic but an open alias still counts it once', t => {
+  const { rail, root, outcome, topic, page, check } = badgeFixture(t, 4);
+  const { folders } = outcome;
+  rail.refreshFolders = () => {};
+  folders.load = folders.createActions = () => {};
+  const tree = [{ id: 'parent', parent_id: null }, { id: 'child', parent_id: 'parent' }, { id: 'alias', parent_id: null }]
+    .map(folder => ({ ...folder, name: folder.id }));
+  root.pages.accept(page([], { folders: tree }));
+  root.paint();
+  const [parent, child, alias] = [...folders.rows.values()];
+  folders.counts = new Map([['parent', { wait_counts: { questions: 2, to_accept: 0 } }]]);
+  folders.paint();
+  for (const folder of [child, alias]) {
+    folder.rail = rail.folderRail(outcome, folder);
+    folder.rail.pages.accept(page([topic('a', 2, { home: 'child', aliases: ['alias'] })]));
+    folder.rail.paint();
+  }
+  folders.setOpen(child, true);
+  for (let pass = 0; pass < 2; pass++) {
+    check(4);
+    folders.setOpen(parent, true); check(2);
+    folders.setOpen(alias, true); check(2);
+    folders.setOpen(parent, false); check(2);
+    folders.setOpen(alias, false); check(4);
+    assert.equal(parent.marks.querySelector('.rail-need').textContent, '2 Asks');
+  }
+});
+
+test('2056 hidden groups, withheld rows, direct replies and Conversation leave their Asks on the outcome', t => {
+  const { rail, root, outcome, topic, page, check } = badgeFixture(t, 3);
+  const done = root.lists.find(list => list.name === 'done');
+  done.pages.accept(page([topic('done', 1, { state: 'done', unread: 1 })]));
+  const reply = topic('reply', 0, { unread: 1, rail_badges: { asks: 0, replies: 2, oldest_reply_id: 'm', oldest_reply_topic_id: 'reply' } });
+  root.pages.accept(page([reply, topic('a', 1)], { conversation_topic: topic('chat', 1, { kind: 'conversation' }) }));
+  root.paint();
+  const link = root.links.get('a');
+  for (let pass = 0; pass < 2; pass++) {
+    check(2);
+    done.details.open = true; root.paint(); check(1);
+    rail.filter = 'new'; rail.paint(); check(3);
+    rail.filter = null; rail.paint(); check(1);
+    done.details.open = false; root.paint(); check(2);
+    outcome.fold.foldNode(link); outcome.fold.afterMeasure(); check(3);
+    outcome.fold.unfoldNode(link); outcome.fold.afterMeasure(); check(2);
+  }
+});
+
+test('2056 answering a visible Ask leaves the unseen one counted until its row loads', t => {
+  const { doc, rail, root, outcome, topic, page, check } = badgeFixture(t, 2);
+  const current = topic('a', 1, { asks: [{ message_id: 'ask', actor_id: 'reader' }] });
+  rail.handles.topic = current;
+  rail.handles.askDossier = () => ({ root: 'dossier' });
+  root.pages.accept(page([current])); root.paint(); check(1);
+  for (let pass = 0; pass < 2; pass++) {
+    const record = startAnswerFeedback(doc, 'ask', 'reader', 1, 0);
+    rail.paintWaitingCount();
+    assert.equal(rail.waitingCount.textContent, '1');
+    assert.equal(outcome.waitingBadge.textContent, 'Ask');
+    finishAnswerFeedback(record, 'refused');
+    rail.paintWaitingCount(); check(1);
+  }
 });

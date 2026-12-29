@@ -59,9 +59,14 @@ beside the name. Pressing the name opens the same page as the balloon and unfold
 the topics. On that page, pressing the name folds or unfolds the topics in place.
 On a phone, navigation closes the rail and folding leaves it open. The chevron
 always toggles the topics in place. The balloon opens the Conversation, or the
-existing page for a legacy outcome. Its gold count shows how many items
-need you in that outcome and disappears at zero. On a phone it has a 44 px
-target and stays beside the shortened name.
+existing page for a legacy outcome. On a phone it has a 44 px target and
+stays beside the shortened name.
+
+A folded outcome shows its full Ask count beside the name. When the outcome
+is open, the balloon counts only Asks that no visible topic row shows. That
+includes Conversation, topics hidden by a filter or fold, and topics yet to
+load. A topic shown in several folders counts once. The pill disappears at
+zero. The header still counts all Asks.
 
 With **One outcome at a time** on in Prefs, a reader with multiple outcomes
 can press initials to show just that tree. ⌘-click toggles one tree. A long touch opens

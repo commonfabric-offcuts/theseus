@@ -888,8 +888,12 @@ export class TopicRail {
           title.append(more);
         }
       } else link.textContent = item.title;
-      if (this.outline) paintRailMarks(link, item, badges, showWaitBadge);
-      else paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
+      if (this.outline) {
+        paintRailMarks(link, item, badges, showWaitBadge);
+        // Keep the exact painted count with the link, including legacy wait fallbacks.
+        if (badges.asks) link.dataset.topicAsks = String(badges.asks);
+        else delete link.dataset.topicAsks;
+      } else paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
       if (alias) link.setAttribute('data-folder-alias', '');
       else if (this.aliasOf) link.removeAttribute('data-folder-alias');
     }
