@@ -10,11 +10,11 @@ import json
 import unittest
 from unittest.mock import patch
 
-from aim_next import reminder_proposals as proposals
+from aim_next import imessage_reply, reminder_proposals as proposals
 from aim_next.cadence_plan import HOUR_MS as HOUR, MINUTE_MS as MINUTE
 from aim_next.contract import Refusal
 from aim_next.reminder_time import display_time, suggested_time
-from test_imessage_intake import ASSISTANT, GUID, OTHER, RELAY, IntakeFixture
+from test_imessage_intake import ASSISTANT, GROUP_ALIAS, GUEST_MEMBER, GUID, OTHER, RELAY, IntakeFixture
 from tools.review_imessage_reply import main
 
 
@@ -79,6 +79,17 @@ class ReviewCase(IntakeFixture):
         self.committed(self.command("workspace.create", dict(id="review", title="Private reminders", team=[ASSISTANT])))
         self.assertTrue(proposals.configure(self.store, person="owner", workspace="review", alias="synthetic"))
         self.review_topic = self.sql("SELECT id FROM topics WHERE workspace_id='review' AND kind<>'conversation'")[0][0]
+
+    def test_group_cannot_reach_direct_reminder_review_even_when_alias_matches(self):
+        imessage_reply.configure(self.store, person="owner", alias="fixture-direct", recipient="fixture@example.invalid")
+        self.bind_group()
+        self.sql("UPDATE metadata SET value=json_set(value,'$.alias',?) WHERE key=?", (GROUP_ALIAS, proposals.ROUTE))
+        self.event(v=2, alias=GROUP_ALIAS, **{"from": GUEST_MEMBER})
+        self.assertIsNone(self.assistant.read(GUID)["reply_context"]["sender_id"])
+        with self.assertRaises(Refusal):
+            proposals.review(self.assistant, GUID)
+        self.assertFalse(self.messages())
+        self.assertFalse(self.receipt.exists())
 
     def cover(self, actions, revision=0):
         return self.committed(self.command("stack.cover", {"nature": "Tracking", "actions": actions},

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 """Test-only reconstruction from independently frozen historical DDL."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 import re
 import sqlite3
@@ -21,6 +21,50 @@ _OBJECT = re.compile(r'^CREATE\s+(?:UNIQUE\s+)?(TABLE|INDEX|TRIGGER|VIEW)\s+("[^
 
 def _quoted(name):
     return '"' + name.replace('"', '""') + '"'
+
+
+def journal_mode(path):
+    with closing(sqlite3.connect(path)) as db:
+        return db.execute('PRAGMA journal_mode').fetchone()[0]
+
+
+def assert_archived_open_refused(case, path, instance_id, binding, fingerprint):
+    """Exercise both guards on the same untouched database from a DELETE-only release."""
+    from aim_next import Store, StoreError, journal
+    from aim_next.store import StoreOpenError
+
+    before = fingerprint()
+
+    def unchanged():
+        case.assertEqual(fingerprint(), before)
+        for suffix in ('-wal', '-shm', '-journal'):
+            case.assertFalse(path.with_name(path.name + suffix).exists(), suffix)
+        case.assertEqual(journal_mode(path), 'delete')
+
+    unchanged()
+    policy = nullcontext()
+    if journal.preferred() == 'wal':
+        # The real serving policy refuses the journal before looking at the schema.
+        with case.assertRaises(StoreError) as refused:
+            Store(path, instance_id, expected_binding=binding)
+        case.assertIs(type(refused.exception), StoreError)
+        case.assertEqual(str(refused.exception), 'The selected durability settings are not active')
+        unchanged()
+        policy = patch.object(journal, 'preferred', return_value='delete')
+
+    # Only the diagnostic probe uses the historical policy. Never patch migrate.
+    with policy, case.assertRaises(StoreOpenError) as refused:
+        Store(path, instance_id, expected_binding=binding)
+    case.assertEqual(refused.exception.code, 'SCHEMA_MISMATCH')
+    case.assertIn('bin/aim-next-admin migrate', str(refused.exception))
+    unchanged()
+
+
+def occupied_records(path, table):
+    # A main-file digest alone cannot see committed changes still in the WAL.
+    with closing(sqlite3.connect(path)) as db:
+        return (dict(db.execute('SELECT key,value FROM metadata')),
+                db.execute('SELECT * FROM ' + _quoted(table) + ' ORDER BY rowid').fetchall())
 
 
 def _objects(db):

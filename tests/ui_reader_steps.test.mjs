@@ -8,7 +8,7 @@
 // The native checks (tests/stack_native.mjs) press the real buttons.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gather, ordered, readerSteps, sideOf, drawnBelow, pageOf, positionOf, placeOf } from '../web/stack-order.mjs';
+import { archiveReaderSteps, gather, ordered, readerSteps, sideOf, drawnBelow, pageOf, positionOf, placeOf } from '../web/stack-order.mjs';
 
 // The topic, oldest first: u is older than anything the page loaded, n newer;
 // a, x, y, c with its reply c1, and k, agent coordination.
@@ -186,4 +186,23 @@ test('a dossier drawn where it sits for a link stays there only while Core holds
   assert.equal(drawnBelow(stackAt(at(3, true, 9)), here), true, 'moved below More again on another device: below More, the link\'s place gone by');
   // Joined into a dossier the page has not loaded, it heads its stack here and reads that dossier's position (item 470).
   assert.equal(drawnBelow(stackAt({ ...at(1), root_id: 'a' }, { joined: { into: 'a', by: 'agent-a', at_ms: 1 } }), here), true, 'joined into another dossier put aside: below More, as that dossier is');
+});
+
+test('archive steps stay in their own dossier and respect moved replies and both ends', () => {
+  const members = ['c2', 'c1', 'c'].map(id => message(id, aside('c')));
+  members[0].edit_placement = { root_id: 'c', position: [1, 1] };
+  members.push(message('x', aside('x')), message('y', { ...aside('c'), withheld: true }),
+    message('k', { ...aside('c'), intent: 'ask', withdrawal: {}, author_id: 'me' }));
+  const steps = id => archiveReaderSteps(id, 'c', members.values(), 'me');
+  const ref = id => ({ kind: 'message', id });
+  assert.deepEqual(steps('c'), { next: null, previous: ref('c2') });
+  assert.deepEqual(steps('c2'), { next: ref('c'), previous: ref('c1') });
+  assert.deepEqual(steps('c1'), { next: ref('c2'), previous: null });
+  assert.deepEqual(steps('x'), { next: null, previous: null });
+});
+
+test('a single archived message has no step out to an unrelated or trashed card', () => {
+  const rows = [message('c', aside('c')), message('x', aside('x')),
+    message('c1', { stack_position: { root_id: 'c', trashed: true } })];
+  assert.deepEqual(archiveReaderSteps('c', 'c', rows, 'me'), { next: null, previous: null });
 });

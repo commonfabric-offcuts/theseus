@@ -315,7 +315,8 @@ class TopicDossiersCase(StackCase):
         self.archive(self.opening["id"])
         root = self.post("Dossier with saved writing", actor="owner")
         for index in range(10):
-            self.post("Older unread %d " % index + "é" * 900, reply_to=root, addressees=["owner"], intent="tell")
+            self.post("Older unread %d " % index + "é" * 900, reply_to=root, addressees=["owner"], intent="tell",
+                      long_reason="Keep the complete multi-byte preview for the feed size limit.")
         recent = [self.post("New reply", actor="owner", reply_to=root) for _ in range(2)]
         draft = "Saved topic draft " + "x" * 109983
         self.committed(self.save_draft("long-topic-draft", {"kind": "topic", "id": "t1"}, "t1", draft))
@@ -351,7 +352,8 @@ class TopicDossiersCase(StackCase):
         self.sql("INSERT INTO attachment_removals VALUES (?, ?, ?, ?)",
                  ("preview-file", "owner", 1234, "remove-preview-file"))
         for index in range(9):
-            self.post("Older unread %d " % index + "é" * 900, reply_to=root, addressees=["owner"], intent="tell")
+            self.post("Older unread %d " % index + "é" * 900, reply_to=root, addressees=["owner"], intent="tell",
+                      long_reason="Keep the complete multi-byte preview for the feed size limit.")
         recent = [self.post("New reply", actor="owner", reply_to=root) for _ in range(2)]
 
         source = {"kind": "topic", "id": "t1"}
@@ -552,7 +554,8 @@ class TopicDossiersCase(StackCase):
         self.assertEqual(older_row["title"], "Older trail")
         self.assertTrue(older_row["waits"])
         self.assertGreater(older_row["unread"], 0)
-        self.assertEqual(set(older_row), {"root_id", "title", "unread", "waits", "starred", "kind", "stage", "wait_counts", "placement"})
+        self.assertEqual(set(older_row), {"root_id", "title", "unread", "waits", "starred", "kind", "stage",
+                                         "wait_counts", "placement", "activity_ms"})
         self.assertIsNone(older_row["placement"]["through"])
         self.assertEqual(older_row["placement"]["aside_revision"], 0)
         self.post("Another reader brings it back", reply_to=archived, addressees=["owner"], intent="tell")

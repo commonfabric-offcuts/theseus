@@ -19,6 +19,14 @@ the CLI keeps attachment/outbox file I/O inside its sandbox. It supports the
 bounded verbs below; long `watch` refuses there because hosted delivery owns
 waking the agent. A missing or stale endpoint never falls back to a profile.
 See [Codex hosting](codex-hosting.md).
+
+The broker allows up to 8 MiB of UTF-8 JSON, including the result wrapper,
+for replies to `workspace_topics` and `topic`. The ordinary page budget
+still applies first. A Build page also carries every topic being
+built, even at limit one. Opening a topic returns its full title, which can
+take 6 MiB after JSON escaping. Larger replies still return
+`RESPONSE_TOO_LARGE`. Requests, other views and media keep their usual limits.
+
 The launcher uses Python's isolated mode. The supported explicit interpreter
 form is `/usr/bin/python3 -I /absolute/bin/aim-next ...`, as in the example below.
 
@@ -53,6 +61,13 @@ For ordinary process pipes, output failure returns 1 even if stderr also fails;
 usage with a broken stderr returns 2. Injected text streams retain the same
 `main()` interface. Arbitrary caller-selected Python flags are outside these
 supported invocation forms.
+
+If the local CLI reports `SQLITE_DURABILITY_MISMATCH` while opening a
+profile, it refused the configured SQLite settings before dispatch (exit 2,
+`recorded:false`, `retryable:false`). Keep the original profile and binding.
+An unmanaged checkout can select system SQLite for a WAL database. Ask the
+operator to [verify the CLI runtime and journal mode](tools.md#guarded-sqlite-runtime)
+before trying again. The refusal alone does not identify which setting differed.
 
 Delivery/source reads, preparing and sending do not acknowledge inbox work.
 `delivery.ack` is a separate retained command. Addressed-source access does not
@@ -933,6 +948,29 @@ Pass `ids` to look up only the listed actor IDs, up to the recipient limit.
 Retain an opening's publish request before sending it; on uncertainty look up
 that operation, and resend the identical request only.
 
+## Refreshing hosted seats
+
+The human owner can name one agent on the outcome team that they own with
+`seat-refresh-delegate OUTCOME AGENT`. Use `--off` to revoke that agent.
+This sends `workspace.hosted_seat_refresh_delegate_set` with target
+`{workspace_id}` and arguments `{actor_id, present}`. Choosing another agent
+replaces the grant. Neither coordination nor the Operate role grants this
+permission. Adding, retrying and ending seats still require the human owner.
+
+The owner or the named delegate can run `seat-refresh OUTCOME AGENT... --status`.
+The `hosted_seat_refresh` view takes `workspace_id` and `actor_ids` and returns
+`delegate` (the agent ID or null), the outcome revision and seat snapshots.
+Omit `--status` to request a fresh thread. The CLI sends the captured seat IDs,
+execution revisions and thread IDs as `seats` to `workspace.hosted_seat_refresh`
+with the outcome revision. Reuse `--operation ID` to retry a saved request.
+
+Owners can queue a refresh. Delegates must confirm a saved handoff first and
+can refresh only other idle seats. An open turn or a pending delivery refuses
+the whole request with `HOSTED_SEAT_BUSY`. The runner can replace a delegated
+thread without starting a turn. It checks the same grant and idle state again
+before switching. Revocation or new work cancels the switch and retains the
+old thread. The replacement event identifies the requester.
+
 ## Hosted seat runtime
 
 `seat-runtime OUTCOME SEAT_REQUEST [--model MODEL] [--effort LEVEL] [--operation ID]`
@@ -956,7 +994,10 @@ are absolute local times.
   Now is listed as the page draws it: the release's items, then each piece's
   items nearest to live first ([pipeline.md](pipeline.md#nows-order)), each
   piece's in the order its card names them, then the items not in a piece, in
-  their placed order.
+  their placed order. In `--json pipeline OUTCOME --section now`,
+  `pieces[]` and each matching `items[].piece` show the latest clock
+  `lane` (or null) and whether the piece currently `occupies_lane`
+  under [the take-next rule](pipeline.md#current-lane-occupancy).
 - `item OUTCOME N` shows one item with its stages and events.
 - `item-edit OUTCOME N [--title T] [--size small|medium|large|none] [--group G] [--needs N,M] [--words FILE|-]`
   lets any outcome member edit the supplied fields directly, then shows the
@@ -991,8 +1032,15 @@ are absolute local times.
 - `stages OUTCOME [--set FILE]` lists the stages, or replaces them from JSON
   and lists them as read back (`READ_BACK_UNCONFIRMED`, exit 1, when that
   read fails after the stages were recorded).
+- `similar OUTCOME "text"` lists up to five close matches in this outcome’s
+  open items and items finished in the last 30 days. Each line gives the
+  number, title, section and score out of 100. Exact titles come first.
+  Punctuation and common filler words are ignored.
 - `add OUTCOME --title T [--size S] [--section S] [--group G] [--needs N,M] [--from MSG,...] [--note N] [--raised-by A] TEXT`
-  adds an item; `add-source OUTCOME N --from MSG,...|--page ID|--note N` adds
+  checks the proposed title with the same search and prints close matches
+  to stderr before filing. The warning needs no answer. Filing proceeds
+  even if the lookup is unavailable. The JSON receipt is unchanged.
+  `add-source OUTCOME N --from MSG,...|--page ID|--note N` adds
   where it came from.
 - `move OUTCOME N --above M | --below M | --to SECTION [--note TEXT] | --undo EVENT [--underway] [--because MSG]`.
   An item being built moved `--to next|later|candidates` with `--note "why"`

@@ -136,11 +136,12 @@ activity first, done topics apart ([topic-list.md](topic-list.md)).
 - Acknowledges this actor's pending deliveries in that topic with message
   sequence from `from_seq` through `seq`, as `delivery.ack` does, each with
   its own `delivery` change. Its work is bounded by the pending deliveries
-  of this topic's subscription plus, for addressed deliveries, the smaller of
-  the actor's pending addressed deliveries in every topic and the messages
-  addressed to the actor in this topic's range: it walks both together and
-  stops when either ends, so neither settled history nor work waiting in
-  other topics grows it. It never touches another actor's deliveries,
+  of this topic's subscription plus, for direct deliveries, the smaller of
+  this topic's pending direct deliveries and the messages in the requested
+  range. It walks both together and stops when either ends. This includes
+  first deliveries inherited from a retired agent, even when the successor
+  was not originally addressed. Corrections and thumb answers still need
+  explicit acknowledgement. The read never touches another actor's deliveries,
   other topics, messages outside the range, or deliveries whose subscription
   was already cancelled.
 - The result is `{topic_id, seq, acknowledged}`, the count it settled, with
@@ -527,9 +528,15 @@ seconds using the same action. New agent… opens the existing creation
 card and adds the created agent to the outcome team and this topic.
 
 The Agents tab in an ordinary topic shows people and agents together on the
-same shelf. In this topic lists current participants. The outcome's Team
-group lists members who can be added. Other agents opens the remaining
-directory agents in place. Press a participant to open their person menu or
+same shelf. When collapsed, the shelf shows the first six participants in
+the same order as **In this topic**. The square **+** opens New agent with
+the cursor in the name field. The round **+** opens Add person. These
+shortcuts leave your saved shelf preference unchanged.
+
+The outcome’s Team group lists members who can join. Under **Other agents**,
+press **+** beside a name to add that agent directly. Press **Other agents**
+or **and N more** to open the full directory in place.
+Press a participant to open their person menu or
 reach their agent card. The balloon opens the addressed pencil sheet.
 Membership changes use the topic's existing add and remove operations and
 Undo. The person who invited an outside agent can remove that agent from

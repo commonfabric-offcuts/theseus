@@ -1,3 +1,4 @@
+import { isDismissOnlyMessage } from './question-state.mjs';
 import { revealCoverDetails } from './cover-sections.mjs';
 import { DossierWindowRecord } from './dossier-window-record.mjs';
 import { cardIn, opened } from './fold.mjs';
@@ -493,13 +494,16 @@ export class MessageWindows {
   }
 
   replyActions(id) {
-    return insideReplyActions(this.doc, this.messages().get(id)?.author_id === this.viewer, {
+    const item = this.messages().get(id);
+    const actions = insideReplyActions(this.doc, item?.author_id === this.viewer, {
       thumb: () => {
         const moved = this.moved.get(id);
         if (moved && this.current()) this.thumb(moved.entry);
       },
       reply: () => this.reply(id, cardIn(this.moved.get(id)?.entry)),
     });
+    if (isDismissOnlyMessage(item, this.viewer)) actions.reply.hidden = true;
+    return actions;
   }
 
   canOpen() {

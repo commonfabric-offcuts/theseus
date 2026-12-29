@@ -614,7 +614,7 @@ export class NotebookWindows {
       if (!deleted) this.geometry.set(entry.id, { ...entry.frame.state });
       this.windows.delete(entry.id);
       if (entry.acrossTopics && !preserve) this.acrossTopics.delete(entry.id);
-      const settle = Promise.resolve(entry.loading).then(() => !deleted && !preserve && this.current() && page.writing?.flush()).catch(() => {}).finally(() => {
+      const settle = Promise.resolve(entry.loading).then(() => !deleted && !preserve && this.current() && page.writing?.flush({automatic:true})).catch(() => {}).finally(() => {
         page.close();
         this.leaving.delete(entry.id);
       });

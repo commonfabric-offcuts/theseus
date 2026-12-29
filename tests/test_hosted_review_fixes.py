@@ -6,6 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from test_posting_fixtures import choices
 from test_codex_host import HostCase, AGENT, INSTANCE
 from aim_next.codex_host import Host, HostedThread, Dispatch
 from aim_next.contract import Refusal
@@ -91,7 +92,9 @@ class WorkVisibilityCase(HostCase):
         self.store.register_actor('outsider','human','Outside viewer')
         result=self.store.command(AGENT,{'v':1,'instance_id':INSTANCE,'operation_id':'ask-owner','kind':'message.post',
            'target':{'topic_id':'t1'},'expected':{'authority':self.pin},
-           'args':{'body':'Which direction?','addressees':['lead'],'intent':'ask'}})
+           'args':{'body':'Which direction?','addressees':['lead'],'intent':'ask',
+                        'divergence_reason':'Set the next direction',
+                        'ask_wait':choices('Which direction?', ('lead',), ('Left', 'Right'))}})
         self.assertEqual(result['status'],'committed',result)
         self.assertEqual(self.state('lead')['state'],'waiting')
         self.assertEqual(self.state('outsider')['state'],'idle')

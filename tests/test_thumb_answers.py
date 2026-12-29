@@ -14,6 +14,7 @@ import sqlite3
 import unittest
 from unittest import mock
 
+from test_posting_fixtures import choices, create_piece_topic, permission
 import test_pipeline_stages
 import test_pipeline_steering
 import test_targets
@@ -28,6 +29,12 @@ class ThumbAnswerCase(test_targets.TargetCase):
         self.conversation = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
 
     def ask(self, body="Shall I take the copy?", to=("owner",), actor="agent-a", topic="t1", **args):
+        if actor == "agent-a":
+            parent = args.get("reply_to")
+            cover = self.store.view(actor, "dossier_cover", {"message_id": parent}) if parent else None
+            if parent and "reply_passage" not in args:
+                args.setdefault("reply_without_quote", "The question concerns the whole launch.")
+            args.setdefault("ask_wait", permission(body) if args.get("go_ahead") else choices(body, to, cover=cover))
         return self.post(body, actor=actor, topic=topic, addressees=list(to), intent="ask", **args)
 
     def thumbed(self, message, on=True, actor="owner"):
@@ -274,8 +281,8 @@ class TopicThumbCase(ThumbAnswerCase):
     def test_the_wait_moves_only_to_a_later_ask_to_the_person_in_this_topic_that_their_own_thumb_has_not_answered(self):
         """Every ask the move passes over, and the one it lands on, each by the rule that decides it."""
         self.open_topic("t2", "w1")
-        self.ask("Which colour?")
-        self.post("Blue.", actor="owner")
+        colour = self.ask("Which colour?")
+        self.post("Blue.", actor="owner", reply_to=colour)
         first = self.ask("Which day?")
         theirs = self.ask("Which room, other reader?", to=("other-reader",))
         self.ask("Which venue?", topic="t2")
@@ -328,7 +335,7 @@ class TopicThumbCase(ThumbAnswerCase):
     def test_taking_it_back_after_writing_in_the_topic_puts_nothing_back(self):
         ask = self.ask()
         self.thumb(ask)
-        self.post("On it.", actor="owner")
+        self.post("On it.", actor="owner", reply_to=ask)
         self.thumb(ask, on=False)
         self.assertEqual(self.asks(), [], "writing in the topic answered it")
 
@@ -437,7 +444,7 @@ class TopicThumbCase(ThumbAnswerCase):
 
     def test_a_thumb_on_an_ask_already_answered_by_writing_answers_nothing(self):
         ask = self.ask()
-        self.post("Friday.", actor="owner")
+        self.post("Friday.", actor="owner", reply_to=ask)
         self.assertFalse(self.thumb(ask).get("answered"))
         later = self.ask("And the hour?")
         self.thumb(ask, on=False)
@@ -455,7 +462,7 @@ class TopicThumbCase(ThumbAnswerCase):
 
     def test_an_ask_a_record_answers_is_never_answered_by_a_thumb(self):
         self.committed(self.propose("First words."))
-        proposed = self.committed(self.propose("Other words.", ask={"topic_id": "t1", "body": "Use these words?"}))
+        proposed = self.committed(self.propose("Other words.", ask_message_id=self.ask("Use these words?")))
         ask = proposed["ask_message_id"]
         self.assertFalse(self.thumb(ask).get("answered"), "the owner settles the words")
         self.assertEqual(self.waiting_on(), [("owner", ask)])
@@ -471,7 +478,7 @@ class TopicThumbCase(ThumbAnswerCase):
     def test_the_wait_moves_past_a_settled_records_ask_and_onto_one_a_record_still_holds(self):
         self.committed(self.propose("First words."))
         first = self.ask("Which day?")
-        held = self.committed(self.propose("Other words.", ask={"topic_id": "t1", "body": "Use these words?"}))
+        held = self.committed(self.propose("Other words.", ask_message_id=self.ask("Use these words?")))
         between = self.ask("Which room?")
         self.thumb(first)
         self.assertEqual(self.waiting_on(), [("owner", held["ask_message_id"])], "the proposal, older than the next plain ask, still waits on the owner")
@@ -480,7 +487,7 @@ class TopicThumbCase(ThumbAnswerCase):
                                     {"target_revision": self.revision()}))
         self.assertEqual(self.waiting_on(), [])
         second = self.ask("Which hour?")
-        settled = self.committed(self.propose("Third words.", ask={"topic_id": "t1", "body": "Or these?"}))
+        settled = self.committed(self.propose("Third words.", ask_message_id=self.ask("Or these?")))
         self.committed(self.command("target.settle", {"revision": settled["revision"], "outcome": "declined"}, {"workspace_id": "w1"},
                                     {"target_revision": self.revision()}))
         self.assertEqual(self.waiting_on(), [("owner", second)])
@@ -491,7 +498,7 @@ class TopicThumbCase(ThumbAnswerCase):
         self.committed(self.propose("First words."))
         first = self.ask("Which day?")
         between = self.ask("Which room?")
-        held = self.committed(self.propose("Other words.", ask={"topic_id": "t1", "body": "Use these words?"}))
+        held = self.committed(self.propose("Other words.", ask_message_id=self.ask("Use these words?")))
         self.thumb(first)
         self.assertEqual(self.waiting_on(), [("owner", between)], "the plain ask comes first")
         self.thumb(between)
@@ -540,6 +547,7 @@ class TopicThumbCase(ThumbAnswerCase):
 
 class StageThumbCase(test_pipeline_steering.PipelineCase):
     """An owner-gated stage's ask (D24) is settled by the owner leaving the stage, never by a 👍."""
+    create_topic = create_piece_topic
 
     def setUp(self):
         super().setUp()
@@ -552,7 +560,8 @@ class StageThumbCase(test_pipeline_steering.PipelineCase):
                                             {"workspace_id": "w1"}))["piece_id"]
         enter = lambda stage, actor, **args: self.committed(self.command(
             "pipeline.stage_enter", dict({"stage_id": stage, "left_outcome": "approved"}, **args), {"piece_id": piece}, actor=actor))
-        ask = self.post("@owner would you read 1?", addressees=["owner"], intent="ask")
+        ask = self.post("@owner would you read 1?", addressees=["owner"], intent="ask",
+                        ask_wait=choices("Would you read 1?"))
         enter("tony-reads", "agent-a", ask_message_id=ask)
         waiting = lambda: self.sql("SELECT actor_id,ask_message_id FROM topic_waiting WHERE topic_id='t1'")
         thumb = lambda on: self.committed(self.command("message.thumb", {"thumbed": on}, target={"message_id": ask}, expected={
@@ -569,7 +578,8 @@ class StageThumbCase(test_pipeline_steering.PipelineCase):
         # an open record still needs: the owner's word is leaving the stage.
         piece = self.committed(self.command("pipeline.piece_start", {"numbers": [1], "topic_id": "t1", "stage_id": "build"},
                                             {"workspace_id": "w1"}))["piece_id"]
-        ask = self.post("@owner would you read 1?", addressees=["owner"], intent="ask")
+        ask = self.post("@owner would you read 1?", addressees=["owner"], intent="ask",
+                        ask_wait=choices("Would you read 1?"))
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "tony-reads", "left_outcome": "approved", "ask_message_id": ask},
                                     {"piece_id": piece}, actor="agent-a"))
         told = lambda: self.sql("SELECT count(*) FROM changes WHERE scope_kind='actor' AND scope_id='owner' AND resource_kind='waiting'")[0][0]

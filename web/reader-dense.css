@@ -19,11 +19,24 @@ dialog#reader[open]:not([data-card-reply]){
   .reader-header>button:disabled,#reader-stepping>button:disabled{opacity:.35;background:transparent}
   #reader-menu{font-size:1rem;font-weight:700;letter-spacing:.02em}
   #reader-menu[aria-expanded=true]{background:var(--row-current);color:var(--ink);outline:0;box-shadow:none}
-  #reader-stepping{display:flex;gap:1px}
+  #reader-stepping{display:flex;gap:1px;position:relative}
+  .reader-step-progress{position:absolute;inset-inline-end:0;top:100%;z-index:1;padding:.15rem .4rem;
+    border-radius:.3rem;background:var(--panel);color:var(--ink);font-size:.8rem;pointer-events:none}
   .reader-heading{padding-top:.05rem}
   .reader-title-row{gap:.3rem}
+  #reader-closed{flex:none;color:var(--sheet-quiet);font-size:.75rem}
   #reader-title{font-size:.95rem;font-weight:650;line-height:1.35}
   .reader-title-row>button:not(.connection-dot){min-width:0;min-height:0;width:1.4rem;height:1.4rem;padding:0;border:0;border-radius:.35rem;font-size:.85rem;color:var(--sheet-quiet);background:transparent}
+  /* Keep the touch target and room for the count when the title row uses dense buttons. */
+  @media (pointer:coarse), (max-width:760px) {
+    #reader-aside {
+      width:auto;
+      height:auto;
+      min-width:44px;
+      min-height:44px;
+      padding-inline:.35rem;
+    }
+  }
   .reader-title-row>button:not(.connection-dot):hover{background:var(--soft);color:var(--ink)}
   .reader-title-row>button svg{width:.95rem;height:.95rem}
   .reader-title-row>button .aside-count{font-size:.7rem;font-weight:600}
@@ -97,6 +110,15 @@ dialog#reader[open]:not([data-card-reply]){
     &>.compose-head>.save-status:hover>.save-time{display:inline}
     &>.compose-head>.save-status>[data-save=device]{color:var(--ink)}
     &>.compose-head>.save-status>[data-save=attention]{color:var(--warn);font-weight:600}
+    /* Keep the controls in place when the save sign has a message to read. */
+    &>.compose-head:has(>.save-status>[data-save]:not(:empty,[data-save=saved],[data-save=saving])){
+      flex-wrap:wrap;
+      &>.compose-actions{margin-inline-start:auto}
+      &>.save-status{
+        order:11;flex:1 0 100%;min-inline-size:0;margin-inline:0;justify-content:flex-start;
+        &>span{white-space:normal;overflow-wrap:anywhere}
+      }
+    }
     &>.compose-head>.note-chip{min-height:0;height:var(--sheet-chip-h);padding:0 .55rem;border-radius:.45rem;font-size:.75rem}
 
     /* Who sees it, opened: the sheet's panel, closed with its quiet ×. */
@@ -166,8 +188,9 @@ dialog#reader[open][data-layout=wide]:not([data-card-reply]) #reader-composer te
     & > .save-status { grid-column: 2; }
     /* A delayed save can grow from a dot to a full sentence. Give it
        the full width without squeezing either the recipient or Send. */
-    & > .save-status:has(> :is([data-save=device], [data-save=attention])) {
+    & > .save-status:has(> [data-save]:not(:empty,[data-save=saved],[data-save=saving])) {
       grid-column: 1 / -1;
+      grid-row: auto;
       order: 11;
       margin-inline: 0;
       justify-content: flex-start;

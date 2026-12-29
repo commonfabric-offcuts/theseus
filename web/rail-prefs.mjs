@@ -72,6 +72,7 @@ export function settingsPageRows(name, group) {
       find: () => group.querySelector('.account-row') }];
   }
   if (name === 'Help') return [{ title: TITLE, help: 'Help', find: () => group }];
+  if (name === 'Group chats') return [{ title: name, find: () => group }];
   if (name === 'Keyboard shortcuts') return [{ title: name, find: () => group }];
   if (name === 'Health') {
     const rendered = [...group.querySelectorAll('.health-line')];
@@ -208,7 +209,7 @@ export function railPrefs(doc) {
 
   function visiblePage() {
     if (!panel.open || search.value.trim() || (phone.matches && !panel.hasAttribute('data-drilled'))) return;
-    return ['Health', 'People', 'You', 'Help'].includes(section) ? section : undefined;
+    return ['Health', 'People', 'Group chats', 'You', 'Help'].includes(section) ? section : undefined;
   }
 
   function refreshSearch() {
@@ -282,9 +283,12 @@ export function railPrefs(doc) {
   for (const button of sections) {
     if (button.dataset.section !== 'Help') button.onclick = selectSection;
   }
-  // User dismissal must wait for a pending People result. Forced sign-out
-  // still closes the dialog directly after it clears private data.
-  const requestClose = () => { if (!pages?.keepOpen(false)) panel.close(); };
+  // Clear the private view synchronously. A queued close event can arrive
+  // after the reader has already opened Settings again.
+  const requestClose = () => {
+    pages?.close();
+    panel.close();
+  };
   closeOnOutsideClick(panel, requestClose, win);
   for (const close of panel.querySelectorAll('.settings-close')) close.onclick = requestClose;
   panel.querySelector('.settings-back').onclick = () => {
@@ -330,7 +334,8 @@ export function railPrefs(doc) {
   // cancel directly to the modal instead of a keydown inside it.
   const escapeHandled = () => pages?.keepOpen(visiblePage() === 'People');
   panel.addEventListener('cancel', event => {
-    if (escapeHandled()) event.preventDefault();
+    event.preventDefault();
+    if (!escapeHandled()) requestClose();
   });
   panel.addEventListener('keydown', event => {
     if (event.defaultPrevented) return;
@@ -341,7 +346,7 @@ export function railPrefs(doc) {
         search.value = '';
         render();
         search.focus();
-      } else if (!escapeHandled()) panel.close();
+      } else if (!escapeHandled()) requestClose();
     } else if (event.key === 'Tab') {
       // WebKit may skip buttons during native Tab navigation. Use DOM
       // order, including the section heading only as a starting point.
@@ -406,6 +411,7 @@ export function railPrefs(doc) {
       link.removeAttribute('href');
       panel.querySelector('.health-ways a[href="?people"]')?.remove();
       account?.clear();
+      panel.querySelector('#settings-chats')?.replaceChildren();
       account = undefined;
       if (section === 'People') section = 'Appearance';
       if (remembered === 'People') remembered = 'Appearance';

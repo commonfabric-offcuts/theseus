@@ -1,6 +1,6 @@
 // Shared visual words for canonical and locally submitted cards. This module
 // never admits a record, creates commands or binds message interactions.
-import { formatWords, adoptWordsRevision } from './message-format.mjs';
+import { formatWords, adoptWordsRevision, matchingAskBlock } from './message-format.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { timeNode } from './times.mjs';
 
@@ -44,7 +44,9 @@ export function paintAnswerLinks(host, item) {
   }));
 }
 export function cardWordOptions(item, { revision, showChanges = true, displayRules = [], copyFences = 'feed', editableCode = false } = {}) {
+  const rows = !item.withheld && !item.removal && !item.withdrawal && item.question?.choice_rows;
   return { partial: item.preview === true, replyBasis: item.reply_basis ?? null,
+    askBlock: rows?.length === 1 ? matchingAskBlock(item, rows[0]) : undefined,
     agentReply: item.author_kind === 'agent' && Boolean(item.reply_to), copyFences, editableCode,
     revision, struck: item.struck ?? null, showChanges, displayRules, broadcastWords: !item.whisper && !item.outside };
 }

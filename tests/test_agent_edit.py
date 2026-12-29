@@ -294,14 +294,19 @@ class UnreadAgainWhereItCountsCase(AgentEditCase):
         # owner asks; agent-a answers owner's message while telling agent-b. owner's delivery counts (it answers theirs),
         # so once read, the edit makes it unread for owner again; other-reader's was settled when it was sent.
         asked = self.post("Which glossary build is out?")
-        message = self.posted(self.LAMPS, addressees=["agent-b"], intent="tell", reply_to=asked)
+        reason = "Reporting the full build status."
+        prefix = "> " + reason + "\n\n"
+        message = self.posted(self.LAMPS, addressees=["agent-b"], intent="tell", reply_to=asked,
+                              reply_without_quote=reason)
         self.assertEqual((self.state("owner", message), self.state("other-reader", message)), ("pending", "acknowledged"))
         self.read_through("owner", message)
-        result = self.committed(self.edit(message, self.LAMPS_FIXED, actor="agent-a"))
+        result = self.committed(self.edit(message, prefix + self.LAMPS_FIXED, actor="agent-a"))
         self.assertEqual(result["unread_again"], 1)
         self.assertEqual((self.state("owner", message), self.item(message, actor="owner")["unread"]), ("pending", True))
         self.assertEqual(self.state("other-reader", message), "acknowledged")
-        self.assertEqual(self.item(message, actor="owner")["struck"], self.LAMPS_STRUCK)
+        at = len(prefix) + 28
+        self.assertEqual(self.item(message, actor="owner")["struck"],
+                         {"revision": 1, "cuts": [{"at": at, "words": "41"}], "added": [{"start": at, "end": at + 2}]})
         self.groups_hold_their_rows("owner")
 
     def test_a_person_who_left_the_topic_sees_the_struck_words_and_nothing_is_counted_for_them(self):

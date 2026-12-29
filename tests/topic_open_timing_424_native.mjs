@@ -77,9 +77,9 @@ try {
     });
   }, { otherId: other.id, viewer });
 
-  const waitRecord = async kind => {
+  const waitRecord = async (kind, after = 0) => {
     for (let attempt = 0; attempt < 100; ++attempt) {
-      const matching = posted.filter(e => e.row.opening === kind);
+      const matching = posted.slice(after).filter(e => e.row.opening === kind);
       if (matching.length) {
         assert.equal(matching.length, 1);
         assert.equal(matching[0].status, 200);
@@ -94,13 +94,25 @@ try {
   await page.locator('body[data-ready=true]').waitFor();
   await page.locator('#messages .message-card').first().waitFor({ state: 'attached' });
   const cold = await waitRecord('cold');
-  const browserClock = await page.evaluate(() => ({
-    origin: performance.timeOrigin, nav: performance.getEntriesByType('navigation')[0]?.responseEnd,
-    ready: openingReady[0],
-  }));
+  const browserClock = await page.evaluate(() => {
+    const nav = performance.getEntriesByType('navigation')[0];
+    return {
+      origin: performance.timeOrigin, nav: nav.responseEnd, ready: openingReady[0],
+      phases: {
+        document_dns_ms: nav.domainLookupEnd - nav.domainLookupStart,
+        document_connect_ms: nav.connectEnd - nav.connectStart,
+        document_tls_ms: nav.secureConnectionStart > 0 ? nav.connectEnd - nav.secureConnectionStart : null,
+        document_request_start_ms: nav.requestStart - nav.startTime,
+        document_response_start_ms: nav.responseStart - nav.startTime,
+        document_response_end_ms: nav.responseEnd - nav.startTime,
+      },
+    };
+  });
   assert.equal(cold.topic_id, busy.id);
   assert.equal(cold.messages, busy.messages);
   assert.equal(cold.document_ms, browserClock.nav);
+  for (const [key, value] of Object.entries(browserClock.phases)) assert.equal(cold[key], value, key);
+  assert.ok(Number.isFinite(cold.script_ran_ms) && cold.script_ran_ms >= 0);
   assert.ok(Number.isFinite(cold.script_loaded_ms) && cold.script_loaded_ms >= 0);
   assert.ok(cold.reads.some(row => row.view === 'bootstrap' && row.end_ms >= row.start_ms));
   assert.ok(cold.reads.some(row => row.view === 'topic_opening' && row.end_ms >= row.start_ms));
@@ -122,6 +134,7 @@ try {
   assert.equal(warm.topic_id, other.id);
   assert.equal(warm.messages, other.messages);
   assert.equal(warm.document_ms, null);
+  for (const key of Object.keys(browserClock.phases)) assert.equal(Object.hasOwn(warm, key), false, key);
   assert.ok(warm.reads.some(row => row.view === 'topic_opening' && row.end_ms >= row.start_ms));
   assert.equal(warm.star_reads, reads.slice(beforeSwitch).filter(row => starViews.has(row.view)).length);
   const switchClock = await page.evaluate(() => ({ origin: performance.timeOrigin,
@@ -144,7 +157,26 @@ try {
   }
   await pause(200);
   assert.equal(posted.length, 2);
-  await writeFile(evidence, JSON.stringify({ engine, cold, warm, browserClock, switchClock, reads }, null, 2) + '\n');
+  // Exercise missing, zero and equal marks through a second real load and its committed report.
+  await page.addInitScript(() => {
+    const entries = performance.getEntriesByType.bind(performance);
+    performance.getEntriesByType = kind => kind === 'navigation' ? [{
+      type: 'navigate', startTime: 0, domainLookupStart: null, domainLookupEnd: 0,
+      connectStart: 0, connectEnd: 0, secureConnectionStart: 0,
+      requestStart: 0, responseStart: 1, responseEnd: 1,
+    }] : entries(kind);
+  });
+  await page.goto(origin + '/?topic=' + busy.id, { waitUntil: 'commit' });
+  const controlled = await waitRecord('cold', 2);
+  assert.equal(controlled.document_ms, 1);
+  assert.equal(controlled.document_dns_ms, null);
+  assert.equal(controlled.document_connect_ms, 0);
+  assert.equal(controlled.document_tls_ms, null);
+  assert.equal(controlled.document_request_start_ms, 0);
+  assert.equal(controlled.document_response_start_ms, 1);
+  assert.equal(controlled.document_response_end_ms, 1);
+  assert.equal(posted.length, 3);
+  await writeFile(evidence, JSON.stringify({ engine, cold, warm, controlled, browserClock, switchClock, reads }, null, 2) + '\n');
 } finally {
   await context.close();
   await browser.close();
