@@ -34,6 +34,38 @@ function fixture(extra = {}) {
   return { owner, timers, frames, sent, advance: ms => { clock += ms; }, frame: () => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(fn => fn()); } };
 }
 
+test('1875 document departure retires a pending edit and a completed action without starting an upload', async () => {
+  for (const running of [false, true]) {
+    const f = fixture();
+    f.owner.observe();
+    const action = f.owner.begin('edit_save');
+    if (running) action.endpoint('edit_card_dom');
+    else action.finish('failed', 'refused');
+    f.owner.dispose({ departing: true });
+    f.owner.dispose();
+    await flush();
+    assert.equal(f.owner.begin('send'), null);
+    assert.equal(action.row.outcome, running ? 'incomplete' : 'failed');
+    assert.equal(f.timers.size, 0);
+    assert.equal(f.frames.size, 0);
+    assert.deepEqual(f.sent, []);
+  }
+});
+
+test('1875 an in-place switch reports once before the departing page listener runs', async () => {
+  const f = fixture();
+  f.owner.begin('edit_save');
+  f.owner.dispose();
+  f.owner.dispose({ departing: true });
+  await flush();
+  assert.equal(f.sent.length, 1);
+  const [row] = f.sent[0].records;
+  assert.equal(row.kind, 'edit_save');
+  assert.equal(row.outcome, 'incomplete');
+  assert.equal(row.failure, 'retired');
+  assert.equal(f.timers.size, 0);
+});
+
 test('overlapping actions retain their operations, DOM endpoints and two later frame callbacks', async () => {
   const f = fixture(), a = f.owner.begin('thumb'), b = f.owner.begin('send');
   a.link('thumb-operation'); b.link('send-operation', 'submission');

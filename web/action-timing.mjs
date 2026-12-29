@@ -289,14 +289,16 @@ export class ActionTimings {
     this.idleTimer = this.timers.setTimeout(sample, 5000);
   }
 
-  dispose() {
+  dispose({ departing = false } = {}) {
     if (this.disposed) return;
     const active = [...this.records.values()].filter(trace => trace.row.kind !== 'idle' && trace.row.outcome === 'running');
     const shouldFlush = this.demand || active.length > 0;
     for (const trace of this.records.values()) if (trace.row.outcome === 'running') trace.retire();
     this.disposed = true; this.observer?.disconnect();
     this.timers.clearTimeout(this.idleTimer); this.timers.clearTimeout(this.flushTimer); this.flushTimer = undefined;
-    if (shouldFlush) void this.flush(); // Best effort only; page departure is not a receipt.
+    // An in-place switch can still report. A document leaving the browser
+    // cannot reliably start a fetch here, and WebKit reports it as a page error.
+    if (shouldFlush && !departing) void this.flush();
   }
 }
 

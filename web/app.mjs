@@ -12606,7 +12606,7 @@ async function initialize() {
         report: actionReporter({ instanceId: bootstrap.instance_id, send: envelope => api.command(envelope),
           authority: () => registry?.runtime?.current ?? bootstrap.authority }) });
       actionTimings.observe();
-      window.addEventListener('pagehide', () => actionTimings?.dispose(), { once: true });
+      window.addEventListener('pagehide', event => actionTimings?.dispose({ departing: event.isTrusted }), { once: true });
     } catch { actionTimings = null; }
   }
   railHotkeysFor(document)?.bind(bootstrap,()=>!retired&&shell.page===thisRun&&document.body.dataset.ready==='true');
