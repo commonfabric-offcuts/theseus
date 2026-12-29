@@ -399,6 +399,14 @@ class _ServedBuildCase(unittest.TestCase):
 
 
 class IndexWarmupTests(_ServedBuildCase):
+    def test_server_without_an_index_skips_the_warmup_thread(self):
+        with tempfile.TemporaryDirectory() as root:
+            with create_server(lambda: None, "new-test", "test-owner", Path(root)) as server:
+                with mock.patch("aim_next.server.ThreadingHTTPServer.serve_forever"), \
+                        mock.patch("aim_next.server.threading.Thread") as thread:
+                    server.serve_forever()
+                    thread.assert_not_called()
+
     def test_racing_request_shares_the_build_while_probes_remain_responsive(self):
         building, requested, release = threading.Event(), threading.Event(), threading.Event()
         preloads, asset = web_build.modulepreloads, web_build.Build.asset

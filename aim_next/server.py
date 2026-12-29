@@ -1500,7 +1500,7 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     # The page's files, read once: the server serves this build until it stops (aim_next/web_build.py).
     server.build = web_build.load(web_root)
     # The people listener shares this build. The outside-agent listener has no page.
-    server.warm_index_on_start = True
+    server.warm_index_on_start = "index.html" in server.build.files
     script_src = " ".join(["'self'"] + ["'%s'" % digest for digest in server.build.script_hashes])
     server.csp = ("default-src 'self'; script-src %s; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; "
                   "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" % script_src)
