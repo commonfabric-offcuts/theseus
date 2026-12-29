@@ -1505,8 +1505,8 @@ MESSAGE_READS = {
                                 "reader's own closing receipt.", 3),
     "aim_next/ordinary_landing.py": ("Reviewer messages are public. The generated offer lookup uses its own operation "
                                      "key. Advancement refuses private messages.", 3),
-    "aim_next/outside_agents.py": ("_message_in_topic checks topic membership only. The underlying handlers check "
-                                   "visibility separately. This preliminary scope check can issue a distinct refusal.", 1),
+    "aim_next/outside_agents.py": ("_message_in_topic requires the invited topic and VISIBLE for the authenticated "
+                                   "agent, so the scope refusal is the same for hidden and missing messages.", 1),
     "aim_next/owner_signal.py": ("Wait timing follows an existing Ask. Notices require public, readable messages in "
                                  "active topics for this recipient.", 2),
     "aim_next/piece_clock.py": ("Clock and handoff sources must be public. Source access precedes the author lookup "
