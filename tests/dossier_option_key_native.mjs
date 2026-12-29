@@ -159,7 +159,8 @@ try {
 
       // The same event during real writing leaves the character to the browser.
       const editor = page.locator('#reply-' + id + '-writing-body');
-      if (!await editor.isVisible()) await activate(preview);
+      // A second press in the preview can select the author's words.
+      if (!await editor.isVisible()) await activate(dossier.locator(':scope > .stack-tools > [data-tool=reply]'));
       await editor.waitFor();
       await editor.focus();
       await editor.fill('Reading ');
