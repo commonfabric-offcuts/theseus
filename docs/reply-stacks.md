@@ -26,7 +26,9 @@ meets its bottom right corner instead. When neither edge fits, the bar
 stays in reach at the bottom of the window. The bubble keeps its width.
 The bar offers 👍 first on other people’s messages and ⌃ to fold the
 message for you. Clicking your own bubble still puts the bar below it.
-Tapping on a phone keeps the usual touch controls below the bubble.
+Tapping keeps the usual touch controls below the bubble. After a tap,
+the first mouse move only places the pointer. A further move or keyboard
+navigation restores the desktop tools even on the same bubble.
 
 The clear space from one dossier's folder edge to the next dossier's tab is
 3.5 rem (56 px at the default text size) in the desktop and phone feed.

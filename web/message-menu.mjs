@@ -227,7 +227,7 @@ export class MessageMenu {
     let pointer = pressOf(doc).pointer, reverseTab = null, touchPopPress = false;
     let chatAuthorPress = null, tabPress = null, toolPress = null;
     const revealedTools = new WeakMap();
-    const cardToolInput = touch => {
+    const cardToolInput = (touch, pressed) => {
       // One mode change covers the loaded cards and their floating copies.
       if (touch) {
         const pop = doc.activeElement?.closest?.(POP_OUT_TOOL);
@@ -236,7 +236,15 @@ export class MessageMenu {
           ?? pop?.closest('.dossier-cover')?.querySelector('.cover-ask-field:enabled');
         target?.focus({ preventScroll: true });
       }
+      const changed = this.touchTools !== touch;
       doc.documentElement.toggleAttribute('data-touch-card-tools', touch);
+      // A genuine move or key can keep the same bubble lit. Refresh it
+      // too. On a press elsewhere, growing the old bubble's touch track
+      // would move the target before click. Let the new selection paint.
+      if (changed && this.lit && cardIn(this.lit).dataset.chatBubble) {
+        this.pressedBubble = null;
+        if (!pressed || cardIn(this.lit).contains(pressed)) this.paintBar();
+      }
     };
     doc.addEventListener('pointermove', event => {
       if (event.pointerType === 'touch') return;
@@ -308,7 +316,7 @@ export class MessageMenu {
       }
       touchPopPress = this.touch && Boolean(event.target.closest?.(POP_OUT_TOOL));
       if (touchPopPress) event.preventDefault();
-      cardToolInput(this.touch);
+      cardToolInput(this.touch, event.target);
       pressOf(doc).keyboard = false;
       // A click can leave the very same header focused, even :focus-visible.
       // Keep the keys' destination and change only how the folder is painted.
@@ -808,6 +816,11 @@ export class MessageMenu {
     if (event.buttons || open || this.host.closest('[inert]') || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
     this.claim(event.target, false);
   }
+  // this.touch records the last physical press for click routing and
+  // WebKit's first-move guard. The active tool mode can change without one.
+  get touchTools() {
+    return this.doc.documentElement?.getAttribute?.('data-touch-card-tools') != null;
+  }
   // Hover and focus can light a card before its first click. Only a
   // completed press on its own words counts toward opening the Reader.
   pressOwnBubble(entry, words = true) {
@@ -890,7 +903,7 @@ export class MessageMenu {
     const bubble = Boolean(card.dataset.chatBubble);
     if (this.buttons.reply) {
       const { thumb, fold } = this.buttons;
-      const desktop = bubble && !this.touch;
+      const desktop = bubble && !this.touchTools;
       if (desktop) this.paintThumbAction(thumb, item);
       else thumb.hidden = true;
       fold.hidden = !desktop || !this.foldMessage;
@@ -1004,7 +1017,7 @@ export class MessageMenu {
     const width = this.fitBar(view, limit), height = this.bar.offsetHeight;
     if (bubble && !panel) {
       const own = bubble === 'own';
-      if (this.touch || (own && this.pressedBubble === this.lit)) {
+      if (this.touchTools || (own && this.pressedBubble === this.lit)) {
         // Grow only the track below the tapped words. Clamping the bar to
         // the bottom of the screen would put it back over a long message.
         card.style.setProperty('--chat-bar-space', (height + 8) + 'px');
@@ -1329,7 +1342,8 @@ export class MessageMenu {
       return sent.finally(() => { if (this.lit === entry) this.paintBar(); });
     }
     this.acted(item.id);
-    if (name === 'fold' && card.dataset.chatBubble && !this.touch) return this.foldMessage?.(item);
+    // A finger can press Fold on a bar that the mouse just revealed.
+    if (name === 'fold' && card.dataset.chatBubble && !this.buttons.fold.hidden) return this.foldMessage?.(item);
     if (name === 'reply') return this.inlineReply(item.id, card);
     if (name === 'emoji') return card.querySelector('.emoji-add')?.openPicker?.(this.buttons.emoji);
     if (name === 'pop' && !this.doc.documentElement?.hasAttribute('data-touch-card-tools') && this.canPopOut?.(item)) {

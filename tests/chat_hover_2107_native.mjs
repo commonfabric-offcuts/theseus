@@ -48,14 +48,14 @@ async function seed({ agent, actor }, topic, edges = false) {
   return { report, own, short, tall };
 }
 
-async function scene(facts, width, look, scheme, edges = false) {
+async function scene(facts, width, look, scheme, edges = false, hybrid = false) {
   const phone = width === 390;
-  const name = [engine, width, look, scheme].join('-') + (edges ? '-edges' : '');
+  const name = [engine, width, look, scheme].join('-') + (edges ? '-edges' : hybrid ? '-hybrid' : '');
   const result = { name, sample: [], acts: [], errors: [] };
   cases.push(result);
   const { report, own, short, tall } = await seed(facts, name, edges);
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
-    hasTouch: phone, isMobile: phone, colorScheme: scheme, reducedMotion: 'reduce' });
+    hasTouch: phone || hybrid, isMobile: phone, colorScheme: scheme, reducedMotion: 'reduce' });
   page.setDefaultTimeout(6000);
   page.on('pageerror', error => result.errors.push(error.message));
   const shot = stage => page.screenshot({ path: join(out, name + '-' + stage + '.png') });
@@ -118,6 +118,88 @@ async function scene(facts, width, look, scheme, edges = false) {
         assert.ok(Math.abs(overlap - 4) <= 1, label + ' edge overlap ' + overlap);
       }
     }
+  }
+  async function checkHybrid() {
+    const actions = () => bar.locator('button:visible').evaluateAll(nodes => nodes.map(n => n.dataset.act));
+    const center = async id => {
+      await surface(id).evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await frames();
+    };
+    result.taps = [];
+    const tap = async id => {
+      const b = await surface(id).boundingBox();
+      await page.evaluate(() => {
+        window.tapTargets = [];
+        for (const type of ['pointerdown', 'click']) {
+          window.addEventListener(type, event => {
+            const card = event.target.closest('.message-card');
+            window.tapTargets.push([type, card?.dataset.id ?? null, card?.getBoundingClientRect().top ?? null]);
+          }, { once: true, capture: true });
+        }
+      });
+      await page.touchscreen.tap(b.x + 6, b.y + b.height / 2);
+      await bar.waitFor();
+      await frames();
+      const targets = await page.evaluate(() => window.tapTargets);
+      result.taps.push({ id, targets });
+      assert.deepEqual(targets.map(([type, target]) => [type, target]), [['pointerdown', id], ['click', id]]);
+      assert.equal(await card(id).evaluate(el => el.classList.contains('lit')), true);
+      const hit = await actions(), box = await bar.boundingBox(), bubble = await surface(id).boundingBox();
+      assert.ok(!hit.includes('thumb') && !hit.includes('fold') && box.y >= bubble.y + bubble.height, 'tap puts tools below');
+      return hit;
+    };
+    result.switches = [];
+    async function desktop(id, input) {
+      await frames();
+      const hit = await actions(), box = await bar.boundingBox(), bubble = await surface(id).boundingBox();
+      result.switches.push({ input, hit, box, bubble });
+      assert.equal(await card(id).evaluate(el => el.classList.contains('lit')), true, input);
+      if (base) return;
+      assert.equal(hit[0] === 'thumb', id !== own, input);
+      assert.ok(hit.includes('fold'), input);
+      assert.ok(Math.abs(box.x + box.width - bubble.x - bubble.width) <= 1, input);
+      assert.ok(Math.abs(box.y + box.height - bubble.y - 4) <= 1, input);
+      assert.equal(await card(id).evaluate(el => el.style.getPropertyValue('--chat-bar-space')), '');
+    }
+    await center(short);
+    const lower = await tap(own);
+    await page.mouse.move(10, 650);
+    await frames();
+    assert.deepEqual(await actions(), lower, 'the first move keeps the touch bar');
+    await words(short).hover();
+    await desktop(short, 'tap own, hover peer');
+    await center(report);
+    await tap(report);
+    const r = await surface(report).boundingBox();
+    await page.mouse.move(r.x + 12, r.y + 20);
+    await frames();
+    assert.ok(!(await actions()).includes('fold'), 'first move within a tapped bubble');
+    await page.mouse.move(r.x + 24, r.y + 20);
+    await desktop(report, 'two moves in the same peer bubble');
+    await shot('hybrid');
+    if (!base) {
+      const folds = [];
+      page.on('request', req => {
+        if (new URL(req.url()).pathname === '/api/command' && req.postDataJSON()?.kind === 'message.fold')
+          folds.push(req.postDataJSON().target.message_id);
+      });
+      await act('message.fold', report, () => bar.getByRole('button', { name: 'Fold message' }).tap());
+      await card(report).locator(':scope > .message-folded').waitFor();
+      assert.deepEqual(folds, [report], 'one finger tap on a mouse-revealed Fold');
+    }
+    await center(own);
+    await tap(own);
+    await card(own).focus();
+    await page.keyboard.press('Tab');
+    await desktop(own, 'tap own, keyboard focus');
+    await tap(short);
+    await card(short).focus();
+    await page.keyboard.press('Tab');
+    await desktop(short, 'tap peer, keyboard focus');
+    if (base) return;
+    await bar.locator('[data-act=fold]').focus();
+    await act('message.fold', short, () => page.keyboard.press('Enter'));
+    await card(short).locator(':scope > .message-folded').waitFor();
   }
   async function checkMessages() {
     for (const [id, label] of [[own, 'own'], [short, 'peer'], [report, 'report']]) {
@@ -185,7 +267,8 @@ async function scene(facts, width, look, scheme, edges = false) {
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
     assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), scheme === 'dark');
-    if (edges) await checkEdges();
+    if (hybrid) await checkHybrid();
+    else if (edges) await checkEdges();
     else await checkMessages();
     assert.deepEqual(result.errors, []);
     result.passed = true;
@@ -199,7 +282,8 @@ async function scene(facts, width, look, scheme, edges = false) {
 try {
   const facts = await control({ method: 'ready' });
   browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const width of [1280, 390]) for (const look of ['paper', 'black']) for (const scheme of ['light', 'dark']) {
+  await scene(facts, 1280, 'paper', 'light', false, true);
+  if (!process.argv.includes('--hybrid')) for (const width of [1280, 390]) for (const look of ['paper', 'black']) for (const scheme of ['light', 'dark']) {
     if (process.argv.includes('--quick') && (look !== 'paper' || scheme !== 'light')) continue;
     await scene(facts, width, look, scheme);
     // A fresh page avoids interrupting the command receipts from the first dossier.

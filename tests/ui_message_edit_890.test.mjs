@@ -62,7 +62,8 @@ test('1907 keep the touch bar in place through a press on the Chat parent link o
 
 test('1907 touch reserves the measured bar below either bubble, including at the viewport edge', () => {
   const { menu, card, doc } = fixture();
-  doc.documentElement = { clientWidth: 390, clientHeight: 800 };
+  doc.documentElement = Object.assign(doc.createElement('html'), { clientWidth: 390, clientHeight: 800 });
+  doc.documentElement.toggleAttribute('data-touch-card-tools', true);
   menu.touch = true;
   menu.feedTop = () => 48;
   menu.fitBar = () => 220;
@@ -78,7 +79,7 @@ test('1907 touch reserves the measured bar below either bubble, including at the
     assert.equal(menu.bar.style.top, '776px');
     assert.equal(card.style['--chat-bar-space'], '60px');
   }
-  menu.touch = false;
+  doc.documentElement.toggleAttribute('data-touch-card-tools', false);
   MessageMenu.prototype.place.call(menu);
   assert.equal(card.style['--chat-bar-space'], undefined);
   assert.equal(menu.bar.style.top, '682px');
@@ -172,10 +173,20 @@ test('2107 Chat reuses the thumb action and Fold, without leaking either button 
   card.dataset.chatBubble = 'outline';
   menu.paintBar();
   assert.deepEqual(visible(menu), ['thumb', 'fold', 'more']);
+  doc.documentElement = doc.createElement('html');
+  doc.documentElement.toggleAttribute('data-touch-card-tools', true);
   menu.touch = true;
   menu.paintBar();
   assert.deepEqual(visible(menu), ['more']);
-  menu.touch = false;
+  doc.documentElement.toggleAttribute('data-touch-card-tools', false);
+  menu.paintBar();
+  assert.deepEqual(visible(menu), ['thumb', 'fold', 'more']);
+  calls.length = 0;
+  fold.onclick();
+  doc.documentElement.toggleAttribute('data-touch-card-tools', true);
+  fold.onclick(); // touch pointerdown on a Fold revealed by the mouse
+  assert.equal(calls.filter(([name]) => name === 'fold').length, 2);
+  doc.documentElement.toggleAttribute('data-touch-card-tools', false);
   delete card.dataset.chatBubble;
   menu.paintBar();
   assert.deepEqual(visible(menu), ['more']);
