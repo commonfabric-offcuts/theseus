@@ -56,6 +56,32 @@ test('1907 keeping an editor open preserves the outgoing bubble and source on re
   assert.equal(card.dataset.chatBubble, undefined);
 });
 
+test('a pending edit splits and rejoins Chat runs without changing the saved source', () => {
+  const item = { id: 'own', author_id: 'me', body: 'Meet at ten.' };
+  let preview;
+  const state = { viewer: 'me', recordRows: new Set(), earlierRows: new Set(), folded: new Set(),
+    writing: new Set(['own']), on: { editPreview: id => id === 'own' && preview } };
+  const context = { state, messages: new Map([['own', item]]), nameOf: id => id };
+  const card = { dataset: { id: 'own' }, ownerDocument: { createElement: () => ({ setAttribute() {}, remove() {} }) },
+    append(child) { child.parentElement = this; } };
+  const expect = (edit, side) => {
+    preview = edit;
+    paintChatReplies([card], context, true);
+    assert.equal(card.dataset.chatBubble, side);
+  };
+  expect(null, 'own');
+  expect({ body: '- Bring lunch.' }, undefined);
+  expect({ body: 'Meet at noon.', attachments: [{}] }, undefined);
+  assert.equal(item.body, 'Meet at ten.');
+  expect(null, 'own');
+  item.body = '- Bring lunch.';
+  expect({ body: 'Meet at noon.' }, 'own');
+  assert.equal(item.body, '- Bring lunch.');
+  expect(null, undefined);
+  item.withheld = true;
+  expect({ body: 'Meet at noon.' }, undefined);
+});
+
 test('2097 a handoff starts a new byline without changing whose side the reply is on', () => {
   const direct = { author_id: 'me' };
   const a = { ...direct, writer_id: 'guide' }, b = { ...direct, writer_id: 'navigator' };

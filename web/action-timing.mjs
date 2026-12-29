@@ -3,13 +3,15 @@ const copy = value => structuredClone(value);
 const realTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
 const finite = value => Number.isFinite(value) && value >= 0 ? Math.min(value, 3600000) : 0;
 const reportMs = value => Math.round(value * 1000) / 1000;
-const terminalSamples = new Set(['agents_open', 'wiki_open', 'fold', 'star', 'choose']);
+const editSample = kind => kind === 'edit_open' || kind === 'edit_save';
+const terminalSamples = new Set(['agents_open', 'wiki_open', 'fold', 'star', 'choose', 'edit_open', 'edit_save']);
 // Only recorder-generated request IDs correlate these phases. The command
 // operation, submission and message identifiers stay off the timing record.
-const privateCommand = kind => kind === 'star' || kind === 'choose';
+const privateCommand = kind => kind === 'star' || kind === 'choose' || editSample(kind);
+const editCommands = new Set(['message.edit', 'message.edit_draft', 'message.edit_close', 'message.edit_open']);
 const burdenKeys = ['loaded_messages', 'retained_messages', 'rendered_cards', 'window_limit'];
 const id = () => crypto.randomUUID();
-const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
+const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'edit_focused', 'edit_prior_draft', 'edit_shown', 'edit_confirmed', 'edit_closed', 'edit_read', 'edit_draft_wait', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
 const sendDetailPriority = 5;
 const admissionPriority = 7;
 const requestPriority = 8;
@@ -287,14 +289,16 @@ export class ActionTimings {
     this.idleTimer = this.timers.setTimeout(sample, 5000);
   }
 
-  dispose() {
+  dispose({ departing = false } = {}) {
     if (this.disposed) return;
     const active = [...this.records.values()].filter(trace => trace.row.kind !== 'idle' && trace.row.outcome === 'running');
     const shouldFlush = this.demand || active.length > 0;
     for (const trace of this.records.values()) if (trace.row.outcome === 'running') trace.retire();
     this.disposed = true; this.observer?.disconnect();
     this.timers.clearTimeout(this.idleTimer); this.timers.clearTimeout(this.flushTimer); this.flushTimer = undefined;
-    if (shouldFlush) void this.flush(); // Best effort only; page departure is not a receipt.
+    // An in-place switch can still report. A document leaving the browser
+    // cannot reliably start a fetch here, and WebKit reports it as a page error.
+    if (shouldFlush && !departing) void this.flush();
   }
 }
 
@@ -308,6 +312,10 @@ class ActionTrace {
   }
   mark(name, { at_ms = finite(this.owner.now() - this.start), duration_ms = null, request = null, operation = null, clock = 'browser', call } = {}) {
     if (this.terminalAt !== undefined) return;
+    // A pending edit can repaint on each state change. Keep only the first
+    // visible frame, without completing the save or starting another clock.
+    if (name === 'edit_shown' && (this.row.kind !== 'edit_save' || clock !== 'browser' ||
+        request !== null || duration_ms !== null || this.row.phases.some(p => p.name === name))) return;
     this.change(() => {
       if (this.row.phases.length >= 32) {
         this.row.dropped_phases++;
@@ -317,7 +325,8 @@ class ActionTrace {
       }
       if (privateCommand(this.row.kind)) operation = null;
       const phase = { name, at_ms: finite(at_ms), duration_ms: duration_ms === null ? null : finite(duration_ms), request, operation, clock };
-      if (name === 'fetch_dispatch' && request && typeof call === 'string' && callIdentifier.test(call)) phase.call = call;
+      if (name === 'fetch_dispatch' && request && typeof call === 'string' &&
+          (editSample(this.row.kind) ? editCommands.has(call) : callIdentifier.test(call))) phase.call = call;
       this.row.phases.push(phase);
     });
   }
@@ -335,6 +344,11 @@ class ActionTrace {
   requestId() { return this.owner.uuid(); }
   wantsResourceTag() { return !terminalSamples.has(this.row.kind); }
   observedMark(name, at, fields) {
+    if (this.row.kind === 'edit_save' && at < this.start && fields?.clock !== 'server') {
+      // A draft can already be in flight. Don't invent a dispatch at Done.
+      if (name === 'fetch_dispatch') this.mark('edit_prior_draft', { at_ms: 0, request: fields.request });
+      return;
+    }
     this.mark(name, { at_ms: finite(at - this.start), ...fields });
   }
   count(name, by = 1) {
@@ -371,6 +385,14 @@ class ActionTrace {
   }
   finish(outcome = 'complete', failure = null) {
     if (this.terminalAt !== undefined) return;
+    // A switch can interrupt the optional frames after focus or redraw.
+    // It cannot undo an endpoint that was already observed while visible.
+    if (outcome === 'incomplete' && editSample(this.row.kind) && this.desired === 'complete' && this.endpoints.size) {
+      for (const token of this.frames) this.owner.cancelFrame?.(token);
+      this.frames.clear();
+      this.settle();
+      return;
+    }
     this.desired = outcome;
     this.change(() => { this.row.failure = failure; this.row.outcome = outcome === 'complete' && this.frames.size ? 'running' : outcome; });
     this.mark('action_end');
@@ -380,13 +402,25 @@ class ActionTrace {
   seal() {
     if (this.terminalAt !== undefined) return;
     this.terminalAt = this.owner.now();
-    this.row.elapsed_ms = finite(this.terminalAt - this.start);
+    // Frames describe later opportunities to paint. Keep the edit's reported
+    // duration at actual focus or redraw, even when a frame is delayed.
+    const end = editSample(this.row.kind) && this.row.outcome === 'complete'
+      ? this.row.phases.find(p => this.endpoints.has(p.name)) : null;
+    this.row.elapsed_ms = end?.at_ms ?? finite(this.terminalAt - this.start);
     this.owner.completed(this);
+    this.releaseObserver();
   }
   settle() { if (this.terminalAt === undefined && !this.frames.size && this.desired === 'complete') { this.change(() => { this.row.outcome = 'complete'; }); this.seal(); this.owner.timers.clearTimeout(this.timeout); } }
+  releaseObserver() {
+    const done = this.onEnd;
+    if (!done) return;
+    this.onEnd = null;
+    timingCall(done, 'call');
+  }
   retire(report = true) {
     if (this.retired) return;
     if (report && this.row.outcome === 'running') this.finish('incomplete', 'retired');
+    this.releaseObserver();
     this.retired = true; this.owner.timers.clearTimeout(this.timeout);
     for (const token of this.frames) this.owner.cancelFrame?.(token);
     this.frames.clear();

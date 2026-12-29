@@ -69,8 +69,20 @@ function mark(element, key, value) {
   } else if (element.dataset[key] !== value) element.dataset[key] = value;
 }
 
+// Only the local presentation sees pending words. Keep the saved item and
+// its availability flags authoritative for all other uses.
+function chatPresentation(item, state) {
+  if (!item) return item;
+  const edit = item.author_id === state.viewer && state.writing.has(item.id) && state.on?.editPreview?.(item.id);
+  return edit ? { ...item, body: edit.body, attachments: edit.attachments } : item;
+}
+
 // Reply and the viewer's own editor open beneath the same bubble.
 export function chatItem(entry, item, state) {
+  return eligible(entry, chatPresentation(item, state), state);
+}
+
+function eligible(entry, item, state) {
   return !state.recordRows.has(item.id) && !state.folded.has(item.id) && !state.earlierRows.has(item.id) &&
     (!state.writing.has(item.id) || item.author_id === state.viewer ||
       cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item);
@@ -117,7 +129,8 @@ export function paintChatReplies(entries, { state, messages, nameOf }, active, r
       continue;
     }
     rows.push(entry);
-    items.push(chatItem(entry, item, state) ? item : null);
+    const shown = chatPresentation(item, state);
+    items.push(eligible(entry, shown, state) ? shown : null);
   }
   const runs = chatRuns(items, state.viewer);
   for (let i = 0; i < rows.length; i++) if (rows[i]) decorate(rows[i], items[i], runs[i], nameOf, root);
