@@ -1014,12 +1014,15 @@ export class MessageMenu {
         return;
       }
       card.style.removeProperty('--chat-bar-space');
-      // Meet the top edge without leaving a pointer gap or covering the
-      // first line. The fixed bar never participates in bubble sizing.
+      // Keep four pixels of overlap in the bubble padding for the pointer.
+      // If the pinned header blocks the top edge, meet the bottom edge
+      // instead. Clamping inside the bubble would put buttons over words.
       const left = box.right - width;
-      const top = box.top - height + 4;
+      const above = box.top - height + 4;
+      // A tall reply can span the viewport. Keep its tools in reach.
+      const below = Math.min(box.bottom - 4, this.doc.documentElement.clientHeight - height - 4);
       this.bar.style.left = Math.max(BAR_MARGIN, Math.min(left, view - width - BAR_MARGIN)) + 'px';
-      this.bar.style.top = Math.max(feedTop + 4, Math.min(top, this.doc.documentElement.clientHeight - height - 4)) + 'px';
+      this.bar.style.top = (above >= feedTop + 4 ? above : below) + 'px';
       return;
     }
     if (panel) {

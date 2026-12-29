@@ -21,10 +21,12 @@ shortens. A different writer starts a new run.
 
 Hovering over a Chat bubble or focusing it with the keyboard places the
 message bar on its top right corner, on either side of the conversation.
-The bar floats without widening the bubble. It offers 👍 first on other
-people’s messages and ⌃ to fold the message for you. Clicking your own
-bubble still puts the bar below it. Tapping on a phone keeps the usual
-touch controls below the bubble.
+If the pinned header leaves too little room above the bubble, the bar
+meets its bottom right corner instead. When neither edge fits, the bar
+stays in reach at the bottom of the window. The bubble keeps its width.
+The bar offers 👍 first on other people’s messages and ⌃ to fold the
+message for you. Clicking your own bubble still puts the bar below it.
+Tapping on a phone keeps the usual touch controls below the bubble.
 
 The clear space from one dossier's folder edge to the next dossier's tab is
 3.5 rem (56 px at the default text size) in the desktop and phone feed.

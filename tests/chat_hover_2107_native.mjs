@@ -17,14 +17,15 @@ const { control, exit, errors } = fixtureControl(child);
 const cases = [];
 let browser;
 
-async function seed({ agent, actor }, topic) {
+async function seed({ agent, actor }, topic, edges = false) {
   const peer = 'fixture-other-person';
   const [opening] = await control({ method: 'navigation_topics',
     topics: [{ id: topic, title: 'Harbor watch', participants: [agent, peer] }] });
   const root = opening.result.message_id;
+  let serial = 0;
   async function write(sender, body) {
     const sent = await control({ method: 'agent_message', topic_id: topic, sender, read: true,
-      operation_id: topic + '-' + sender, body, whole_topic: true,
+      operation_id: topic + '-' + ++serial, body, whole_topic: true,
       post_args: { reply_to: root, ...(sender === agent && { reply_without_quote: 'Here is the morning report.' }) } });
     assert.equal(sent.status, 'committed', JSON.stringify(sent));
     return sent.result.message_id;
@@ -34,28 +35,32 @@ async function seed({ agent, actor }, topic) {
     'The ferry is running again. The crew will meet the first group at the ticket office and walk them to the east gate together.',
     'Rain is expected later this morning. Bring a jacket and leave a few minutes for the detour around the old bridge.',
   ].join('\n\n'));
+  // Short paragraphs give us a bubble taller than the window within the
+  // 600-character Chat limit. Leave room to scroll the words to either edge.
+  const list = Array.from({ length: 55 }, (_, i) => 'Pier ' + (i + 1) + '.').join('\n\n');
+  const tall = edges && await write(agent, list);
   const own = await write(actor, 'OK');
   const short = await write(peer, 'Yes');
+  if (edges) await write(agent, list);
   const level = await control({ method: 'stack_act', sender: actor, message_id: root,
     operation_id: topic + '-open', kind: 'stack.level', args: { view: 'chat', level: 'open' } });
   assert.equal(level.status, 'committed');
-  return { root, report, own, short };
+  return { report, own, short, tall };
 }
 
-async function scene(facts, width, look, scheme) {
+async function scene(facts, width, look, scheme, edges = false) {
   const phone = width === 390;
-  const name = [engine, width, look, scheme].join('-');
+  const name = [engine, width, look, scheme].join('-') + (edges ? '-edges' : '');
   const result = { name, sample: [], acts: [], errors: [] };
   cases.push(result);
-  const { root, report, own, short } = await seed(facts, name);
+  const { report, own, short, tall } = await seed(facts, name, edges);
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     hasTouch: phone, isMobile: phone, colorScheme: scheme, reducedMotion: 'reduce' });
   page.setDefaultTimeout(6000);
   page.on('pageerror', error => result.errors.push(error.message));
   const shot = stage => page.screenshot({ path: join(out, name + '-' + stage + '.png') });
   const bar = page.locator('.message-bar:visible');
-  const stack = page.locator('#messages .reply-stack[data-stack="' + root + '"]');
-  const card = id => stack.locator('.message-card[data-id="' + id + '"]');
+  const card = id => page.locator('#messages .reply-stack .message-card[data-id="' + id + '"]');
   const surface = id => card(id).locator(':scope > .chat-surface');
   const words = id => card(id).locator(':scope > .message-preview');
   const widths = id => card(id).evaluate(el => [el, el.querySelector('.chat-surface'), el.querySelector('.message-preview')]
@@ -71,15 +76,50 @@ async function scene(facts, width, look, scheme) {
     result.acts.push([kind, id, cmd.args]);
     await frames();
   }
-  try {
-    await page.addInitScript(look => localStorage.setItem('theseus-look', look), look);
-    await page.goto(facts.origin + '/?topic=' + name);
-    await page.locator('body[data-ready=true]').waitFor();
-    await verifyPencilBuild(page, build);
-    await surface(short).waitFor();
-    await page.evaluate(() => document.fonts.ready);
-    assert.equal(await page.locator('html').getAttribute('data-look'), look);
-    assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), scheme === 'dark');
+  async function checkEdges() {
+    await surface(tall).evaluate(el => scrollBy(0, el.getBoundingClientRect().top + 20));
+    await frames();
+    const bubble = await surface(tall).boundingBox();
+    assert.ok(bubble.y < 0 && bubble.y + bubble.height > 900, 'tall bubble spans the window');
+    await page.mouse.move(bubble.x + 18, 450);
+    await bar.waitFor();
+    await frames();
+    const tools = await bar.boundingBox();
+    result.tall = { bubble, tools };
+    await shot('tall');
+    if (!base) assert.ok(Math.abs(tools.y + tools.height - 896) <= 1, 'tools within reach');
+    result.edges = [];
+    for (const [id, label] of [[own, 'own'], [short, 'peer']]) {
+      for (const y of [55, 70, 96, 855]) {
+        await page.mouse.move(10, 650);
+        await surface(id).evaluate((el, y) => scrollBy(0, el.getBoundingClientRect().top - y), y);
+        await frames();
+        const b = await surface(id).boundingBox();
+        assert.ok(Math.abs(b.y - y) <= 1, 'scroll to ' + y + ', got ' + b.y);
+        const before = await widths(id);
+        await page.mouse.move(b.x + 18, b.y + b.height / 2);
+        await bar.waitFor();
+        await frames();
+        const box = await bar.boundingBox();
+        const hit = await words(id).evaluate(el => {
+          const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          const r = range.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        });
+        result.edges.push({ label, y, bubble: b, box, hit });
+        if (y === 55 || y === 855) await shot(label + '-' + y);
+        assert.ok(hit, label + ' word under toolbar at ' + y);
+        assert.deepEqual(await widths(id), before);
+        if (base) continue;
+        assert.ok(Math.abs(box.x + box.width - b.x - b.width) <= 1);
+        const overlap = y < 96 ? b.y + b.height - box.y : box.y + box.height - b.y;
+        assert.ok(Math.abs(overlap - 4) <= 1, label + ' edge overlap ' + overlap);
+      }
+    }
+  }
+  async function checkMessages() {
     for (const [id, label] of [[own, 'own'], [short, 'peer'], [report, 'report']]) {
       await surface(id).evaluate(el => el.scrollIntoView({ block: 'center' }));
       await frames();
@@ -135,6 +175,18 @@ async function scene(facts, width, look, scheme) {
         await surface(id).waitFor();
       }
     }
+  }
+  try {
+    await page.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+    await page.goto(facts.origin + '/?topic=' + name);
+    await page.locator('body[data-ready=true]').waitFor();
+    await verifyPencilBuild(page, build);
+    await surface(short).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    assert.equal(await page.locator('html').getAttribute('data-look'), look);
+    assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), scheme === 'dark');
+    if (edges) await checkEdges();
+    else await checkMessages();
     assert.deepEqual(result.errors, []);
     result.passed = true;
   } catch (error) {
@@ -150,6 +202,8 @@ try {
   for (const width of [1280, 390]) for (const look of ['paper', 'black']) for (const scheme of ['light', 'dark']) {
     if (process.argv.includes('--quick') && (look !== 'paper' || scheme !== 'light')) continue;
     await scene(facts, width, look, scheme);
+    // A fresh page avoids interrupting the command receipts from the first dossier.
+    if (width === 1280) await scene(facts, width, look, scheme, true);
   }
   console.log(engine, browser.version(), cases.filter(c => c.passed).length, 'of', cases.length, 'passed');
   if (cases.some(c => !c.passed)) process.exitCode = 1;

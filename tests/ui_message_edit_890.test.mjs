@@ -122,10 +122,16 @@ test('2107 hover and focus anchor to the same top-right edge for either author, 
     assert.equal(menu.bar.style.top, '144px');
     assert.equal(card.style['--chat-bar-space'], undefined);
   }
-  Object.assign(box, { top: 50, left: 60, right: 120 });
+  Object.assign(box, { top: 55, bottom: 99, left: 60, right: 120 });
   MessageMenu.prototype.place.call(menu);
   assert.equal(menu.bar.style.left, '8px');
-  assert.equal(menu.bar.style.top, '52px');
+  assert.equal(menu.bar.style.top, '95px', 'the pinned header forces the bar below the words');
+  box.bottom = 1200;
+  MessageMenu.prototype.place.call(menu);
+  assert.equal(menu.bar.style.top, '856px', 'tools on a tall bubble stay in reach');
+  Object.assign(box, { top: 855, bottom: 899 });
+  MessageMenu.prototype.place.call(menu);
+  assert.equal(menu.bar.style.top, '819px');
 });
 
 test('2107 Chat reuses the thumb action and Fold, without leaking either button to touch or Cards', () => {
