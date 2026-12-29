@@ -827,11 +827,25 @@
 /* In the narrowest tabs the star and a multi-digit badge alone can exceed
    the available width. Give New its own row inside the tab. */
 @media (max-width:23rem) and (pointer:coarse){
+  /* Five tools beside a narrow Cards tab would squeeze out the count.
+     Reserve their row even while clipped. Growing it on focus moves the
+     pressed button between Chrome's compatibility mousedown and click. */
+  .reply-stack[data-view=cards][data-single=false]:where([data-compact=false]:not([data-unframed=true],.only-new *)){
+    --stack-tools-room:0px;
+    --stack-tools-row:var(--stack-tool-size);
+    --stack-details-height:44px;
+    --stack-tab-h:calc(.75rem + var(--stack-name-lh) + var(--stack-details-height) + var(--stack-tools-row));
+    & > .stack-tools{top:calc(-1 * var(--stack-tool-size));height:var(--stack-tool-size);left:0;right:auto}
+    & .stack-head-card>.stack-head{min-width:min(var(--stack-tab-max),var(--stack-tools-w))}
+    & .stack-tab-details{flex-basis:var(--stack-details-height);align-items:center}
+    & .stack-tab-details>.stack-meta>.stack-count{
+      box-sizing:border-box;min-width:44px;min-height:44px;padding-block:calc((44px - var(--stack-meta-lh)) / 2)}
+  }
   .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action){
-    --stack-tab-h:calc(var(--stack-name-lh) + .7rem + var(--stack-meta-lh) + 44px)}
-  .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){flex-basis:var(--stack-meta-lh)}
+    --stack-tab-h:calc(var(--stack-name-lh) + .7rem + var(--stack-details-height,var(--stack-meta-lh)) + 44px + var(--stack-tools-row,0px))}
+  .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){flex-basis:var(--stack-details-height,var(--stack-meta-lh))}
   .reply-stack:not([data-compact=true]) .stack-tab-details .stack-new-action{
-    position:absolute;bottom:0;inset-inline:.25rem;margin:0;overflow:hidden;text-overflow:ellipsis}
+    position:absolute;bottom:var(--stack-tools-row,0px);inset-inline:.25rem;margin:0;overflow:hidden;text-overflow:ellipsis}
 }
 /* A touch screen: quiet line buttons keep full tap targets. */
 @media(pointer:coarse){:is(.stack-split,.stack-unplace){min-height:2.75rem;margin-block:-.5rem}}

@@ -1422,6 +1422,7 @@ export function paintMarks(host, item, reader, nameOf, showWaitBadge = false) {
   }
   paintState(host, item, reader, nameOf, showWaitBadge);
   paintWork(host, item, reader, nameOf);
+  return count;
 }
 // The count, or null when nothing waits unread.
 export function paintUnread(host, item) {

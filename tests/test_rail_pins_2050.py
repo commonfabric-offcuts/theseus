@@ -67,6 +67,120 @@ class RailPinsCase(reader_fixture.ReaderCase):
         self.committed(self.set_pin(root))
         self.assertEqual(self.rail()["items"][0]["id"], root)
 
+    def test_topic_rail_does_not_require_a_cross_topic_summary(self):
+        root = self.post("River")
+        self.committed(self.set_pin(root))
+        self.committed(self.set_pin(root, "message"))
+        reply = self.post("Ready?", actor="agent-a", reply_to=root, addressees=["owner"], intent="ask")
+        self.committed(self.set_pin(reply, "message"))
+        before = self.public_state()
+        dossier, opening, child = self.store.view("owner", "topic_pins", {"topic_id": "t1"})["pins"]
+        self.assertEqual(before, self.public_state())
+        self.assertEqual((dossier["root_id"], opening["id"], child["root_id"]), (root, root, root))
+        self.assertEqual(dossier["author_name"], opening["author_name"])
+        self.assertEqual(dossier["unread"], 1)
+        self.assertTrue(dossier["waits"])
+        self.assertEqual(dossier["wait_counts"], {"questions": 1, "to_accept": 0})
+        self.assertNotIn("waits", child)
+        self.committed(self.set_pin(root, pinned=False))
+        self.assertEqual(self.store.view("owner", "topic_pins", {"topic_id": "t1"})["pins"], [opening, child])
+
+    def test_batch_trash_and_undo_signal_all_roots_in_either_order(self):
+        pinned, other, third = [self.post(name) for name in ("River", "Bridge", "Cove")]
+        self.committed(self.set_pin(pinned))
+        scope = {"kind": "actor", "id": "owner"}
+        def target(mid, revision):
+            seq = self.sql("SELECT seq FROM messages WHERE id=?", (mid,))[0][0]
+            return {"message_id": mid, "through": seq, "revision": revision}
+
+        cursor = self.store.view("owner", "changes", {"scope": scope})["checkpoint"]
+        revisions = dict.fromkeys([pinned, other, third], 0)
+        for roots in ([pinned, other], [other, pinned], [third, other]):
+            targets = [target(mid, revisions[mid]) for mid in roots]
+            forward = self.command("stack.batch", {"act": "stack.trash", "trashed": True, "targets": targets},
+                                   {"topic_id": "t1"})
+            self.committed(forward)
+            for undo in (False, True):
+                if undo:
+                    self.committed(self.command("stack.batch_undo", {}, {
+                        "topic_id": "t1", "operation_id": forward["operation_id"]}))
+                page = self.store.view("owner", "changes", {"scope": scope, "cursor": cursor, "pin_topic": "t1"})
+                cursor = page["checkpoint"]
+                with self.subTest(roots=roots, undo=undo):
+                    self.assertEqual([i["pin_hit"] for i in page["items"] if i["resource_kind"] == "acts"],
+                                     [pinned in roots])
+                    self.assertNotIn(pinned, str(page))
+                    summary = self.store.view("owner", "topic_pins", {"topic_id": "t1"})
+                    self.assertEqual([p["id"] for p in summary["pins"]], [pinned] if undo or pinned not in roots else [])
+            for mid in roots:
+                revisions[mid] += 2
+
+    def test_private_changed_pin_signal_for_arrivals_marks_and_acks(self):
+        root, other = self.post("River"), self.post("Bridge")
+        self.committed(self.set_pin(root))
+        scope = {"kind": "actor", "id": "owner"}
+        cursor = self.store.view("owner", "changes", {"scope": scope})["checkpoint"]
+        replies = [self.post("Note", actor="agent-a", reply_to=mid, addressees=["owner"], intent="tell")
+                   for mid in (other, root)]
+        def read(**extra):
+            return self.store.view("owner", "changes", {"scope": scope, "cursor": cursor, **extra})
+        def signal(page, kind):
+            self.assertNotIn("error", page, page)
+            return [i["pin_hit"] for i in page["items"] if i["resource_kind"] == kind]
+        self.assertNotIn("pin_hit", str(read()))
+        page = read(pin_topic="t1")
+        self.assertEqual(signal(page, "delivery"), [False, True])
+        self.assertNotIn(root, str(page))
+        self.assertNotIn(replies[1], str(page))
+        batched = self.store.view("owner", "changes", {"windows": [
+            {"scope": scope, "cursor": cursor, "pin_topic": "t1", "delivery_topics": True}]})
+        self.assertEqual(signal(batched["windows"][0], "delivery"), [False, True])
+        self.another_topic()
+        self.assertEqual(signal(read(pin_topic="t2"), "delivery")[:2], [False, False])
+        cursor = read()["checkpoint"]
+        self.committed(self.command("topic.read_through", {"seq": 9223372036854775807}, {"topic_id": "t1"}))
+        self.assertCountEqual(signal(read(pin_topic="t1"), "delivery"), [True, False])
+        cursor = read()["checkpoint"]
+        for mid in replies:
+            self.committed(self.command("message.mark", {"marked": True}, {"message_id": mid}, {"mark_revision": 0}))
+        self.assertEqual(signal(read(pin_topic="t1"), "mark"), [False, True])
+        self.assertEqual(self.store.view("owner", "changes", {"scope": {"kind": "topic", "id": "t1"},
+                                                                 "pin_topic": "t1"})["error"]["code"], "INVALID_ARGUMENT")
+
+    def test_plain_human_ask_and_thumb_reversal_name_only_the_pinned_root(self):
+        self.participation("other-reader", True)
+        root, other = self.post("River"), self.post("Bridge")
+        self.committed(self.set_pin(root))
+        asks = [self.post("Ready?", actor="other-reader", reply_to=mid, addressees=["owner"], intent="ask")
+                for mid in (other, root)]
+        self.committed(self.command("topic.read_through", {"seq": 9223372036854775807}, {"topic_id": "t1"}))
+        scope = {"kind": "actor", "id": "owner"}
+        for n in range(2):
+            cursor = self.store.view("owner", "changes", {"scope": scope})["checkpoint"]
+            for mid in asks:
+                self.committed(self.command("message.thumb", {"thumbed": not n},
+                                            {"message_id": mid}, {"thumb_revision": n}))
+            page = self.store.view("owner", "changes", {"scope": scope, "cursor": cursor, "pin_topic": "t1"})
+            self.assertEqual([i["pin_hit"] for i in page["items"] if i["resource_kind"] == "reaction"], [False, True])
+            pin = self.store.view("owner", "topic_pins", {"topic_id": "t1"})["pins"][0]
+            self.assertEqual(pin.get("wait_counts", {}).get("questions", 0), n)
+
+    def test_joined_saved_targets_survive_independent_unpin(self):
+        root, alias = self.post("River"), self.post("Bridge")
+        for mid in (alias, root):
+            self.committed(self.set_pin(mid))
+        self.committed(self.set_pin(root, "message"))
+        self.committed(self.command("stack.join", {"into": root}, {"message_id": alias}, {"join_revision": 0}))
+        def pins():
+            return {(p["kind"], p["id"]): p for p in self.store.view("owner", "topic_pins", {"topic_id": "t1"})["pins"]}
+        self.assertEqual(pins()["dossier", alias]["joined_title"], "Bridge")
+        self.assertEqual(pins()["dossier", alias]["root_id"], root)
+        self.committed(self.set_pin(root, pinned=False))
+        self.assertEqual(set(pins()), {("dossier", alias), ("message", root)})
+        self.committed(self.command("stack.join", {"into": None}, {"message_id": alias}, {"join_revision": 1}))
+        self.assertEqual(pins()["dossier", alias]["root_id"], alias)
+        self.assertNotIn("joined_title", pins()["dossier", alias])
+
     def test_visible_total_paging_ties_and_stale_cursor(self):
         ids = [self.post("Row %s" % n) for n in range(11)]
         with patch("aim_next.topic_pins._now_ms", return_value=500):
