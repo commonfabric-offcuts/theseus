@@ -7588,6 +7588,21 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await until(async () => (await lit(p)).includes(id), `${selector} is lit by the native pointer`);
   };
 
+  // A new highlight or the first scroll after resizing can release space
+  // above the stack after two identical frames in WebKit. Wait through the
+  // feed's 150ms rest interval before measuring either screenshot.
+  const ringAtRest = (p, selector, at) => until(() => p.evaluate(`new Promise(done=>{
+    const c=document.querySelector(${JSON.stringify(selector)});
+    const position=()=>{const b=c.getBoundingClientRect();return [scrollY,b.left,b.right,b.top,b.bottom].join()};
+    const first=position(),start=performance.now();
+    const frame=()=>{
+      if(!c.isConnected||position()!==first||window.fetchesOut)return done(false);
+      if(performance.now()-start>=150)return done(true);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  })`), `${at}: the page and card have stopped moving`);
+
   const endRing = async (p, selector, at, key, wrong) => {
     const stops = [
       ['top', 'c.getBoundingClientRect().top-innerHeight*.2'],
@@ -7597,23 +7612,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     let previous;
     for (const [stop, delta] of stops) {
       const position = await scrolled(p, selector, true, 'el.scrollTop+' + delta);
-      // On the first scroll after resizing, WebKit can give back space
-      // above the stack during the screenshot. Two frames with the same
-      // card box can precede that scroll. Require a stable page and card
-      // through the feed's 150ms rest interval before taking the pair.
-      if (stop === 'top') {
-        await until(() => p.evaluate(`new Promise(done=>{
-          const c=document.querySelector(${JSON.stringify(selector)});
-          const position=()=>{const b=c.getBoundingClientRect();return [scrollY,b.top,b.bottom].join()};
-          const first=position(),start=performance.now();
-          const frame=()=>{
-            if(!c.isConnected||position()!==first||window.fetchesOut)return done(false);
-            if(performance.now()-start>=150)return done(true);
-            requestAnimationFrame(frame);
-          };
-          requestAnimationFrame(frame);
-        })`), `${at}: the page and card have stopped moving`);
-      }
+      if (stop === 'top') await ringAtRest(p, selector, at);
       const read = await ringRead(p, selector, `${at} page at ${stop}`, key, {inWindow:false}, wrong);
       const b = read.box;
       assert.ok(b.end && b.maxHeight === 'none' && b.overflow <= 1 && b.scrollTop === 0,
@@ -7659,6 +7658,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
                 await endRing(p, selector, at, key);
                 continue;
               }
+              if (theme === 'light') await ringAtRest(p, selector, at);
               const top = await ringRead(p, selector, at, key);
               if (top.below) negatives++;
               if (scrolls) {
