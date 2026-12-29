@@ -11,6 +11,16 @@ and the one layer that decides how a stack looks.
 docs/topic-reading.md says how a card reads inside a stack, and
 docs/interaction.md has the keys.
 
+In Chat, your own replies and their editor use the same black background
+and light text as your cards. Your direct messages stay green.
+Your own Chat replies have no face or name. The first bubble in each
+run shows the time above its right edge. The bubbles use the space that a
+face occupies on the other side. Other speakers keep their name above
+the first bubble and their initials beside the last. When an agent writes
+for you, the run stays on your side and shows the agent’s name followed
+by “for you” and the time. On a narrow screen only the writer’s name
+shortens. A different writer starts a new run.
+
 The clear space from one dossier's folder edge to the next dossier's tab is
 3.5 rem (56 px at the default text size) in the desktop and phone feed.
 
@@ -445,18 +455,17 @@ Its Record opens in the window, groups named exchanges and keeps a visible
 reading anchor in the window's scroller. A popped-out message window keeps
 its own Earlier replies control.
 
-In an open feed dossier, a message addressed to the reader stays whole until
-the reader folds it, individually or with Fold through. Reading, marking
-read, reacting and replying leave it whole. Messages by the reader, messages
-to everyone or to others, and withdrawn, removed or withheld messages keep
-their usual treatment. Folding the message returns it to the ordinary rules
-for runs, one-line rows and the Record.
+In an open feed dossier, replies you write and messages addressed to you
+stay whole until you fold them individually or with Fold through. Reading,
+marking read, reacting and replying leave them whole. Your own opening
+message, other people’s messages to everyone or to someone else, and
+withdrawn, removed or withheld messages keep their usual treatment.
 
-The feed checks the current addressees and personal folds on each draw. It
-keeps these cards out of folded runs and shows them even under a settled
-exchange. They do not enter the set of cards kept for the visit just because
-they address the reader. The rule is limited to paged topic and conversation
-feeds that supply `headerUnread`. Closing the dossier, viewing Only new,
+The feed checks the author, addressees and personal folds on each draw.
+In Cards it keeps these messages out of folded runs and shows them even
+under a settled exchange. Chat also shows your own replies before its
+recent window without displacing other bubbles. The rule applies to paged
+topic and conversation feeds that supply `headerUnread`. Closing the dossier, viewing Only new,
 centering a dossier or using a separate dossier window turns the rule off.
 Dossiers beside the centered one also use their ordinary selection.
 
@@ -2149,10 +2158,24 @@ When the message predates saved send times, ordinary and tagged Dock rows
 omit the field and Calendar groups the row under “Date unavailable.”
 Calendar orders the loaded Dock rows by this date while continuing to load
 pages on demand with the ordinary Dock cursor. Sticky groups and row dates
-use the reader's local calendar. The browser remembers the reader's Calendar
-choice separately for each topic. A topic starts in Calendar when its Dock
-count reaches 20 before the reader makes a choice. This does not move
-dossiers in the feed or change their saved places.
+use the reader's local calendar. Settings › Side rail › Dossiers view
+selects a personal default for all topics and devices. Automatic switches
+to Calendar once the Dock count reaches 20. Calendar and List force the
+corresponding default at every count. The Calendar button in the Dock and
+popup remembers an override per instance, reader, topic and browser. Choosing
+the effective default again clears that override. A change in Settings leaves
+explicit overrides alone, even if they now coincide with the default.
+This does not move dossiers in the feed or change their saved places.
+
+For a person, capabilities and bootstrap include `dossier_rail_view` with
+`revision` and `view`. Missing metadata means revision 0 and `automatic`.
+The person-only command `dossier_rail_view.set` takes an empty target,
+expected `rail_view_revision` and one argument, `view` (`automatic`,
+`calendar` or `list`). It returns the two fields plus `changed`. A changed
+choice increments the revision in `dossier-rail-view:<reader>`. The browser
+uses the bootstrap value before first paint and repaints the open Dock and
+popup on confirmation. Other devices pick up the change on reload. Resetting
+device preferences leaves this choice alone.
 
 `topic_files_by_tag`, `topic_pages_by_tag` and `topic_links_by_tag` take
 `topic_id`, `name` and optional `limit` and `cursor`. The first page
