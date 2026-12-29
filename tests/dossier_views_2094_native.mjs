@@ -50,12 +50,24 @@ try {
       assert.equal(created.status, 'committed');
       earlier = created.result.message_id;
     }
-    const sample = { key, topic, errors: [], writes: [], menus: [] };
+    const sample = { key, topic, errors: [], navigationCancellations: [], writes: [], menus: [] };
     report.cases.push(sample);
     const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, isMobile: phone,
       hasTouch: phone, colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce' });
     page.setDefaultTimeout(8000);
-    page.on('pageerror', error => sample.errors.push(error.message));
+    // WebKit can cancel reads on document replacement. Keep those errors in the report.
+    let navigating = false;
+    const reload = async () => {
+      navigating = true;
+      try { await page.reload(); } finally { navigating = false; }
+    };
+    const viewError = origin + '/api/view due to access control checks.';
+    page.on('pageerror', error => {
+      const message = error.message.replace(/^Fetch API cannot load /, '');
+      if (engine === 'webkit' && navigating && (message === viewError || message === viewError.slice('http:/'.length)))
+        sample.navigationCancellations.push(error.message);
+      else sample.errors.push(error.message);
+    });
     page.on('request', request => {
       if (new URL(request.url()).pathname !== '/api/command') return;
       const body = request.postDataJSON();
@@ -69,7 +81,9 @@ try {
     const open = async (view, count) => {
       await press(page.locator(surface === 'topic' ? '#topic-menu' : '#outcome-menu'));
       assert.equal(await entry.textContent(), 'Dossier views…');
-      await press(entry);
+      if (before && surface === 'conversation') {
+        await Promise.all([page.waitForEvent('pageerror'), press(entry)]);
+      } else await press(entry);
       await entry.waitFor({ state: 'detached' });
       if (before) return;
       await menu.waitFor();
@@ -127,7 +141,7 @@ try {
       await open('chat', 7);
       await save('recent-15', { count: 15 }, 2, 15);
       await open('chat', 15);
-      await page.reload();
+      await reload();
       await page.locator('body[data-ready=true]').waitFor();
       await open('chat', 15);
       await capture('reloaded');
@@ -138,7 +152,7 @@ try {
       } else await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'detached' });
       const later = await post(topic, 'New field notes');
-      await page.reload();
+      await reload();
       await stack(later).waitFor();
       assert.equal(await stack(later).getAttribute('data-view'), 'chat');
       assert.equal(await stack(earlier).getAttribute('data-view'), 'cards');
