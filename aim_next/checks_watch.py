@@ -145,6 +145,14 @@ def results(notice):
     return first + notice.get("additional_checks", [])
 
 
+def overlaps(previous, batch):
+    prior = results(previous["notice"])
+    if prior:
+        return any(check in prior for check in batch)
+    # Older single-result claims only identify the run and conclusion.
+    return any(source(check) == previous["source"] for check in batch)
+
+
 def still_ready(captured, notice):
     available = results(notice)
     return all(check in available for check in captured)

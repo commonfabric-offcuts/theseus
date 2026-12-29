@@ -482,18 +482,23 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
         if next_offer is not None:
             selected[actor] = next_offer
     for check in checks_watch.ready(store, db, actors):
-        existing = selected.get(check["actor"])
-        if existing and existing["notice"]["kind"] == "restart":
-            # Keep the interrupted turn's identity, release gate and retry delay.
-            existing["notice"]["additional_checks"] = checks_watch.results(check["notice"])
-            continue
-        previous = queue_wake._record(db, CLAIM + check["actor"])
-        if previous and previous["source"] == check["source"]:
+        actor = check["actor"]
+        existing = selected.get(actor)
+        batch = checks_watch.results(check["notice"])
+        previous = queue_wake._record(db, CLAIM + actor)
+        # Taking over an older watch can change the first result. A retry
+        # must still wait for any failed result carried in this notice.
+        if previous and checks_watch.overlaps(previous, batch):
             failed = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
                                 (previous["attempt"],)).fetchone()
             if failed:
                 check["due"] = max(check["due"], failed["finished_ms"] + delivery.REWAKE_MS)
-        selected[check["actor"]] = check
+        if existing and existing["notice"]["kind"] == "restart":
+            # Keep the interrupted turn's identity, release gate and retry delay.
+            existing["notice"]["additional_checks"] = batch
+            existing["due"] = max(existing["due"], check["due"])
+        else:
+            selected[actor] = check
     return sorted(selected.values(), key=lambda offer: (offer["due"], offer["actor"]))
 
 

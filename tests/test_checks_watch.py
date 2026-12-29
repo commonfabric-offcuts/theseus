@@ -387,6 +387,33 @@ class ChecksWatchCase(RecordedQueueFixture):
         self.committed(self.command("workspace.coordinator_set", {"actor_id": self.reviewer},
                                     self.workspace, {"workspace_revision": version}))
 
+    def test_older_watch_taken_over_after_failure_does_not_bypass_retry(self):
+        first = self.complete(765)
+        self.change_coordinator()
+        self.destination = dict(self.destination, thread_id="a0ff6768-c1f0-43dd-ab8a-7ceb70a936e8")
+        self.add_hosted_route(self.reviewer, self.destination)
+        routes = (self.reviewer,)
+
+        def watch(run_id):
+            return self.committed(self.command("pipeline.checks_watch", dict(self.args, run_id=run_id),
+                                               self.workspace, actor=self.reviewer))
+
+        self.now += 1000
+        second = watch(766)
+        self.assertEqual(self.store.record_checks_poll(self.guard, self.token, second, "success")["status"],
+                         "recorded")
+        failed, = self.claims(routed=routes)
+        self.assert_notice(failed, "checks", [dict(second, conclusion="success")])
+        self.store.finish_wake(self.guard, self.token, failed["claim_token"], "error")
+        self.now += 1000
+        self.assertEqual(watch(765), dict(first, actor=self.reviewer))
+        self.assertEqual(self.claims(routed=routes), [])
+        self.assertEqual(self.claims(delivery.REWAKE_MS - 1001, routed=routes), [])
+        retry, = self.claims(1, routed=routes)
+        self.assert_notice(retry, "checks", [first, dict(second, conclusion="success")])
+        self.hand(retry, "combined")
+        self.assertEqual(self.active(), {})
+
     def test_successor_can_take_an_unsent_reservation(self):
         self.check_reserved_handoff(unsent=True)
 
