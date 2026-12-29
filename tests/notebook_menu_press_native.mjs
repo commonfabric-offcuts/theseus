@@ -21,7 +21,8 @@ async function holdReadPaint(id) {
     const box = menu.getBoundingClientRect();
     trace.events.push({ stage, y: scrollY, height: document.documentElement.scrollHeight,
       preview: preview.getBoundingClientRect().height, menu: [box.x, box.y, box.width, box.height],
-      active: document.activeElement.className, target: event.target.localName, onMenu: menu.contains(event.target),
+      active: document.activeElement.className, editing: document.activeElement.matches('.notebook-text'),
+      target: event.target.localName, onMenu: menu.contains(event.target),
       trusted: event.isTrusted, pointer: event.pointerType });
   }
   const listeners = new AbortController();
@@ -43,7 +44,9 @@ async function holdReadPaint(id) {
       if (type === 'pointerdown') {
         window.paintDuringPress = () => {
           release();
-          sample('paint', event);
+          // Do not force layout between the refresh and WebKit targeting
+          // pointerup. Checking membership needs no style or box reads.
+          trace.retained = preview.isConnected;
         };
         // A touchscreen tap delivers both ends in a single driver command.
         if (event.pointerType === 'touch') window.paintDuringPress();
@@ -94,17 +97,18 @@ export async function notebookMenuPressChecks({
             try { await p.evaluate('paintDuringPress()'); }
             finally { await p.pw.mouse.up(); }
           }
-          const { events, openings } = await p.evaluate('finishPress()');
-          observations.push({ name: label, events, openings });
+          const { events, openings, retained } = await p.evaluate('finishPress()');
+          observations.push({ name: label, events, openings, retained });
           assert.equal(openings, 1, JSON.stringify(events));
-          assert.deepEqual(events.map(e => e.stage), ['pointerdown', 'paint', 'pointerup', 'click']);
-          const [down, paint, up, click] = events;
+          assert.deepEqual(events.map(e => e.stage), ['pointerdown', 'pointerup', 'click']);
+          const [down, up, click] = events;
+          assert.ok(down.editing, 'Text still has focus when the press starts');
+          if (input === 'mouse') assert.ok(!up.editing, 'Text lost focus during the mouse press');
           assert.ok(down.trusted && down.onMenu && up.trusted && up.onMenu && click.trusted && click.onMenu, JSON.stringify(events));
           assert.deepEqual([down.pointer, up.pointer], [input, input]);
           assert.ok(down.preview > 0 && (width === 1280 || down.y > 0));
-          for (const e of [paint, up]) {
-            assert.deepEqual([e.height, e.y, e.preview, e.menu], [down.height, down.y, down.preview, down.menu]);
-          }
+          assert.equal(retained, true, 'marking the page read preserved the expanded preview');
+          assert.deepEqual([up.height, up.y, up.preview, up.menu], [down.height, down.y, down.preview, down.menu]);
           await until(menuReady, 'the open Menu has focus');
           await shot(p, label + '-menu');
           await p.key('Escape');
