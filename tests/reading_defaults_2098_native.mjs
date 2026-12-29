@@ -15,9 +15,9 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '-
 const { control, exit, errors } = fixtureControl(fixture);
 let browser, serial = 0;
 const stack = root => '#messages > .reply-stack[data-dossier="' + root + '"]';
-async function exercise({ origin, agent }, look) {
+async function exercise({ origin, agent, actor }, look) {
   const topic = 'reading-' + look;
-  const row = { look, openings: [], writes: [] };
+  const row = { look, openings: [], writes: [], tails: [] };
   report.cases.push(row);
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'The garden' }] });
   const post = async (body, root) => {
@@ -114,7 +114,18 @@ async function exercise({ origin, agent }, look) {
       row.openings.push({ width, frames, expected });
       for (const [root, mode] of Object.entries(expected)) assert.deepEqual(frames[root], [mode]);
     };
-    return { page, openReading, closeReading, change, pick, reload,
+    const tail = async (root, count) => {
+      const section = page.locator(stack(root));
+      const label = (9 - count) + ' earlier replies';
+      await section.locator('.stack-earlier:visible').filter({ hasText: label }).waitFor();
+      const bubbles = section.locator('.stack-replies [data-chat-bubble]:visible');
+      await bubbles.nth(count - 1).waitFor();
+      const visible = await bubbles.allInnerTexts();
+      row.tails.push({ width, count, label, visible });
+      assert.equal(visible.length, count);
+      for (const [i, words] of visible.entries()) assert.ok(words.includes('Planting suggestion ' + (10 - count + i)), words);
+    };
+    return { page, openReading, closeReading, change, pick, reload, tail,
       shot: name => page.screenshot({ path: join(out, look + '-' + width + '-' + name + '.png') }) };
   }
   try {
@@ -126,29 +137,38 @@ async function exercise({ origin, agent }, look) {
     await desk.closeReading();
     const chat = await post('Pick a date for the seed exchange.');
     for (let i = 1; i <= 9; i++) await post('Planting suggestion ' + i, chat);
+    // Pin only the open level. The view still has to come from Settings.
+    const openChat = await control({ method: 'stack_act', sender: actor, kind: 'stack.level',
+      message_id: chat, operation_id: topic + '-open', args: { level: 'open' } });
+    assert.equal(openChat.status, 'committed');
     const initial = { [old]: 'cards', [chat]: 'chat' };
     await phone.reload(initial);
+    await phone.tail(chat, 5);
     await phone.openReading('chat', 5);
     await phone.shot('reading');
     await phone.closeReading();
     await desk.reload(initial);
+    await desk.tail(chat, 5);
     await desk.pick('New dossiers as Chat', 'New dossiers as Cards', { view: 'cards' });
     await desk.pick('Show 5 recent replies in Chat', 'Show 7 recent replies in Chat', { count: 7 });
     const cards = await post('Plan the harvest party.');
     const overridden = { ...initial, [cards]: 'cards' };
     await phone.reload(overridden);
+    await phone.tail(chat, 7);
     await phone.shot('topic');
     await desk.pick('New dossiers as Cards', 'New dossiers as Chat', { view: null });
     await desk.pick('Show 7 recent replies in Chat', 'Show 5 recent replies in Chat', { count: null });
     const following = await post('Make a list of winter crops.');
     const modes = { ...overridden, [following]: 'chat' };
     await desk.reload(modes);
+    await desk.tail(chat, 5);
     await desk.shot('topic');
     await desk.openReading('chat', 5);
     await desk.change('view', 'cards');
     await desk.change('count', 7);
     await desk.closeReading();
     await phone.reload(modes);
+    await phone.tail(chat, 7);
     await phone.openReading('cards', 7);
     console.log(look, 'passed');
   } catch (error) {
