@@ -38,7 +38,7 @@ export async function checkDirectEmoji({page, field, bubbles, fixture, report, p
         assert.ok(Math.abs(badge.top+16.8)<1 && badge.above>=0,JSON.stringify(record));
         assert.ok(badge.title.includes(record.own ? 'Maya Chen' : 'You') || badge.title.includes('you'),badge.title);
         assert.ok(['👍','🌻','❤','❤️','🙌'].includes(badge.text),badge.text);
-        assert.equal(badge.fill,record.own ? look === 'black' ? 'rgb(38, 38, 40)' : 'rgb(233, 233, 235)' : 'rgb(61, 122, 98)');
+        assert.equal(badge.fill, look === 'black' ? 'rgb(46, 46, 49)' : 'rgb(217, 212, 201)');
         if (phone) assert.equal(badge.target,'44px');
         if (record.badges.length === 1) assert.ok(Math.abs(badge.inset + (big ? 27.2 : 9.6))<1,JSON.stringify(record));
       }
@@ -46,7 +46,7 @@ export async function checkDirectEmoji({page, field, bubbles, fixture, report, p
     assert.equal(row('🌱').badges.length,2);
     assert.equal(row('😂').badges.length,1);
     assert.equal(row('👍').badges.length,1);
-    assert.equal(await page.locator('.dm-parent + [data-dm-emoji]').count(),1);
+    assert.equal(await page.locator('.dm-parent + [data-dm-emoji]').count(),0, 'adjacent replies stay quiet');
   }
   // A DM author cannot react to their own message. Exercise the display
   // contract for both actors without writing any self-reactions to Core.
@@ -84,7 +84,7 @@ export async function checkDirectEmoji({page, field, bubbles, fixture, report, p
       assert.equal(chips.length,2);
       assert.equal(chips[0].y,chips[1].y);
       assert.ok(chips[1].x-chips[0].x >= (phone ? 43.9 : 30));
-      assert.notEqual(chips[0].fill,chips[1].fill);
+      assert.equal(chips[0].fill,chips[1].fill);
       assert.equal(count,'🙌 2');
       assert.equal(title,'🙌 You, Maya Chen');
       await shot('counts');
@@ -117,7 +117,7 @@ export async function checkDirectEmoji({page, field, bubbles, fixture, report, p
   if (!control) {
     for (const chip of [laugh.locator('.emoji-chip'), hands]) {
       const paint = await chip.evaluate(badgePaint);
-      assert.equal(paint[2],'none');
+      assert.notEqual(paint[2],'none');
       await chip.hover();
       if (!phone) assert.ok(await chip.evaluate(el=>el.matches(':hover')));
       assert.deepEqual(await chip.evaluate(badgePaint),paint);
@@ -151,7 +151,9 @@ export async function checkDirectEmoji({page, field, bubbles, fixture, report, p
   else { await ok.hover(); await press(ok.locator('.dm-reply')); }
   const reply = ok.locator('.card-reply-composer textarea[id$="-writing-body"]');
   const answer = byId(await send(reply,'🌼','reply'));
-  assert.equal(await answer.evaluate(el=>el.previousElementSibling.textContent),'↩ 👍');
+  if (control) assert.equal(await answer.evaluate(el=>el.previousElementSibling.textContent),'↩ 👍');
+  else assert.equal(await answer.evaluate(el=>el.previousElementSibling.dataset.id),row('👍').id,
+    'a newly sent adjacent reply sits directly after the original emoji');
   assert.equal(await answer.evaluate(el=>el.hasAttribute('data-dm-emoji')),!control);
   await shot('reply');
   for (const words of ['I can bring a shovel','😂']) {
