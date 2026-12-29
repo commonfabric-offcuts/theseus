@@ -19,6 +19,12 @@ for you, the run stays on your side and shows the agent’s name followed
 by “for you” and the time. On a narrow screen only the writer’s name
 shortens. A different writer starts a new run.
 
+Chat bubbles use the same text size and line spacing as Cards. Adjacent
+paragraphs run together with a space between them. Single line breaks
+and quoted blocks keep their own lines. Hover tints just the bubble. Return and Copy
+apply to the whole message unless you select words or use Shift to choose
+a passage. Keyboard focus keeps its outline.
+
 The clear space from one dossier's folder edge to the next dossier's tab is
 3.5 rem (56 px at the default text size) in the desktop and phone feed.
 

@@ -2,6 +2,7 @@ import { isDismissOnlyMessage } from './question-state.mjs';
 import { revealCoverDetails } from './cover-sections.mjs';
 import { DossierWindowRecord } from './dossier-window-record.mjs';
 import { cardIn, opened } from './fold.mjs';
+import { clearChatReply } from './dossier-chat.mjs';
 import { raiseWindow } from './floating-window.mjs';
 import { glyph } from './glyphs.mjs';
 import { holdInteraction, interactionTarget, observeFlowChildren, trackInteractionLayout, watchReadingIntent } from './interaction-anchor.mjs';
@@ -1066,6 +1067,7 @@ export class MessageWindows {
     const feedHeight = previous?.feedHeight ?? card.getBoundingClientRect().height;
     const feedScroll = previous?.feedScroll ?? card.scrollTop, feedRevision = previous?.feedRevision ?? revisionOf(item);
     this.moving(entry);
+    if (card.dataset.chatBubble) clearChatReply(entry);
     if (previous) this.detachCard(item.id);
     else entry.replaceWith(line);
     entry.hidden = false;
