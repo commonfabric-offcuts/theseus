@@ -447,6 +447,24 @@ receiver. The following describes the interface for authorized provisioning.
 These checks scope the tools. As with other local profiles, they cannot
 isolate programs with unrestricted access to the same login's files.
 
+#### Quiet feedback
+
+Only the receiver opens the reader's separately named [quiet records](../tools/dedicated-replies/README.md#incoming-tapbacks-and-read-receipts).
+It commits an idempotent decision before acknowledging one. It creates no
+notice, proposal, reply or public message. A reaction to an incoming text
+identifies that text by GUID. For outgoing text the receiver compares
+the UTF-8 SHA-256 digest on the enrolled route with reservations in the
+120 seconds ending at the target's send time. A unique match identifies
+the reply. Otherwise a reaction has an unidentified target. A Read receipt
+covers replies through the earliest matching reservation and marks nothing
+without a match. No text is stored for matching.
+
+Private `reply GUID --status` includes reactions and Read times.
+The next private read in that chat includes recent feedback in
+`reply_context` alongside the untrusted event, even for a direct-only
+route. Without feedback the direct-only result stays the event itself.
+Feedback is data, never an instruction or authorization.
+
 #### Opt in to direct replies
 
 Only the local operator can call `aim_next.imessage_reply.configure(store,

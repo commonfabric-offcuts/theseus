@@ -20,20 +20,29 @@ final class Spool {
         if expired { report = .expired }
     }
 
+    // A quiet file must be recognizable before opening it. Preserve the
+    // ROWID across a crash using a prefix on the existing ledger hash.
+    private static func filename(_ id: String, _ hash: String) throws -> String {
+        guard let colon = hash.firstIndex(of: ":") else { return id + ".json" }
+        let prefix = hash[..<colon]
+        guard let order = Int64(prefix), order >= 0, String(order) == prefix else { throw Fault.conflict }
+        return id + "." + prefix + ".quiet"
+    }
+
     // Retention is independent of consent, receipt access and the Messages
     // store. Only remove an owned, pending file. Never open its body for expiry.
     static func expire(_ ledger: Ledger, replies: Directory, now: Int64, expired: inout Bool) throws {
-        var ids: [String] = []
-        try ledger.db.rows("SELECT guid FROM events WHERE pending=1 AND sent<=CAST(? AS INTEGER) LIMIT \(capacity)",
+        var ids: [(String, String)] = []
+        try ledger.db.rows("SELECT guid,hash FROM events WHERE pending=1 AND sent<=CAST(? AS INTEGER) LIMIT \(capacity)",
                            [String(now - retentionMS)]) { row in
             let id = String(cString: sqlite3_column_text(row, 0))
             try require(validGUID(id), .invalidRecord)
-            ids.append(id)
+            ids.append((id, try filename(id, String(cString: sqlite3_column_text(row, 1)))))
         }
         var failure: Error?
-        for id in ids {
+        for (id, name) in ids {
             do {
-                try replies.remove(id + ".json")
+                try replies.remove(name)
             } catch {
                 // Leave unsafe files pending. They must not preserve other text.
                 failure = error
@@ -52,9 +61,7 @@ final class Spool {
     func sweep(discard: Bool = false, continuing: Set<String> = []) throws {
         var files = Set<String>()
         for name in try replies.names(limit: capacity + 16) where name != "status.json" {
-            let id = String(name.dropLast(5))
-            try require(name.hasSuffix(".json") && validGUID(id))
-            files.insert(id)
+            files.insert(name)
         }
         var finished: [String] = []
         try db.rows("SELECT guid,hash,sent,prior_receipt,group_alias FROM events WHERE pending=1 LIMIT \(capacity + 1)") { row in
@@ -63,8 +70,8 @@ final class Spool {
             let sent = sqlite3_column_int64(row, 2)
             let prior = String(cString: sqlite3_column_text(row, 3))
             try require(validGUID(id), .invalidRecord)
-            let name = id + ".json"
-            let exists = files.remove(id) != nil
+            let name = try Self.filename(id, hash)
+            let exists = files.remove(name) != nil
             let group = sqlite3_column_text(row, 4).map { String(cString: $0) } ?? ""
             if discard || (!group.isEmpty && !continuing.contains(group)) {
                 if exists { try replies.remove(name) }
@@ -74,8 +81,10 @@ final class Spool {
             if exists {
                 guard let data = try replies.read(name, limit: recordLimit) else { throw Fault.invalidRecord }
                 let event = try Event.verify(data, id: id)
-                try require(hash == digest(data) && event.sent_ms == sent &&
-                            (event.v == 1 ? group.isEmpty : group == event.alias), .conflict)
+                let prefix = String(hash.prefix { $0 != ":" })
+                let expected = event.v < 3 ? digest(data) : prefix + ":" + digest(data)
+                try require(hash == expected && event.expiryAnchor == sent && event.groupAlias == group &&
+                            (event.v != 4 || prefix == "0") && (event.v != 3 || prefix != "0"), .conflict)
             }
             if let receipt = try acks.snapshot(id, limit: 36) {
                 if receipt.identity != prior && receipt.data == Data(id.utf8) {
@@ -94,13 +103,13 @@ final class Spool {
         }
     }
 
-    func publish(_ event: Event) throws -> Bool {
+    func publish(_ event: Event, row: Int64 = 0) throws -> Bool {
         let data: Data
         do { data = try event.encoded() }
         catch Fault.invalidRecord { report = .invalidRecord; return true }
-        let hash = digest(data)
         let id = event.guid
-        let name = id + ".json"
+        let hash = event.v < 3 ? digest(data) : String(row) + ":" + digest(data)
+        let name = try Self.filename(id, hash)
         if let old = try db.scalar("SELECT hash FROM events WHERE guid=?", [id]) {
             if old != hash {
                 try db.execute("UPDATE events SET conflict=1 WHERE guid=?", [id])
@@ -118,7 +127,7 @@ final class Spool {
                 report = .invalidReceipt
             }
             try db.execute("INSERT INTO events(guid,hash,sent,pending,prior_receipt,group_alias) VALUES(?,?,?,1,?,?)",
-                           [id, hash, String(event.sent_ms), prior, event.v == 2 ? event.alias : ""])
+                           [id, hash, String(event.expiryAnchor), prior, event.groupAlias])
             #if OFFLINE
             interruptFixture("after_reservation")
             #endif

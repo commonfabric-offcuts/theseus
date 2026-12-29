@@ -205,6 +205,9 @@ struct Checkpoint: Codable {
     var renewal: Renewal?
     var first_fault: FirstFault?
     var groups: [String: GroupBoundary]?
+    // Old checkpoints decode with nil and keep their text-only grant. Only
+    // activation of a new generation installs a feedback cursor.
+    var read_ns: Int64?
 
     // Save with the same cursor and renewal pair. A retry keeps the original
     // boundary. A stop and re-approval between scans changes since_ms.

@@ -202,6 +202,137 @@ class Intake(unittest.TestCase):
         self.db.commit()
         return (row,)
 
+    def feedback(self):
+        files = sorted(self.queue.glob("*.quiet"), key=lambda path: int(path.name.split(".")[1]))
+        events = {}
+        for path in files:
+            data = path.read_bytes()
+            self.assertNotIn(b"quoted sentinel", data)
+            self.assertNotIn(SECRET.encode(), data)
+            event = json.loads(data)
+            self.assertEqual(encoded(event), data)
+            self.assertEqual(event["guid"], path.name.split(".")[0])
+            self.assertNotIn("text", event)
+            events[event["guid"]] = event
+        return events
+
+    def react(self, target, code=2000, prefix="p:0/", **fields):
+        return self.append(body="quoted sentinel", associated_message_guid=prefix + target,
+                           associated_message_type=code, **fields)
+
+    def test_feedback_add_change_remove_and_optional_emoji(self):
+        self.activate()
+        sent = self.now + 1
+        target = self.append(is_from_me=1)
+        self.tick("ready", metadata=True)
+        when = self.now + 1
+        love = self.react(target)
+        like = self.react(target, 2001, "bp:")
+        remove = self.react(target, 3001, "p:12/")
+        self.react(target, 2006)
+        self.tick("ready")
+        result = self.feedback()
+        self.assertEqual(list(result), [love, like, remove])
+        self.assertEqual(result[love], dict(v=3, kind="tapback", alias="sailor", guid=love, generation=1,
+                         sent_ms=when, target_guid=target, target_sent_ms=sent, target_from_me=True,
+                         target_digest=hashlib.sha256(SECRET.encode()).hexdigest(), reaction="love", emoji=None,
+                         removed=False, **{"from": None}))
+        self.assertEqual(result[like], dict(result[love], guid=like, reaction="like"))
+        self.assertEqual(result[remove], dict(result[like], guid=remove, removed=True))
+        self.db.execute("ALTER TABLE message ADD COLUMN associated_message_emoji TEXT")
+        emoji = self.react(target, 2006, associated_message_emoji="👍🏽")
+        undo = self.react(target, 3006, associated_message_emoji="👍🏽")
+        for bad in ("ab", "", "👨‍👨‍👧‍👦", None):
+            self.react(target, 2006, associated_message_emoji=bad)
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [love, like, remove, emoji, undo])
+        self.assertEqual(self.feedback()[emoji]["emoji"], "👍🏽")
+        self.assertTrue(self.feedback()[undo]["removed"])
+        for key in self.feedback():
+            write(self.acks / key, key.encode())
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.feedback())
+
+    def test_feedback_group_checks_before_body_and_stop(self):
+        chat = self.group_chat()
+        self.approve(GROUP)
+        before = self.append(is_from_me=1)
+        self.activate()
+        target = self.append(chats=chat)
+        other = self.append()
+        self.tick("ready")
+        valid = self.react(target, chats=chat, handle_id=2)
+        self.react(other, chats=chat)
+        self.react(target, chats=chat, handle_id=3)
+        self.react(target, chats=chat, is_from_me=1)
+        self.react(before)
+        self.react(other, 1000)
+        self.react(other, 2007)
+        for prefix in ("", "p:/", "p:-1/", "p:0/x", "bp:1/", "p:0/\n"):
+            self.react(other, prefix=prefix)
+        self.tick("ready", metadata=True)
+        self.assertEqual(list(self.feedback()), [valid])
+        event = self.feedback()[valid]
+        self.assertEqual((event["from"], event["alias"]), (member(MATE), GROUP["alias"]))
+        self.assertIsNone(event["target_digest"])
+        self.approve()
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.feedback())
+
+    def enable_receipts(self):
+        self.db.executescript("""
+            ALTER TABLE message ADD COLUMN date_read INTEGER DEFAULT 0;
+            ALTER TABLE chat_message_join ADD COLUMN message_date INTEGER;
+            CREATE INDEX recent ON chat_message_join(chat_id, message_date);
+            CREATE INDEX by_message ON chat_message_join(message_id);
+        """)
+
+    def outgoing(self, sent, read, **fields):
+        key = self.append(is_from_me=1, date=apple(sent), date_read=apple(read), **fields)
+        self.db.execute("UPDATE chat_message_join SET message_date=? WHERE message_id IN "
+                        "(SELECT ROWID FROM message WHERE guid=?)", (apple(sent), key))
+        self.db.commit()
+        return key
+
+    def test_feedback_receipt_advances_on_update_and_recovers(self):
+        self.enable_receipts()
+        self.activate()
+        first = self.outgoing(self.now + 1, self.now + 2)
+        second = self.outgoing(self.now + 5, self.now + 5, date_edited=1)
+        self.outgoing(self.now + 6, self.now + 7, chats=(2,))
+        self.outgoing(self.now + 8, self.now + 9, account_guid="wrong")
+        self.outgoing(self.now + 10, self.now + 11, associated_message_type=2001)
+        sent = self.now + 12
+        last = self.outgoing(sent, sent)
+        self.db.execute("UPDATE message SET date_read=0 WHERE guid=?", (last,))
+        self.db.commit()
+        self.tick("ready")
+        self.assertEqual(list(self.feedback()), [first])
+        self.assertNotIn(second, self.feedback())
+        read = self.now + 2
+        self.db.execute("UPDATE message SET date_read=? WHERE guid=?", (apple(read), last))
+        self.db.commit()
+        self.tick("", stop="after_read")
+        self.tick("ready")
+        self.assertEqual(self.feedback()[last], dict(v=4, kind="read", guid=last, alias="sailor",
+                         generation=1, sent_ms=sent, read_ms=read, digest=hashlib.sha256(SECRET.encode()).hexdigest()))
+        self.assertEqual(json.loads(self.ledger("SELECT value FROM state")[0][0])["read_ns"], apple(read))
+        self.tick("ready", metadata=True)
+        self.assertEqual(len(self.feedback()), 2)
+
+    def test_feedback_read_lookback_and_expiry_are_distinct(self):
+        self.enable_receipts()
+        self.activate()
+        self.now += 8 * DAY
+        self.outgoing(self.now - 7 * DAY, self.now + 5)
+        eligible = self.outgoing(self.now - 6 * DAY, self.now + 3)
+        self.tick("lapsed", recovered=True)
+        self.assertEqual(list(self.feedback()), [eligible])
+        self.tick("ready", metadata=True)
+        self.assertEqual(list(self.feedback()), [eligible])
+        self.tick("lapsed", delta=DAY, expired=eligible, recovered=True, metadata=True)
+        self.assertFalse(self.feedback())
+
     def test_direct_and_group_share_cursor_and_distinguish_senders(self):
         chat = self.group_chat(members=(2, 1))
         self.approve(GROUP)
