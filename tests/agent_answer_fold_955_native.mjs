@@ -90,8 +90,9 @@ try {
         });
         const press = async () => {
           if (folded) {
-            await words.click({ button: 'right' });
-            await page.locator('.message-menu-list [data-menu-label="Fold"]').click();
+            // The message-only menu has no Fold entry. Use the card shortcut.
+            await card.focus();
+            await page.keyboard.press('x');
           } else if (phone) {
             await line.tap({ position: { x: 8, y: (await line.boundingBox()).height / 2 } });
           } else await line.click();

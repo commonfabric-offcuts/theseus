@@ -54,7 +54,7 @@ try {
       assert.equal(created.status, 'committed');
       const root = created.result.message_id;
       const post = async (label, paragraphs) => {
-        const body = Array.from({ length: paragraphs }, (_, i) => `${label} field note ${i + 1} from the workshop.`).join('\n\n');
+        const body = Array.from({ length: paragraphs }, (_, i) => `${label} note ${i + 1}.`).join('\n\n');
         const receipt = await control({ method: 'agent_message', operation_id: topic + '-' + label,
           topic_id: topic, sender: agent, source: 'topic', body, join: true, read: true,
           reply_to: root, reply_without_quote: 'Another field observation.', addressees: [actor] });
@@ -200,7 +200,11 @@ try {
       if (through) {
         await prefer('On', 'Off');
         await mode(true);
-        assert.notEqual(await card(root).getAttribute('data-folded'), 'true', 'the agent leaves my opening open');
+        if (process.env.AIM_955_BASELINE === '1') {
+          // The pre-2125 control needs an explicit Unfold before the swipe.
+          await act('message.fold', () => press(card(root).locator('.message-folded')));
+        }
+        assert.notEqual(await card(root).getAttribute('data-folded'), 'true', 'my opening is open before Fold through');
         // Reading the first replies in Feed can put them behind the earlier
         // replies control when switching to Single Dossier.
         const earlier = section.locator('.stack-run[aria-expanded=false]:visible').filter({ hasText: /earlier replies/ });
@@ -236,7 +240,8 @@ try {
         assert.deepEqual(await folds(), [false, false, true, false, false]);
         const moved = await act('stack.clear_new', () => swipe(bar, 'Dock'));
         assert.equal(moved.message_id, root);
-        await page.locator('.one-dossier-caught-up:visible').waitFor();
+        await section.waitFor({ state: 'hidden' });
+        await page.locator('#messages .wh-status.wh-clear:visible').filter({ hasText: 'All clear' }).waitFor();
         await mode(false);
         assert.deepEqual(errors, []);
         results.push({ key, actions, offsets, touch: 'wheel' });
