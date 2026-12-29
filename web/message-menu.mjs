@@ -341,7 +341,16 @@ export class MessageMenu {
     // (item 386): it runs before the control pressed acts, so whatever that
     // control focuses itself (a menu, the Reader, a field) still takes the focus.
     host.addEventListener('click', cardClick, true);
-    host.addEventListener('click', event => this.claim(event.target), true);
+    host.addEventListener('click', event => {
+      // Both capture listeners run even when cardClick stops propagation.
+      // Focusing the Chat tab clears its light. Keep the selected head so
+      // the next touch can fold or reopen it without an extra selection tap.
+      const selected = this.lit;
+      this.claim(event.target);
+      if (this.touch && event.detail > 0 && selected && !this.lit &&
+          event.target.closest?.('.stack-head')?.closest('.reply-stack[data-view=chat][data-fold=open]') &&
+          this.entryOf(event.target) === selected) this.light(selected);
+    }, true);
     cardLayer?.addEventListener('click', cardClick, true);
     cardLayer?.addEventListener('click', event => this.claim(event.target), true);
     // A tap anywhere but a message, its bar, its menu or a pop-up lets the light go. A

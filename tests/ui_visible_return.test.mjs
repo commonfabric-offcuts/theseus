@@ -106,7 +106,43 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
     for (const type of cancel ? ['pointerdown', 'pointercancel'] : ['pointerdown'])
       for (const l of listeners.filter(l => l.type === type)) l.fn({ target, pointerType, screenX: 10, screenY: 10 });
   };
-  return { doc, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, clickCapture, make, move, native: () => native };
+  const focusIn = target => {
+    doc.activeElement = target;
+    for (const l of listeners.filter(l => l.type === 'focusin')) l.fn({ target });
+  };
+  return { doc, focusIn, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, clickCapture, make, move, native: () => native };
+}
+
+for (const landing of ['title', 'author', 'metadata', 'section']) {
+  test('1907 both capture listeners keep Chat selected for fold and reopen after a tap lands on ' + landing, () => {
+    const { doc, section, h, make, menu, pointerDown, clickCapture, focusIn } = fixture();
+    Object.assign(section.dataset, { view: 'chat', fold: 'open', headOpen: 'true' });
+    const tab = make('span', 'stack-head', h);
+    const title = make('span', 'stack-name', tab);
+    const details = make('span', 'stack-head stack-tab-details', tab);
+    const author = make('span', 'stack-who', details);
+    const meta = make('span', 'stack-meta', details);
+    const count = make('span', 'stack-count', meta);
+    tab.focus = () => focusIn(tab);
+    const tap = (down, target, first = false) => {
+      pointerDown(down, 'touch');
+      // WebKit focuses the card before delivering its (sometimes retargeted) click.
+      if (first) focusIn(h);
+      const event = { target, detail: 1, preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() { this.stopped = true; } };
+      // Both listeners see the same event even when the first stops propagation.
+      for (const capture of clickCapture) capture(event);
+      return !event.stopped && !event.defaultPrevented && Boolean(target.closest('.stack-head'));
+    };
+    assert.equal(menu.lit, null);
+    assert.equal(tap(landing === 'section' ? count : author, { title, author, metadata: count, section }[landing], true), false);
+    assert.equal(menu.lit === h && h.classList.contains('lit'), true, 'first tap retains selection');
+    assert.equal(tap(author, author), true, 'second tap reaches the fold handler');
+    assert.equal(menu.before === h, true);
+    assert.equal(doc.activeElement === tab, true, 'header keeps keyboard focus');
+    section.dataset.fold = 'folded';
+    assert.equal(tap(author, author), true, 'next tap reaches the reopen handler');
+  });
 }
 
 test('1907 a phone press on a Chat author that lands on header metadata selects without folding', () => {
