@@ -5082,6 +5082,7 @@ function releaseWindowReferences() {
     if (!views.messages.has(id)) {
       views.dossierPaging?.replies.delete(id);
       views.dossierPaging?.earlierCounts.delete(id);
+      views.dossierPaging?.newAfterSent?.delete(id);
     }
     if ((newAbove.delete(id) || pending || cold) && Number.isSafeInteger(seq)) coldArrivals = {
       before: Math.max(coldArrivals?.before ?? 0, seq + 1), after: Math.min(coldArrivals?.after ?? seq - 1, seq - 1) };
@@ -5904,7 +5905,7 @@ function feedOf() {
     earlierReplies: root => {
       const paging = views?.dossierPaging, cursor = paging?.replies.get(root);
       if (cursor) return {
-        remaining: paging.earlierCounts.get(root),
+        remaining: paging.earlierCounts.get(root), newAfterSent: paging.newAfterSent?.get(root),
         cursor, waiting: paging.waitingAsks?.get(root),
         load: () => run(() => paging.chatFill.earlier(root, () => {
           const before = paging.replies.get(root);
@@ -10035,8 +10036,11 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
   });
   if (!applied) return false;
   learnDefaults(paging, page);
-  for (const row of dossiers) if (views.messages.has(row.root_id))
+  for (const row of dossiers) if (views.messages.has(row.root_id)) {
     rememberEarlier(paging, row.root_id, row.message_cursor, row.earlier_count);
+    if (row.new_after_sent) (paging.newAfterSent ??= new Map()).set(row.root_id, row.new_after_sent);
+    else paging.newAfterSent?.delete(row.root_id);
+  }
   if (initial) {
     views.newest = paging.newest = newest;
     paging.topicVersion = page.relevant_versions.topic;

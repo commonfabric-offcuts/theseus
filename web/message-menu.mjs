@@ -82,6 +82,11 @@ function pressOf(doc) {
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 const POP_OUT_TOOL = '[data-card-tool="pop"], .stack-tools > .message-pop-out, .cover-window-tools > .cover-pop-out';
 
+// On touch screens the count can move out from under the finger, leaving
+// Update or the adjacent Archive button there. Remember only a newly
+// revealed row. A deliberate move beyond one phone tool still works.
+const HEAD_TOOL_DELAY = 500, HEAD_TOOL_REACH = 44;
+
 // The author and count share the outer tab. Buttons inside it keep their own press.
 function dossierTab(host, at) {
   const tab = at.closest?.('.stack-head:not(.stack-tab-details)');
@@ -218,7 +223,8 @@ export class MessageMenu {
     // and fire pointerover. Only actual pointer movement takes the light from
     // the keyboard; otherwise repeated arrows can bounce between stacks.
     let pointer = pressOf(doc).pointer, reverseTab = null, touchPopPress = false;
-    let chatAuthorPress = null, tabPress = null;
+    let chatAuthorPress = null, tabPress = null, toolPress = null;
+    const revealedTools = new WeakMap();
     const cardToolInput = touch => {
       // One mode change covers the loaded cards and their floating copies.
       if (touch) {
@@ -280,6 +286,18 @@ export class MessageMenu {
         hit.closest('[data-tall-dossier-end]:not([data-footer-near-byline]) > .message-reactions') : null;
       // Another finger must neither arm nor displace the primary tap.
       if (event.isPrimary !== false) {
+        toolPress = null;
+        if (this.touch && host.contains(event.target)) {
+          const head = event.target.closest?.('.stack-head')?.closest('.reply-stack');
+          const tools = event.target.closest?.('.stack-tools')?.parentElement;
+          const prior = tools && revealedTools.get(tools);
+          if (head && doc.defaultView.getComputedStyle(head).getPropertyValue?.('--stack-tools-held').trim() === '0') {
+            toolPress = { head, x: event.clientX, y: event.clientY, pointerId: event.pointerId };
+          } else if (prior && event.timeStamp - prior.at < HEAD_TOOL_DELAY &&
+              Math.hypot(event.clientX - prior.x, event.clientY - prior.y) <= HEAD_TOOL_REACH) {
+            toolPress = { tools, pointerId: event.pointerId };
+          }
+        }
         const tab = this.touch && !event.target.closest?.('.stack-name') && dossierTab(host, event.target);
         const stack = tab && tab.closest('.reply-stack');
         // Chat keeps its own selection across a change of focus.
@@ -299,6 +317,7 @@ export class MessageMenu {
     doc.addEventListener('pointercancel', event => {
       chatAuthorPress = null;
       if (event.pointerId === tabPress?.pointerId) tabPress = null;
+      if (event.pointerId === toolPress?.pointerId) toolPress = null;
     }, true);
     const releaseReplyPill = () => {
       const press = this.pillPress;
@@ -442,6 +461,19 @@ export class MessageMenu {
     // across focus, even when cardClick stops propagation on the same host.
     const chatSelection = new WeakMap();
     host.addEventListener('click', event => {
+      // Use the original press even when WebKit redirects a Chat count
+      // click to the section or reports a mouse click with a new ID.
+      if (toolPress && event.detail && (event.pointerId == null || event.pointerType === 'mouse' ||
+          event.pointerId === toolPress.pointerId)) {
+        const { head, tools, x, y } = toolPress;
+        toolPress = null;
+        if (head?.contains(event.target)) revealedTools.set(head, { x, y, at: event.timeStamp });
+        if (tools && event.target.closest?.('.stack-tools')?.parentElement === tools) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
+      }
       cardClick(event);
       if (this.touch && event.detail > 0 && this.lit &&
           event.target.closest?.('.stack-head')?.closest('.reply-stack[data-view=chat][data-fold=open]') &&
