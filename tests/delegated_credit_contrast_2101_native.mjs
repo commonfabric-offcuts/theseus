@@ -22,28 +22,52 @@ async function commit(request) {
   return receipt.result.message_id;
 }
 
-function measure(pill) {
-  const style = getComputedStyle(pill);
+async function seedRecord(actor, agent) {
+  const topic_id = 'harbor';
+  await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Harbor', participants: [agent] }] });
+  const post = (sender, body, args = {}) => commit({ method: 'agent_message', topic_id, sender, body,
+    source: 'topic', read: true, divergence_reason: 'A separate question about the walk.', ...args });
+  const root = await post(actor, 'When can we visit the pier?');
+  const reply = body => post(agent, body, { reply_to: root, reply_without_quote: 'A response about the whole walk.' });
+  const first = await reply('The pier is open every day.');
+  const id = await commit({ method: 'dossier_fold_delegated', topic_id, reply_to: root });
+  await control({ method: 'actor_name', actor_id: topic_id + '-writer', name: 'Jo' });
+  await reply('The last boat leaves before dark.');
+  await commit({ method: 'stack_act', sender: agent, message_id: root, kind: 'stack.birth',
+    args: { reply_id: first, nature: 'Question', stands: 'The pier is open.', done_when: 'We know when to visit.' } });
+  await commit({ method: 'stack_act', sender: actor, message_id: root, kind: 'stack.level', args: { level: 'folded' } });
+  await reply('Plan to arrive at nine.');
+  return id;
+}
+
+function measure(node) {
+  // A Terminal Record row can be transparent all the way down to the folder.
+  const layers = [];
   let opacity = 1;
-  for (let el = pill; el; el = el.parentElement) opacity *= Number(getComputedStyle(el).opacity);
+  for (let el = node; el; el = el.parentElement) {
+    const style = getComputedStyle(el);
+    opacity *= Number(style.opacity);
+    layers.unshift(style.backgroundColor);
+  }
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 1;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const pixel = color => {
+  const pixel = () => [...ctx.getImageData(0, 0, 1, 1).data];
+  for (const color of layers) {
     ctx.fillStyle = color;
     ctx.fillRect(0, 0, 1, 1);
-    return [...ctx.getImageData(0, 0, 1, 1).data];
-  };
-  // The pill paints over the card. Require an opaque fill before using it as the background.
-  const background = pixel(style.backgroundColor);
-  const foreground = pixel(style.color);
+  }
+  const background = pixel();
+  ctx.fillStyle = getComputedStyle(node).color;
+  ctx.fillRect(0, 0, 1, 1);
+  const foreground = pixel();
   const luminance = rgba => rgba.slice(0, 3).reduce((sum, value, i) => {
     const c = value / 255;
     return sum + [0.2126, 0.7152, 0.0722][i] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   }, 0);
   const a = luminance(foreground), b = luminance(background);
   const contrast = background[3] === 255 ? (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) : null;
-  return { text: pill.innerText, foreground, background, opacity, contrast };
+  return { text: node.innerText, foreground, background, opacity, contrast };
 }
 
 async function visit(origin, id, role, width, look, scheme) {
@@ -55,13 +79,38 @@ async function visit(origin, id, role, width, look, scheme) {
   page.setDefaultTimeout(6000);
   page.on('pageerror', e => failures.push(e.message));
   try {
-    await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
-    await page.goto(origin + '/?topic=walk&message=' + id + '&land=dossier');
+    const record = role === 'record';
+    await page.addInitScript(([value, record]) => {
+      localStorage.setItem('theseus-look', value);
+      if (record) localStorage.setItem('theseus-type', 'terminal');
+    }, [look, record]);
+    await page.goto(origin + (record ? '/?topic=harbor' : '/?topic=walk&message=' + id + '&land=dossier'));
     await page.locator('body[data-ready=true]').waitFor();
     const served = await verifyPencilBuild(page, build);
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
     assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), scheme === 'dark');
     const card = page.locator('#messages .message-card[data-id="' + id + '"]');
+    if (record) {
+      assert.equal(await page.locator('html').getAttribute('data-type'), 'terminal');
+      const toggle = page.locator('#messages').getByRole('button', { name: 'Record', exact: true });
+      const row = card.locator(':scope > .stack-record-row');
+      for (let opening = 0; opening < 2; opening++) {
+        if (await toggle.getAttribute('aria-expanded') === 'true') await toggle.click();
+        await toggle.click();
+        await row.locator('.delegated-for').waitFor();
+        assert.equal(await card.evaluate(c => c.classList.contains('own-message') && c.dataset.starred !== 'true'), true);
+        assert.equal(await card.evaluate(c => getComputedStyle(c).backgroundColor), 'rgba(0, 0, 0, 0)');
+        for (const field of ['folded-author', 'folded-words', 'stack-record-time', 'delegated-for']) {
+          const sample = await row.locator('.' + field).evaluate(measure);
+          assert.equal(sample.background[3], 255);
+          assert.equal(sample.opacity, 1);
+          reports.push({ key: [key, opening, field].join('-'), role, ...sample, served });
+        }
+      }
+      await card.screenshot({ path: join(out, key + '.png'), animations: 'disabled' });
+      assert.deepEqual(failures, []);
+      return;
+    }
     const credit = card.locator(':scope > .message-author > :is(.delegated-for,.chat-for-you):visible');
     await credit.waitFor();
     await page.evaluate(() => document.fonts.ready);
@@ -101,6 +150,10 @@ try {
     for (const width of [390, 1280]) for (const look of ['paper', 'black']) for (const scheme of ['light', 'dark']) {
       await visit(role === 'peer' ? second.origin : origin, id, role, width, look, scheme);
     }
+  }
+  const record = await seedRecord(actor, agent);
+  for (const width of [390, 1280]) for (const look of ['paper', 'black']) for (const scheme of ['light', 'dark']) {
+    await visit(origin, record, 'record', width, look, scheme);
   }
   assert.deepEqual(reports.filter(r => r.role !== 'chat' && r.contrast < 4.5).map(r => r.key), []);
 } finally {
