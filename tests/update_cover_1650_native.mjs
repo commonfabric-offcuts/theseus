@@ -127,8 +127,24 @@ async function check({ origin, actor, agent }, width, look, kept) {
       assert.equal(await menu.locator('.palette-marks [data-menu-key=cover-refresh]').count(), 0);
       assert.equal((await refresh.innerText()).trim(), 'Update cover');
       assert.equal(await refresh.locator('svg[data-glyph=refresh]').count(), 1);
-      const next = await refresh.evaluate(button => button.nextElementSibling?.textContent);
-      assert.match(next, kept ? /^(File to wiki…|Copy link)/ : /^(File to wiki…|Pin|Start a new dossier)/);
+      assert.equal(await menu.getByRole('menuitem', { name: /^Tags…/, includeHidden: true }).count(), 0);
+      const next = menu.locator('[data-menu-key=cover-refresh] + *');
+      assert.ok(await next.isVisible());
+      // A withdrawn opening can't be filed or pinned. The open dossier groups
+      // its two quote destinations, while the kept menu goes straight to Copy link.
+      if (withdrawn && !kept) {
+        assert.equal(await next.getAttribute('role'), 'group');
+        assert.equal(await next.getAttribute('aria-label'), 'Quote in');
+        result.afterUpdate = await next.getByRole('menuitem').evaluateAll(buttons =>
+          buttons.map(button => [button.dataset.menuKey, button.textContent]));
+        assert.deepEqual(result.afterUpdate, [
+          ['Start a new dossier', 'This topic'], ['Start a topic from this', 'New topic'],
+        ]);
+      } else {
+        assert.equal(await next.getAttribute('role'), 'menuitem');
+        result.afterUpdate = await next.textContent();
+        assert.match(result.afterUpdate, withdrawn ? /^Copy link$/ : /^File to wiki…/);
+      }
       await shot('ready');
       const held = new Promise(resolve => { resume = resolve; });
       await page.route('**/api/command', async route => {
