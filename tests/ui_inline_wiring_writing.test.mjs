@@ -2182,11 +2182,15 @@ for (const [viewer, expected] of [['fixture-person', 'Dossier'], ['dan', 'WITHDR
     assert.equal(p.sources.get(root.id).body, root.body);
   });
 
-for (const [viewer, expected] of [['fixture-person', 'Dossier'], ['dan', 'WITHDRAWN QUESTION WORDS']])
-  test('2091 an off-page withdrawal beats a delayed Reader opening read for ' + viewer, async () => {
+for (const [viewer, expected, moved] of [
+  ['fixture-person', 'Dossier', false], ['dan', 'WITHDRAWN QUESTION WORDS', false],
+  ['fixture-person', 'Dossier', true], ['dan', 'WITHDRAWN QUESTION WORDS', true],
+])
+  test(`2091 an off-page withdrawal beats a delayed Reader opening read for ${viewer}${moved ? ' after a join' : ''}`, async () => {
     const [root, reply] = dossier891B2();
     root.withdrawal = null;
-    reply.dossier = { root_id: root.id, alone: false, first: { body: root.body } };
+    const previous = moved ? 'Previous title' : root.body;
+    reply.dossier = { root_id: moved ? 'previous' : root.id, alone: false, first: { body: previous } };
     const p = await questionPage891B2([], { viewer, heads: [root, reply] });
     const pending = defer(), original = p.f.api.view;
     let delayed;
@@ -2199,19 +2203,21 @@ for (const [viewer, expected] of [['fixture-person', 'Dossier'], ['dan', 'WITHDR
       return page;
     };
     const reader = await p.open(reply.id);
-    assert.equal(p.title(), root.body);
+    assert.equal(p.title(), previous);
     assert.equal(delayed.items[0].withdrawal, null);
+    p.sources.get(root.id).withdrawal = withdrawn891;
     const reads = [];
     await p.f.fresh.options.refresh('withdrawal:' + root.id, 1, async (name, args) => {
       reads.push([name, args.id]); return { instance_id: 'fixture', withdrawal: withdrawn891 };
     }, () => true);
     assert.deepEqual(reads, [['source', root.id]]);
-    assert.equal(p.title(), expected);
+    assert.equal(p.title(), moved ? previous : expected);
     pending.resolve(); await drain();
     assert.equal(p.title(), expected);
     assert.equal(reader.source.source_ref.id, reply.id);
     assert.equal(reader.source.body, reply.body);
-    assert.equal(reader.source.dossier.first.body, root.body);
+    assert.equal(reader.source.dossier.first.body, previous);
+    assert.equal(reader.pendingDossierOpening, undefined);
   });
 
 test('2091 the promoted reply supplies its label while the Dock still holds the question', async () => {

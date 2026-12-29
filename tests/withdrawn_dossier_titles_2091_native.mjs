@@ -1,4 +1,4 @@
-// node tests/withdrawn_dossier_titles_2091_native.mjs OUT webkit [--before]
+// node tests/withdrawn_dossier_titles_2091_native.mjs OUT webkit [--before | --live-reply]
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -9,13 +9,14 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 import { watchWikiPageErrors } from './wiki_navigation_errors.mjs';
 
 const [out, engine = 'webkit', ...flags] = process.argv.slice(2);
-const before = flags.includes('--before');
+const before = flags.includes('--before'), live = flags.includes('--live-reply');
 const build = pencilBuild(['app.mjs', 'message-preview.mjs', 'open-dossiers.mjs', 'reply-stacks.mjs']);
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(out, { recursive: true });
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 try {
-  for (const width of [390, 1280]) for (const look of ['black', 'paper']) await check(width, look);
+  if (live) await check(1280, 'black');
+  else for (const width of [390, 1280]) for (const look of ['black', 'paper']) await check(width, look);
 } finally { await browser.close(); }
 
 async function check(width, look) {
@@ -59,7 +60,7 @@ async function check(width, look) {
     const command = async (kind, target, args, expected = {}) => commit(await api.command({
       v: 1, instance_id, operation_id: crypto.randomUUID(), kind, target, args,
       expected: { ...expected, authority: { authority_id, authority_epoch } } }));
-    if (order.enabled) await command('dossier_order.set', {}, { enabled: false }, { order_revision: order.revision });
+    if (order.enabled !== live) await command('dossier_order.set', {}, { enabled: live }, { order_revision: order.revision });
     await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Running club', participants: [agent] }] });
     const other = await control({ method: 'emoji_reactor', topic_id, register: true });
     const peer = await control({ method: 'second_reader', actor_id: other, workspace_id: 'w1' });
@@ -72,6 +73,38 @@ async function check(width, look) {
       ask_wait: { root_id: root, cover_revision: 0, questions: [{ actor_id: actor, text: 'Call now?',
         options: ['Yes', 'No'], default: 'Yes', reason: null }] } });
     report.root = root;
+    if (live) {
+      await open(origin, root);
+      const box = page.locator('#inline-center-dossier-reply');
+      const field = box.locator('textarea:visible');
+      await field.waitFor();
+      assert.equal(await field.getAttribute('aria-label'), 'Reply in ' + words);
+      await field.fill('My unsent reply');
+      await field.press('Shift+ArrowLeft');
+      const original = await field.elementHandle();
+      const snapshot = async () => ({
+        ...await original.evaluate(node => ({ draft: node.value, start: node.selectionStart,
+          end: node.selectionEnd, focused: node === document.activeElement })),
+        recipients: await box.locator('.who-chip').allTextContents(),
+      });
+      const initial = await snapshot();
+      assert.ok(initial.focused && initial.start < initial.end);
+      const verify = async (phase, title) => {
+        await box.locator(`textarea[aria-label="Reply in ${title}"]:visible`).waitFor();
+        assert.deepEqual(await snapshot(), initial);
+        report.labels[phase] = await field.getAttribute('aria-label');
+        await shot(phase);
+      };
+      await command('message.withdraw', { message_id: root }, {});
+      await verify('withdrawn', 'Dossier');
+      await command('stack.name', { message_id: root }, { name }, { name_revision: 0 });
+      await verify('named', name);
+      await command('stack.name', { message_id: root }, { name: '' }, { name_revision: 1 });
+      await verify('cleared', 'Dossier');
+      assert.deepEqual(report.errors, []);
+      console.log(key, JSON.stringify(report.labels));
+      return;
+    }
     await command('message.withdraw', { message_id: root }, {});
     const section = () => page.locator('#messages .reply-stack[data-dossier="' + root + '"]:visible').first();
     const title = async locator => {

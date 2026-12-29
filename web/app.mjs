@@ -5538,8 +5538,22 @@ function registerOneDossierWorkflow(view) {
       readOnly: Boolean(outcomeReached || topic.archived || topic.replaced_by) }),
   }) : topicSummary;
   view.wheelhouse = view.enabled ? topicSummary : feedSummary;
+  function labelReply(reply, title) {
+    const label = title ? `Reply in ${title}` : 'Write a reply';
+    reply.callbacks.replyLabel = label;
+    if (reply.field.getAttribute('aria-label') !== label) reply.field.setAttribute('aria-label', label);
+  }
   function syncReply(root) {
-    if (root === replyRoot) return;
+    if (root === replyRoot) {
+      // Promotion or a rename can change the title without moving the editor.
+      // Use the current Feed, even when the card or Dock still has an old name.
+      const reply = root && replies.surface(owner.cards.get(root));
+      if (reply?.field && replyOpening?.mount?.contains(reply.field)) {
+        const title = feed.dossierName(root);
+        if (title) labelReply(reply, title);
+      }
+      return;
+    }
     const previous = replyRoot, opening = replyOpening = {};
     replyRoot = root;
     // A just-sent singleton can lose its bare framing after the menu's
@@ -5587,10 +5601,8 @@ function registerOneDossierWorkflow(view) {
         resting = field.value === '' && reply.editor?.draft?.attachments?.length === 0;
         // The reply can open before the dock loads. Keep the name through
         // subsequent composer paints without putting it in the empty field.
-        const title = dossierReplyTitle(feed, root, p.source);
-        reply.callbacks.replyLabel = title ? `Reply in ${title}` : 'Write a reply';
+        labelReply(reply, dossierReplyTitle(feed, root, p.source));
         field.placeholder = 'Write a reply…';
-        field.setAttribute('aria-label', reply.callbacks.replyLabel);
         if (!composer.dossierPencilOpen && opening.focus === document.activeElement && !host.hidden)
           field.focus({ preventScroll: true });
       } catch (error) {
@@ -7413,10 +7425,19 @@ async function readReaderDossier(presentation, read, current = () => true) {
     // A cleared name can expose a fallback which Core omitted when the name
     // was set. A split can make the displayed message the new singleton root.
     if (position.root_id !== id || attachmentOpening && !attachmentTitle(root)) {
-      const page = checkedView(await read('topic_messages', { topic_id: source.topic_id, message_ids: [position.root_id] }), bootstrap.instance_id);
-      if (!admitted()) return false;
-      root = page.items.find(item => item.id === position.root_id);
-      if (!root) throw Error('The dossier first message could not be confirmed.');
+      // A join can put the opening off-page while the Reader still shows
+      // its previous title. Match withdrawals without publishing a partial move.
+      const reader = registry.current;
+      const pending = reader.pendingDossierOpening = { lookup, root: position.root_id };
+      try {
+        const page = checkedView(await read('topic_messages', { topic_id: source.topic_id, message_ids: [position.root_id] }), bootstrap.instance_id);
+        if (!admitted()) return false;
+        root = page.items.find(item => item.id === position.root_id);
+        if (!root) throw Error('The dossier first message could not be confirmed.');
+        if (pending.withdrawn) root = { ...root, own_withdrawn: true };
+      } finally {
+        if (reader.pendingDossierOpening === pending) delete reader.pendingDossierOpening;
+      }
     }
     if (root?.own_withdrawn || ownWithdrawnQuestion(root, bootstrap.actor)) name = grouped ? 'Dossier' : null;
     else {
@@ -9365,10 +9386,10 @@ function learnQuestionWithdrawal({ message_id, withdrawal }) {
   }
   // The open Reader may be showing a reply even when its root is off-page.
   const p = registry.current;
+  const pending = p?.pendingDossierOpening;
+  if (pending?.root === message_id && pending.lookup === dossierRead && withdrawal.by === bootstrap.actor)
+    pending.withdrawn = true;
   if ((p?.dossierPosition?.root_id ?? source?.dossier?.root_id) === message_id && withdrawal.by === bootstrap.actor) {
-    // A pending exact opening read can predate the withdrawal. The acts
-    // refresh will confirm placement again, including a later join or name.
-    ++dossierRead;
     if (source.dossier?.root_id === message_id && source.dossier.first) source.dossier.first.own_withdrawn = true;
     if (p.dossierPosition && !p.dossierPosition.name) {
       p.dossierTitleFrom = null;
@@ -11945,7 +11966,9 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
         const id = key.slice('withdrawal:'.length);
         const source = registry.current?.source;
         const readerRoot = registry.current?.dossierPosition?.root_id ?? source?.dossier?.root_id;
-        if (!views.messages.has(id) && !dossierHeads?.records.has(id) && source?.source_ref?.id !== id && readerRoot !== id) {
+        const pending = registry.current?.pendingDossierOpening;
+        if (!views.messages.has(id) && !dossierHeads?.records.has(id) && source?.source_ref?.id !== id &&
+            readerRoot !== id && !(pending?.root === id && pending.lookup === dossierRead)) {
           // An off-page reply can still supply a picture to a loaded cover.
           const messages = feedMessages();
           const fromSource = cover => cover?.hero?.message_id === id || cover?.payload?.message_id === id;
