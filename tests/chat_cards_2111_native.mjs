@@ -241,7 +241,8 @@ async function checkFolds(facts, width) {
         range.selectNodeContents(el.querySelector('.message-folded .folded-words').lastChild);
         return { card: el.getBoundingClientRect().toJSON(), sender: box('.folded-author'), words: box('.folded-words'),
           image: box('.fold-picture'), thumb: box('.folded-thumb'), start: range.getBoundingClientRect().left,
-          time: el.querySelector('.message-folded .reply-echo-marker')?.dataset.words, face: el.dataset.chatFace };
+          marker: box('.reply-echo-marker'), time: el.querySelector('.message-folded .reply-echo-marker')?.dataset.words,
+          face: el.dataset.chatFace };
       });
       assert.match(result[key].time, /\d\d:\d\d/);
     }
@@ -249,6 +250,7 @@ async function checkFolds(facts, width) {
     if (!before) {
       for (const row of [result.photo, result.text]) {
         assert.ok(row.face && row.card.right <= width);
+        assert.ok(row.marker.right <= row.words.right, 'inline time fits before the text is clipped');
         assert.ok(row.thumb.width >= 44 && row.thumb.height >= 44);
         for (const part of [row.sender, row.words, row.thumb, ...(row.image ? [row.image] : [])]) {
           assert.ok(part.left >= row.card.left && part.right <= row.card.right && part.width > 0);

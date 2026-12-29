@@ -4006,6 +4006,8 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     & > .message-folded {
       gap:.25rem;
       & > :is(.folded-author,.folded-words) { flex-shrink:1; }
+      /* Leave the inline reply time intact before ellipsizing the label. */
+      & > .folded-words { min-inline-size:min(5.5rem,45%); }
       & > .fold-picture { margin-inline:0; }
     }
   }
