@@ -70,7 +70,7 @@ test('2123 a later fetch of a missing startup chunk cannot supply its bytes', as
 function tab({ id = 'source', contents } = {}) {
   const data = new Map(contents);
   const navigation = Object.assign(new EventTarget(), { currentEntry: { id }, activation: { from: { id } } });
-  const win = Object.assign(new EventTarget(), { data, navigation, sessionStorage: {
+  const win = Object.assign(new EventTarget(), { data, navigation, location: { origin }, sessionStorage: {
     getItem: key => data.get(key), removeItem: key => data.delete(key), setItem: (key, value) => data.set(key, value),
   } });
   let request;
@@ -78,7 +78,9 @@ function tab({ id = 'source', contents } = {}) {
   win.navigate = (status, sameDocument = false) => {
     const controller = new AbortController();
     request = status ? { build, status } : null;
-    navigation.dispatchEvent(Object.assign(new Event('navigate'), { destination: { sameDocument }, signal: controller.signal }));
+    navigation.dispatchEvent(Object.assign(new Event('navigate'), {
+      destination: { sameDocument, url: origin + '/?topic=next' }, signal: controller.signal,
+    }));
     request = null;
     return controller;
   };
@@ -93,22 +95,39 @@ test('2123 a receipt requires the departing navigation entry and build, and is c
   assert.equal(takePrefetch(tab({ contents: win.data, id: 'copy' }), build), null);
   assert.equal(takePrefetch(win, build), 'completed');
   assert.equal(takePrefetch(win, build), null);
-  win.navigate('pending');
-  win.hide();
-  assert.equal(takePrefetch(win, other), null);
-  assert.equal(takePrefetch(win, build), null);
+  const mismatch = tab();
+  mismatch.navigate('pending');
+  mismatch.hide();
+  assert.equal(takePrefetch(mismatch, other), null);
+  assert.equal(takePrefetch(mismatch, build), null);
   for (const changes of [{ at: Date.now() + 60000 }, { status: 'invalid' }]) {
-    win.navigate('failed');
-    win.hide();
-    const [[key, value]] = win.data;
-    win.data.set(key, JSON.stringify({ ...JSON.parse(value), ...changes }));
-    assert.equal(takePrefetch(win, build), null);
-    assert.equal(win.data.size, 0);
+    const invalid = tab();
+    invalid.navigate('failed');
+    invalid.hide();
+    const [[key, value]] = invalid.data;
+    invalid.data.set(key, JSON.stringify({ ...JSON.parse(value), ...changes }));
+    assert.equal(takePrefetch(invalid, build), null);
+    assert.equal(invalid.data.size, 0);
   }
-  Object.defineProperty(win, 'sessionStorage', { get() { throw Error('blocked'); } });
-  win.navigate('completed');
-  win.hide();
-  assert.equal(takePrefetch(win, build), null);
+  const blocked = tab();
+  Object.defineProperty(blocked, 'sessionStorage', { get() { throw Error('blocked'); } });
+  blocked.navigate('completed');
+  blocked.hide();
+  assert.equal(takePrefetch(blocked, build), null);
+});
+
+test('2123 a restored source can neither retain nor issue the same receipt twice', () => {
+  for (const next of [null, 'pending', 'completed']) {
+    const win = tab();
+    win.navigate('pending');
+    win.hide();
+    assert.equal(win.data.size, 1);
+    // The destination never started its shell. Back restored the source,
+    // possibly with the earlier prefetch still known in memory.
+    win.navigate(next);
+    win.hide();
+    assert.equal(takePrefetch(win, build), null);
+  }
 });
 
 test('2123 a cancelled departure cannot give a browser reload a fresh prefetch result', t => {
@@ -128,9 +147,10 @@ test('2123 a cancelled departure cannot give a browser reload a fresh prefetch r
   now.mock.mockImplementation(() => 62000);
   win.hide();
   assert.equal(takePrefetch(win, build), null, 'expiry starts at navigation, even if pagehide was delayed');
-  win.navigate('completed');
-  win.hide();
-  assert.equal(takePrefetch(win, build), 'completed');
+  const fresh = tab();
+  fresh.navigate('completed');
+  fresh.hide();
+  assert.equal(takePrefetch(fresh, build), 'completed');
 });
 
 test('2123 visible prefetch tracks both chunks and preserves one attempt and the restricted-tab guard', async () => {

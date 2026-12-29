@@ -126,11 +126,19 @@ try {
   assert.equal(await copy.evaluate(() => window.copiedReceipt), true);
   await copy.close();
   await page.bringToFront();
+  // A restored source can still contain an observation the destination never read.
+  await stored(page, () => page.reload(), 'unconsumed');
+  assert.equal(await page.evaluate(() => window.copiedReceipt), base);
   await page.evaluate(k => {
-    const value = JSON.parse(sessionStorage.getItem(k));
-    sessionStorage.setItem(k, JSON.stringify({ ...value, at: Date.now() - 61000 }));
+    const build = document.querySelector('script[type=module][src]').src.split('/b/')[1].split('/')[0];
+    // Seed after the real departure handler so the incoming reader sees a stale record.
+    window.addEventListener('pagehide', () => {
+      sessionStorage.setItem(k, JSON.stringify({ build, from: navigation.currentEntry.id,
+        at: Date.now() - 61000, status: 'completed' }));
+    }, { once: true });
   }, key);
   await stored(page, () => page.reload(), 'stale');
+  assert.equal(await page.evaluate(() => window.copiedReceipt), true);
   await changeBuild(page, false);
   await stored(page, () => page.reload(), 'repeat after topic click');
   await page.addInitScript(() => {

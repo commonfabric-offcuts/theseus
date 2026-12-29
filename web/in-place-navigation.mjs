@@ -286,7 +286,10 @@ export class Shell {
     railLinkGestures(doc, listen);
     this.places = new Places(this.win.history);
     // The shell's listeners don't run on a synthetic in-place pagehide.
-    watchPrefetchDeparture(this.win, listen, () => this.departingPrefetch);
+    watchPrefetchDeparture(this.win, listen, () => {
+      const build = this.confirmedBuild;
+      return build && build !== this.build ? { build, status: this.prefetchBuild.status?.(build) } : null;
+    });
     listen(this.win, 'popstate', event => this.popstate(event));
     listen(this.win, 'storage', event => {
       if (isPeopleSessionChange(event)) this.peopleSessionChanged('marker');
@@ -1232,14 +1235,9 @@ export class Shell {
     this.outline?.saveSnapshot?.();
     this.dropOpening();
     if (!this.guards.some(holds => holds())) { this.reads.depart(); this.leaving = true; }
-    // Snapshot before navigation can hide the page and abort the prefetch.
-    const build = this.confirmedBuild;
-    this.departingPrefetch = build && build !== this.build ? { build, status: this.prefetchBuild.status?.(build) } : null;
-    try {
-      if (href === null) this.win.location.reload();
-      else if (replace) this.win.location.replace(href);
-      else this.win.location.assign(href);
-    } finally { this.departingPrefetch = null; }
+    if (href === null) this.win.location.reload();
+    else if (replace) this.win.location.replace(href);
+    else this.win.location.assign(href);
   }
   // What says the page stays after asking for a load: a key or a press of the
   // person's on it (the person stopped the load, or chose to stay when asked),

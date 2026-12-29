@@ -108,22 +108,30 @@ export function prefetchNewBuild(doc, win, fetcher = (...args) => globalThis.fet
 const handoffKey = 'aim-next.startup-prefetch.v1';
 export function watchPrefetchDeparture(win, listen, snapshot) {
   if (!win.navigation) return;
+  // Back can restore the whole shell, including its in-memory warmup results.
+  const handedOff = new Set();
   let departing;
-  // A cancelled prompt may be followed by another load without any page
-  // input. Only the navigation started by this leave() owns its snapshot.
+  // WebKit can dispatch navigate after location.reload() returns. Sample at
+  // the actual navigation, before hiding the tab can cancel the warmup.
   listen(win.navigation, 'navigate', event => {
+    departing = null;
+    if (event.destination.sameDocument || !event.destination.url.startsWith(win.location.origin + '/')) return;
     const request = snapshot();
-    departing = request?.status && buildStamp.test(request.build) && !event.destination.sameDocument
-      ? { ...request, from: win.navigation.currentEntry?.id, at: Date.now(), signal: event.signal } : null;
+    if (request?.status && buildStamp.test(request.build) && !handedOff.has(request.build))
+      departing = { ...request, from: win.navigation.currentEntry?.id, at: Date.now(), signal: event.signal };
   });
   listen(win, 'pagehide', () => {
     const attempt = departing;
     departing = null;
-    if (attempt?.signal?.aborted !== false) return;
-    const { from, build, status, at } = attempt;
     try {
-      if (from && from === win.navigation.currentEntry?.id)
+      // Back may have restored a page whose destination never ran takePrefetch.
+      win.sessionStorage.removeItem(handoffKey);
+      if (attempt?.signal?.aborted !== false) return;
+      const { from, build, status, at } = attempt;
+      if (from && from === win.navigation.currentEntry?.id) {
         win.sessionStorage.setItem(handoffKey, JSON.stringify({ from, build, status, at }));
+        handedOff.add(build);
+      }
     } catch { /* Navigation must also work without storage. */ }
   });
 }

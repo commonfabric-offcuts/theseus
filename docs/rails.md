@@ -1051,9 +1051,10 @@ move to another build is a load.
   chunks' prefetch status before leaving. On actual departure the tab
   stores the target build, status, time and departing Navigation API
   entry ID in session storage. The next document removes this record on
-  read. It uses it only within a minute, for the matching build and
-  previous entry. A copied tab, unavailable storage or missing navigation
-  history gives an unknown result. See [opening observations](health.md#topic-opening-observations).
+  read. It uses it only within a minute of navigation start, for the
+  matching build and previous entry. A restored page clears any leftover
+  record on departure and cannot hand off the same build twice. A copied
+  tab, unavailable storage or missing history gives an unknown result. See [opening observations](health.md#topic-opening-observations).
   Reload goes through the browser's own ask while the guard holds, and the
   box reopens with its latest unsaved text on this device, or with the
   saved writing if there is no local edit. An active tab keeps ownership
