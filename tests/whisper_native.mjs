@@ -1,3 +1,4 @@
+import { seedMessage, seedAsk } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { teamBarChecks } from './team_bar_native.mjs';
 
@@ -32,7 +33,7 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     const chip = `${chips} [data-name=${JSON.stringify(name)}]`;
     await p.point(await p.evaluate(`document.querySelector(${JSON.stringify(chip)}).classList.contains('choice-chip')`) ? chip : `${chip} button`);
   };
-  const sent = async (p, from) => {
+  const sent = async (p, from = p.calls.length) => {
     await p.point('#send-reply');
     const call = await until(() => p.calls.slice(from).find(c => c.payload?.kind === 'message.send'), 'message.send call');
     const receipt = await until(async () => { const r = await view('operation', { operation_id: call.payload.operation_id }); return r.status === 'committed' && r; }, 'send committed');
@@ -41,15 +42,124 @@ export async function whispersChecks({ check, page, until, control, view, facts,
   const card = id => `#messages [data-id="${id}"]`;
   const cardShown = (p, id) => quiet(p, `(c=>c&&{whisper:c.classList.contains('whisper'),label:c.querySelector('.whisper-label')?.textContent??null,
     wait:c.querySelector('.whisper-wait')?.textContent??null,line:getComputedStyle(c).borderTopStyle,aria:c.getAttribute('aria-label')})(document.querySelector(${JSON.stringify(card(id))}))`);
-  // A card its reply stack folds away (docs/reply-stacks.md: a later visit shows the latest reply plus unread, so an
-  // answered whisper of the person's own folds under its answer) is opened as a reader opens it: its stack first.
-  const openCard = async (p, id, words) => {
-    await until(() => quiet(p, `Boolean(document.querySelector(${JSON.stringify(card(id))}))`), 'the card is drawn');
+  const visible = (p, selector) => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`);
+  const center = (p, selector) => p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center',behavior:'instant'})`);
+  const wordsPoint = (p, selector) =>
+    until(() => p.evaluate(`(selector => {
+      const words = document.querySelector(selector);
+      if (!words?.getClientRects().length) return false;
+      const rect = words.getBoundingClientRect();
+      const top = Math.max(rect.top, 0), bottom = Math.min(rect.bottom, innerHeight);
+      const x = rect.left + rect.width / 2, y = (top + bottom) / 2;
+      return bottom > top && words.contains(document.elementFromPoint(x, y)) && { x, y };
+    })(${JSON.stringify(selector)})`), 'the message words can receive the pointer');
+  const reveal = async (p, id) => {
+    const target = `#messages .message-card[data-id="${id}"]`;
+    await until(() => quiet(p, `Boolean(document.querySelector(${JSON.stringify(target)}))`), 'the exact message is drawn');
     await p.unfold(card(id));
-    await p.evaluate(`document.querySelector(${JSON.stringify(card(id))}).scrollIntoView({block:'center'})`);
-    await p.point(card(id));
-    await until(() => quiet(p, `document.querySelector('#reader').open && document.querySelector('#source-body').textContent.includes(${JSON.stringify(words)})`), 'the Reader shows it');
+    // unfold skips singletons. A private message can still be behind its own cover.
+    const preview = target + ' > .message-preview';
+    const toggle = `#messages .reply-stack[data-stack="${id}"] > .stack-toggle[aria-expanded="false"]`;
+    const folded = target + ' > :is(.message-folded, .message-earlier) > .folded-words';
+    if (!await visible(p, preview) && await visible(p, toggle)) {
+      await center(p, toggle);
+      await p.point(toggle);
+      await until(async () => await visible(p, preview) || await visible(p, folded), 'this cover opens');
+    }
+    await until(async () => await visible(p, preview) || await visible(p, folded), 'the message or its earlier row is visible');
+    if (!await visible(p, preview)) {
+      await center(p, folded);
+      await p.point(folded);
+    }
+    await until(() => visible(p, preview), 'the message’s own preview is visible');
+    await center(p, preview);
+    return { target, preview };
+  };
+  const readMessage = async (p, action, id, words) => {
+    const from = p.calls.length;
+    await p.point(action);
+    const requested = () => p.calls.slice(from)
+      .filter(({ payload }) => payload?.name === 'source' && payload.args?.kind === 'message')
+      .map(({ payload }) => payload.args.id);
+    try {
+      await until(() => requested().includes(id), `the Reader requests message ${id}`);
+    } catch (error) {
+      throw new Error(`${error.message}. Message sources requested after the press: ${requested().join(', ') || 'none'}`, { cause: error });
+    }
+    // The agent’s reason for replying without a quote precedes the authored words.
+    await until(() => quiet(p, `document.querySelector('#reader').open &&
+      [...document.querySelectorAll('#source-body > [data-start]:not(.md-quote)')].map(e=>e.textContent).join('').trim() === ${JSON.stringify(words.trim())}`),
+    'the Reader shows the full message text');
     await until(() => p.evaluate("document.getAnimations().filter(x=>x.effect?.getTiming().iterations!==Infinity).every(animation=>animation.playState!=='running')"), 'settled reader');
+  };
+  const openOriginal = async p => {
+    const ref = facts.sources[1];
+    const original = await view('source', { source_ref: ref });
+    assert.equal(original.source_ref.id, ref.id);
+    assert.ok(original.body.startsWith('Source 1 exact passage.'));
+    const root = `#messages .reply-stack[data-stack="${facts.sources[0].id}"]`;
+    const present = (selector) => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`);
+    if (!await present(card(ref.id))) {
+      const toggle = root + ' > .stack-toggle[aria-expanded="false"]';
+      if (await visible(p, toggle)) {
+        await center(p, toggle);
+        await p.point(toggle);
+      }
+      await until(async () => await present(card(ref.id)) || await visible(p, root + ' .stack-earlier'),
+        'the fixture reply or its earlier-messages control is visible');
+      if (!await present(card(ref.id))) {
+        const earlier = root + ' .stack-earlier';
+        await center(p, earlier);
+        await p.point(earlier);
+      }
+    }
+    const { target, preview } = await reveal(p, ref.id);
+    const excerpt = target + ' > .message-preview-cue';
+    // Lighting a long card fills its scroll box and moves the Excerpt cue.
+    // Reach the cue after that read and layout change have settled.
+    await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await wordsPoint(p, preview) });
+    await until(() => p.evaluate(`document.querySelector(${JSON.stringify(target)})?.dataset.whole === 'shown'`),
+      'the hovered source fills its scroll box');
+    const reachable = () => p.evaluate(`(selector => {
+      const cue = document.querySelector(selector);
+      if (!cue?.getClientRects().length) return false;
+      const rect = cue.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + Math.min(12, rect.width / 2), rect.y + Math.min(12, rect.height / 2));
+      if (cue.contains(hit)) return true;
+      cue.scrollIntoView({block: 'center', behavior: 'instant'});
+      return false;
+    })(${JSON.stringify(excerpt)})`);
+    await until(reachable, 'the editable long reply offers a reachable Excerpt');
+    await readMessage(p, excerpt, ref.id, original.body);
+  };
+  const keepSourceAsExcerpt = operation => seedMessage(control, { method: 'agent_message', operation_id: operation,
+    body: 'The rehearsal notes are ready.', reply_to: facts.sources[0].id, read: true });
+  const openCard = async (p, id, words) => {
+    const { preview } = await reveal(p, id);
+    // The secondary press opens this card's menu directly. The shared
+    // floating bar can move or disappear as the feed repaints. Let the
+    // native mouse move settle before pressing on the card's words.
+    const point = await until(async () => {
+      const aim = await wordsPoint(p, preview);
+      await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...aim });
+      const still = await p.evaluate(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const hit = document.elementFromPoint(${aim.x}, ${aim.y});
+        done(Boolean(document.querySelector(${JSON.stringify(preview)})?.contains(hit)));
+      })))`);
+      return still && aim;
+    }, 'the pointer stays on this message after the feed settles');
+    await p.evaluate(`(() => {
+      window.whisperMenuTarget = null;
+      document.addEventListener('contextmenu', event => {
+        window.whisperMenuTarget = event.target.closest('.message-card')?.dataset.id ?? null;
+      }, { capture: true, once: true });
+    })()`);
+    await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'right', clickCount: 1 });
+    await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'right', clickCount: 1 });
+    assert.equal(await p.evaluate('window.whisperMenuTarget'), id, 'the native context menu opened on this message');
+    const reader = '.message-menu-list[role="menu"][aria-label="This message"] button[data-menu-key="open-reader"]:enabled:not([aria-disabled=true])';
+    await until(() => visible(p, reader), 'the message offers Open in Reader');
+    await readMessage(p, reader, id, words);
   };
   // Sending a reply closes the Reader on its own; otherwise its ✕ does.
   const closeReader = async p => {
@@ -65,49 +175,67 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     await p.point(`${row} button[data-intent="whisper"]`);
     await until(async () => (await choice(p, row)).whisper === 'checked', 'a press chooses Whisper');
   };
+  const checkIntent = async (p, label, prefix = '') => {
+    const selected = label.toLowerCase();
+    const chips = await choice(p, '#' + prefix + 'intent-row');
+    assert.deepEqual(Object.keys(chips), ['ask', 'tell', 'whisper']);
+    assert.deepEqual(chips, label === 'Send' ? { ask: 'disabled', tell: 'checked', whisper: 'disabled' }
+      : { ask: '', tell: '', whisper: '', [selected]: 'checked' });
+    const audience = await line(p, '#' + prefix + 'who-sentence');
+    if (label === 'Whisper') {
+      assert.equal(audience, `Only you and ${agent} will see this. No other agent gets it; ${agent} acts on it as on a Tell.`);
+    } else if (label === 'Ask') {
+      assert.ok(audience.startsWith(`Everyone in this topic will see this, and it waits on ${agent} until they reply.`), audience);
+    } else {
+      assert.match(audience, /^Everyone in this topic will see this\./);
+      assert.ok(audience.endsWith(label === 'Send' ? 'It goes to no one by name.' : `It goes to ${agent} by name; nothing is owed back.`), audience);
+    }
+    const send = prefix ? await p.evaluate(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => {
+      done(document.querySelector('#inline-send .send-word').textContent);
+    })))`) : await word(p);
+    assert.equal(send, label, 'the send label agrees with the choice after paint');
+    assert.equal(await dashed(p, '#' + prefix + 'writing-body') === 'dashed', label === 'Whisper');
+  };
+  const cycleChoices = async (p, prefix = '') => {
+    const row = '#' + prefix + 'intent-row';
+    await checkIntent(p, 'Ask', prefix);
+    await chooseWhisper(p, row);
+    await checkIntent(p, 'Whisper', prefix);
+    await p.evaluate(`document.querySelector(${JSON.stringify(row + ' button[data-intent=whisper]')}).focus()`);
+    for (const [key, label] of [['ArrowRight', 'Ask'], ['ArrowRight', 'Tell'], ['ArrowRight', 'Whisper'],
+      ['ArrowLeft', 'Tell'], ['ArrowLeft', 'Ask'], ['ArrowLeft', 'Whisper']]) {
+      await p.key(key);
+      await until(async () => (await choice(p, row))[label.toLowerCase()] === 'checked', `${key} chooses ${label}`);
+      await checkIntent(p, label, prefix);
+    }
+    await p.point(row + ' button[data-intent="tell"]');
+    await until(async () => (await choice(p, row)).tell === 'checked', 'a tap chooses Tell');
+    await checkIntent(p, 'Tell', prefix);
+    await chooseWhisper(p, row);
+    await checkIntent(p, 'Whisper', prefix);
+  };
   // The person's whisper to the agent, written through the store as the composer would, for a check that starts from one.
   const personWhispers = async (operation, body) => (await control({ method: 'agent_message', operation_id: operation, sender: 'person', body, addressees: [agent], whisper: true })).result.message_id;
 
-  await check('whispers a reply to one agent starts as a Tell, keys and pointer choose Whisper, and Send sends one only the two of them see', async () => {
-    const p = await page('whispers-reply', null, true); await p.open(1);
-    assert.deepEqual(await choice(p), { whisper: 'disabled', tell: 'checked', ask: 'disabled' }, 'naming nobody, it is a Tell and nothing is owed');
-    assert.match(await line(p), /^Everyone in this topic will see this\./);
+  await check('whispers a question to one agent starts as an Ask, keys and pointer choose Whisper, and Send sends one only the two of them see', async () => {
+    // The last message in a dossier expands automatically, leaving no Excerpt.
+    await keepSourceAsExcerpt('whispers-reply-after-excerpt');
+    const p = await page('whispers-reply', null, true);
+    await openOriginal(p);
+    await checkIntent(p, 'Send');
     await replace(p, 'Is the launch date firm?');
     await addressTo(p, agent);
-    assert.deepEqual(await choice(p), { whisper: '', tell: 'checked', ask: '' }, 'a reply to one agent starts as a Tell; Whisper can be chosen');
-    assert.match(await line(p), /^Everyone in this topic will see this\./, 'what the person reads before Send');
-    assert.equal(await word(p), 'Tell');
-    assert.notEqual(await dashed(p, '#writing-body'), 'dashed');
-    await chooseWhisper(p);
-    assert.match(await line(p), new RegExp(`^Only you and ${agent} will see this\\. No other agent gets it; ${agent} acts on it as on a Tell\\.`));
-    assert.equal(await word(p), 'Whisper');
-    assert.equal(await dashed(p, '#writing-body'), 'dashed', 'the writing box has a dashed line while whispering');
+    await cycleChoices(p);
     await shot(p, 'whispers-writing');
-    // An arrow moves the choice along the chips, and back.
-    await p.evaluate(`document.querySelector('#intent-row button[data-intent="whisper"]').focus()`);
-    await p.key('ArrowRight');
-    await until(async () => (await choice(p)).tell === 'checked', 'an arrow chooses Tell');
-    assert.equal(await word(p), 'Tell', 'Send names what it does');
-    assert.notEqual(await dashed(p, '#writing-body'), 'dashed', 'a Tell has no dashed line');
-    assert.match(await line(p), /^Everyone in this topic will see this\./);
-    await p.key('ArrowRight');
-    await until(async () => (await choice(p)).ask === 'checked', 'the next arrow chooses Ask');
-    assert.equal(await word(p), 'Ask');
-    await p.key('ArrowLeft'); await p.key('ArrowLeft');
-    await until(async () => (await choice(p)).whisper === 'checked', 'arrows come back to Whisper');
-    // And by pointer.
-    await p.point('#intent-row button[data-intent="tell"]');
-    await until(async () => (await choice(p)).tell === 'checked', 'a tap chooses Tell');
-    await p.point('#intent-row button[data-intent="whisper"]');
-    await until(async () => (await choice(p)).whisper === 'checked', 'a tap chooses Whisper');
-    assert.equal(await word(p), 'Whisper');
     const before = await shared();
-    const whisperId = await sent(p, 0);
+    const whisperId = await sent(p);
     const source = await view('source', { source_ref: { kind: 'message', id: whisperId } });
+    assert.deepEqual([source.reply_to, source.body.trim()], [facts.sources[1].id, 'Is the launch date firm?']);
     assert.equal(source.whisper, true); assert.equal(source.private_to, agent);
     assert.equal(source.intent ?? null, null, 'a whisper neither asks nor tells');
     assert.deepEqual(pointsAt(await shared()), pointsAt(before), 'the topic\'s latest message, waits and asks never point at it');
     await closeReader(p);
+    await reveal(p, whisperId);
     const shown = await until(async () => { const c = await cardShown(p, whisperId); return c?.wait && c; }, 'the whisper card waits for its answer');
     assert.deepEqual([shown.whisper, shown.label, shown.wait, shown.line], [true, ` · whisper to ${agent}`, ' · no answer yet', 'dashed']);
     assert.match(shown.aria, new RegExp(`^${facts.actor}, whisper to ${agent}`), 'a screen reader hears it is a whisper: ' + shown.aria);
@@ -116,19 +244,26 @@ export async function whispersChecks({ check, page, until, control, view, facts,
   });
 
   await check('whispers the Reader starts a topic from a person\'s whisper, never from an agent\'s, and still does from a message on the record', async () => {
-    const whisperId = await personWhispers('whispers-reader-whisper', 'Is the venue booked?');
-    const answered = await control({ method: 'agent_message', operation_id: 'whispers-reader-answer', body: 'Booked for the fourth.', reply_to: whisperId, addressees: [facts.actor], whisper: true });
+    await keepSourceAsExcerpt('whispers-reader-after-excerpt');
     const p = await page('whispers-reader', null, true);
+    await openOriginal(p);
+    assert.equal(await p.evaluate(`document.querySelector('#start-from-message').hidden`), false, 'a message on the record still starts one');
+    assert.notEqual(await dashed(p, '#source-body'), 'dashed');
+    await closeReader(p);
+    const whisperId = await personWhispers('whispers-reader-whisper', 'Is the venue booked?');
+    const answered = await seedMessage(control, { method: 'agent_message', operation_id: 'whispers-reader-answer', body: 'Booked for the fourth.', reply_to: whisperId, addressees: [facts.actor], whisper: true });
     await openCard(p, whisperId, 'Is the venue booked?');
     assert.equal(await p.evaluate(`document.querySelector('#start-from-message').hidden`), false, 'a person\'s whisper counts as their Tell');
     assert.equal(await dashed(p, '#source-body'), 'dashed', 'the whisper read in the Reader carries the same line');
     await closeReader(p);
     await openCard(p, answered.result.message_id, 'Booked for the fourth.');
     assert.equal(await p.evaluate(`document.querySelector('#start-from-message').hidden`), true, 'an agent\'s whisper only answers');
+    assert.equal(await dashed(p, '#source-body'), 'dashed', 'the agent’s reply is private too');
     await closeReader(p);
-    await p.open(1);
-    assert.equal(await p.evaluate(`document.querySelector('#start-from-message').hidden`), false, 'a message on the record still starts one');
-    assert.notEqual(await dashed(p, '#source-body'), 'dashed');
+    await openOriginal(p);
+    assert.equal(await p.evaluate(`document.querySelector('#start-from-message').hidden`), false, 'the public action returns after the private answer');
+    assert.notEqual(await dashed(p, '#source-body'), 'dashed', 'the public source has no private border');
+    await closeReader(p);
     assert.deepEqual(p.errors, []);
   });
 
@@ -137,7 +272,7 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     const p = await page('whispers-answer', null, true);
     await until(async () => (await cardShown(p, whisperId))?.wait, 'the whisper waits for its answer');
     const before = await shared();
-    const answered = await control({ method: 'agent_message', operation_id: 'whispers-answer', body: 'Firm: the fourth.', reply_to: whisperId, addressees: [facts.actor], whisper: true });
+    const answered = await seedMessage(control, { method: 'agent_message', operation_id: 'whispers-answer', body: 'Firm: the fourth.', reply_to: whisperId, addressees: [facts.actor], whisper: true });
     const answer = answered.result.message_id;
     const shown = await until(async () => { const c = await cardShown(p, answer); return c?.label && c; }, 'the answer arrives as it is sent');
     assert.deepEqual([shown.whisper, shown.label, shown.wait, shown.line], [true, ' · whisper to you', null, 'dashed']);
@@ -149,7 +284,7 @@ export async function whispersChecks({ check, page, until, control, view, facts,
 
   await check('whispers a second name pauses sending while the choice stays private', async () => {
     const second = 'fixture-planning-agent';
-    await control({ method: 'agent_message', operation_id: 'whispers-second-joins', body: 'Joining to plan.', sender: second, join: true, whole_topic: true });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'whispers-second-joins', body: 'Joining to plan.', sender: second, join: true, whole_topic: true });
     const p = await page('whispers-second', null, true); await p.open(1);
     await replace(p, 'Who has the launch copy?');
     await addressTo(p, agent);
@@ -169,20 +304,13 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     assert.deepEqual(p.errors, []);
   });
 
-  await check('whispers New message names nobody, then one agent, and stays a Tell until Whisper is pressed', async () => {
+  await check('whispers New message starts unnamed, asks a named agent and offers Tell and Whisper', async () => {
     const p = await page('whispers-new', null, true);
     await p.evaluate('document.querySelector("#inline-composer").scrollIntoView({block:"center"})');
     await until(async () => (await choice(p, '#inline-intent-row')).tell === 'checked', 'New message offers its choice');
-    assert.deepEqual(await choice(p, '#inline-intent-row'), { whisper: 'disabled', tell: 'checked', ask: 'disabled' });
-    assert.match(await line(p, '#inline-who-sentence'), /It goes to no one by name\.$/);
+    await checkIntent(p, 'Send', 'inline-');
     await addressTo(p, agent, '#inline-recipient-input', '#inline-recipient-chips');
-    assert.deepEqual(await choice(p, '#inline-intent-row'), { whisper: '', tell: 'checked', ask: '' }, 'a new message to one agent is a Tell');
-    assert.match(await line(p, '#inline-who-sentence'), /^Everyone in this topic will see this\./);
-    assert.equal(await word(p, '#inline-send'), 'Tell');
-    await chooseWhisper(p, '#inline-intent-row');
-    assert.match(await line(p, '#inline-who-sentence'), new RegExp(`^Only you and ${agent} will see this\\.`));
-    assert.equal(await word(p, '#inline-send'), 'Whisper');
-    assert.equal(await dashed(p, '#inline-writing-body'), 'dashed');
+    await cycleChoices(p, 'inline-');
     await shot(p, 'whispers-new-message');
     assert.deepEqual(p.errors, []);
   });
@@ -245,7 +373,7 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     const where = width ? `${width}px` : 'laptop';
     await check(`whispers a whisper replying to an ask ends Waiting on you and one replying to nothing does not, at ${where}`, async () => {
       const words = `Can we ship on the fourth (${where})?`;
-      const asked = await control({ method: 'agent_message', operation_id: `whispers-ask-${where}`, body: words, addressees: [facts.actor], intent: 'ask' });
+      const asked = await seedAsk(control, { operation_id: `whispers-ask-${where}`, body: words }, facts.actor, ['Yes', 'No']);
       const ask = asked.result.message_id;
       const p = await page(`whispers-ask-${where}`, null, true);
       if (width) await p.send('Emulation.setDeviceMetricsOverride', { width, height: 760, deviceScaleFactor: 2, mobile: true });

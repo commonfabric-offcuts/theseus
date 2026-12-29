@@ -53,7 +53,7 @@ try {
       reducedMotion: 'reduce', hasTouch: width === 390 });
     if (group) await context.addInitScript(({ actor, instance }) => {
       const key = 'aim-next.outline-open.' + JSON.stringify([instance, actor]);
-      localStorage.setItem(key, JSON.stringify({ w1: true }));
+      sessionStorage.setItem(key, JSON.stringify({ w1: true }));
     }, { actor: facts.actor, instance: facts.instance_id });
     page = await context.newPage();
     if (group) {

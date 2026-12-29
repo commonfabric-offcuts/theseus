@@ -188,19 +188,19 @@ try {
           topic_id: conversation.topic_id, body: question, sender: agent, whole_topic: true,
           post_args: { addressees: [actor], intent: 'ask', go_ahead: false,
             ask_wait: { root_id: null, cover_revision: 0, questions: [{
-              actor_id: actor, text: question, options: [], default: null, reason: 'An open-ended fixture question.',
+              actor_id: actor, text: question, options: ['Yes', 'No'], default: 'Yes', reason: null,
             }] } } });
         assert.equal(sent.status, 'committed');
         try {
           await page.waitForFunction(id => document.querySelector(`.ol-outcome[data-workspace-id="${id}"] .ol-conversation-control`)
-            ?.getAttribute('aria-label') === `${id}, its page, 1 waiting on you`, workspace);
+            ?.getAttribute('aria-label') === `${id}, its page, 1 Ask waiting on you`, workspace);
         } catch (error) {
           const topic = (await view('workspace_topics', { workspace_id: workspace, build: false, limit: 20 })).conversation_topic;
           console.error({ engine, width, label: await chat.getAttribute('aria-label'), unread: topic.unread,
             waitCounts: topic.wait_counts, asks: topic.asks, errors });
           throw error;
         }
-        assert.equal(await chat.locator('.ol-conversation-waiting').textContent(), '1');
+        assert.equal(await chat.locator('.ol-conversation-waiting').textContent(), 'Ask');
         assert.equal(await page.evaluate(() => window.footerDocument), documentId);
         await header.screenshot({ path: `${evidence}/${engine}-${width}-waiting.png` });
 

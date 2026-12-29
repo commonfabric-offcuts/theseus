@@ -16,6 +16,17 @@ export function outlineSnapshotKey(bootstrap, marker) {
   return JSON.stringify([...values, bootstrap.outline_session ?? null, marker?.value ?? null]);
 }
 
+// A release can change the list version between a press and its arrival.
+// Only identify the tab here. Restoring rows still requires every check below.
+export function savedOutlineKey(storage) {
+  try {
+    const raw = storage?.getItem(storageKey);
+    if (!raw || raw.length > maxUnits) return null;
+    const saved = JSON.parse(raw);
+    return typeof saved?.key === 'string' && Array.isArray(saved.topics) ? saved.key : null;
+  } catch { return null; }
+}
+
 export function clearOutlineSnapshot(storage) {
   try { storage?.removeItem(storageKey); } catch { /* no accessible tab storage */ }
 }

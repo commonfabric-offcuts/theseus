@@ -162,7 +162,7 @@ export async function coverChecks783({ check, until, view, control, shot, facts,
   }
   await check(names783.at(-1),async()=>{
     const topic='cover783-build-controls',ids=await make(topic,false);
-    for(const phase of ['original','flat','wrong-order','wrong-background','outer-shadow','restored']) {
+    for(const phase of ['original','flat','wrong-order','wrong-background','wrong-border','outer-shadow','restored']) {
       const receipt=await control({method:'item_783_runtime',phase});
       observations.push({name:'783 coherent Build',...receipt});
       if(['original','flat'].includes(phase)) {

@@ -125,9 +125,12 @@ async function run(width, look, touch = false) {
     log.served = await verifyPencilBuild(page, build);
     log.start = await order();
     assert.equal(await harbor.getAttribute('data-dot'), 'waiting');
-    assert.match(await harbor.getAttribute('aria-label'), /Harbor cleanup.*waiting on you/);
+    assert.equal(await harbor.getAttribute('aria-label'), 'Harbor cleanup · 1 new · 1 Ask waiting on you');
     if (touch) {
       await harbor.tap();
+      // A plain tap navigates to the outcome and closes the drawer.
+      await page.waitForURL(url => url.searchParams.get('topic') !== 'school');
+      await ready();
       assert.deepEqual(await selected(), ['park-2']);
       if (engine === 'chromium') {
         const client = await page.context().newCDPSession(page);
@@ -144,6 +147,8 @@ async function run(width, look, touch = false) {
         log.hold = 'dispatched pointer events';
       }
       await frames(page);
+      assert.deepEqual(await selected(), ['park-2']);
+      await page.getByRole('menuitem', { name: 'Show in rail' }).tap();
       assert.deepEqual((await selected()).sort(), ['park-2', 'park-3']);
       assert.deepEqual(await order(), log.start);
       assert.equal(await tip.isVisible(), false);
@@ -188,7 +193,7 @@ async function run(width, look, touch = false) {
       return;
     }
     assert.ok(log.delay >= 1490 && log.delay < 3000, String(log.delay));
-    assert.equal(log.title, 'Harbor cleanup');
+    assert.equal(log.title, 'Harbor cleanup · 1 Ask waiting on you');
     await page.keyboard.press('Escape');
     assert.equal(await tip.isVisible(), false);
     await ready(); // Escape also closes the phone drawer.
@@ -205,7 +210,7 @@ async function run(width, look, touch = false) {
     await school.focus();
     await page.keyboard.press('ArrowUp');
     assert.equal(await tip.isVisible(), true);
-    assert.equal(await tip.textContent(), 'Harbor cleanup');
+    assert.equal(await tip.textContent(), 'Harbor cleanup · 1 Ask waiting on you');
     assert.deepEqual(await selected(), initial);
     await dim(harbor);
     await checkDim('park-2', true);
@@ -298,7 +303,7 @@ async function run(width, look, touch = false) {
     await school.click();
     await page.keyboard.press(index < target ? 'ArrowUp' : 'ArrowDown');
     await tip.waitFor();
-    assert.equal(await tip.textContent(), 'Harbor cleanup');
+    assert.equal(await tip.textContent(), 'Harbor cleanup · 1 Ask waiting on you');
     assert.deepEqual(await selected(), initial);
   } catch (e) {
     log.failure = e.stack;

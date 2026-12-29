@@ -4,8 +4,10 @@ import { readFileSync } from 'node:fs';
 import { renderer799 } from './fixtures/renderer799.mjs';
 import { ArchiveShelf } from '../web/archive-shelf.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
+import { TopicViews } from '../web/topic-views.mjs';
 import { arrangeStacks, shownStacks } from '../web/reply-stacks.mjs';
 import { glyph } from '../web/glyphs.mjs';
+import { ARCHIVE_DOSSIER, bringBackLabel } from '../web/stack-menu-items.mjs';
 import { approved, signature } from './menu_glyphs.mjs';
 
 const drawing = node => signature(node.getAttribute('viewBox'), node.children.map(path => [path.tag, Object.entries(path.attributes)]));
@@ -19,6 +21,35 @@ function page(below = false) {
   const tools = state.sections.get('a').querySelector('.stack-tools');
   return { ...r, state, tools, doc: r.list.ownerDocument };
 }
+
+test('a touch keeps the same dossier header focused until its tool can receive the click', () => {
+  const { doc, tools } = page(true);
+  let touch = false;
+  doc.documentElement = { hasAttribute: name => name === 'data-touch-card-tools' && touch };
+  const section = tools.parentElement, header = section.querySelector('.stack-head');
+  const archive = tools.querySelector('[data-tool=archive]'), menu = tools.querySelector('[data-tool=menu]');
+  const press = (target, button = 0) => {
+    let prevented = false;
+    tools.listeners.mousedown({ target, button, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  header.focus();
+  assert.equal(press(menu), false, 'mouse follows normal focus rules');
+  touch = true;
+  assert.equal(press(menu, 2), false, 'a secondary press leaves focus alone');
+  assert.equal(press(menu), true);
+  assert.equal(press(archive.firstElementChild), true, 'the Bring back glyph is inside the button');
+  menu.focus();
+  assert.equal(press(archive), true, 'toolbar focus alone also reveals the controls');
+  const editor = doc.createElement('textarea');
+  section.append(editor);
+  editor.focus();
+  assert.equal(press(archive), false, 'an ordinary editor can still blur');
+  const elsewhere = doc.createElement('span');
+  elsewhere.className = 'stack-head';
+  elsewhere.focus();
+  assert.equal(press(menu), false, 'a different dossier does not hold focus');
+});
 
 test('854 the last dossier title tool closes the whole dossier into the Dock', () => {
   for (const below of [false, true]) {
@@ -42,7 +73,7 @@ test('854 the last dossier title tool closes the whole dossier into the Dock', (
 
 test('601 desktop and phone menus name Archive or Bring back and retain their actual archive action', () => {
   for (const below of [false, true]) {
-    const f = page(below), calls = [], expected = below ? 'Bring back' : 'Archive';
+    const f = page(below), calls = [], expected = below ? 'Bring back dossier' : 'Archive dossier';
     const feed = { list: f.list, state: f.state, undos: [], actsOf: () => ({}),
       entryFor: id => [...f.list.descendants()].find(node => node.dataset.id === id),
       setAside: (stack, next) => calls.push([stack.id, next]) };
@@ -240,18 +271,253 @@ test('a refused feed Archive restores both the original focus and current row wh
   assert.deepEqual(current, ['next', 'first', 'next']);
 });
 
-test('601 actual Reader paint names Archive and Bring back with the exact message count', () => {
+test('601 actual Reader paint names Archive and Bring back with the exact message count', async () => {
   const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
   const body = app.match(/function paintReaderAside\(\) \{([\s\S]*?)\n\}/)[1];
-  for (const [below, count] of [[false, 1], [false, 3], [true, 2]]) {
+  for (const [below, count, expected] of [
+    [false, 1, 'Archive dossier'],
+    [false, null, 'Archive dossier'],
+    [true, 2, 'Bring back: 2 messages'],
+    [true, null, 'Bring back dossier'],
+  ]) {
     const f = page(below), button = f.doc.createElement('button'), number = f.doc.createElement('span'); number.className = 'aside-count'; button.append(number);
-    const paint = new Function('$', 'readerAside', body);
-    paint(() => button, () => ({ below, count }));
-    const expected = `${below ? 'Bring back' : 'Archive'}: ${count} ${count === 1 ? 'message' : 'messages'}`;
-    assert.equal(button.getAttribute('aria-label'), expected); assert.equal(button.getAttribute('aria-label'), expected);
-    assert.equal(number.textContent, String(count)); assert.equal(button.getAttribute('aria-pressed'), String(below));
-    paint(() => button, () => null); assert.equal(button.hidden, true);
+    const label = f.doc.createElement('small'), get = id => id === 'reader-closed' ? label : button;
+    const item = () => offer && ({ stack_position: { root_id: 'root' } });
+    const view = { enabled: true, placement: root => root === 'root' && below ? 'closed' : 'open' };
+    let held = false, release, offer = { below, count };
+    const over = new Promise(resolve => { release = resolve; });
+    const pressHold = { within: () => held, over: () => over };
+    const paint = new Function('$', 'readerAside', 'readerFeedItem', 'singleDossier', 'ARCHIVE_DOSSIER', 'bringBackLabel', 'pressHold',
+      `let readerAsideDeferred = false, retired = null; return function paintReaderAside() { ${body} }`)(
+      get, () => offer, item, view, ARCHIVE_DOSSIER, bringBackLabel, pressHold);
+    paint();
+    assert.equal(label.hidden, !below);
+    assert.equal(button.getAttribute('aria-label'), expected);
+    assert.equal(number.textContent, below && count !== null ? String(count) : '');
+    assert.equal(button.getAttribute('aria-pressed'), String(below));
+    assert.equal(number.hidden, !below || count === null);
+    if (below && count) {
+      held = true;
+      offer = { below, count: null };
+      paint();
+      held = false;
+      paint();
+      assert.deepEqual([number.hidden, number.textContent], [false, '2'], 'preserve the badge through pointerup');
+      release();
+      await over;
+      assert.deepEqual([number.hidden, number.textContent], [true, ''], 'clear the unproved number after click');
+    }
+    offer = null;
+    paint();
+    assert.equal(button.hidden, true);
+    assert.equal(label.hidden, true);
   }
+});
+
+test('1966 a mounted reply can disprove a smaller total but cannot supply one', () => {
+  const f = page(true);
+  let total;
+  const feed = { list: f.list, state: f.state, undos: [], actsOf: () => ({}),
+    messages: () => f.messages, dossierCount: () => total,
+    entryFor: id => [...f.list.descendants()].find(node => node.dataset.id === id) };
+  for (const [given, expected] of [[null, null], [1, null], [2, 2], [30, 30]]) {
+    total = given;
+    const offer = StackFeed.prototype.asideOffer.call(feed, 'b');
+    assert.equal(offer.below, true);
+    assert.equal(offer.count, expected);
+    const menu = StackFeed.prototype.menuItems.call(feed, f.messages.get('a'));
+    assert.equal(menu.first.find(item => item.key === 'aside').label, bringBackLabel(expected));
+  }
+});
+
+test('601 only Bring back can show a count and the control drops an unproved count', () => {
+  const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const body = app.match(/function currentDossierActionCount\(position\) \{([\s\S]*?)\n\}/)[1];
+  const getCount = new Function('position', 'authorityReviewPending', 'freshness', 'views', body);
+  const views = { confirmedArchiveCount: position => position.member_count ?? null };
+  const freshness = { dirty: new Map(), hasUnclassifiedContent: () => false };
+  const position = { root_id: 'a', at: { acts: 2 } };
+  const count = (current = position) => getCount(current, () => false, freshness, views);
+  assert.equal(count({ ...position, member_count: 19 }), null);
+  assert.equal(count({ ...position, below: true, member_count: 19 }), 19);
+  assert.equal(count({ ...position, below: true }), null);
+  freshness.dirty.set('removal:reply', 5);
+  assert.equal(count(), null);
+  assert.equal(count({ ...position, below: true, member_count: 19 }), null);
+});
+
+function archivedRootPage(count, latest, acts = 1, commit = 1) {
+  return { instance_id: 'i', commit_seq: commit, relevant_versions: { topic: 1 }, next_cursor: null,
+    items: [{ id: 'root', topic_id: 't', seq: 1, body: 'Original', author_id: 'other',
+      stack_position: { root_id: 'root', below: true, member_count: count, at: { acts, messages: latest } } }] };
+}
+
+for (const latest of [2, 3]) {
+  test('601 a newer snapshot can retire a count before the removal notification, clock ' + latest, async () => {
+    const views = new TopicViews({ instanceId: 'i', topicId: 't' });
+    const admit = (page, windowReadStart = views.windowKnowledge) => views.messagesPage(page, {
+      anchored: true, cursor: 5, windowReadStart,
+    });
+    const count = () => views.confirmedArchiveCount(views.messages.get('root').stack_position);
+    assert.equal(admit(archivedRootPage(3, 3, 1, 10)), true);
+    assert.equal(count(), 3);
+    let release;
+    const stale = archivedRootPage(3, 3, 1, 10);
+    const reading = views.readPositions(() => new Promise(resolve => { release = resolve; }));
+    const start = views.windowKnowledge;
+    assert.equal(admit(archivedRootPage(2, latest, 1, 11), start), true);
+    assert.equal(count(), latest === 3 ? 2 : null, 'ordering can retain a position without retaining its count');
+    assert.equal(admit(stale, start), true);
+    assert.notEqual(count(), 3, 'the delayed older snapshot cannot certify three');
+    release({ instance_id: 'i', topic_id: 't', items: [{ message_id: 'root', stack_position: archivedRootPage(3, 3).items[0].stack_position }] });
+    await reading;
+    assert.notEqual(count(), 3, 'the delayed positions answer cannot certify three either');
+    assert.equal(admit(archivedRootPage(2, latest, 2, 12)), true);
+    assert.equal(count(), 2);
+  });
+}
+
+test('601 a sparse reply page can retire the count on its already loaded root', () => {
+  const views = new TopicViews({ instanceId: 'i', topicId: 't' });
+  const admit = page => views.messagesPage(page, {
+    anchored: true, sparse: true, cursor: 5, windowReadStart: views.windowKnowledge,
+  });
+  assert.equal(admit(archivedRootPage(3, 3, 1, 10)), true);
+  const rootCount = () => views.confirmedArchiveCount(views.messages.get('root').stack_position);
+  assert.equal(rootCount(), 3);
+  const replyPage = archivedRootPage(2, 2, 1, 11);
+  Object.assign(replyPage.items[0], { id: 'reply', seq: 2, reply_to: 'root', body: 'Remaining reply' });
+  assert.equal(admit(replyPage), true);
+  assert.equal(views.messages.get('root').stack_position.at.messages, 3, 'the root keeps its ordering clock');
+  assert.equal(rootCount(), null);
+  assert.equal(views.confirmedArchiveCount(views.messages.get('reply').stack_position), 2);
+});
+
+for (const source of ['message page', 'positions read']) {
+  test('601 a delayed ' + source + ' can retire a count after an unrelated page lands', async () => {
+    const views = new TopicViews({ instanceId: 'i', topicId: 't' });
+    const admit = (page, start = views.windowKnowledge) => views.messagesPage(page, {
+      anchored: true, sparse: true, cursor: 5, windowReadStart: start,
+    });
+    const rootPosition = () => views.messages.get('root').stack_position;
+    const rootCount = () => views.confirmedArchiveCount(rootPosition());
+    assert.equal(admit(archivedRootPage(3, 3, 1, 10)), true);
+    assert.equal(admit(archivedRootPage(2, 2, 1, 9)), true);
+    assert.equal(rootCount(), 3, 'a snapshot older than the root proof cannot contradict it');
+    const start = views.windowKnowledge;
+    let release;
+    const reading = source === 'positions read' && views.readPositions(() => new Promise(resolve => { release = resolve; }));
+    const unrelated = archivedRootPage(1, 4, 1, 12);
+    Object.assign(unrelated.items[0], { id: 'unrelated', seq: 4, stack_position: { ...unrelated.items[0].stack_position, root_id: 'unrelated' } });
+    assert.equal(admit(unrelated), true);
+    assert.equal(rootCount(), 3);
+    const changed = archivedRootPage(2, 2, 1, 11);
+    if (reading) {
+      release({ instance_id: 'i', topic_id: 't', items: [{ message_id: 'root', stack_position: changed.items[0].stack_position }] });
+      await reading;
+    } else {
+      Object.assign(changed.items[0], { id: 'reply', seq: 2, reply_to: 'root', body: 'Remaining reply' });
+      assert.equal(admit(changed, start), true);
+      assert.equal(views.confirmedArchiveCount(views.messages.get('reply').stack_position), null);
+    }
+    assert.equal(rootPosition().at.messages, 3, 'the ordering clock stays put');
+    assert.equal(rootCount(), null, 'the count is unknown before an unsend notice or another read');
+    assert.equal(admit(archivedRootPage(2, 2, 2, 13)), true);
+    assert.equal(rootCount(), 2);
+  });
+}
+
+test('601 older pages on equal clocks leave the current count available', () => {
+  const views = new TopicViews({ instanceId: 'i', topicId: 't' });
+  const admit = page => views.messagesPage(page, {
+    anchored: true, sparse: true, cursor: 5, windowReadStart: views.windowKnowledge,
+  });
+  const count = id => views.confirmedArchiveCount(views.messages.get(id).stack_position);
+  assert.equal(admit(archivedRootPage(2, 3, 1, 10)), true);
+  assert.equal(count('root'), 2);
+  assert.equal(admit(archivedRootPage(3, 3, 1, 9)), true);
+  assert.equal(count('root'), 2, 'the root keeps its proof when an older page wins a display tie');
+  const replyPage = archivedRootPage(3, 3, 1, 9);
+  Object.assign(replyPage.items[0], { id: 'reply', seq: 3, reply_to: 'root', body: 'Latest reply' });
+  assert.equal(admit(replyPage), true);
+  assert.equal(count('root'), 2);
+  assert.equal(count('reply'), 2, 'the same proof can accompany another member of this dossier');
+  views.learnRemoval('off-page', { kind: 'unsent' });
+  assert.equal(admit(archivedRootPage(3, 3, 1, 9)), true);
+  assert.equal(count('root'), null, 'an older page cannot carry proof retired by an unsend notice');
+});
+
+test('601 a page cannot prove an old count by retaining its position after an off-page unsend', () => {
+  const views = new TopicViews({ instanceId: 'i', topicId: 't' });
+  const count = () => views.confirmedArchiveCount(views.messages.get('root').stack_position);
+  const admit = (page, windowReadStart = views.windowKnowledge) => views.messagesPage(page, {
+    anchored: true, cursor: 5, windowReadStart,
+  });
+  assert.equal(admit(archivedRootPage(3, 3)), true);
+  assert.equal(count(), 3);
+  const earlier = views.windowKnowledge;
+  views.learnRemoval('off-page', { kind: 'unsent' });
+  assert.equal(admit(archivedRootPage(2, 2)), true, 'the fresh page has a lower message clock');
+  assert.equal(views.messages.get('root').stack_position.at.messages, 3, 'position ordering retains the prior clock');
+  assert.equal(count(), null, 'the retained position does not prove three members');
+  assert.equal(admit(archivedRootPage(3, 3), earlier), true);
+  assert.equal(count(), null, 'an answer begun before unsend does not restore the count');
+  assert.equal(admit(archivedRootPage(2, 2, 2)), true);
+  assert.equal(count(), 2, 'a new accepted position can prove the new count');
+});
+
+test('1966 an expired changes cursor fences a pending count without dropping the position', () => {
+  const views = new TopicViews({ instanceId: 'i', topicId: 't' });
+  const position = () => views.messages.get('root').stack_position;
+  const admit = (count, start) => views.messagesPage(archivedRootPage(count, 3), { anchored: true, cursor: 5, windowReadStart: start });
+  const before = views.windowKnowledge;
+  admit(3, before);
+  assert.equal(views.confirmedArchiveCount(position()), 3);
+  views.forgetArchiveCounts();
+  assert.equal(views.confirmedArchiveCount(position()), null);
+  admit(3, before);
+  assert.equal(position().below, true);
+  assert.equal(views.confirmedArchiveCount(position()), null);
+  admit(2, views.windowKnowledge);
+  assert.equal(views.confirmedArchiveCount(position()), 2);
+});
+
+test('601 starred history cannot prove a count from a request begun before an off-page unsend', async () => {
+  const views = new TopicViews({ instanceId: 'i', topicId: 't' });
+  views.olderCursor = 10;
+  views.starsLoaded = true;
+  views.starRoots.add('root');
+  let release;
+  const loading = views.readStarred(() => new Promise(resolve => { release = resolve; }), () => true);
+  views.learnRemoval('off-page', { kind: 'unsent' });
+  release(archivedRootPage(3, 3));
+  assert.equal(await loading, true);
+  const position = views.messages.get('root').stack_position;
+  assert.equal(position.member_count, 3, 'history still admits the real response');
+  assert.equal(views.confirmedArchiveCount(position), null);
+});
+
+test('601 a send receipt can place the message without proving the archived count', () => {
+  const views = new TopicViews({ instanceId: 'i', topicId: 't', reader: 'owner' });
+  assert.equal(views.messagesPage(archivedRootPage(3, 3), { initial: true, windowReadStart: 0 }), true);
+  const receiptPage = { ...archivedRootPage(4, 4), commit_seq: 4, membership_revision: 0, previous: { id: 'root', seq: 1 } };
+  Object.assign(receiptPage.items[0], { id: 'sent', seq: 4, reply_to: 'root', author_id: 'owner', body: 'My reply' });
+  views.learnRemoval('off-page', { kind: 'unsent' });
+  assert.equal(views.placeSentMessage(receiptPage, { message_id: 'sent', seq: 4 }), true);
+  assert.equal(views.confirmedArchiveCount(views.messages.get('sent').stack_position), null);
+});
+
+test('601 a split learned with no resident cards fences a delayed archived page', async () => {
+  const views = new TopicViews({ instanceId: 'i', topicId: 't' });
+  const earlier = views.windowKnowledge;
+  assert.equal(await views.readActs(8, () => assert.fail('an empty view needs no acts read'), () => true), true);
+  const admit = (page, windowReadStart = views.windowKnowledge) =>
+    views.messagesPage(page, { anchored: true, cursor: 10, windowReadStart });
+  assert.equal(admit(archivedRootPage(2, 2, 7), earlier), true);
+  const count = () => views.confirmedArchiveCount(views.messages.get('root').stack_position);
+  assert.equal(count(), null);
+  assert.equal(admit(archivedRootPage(1, 1, 8)), true);
+  assert.equal(count(), 1);
 });
 
 test('328 rail Undo of Bring back uses its receipt revision and says Archived', async () => {

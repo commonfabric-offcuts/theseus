@@ -3,7 +3,7 @@ import { sent } from './quick-create.mjs';
 import { routeHref } from './topic-navigation.mjs';
 import { same } from './cleanup.mjs';
 
-const AGAIN = ' Choose Send to try the same post again.';
+const AGAIN = ' Choose Retry send to try the same post again.';
 const sourceWriting = ({ body, attachments, quotes, addressees, intent, whisper, pencil_destination, mention_exclusions }) =>
   ({ body, attachments, quotes, addressees, intent: intent ?? null, whisper: whisper ?? null,
     ...(pencil_destination ? { pencil_destination, mention_exclusions: mention_exclusions ?? null } : {}) });

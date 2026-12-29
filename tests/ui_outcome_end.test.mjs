@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installDocument } from './targets-dom.mjs';
 import { ACTS, BRING_BACK_TITLE, bringBackName, endedRowWords, keptLine, paintKeptLine, sendEnd } from '../web/outcome-end.mjs';
+import { paintStanding, paintStandingFailed } from '../web/outcome-light.mjs';
 
 const NOV_15 = new Date(2026, 10, 15, 21, 40).getTime();
 const drain = () => new Promise(resolve => setImmediate(resolve));
@@ -47,4 +48,50 @@ test('a topic\'s header line shows while its outcome is archived or completed, w
   assert.equal(button.textContent, 'Bring back');
   fail = false; button.click(); await drain();
   assert.equal(host.querySelector('.notice'), null, 'the old refusal goes with the next press');
+});
+
+test('the owner’s compact ended line keeps the pressed node, latest handler, speech and busy state across light refreshes', t => {
+  const host = installDocument(t).host();
+  for (const kind of ['archived', 'completed']) {
+    const answer = { light: { light: kind === 'completed' ? 'done' : 'quiet', short: { kind, ms: NOV_15 } },
+      lead: { kind, by: 'tony', ms: NOV_15 } };
+    let presses = 0;
+    const paint = (bringBack, bringingBack = false) => paintStanding(host, answer, { compact: true, bringBack, bringingBack });
+    paint(() => assert.fail('stale callback'));
+    const back = host.querySelector('[data-key="bring-back"]');
+    assert.equal(back.dataset.hold, 'bring-back');
+    back.focus();
+    paint(() => presses++);
+    assert.equal(host.querySelector('[data-hold="bring-back"]'), back);
+    assert.equal(document.activeElement, back);
+    assert.equal(host.querySelectorAll('button').length, 1);
+    const summary = host.querySelector('.end-summary');
+    assert.equal(summary.getAttribute('aria-hidden'), 'true');
+    assert.equal(summary.dataset.words, kind === 'completed' ? 'Completed · Nov 15' : 'Archived · Nov 15');
+    assert.match(host.textContent, new RegExp('tony ' + kind + ' it Bring back'));
+    back.click();
+    assert.equal(back.textContent, 'Bringing back…');
+    paint(() => presses++, true);
+    assert.equal(back.getAttribute('aria-disabled'), 'true');
+    back.click();
+    assert.equal(presses, 1);
+    paint(null);
+    assert.equal(host.querySelector('[data-hold="bring-back"]'), null);
+    assert.equal(host.hasAttribute('data-standing-row'), false);
+  }
+});
+
+test('an unreadable bench light offers a retry instead of a stale owner action, then restores focus', t => {
+  const host = installDocument(t).host();
+  const answer = { light: { light: 'quiet', short: { kind: 'archived', ms: NOV_15 } }, lead: { kind: 'archived', by: 'tony', ms: NOV_15 } };
+  const paint = () => paintStanding(host, answer, { compact: true, bringBack() {} });
+  paint();
+  paintStandingFailed(host, paint, true);
+  assert.equal(host.dataset.standingRow, 'retry');
+  assert.equal(host.querySelector('[data-hold="bring-back"]'), null);
+  const retry = host.querySelector('[data-hold="retry"]');
+  retry.focus();
+  retry.click();
+  assert.equal(host.dataset.standingRow, 'archived');
+  assert.equal(document.activeElement, host.querySelector('[data-key="bring-back"]'));
 });

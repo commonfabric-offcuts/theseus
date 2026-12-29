@@ -10,7 +10,9 @@
   :is(dialog.composer-home[open]:not(.notebook-mode), dialog.composer-home:not([open]):not(.notebook-mode), dialog#reader[open] #reader-composer, .card-reply-composer, dialog.card-redesign[open]){
     --panel:#000;--paper:#000;--ink:#e3eae7;--muted:#97a6a3;--line:#2b3436;--soft:#18241f;--accent:#5fae96;--focus:#5fae96;
     --sheet-hair:#2b3436;--sheet-quiet:#97a6a3;
-    color:var(--ink);color-scheme:dark}
+    color:var(--ink);color-scheme:dark;
+    &:where(:root:not([data-look=black]) *){--warn:#e8c67f;--warn-bg:#3d3420}
+  }
   dialog.composer-home[open]:not(.notebook-mode){--row-hover:#252e30;background:#000}
   :is(dialog#reader[open] #reader-composer, .card-reply-composer){background:#000}
   :is(dialog.composer-home[open]:not(.notebook-mode), dialog.composer-home:not([open]):not(.notebook-mode), dialog#reader[open] #reader-composer, .card-reply-composer) :is(textarea, input)::placeholder{color:#7d8b89}

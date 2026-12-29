@@ -24,7 +24,7 @@ try {
   context=await playwright.chromium.launchPersistentContext(profile,{headless:true,executablePath:process.env.AIM_CHROME,viewport:{width:1280,height:1000}});
   browser=context.browser();for(const row of ps())if(row.command.includes(profile))owned.add(row.pid);children(owned);
   assert.ok(owned.size,'owned Chrome identity');
-  await context.addInitScript(({instance,actor})=>{localStorage.setItem('theseus-look','bookends');localStorage.setItem('aim-next.outline-open.'+JSON.stringify([instance,actor]),JSON.stringify({w1:true}));window.hotkeyEvents=[];document.addEventListener('keydown',event=>{if(event.altKey&&/^Digit/.test(event.code))window.hotkeyEvents.push({code:event.code,key:event.key,trusted:event.isTrusted,target:event.target.id});},true);},{instance:facts.instance_id,actor:facts.actor});
+  await context.addInitScript(({instance,actor})=>{localStorage.setItem('theseus-look','bookends');sessionStorage.setItem('aim-next.outline-open.'+JSON.stringify([instance,actor]),JSON.stringify({w1:true}));window.hotkeyEvents=[];document.addEventListener('keydown',event=>{if(event.altKey&&/^Digit/.test(event.code))window.hotkeyEvents.push({code:event.code,key:event.key,trusted:event.isTrusted,target:event.target.id});},true);},{instance:facts.instance_id,actor:facts.actor});
   page=await context.newPage();page.setDefaultTimeout(9000);page.on('pageerror',error=>pageErrors.push(error.stack));
   await page.goto(origin+'/?topic=t1');await page.locator('body[data-ready=true]').waitFor();
   const sourceFiles=['rail-hotkeys.mjs','rails.mjs','outline-menus.mjs'];

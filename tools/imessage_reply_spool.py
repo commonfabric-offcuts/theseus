@@ -19,7 +19,7 @@ import uuid
 
 from aim_next.contract import _json
 from aim_next.delivery import _now_ms
-from aim_next.imessage_intake import GUID, check_guid, require
+from aim_next.imessage_intake import GUID, check_guid, require, valid_alias
 
 SPOOL = Path("/Users/Shared/TheseusMessages")
 LIMIT = 16_384
@@ -56,9 +56,9 @@ def _identity(info):
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
-def _record(raw, keys):
+def _record(raw, *shapes):
     value = json.loads(raw.decode("utf-8"))
-    require(isinstance(value, dict) and value.keys() == keys and _json(value).encode("utf-8") == raw)
+    require(isinstance(value, dict) and value.keys() in shapes and _json(value).encode("utf-8") == raw)
     return value
 
 
@@ -85,14 +85,14 @@ class Spool:
 
     @contextmanager
     def directory(self, name):
-        require(name in ("replies", "reply-acks"))
+        require(name in ("replies", "reply-acks", "candidates"))
         root = os.open(self.root, READ | os.O_DIRECTORY)
         try:
             _check(os.fstat(root), self.admin, self.group, 0o750)
             _no_acl(root)
             fd = os.open(name, READ | os.O_DIRECTORY, dir_fd=root)
             try:
-                _check(os.fstat(fd), self.reader if name == "replies" else self.host, self.group, 0o2750)
+                _check(os.fstat(fd), self.host if name == "reply-acks" else self.reader, self.group, 0o2750)
                 _no_acl(fd)
                 yield fd
             finally:
@@ -133,6 +133,37 @@ class Spool:
             identity = self._file(directory, guid + ".json", self.reader, LIMIT)
             return {"generation": generation, "identity": identity}
 
+    def generation(self):
+        """A committed reply outlives the event file, but never its consent."""
+        with self.directory("replies") as directory:
+            return self._lease(directory)
+
+    def candidate(self, directory, name, generation):
+        from tools.imessage_spool import HANDLES
+        require(re.fullmatch(r"[0-9a-f]{64}\.json", name) and self.generation() == generation)
+        identity = self._file(directory, name, self.reader, LIMIT)
+        data = self._read(directory, name, self.reader, LIMIT, identity)
+        item = _record(data, {"digest", "display_name", "first_seen_ms", "guid", "identifier", "members", "v"})
+        guid, identifier, members = item["guid"], item["identifier"], item["members"]
+        require(type(item["v"]) is int and item["v"] == 1 and _positive(item["first_seen_ms"])
+                and item["first_seen_ms"] <= _now_ms()
+                and (item["display_name"] is None or isinstance(item["display_name"], str))
+                and isinstance(guid, str) and re.fullmatch(r"(?:iMessage|any);\+;[!-~]{1,254}", guid)
+                and isinstance(identifier, str) and re.fullmatch(r"[!-~]{1,254}", identifier)
+                and isinstance(members, list) and len(members) >= 2
+                and all(isinstance(h, str) and len(h) <= 254 and HANDLES.fullmatch(h) for h in members)
+                and len(set(h.lower() for h in members)) == len(members) and members == sorted(members))
+        digest = hashlib.sha256("\n".join([guid, *members]).encode("ascii")).hexdigest()
+        require(digest == name[:-5] == item["digest"])
+
+        def check():
+            with self.directory("candidates") as current:
+                require(self._file(current, name, self.reader, LIMIT) == identity)
+            require(self.generation() == generation)
+
+        check()
+        return item, check
+
     def queued(self, directory):
         self._lease(directory)
         ids = []
@@ -140,9 +171,13 @@ class Spool:
             for i, entry in enumerate(entries):
                 require(i < 144)
                 if entry.name.endswith(".json") and GUID.fullmatch(entry.name[:-5]):
-                    ids.append(entry.name[:-5])
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue  # The reader consumed a completed receipt.
+                    ids.append((info.st_mtime_ns, info.st_ino, entry.name[:-5]))
         require(len(ids) <= 128)
-        return sorted(ids)
+        return [guid for _, _, guid in sorted(ids)]
 
     def payload(self, guid, stamp):
         check_guid(guid)
@@ -150,12 +185,16 @@ class Spool:
             require(self._lease(directory) == stamp["generation"])
             raw = self._read(directory, guid + ".json", self.reader, LIMIT, stamp["identity"])
         require(self.stamp(guid) == stamp)
-        event = _record(raw, {"v", "guid", "generation", "sent_ms", "alias", "text"})
+        direct = {"v", "guid", "generation", "sent_ms", "alias", "text"}
+        group = direct | {"from"}
+        event = _record(raw, direct, group)
         text = event["text"]
-        require(_positive(event["v"]) and event["v"] == 1 and event["guid"] == guid
+        require(type(event["v"]) is int and ((event["v"] == 1 and event.keys() == direct)
+                or (event["v"] == 2 and event.keys() == group and valid_alias(event["from"]))))
+        require(event["guid"] == guid
                 and _positive(event["generation"]) and event["generation"] == stamp["generation"]
                 and _positive(event["sent_ms"]) and 0 <= _now_ms() - event["sent_ms"] < DAY
-                and isinstance(event["alias"], str) and re.fullmatch("[a-z][a-z0-9-]{0,47}", event["alias"])
+                and valid_alias(event["alias"])
                 and isinstance(text, str) and text.strip() and "\x00" not in text and "\ufffc" not in text
                 and "file://" not in text.lower() and not text.lstrip().startswith(("/", "~/")))
         return event, hashlib.sha256(raw).hexdigest()

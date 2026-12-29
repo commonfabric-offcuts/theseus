@@ -18,6 +18,8 @@ class ReplyPathCase(ReaderCase):
                     addressees=addressees, **({"intent": "tell"} if addressees else {}))
         if opening is not None:
             args["opening"] = opening
+        elif actor == "agent-b":
+            args["reply_without_quote"] = "The reply addresses the complete request."
         self.committed(self.command("draft.save", args, target={"draft_id": "reply"},
                                     expected={"draft_revision": 0}, actor=actor))
         prepared = self.committed(self.command("submission.prepare", {
@@ -183,7 +185,7 @@ class ReplyRecordCase(ReaderCase):
                          "a reply reads the message it answers, and nothing older")
         self.assertEqual(unread(), 1)
         # Someone else's reply reads nothing for this reader.
-        other = post("agent-b", "agent-b answers", reply_to=first)
+        other = post("agent-b", "agent-b answers", reply_to=first, reply_without_quote="Answering the entire first post.")
         self.assertEqual(state(first), "pending")
         # A reply to a message already read settles nothing more.
         before = self.sql("SELECT max(seq) FROM changes")[0][0]
@@ -223,5 +225,6 @@ class ReplyRecordCase(ReaderCase):
     def test_an_agents_reply_leaves_its_work_to_acknowledge(self):
         # An agent's deliveries are the work it is woken for; it acknowledges each itself.
         asked = self.committed(self.command("message.post", {"body": "For the agent"}, target={"topic_id": "t1"}))["message_id"]
-        self.committed(self.command("message.post", {"body": "Answer", "reply_to": asked}, target={"topic_id": "t1"}, actor="agent-a"))
+        self.committed(self.command("message.post", {"body": "Answer", "reply_to": asked,
+                                                      "reply_without_quote": "Answering the whole request."}, target={"topic_id": "t1"}, actor="agent-a"))
         self.assertEqual(self.sql("SELECT state FROM deliveries WHERE message_id=? AND recipient_id='agent-a'", (asked,)), [("pending",)])

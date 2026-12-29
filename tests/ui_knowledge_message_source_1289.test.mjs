@@ -10,13 +10,13 @@ function editor(t, fact = null) {
   const create = doc.createElement;
   doc.createElement = tag => {
     const node = create(tag);
-    if (tag === 'dialog') node.showModal = () => {};
+    if (tag === 'dialog') node.showModal = () => { node.open = true; };
     return node;
   };
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const card = Object.assign(Object.create(TopicKnowledge.prototype), {
     doc, host, topic: { id: 't1', workspace_id: 'w1' }, active: () => true,
-    envelope: command => command,
+    pendingActions: new Map(), envelope: command => command,
     write: command => { writes.push(command); return new Promise(() => {}); },
     read: async (name, args) => {
       reads.push({ name, args });

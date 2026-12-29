@@ -4,6 +4,8 @@ import { withReaderArchive } from './fixtures/reader_archive.mjs';
 // subprocess, Core, HTTP, application server or native-input claim.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as rails from '../web/rails.mjs';
+import { instrument } from '../tools/release_speed_probe.mjs';
 import { OutlineRail, Opened } from '../web/outline-rail.mjs';
 import { sidebarInvalidation } from '../web/sidebar-refresh.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
@@ -76,12 +78,12 @@ function emit(target, type, options = {}) {
 
 const memory = () => {
   const values = new Map(), writes = [];
-  return { values, writes, getItem: key => values.get(key) ?? null, setItem(key, value) { values.set(key, value); writes.push([key, value]); } };
+  return { values, writes, get length() { return values.size; }, key: i => [...values.keys()][i], removeItem: key => values.delete(key), getItem: key => values.get(key) ?? null, setItem(key, value) { values.set(key, value); writes.push([key, value]); } };
 };
 const item = (id, extra = {}) => ({ id, title: 'Outcome ' + id, title_truncated: false, owner_id: 'reader', version: 1, unread: 2, addressed: 0, light: null, conversation_id: null, ...extra });
 const contexts = new WeakSet();
 
-async function fixture(t, { storage = memory(), monograms = null, actor = 'reader', instance = 'fixture-902', phone = false, here = 'w1', outcomes = null, topicRows = null, beforeTopics = null, navigationCurrent = null, openingTiming = null } = {}) {
+async function fixture(t, { storage = memory(), tabStorage = storage, navigation = 'reload', home = false, monograms = null, actor = 'reader', instance = 'fixture-902', phone = false, here = 'w1', outcomes = null, topicRows = null, beforeTopics = null, navigationCurrent = null, openingTiming = null } = {}) {
   if (!contexts.has(t)) {
     contexts.add(t);
     const previous = globalThis.document, listeners = new Set(book.listeners), scopes = new Map(book.scopes);
@@ -95,7 +97,7 @@ async function fixture(t, { storage = memory(), monograms = null, actor = 'reade
   doc.getElementById = id => [...doc.body.descendants()].find(node => node.id === id) ?? null;
   withReaderArchive(doc);
   doc.querySelector = selector => selector === '#main > .topic-header' ? null : doc.body.querySelector(selector);
-  doc.defaultView = { matchMedia: () => ({ matches: phone }), MutationObserver: class { observe() {} disconnect() {} } };
+  doc.defaultView = { performance: { getEntriesByType: () => [{ type: navigation }] }, matchMedia: () => ({ matches: phone }), MutationObserver: class { observe() {} disconnect() {} } };
   const create = doc.createElement('button'); create.id = 'new-message';
   for (const drawing of ['pencil', 'folder-plus']) {
     const svg = doc.createElement('svg');
@@ -140,7 +142,9 @@ async function fixture(t, { storage = memory(), monograms = null, actor = 'reade
     }
     assert.fail('Unexpected read: ' + name);
   };
-  const outline = new OutlineRail({ host, doc, storage, tabStorage: monograms?.tabStorage, read, open: (target, title) => { moves.push([target, title]); return true; } });
+  if (storage !== tabStorage)
+    await rails.importRailFolds?.({ localStorage: storage, sessionStorage: tabStorage }, { instance_id: instance, actor });
+  const outline = new OutlineRail({ host, doc, storage, tabStorage: monograms?.tabStorage ?? tabStorage, read, open: (target, title) => { moves.push([target, title]); return true; } });
   if (monograms) outline.list.before = node => host.insertBefore(node, outline.list);
   const handles = id => ({ bootstrap: { instance_id: instance, actor }, workspaceId: id, workspaceTitle: 'Outcome ' + id,
     route: { kind: 'workspace', id }, navigationCurrent, view: read, api: { command() { assert.fail('Disclosure sent a command'); } } });
@@ -158,7 +162,11 @@ async function fixture(t, { storage = memory(), monograms = null, actor = 'reade
     if (openingTiming) outline.startStars(next);
     await flush();
   };
-  if (monograms?.home) {
+  if (home) {
+    const nav = doc.createElement('nav'); nav.id = 'outcome-navigation'; doc.body.append(nav);
+    outline.begin(false);
+    outline.ready({ ...handles(null), route: { kind: 'root' }, homeOutcomes: { host: nav } });
+  } else if (monograms?.home) {
     outline.begin(false);
     outline.ready({ ...handles(null), route: { kind: 'root' } });
   } else if (!openingTiming) await arrive(here);
@@ -480,7 +488,7 @@ test('921 legacy choices migrate without reserving an outcome id for the all-ope
   assert.equal(all.isOpen('new'), true); assert.equal(all.isOpen('every'), false);
 });
 
-test('921 failed local saves remain on the page and merge other-tab choices when storage recovers', () => {
+test('921 failed tab saves remain on the page and merge same-tab choices when storage recovers', () => {
   const storage = memory(), save = storage.setItem; let full = false;
   storage.setItem = (key, value) => { if (full) throw Error('full'); save(key, value); };
   const a = new Opened(storage, 'outline'), b = new Opened(storage, 'outline');
@@ -776,7 +784,7 @@ test('902 a refused topic read keeps the disclosed outcome and exposes the exist
 
 test('944 desktop balloon navigation, topic arrival and reconstruction preserve manual disclosure', async t => {
   const storage = memory(), f = await fixture(t, { storage });
-  assert.deepEqual(['w1','w2','w3'].map(id=>f.outcome(id).topics.hidden), [true,true,true], 'desktop outcomes without a choice start folded');
+  assert.deepEqual(['w1','w2','w3'].map(id=>f.outcome(id).topics.hidden), [true,true,true], 'desktop reload without a choice stays folded');
   assert.equal(storage.writes.length, 0, 'initial arrival writes no disclosure');
   f.click(f.outcome('w2').disclosure); await f.flush();
   const before = storage.writes.length;
@@ -1276,4 +1284,138 @@ test('1626 Waiting follows private totals even when no active outcomes are liste
   outline.setFilter(null);
   assert.equal(outline.empty.hidden,false);
   assert.equal(outline.empty.textContent,'No outcomes are available yet.');
+});
+
+test('2055 two tabs retain independent outcomes, folders, topic folds and scroll across two returns', async t => {
+  const storage = memory(), a = memory(), b = memory();
+  const scope = JSON.stringify(['fixture-902', 'reader']);
+  storage.setItem('aim-next.outline-open.' + scope, JSON.stringify({ every: true, marks: {} }));
+  storage.setItem('aim-next.folder-open.' + scope, '{"old":true}');
+  const first = await fixture(t, { storage, tabStorage: a, navigation: 'navigate' });
+  const device = [...storage.values];
+  const second = await fixture(t, { storage, tabStorage: b, navigation: 'navigate', here: 'w2' });
+  const visible = f => ['w1', 'w2', 'w3'].filter(id => !f.outcome(id).topics.hidden);
+  assert.deepEqual(visible(first), ['w1', 'w2', 'w3']);
+  assert.deepEqual(visible(second), ['w2']);
+  assert.equal(first.outline.folderOpened.isOpen('old'), true);
+  assert.equal(second.outline.folderOpened.isOpen('old'), false);
+  const scrollport = second.outline.host.closest('.rail');
+  scrollport.scrollTop = 147;
+  second.outline.folderOpened.set('folder', true);
+  second.outcome('w2').rail.keep('done', true);
+  second.outcome('w2').fold.writeStored(true);
+  const saved = [...b.values];
+  for (let round = 0; round < 2; round++) {
+    second.doc.visibilityState = 'hidden';
+    second.outline.shown();
+    first.outline.setAll(true);
+    await first.flush();
+    first.outline.folderOpened.set('folder', false);
+    first.outcome('w2').rail.keep('done', false);
+    first.outcome('w2').fold.writeStored(false);
+    first.outline.setAll(false);
+    await first.flush();
+    second.doc.visibilityState = 'visible';
+    second.outline.shown();
+    await second.flush();
+    assert.deepEqual(visible(second), ['w2']);
+    assert.equal(scrollport.scrollTop, 147);
+    assert.equal(second.outline.folderOpened.isOpen('folder'), true);
+    assert.equal(second.outcome('w2').rail.kept().done, true);
+    assert.equal(second.outcome('w2').fold.readStored(), true);
+    assert.deepEqual([...b.values], saved);
+  }
+  const firstReload = await fixture(t, { storage, tabStorage: a });
+  assert.deepEqual(visible(firstReload), []);
+  assert.equal(firstReload.outline.folderOpened.isOpen('old'), true);
+  const reload = await fixture(t, { storage, tabStorage: b, here: 'w2' });
+  assert.deepEqual(visible(reload), ['w2']);
+  assert.equal(reload.outline.folderOpened.isOpen('folder'), true);
+  assert.equal(reload.outcome('w2').rail.kept().done, true);
+  reload.outline.setOpen(reload.outcome('w2'), false);
+  assert.deepEqual(visible(await fixture(t, { storage, tabStorage: b, here: 'w2', navigation: 'back_forward' })), []);
+  assert.deepEqual([...storage.values], device);
+});
+
+test('2055 denied tab storage retains page choices without using device storage', async t => {
+  const storage = memory();
+  const blocked = { getItem() { throw Error('blocked'); }, setItem() { throw Error('blocked'); } };
+  const f = await fixture(t, { storage, tabStorage: blocked, navigation: 'navigate' });
+  f.outline.setOpen(f.outcome('w3'), true);
+  f.outline.folderOpened.set('folder', true);
+  await f.arrive('w2');
+  assert.equal(f.outline.isOpen('w3'), true);
+  assert.equal(f.outline.folderOpened.isOpen('folder'), true);
+  assert.equal(storage.writes.length, 0);
+});
+
+test('2055 initial reads follow open rows, independent of folded outcomes and older topics', async t => {
+  async function sample(open, history) {
+    const tabStorage = memory(), storage = memory();
+    const ids = Array.from({ length: 10 }, (_, i) => 'view-' + i);
+    const topics = Object.fromEntries(ids.map(id => [id, Array.from({ length: history }, (_, i) => ({
+      id: id + '-topic-' + i, workspace_id: id, title: 'Field note ' + i, state: 'active',
+      unread: 0, list_position: history - i,
+    }))]));
+    const key = 'aim-next.outline-open.' + JSON.stringify(['fixture-902', 'reader']);
+    storage.setItem(key, JSON.stringify({ every: true, marks: {} }));
+    tabStorage.setItem(key, JSON.stringify(Object.fromEntries(ids.slice(0, open).map(id => [id, true]))));
+    const f = await fixture(t, { storage, tabStorage, here: ids[0], outcomes: ids.map(id => item(id)), topicRows: topics });
+    const lists = f.reads.filter(([name]) => name === 'workspace_topics').map(([, args]) => args);
+    assert.deepEqual([...new Set(lists.map(args => args.workspace_id))].sort(), ids.slice(0, open));
+    assert(lists.every(args => !args.cursor && args.limit <= 20));
+    const totals = {};
+    for (const [name] of f.reads) totals[name] = (totals[name] ?? 0) + 1;
+    t.diagnostic(JSON.stringify({ open, history, totals }));
+    return totals;
+  }
+  for (const open of [1, 4]) assert.deepEqual(await sample(open, 400), await sample(open, 20));
+});
+
+test('2055 Home first inherits the old flat outcome map, keeps edits and never seeds a second tab', async t => {
+  const storage = memory(), tabStorage = memory();
+  const key = 'aim-next.outline-open.' + JSON.stringify(['fixture-902', 'reader']);
+  storage.setItem(key, '{"w1":false,"w3":true}');
+  const home = await fixture(t, { storage, tabStorage, home: true, navigation: 'navigate' });
+  const { opened } = home.outline.menus.home;
+  assert.equal(opened.isOpen('w3'), true);
+  assert.equal(opened.isOpen('w1', 'w1'), false);
+  opened.set('w2', true);
+  await home.arrive('w1');
+  assert.deepEqual(home.rows.filter(r => !home.outcome(r.id).topics.hidden).map(r => r.id), ['w2', 'w3']);
+  const other = await fixture(t, { storage, tabStorage: memory(), here: 'w2', navigation: 'navigate' });
+  assert.deepEqual(other.rows.filter(r => !other.outcome(r.id).topics.hidden).map(r => r.id), ['w2']);
+});
+
+test('2055 the actual release probe seed preserves all visible rows and reads through repeated visits', async t => {
+  // The probe installs this exact function at document creation, including on
+  // delayed visits in the same tab. Only the synchronous storage seed runs here.
+  const seed = new Function('localStorage', 'sessionStorage', 'window', 'document',
+    '(' + instrument.toString() + ')({ instance: "fixture-902", actor: "reader" });');
+  const storage = memory(), tabStorage = memory();
+  const options = { storage, tabStorage, navigation: 'navigate' };
+  const visit = async (label, options) => {
+    seed(options.storage, options.tabStorage, {}, { addEventListener() {} });
+    const f = await fixture(t, options);
+    const opened = f.rows.filter(r => !f.outcome(r.id).topics.hidden).map(r => r.id);
+    const reads = f.reads.filter(([name]) => name === 'workspace_topics').map(([, args]) => args.workspace_id);
+    const totals = {};
+    for (const [name] of f.reads) totals[name] = (totals[name] ?? 0) + 1;
+    t.diagnostic(JSON.stringify({ label, opened, reads, totals }));
+    assert.deepEqual(opened, ['w1', 'w2', 'w3']);
+    assert.deepEqual([...new Set(reads)].sort(), opened);
+    return { f, reads };
+  };
+  const first = await visit('cold', options);
+  assert.equal(first.f.outline.opened.every, true);
+  assert.equal(first.f.outline.opened.marks.size, 0);
+  assert.deepEqual((await visit('reload', { ...options, navigation: 'reload' })).reads, first.reads);
+  const second = await visit('reseed', options);
+  assert.deepEqual(second.reads, first.reads);
+  second.f.outline.setOpen(second.f.outcome('w2'), false);
+  seed(storage, tabStorage, {}, { addEventListener() {} });
+  const next = await fixture(t, options);
+  assert.equal(next.outcome('w2').topics.hidden, true, 'the old seed cannot overwrite this tab again');
+  const fresh = await fixture(t, { ...options, tabStorage: memory(), here: 'w3' });
+  assert.deepEqual(fresh.rows.filter(r => !fresh.outcome(r.id).topics.hidden).map(r => r.id), ['w3']);
 });

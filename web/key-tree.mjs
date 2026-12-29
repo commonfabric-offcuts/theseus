@@ -17,7 +17,7 @@
 // keys would (selectOnPress, the outline's, item 462). The row keeps focus
 // without a ring so ↑ ↓ and → go on from it after its own act runs.
 import { keyAction } from './pane-keys.mjs';
-import { afterPaint } from './after-paint.mjs';
+import { afterPaint, onLayout, swipeLanding } from './after-paint.mjs';
 import { revealSelection } from './reveal.mjs';
 import { reach } from './arrow-reach.mjs';
 
@@ -50,8 +50,9 @@ export class KeyTree {
   // column: where ↑ above the first row and ↓ below the last go on to, in the
   // page's column the tree stands in (the side rail's logo block, its Keys;
   // arrow-reach.mjs), else the tree's own root, where nothing lies beyond.
-  constructor({ root, rows, act = () => false, label = null, also = [], column = root, doc = root.ownerDocument, selectOnPress = false, fallback = null, syncRows = null }) {
-    Object.assign(this, { root, rows, act, column, doc, also, fallback, syncRows, selectOnPress });
+  // ringOnMove keeps keyboard focus visible without selecting rows on pointer presses.
+  constructor({ root, rows, act = () => false, label = null, also = [], column = root, doc = root.ownerDocument, selectOnPress = false, ringOnMove = false, fallback = null, syncRows = null }) {
+    Object.assign(this, { root, rows, act, column, doc, also, fallback, syncRows, selectOnPress, ringOnMove });
     this.current = null; this.currentKey = null; this.wanted = false; this.queued = false; this.chosen = false; this.placing = false; this.marked = new Set();
     // ringed: whether the focus in the pane wears a ring. standing: whether
     // the row chosen is still the person's last choice (away, show).
@@ -95,11 +96,14 @@ export class KeyTree {
       else if (!event.relatedTarget) queueMicrotask(() => { if (left.isConnected && !left.closest('[inert]') && !this.holds(this.doc.activeElement)) this.wanted = false; });
     });
   }
-  // Give the changed rows a paint before reading their visibility.
+  // An idle tree can read visibility with the other rows at layout.
+  // Keep focus handoffs and moving dossiers on the settled frame.
   soon() {
     if (this.queued) return;
     this.queued = true;
-    afterPaint(this.doc.defaultView, () => {
+    const win = this.doc.defaultView;
+    const schedule = !this.wanted && win?.ResizeObserver && !swipeLanding(win) ? onLayout : afterPaint;
+    schedule(win, () => {
       this.queued = false;
       const measured = this.measure();
       return () => {
@@ -227,8 +231,8 @@ export class KeyTree {
     return true;
   }
   // Touch WebKit can keep hiding focus after a tap even when the next
-  // move came from the keyboard. Ask for the ring on Outline key moves.
-  go(row, { ring = this.selectOnPress } = {}) {
+  // move came from the keyboard. Ask for the ring on trees that need it.
+  go(row, { ring = this.selectOnPress || this.ringOnMove } = {}) {
     if (!row) return;
     this.visit(row);
     if (ring) { this.focusRow(row.el, true); revealSelection(row.el); }
@@ -244,7 +248,13 @@ export class KeyTree {
     // A control set in a row that is not folded is the row's own, as a card's
     // speech bubble is (docs/decks.md): → gives it the focus before the rows
     // under it, and from it → goes on to them and ← comes back to the row.
-    if (action === 'right' && row.expanded !== false && setIn(row.el)) { event.preventDefault(); setIn(row.el).focus({ preventScroll: true }); return; }
+    if (action === 'right' && row.expanded !== false && setIn(row.el)) {
+      event.preventDefault();
+      const control = setIn(row.el);
+      if (this.ringOnMove) this.focusRow(control, true);
+      else control.focus({ preventScroll: true });
+      return;
+    }
     const at = rows.indexOf(row);
     // Past the first row or the last, on to what lies that way in its column;
     // while that is out of sight, the column scrolls toward it (arrow-reach.mjs).

@@ -106,6 +106,42 @@ test('901 actual move retains rail, outline, scroll and key row while replacing 
   assert.equal(f.events.some(([name]) => name === 'assign' || name === 'reload'), false);
 });
 
+test('a hidden retiring feed stays intact through pagehide and leaves before rail restoration without yielding', async () => {
+  for (const hidden of [true, false]) {
+    const f = fixture(), feed = f.doc.getElementById('content').cloneNode(false);
+    feed.id = 'messages'; feed.hidden = hidden;
+    const message = feed.cloneNode(false); message.id = 'outgoing-message';
+    feed.append(message); f.main.append(feed);
+    const events = [], brand = f.rail.querySelector('.brand');
+    const onHide = () => events.push(['pagehide', message.isConnected]);
+    f.win.addEventListener('pagehide', onHide); f.shell.scope.add(f.win, 'pagehide', onHide);
+    const removeBrand = brand.remove.bind(brand);
+    brand.remove = () => { events.push(['rail', message.isConnected]); removeBrand(); };
+    const removeMain = f.main.remove.bind(f.main);
+    f.main.remove = () => {
+      events.push(['main', message.isConnected]);
+      removeMain();
+      queueMicrotask(() => events.push(['next turn', Boolean(f.doc.getElementById('main'))]));
+    };
+    const transfer = f.shell.topicPreview.transfer.bind(f.shell.topicPreview);
+    f.shell.topicPreview.transfer = () => {
+      events.push(['preview', Boolean(f.doc.getElementById('main'))]);
+      transfer();
+    };
+    f.keyRow.focus(); f.shell.by = 'keys';
+    await f.shell.open({ kind: 'topic', id: 't2' }); await turn();
+    assert.deepEqual(events, [
+      ['pagehide', true], ...(hidden ? [['main', true], ['rail', false]] : [['rail', true], ['main', true]]),
+      ['preview', true], ['next turn', true],
+    ]);
+    assert.equal(f.retired[0].get('outgoing-message'), message);
+    assert.equal(f.main.contains(message), true);
+    assert.equal(f.doc.getElementById('main').contains(message), false);
+    assert.equal(f.doc.activeElement, f.keyRow);
+    assert.deepEqual([f.rail.scrollTop, f.outline.scrollTop], [173, 41]);
+  }
+});
+
 test('901 root arrival and return use actual ready lifecycle and the same retained outline', async () => {
   const f = fixture({ route: { kind: 'workspace', id: 'w1' } });
   await f.shell.open({ kind: 'root' }); await turn();
@@ -710,5 +746,27 @@ test('449 a definitive opening refusal restores the source while the build is un
         await turn();
       }
     });
+  }
+});
+
+test('1859 plain, star and message switches pause old rail reads until the source stays or retires', async () => {
+  const id = 't-' + 'b'.repeat(32), message = 'm-' + 'e'.repeat(32);
+  for (const address of [{}, { message, land: 'dossier' }, { message }]) {
+    for (const stay of [false, true]) {
+      const build = held(), f = fixture({ served: () => build.promise });
+      const calls = [];
+      f.shell.handles.holdSourceReads = () => {
+        calls.push('hold');
+        return { release: () => calls.push('release'), cancel: () => calls.push('cancel') };
+      };
+      f.shell.go({ kind: 'topic', id, ...address }, () => true);
+      try {
+        await turn();
+        assert.deepEqual(calls, ['hold']);
+        f.hold(stay);
+      } finally { build.resolve('A'); }
+      await turn();
+      assert.deepEqual(calls, ['hold', stay ? 'release' : 'cancel']);
+    }
   }
 });
