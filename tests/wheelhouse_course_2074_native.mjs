@@ -72,7 +72,10 @@ try {
     assert.equal(await words.locator('*').count(), 0);
     assert.equal(result.href, '?topic=' + topic + '&message=' + root);
     assert.ok(result.bounds.x >= 0 && result.bounds.x + result.bounds.width <= width);
-    assert.deepEqual(result.previewReads, []);
+    // The rich question already loads its Ask by ID. Course needs no read of the root.
+    assert.deepEqual(result.previewReads, [
+      { name: 'topic_messages', args: { topic_id: topic, message_ids: [ask] } },
+    ]);
     // The rich question keeps its separate resource link. The entire Course preview opens the root.
     await card.locator('.wh-wait[data-ask="' + ask + '"] a.for-you-link[href="' + map + '"]').first().waitFor();
     await press(words);
