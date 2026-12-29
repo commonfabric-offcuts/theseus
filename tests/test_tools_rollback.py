@@ -60,6 +60,7 @@ class RollbackCase(ReaderCase):
         self.started = []
         self.killed = []
         self.fail_record = False
+        self.runner_states = None
         for kind, pid in [("server", 111), ("runner", 222)]:
             self.run_record(self.root / ("run-%s-01" % kind), pid, self.after)
         self.store.record_release(release(19, self.before))
@@ -110,11 +111,19 @@ class RollbackCase(ReaderCase):
             self.host.supervisors, self.host.children = [pid], [(pid + 100, pid)]
         return mock.Mock(pid=pid, poll=lambda: None)
 
+    def runner_status(self):
+        if self.runner_states is not None:
+            return next(self.runner_states)
+        pid = self.host.children[0][0] if self.host.children else self.host.runners[0]
+        return {"state": "running", "version": 3, "lease_expired": False,
+                "holder": {"runner_pid": pid, "runner_started_ms": 1234}}
+
     def invoke(self, argv):
         standby = mock.Mock(status=200, read=lambda: b'{}')
         writer = (mock.Mock(return_value=subprocess.CompletedProcess([], 1, "", "fixture write interruption"))
                   if self.fail_record else deploy.write_rollback_record)
         with mock.patch.object(deploy, "run", self.run_host), \
+                mock.patch.object(type(self.store), "runner_status", side_effect=self.runner_status), \
                 mock.patch.object(deploy, "write_rollback_record", writer), \
                 mock.patch.object(deploy.os, "kill", lambda pid, sig: self.killed.append(pid)), \
                 mock.patch.object(deploy, "wait_exit", return_value="exited"), \
@@ -306,3 +315,30 @@ class RollbackCase(ReaderCase):
         self.assertFalse((self.evidence / "00-rollback.json").exists())
         self.assertEqual(self.git("rev-parse", "HEAD"), other)
         self.assertEqual((self.killed, self.started), ([], []))
+
+    def test_recovery_requires_a_stable_lease_on_the_actual_runner(self):
+        original = deploy.record
+
+        def interrupt(folder, name, data):
+            if name == "10-verify":
+                raise OSError("lost verification")
+            original(folder, name, data)
+
+        with mock.patch.object(deploy, "record", side_effect=interrupt):
+            self.assertEqual(self.rollback(), 1, self.output.getvalue())
+        self.assertIn("lost verification", self.output.getvalue())
+        started = self.started[:]
+        active = self.runner_status()
+        for states in ([{"state": "stopped"}], [dict(active, lease_expired=True)],
+                       [dict(active, holder=dict(active["holder"], runner_pid=999))],
+                       [active, dict(active, version=4)]):
+            with self.subTest(states=states):
+                self.runner_states = iter(states)
+                self.assertEqual(self.rollback(), 1, self.output.getvalue())
+                self.assertFalse((self.evidence / "10-verify.json").exists())
+                self.assertEqual([row["release"] for row in self.rows()], [20, 19])
+                self.assertEqual(self.git("ls-remote", "origin", "refs/heads/release/fixture").split()[0], self.after)
+        self.runner_states = None
+        self.assertEqual(self.rollback(), 0, self.output.getvalue())
+        self.assertEqual(self.rows()[0]["commit"], self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.started, started)

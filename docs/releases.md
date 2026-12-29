@@ -85,7 +85,10 @@ The rollback ships no pipeline items. Resolve
 any open release before rolling back so it keeps its own release number.
 If deployment verifies but recording or publication fails, rerun the same
 rollback with its original evidence directory. It finishes from that
-verified run and keeps the original verification time.
+verified run and keeps the original verification time. Recovery checks
+that the same running process holds an unexpired runner lease before and
+after verification. If the runner is still acquiring its lease, retry once
+it has acquired it.
 
 ## The record
 

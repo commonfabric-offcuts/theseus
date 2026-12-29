@@ -745,6 +745,22 @@ def rollback_plan(config, source, target, known):
             "measurement": {"from_release": source, "to_release": target, "target_commit": restored}}
 
 
+def rollback_runner_owner(config, process):
+    """A supervisor child may be alive but still waiting to acquire the runner guard."""
+    import sqlite3  # Import after Core selected the installed binding.
+    try:
+        status = load_profile(config.server_profile).store().runner_status()
+    except (ProfileError, StoreError, Refusal, sqlite3.Error) as error:
+        raise Refused("the rollback runner lease cannot be read") from error
+    holder = status.get("holder")
+    pid, identity = process
+    require(identity and status.get("state") == "running" and status.get("lease_expired") is False
+            and isinstance(holder, dict) and holder.get("runner_pid") == pid
+            and type(holder.get("runner_started_ms")) is int and type(status.get("version")) is int,
+            "the running rollback process does not hold an active runner lease")
+    return status["version"], pid, holder["runner_started_ms"]
+
+
 def resume_rollback(config, evidence, rollback, latest, dry):
     """Verify the exact running candidate and complete a stopped rollback."""
     sha = rollback["commit"]
@@ -772,10 +788,13 @@ def resume_rollback(config, evidence, rollback, latest, dry):
             verified = {}
         already_verified = verified.get("deployed_at") and verified.get("root_status") == 200 and verified.get("cli_exit") == 0 \
             and verified.get("server_alive") is True and verified.get("runner_alive") is True
+        owner = rollback_runner_owner(config, pids["runner"][0])
         surfaces = verify_surfaces(config)
         require(surfaces["root_status"] == 200 and surfaces["cli_exit"] == 0 and live_head(config) == sha
                 and live_processes(config, supervisor_args, runner_args) == (pids, bare),
                 "the serving rollback candidate did not verify")
+        require(rollback_runner_owner(config, pids["runner"][0]) == owner,
+                "the rollback runner lease changed during verification")
         try:
             prepared = json.loads(releases._read(evidence / f"release-{number}.json", releases.MAX_FULL_BYTES))
         except FileNotFoundError:
