@@ -870,9 +870,9 @@ button:is(.reaction-count:not(.reaction-stale),.reaction-first):hover{background
 .message-fold[data-talk=agents]>.fold-line,.message-card[data-talk=agents]{opacity:.62;transition:opacity .15s ease}
 .message-fold[data-talk=agents] .fold-author{font-weight:500}
 /* Woken by the pointer, the focus or a press (a tap on a phone); a press keeps it woken for the visit. */
-.message-fold[data-talk=agents]>.fold-line:hover,.message-fold[data-talk=agents]>.fold-line:focus-visible,.message-card[data-talk=agents]:hover,.message-card[data-talk=agents]:focus-visible,.message-fold[data-talk=agents]:is([data-woken],:focus-within,.lit)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:is([data-woken],:focus-within,.lit){opacity:1}
+.message-fold[data-talk=agents]>.fold-line:hover,.message-fold[data-talk=agents]>.fold-line:focus-visible,.message-card[data-talk=agents]:hover,.message-card[data-talk=agents]:focus-visible,.message-fold[data-talk=agents]:is([data-woken],:focus-within,.lit)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:is([data-woken],:focus-within,.lit){opacity:1;--talk-frame-opacity:1}
 /* Marked unread, agent talk reads at full strength at once, so its Unread pill is never faint, even while the mark arrives. */
-.message-fold[data-talk=agents]:has(.unread-mark)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:has(.unread-mark){opacity:1;transition:none}
+.message-fold[data-talk=agents]:has(.unread-mark)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:has(.unread-mark){opacity:1;transition:none;--talk-frame-opacity:1}
 .replied-mark{position:relative;display:inline-flex;align-items:center;justify-content:center;width:1.75rem;height:1.75rem;margin:-.4rem 0 -.4rem .2rem;vertical-align:middle;border-radius:.5rem;color:var(--muted);font-weight:400;cursor:pointer}
 @media(hover:hover){.replied-mark:hover{color:var(--ink);background:color-mix(in srgb,currentColor 12%,transparent)}}
 .replied-mark[data-shown]{color:var(--ink);background:color-mix(in srgb,currentColor 12%,transparent)}
