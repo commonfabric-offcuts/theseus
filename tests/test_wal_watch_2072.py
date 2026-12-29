@@ -155,6 +155,21 @@ class DataEvents(unittest.TestCase):
         with self.assertRaisesRegex(WatchError, 'watch_identity_changed'):
             self.watch.wait(0)
 
+    def test_directory_event_alone_detects_replacement_with_empty_wal(self):
+        # The directory event can arrive in an earlier batch than the old
+        # WAL's deletion. Leave only the directory filter to report the swap.
+        self.watch.queue.control([select.kevent(self.watch.wal_fd, filter=select.KQ_FILTER_VNODE,
+                                                flags=select.KQ_EV_DELETE)], 0, 0)
+        replacement = self.wal.with_suffix('.new')
+        replacement.touch()
+        replacement.replace(self.wal)
+        self.assertTrue(self.watch.wait(1)['dirty'])
+        self.assertEqual(os.fstat(self.watch.wal_fd).st_ino, self.wal.stat().st_ino)
+        change_attribute(self.wal, 'quiet')
+        self.assertFalse(self.watch.wait(0)['dirty'])
+        hint(self.wal)
+        self.assertTrue(self.watch.wait(1)['dirty'])
+
     def test_attribute_filter_preserves_other_events_and_refreshes_both_samples(self):
         read, write = os.pipe()
         self.addCleanup(os.close, read)
