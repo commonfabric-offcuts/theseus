@@ -108,6 +108,7 @@ COMMANDS = {
     "workspace.hosted_seat_end": "_command_workspace_hosted_seat_end",
     "workspace.hosted_seat_runtime_set": "_command_workspace_hosted_seat_runtime_set",
     "workspace.hosted_seat_refresh": "_command_workspace_hosted_seat_refresh",
+    "workspace.hosted_seat_refresh_delegate_set": "_command_workspace_hosted_seat_refresh_delegate_set",
     "workspace.owner_set": "_command_workspace_owner_set",
     "workspace.update": "_command_workspace_update",
     "workspace.link_set": "_command_workspace_link_set",
@@ -329,6 +330,7 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "stack.trash": "trash_revision", "stack.tag": "tag_revision",
                      "stack.move": "move_revision", "stack.cover": "cover_revision", "stack.cover_refresh": "cover_revision"}
 EXPECTED["workspace.delegation_set"] = set()
+EXPECTED["workspace.hosted_seat_refresh_delegate_set"] = set()
 EXPECTED["pipeline.clock_record"] = {"clock_revision"}
 EXPECTED["pipeline.day_cover_set"] = {"day_cover_revision"}
 EXPECTED["pipeline.day_cover_refresh"] = {"day_cover_revision"}

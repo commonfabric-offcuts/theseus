@@ -18,7 +18,7 @@ import { glyph } from './glyphs.mjs';
 import { clock, dayStart, nextDayStart } from './times.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { attachmentTitle } from './message-preview.mjs';
-import { dossierCalendarRows, DOSSIER_CALENDAR_THRESHOLD } from './dossier-calendar.mjs';
+import { dossierCalendarRows, makeCalendarHeading, DOSSIER_CALENDAR_THRESHOLD } from './dossier-calendar.mjs';
 
 const PAGE = 40;
 const rowCursors = new WeakMap();
@@ -2020,10 +2020,7 @@ export class OpenDossiers {
     for (const [group, count] of counts) {
       let item = headings.get(group);
       if (!item) {
-        item = element(this.doc, 'li', 'dossier-calendar-heading');
-        const heading = element(this.doc, 'h3');
-        heading.append(group, element(this.doc, 'span', 'dossier-calendar-count'));
-        item.append(heading);
+        item = makeCalendarHeading(this.doc, 'li', group).element;
         headings.set(group, item);
       }
       const badge = item.firstElementChild.lastElementChild;

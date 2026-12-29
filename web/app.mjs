@@ -6121,7 +6121,7 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
 async function landOnMessage(id, options = {}) {
   // A fresh member page can retire the old center while this address
   // is loading. The automatic queue must not supersede the reader's click.
-  if ((options.dossier || options.starRoot) && singleDossier?.enabled) {
+  if ((options.dossier || options.starRoot || options.askCard) && singleDossier?.enabled) {
     if (options.serial !== undefined && options.serial !== landingSerial) return false;
     return followDossierJump(() => landMessageTarget(id, options));
   }
@@ -6133,7 +6133,7 @@ function refusedDossierRead(error) {
 }
 
 async function landMessageTarget(id, { serial = ++landingSerial, current = () => true, dossier = false, readClosed = false, exact = false,
-  waiting = false, question = false, foldCover = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
+  waiting = false, question = false, foldCover = false, askCard = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
   if (views.directMessages && !windowOnly) {
     if (!current() || serial !== landingSerial) return false;
     personPage.show('messages');
@@ -6195,7 +6195,7 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
   // An authored withdrawal has no card in this reader's feed. Echo
   // activation still opens the exact original instead of selecting a reply.
   if (exact && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact());
-  const inWindow = !foldCover && landOn(id, { waiting, question, windowOnly: true });
+  const inWindow = !foldCover && landOn(id, { waiting, question: question && !askCard, windowOnly: true });
   if (inWindow) {
     if (starRoot && (inWindow.dataset.id !== id || !inWindow.getClientRects().length)) return false;
     if (inWindow.dataset.questionSource) inWindow.tabIndex = -1;
@@ -6210,7 +6210,7 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
     const position = feedMessages().get(id)?.stack_position;
     const root = position?.root_id;
     const snoozed = question && Boolean(position?.aside_until_ms);
-    const allowKept = snoozed || dossier || Boolean(starRoot);
+    const allowKept = snoozed || dossier || askCard || Boolean(starRoot);
     // The queue skips closed roots by design. Inspect those directly,
     // leaving ordinary openings and unaddressed saved places alone.
     const inspect = allowKept && root && !singleDossier.canCenter(root);
@@ -6255,7 +6255,8 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
     releaseTopArrivals();
     const root = feedMessages().get(id)?.stack_position?.root_id;
     if (foldCover) stackFeed.foldForCover(id);
-    const section = covered ? null : dossierSection(root);
+    // Wheelhouse addresses the message even when its question is on the cover.
+    const section = covered || askCard ? null : dossierSection(root);
     let target = covered || section?.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
     let atHeader = false;
     if (foldCover && !target?.getClientRects().length) {
@@ -6270,7 +6271,7 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
     if (!target?.getClientRects().length) {
       const entry = stackFeed.landingEntry(id);
       if (entry?.dataset.id !== id) return Boolean(await openExact());
-      target = opened(reveal(entry, { full: true, landing: true, record: true }));
+      target = opened(reveal(entry, { full: true, landing: true, record: true, ...(askCard && { loadCoverHistory: false }) }));
       if (target?.dataset.id !== id || !target.getClientRects().length) return Boolean(await openExact());
     }
     target.tabIndex = -1;
@@ -6815,7 +6816,7 @@ function paintHeader(current) {
         const paging = views?.dossierPaging;
         topicAnswerCount = paging?.topicId === record.id ? paging.answerCount ?? 0 : 0;
         forYouWindow?.setTopic(record.id, record.title, waiting, topicAnswerCount);
-        desktopTopicBar?.setAnswerCount(topicAnswerCount, forYouWindow?.hasExtras);
+        desktopTopicBar?.setAnswerCount(topicAnswerCount, forYouWindow?.hasHeaderItems);
         desktopTopicBar?.paintTopic(record, canDone, paging?.agentAttention, waiting);
         desktopTopicBar?.setKnowledgeUnread(paging?.topicId === record.id ? paging.counts?.knowledge_unread ?? 0 : 0);
         phoneTopicWaits = waiting;
@@ -12484,7 +12485,8 @@ async function initialize() {
   // A message's link names the message to open once the page is up (docs/links.md).
   const anchored = route.kind === 'topic' && route.act !== 'discussion-answer' ? route.message ?? null : null;
   const anchoredLand = route.land, anchoredDossier = anchoredLand === 'dossier';
-  const addressedDossier = anchored && (anchoredDossier || anchoredLand === 'question' || anchoredLand === 'cover');
+  const anchoredQuestion = ['question', 'cover', 'ask'].includes(anchoredLand);
+  const addressedDossier = anchored && (anchoredDossier || anchoredQuestion);
   const addressGesture = addressedDossier ? readingGesture : null;
   let addressRefusal;
   const menuArrival = route.act ? { ...route } : null;
@@ -14242,10 +14244,10 @@ async function initialize() {
               singleDossier.refuseAddress();
               return;
             }
-            const question = anchoredLand === 'question' || anchoredLand === 'cover';
             const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation, { preview: anchoredLand === 'preview' }) :
               await landOnMessage(anchored, { serial: arrivalNavigation, current, dossier: anchoredDossier,
-                readClosed: !menuArrival, question, exact: question, foldCover: anchoredLand === 'cover', source: anchoredSource });
+                readClosed: !menuArrival, question: anchoredQuestion, exact: anchoredQuestion, source: anchoredSource,
+                foldCover: anchoredLand === 'cover', askCard: anchoredLand === 'ask' });
             if (!landed) return;
           } finally { finishDossierArrival(); }
         } else if (!await landOnMessage(anchored, { source: anchoredSource })) return;
@@ -14987,10 +14989,11 @@ async function openDestination(target, title, from = null, writtenQuery = false,
     if (target.land) return run(async () => {
       if (closeTopicKnowledge() === false) return false;
       if (typeof closeTopicAgents === 'function' && !closeTopicAgents(false, { landing: true })) return false;
-      const question = target.land === 'question' || target.land === 'cover';
+      const question = ['question', 'cover', 'ask'].includes(target.land);
       if (question && reader?.dialog.open) await reader.close('parent');
       if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
-        readClosed: !target.act, question, exact: question, foldCover: target.land === 'cover', drawnStarredDossier: target.drawnStarredDossier })) return false;
+        readClosed: !target.act, question, exact: question, foldCover: target.land === 'cover',
+        askCard: target.land === 'ask', drawnStarredDossier: target.drawnStarredDossier })) return false;
       if (landing === landingSerial && target.act) return openDossierMenuRoute(target.message, target);
     });
     if (!reader?.dialog.open && messageWindows?.canLand(target.message)) {
@@ -17203,9 +17206,8 @@ function paintPhoneForYou() {
   if (!imageWindowsCurrent() || bootstrap.actor_kind !== 'human' || !chip?.onclick) return;
   const count = phoneTopicWaits;
   const sheetAvailable = phoneSheetAvailable(Boolean(topicAnswerCount));
-  const checking = sheetAvailable && (forYouWindow.hasChecking || forYouWindow.hasExtras);
-  const deadlines = sheetAvailable && forYouWindow.hasDeadlines;
-  chip.hidden = count === 0 && !checking && !deadlines && !topicAnswerCount;
+  const live = sheetAvailable && forYouWindow.hasHeaderItems;
+  chip.hidden = count === 0 && !live && !topicAnswerCount;
   if (sheetAvailable) {
     if (!chip.hasAttribute('aria-haspopup')) {
       chip.setAttribute('aria-haspopup', 'dialog');
@@ -17218,11 +17220,11 @@ function paintPhoneForYou() {
   }
   const tally = chip.querySelector('.for-you-chip-count');
   const number = count ? String(count) : '';
-  const snoozedOnly = !count && !topicAnswerCount && !deadlines && sheetAvailable && forYouWindow.hasExtras && !forYouWindow.hasChecking;
-  const answerWords = snoozedOnly ? 'For you' : answerCountWords(topicAnswerCount, count);
+  const actionOnly = !count && !topicAnswerCount && live && !forYouWindow.hasChecking && !forYouWindow.hasDeadlines;
+  const answerWords = actionOnly ? 'For you' : answerCountWords(topicAnswerCount, count);
   const name = topicAnswerCount ? (count ? `${count} for you${answerWords}` : answerWords)
     : count ? `For you · ${count}` : 'For you';
-  chip.toggleAttribute('data-answer-only', snoozedOnly || (!count && topicAnswerCount > 0));
+  chip.toggleAttribute('data-answer-only', actionOnly || (!count && topicAnswerCount > 0));
   const answerTally = chip.querySelector('.for-you-answer-count');
   if (answerTally.textContent !== answerWords) answerTally.textContent = answerWords;
   if (tally.textContent !== number) tally.textContent = number;
@@ -17263,7 +17265,7 @@ async function openRailForYou(opener) {
 
 async function openPhoneForYou(opener) {
   const record = topic, landing = landingSerial;
-  if (!record || (!phoneTopicWaits && !topicAnswerCount && !forYouWindow?.hasChecking && !forYouWindow?.hasExtras && !forYouWindow?.hasDeadlines)) return;
+  if (!record || (!phoneTopicWaits && !topicAnswerCount && !forYouWindow?.hasHeaderItems)) return;
   const current = () => imageWindowsCurrent() && landingSerial === landing && topic?.id === record.id && opener.isConnected;
   if (!current()) return;
   const panel = forYouWindow ?? (topicAnswerCount ? await openForYouWindow() : null);
@@ -17337,7 +17339,7 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
   let readingFrame;
   forYouWindow = new ForYouWindow({
     layer, workspace, phoneChip: topic || team || route?.kind === 'workspace' ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou,
-    snoozedChanged: () => { if (topic && current()) paintHeader(topic); },
+    headerChanged: () => { if (topic && current()) paintHeader(topic); },
     upcoming: {
       binding: () => ({ instance_id: bootstrap.instance_id, authority: registry?.runtime.current ?? bootstrap.authority }),
       read: (name, args, owns, signal) => read(name, args, signal, name !== 'coming_up', owns),
@@ -18443,7 +18445,7 @@ const stopDays = watchDays({ doc: document, win: window, repaint: () => {
     openDossiers?.paint();
     panes.outline?.dossiers.repaintPictureTitles();
     topicAgents?.day?.repaintPictureTitles();
-    forYouWindow?.repaintPictureTitles();
+    forYouWindow?.repaintDay();
     if (registry?.current) paintReaderTitle();
   };
   return registry ? keepListAnchor(paint) : paint();

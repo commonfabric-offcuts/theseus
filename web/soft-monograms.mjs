@@ -2,7 +2,7 @@
 // reads or writes to the remembered multi-outcome disclosure choices.
 import { menuDoor } from './menu-door.mjs';
 import { arrange, landsOnReply } from './topic-navigation.mjs';
-import { needWords } from './dossier-waits.mjs';
+import { askTitle } from './dossier-waits.mjs';
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const letters = word => Array.from(graphemes.segment(word), part => part.segment);
@@ -538,8 +538,9 @@ export class SoftMonograms {
     const button = this.tiles.get(item.id);
     if (!button) return;
     const title = item.title + (item.title_truncated ? '…' : '');
-    button.dataset.tip = title;
-    const label = [title, fresh && fresh + ' new', number && needWords(number),
+    const waiting = number && askTitle(number);
+    button.dataset.tip = waiting ? title + ' · ' + waiting : title;
+    const label = [title, fresh && fresh + ' new', waiting,
       replies && `${replies} ${replies === 1 ? 'reply' : 'replies'} to you`].filter(Boolean).join(' · ');
     if (button.getAttribute('aria-label') !== label) {
       button.setAttribute('aria-label', label);

@@ -151,29 +151,27 @@ starred dossier in the left rail, or from the topic header. The new tab
 follows the link and the original tab stays in place. The action is absent
 when several rows are selected.
 
-The left rail uses three states for topics, folded folders and outcomes.
+The left rail shows activity on topics, folded folders and outcomes.
 
-- **Read** has a muted title and no mark.
-- **New** has a bright, semibold title and a short pip at the rail's left edge.
+- **Read** has a muted title and no mark when nothing waits on you.
+- **New** has a bright, semibold title and a short pip at the rail’s left edge.
   With monograms on, the pip sits on the tree guide for topics and folders.
-  The open outcome's title row has no pip in that layout.
-- **Needs you** keeps the bright title and pip and adds one gold count.
-  Core's `needs_you` counts unread messages sent to you by name and open
-  requests for you, counting an unread Ask once. Reading clears a Tell.
-  Answering the last Ask or archiving its dossier clears that wait in the
-  open topic's row, including inside a folder, as soon as attention updates.
-  This uses the existing reads. On a tie the topic list supplies the counts.
-  An Ask stays until answered, withdrawn or settled. Older pages without
-  this field use their waiting count. The two header chips still count
-  new messages and waits separately. On a highlighted topic or a folded
-  folder containing the current topic, the count reverses its colors and
-  the pip keeps its ink. Dimmed folders hide both marks. Waiting also dims
-  folded folders with unread messages but no open waits.
+  The open outcome’s title row has no pip in that layout.
+- **Direct replies** have a gray count. Press it to open the oldest unread
+  reply to you. Other unread messages, including named Tells, use the pip.
+- **Waiting Asks** have an outlined gold pill marked “Ask” or “2 Asks”.
+  Hover or hold to see “1 Ask waiting on you” or the plural count. The
+  small monogram tile uses an outlined number with the same tooltip wording.
+  The Ask takes precedence over a gray count. Screen readers announce both.
 
-Pressing a topic opens its oldest unread message when there is one. Press
-the gold count to reach a waiting question, or the oldest unread message
-if nothing is waiting. Topic status stays in the header. The right rail's
-Build rows keep their unread counts and destinations.
+Press a topic to open its oldest unread message when there is one. Press
+its Ask pill to reach the oldest waiting question. Reading an Ask leaves
+the pill in place. Answering, snoozing or withdrawing the last Ask clears
+the pill. A remaining direct reply then shows its gray count. The rail
+uses the existing page counts and applies live attention updates to the
+current row, including inside folders. The two header chips still count
+new messages and waits separately. The right rail’s Build rows keep their
+unread counts and destinations.
 
 Folders appear first inside each open outcome. A folded folder sums activity
 across its subtree, with each topic counted once. Opening it shows subfolders,
