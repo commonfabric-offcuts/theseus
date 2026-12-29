@@ -40,11 +40,11 @@ try {
         assert.equal(result.status, 'committed', JSON.stringify(result));
         return result.result.message_id;
       };
-      const pin = async (topic_id, message_id, kind) => {
+      const pin = async (topic_id, message_id, kind, pinned = true) => {
         const response = await context.request.post(origin + '/api/command', {
           headers: { Authorization: 'Bearer ' + token, Origin: origin },
           data: { v: 1, operation_id: 'pin-' + ++seq, instance_id, kind: 'topic_pin.set',
-            target: { topic_id, message_id }, args: { kind, pinned: true },
+            target: { topic_id, message_id }, args: { kind, pinned },
             expected: { authority: { authority_id, authority_epoch } } },
         });
         const receipt = await response.json();
@@ -103,6 +103,31 @@ try {
           !document.querySelector('#reader[open]') && card?.dataset.id === id && card.getClientRects().length > 0 &&
           (!highlight || card.classList.contains('waiting-landing'));
       }, { topic, id, highlight });
+      const whileChecking = async (limit, check) => {
+        let release;
+        const gate = new Promise(resolve => { release = resolve; });
+        const pinRead = request => request.url() === origin + '/api/view' && request.method() === 'POST' &&
+          request.postDataJSON().name === 'rail_pins';
+        await page.route('**/api/view', async route => {
+          if (pinRead(route.request())) await gate;
+          await route.continue();
+        });
+        try {
+          const [read, whisper] = await Promise.all([
+            page.waitForRequest(pinRead),
+            control({ method: 'agent_message', sender: actor, topic_id: 'quiet',
+              operation_id: 'other-whisper-' + ++seq, whole_topic: true, body: 'Private trail check.',
+              post_args: { addressees: [agent], whisper: true, divergence_reason: 'A separate check.' } }),
+          ]);
+          assert.equal(read.postDataJSON().args.limit, limit);
+          assert.equal(whisper.status, 'committed', JSON.stringify(whisper));
+          await dock.locator('.rail-pins[data-verifying][aria-busy=true]').waitFor();
+          await check();
+        } finally {
+          release();
+          await page.unrouteAll({ behavior: 'wait' });
+        }
+      };
       for (let visit = 0; visit < 2; visit++) {
         await open();
         assert.equal(await page.evaluate(() => document.documentElement.dataset.look), look);
@@ -168,24 +193,7 @@ try {
             for (const name of ['topic', 'notices', 'height'])
               assert.ok(Math.abs(positions.before[name] - after[name]) <= 1, name + ' jumped ' + JSON.stringify(positions));
           };
-          let release;
-          const gate = new Promise(resolve => { release = resolve; });
-          const pinRead = request => request.url() === origin + '/api/view' && request.method() === 'POST' &&
-            request.postDataJSON().name === 'rail_pins';
-          await page.route('**/api/view', async route => {
-            if (pinRead(route.request())) await gate;
-            await route.continue();
-          });
-          try {
-            const [read, whisper] = await Promise.all([
-              page.waitForRequest(pinRead),
-              control({ method: 'agent_message', sender: actor, topic_id: 'quiet',
-                operation_id: 'other-whisper', whole_topic: true, body: 'Private trail check.',
-                post_args: { addressees: [agent], whisper: true, divergence_reason: 'A separate check.' } }),
-            ]);
-            assert.equal(read.postDataJSON().args.limit, 100);
-            assert.equal(whisper.status, 'committed', JSON.stringify(whisper));
-            await dock.locator('.rail-pins[data-verifying][aria-busy=true]').waitFor();
+          await whileChecking(100, async () => {
             positions.during = await geometry();
             samePlace(positions.during);
             assert.equal(await section.locator('li[aria-hidden=true]:empty').count(), 11);
@@ -199,10 +207,7 @@ try {
             assert.equal(await page.locator('#reader[open], #writing-body:visible').count(), 0);
             assert.ok(await section.evaluate(el => el === document.activeElement));
             await page.screenshot({ path: out + '/' + label + '-verifying.png' });
-          } finally {
-            release();
-            await page.unrouteAll({ behavior: 'wait' });
-          }
+          });
           await buttons.nth(10).waitFor();
           positions.after = await geometry();
           samePlace(positions.after);
@@ -252,6 +257,43 @@ try {
       await page.screenshot({ path: out + '/' + label + '-synthetic-300.png' });
       assert.equal(await title.textContent(), stressName);
       report.syntheticNameLength = stressName.length;
+
+      // A real unpin on another client while verification is paused must
+      // leave a visible keyboard path even when the last pin disappears.
+      const ring = el => {
+        const style = getComputedStyle(el);
+        return el === document.activeElement && el.matches(':focus-visible') &&
+          style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+      };
+      await buttons.nth(1).focus();
+      await page.keyboard.press('ArrowUp');
+      assert.ok(await buttons.first().evaluate(ring));
+      await whileChecking(8, () => pin('garden', message, 'message', false));
+      await page.waitForFunction(id => {
+        const button = document.querySelector('#things .rail-pins li button');
+        return button && JSON.parse(button.dataset.railPin)[2] === id && button === document.activeElement;
+      }, root);
+      assert.ok(await buttons.first().evaluate(ring));
+      await page.screenshot({ path: out + '/' + label + '-next-pin.png' });
+      await page.keyboard.press('ArrowDown');
+      assert.ok(await buttons.nth(1).evaluate(ring));
+      assert.equal(JSON.parse(await buttons.nth(1).getAttribute('data-rail-pin'))[2], ask.result.message_id);
+      const remaining = await view('rail_pins', { limit: 100 });
+      assert.equal(remaining.total, 10);
+      // An ordinary untagged topic keeps only Dossiers visible. Other
+      // views can have a following heading, covered in the unit test.
+      assert.equal(await page.locator('#things .things-sec[data-key=dossiers] ~ .things-sec > summary:visible').count(), 0);
+      const nextHeading = dock.locator(':scope > summary');
+      await nextHeading.waitFor();
+      await whileChecking(8, async () => {
+        for (const row of remaining.items) await pin(row.topic_id, row.id, row.kind, false);
+      });
+      await section.waitFor({ state: 'hidden' });
+      assert.equal((await view('rail_pins')).total, 0);
+      assert.ok(await nextHeading.evaluate(ring));
+      report.afterRemoval = { nextPin: root, arrowDown: ask.result.message_id,
+        emptyHeading: await nextHeading.evaluate(el => el.parentElement.dataset.key) };
+      await page.screenshot({ path: out + '/' + label + '-empty-pins.png' });
       assert.deepEqual(report.errors, []);
       report.passed = true;
     } catch (error) {

@@ -121,20 +121,60 @@ test('a whisper removes unverified pins immediately and a fresh read restores th
     await doc.activeElement.onclick();
     assert.equal(opened.at(-1), rows[8]);
   }
-  // Neither another gesture nor a different pin at the same index may inherit that focus.
+  // A different gesture wins. A revoked destination falls back in the old pin order.
   pins.invalidate(true);
   host.focus();
   await pins.load();
   assert.equal(doc.activeElement === host, true);
   pins.list.querySelectorAll('button')[8].focus();
   pins.invalidate(true);
+  const next = rows[9];
   rows.splice(8, 1);
+  rows.unshift(rows.pop()); // The next surviving pin is no longer at the old index.
   await pins.load();
-  assert.equal(doc.activeElement === pins.list.querySelectorAll('button')[8], false);
+  assert.equal(JSON.parse(doc.activeElement.dataset.railPin)[2], next.id);
   assert.equal(pins.list.children.length, 10);
   pins.clear();
   await pins.load();
   assert.equal(pins.list.children.length, 8, 'retiring the rail resets expansion');
+});
+
+test('verified removals keep a keyboard path through surviving pins, replacement pins and an empty rail', async () => {
+  for (const masked of [false, true]) {
+    const { pins, doc, rows, host } = setup();
+    const dock = doc.createElement('details'), heading = doc.createElement('summary');
+    const other = doc.createElement('details'), following = doc.createElement('summary');
+    dock.className = other.className = 'things-sec';
+    dock.append(heading, pins.section);
+    other.append(following);
+    host.append(dock, other);
+    dock.nextElementSibling = other;
+    following.getClientRects = () => [{}];
+    pins.visible = () => false;
+    pins.expanded = true;
+    await pins.load();
+    const buttons = () => pins.list.querySelectorAll('button');
+    const remove = async (index, count, ...added) => {
+      if (masked) pins.invalidate(true);
+      rows.splice(index, count, ...added);
+      await pins.load();
+    };
+    buttons().at(-1).focus();
+    await remove(10, 1);
+    assert.equal(doc.activeElement === buttons().at(-1), true, 'previous survives');
+    await remove(0, 10, { ...rows[0], id: 'different' });
+    const label = pins.section.children[0];
+    assert.equal(label.tagName, 'H3');
+    assert.equal(doc.activeElement === label, true, 'no former neighbor remains');
+    pins.invalidate(true);
+    await pins.load();
+    assert.equal(doc.activeElement === label, true, 'a second verification keeps the heading usable');
+    label.onkeydown({ key: 'ArrowDown', preventDefault() {}, stopPropagation() {} });
+    assert.equal(doc.activeElement === buttons()[0], true);
+    await remove(0, 1);
+    assert.equal(pins.section.hidden, true);
+    assert.equal(doc.activeElement === following, true, 'next visible heading');
+  }
 });
 
 test('Enter while verifying pins cannot invoke the page composer or a rail action', async () => {

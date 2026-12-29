@@ -23,13 +23,23 @@ export class RailPins {
     this.section.hidden = true;
     this.section.tabIndex = -1;
     this.section.onkeydown = event => {
-      if (event.target === this.section && ['Enter', ' '].includes(event.key)) {
+      if ((event.target === this.section || event.target === this.heading) && ['Enter', ' '].includes(event.key)) {
         event.preventDefault();
         event.stopPropagation();
       }
     };
     this.section.setAttribute('aria-label', 'Pinned');
-    const label = doc.createElement('h3');
+    const label = this.heading = doc.createElement('h3');
+    label.tabIndex = -1;
+    label.onkeydown = event => {
+      if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.isComposing) return;
+      const target = event.key === 'ArrowDown' ? this.list.querySelector('button') :
+        event.key === 'ArrowUp' ? this.section.closest('.things-sec')?.querySelector('summary') : null;
+      if (!target) return;
+      event.preventDefault();
+      event.stopPropagation();
+      target.focus();
+    };
     label.append(glyph('pin', doc, 14), 'Pinned');
     this.list = doc.createElement('ul');
     this.more = doc.createElement('button');
@@ -52,7 +62,29 @@ export class RailPins {
     this.dirty = false;
     if (!keepExpansion) this.expanded = false;
     if (keepExpansion && (this.rows.size || this.section.dataset.verifying)) this.mask();
-    else this.paint([], 0);
+    else this.paint([], 0, { retiring: !keepExpansion });
+  }
+
+  // Use identities in the prior order, never a position in a changed list.
+  focusOrder(active) {
+    if (!this.section.contains(active)) return null;
+    if (active === this.heading) return [];
+    const id = active.dataset.railPin;
+    if (!id) return null;
+    const keys = [...this.rows.keys()];
+    if (id === 'more') return [id, ...keys.reverse()];
+    const at = keys.indexOf(id);
+    return at < 0 ? null : [...keys.slice(at), ...keys.slice(0, at).reverse()];
+  }
+
+  nextHeading() {
+    const dock = this.section.closest('.things-sec');
+    for (let part = dock?.nextElementSibling; part; part = part.nextElementSibling) {
+      if (part.hidden || !part.classList.contains('things-sec')) continue;
+      const heading = part.querySelector('summary');
+      if (heading?.getClientRects().length) return heading;
+    }
+    return dock?.querySelector('summary');
   }
 
   // Never keep unverified controls in the tree. Reserve their space so a
@@ -66,7 +98,7 @@ export class RailPins {
     if (height) this.section.style.height = height + 'px';
     if (listHeight) this.list.style.height = listHeight + 'px';
     if (this.section.contains(active)) {
-      this.resumePin = active.dataset.railPin;
+      this.resumePins = this.focusOrder(active);
       this.section.focus({ preventScroll: true });
     }
     this.rows.clear();
@@ -141,12 +173,12 @@ export class RailPins {
     this.paint(items, total, { expanding });
   }
 
-  paint(items, total, { error = false, expanding = false } = {}) {
+  paint(items, total, { error = false, expanding = false, retiring = false } = {}) {
     const previous = this.doc.activeElement, next = new Map();
-    const resume = previous === this.section && this.resumePin;
+    const resume = !retiring && (previous === this.section ? this.resumePins : this.focusOrder(previous));
     if (this.section.dataset.verifying) {
       delete this.section.dataset.verifying;
-      this.resumePin = null;
+      this.resumePins = null;
       this.section.style.height = this.list.style.height = '';
       this.list.replaceChildren();
       this.section.append(this.more);
@@ -182,14 +214,16 @@ export class RailPins {
     this.more.hidden = total <= folded && !error;
     this.more.textContent = error ? 'Pinned rows did not load. Try again.' : this.expanded ? 'Show fewer' : 'Show all ' + total;
     this.more.setAttribute('aria-expanded', String(Boolean(this.expanded)));
-    // Only restore the same verified destination if the reader stayed here.
-    if (resume && !error && this.doc.activeElement === this.section) {
-      const target = resume === 'more' && !this.more.hidden ? this.more : next.get(resume)?.button;
-      target?.focus({ preventScroll: true });
-    } else if (expanding && previous === this.more && items.length > folded)
+    if (expanding && previous === this.more && items.length > folded) {
       this.list.children[folded].querySelector('button').focus();
-    else if (previous?.isConnected && this.list.contains(previous) && previous !== this.doc.activeElement)
-      previous.focus({ preventScroll: true });
+    } else if (resume && (this.doc.activeElement === previous || this.doc.activeElement === this.doc.body)) {
+      // Prefer the original destination, then a verified neighbor. Leave a
+      // keyboard path even when none of the previous pins remain.
+      const id = resume.find(id => id === 'more' ? !this.more.hidden : next.has(id));
+      const target = error || id === 'more' ? this.more : next.get(id)?.button ??
+        (total ? this.heading : this.nextHeading());
+      if (target && target !== this.doc.activeElement) target.focus({ preventScroll: id === resume[0] && !error });
+    }
     this.changed();
   }
 }
