@@ -94,9 +94,12 @@ async function check(width, look, strip) {
     const waiting = page.locator('#outline-only-waiting');
     await waiting.locator('.n').filter({hasText:/^3$/}).waitFor();
     assert.ok(report.reads.some(([name,lane,w]) => name === 'for_you' && lane === 'background' && w === 'w-people'));
-    // The outcome counts its two shared Asks. Waiting includes the private Ask.
-    const outcomeBadge = page.locator('.ol-conversation-waiting').first();
-    await outcomeBadge.filter({hasText:/^2 Asks$/}).waitFor({state:'attached'});
+    // The shared topic shows both Asks. Only the header includes the private Ask.
+    const outcome = page.locator('#outline .ol-outcome[data-workspace-id="w1"]');
+    const shared = await outcome.locator('.ol-disclosure').getAttribute('aria-expanded') === 'false'
+      ? '.ol-outcome-unread .rail-need' : 'a[data-topic-id="t1"] .rail-need';
+    await outcome.locator(shared).filter({ hasText: /^2 Asks$/ }).waitFor();
+    assert.equal(await outcome.locator('.ol-conversation-waiting').isVisible(), false);
     assert.equal(await waiting.locator('.n').textContent(), '3');
     await shot('rail');
     await press(waiting);

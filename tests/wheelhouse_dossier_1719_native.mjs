@@ -1,6 +1,6 @@
 // Run from either checkout with OUTPUT and chromium or webkit.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Api } from '../web/api.mjs';
@@ -8,8 +8,13 @@ import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
+const before = process.argv.includes('--control');
+const wrapped = process.argv.includes('--wrapped');
+const heading = process.argv.includes('--heading');
+const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 await mkdir(out, { recursive: true });
-const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-question.mjs', 'wheelhouse.css', 'topic-navigation.mjs', 'topic-opening.mjs']);
+const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-question.mjs', 'wheelhouse.css', 'topic-navigation.mjs', 'topic-opening.mjs',
+  'ask-choice-controls.mjs', 'message-format.mjs']);
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--opaque-people-637']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -27,9 +32,9 @@ try {
   const [seed] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: name, participants: [agent] }] });
   assert.equal(seed.status, 'committed');
   const root = seed.result.message_id;
-  const question = async (text, options, parent) => {
+  const question = async (text, options, parent, body = text) => {
     const { message_id } = await commit({ method: 'agent_message', topic_id: topic, sender: agent,
-      body: text, whole_topic: true, read: true, post_args: { intent: 'ask', addressees: [actor], go_ahead: !options.length,
+      body, whole_topic: true, read: true, post_args: { intent: 'ask', addressees: [actor], go_ahead: !options.length,
         ...(parent ? { reply_to: parent, reply_without_quote: 'This concerns the whole plan.' }
           : { divergence_reason: 'A separate decision about the schedule.' }),
         ask_wait: { root_id: parent, cover_revision: 0, questions: [
@@ -39,7 +44,12 @@ try {
   };
   // Put the Ask outside the opening and member pages. Its cover row is
   // still visible, as is a different question in a second dossier.
-  const ask = await question('**Use [the map](' + map + ') for the visitor guide?**', ['Use it', 'Not yet'], root);
+  const raw = 'Use [the map](' + map + ') for the visitor guide?';
+  const prompt = heading ? '## ' + raw : wrapped ? raw : '**' + raw + '**';
+  const details = 'Keep the route details.';
+  const body = wrapped ? '@reader,\n\n' + raw.replace(' for', '\nfor') + '\n\n' + details :
+    heading ? prompt + '\n\n' + details : prompt;
+  const ask = await question(prompt, ['Use it', 'Not yet'], root, body);
   for (let i = 0; i < 32; i++) await commit({ method: 'agent_message', topic_id: topic, sender: agent,
     body: 'Visitor guide inspection ' + (i + 1) + '.', whole_topic: true, read: true,
     post_args: { reply_to: root, reply_without_quote: 'An inspection update.', intent: 'tell', addressees: [actor] } });
@@ -85,7 +95,9 @@ try {
     const press = el => phone ? el.tap() : el.click();
     const workspace = origin + '/?workspace=w1';
     const row = id => page.locator('#outcome-wheelhouse .wh-wait[data-ask="' + id + '"]');
-    const title = () => row(ask).locator('a.wh-ask').first();
+    // Wrapped text can be inside a clamped opening. Use its dedicated
+    // dossier tab stop for keyboard and modified-click navigation.
+    const title = () => row(ask).locator('a.wh-ask:not([tabindex="-1"])');
     const visit = async () => {
       // A hard navigation would interrupt reads still settling in WebKit.
       await page?.close();
@@ -102,24 +114,31 @@ try {
       const target = section + (legacy ? ' [data-question-source="' : ' .message-card[data-id="') + id + '"]:focus.waiting-landing';
       // Focus can precede the feed's scroll correction. Observe the same
       // focused row across paints without scrolling it into view ourselves.
-      const sample = await p.evaluateHandle(selector => ({ selector, frames: 0 }), target);
-      const bounds = await p.waitForFunction(state => {
-        const row = document.querySelector(state.selector);
-        const box = row?.getBoundingClientRect();
-        if (!box || box.width <= 0 || box.height <= 0 || box.top < -1 || box.bottom > innerHeight + 1 ||
-            box.left < -1 || box.right > innerWidth + 1 ||
-            !row.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) {
-          state.frames = 0;
-          return false;
+      // Older Playwright waitForFunction evaluates strings, which the page
+      // forbids. Observe animation frames directly under the page's CSP.
+      await p.locator(target).waitFor();
+      const bounds = await p.evaluate(async selector => {
+        const deadline = performance.now() + 6500;
+        let previous, bounds, frames = 0;
+        while (performance.now() < deadline) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          const row = document.querySelector(selector);
+          const box = row?.getBoundingClientRect();
+          if (!box || box.width <= 0 || box.height <= 0 || box.top < -1 || box.bottom > innerHeight + 1 ||
+              box.left < -1 || box.right > innerWidth + 1 ||
+              !row.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) {
+            frames = 0;
+            continue;
+          }
+          const same = row === previous && box.x === bounds.x && box.y === bounds.y &&
+            box.width === bounds.width && box.height === bounds.height;
+          previous = row;
+          bounds = box;
+          frames = same ? frames + 1 : 1;
+          if (frames >= 3) return { top: box.top, bottom: box.bottom, viewportHeight: innerHeight };
         }
-        const same = row === state.row && box.x === state.box.x && box.y === state.box.y &&
-          box.width === state.box.width && box.height === state.box.height;
-        state.row = row;
-        state.box = box;
-        state.frames = same ? state.frames + 1 : 1;
-        return state.frames >= 3 && { top: box.top, bottom: box.bottom, viewportHeight: innerHeight };
-      }, sample);
-      await sample.dispose();
+        throw Error('No stable, focused landing for ' + selector);
+      }, target);
       assert.equal(await p.locator('#reader[open]').count(), 0);
       assert.equal(new URL(p.url()).searchParams.get('topic'), topic);
       assert.equal(await stack.locator('.message-card[data-id="' + id + '"]:visible').count(), legacy ? 0 : 1);
@@ -129,10 +148,39 @@ try {
         assert.equal(await stack.locator('.stack-record-toggle[aria-expanded=true]').count(), 0);
       }
       const trace = reads.splice(0);
-      results.push({ width, gesture, id, dossier, saved, fold, bounds: await bounds.jsonValue(), trace });
+      results.push({ width, gesture, id, dossier, saved, fold, bounds, trace });
       if (!legacy && id === ask) {
         assert.deepEqual(trace.filter(({ name, args }) => name === 'dossier_cover_revisions' ||
           (name === 'topic_messages' && args.dossier_id === root && args.cursor != null)), []);
+        // The landing can be right even when the card repeats its question
+        // under the linked paragraph. Check each independent route.
+        const card = stack.locator('.message-card[data-id="' + ask + '"]:visible');
+        const question = 'Use the map for the visitor guide?';
+        const preview = card.locator(':scope > .message-preview');
+        assert.ok((await preview.innerText()).includes('This concerns the whole plan.'));
+        const visible = (await preview.innerText()).replace(/\s+/gu, ' ');
+        assert.equal(visible.split(question).length, 2);
+        if (wrapped || heading) assert.ok(visible.includes(details));
+        if (wrapped) assert.ok(visible.includes('@reader,'));
+        if (wrapped) {
+          const weights = await preview.locator(':scope > .md-p').evaluateAll(nodes =>
+            nodes.map(n => getComputedStyle(n.querySelector('strong') ?? n).fontWeight));
+          assert.deepEqual(weights, ['400', before ? '400' : '600', '400']);
+        }
+        assert.equal(await preview.getByRole('link', { name: 'the map', exact: true }).getAttribute('href'), map);
+        const choices = card.locator(':scope > .message-ask-choices');
+        const prefix = heading ? '## ' : '';
+        assert.deepEqual(await choices.locator('.ask-choice-question').allTextContents(), before ? [prefix + raw] : []);
+        assert.equal(await choices.locator('.ask-choice-group').getAttribute('aria-label'), before ? prefix + raw : question);
+        assert.deepEqual(await choices.locator('button[data-option]:visible:enabled').evaluateAll(
+          buttons => buttons.map(button => button.dataset.option)), ['Use it', 'Not yet']);
+        if (gesture === 'click' || gesture === 'row') {
+          await p.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          });
+          await card.screenshot({ path: join(out, width + '-' + gesture + '-ask.png'), animations: 'disabled' });
+        }
       }
       await shot(gesture, p);
     };
@@ -156,12 +204,12 @@ try {
         await tab.close();
         assert.equal(page.url(), workspace);
       }
-      const [resource] = await Promise.all([context.waitForEvent('page'), press(row(ask).locator('a.for-you-link'))]);
+      const [resource] = await Promise.all([context.waitForEvent('page'), press(row(ask).locator('a.for-you-link:visible'))]);
       await resource.waitForURL(map);
       await resource.close();
       assert.equal(page.url(), workspace);
       reads.length = 0;
-      await press(row(ask).locator('a.wh-ask').filter({ hasText: 'visitor guide' }));
+      await press(row(ask).locator('a.wh-ask:visible').filter({ hasText: 'visitor guide' }));
       await landed(page, 'click');
       await visit();
       reads.length = 0;
@@ -246,6 +294,6 @@ try {
 } finally {
   await browser?.close();
   fixture.stdin.end();
-  await writeFile(join(out, 'results.json'), JSON.stringify({ results, failures }, null, 2));
+  await writeFile(join(out, 'results.json'), JSON.stringify({ head, engine, before, wrapped, heading, results, failures }, null, 2));
   assert.equal((await exit).code, 0, errors());
 }
