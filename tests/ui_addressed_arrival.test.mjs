@@ -270,6 +270,14 @@ test('open: the reader\'s own fold files a message that names them, at an arriva
   assert.equal(page.hidden(), 'm2 m9 m10 m11');
   assert.equal(page.shown('m5'), true);
 });
+test('open: a message that names the reader and was withdrawn, or the reader\'s own, is filed as before', () => {
+  // The reader has folded their own reply. Arrival must still file it.
+  const page = dossier(12, 'open', { ...tells, 4: { ...toReader, withdrawal: { note: 'Question withdrawn' } }, 6: { ...toReader, author_id: reader, author_kind: 'human', acts: { folded: true } } });
+  page.arrive();
+  assert.equal(page.shown('m4'), false);
+  assert.equal(page.shown('m6'), false);
+  assert.equal(page.shown('m5'), true);
+});
 test('open: a withdrawn message is filed while the reader’s own reply stays whole', () => {
   const page = dossier(12, 'open', { ...tells, 4: { ...toReader, withdrawal: { note: 'Question withdrawn' } }, 6: { ...toReader, author_id: reader, author_kind: 'human' } });
   page.arrive();
