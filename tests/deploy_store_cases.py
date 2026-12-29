@@ -12,7 +12,7 @@ import sqlite3
 import subprocess
 from unittest import mock
 
-from aim_next import admin, cli, pipeline_state
+from aim_next import admin, cli, pipeline_state, speed_checks
 from aim_next.contract import Refusal
 from tools import deploy, release_check
 from deploy_test_fixtures import CASE, HEAD, NATIVE_CHECK, SHA, UNITS_CHECK, WAKE_CHECK, ChecksHost, counted, log, page
@@ -85,7 +85,7 @@ class DeployAgainstStoreCases:
             written["base"] = {"commit": HEAD, "tools": {"release-check": release_check.TOOL}, "steps": [replay(wake[1])]}
         self.summary.write_text(json.dumps(dict(written, passed=not failed)))
 
-    def deploy(self):
+    def deploy(self, *, dry=False):
         """The deploy's answer, through the real CLI (as the reporter) and admin verb; ps, git and the release records from FakeHost."""
         fallback = ChecksHost(self.config, releases=(page(22), 0), log=log(("Items one and two", ["1", "2"])))
         live_cli, admin_cli = str(self.config.live / "bin/aim-next"), str(self.config.live / "bin/aim-next-admin")
@@ -105,12 +105,325 @@ class DeployAgainstStoreCases:
                 mock.patch.object(deploy, "start", side_effect=Started), \
                 redirect_stdout(io.StringIO()):
             try:
-                deploy.deploy(self.config, SHA, self.evidence, self.summary, False)
+                deploy.deploy(self.config, SHA, self.evidence, self.summary, dry)
             except deploy.Refused as refusal:
                 return str(refusal)
             except Started:
                 return "restarting"
         self.fail("the deploy neither refused nor reached its restart")
+
+    def speed_pair(self, *, existing=False, two=False):
+        """The 1211 failure, with all fifteen checks and an optional earlier fix dossier."""
+        for check in speed_checks.definitions():
+            self.define(check)
+        self.write_summary()
+        self.speed_check = "speed-outcome-card"
+        if existing:
+            when = "2026-11-06T06:00:00-08:00"
+            self.store.record_checks({"outcome": "w1", "commit": "e" * 40, "started_at": when, "finished_at": when,
+                                      "tools": {}, "steps": [], "readings": [
+                                          {"check_id": self.speed_check, "result": "measured", "value": 241,
+                                           "words": "241 ms", "fix_topic_id": "t1"}]}, "agent-b")
+        def step(value):
+            series = {source: [0, 0, 0] for source in speed_checks.SOURCES}
+            series[speed_checks.PREFIX + "outcome-card"] = [value] * 3
+            if two:
+                series[speed_checks.PREFIX + "window-card"] = [value] * 3
+            return {"name": speed_checks.STEP, "passed": True, "series": series}
+
+        at = "2026-11-07T06:00:00-08:00"
+        tools = {"release-speed": "paired test"}
+        pair = {"commit": SHA, "tools": tools, "started_at": at, "finished_at": at,
+                "archives": {"live": "a" * 64, "candidate": "b" * 64}, "steps": [step(240)],
+                "base": {"commit": HEAD, "tools": tools, "steps": [step(190)]}}
+        trees = mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}])
+        measure = mock.patch.object(deploy.release_speed, "measure", side_effect=[pair, pair])
+        trees.start()
+        self.addCleanup(trees.stop)
+        self.measure = measure.start()
+        self.addCleanup(measure.stop)
+        return pair
+
+    def speed_snapshot(self, expected_holds=1):
+        rows = self.sql("SELECT u.id,u.commit_sha,u.base_for_commit,r.check_id,r.value,r.detail FROM check_runs u "
+                        "JOIN check_readings r ON r.run_id=u.id WHERE (u.commit_sha=? OR u.base_for_commit=?) "
+                        "AND r.check_id LIKE 'speed-%' ORDER BY u.id,r.check_id", (SHA, SHA))
+        self.assertEqual(len(rows), 30)
+        current = [row for row in rows if row[1] == SHA]
+        base = [row for row in rows if row[1:3] == (HEAD, SHA)]
+        self.assertEqual([len(current), len(base), len({row[0] for row in rows})], [15, 15, 2])
+        for readings, value in ((current, 240), (base, 190)):
+            [row] = [r for r in readings if r[3] == self.speed_check]
+            self.assertEqual(row[4], value)
+            self.assertEqual(json.loads(row[5])["replay_runs"], [value] * 3)
+        holds = self.live_view()["speed_holds"]
+        self.assertEqual(len(holds), expected_holds)
+        self.assertEqual({hold["run_id"] for hold in holds}, {current[0][0]})
+        self.assertEqual(self.candidate()["state"], "stopped")
+        self.assertEqual(self.kills, [])
+        return rows
+
+    def speed_messages(self):
+        return self.sql("SELECT topic_id,reply_to,body FROM messages WHERE author_id='agent-b' "
+                        "AND body LIKE '%[Measurements]%' ORDER BY seq")
+
+    def assert_speed_notice_history(self):
+        """Retries count once for a reader of this outcome. A shared reporter grants no access."""
+        [(message, when)] = self.sql("SELECT m.id,o.recorded_ms FROM messages m JOIN operations o "
+                                    "ON o.actor_id=m.author_id AND o.id=m.operation_id "
+                                    "WHERE m.author_id='agent-b' AND o.kind='check.notify'")
+        day = datetime.datetime.fromtimestamp(when / 1000, datetime.timezone.utc).date().isoformat()
+        self.committed(self.command("workspace.create", {"id": "other", "title": "Other", "team": ["agent-b"]},
+                                    actor="other-reader"))
+        for reader, workspace, visible in (("owner", "w1", True), ("other-reader", "other", False)):
+            def items(view, **args):
+                return self.store.view(reader, view, dict(args, workspace_id=workspace))["items"]
+
+            with self.subTest(reader=reader):
+                activity = next(row["last_recorded_act"] for row in items("workspace_team") if row["actor_id"] == "agent-b")
+                card = items("workspace_team_cards", actor_ids=["agent-b"])[0]
+                topics = items("workspace_team_card_topics", actor_id="agent-b")
+                calendar = items("workspace_team_card_calendar", actor_ids=["agent-b"], start_date=day, time_zone="UTC")[0]
+                expected = [message] if visible else []
+                self.assertEqual([row["post"]["id"] for row in card["topics"]], expected)
+                self.assertEqual([row["post"]["id"] for row in topics], expected)
+                self.assertEqual(calendar["days"][0]["post_count"], len(expected))
+                self.assertEqual(activity, {"recorded_ms": when, "source": {"kind": "message", "id": message}} if visible else None)
+
+    def test_speed_new_dossier_records_first_and_recovers_lost_record_answer(self):
+        self.speed_pair()
+        record = admin.main
+
+        def lost(*args, **kwargs):
+            self.assertEqual(record(*args, **kwargs), 0)
+            return 1
+
+        with mock.patch.object(admin, "main", side_effect=lost):
+            self.assertIn("was not written", self.deploy())
+        original = self.speed_snapshot()
+        self.assertEqual(self.speed_messages(), [])
+        self.assertIn("pending owner acceptance", self.deploy(dry=True))
+        self.assertEqual(self.speed_messages(), [])
+        self.assertIn("pending owner acceptance", self.deploy())
+        [(topic, parent, body)] = self.speed_messages()
+        self.assertIsNone(parent)
+        self.assertIn("[Measurements](http://127.0.0.1:5192/?measurements=w1)", body)
+        self.assertEqual(self.live_view()["fix_topics"][self.speed_check]["topic_id"], topic)
+        self.assertEqual(self.candidate()["worse"][0]["fix_topic"]["id"], topic)
+        self.assertEqual(self.live_view()["speed_reports"], [])
+        self.assertIn("pending owner acceptance", self.deploy())
+        self.assertEqual(self.speed_snapshot(), original)
+        self.assertEqual(len(self.speed_messages()), 1)
+        self.assertEqual(self.measure.call_count, 2)
+        self.assert_speed_notice_history()
+
+    def test_speed_existing_dossier_retries_refusal_then_lost_reply_answer(self):
+        self.speed_pair(existing=True)
+        write = deploy.as_reporter
+        self.config = self.config._replace(tailnet_origin="https://theseus.example", people_port=5193)
+        attempted = []
+
+        def reject(config, verb, *args):
+            if verb == "check-notify":
+                attempted.append(args[args.index("--operation") + 1])
+                self.speed_snapshot()
+                self.assertEqual(self.sql("SELECT note FROM pipeline_stage_entries WHERE piece_id=? AND left_ms IS NULL",
+                                          (self.release,)), [("Held: Cold outcome open to first card got worse.",)])
+                with mock.patch.object(type(self.store), "_command_message_post", side_effect=Refusal("MESSAGE_HELD", "Editing")):
+                    return write(config, verb, *args)
+            return write(config, verb, *args)
+
+        with mock.patch.object(deploy, "as_reporter", side_effect=reject):
+            self.assertIn("check-notify was not written", self.deploy())
+        original = self.speed_snapshot()
+        self.assertEqual(self.speed_messages(), [])
+        self.assertEqual(self.live_view()["fix_topics"][self.speed_check]["commit"], SHA)
+
+        # Only the new coordinator can receive the second attempt.
+        for kind, args in (("workspace.member_set", {"actor_id": "outsider", "present": True}),
+                           ("workspace.coordinator_set", {"actor_id": "outsider"})):
+            revision = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]
+            self.committed(self.command(kind, args, {"workspace_id": "w1"}, {"workspace_revision": revision}))
+        self.sql("UPDATE actors SET enabled=0 WHERE id='agent-a'")
+
+        def lose(config, verb, *args):
+            result = write(config, verb, *args)
+            if verb == "check-notify":
+                attempted.append(args[args.index("--operation") + 1])
+                raise deploy.Refused("lost answer")
+            return result
+
+        with mock.patch.object(deploy, "as_reporter", side_effect=lose):
+            self.assertEqual(self.deploy(), "lost answer")
+        self.assertEqual(attempted[1], attempted[0] + "-1")
+        self.assertIn("pending owner acceptance", self.deploy())
+        [(topic, parent, body)] = self.speed_messages()
+        self.assertEqual((topic, parent), ("t1", self.opening["id"]))
+        [(addressed,)] = self.sql("SELECT addressees FROM messages WHERE author_id='agent-b' AND operation_id=?", (attempted[1],))
+        self.assertEqual(json.loads(addressed), ["outsider"])
+        self.assertIn("[Measurements](https://theseus.example/?measurements=w1)", body)
+        self.assertEqual(self.speed_snapshot(), original)
+        self.assertEqual(self.live_view()["speed_reports"], [])
+        self.assert_speed_notice_history()
+
+    def test_speed_hold_and_skipped_native_check_each_notify_once_after_lost_answers(self):
+        self.speed_pair()
+        # Live had native results. The candidate has no native reading and no allowance for fewer checks.
+        summary = json.loads(self.summary.read_text())
+        summary["steps"] = [step for step in summary["steps"] if not step["name"].startswith("native-")]
+        self.summary.write_text(json.dumps(dict(summary, passed=False)))
+        record = admin.main
+
+        def lost_record(*args, **kwargs):
+            self.assertEqual(record(*args, **kwargs), 0)
+            return 1
+
+        with mock.patch.object(admin, "main", side_effect=lost_record):
+            self.assertIn("was not written", self.deploy())
+        original = self.speed_snapshot()
+        [report] = self.live_view()["speed_reports"]
+        planned = {item["check_id"]: item["operation"] for item in report["notices"]}
+        self.assertEqual(set(planned), {"browser-checks", self.speed_check})
+        target = {"workspace_id": "w1", "run_id": report["run_id"], "check_id": "browser-checks"}
+        self.assertEqual(self.sql("SELECT check_id FROM check_readings WHERE run_id=? AND check_id='browser-checks'",
+                                  (report["run_id"],)), [])
+        self.rejected(self.command("check.notify", {}, target, actor="owner", op=planned["browser-checks"]), "FORBIDDEN")
+        self.rejected(self.command("check.notify", {}, dict(target, check_id="units"), actor="agent-b"), "NOT_FOUND")
+        write = deploy.as_reporter
+
+        def lost_answer(config, verb, *args):
+            result = write(config, verb, *args)
+            if verb == "check-notify":
+                raise deploy.Refused("lost " + args[2])
+            return result
+
+        with mock.patch.object(deploy, "as_reporter", side_effect=lost_answer):
+            self.assertCountEqual(self.deploy().splitlines(), ["lost browser-checks", "lost " + self.speed_check])
+        for _ in range(2):
+            self.assertIn("pending owner acceptance", self.deploy())
+            self.assertEqual(self.live_view()["speed_reports"], [])
+            self.assertEqual(self.speed_snapshot(), original)
+            posts = self.sql("SELECT s.ref,m.operation_id FROM messages m JOIN message_subjects s ON s.message_id=m.id "
+                             "WHERE m.author_id='agent-b' AND s.kind='check'")
+            self.assertCountEqual(posts, planned.items())
+        self.assertEqual(self.measure.call_count, 2)
+
+    def test_speed_outbox_saved_before_dispatch_survives_a_changed_destination(self):
+        sample = json.dumps(self.speed_pair(existing=True))
+        stale = self.live_view()
+        dispatch = cli.Agent.dispatch
+        saved = []
+
+        def stop(agent, directory, request, send=None):
+            command = request["command"]
+            if command["kind"] == "check.notify":
+                path = directory / (command["operation_id"] + ".request.json")
+                saved.append((path, path.read_bytes(), command))
+                raise cli.Failed(1)
+            return dispatch(agent, directory, request, send)
+
+        with mock.patch.object(cli.Agent, "dispatch", new=stop):
+            self.assertIn("check-notify was not written", self.deploy())
+        [(path, original, command)] = saved
+        rows = self.speed_snapshot()
+        operation = command["operation_id"]
+        self.assertEqual(self.sql("SELECT id FROM operations WHERE actor_id='agent-b' AND id=?", (operation,)), [])
+        self.assertEqual(self.speed_messages(), [])
+        self.assertEqual(command["args"], {})
+        self.assertEqual(set(command["target"]), {"workspace_id", "run_id", "check_id"})
+        recorded = json.loads((self.evidence / "checks-run.json").read_text())
+        self.assertEqual(recorded["expected_speed_hold"], stale["speed_hold_revision"])
+        winner = command["target"]["run_id"]
+        self.assertEqual(self.live_view()["speed_hold_revision"], winner)
+        replay = self.store.record_checks(recorded, "agent-b")
+        self.assertEqual(replay["run_id"], winner)
+        self.assertFalse(replay["recorded"])
+
+        # Two other deploys already read the old view. Neither a second hold nor a
+        # passing pair can take over the retry or displace the original readings.
+        for minute, value in enumerate((241, 190), 1):
+            other = json.loads(sample)
+            at = "2026-11-07T06:%02d:00-08:00" % minute
+            other.update(started_at=at, finished_at=at)
+            other["steps"][0]["series"][speed_checks.PREFIX + "outcome-card"] = [value] * 3
+            with self.subTest(value=value), mock.patch.object(deploy, "live_checks", return_value=stale), \
+                    mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}]), \
+                    mock.patch.object(deploy.release_speed, "measure", return_value=other):
+                self.assertIn("SPEED_HOLD_CHANGED", self.deploy())
+                self.assertEqual(self.speed_snapshot(), rows)
+                self.assertEqual(path.read_bytes(), original)
+                self.assertEqual(self.speed_messages(), [])
+
+        self.rejected(self.command("check.notify", {}, command["target"], actor="owner"), "FORBIDDEN")
+        self.rejected(self.command("check.notify", {}, command["target"], actor="agent-b"), "REVISION_CONFLICT")
+        version = self.sql("SELECT version FROM topics WHERE id='t1'")[0][0]
+        self.committed(self.command("topic.update", {"archived": True}, {"topic_id": "t1"}, {"topic_revision": version}))
+        self.assertIn("pending owner acceptance", self.deploy())
+        self.assertIn("pending owner acceptance", self.deploy())
+        self.assertEqual(path.read_bytes(), original)
+        [(topic, parent, _)] = self.speed_messages()
+        self.assertNotEqual(topic, "t1")
+        self.assertIsNone(parent)
+        self.assertEqual(self.sql("SELECT topic_id FROM messages WHERE author_id='agent-b' AND operation_id=?", (operation,)), [(topic,)])
+        self.assertEqual(self.speed_snapshot(), rows)
+        self.assertEqual(self.live_view()["speed_reports"], [])
+
+    def test_speed_archived_destination_and_racing_note_use_a_new_topic_and_keep_the_human_note(self):
+        self.speed_pair(existing=True)
+        write = deploy.as_reporter
+
+        def race(config, verb, *args):
+            if verb == "stage-note":
+                self.committed(self.command("pipeline.stage_note", {"note": "Checking manually"}, {"piece_id": self.release}))
+            return write(config, verb, *args)
+
+        with mock.patch.object(deploy, "as_reporter", side_effect=race):
+            self.assertIn("stage-note was not written", self.deploy())
+        original = self.speed_snapshot()
+        self.assertEqual(self.speed_messages(), [])
+        version = self.sql("SELECT version FROM topics WHERE id='t1'")[0][0]
+        self.committed(self.command("topic.update", {"archived": True}, {"topic_id": "t1"}, {"topic_revision": version}))
+        self.assertIn("pending owner acceptance", self.deploy())
+        self.assertIn("pending owner acceptance", self.deploy())
+        [(topic, parent, _)] = self.speed_messages()
+        self.assertNotEqual(topic, "t1")
+        self.assertIsNone(parent)
+        self.assertEqual(self.live_view()["fix_topics"][self.speed_check]["topic_id"], topic)
+        self.assertEqual(self.sql("SELECT note FROM pipeline_stage_entries WHERE piece_id=? AND left_ms IS NULL",
+                                  (self.release,)), [("Checking manually",)])
+        self.assertEqual(self.speed_snapshot(), original)
+        self.assertEqual(self.live_view()["speed_reports"], [])
+
+    def test_speed_lost_note_answer_and_first_notice_failure_do_not_repeat_committed_writes(self):
+        self.speed_pair(two=True)
+        write = deploy.as_reporter
+        attempts = []
+
+        def stop(config, verb, *args):
+            attempts.append(verb)
+            if verb == "check-notify" and attempts.count("check-notify") == 1:
+                raise deploy.Refused("notice offline")
+            result = write(config, verb, *args)
+            if verb == "stage-note":
+                raise deploy.Refused("lost note")
+            return result
+
+        with mock.patch.object(deploy, "as_reporter", side_effect=stop):
+            self.assertEqual(self.deploy(), "lost note")
+            original = self.speed_snapshot(2)
+            self.committed(self.command("pipeline.stage_note", {"note": "Operator investigation"}, {"piece_id": self.release}))
+            self.assertEqual(self.deploy(), "notice offline")
+            self.assertEqual(len(self.speed_messages()), 1)
+            self.assertIn("pending owner acceptance", self.deploy())
+            self.assertIn("pending owner acceptance", self.deploy())
+        self.assertEqual(attempts, ["stage-note", "check-notify", "check-notify", "check-notify"])
+        self.assertEqual(self.sql("SELECT note FROM pipeline_stage_entries WHERE piece_id=? AND left_ms IS NULL",
+                                  (self.release,)), [("Operator investigation",)])
+        self.assertEqual(self.sql("SELECT count(*) FROM operations WHERE actor_id='agent-b' AND kind='pipeline.stage_note' "
+                                  "AND id LIKE 'speed-%-note'"), [(1,)])
+        self.assertEqual(self.speed_snapshot(2), original)
+        self.assertEqual(len({row[0] for row in self.speed_messages()}), 2)
+        self.assertEqual(self.live_view()["speed_reports"], [])
 
     def candidate(self):
         return self.store.view("owner", "outcome_checks", {"workspace_id": "w1"})["loop"]["candidate"]

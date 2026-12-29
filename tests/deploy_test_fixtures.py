@@ -198,14 +198,15 @@ class ChecksHost(FakeHost):
         if "record-checks" in argv:
             self.calls.append(argv)
             self.recorded_runs.append(json.loads(Path(argv[argv.index("--run") + 1]).read_text()))
-            return subprocess.CompletedProcess(argv, self.record_checks, "{}\n" if self.record_checks == 0 else "",
+            return subprocess.CompletedProcess(argv, self.record_checks, '{"run_id":"r-speed"}\n' if self.record_checks == 0 else "",
                                                "" if self.record_checks == 0 else "NOT_FOUND")
         verb = argv[7] if len(argv) > 7 and argv[3] == str(self.config.live / "bin/aim-next") else None
-        if verb in ("start", "post", "stage-note", "enter-stage"):
+        if verb in ("start", "post", "stage-note", "enter-stage", "check-notify"):
             self.calls.append(argv)
             if verb in self.refuse:
                 return subprocess.CompletedProcess(argv, 2, '{"error":{"code":"STAGE_GATED","message":"no"}}\n', "")
-            result = {"start": {"message_id": "m-1", "topic": {"id": "t-fix"}}, "post": {"message_id": "m-2", "topic": {"id": argv[8]}},
+            result = {"check-notify": {"message_id": "m-check", "topic": {"id": "t-fix"}},
+                      "start": {"message_id": "m-1", "topic": {"id": "t-fix"}}, "post": {"message_id": "m-2", "topic": {"id": argv[8]}},
                       "stage-note": {"piece_id": argv[8]}, "enter-stage": {"piece_id": argv[8], "stage_id": argv[9], "round": 1}}[verb]
             return subprocess.CompletedProcess(argv, 0, json.dumps({"status": "committed", "result": result}) + "\n", "")
         return super().__call__(argv, **kw)

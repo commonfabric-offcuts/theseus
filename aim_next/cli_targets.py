@@ -51,6 +51,11 @@ def register(verb):
     report = verb("check-report")
     report.add_argument("outcome")
     report.add_argument("file")
+    notify = verb("check-notify")
+    notify.add_argument("outcome")
+    notify.add_argument("run")
+    notify.add_argument("check")
+    notify.add_argument("--operation", required=True)
     worse = verb("accept-worse")
     worse.add_argument("outcome")
     worse.add_argument("check")
@@ -175,6 +180,12 @@ class TargetVerbs:
         report = json.loads(Path(options.file).read_text(encoding="utf-8"))
         result = self.command("check.report", {"workspace_id": options.outcome}, {"run": report.get("run"), "readings": report.get("readings")})
         self.out.plain("run %s %s" % (result["run_id"], "recorded" if result["recorded"] else "was already recorded"))
+
+    def do_check_notify(self):
+        options = self.options
+        target = {"workspace_id": options.outcome, "run_id": options.run, "check_id": options.check}
+        result = self.command("check.notify", target, {}, operation=self.operation_of())
+        self.out.plain("sent %s in %s" % (result["message_id"], result["topic"]["id"]))
 
     def do_accept_worse(self):
         options = self.options

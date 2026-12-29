@@ -142,6 +142,83 @@ def run_id(workspace_id, commit, started_ms, source, base_for=None, trial_of=Non
     return "r-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
 
 
+def _latest_speed_hold(db, workspace_id, commit):
+    """Use insertion order, not the clocks on two reporters. Acceptance keeps this revision."""
+    if not commit:
+        return None
+    row = db.execute("SELECT u.id FROM check_runs u WHERE u.workspace_id=? AND u.commit_sha=? "
+                     "AND u.source='release-check' AND u.trial_of IS NULL AND u.base_for_commit IS NULL "
+                     "AND EXISTS (SELECT 1 FROM json_each(u.steps) step WHERE CASE WHEN step.type='object' "
+                     "THEN json_type(step.value,'$.deploy_notices')='array' END) "
+                     "ORDER BY u.rowid DESC LIMIT 1", (workspace_id, commit)).fetchone()
+    return row[0] if row else None
+
+
+def _notice_receipt(db, run, notice):
+    """A lost answer reuses its operation. Only a final, recorded rejection permits another one."""
+    reporter = run["recorded_by"]
+    attempt = 0
+    while True:
+        operation = notice["operation"] + ("-%d" % attempt if attempt else "")
+        message = db.execute("SELECT m.topic_id FROM messages m JOIN topics t ON t.id=m.topic_id "
+                             "WHERE m.author_id=? AND m.operation_id=? AND m.private_to IS NULL AND t.workspace_id=?",
+                             (reporter, operation, run["workspace_id"])).fetchone()
+        if message:
+            return message[0], None
+        refused = db.execute("SELECT 1 FROM operations WHERE actor_id=? AND id=? "
+                             "AND json_extract(outcome,'$.status')='rejected'", (reporter, operation)).fetchone()
+        if not refused:
+            return None, {"check_id": notice["check_id"], "operation": operation}
+        attempt += 1
+
+
+def _deploy_reports(db, runs, readings):
+    """Link immutable readings to their public notices without modifying a recorded run."""
+    reports = {}
+    for run in runs:
+        if run["source"] != "release-check" or run["trial_of"] or run["base_for_commit"]:
+            continue
+        for step in run["steps"]:
+            if not isinstance(step, dict) or step.get("name") != speed_checks.STEP or "deploy_notices" not in step:
+                continue
+            notices = step.pop("deploy_notices")
+            pending = []
+            for notice in notices:
+                topic, waiting = _notice_receipt(db, run, notice)
+                reading = readings.get(run["id"], {}).get(notice["check_id"])
+                if topic and reading:
+                    reading["fix_topic_id"] = topic
+                if waiting:
+                    pending.append(waiting)
+            reports[run["id"]] = {"reporter": run["recorded_by"], "checks": {notice["check_id"] for notice in notices},
+                                  "note": step.pop("hold_note"), "notices": pending}
+    return reports
+
+
+def _check_notice_plan(steps, operator):
+    """Only the deploy operator can leave work for a reporter to send on retry."""
+    for step in steps:
+        if not isinstance(step, dict) or "deploy_notices" not in step:
+            continue
+        if not operator or step.get("name") != speed_checks.STEP:
+            raise Refusal("INVALID_ARGUMENT", "Only a deploy speed step can plan notices")
+        notices = step["deploy_notices"]
+        if not isinstance(notices, list) or not notices or "hold_note" not in step:
+            raise Refusal("INVALID_ARGUMENT", "A speed hold needs its note and planned notices")
+        note = step["hold_note"]
+        if note is not None and (not isinstance(note, dict)
+                                 or not all(isinstance(note.get(k), str) and note[k] for k in ("piece", "operation", "words"))
+                                 or not all(type(note.get(k)) is int and note[k] >= 0 for k in ("entry", "revision"))):
+            raise Refusal("INVALID_ARGUMENT", "A hold note needs its release entry, revision, operation and words")
+        for notice in notices:
+            if (not isinstance(notice, dict)
+                    or not all(isinstance(notice.get(k), str) and notice[k] for k in
+                               ("check_id", "operation", "title", "body"))
+                    or not all(k in notice and (notice[k] is None or isinstance(notice[k], str))
+                               for k in ("topic_id", "reply_to", "coordinator"))):
+                raise Refusal("INVALID_ARGUMENT", "A speed notice needs its check, destination, words and operation")
+
+
 def step_group(name):
     if name in ("python-units", "node-units", "deploy-refusals"):
         return "units"
@@ -258,6 +335,7 @@ class Checks:
         releases = self._releases(db)
         runs = self._runs(db, workspace_id)
         readings = self._readings_of(db, [run["id"] for run in runs])
+        reports = _deploy_reports(db, runs, readings)
         places = {run["id"]: self._place_run(run, releases) for run in runs}
         main_runs = [run for run in runs if run["base_for_commit"] is None and run["trial_of"] is None]
         by_check = {check["check_id"]: [] for check in checks}
@@ -298,7 +376,7 @@ class Checks:
             settled = rounds[check["check_id"]]
             previous.append(outcome_rules.check_status(check, settled, settled[0] if settled else None, check["check_id"] in asks))
         return {"checks": checks, "statuses": statuses, "previous": previous, "readings": by_check, "rounds": rounds, "runs": runs,
-                "readings_by_run": readings, "base_runs": base_runs, "places": places, "releases": releases,
+                "readings_by_run": readings, "reports": reports, "base_runs": base_runs, "places": places, "releases": releases,
                 "asks": asks, "ships": ships, "problems": problems}
 
     def _check_asks(self, db, workspace):
@@ -549,7 +627,8 @@ class Checks:
         version = self._bump_checks(db, workspace["id"], definition["check_id"])
         return {"workspace_id": workspace["id"], "check_id": definition["check_id"], "revision": revision, "checks_revision": version}, []
 
-    def _write_run(self, db, actor, workspace_id, run, readings, source, base_for=None, imported=False):
+    def _write_run(self, db, actor, workspace_id, run, readings, source, base_for=None, imported=False, *,
+                   operator=False, expected_speed_hold=None):
         """One run and its readings, immutable: the same run again is the stored one; a different one with its identity is refused."""
         commit = run.get("commit_sha", run.get("commit"))
         if commit is not None and (not isinstance(commit, str) or len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit)):
@@ -559,6 +638,7 @@ class Checks:
         tools, steps = run.get("tools", {}), run.get("steps", [])
         if not isinstance(tools, dict) or not isinstance(steps, list) or len(steps) > 64:
             raise Refusal("INVALID_ARGUMENT", "A run's tools is an object and its steps a list")
+        _check_notice_plan(steps, operator)
         trial_of, without = run.get("trial_of"), run.get("without")
         if (trial_of is not None or base_for is not None) and any(isinstance(reading, dict) and reading.get("piece_id") is not None
                                                                   for reading in readings):
@@ -600,6 +680,11 @@ class Checks:
             if not same:
                 raise Refusal("RUN_EXISTS", "A different run with this identity is already recorded")
             return identity, False
+        # An exact replay above can still recover its receipt. A stale new pair must not
+        # change the run_id for a notice already saved in the reporter's outbox.
+        if (operator and any(isinstance(step, dict) and step.get("name") == speed_checks.STEP for step in steps)
+                and _latest_speed_hold(db, workspace_id, commit) != expected_speed_hold):
+            raise Refusal("SPEED_HOLD_CHANGED", "Another deploy recorded a speed hold for this candidate. Read the live checks again.")
         db.execute("INSERT INTO check_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", row)
         db.executemany("INSERT INTO check_readings VALUES (?,?,?,?,?,?,?,?,?)", values)
         return identity, True
@@ -629,6 +714,54 @@ class Checks:
         result["checks_revision"] = (self._bump_checks(db, workspace["id"], identity) if written
                                      else self._target_revision(db, workspace["id"]))
         return result, []
+
+    def _command_check_notify(self, db, actor, envelope):
+        """One operator-planned notice. Resolve the destination at commit, never in a saved CLI request."""
+        target = envelope["target"]
+        if set(target) != {"workspace_id", "run_id", "check_id"} or envelope["args"]:
+            raise Refusal("INVALID_ARGUMENT", "A check notice names its outcome, run and check")
+        workspace = self._workspace(db, actor, target["workspace_id"])
+        coordinator = workspace["coordinator_id"]
+        if not coordinator or coordinator == actor:
+            raise Refusal("INVALID_RECIPIENT", "A check notice needs a coordinator other than its reporter")
+        check_id = _identifier(target["check_id"], "check_id")
+        # A skipped check has no reading. Its notice must still be in this reporter's operator-saved plan.
+        run = db.execute("SELECT * FROM check_runs WHERE id=? AND workspace_id=? AND recorded_by=? "
+                         "AND source='release-check' AND trial_of IS NULL AND base_for_commit IS NULL",
+                         (_identifier(target["run_id"], "run_id"), workspace["id"], actor)).fetchone()
+        if not run:
+            raise Refusal("FORBIDDEN", "Only the reporter of a recorded release check can send its notice")
+        notice = next((n for step in _loads(run["steps"], []) if isinstance(step, dict) and step.get("name") == speed_checks.STEP
+                       for n in step.get("deploy_notices", []) if n["check_id"] == check_id), None)
+        if not notice:
+            raise Refusal("NOT_FOUND", "This check has no planned notice")
+        _, pending = _notice_receipt(db, run, notice)
+        if not pending or pending["operation"] != envelope["operation_id"]:
+            raise Refusal("REVISION_CONFLICT", "Read the outstanding check notices before sending")
+        live = db.execute("SELECT commit_sha FROM releases ORDER BY number DESC LIMIT 1").fetchone()
+        if not live or not db.execute("SELECT 1 FROM check_runs WHERE id=?", (
+                run_id(workspace["id"], live[0], run["started_ms"], "release-check", run["commit_sha"]),)).fetchone():
+            raise Refusal("REVISION_CONFLICT", "The comparison is no longer against the live release")
+        if db.execute("SELECT 1 FROM check_allowances WHERE workspace_id=? AND check_id=? AND commit_sha=? AND kind='worse'",
+                      (workspace["id"], check_id, run["commit_sha"])).fetchone():
+            raise Refusal("REVISION_CONFLICT", "The owner has accepted this check")
+        topic = notice["topic_id"]
+        args = {"body": notice["body"], "intent": "tell", "addressees": [coordinator],
+                "subjects": [{"kind": "check", "ref": check_id}]}
+        if topic and db.execute("SELECT 1 FROM topics WHERE id=? AND workspace_id=? AND state<>'done' "
+                                "AND archived=0 AND replaced_by IS NULL", (topic, workspace["id"])).fetchone():
+            root = self._fix_root(db, topic)
+            if root:
+                args.update(reply_to=root, exchange="Release checks", reply_without_quote="This is a new measurement of the same check.")
+            else:
+                args["divergence_reason"] = "This check has no public message to reply to."
+        else:
+            topic = "t-" + uuid.uuid4().hex
+            self._topic_unused(db, topic)
+            self._open_topic(db, actor, topic, workspace["id"], notice["title"], [coordinator],
+                             Refusal("EMPTY_TITLE", "A check notice needs a title"))
+            args["divergence_reason"] = "This check needs a new fix dossier."
+        return self._command_message_post(db, actor, dict(envelope, target={"topic_id": topic}, args=args))
 
     def _command_check_accept_worse(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
@@ -1200,12 +1333,14 @@ class Checks:
             if not base or base["commit_sha"] != live:
                 continue
             readings = context["readings_by_run"].get(run["id"], {})
-            if not any(check_id in active and row["fix_topic_id"] for check_id, row in readings.items()):
+            planned = context["reports"].get(run["id"], {}).get("checks", ())
+            held = {key for key, row in readings.items() if key in active and (row["fix_topic_id"] or key in planned)}
+            if not held:
                 continue
             regressions = self._run_regressions(db, workspace_id, context, run)["worse"]
             for item in regressions:
                 check_id = item["check_id"]
-                if item["kind"] == "failed" and check_id in active and readings[check_id]["fix_topic_id"]:
+                if item["kind"] == "failed" and check_id in held:
                     holds.setdefault(check_id, {"check_id": check_id, "name": active[check_id], "run_id": run["id"]})
         return list(holds.values())
 
@@ -1222,23 +1357,60 @@ class Checks:
             allowances = [dict(row) for row in db.execute("SELECT * FROM check_allowances WHERE workspace_id=? AND (kind='fewer' OR commit_sha=?)",
                                                           (workspace["id"], commit))]
         piece = self._the_release(db, workspace["id"])
+        holds = self._speed_holds(db, workspace["id"], context, commit) if commit is not None else []
+        stage = ({"piece": piece["id"], "entry": self._open_entry(db, piece["id"])["seq"], "revision": piece["version"]}
+                 if piece else None)
+        fix_topics = {c["check_id"]: self._open_fix_topic(db, workspace["id"], c["check_id"], context) for c in context["checks"]}
+        reports = []
+        for run_id in dict.fromkeys(item["run_id"] for item in holds):
+            report = context["reports"].get(run_id)
+            if report is None or report["reporter"] != actor:
+                continue
+            note = report["note"]
+            if note and (not stage or any(note[k] != value for k, value in stage.items()) or db.execute(
+                    "SELECT 1 FROM operations WHERE actor_id=? AND id=? AND kind='pipeline.stage_note' "
+                    "AND json_extract(outcome,'$.status')='committed'", (actor, note["operation"])).fetchone()):
+                note = None
+            accepted = {a["check_id"] for a in allowances if a["kind"] == "worse"}
+            pending = [notice for notice in report["notices"] if notice["check_id"] not in accepted]
+            if note or pending:
+                reports.append({"run_id": run_id, "note": note, "notices": pending})
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "reader": actor, "coordinator": workspace["coordinator_id"],
                 "members": [row[0] for row in db.execute("SELECT actor_id FROM workspace_members WHERE workspace_id=?", (workspace["id"],))],
                 "checks": context["checks"], "live": {"run_id": run["id"], "commit": run["commit_sha"], "tools": run["tools"]} if run else None,
                 "readings": readings, "allowances": allowances,
-                "speed_holds": self._speed_holds(db, workspace["id"], context, commit) if commit is not None else [],
+                "speed_holds": holds, "speed_reports": reports, "speed_stage": stage,
+                "speed_hold_revision": _latest_speed_hold(db, workspace["id"], commit),
                 "candidate_release": self._next_release(db),
                 "has_deploy_stage": any(stage["stage_id"] == "deploy" and stage["scope"] == "release"
                                         for stage in self._stages(db, workspace["id"])),
                 "release_piece": {"id": piece["id"], "release": piece["release_number"], "stage": piece["stage_id"], "round": piece["round"]} if piece else None,
-                "fix_topics": {check_id: self._open_fix_topic(db, workspace["id"], check_id) for check_id in (c["check_id"] for c in context["checks"])}}
+                "fix_topics": fix_topics}
 
-    def _open_fix_topic(self, db, workspace_id, check_id):
+    def _open_fix_topic(self, db, workspace_id, check_id, context):
         """The newest open fix topic a reading of this check names, and the commit of that reading's run (D15: opened once)."""
-        row = db.execute("SELECT r.fix_topic_id,u.commit_sha FROM check_readings r JOIN check_runs u ON u.id=r.run_id JOIN topics t ON t.id=r.fix_topic_id "
-                         "WHERE r.workspace_id=? AND r.check_id=? AND r.fix_topic_id IS NOT NULL AND t.state<>'done' "
-                         "ORDER BY u.started_ms DESC LIMIT 1", (workspace_id, check_id)).fetchone()
-        return {"topic_id": row[0], "commit": row[1]} if row else None
+        row = db.execute("SELECT r.fix_topic_id,u.commit_sha,u.started_ms FROM check_readings r JOIN check_runs u ON u.id=r.run_id "
+                         "JOIN topics t ON t.id=r.fix_topic_id AND t.workspace_id=r.workspace_id WHERE r.workspace_id=? AND r.check_id=? AND t.state<>'done' "
+                         "AND t.archived=0 AND t.replaced_by IS NULL ORDER BY u.started_ms DESC LIMIT 1", (workspace_id, check_id)).fetchone()
+        for run in context["runs"]:
+            if row and row[2] >= run["started_ms"]:
+                break
+            if run["id"] not in context["reports"]:
+                continue
+            topic = context["readings_by_run"].get(run["id"], {}).get(check_id, {}).get("fix_topic_id")
+            if topic and db.execute("SELECT 1 FROM topics WHERE id=? AND workspace_id=? AND state<>'done' "
+                                    "AND archived=0 AND replaced_by IS NULL", (topic, workspace_id)).fetchone():
+                row = (topic, run["commit_sha"], run["started_ms"])
+                break
+        if not row:
+            return None
+        return {"topic_id": row[0], "commit": row[1], "reply_to": self._fix_root(db, row[0])}
+
+    def _fix_root(self, db, topic):
+        root = db.execute("SELECT m.id FROM messages m WHERE m.topic_id=? AND m.private_to IS NULL AND m.reply_to IS NULL "
+                          "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent') "
+                          "ORDER BY m.seq LIMIT 1", (topic,)).fetchone()
+        return root[0] if root else None
 
 
 def _is_measure(checks, check_id):
@@ -1262,7 +1434,8 @@ def record_checks(store, db, run, actor):
     if piece is not None and not db.execute("SELECT 1 FROM releases WHERE commit_sha=?", (run.get("commit"),)).fetchone():
         # A candidate's readings are the release's, whatever commit it is (D18, D35).
         readings = [dict(reading, piece_id=piece["id"]) if isinstance(reading, dict) else reading for reading in readings]
-    identity, written = store._write_run(db, actor, workspace_id, body, readings, "release-check")
+    identity, written = store._write_run(db, actor, workspace_id, body, readings, "release-check",
+                                         operator=True, expected_speed_hold=run.get("expected_speed_hold"))
     base = run.get("base")
     if base:
         body = {key: base.get(key) for key in ("commit", "started_at", "finished_at", "tools", "steps", "note")}

@@ -246,10 +246,10 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| add-source OUTCOME N (--from m-… | --page ID | --note TEXT) | move OUTCOME N (--above M | --below M | --to SECTION [--note TEXT] | --undo EVENT) "
          "| freeze PIECE --repo ABSOLUTE_REPO --base FULL_SHA --head FULL_SHA [--check-design] "
          "| piece OUTCOME N,M --stage S [--topic TOPIC | --take-next --clock FILE] [--operation ID] | enter-stage PIECE STAGE [--round N] [--left approved|sent-back|passed|held] "
-         "| move-piece PIECE --topic TOPIC --expected N | stage-note PIECE TEXT | combine OUTCOME --release N --pieces P,Q --topic TOPIC [--ask MSG] | finish PIECE "
+         "| move-piece PIECE --topic TOPIC --expected N | stage-note PIECE TEXT [--expected N] [--operation ID] | combine OUTCOME --release N --pieces P,Q --topic TOPIC [--ask MSG] | finish PIECE "
          "| watch-checks OUTCOME RUN --repo OWNER/NAME --head FULL_SHA [--timeout SECONDS] [--check-run] [--attempt N] "
          "| checks OUTCOME [--readings] [--live COMMIT] | target OUTCOME [--origin NOTE] [--ask m-… | --ask-in TOPIC --ask-wait JSON [--no-tldr REASON] [--long REASON]] TEXT|- | target-settle OUTCOME REVISION accepted|declined "
-         "| check-define OUTCOME FILE | check-report OUTCOME FILE | accept-worse OUTCOME CHECK RUN TEXT|- "
+         "| check-define OUTCOME FILE | check-report OUTCOME FILE | check-notify OUTCOME RUN CHECK --operation ID | accept-worse OUTCOME CHECK RUN TEXT|- "
          "| problem OUTCOME --kind defect|design-miss (--from m-… | --note TEXT) TEXT|- | problem-cover OUTCOME PROBLEM [--item N] [--test T] TEXT|- "
          "| outcome-kind OUTCOME reach|keep | reached OUTCOME [--unmet] TEXT|- | outcome-end OUTCOME archived|completed|open "
          "| tools OUTCOME | tool ID [--went-back N] | tool-use ID OUTCOME [--off] | tool-link ID TOPIC [--off] | tool-record FILE}")

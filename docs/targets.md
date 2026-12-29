@@ -169,13 +169,53 @@ coordinator is told rather than telling itself. A release check summary of the
 commit is measured even when its steps failed. `02-checks` reads the live
 release's checks, the owner's allowances and each check's open fix topic and
 works out what got worse; a failed read refuses, and never reads as "no
-checks". For each worse check, `02-worse` tells the coordinator: in the check's
+checks".
+
+When a paired speed check holds the candidate, `02-run` first saves the entire
+run and its matched base. The speed step keeps the intended notices, including
+the public message to reply to in an existing dossier. An open release also
+gets its hold note before any notice. A failed reading with a planned notice
+holds even before a new topic exists. The live checks view returns the
+remaining notices to the same reporter for that candidate and base. It
+resolves a new fix topic from the reporter's committed public message.
+The live view also names the most recently recorded hold for this candidate
+in `speed_hold_revision`, even after owner acceptance. The reporter supplies
+that value as `expected_speed_hold` on each paired run. Before inserting the
+pair, Core checks it under the write lock. If another deploy has recorded a
+hold since the read, `SPEED_HOLD_CHANGED` refuses the entire stale pair,
+even a passing one. Replaying the identical run still confirms the original
+receipt. This keeps a saved notice tied to its original run across retries.
+
+The reporter sends `check.notify` with target `{workspace_id, run_id, check_id}`,
+empty arguments and the planned operation. This request contains no recipient
+or message text. In the same transaction Core verifies the operator's stored
+plan, reporter, live base, owner allowances and operation, addresses the current
+coordinator and publishes the stored words. A skipped check can have a
+planned notice even though it has no reading. Only the original reporter
+can send it. Core replies to the public opening of the planned fix topic
+if still open, otherwise it starts a new topic.
+A delivered notice counts once as a public post in the reporter's Team
+activity, recent topics and calendar. The same reader permissions apply
+as for any other public message, including when the reporter belongs to
+several Teams.
+
+The hold note names the original release, stage entry, piece revision and
+write. Recovery skips a committed note or a changed entry or revision, so
+a later note survives. A retry checks public receipts before routing pending
+notices to the current coordinator and open fix topic. One failed notice
+does not stop the others. Retries never remeasure or replace the readings.
+A lost answer reuses the same operation. Only a recorded refusal advances
+to another attempt. Owner
+acceptance and dry runs never send a pending notice. Install the guarded
+tool after the matching Core read is live.
+
+For each worse check, `02-worse` tells the coordinator in the check's
 open fix topic, or in a new one named for what failed ("“A new arrival keeps
 your place while you write” fails at the release 23 candidate", "Wake time got
 worse at the release 23 candidate", "Unit checks did not run at …"), whose
 first message asks for a clearer title if there is one. Each write is named
 from the check and the commit, so a deploy run again for the same commit finds
-the same topic and tells nobody twice. `02-run` writes the run, each worse
+the same topic and tells nobody twice. Without a speed hold, `02-run` then writes the run, each worse
 reading naming its fix topic, and notes on the release piece "Held: Wake time
 got worse." Then the deploy refuses, naming what got worse first, then a
 summary that did not pass. The outcome page shows the candidate stopped, its

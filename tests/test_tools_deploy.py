@@ -3043,7 +3043,9 @@ def live_view(units=900, coordinator="agent-a", allowances=(), reader="agent-b",
             "members": ["agent-a", "agent-b"], "checks": [UNITS_CHECK],
             "live": {"run_id": "run-19", "commit": HEAD, "tools": {"release-check": "theseus-release-check"}},
             "readings": {"units": {"result": "passed", "value": units, "detail": {}}} if units is not None else {},
-            "allowances": list(allowances), "fix_topics": {"units": fix_topic}, "candidate_release": 20, "release_piece": piece}
+            "speed_hold_revision": None,
+            "speed_stage": {"piece": piece["id"], "entry": 42, "revision": 4} if piece else None,
+            "allowances": list(allowances), "speed_reports": [], "fix_topics": {"units": fix_topic}, "candidate_release": 20, "release_piece": piece}
 
 
 class OutcomeChecksConfig(DeployCase):
@@ -3172,6 +3174,16 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
             with self.assertRaisesRegex(deploy.Refused, "different tools"):
                 deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, None, view)
 
+    def test_a_tool_installed_before_its_matching_core_stops_before_measuring(self):
+        for missing in ("speed_reports", "speed_hold_revision", "speed_stage"):
+            view = dict(live_view(), checks=speed_checks.definitions())
+            del view[missing]
+            host = ChecksHost(self.config, checks=[(json.dumps(view), 0)])
+            with self.subTest(missing=missing), mock.patch.object(deploy.release_speed, "confirm") as compare:
+                self.assertIn("cannot recover speed notices", self.refused(host))
+                compare.assert_not_called()
+                self.assertFalse(host.recorded_runs or self.kills)
+
     def test_a_speed_check_holds_a_train_before_anything_stops(self):
         check = speed_checks.definitions()[0]
         at = "2026-11-07T05:00:00-08:00"
@@ -3197,7 +3209,13 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         self.assertEqual(run["base"]["readings"][0]["value"], 110)
         self.assertEqual(run["readings"][0]["detail"]["runs"], [150, 160, 170])
         self.assertEqual(run["readings"][0]["detail"]["replay_runs"], [150, 160, 170])
-        self.assertEqual(host.wrote("stage-note"), [["stage-note", PIECE["id"], "Held: %s got worse." % check["name"]]])
+        [step] = [s for s in run["steps"] if s["name"] == speed_checks.STEP]
+        note = step["hold_note"]
+        self.assertEqual(note["entry"], 42)
+        self.assertEqual(host.wrote("check-notify"), [["check-notify", self.config.outcome, "r-speed", check["check_id"],
+                                                       "--operation", step["deploy_notices"][0]["operation"]]])
+        self.assertEqual(host.wrote("stage-note"), [["stage-note", PIECE["id"], "--expected", "4", "--operation",
+                                                    note["operation"], "Held: %s got worse." % check["name"]]])
         self.assertEqual(host.ran("merge") + host.wrote("enter-stage"), [])
 
         held = dict(view, speed_holds=[{"name": check["name"], "run_id": "recorded-run"}])
@@ -3246,8 +3264,7 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
 
         with mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}] * 2), \
                 mock.patch.object(deploy.release_speed, "measure", side_effect=[first, first, retry, retry]) as measure, \
-                mock.patch.object(deploy, "tell_worse", side_effect=lambda config, sha, view, found, evidence:
-                                  {row["check_id"]: "t1" for row in found}), \
+                mock.patch.object(deploy, "as_reporter", return_value={"topic": {"id": "t1"}}), \
                 mock.patch.object(deploy, "release_plan", side_effect=ReachedReleasePlan):
             self.assertIn("got worse in every run", self.refused(run))
             stopped = core.checks_view()["loop"]["candidate"]
@@ -3269,6 +3286,7 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         self.assertEqual((latest["worse"][0]["now"], latest["worse"][0]["base"]), (173, 115))
         written = json.loads((self.evidence / "checks-run.json").read_text())
         self.assertEqual((written["started_at"], written["finished_at"]), (retry["started_at"], retry["finished_at"]))
+        self.assertEqual(written["expected_speed_hold"], stopped["run_id"])
         self.assertEqual(written["base"]["started_at"], written["started_at"])
         self.assertEqual(self.summary.read_bytes(), summary_bytes)
         self.assertEqual(self.kills, [])
