@@ -27092,8 +27092,8 @@
    "break": [
     [
      "tools/deploy.py",
-     "        publish_release_branch(config, sha, evidence)\n",
-     "        pass  # mutant: leave the remote branch behind\n"
+     "    if planned is not None:\n        publish_release_branch(config, sha, evidence)\n",
+     "    if planned is not None:\n        pass  # mutant: leave the remote branch behind\n"
     ]
    ],
    "check": {
