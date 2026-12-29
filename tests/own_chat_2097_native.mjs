@@ -227,6 +227,11 @@ async function checkWriter({ page, stack, rows, ids, writerName, result, phone, 
   };
   await changeView('cards');
   const target = ids[1];
+  // Cards can collapse a whole group, then show an earlier row for each reply.
+  if (!await card(target).isVisible()) {
+    await press(stack.locator('.stack-run[aria-expanded=false]:visible').first());
+    await card(target).waitFor();
+  }
   for (const row of ['.message-earlier', '.message-folded']) {
     const folded = card(target).locator(':scope > ' + row);
     if (await folded.isVisible()) await press(folded);
@@ -234,7 +239,7 @@ async function checkWriter({ page, stack, rows, ids, writerName, result, phone, 
   const principal = header(target).locator('.delegated-for');
   await principal.waitFor();
   result.principal = await principal.innerText();
-  assert.match(result.principal, /^for (?!you$).+/);
+  assert.equal(result.principal, 'for fixture-person');
   assert.equal(await header(target).locator('.author-name').textContent(), writerName);
   assert.ok(!await header(target).locator('.chat-for-you').isVisible());
   await shot('cards');
