@@ -716,7 +716,10 @@ Page-made and personal scrolls become the new reading place immediately;
 the sheet, Reader and composer never trigger arrival compensation.
 
 A message arriving above the window leaves a solid, shadowed "New above ↑"
-pill centred over the message column, 12px below the window's top edge.
+pill centred over the message column. It sits 8px below the phone header
+tabs as they scroll and pin. On desktop the gap is 12px from the pinned
+bar or the top of the window. Browsers without CSS anchors use the
+composer edge while the phone header is moving.
 Pressing it scrolls to the new message. The pill goes away once the
 reader reaches it, or scrolls up past it. It offers arrivals from others,
 not the reader's own sends or older messages loaded with More. Opening a
