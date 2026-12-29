@@ -11,6 +11,14 @@ and the one layer that decides how a stack looks.
 docs/topic-reading.md says how a card reads inside a stack, and
 docs/interaction.md has the keys.
 
+In Chat, your own replies have no face or name. The first bubble in each
+run shows the time above its right edge. The bubbles use the space that a
+face occupies on the other side. Other speakers keep their name above
+the first bubble and their initials beside the last. When an agent writes
+for you, the run stays on your side and shows the agent’s name followed
+by “for you” and the time. On a narrow screen only the writer’s name
+shortens. A different writer starts a new run.
+
 The clear space from one dossier's folder edge to the next dossier's tab is
 3.5 rem (56 px at the default text size) in the desktop and phone feed.
 
