@@ -193,7 +193,7 @@ try {
           await context.addInitScript(({ look, roomy, instance, actor, wMain, wOther, wShort }) => {
             localStorage.setItem('theseus-look', look);
             localStorage.setItem('theseus-rail-roomy', roomy ? '1' : '0');
-            localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`,
+            sessionStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`,
               JSON.stringify({ [wMain]: true, [wOther]: true, [wShort]: true }));
           }, { look, roomy: density === 'roomy', instance: facts.instance_id, actor: facts.actor, wMain, wOther, wShort });
           const page = await context.newPage();
@@ -334,7 +334,7 @@ try {
     {
       const context = await chrome.newContext({ viewport: { width: 1280, height: 920 }, colorScheme: 'light' });
       await context.addInitScript(({ instance, actor, wMain, wOther }) => {
-        localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`,
+        sessionStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`,
           JSON.stringify({ [wMain]: true, [wOther]: true }));
       }, { instance: facts.instance_id, actor: facts.actor, wMain, wOther });
       const page = await context.newPage();
@@ -404,7 +404,7 @@ try {
       const context = await chrome.newContext({ viewport: { width: 1280, height: 920 }, colorScheme: 'light' });
       const pageErrors = [];
       await context.addInitScript(({ instance, actor, wMain }) => {
-        localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`,
+        sessionStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`,
           JSON.stringify({ [wMain]: true }));
       }, { instance: facts.instance_id, actor: facts.actor, wMain });
       const page = await context.newPage();
@@ -502,7 +502,7 @@ try {
       const pageErrors = [];
       await context.addInitScript(({ instance, actor, wMain, wShort }) => {
         localStorage.setItem('theseus-look', 'bookends');
-        localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`,
+        sessionStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`,
           JSON.stringify({ [wMain]: true, [wShort]: true }));
       }, { instance: facts.instance_id, actor: facts.actor, wMain, wShort });
       const page = await context.newPage();
