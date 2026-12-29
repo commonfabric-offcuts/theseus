@@ -495,31 +495,41 @@ class PieceClock:
             pending.pop(workspace_id, None)
             _save(db, key, pending)
 
-    def _piece_unmet_needs(self, db, workspace_id, piece_id):
-        pipeline = self._pipeline_row(db, workspace_id)
+    def _piece_unmet_needs(self, db, workspace_id, piece_id, *, page=None):
+        pipeline = page["pipeline"] if page else self._pipeline_row(db, workspace_id)
         if pipeline is None or not pipeline["enabled"]:
             return False
-        members = self._members(db, piece_id)
+        piece = page["pieces"][piece_id] if page else None
+        members = piece["items"] if page else self._members(db, piece_id)
         if not members:
             return False
         member_set = set(members)
-        completions = None
+        completions = page["completions"] if page else None
+        # Shipment is shared within this read. A build-base approval belongs to one piece.
+        finished = page["finished"] if page else {}
         sources = None
         approved = None
         checked, cache = {}, {}
         for number in members:
-            row = db.execute("SELECT needs FROM pipeline_items WHERE workspace_id=? AND number=?",
-                             (workspace_id, number)).fetchone()
-            if row is None:
-                continue
-            for dep in json.loads(row["needs"]):
+            if page:
+                needs = page["member_needs"][number]
+            else:
+                row = db.execute("SELECT needs FROM pipeline_items WHERE workspace_id=? AND number=?",
+                                 (workspace_id, number)).fetchone()
+                if row is None:
+                    continue
+                needs = row["needs"]
+            for dep in json.loads(needs):
                 if dep in member_set:
                     continue
                 if dep not in checked:
                     if approved is None:
-                        base = _record(db, APPROVED_BUILD_BASE + piece_id) or {}
+                        base = (piece.get("build_base") if page else _record(db, APPROVED_BUILD_BASE + piece_id)) or {}
                         approved = {need["number"]: need for need in base.get("needs", ())}
-                    if dep in approved:
+                    if dep in approved and page:
+                        # _build_base_view already checked this exact lineage in this read.
+                        checked[dep] = dep not in base["needs_recheck"]
+                    elif dep in approved:
                         if sources is None:
                             workspace = db.execute("SELECT * FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
                             sources = self._shipped_numbers(db)
@@ -527,16 +537,18 @@ class PieceClock:
                     else:
                         if completions is None:
                             completions = self._item_completions(db, pipeline)
-                        checked[dep] = self._prerequisite_finished(db, pipeline, dep, completions)
+                        if dep not in finished:
+                            finished[dep] = self._prerequisite_finished(db, pipeline, dep, completions)
+                        checked[dep] = finished[dep]
                 if not checked[dep]:
                     return True
         return False
 
-    def _piece_is_blocked(self, db, workspace_id, piece_id, lane):
-        held = self._held(db, workspace_id, "piece", piece_id)
+    def _piece_is_blocked(self, db, workspace_id, piece_id, lane, *, page=None):
+        held = page["pieces"][piece_id]["held"] if page else self._held(db, workspace_id, "piece", piece_id)
         if any(member != lane for ask in held for member in ask["waiting_on"]):
             return True
-        return self._piece_unmet_needs(db, workspace_id, piece_id)
+        return self._piece_unmet_needs(db, workspace_id, piece_id, page=page)
 
     def _sync_build_lane_handoff(self, db, workspace_id, piece_id, now=None):
         pipeline = self._pipeline_row(db, workspace_id)
@@ -610,20 +622,33 @@ class PieceClock:
         for row in rows:
             self._sync_build_lane_handoff(db, workspace_id, row["id"], now=now)
 
-    def _build_lane_piece(self, db, workspace_id, lane):
+    def _piece_lane_states(self, db, workspace_id, *, only_lane=None, page=None):
+        """Newest eligible Build entry per lane, for both take-next and a single Now snapshot."""
         rows = db.execute(
-            "SELECT p.id FROM pipeline_stage_entries e INDEXED BY open_entries JOIN pipeline_pieces p ON p.id=e.piece_id "
+            "SELECT p.id, CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lane') END AS lane, "
+            "e.stage_id='build' AND t.archived=0 AND t.state<>'done' AS building, "
+            "CASE WHEN json_extract(h.value,'$.reason') IS NOT 'blocked' AND json_extract(h.value,'$.entry') IS e.seq "
+            "THEN json_extract(h.value,'$.lane') END AS handed_off "
+            "FROM pipeline_stage_entries e INDEXED BY open_entries JOIN pipeline_pieces p ON p.id=e.piece_id "
             "JOIN topics t ON t.id=p.topic_id "
             "JOIN metadata c ON c.key=?||p.id LEFT JOIN metadata h ON h.key=?||p.id "
-            "WHERE e.workspace_id=? AND e.stage_id='build' AND e.left_ms IS NULL "
-            "AND p.kind='piece' AND t.archived=0 AND t.state<>'done' "
-            "AND CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lane') END=? "
-            "AND (json_extract(h.value,'$.reason') IS 'blocked' "
-            "OR json_extract(h.value,'$.entry') IS NOT e.seq OR json_extract(h.value,'$.lane') IS NOT ?) "
+            "WHERE e.workspace_id=? AND e.left_ms IS NULL AND p.kind='piece' "
+            "AND (? IS NULL OR (e.stage_id='build' AND lane=?)) "
             "ORDER BY e.seq DESC",
-            (PREFIX, HANDOFF, workspace_id, lane, lane)).fetchall()
+            (PREFIX, HANDOFF, workspace_id, only_lane, only_lane))
+        occupied = set()
         for row in rows:
-            if not self._piece_is_blocked(db, workspace_id, row["id"], lane):
+            lane = row["lane"]
+            occupies = bool(row["building"] and lane is not None and lane != row["handed_off"]
+                            and lane not in occupied
+                            and not self._piece_is_blocked(db, workspace_id, row["id"], lane, page=page))
+            if occupies:
+                occupied.add(lane)
+            yield row, occupies
+
+    def _build_lane_piece(self, db, workspace_id, lane):
+        for row, occupies in self._piece_lane_states(db, workspace_id, only_lane=lane):
+            if occupies:
                 return row
         return None
 
