@@ -3959,8 +3959,6 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 @media (max-width:760px) {
   #messages .reply-stack[data-view=chat] > .stack-replies { --chat-width:80%; }
 }
-/* Match the resting rule in aim.css without outranking its wake states. */
-.message-card[data-talk=agents]:where([data-chat-bubble=outline]) { opacity:.75; }
 #messages .reply-stack[data-view=chat] .stack-replies .message-card[data-chat-bubble] {
   --chat-face:var(--agent-tag,var(--soft));
   --chat-ring:transparent;
@@ -4077,6 +4075,22 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     padding:0;
     background:none;
     color:inherit;
+  }
+  /* The folder can be too close to the ink to dim the words. Keep the
+     resting cue on the outline and face, using the usual wake states. */
+  &[data-chat-bubble=outline][data-talk=agents] {
+    opacity:1;
+    &::before, & > .chat-surface {
+      opacity:var(--talk-frame-opacity,.62);
+      transition:inherit;
+    }
+    & > .message-author { color:var(--muted); }
+    /* In light mode Black uses deeper palette tags for its folder fill. */
+    @media (prefers-color-scheme:light) {
+      :root[data-look=black][data-agent-colors=vivid] & > .message-author {
+        color:color-mix(in srgb,var(--stack-meta-ink) 75%,var(--stack-folder-ink));
+      }
+    }
   }
   &:is([data-chat-run=middle],[data-chat-run=last]) > .message-author { display:none; }
   &[data-chat-bubble=own] > .message-author { justify-self:end; }

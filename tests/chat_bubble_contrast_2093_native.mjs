@@ -3,16 +3,17 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { AGENT_PALETTE } from '../web/author-colors.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine, ...flags] = process.argv.slice(2);
 const before = flags.includes('--before');
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['aim.css', 'look.css', 'stack-look.css', 'person-pages.css', 'dossier-chat.mjs']);
+const build = pencilBuild(['aim.css', 'look.css', 'agent-colors.css', 'stack-look.css', 'person-pages.css', 'dossier-chat.mjs']);
 await mkdir(out, { recursive: true });
 
-function measure(card) {
+function measure(card, probe) {
   const preview = card.querySelector('.message-preview');
   const surface = card.querySelector('.chat-surface');
   const style = node => getComputedStyle(node);
@@ -21,7 +22,7 @@ function measure(card) {
   const pixel = () => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 1;
-    return canvas.getContext('2d');
+    return canvas.getContext('2d', { willReadFrequently: true });
   };
   const ctx = pixel(), group = pixel();
   const opacity = Number(style(card).opacity);
@@ -34,7 +35,7 @@ function measure(card) {
       context.fillRect(0, 0, 1, 1);
     }
   };
-  // The whole agent card fades together over its folder, including code fills.
+  // Card opacity, if present, applies to its words and backgrounds as a group.
   const paint = (alpha, ...colors) => {
     fill(group, [style(card).backgroundColor, surface ? style(surface).backgroundColor : 'transparent', ...colors]);
     fill(ctx, layers);
@@ -57,7 +58,7 @@ function measure(card) {
   const words = { plain: sample(bold.parentElement), strong: sample(bold), code: sample(code) };
   // Structured headings ordinarily keep a full card. Probe the corresponding
   // selectors in the actual preview without altering bubble eligibility.
-  for (const tag of surface ? ['b', 'h1', 'h2', 'h3', 'h4', 'span'] : []) {
+  for (const tag of surface && !probe ? ['b', 'h1', 'h2', 'h3', 'h4', 'span'] : []) {
     const node = document.createElement(tag);
     if (tag === 'span') node.className = 'md-heading';
     node.textContent = 'Plan';
@@ -65,17 +66,24 @@ function measure(card) {
     words[node.className || tag] = sample(node);
     node.remove();
   }
-  // Keep the lowest passing hundredth for the comparison across looks.
-  let floor;
-  if (surface && opacity < 1) {
-    for (let i = 62; i <= 100; i++) {
-      if ([bold.parentElement, bold, code].every(node => sample(node, i / 100).contrast >= 4.5)) {
-        floor = i / 100;
-        break;
-      }
+  const row = { side: card.dataset.chatBubble, opacity, ink: style(card).color, words,
+    background: style(card).backgroundColor };
+  if (surface && card.dataset.talk === 'agents') {
+    const author = card.querySelector('.message-author');
+    row.frame = [Number(style(surface).opacity), Number(getComputedStyle(card, '::before').opacity)];
+    row.byline = sample(author.querySelector('.author-name') ?? author);
+    row.bylineOpacity = Number(style(author).opacity);
+    row.folder = style(card.closest('.reply-stack')).backgroundColor;
+    // Record why a single opacity for the entire card would lose contrast.
+    let low = 62, high = 101;
+    while (low < high) {
+      const i = (low + high) >> 1;
+      if ([bold.parentElement, bold, code].every(node => sample(node, i / 100).contrast >= 4.5)) high = i;
+      else low = i + 1;
     }
+    row.floor = low <= 100 ? low / 100 : null;
   }
-  return { side: card.dataset.chatBubble, opacity, floor, ink: style(card).color, words };
+  return row;
 }
 
 async function seed(control) {
@@ -95,7 +103,7 @@ async function seed(control) {
   await post(other, 'Bring **one** copy of `west`.', { reply_to: root, intent: 'tell', addressees: [actor] });
   await post(agent, 'I marked **both** in `routes`.', { reply_to: root, intent: 'tell', addressees: [other],
     reply_without_quote: 'This answers the full question.' });
-  await post(agent, 'Take **extra** copies of `east`.', { reply_to: root, intent: 'tell', addressees: [helper],
+  await post(helper, 'Take **extra** copies of `east`.', { reply_to: root, intent: 'tell', addressees: [agent],
     reply_without_quote: 'This concerns all the maps.' });
   await send({ method: 'stack_act', sender: actor, kind: 'stack.level', message_id: root, args: { level: 'open', view: 'chat' } });
   const { message_id: controlRoot } = await post(other, 'Which guide should we take?', {});
@@ -105,18 +113,49 @@ async function seed(control) {
   return origin + '/?topic=' + topic_id;
 }
 
+// Apply the same folder marker and class as paintFolderColor for a person
+// with an assigned color. Restore the neutral folder before leaving the probe.
+async function folders(card, key, state) {
+  const results = [];
+  const folder = card.page().locator('#messages .reply-stack[data-view=chat]:not([data-agent-tint])');
+  const saved = await folder.evaluate(el => [el.className, el.dataset.color, document.documentElement.dataset.agentColors]);
+  try {
+    for (const palette of ['quiet', 'vivid']) for (const hue of AGENT_PALETTE) {
+      const shot = key.endsWith('-light-grey') && (key.includes('-paper-') ?
+        palette === 'quiet' && hue === 'indigo' : palette === 'vivid' && hue === 'cyan');
+      if (state === 'awake' && !shot) continue;
+      await folder.evaluate((el, { palette, hue, saved }) => {
+        document.documentElement.dataset.agentColors = palette === 'vivid' ? 'vivid' : '';
+        el.dataset.color = 'agent';
+        el.className = saved[0] + ' agent-' + hue;
+      }, { palette, hue, saved });
+      results.push({ palette, hue, ...await card.evaluate(measure, true) });
+      if (shot) await card.page().screenshot({ path: join(out, [key, state, palette, hue].join('-') + '.png'), animations: 'disabled' });
+    }
+  } finally {
+    await folder.evaluate((el, [name, color, palette]) => {
+      el.className = name;
+      el.dataset.color = color;
+      if (palette == null) delete document.documentElement.dataset.agentColors;
+      else document.documentElement.dataset.agentColors = palette;
+    }, saved);
+  }
+  return results;
+}
+
 async function capture(card, state, out, key) {
   await card.locator('.message-preview .md-code').waitFor();
   await card.scrollIntoViewIfNeeded();
   if (state.endsWith('awake')) await card.focus();
   await card.evaluate(async node => {
-    const fades = node.getAnimations().filter(a => a.transitionProperty === 'opacity');
+    const fades = node.getAnimations({ subtree: true }).filter(a => a.transitionProperty === 'opacity');
     await Promise.all(fades.map(a => a.finished));
   });
-  const row = { state, ...await card.evaluate(measure) };
+  const row = { state, ...await card.evaluate(measure, false) };
   if (state.endsWith('rest') || state.endsWith('awake')) {
     await card.page().screenshot({ path: join(out, key + '-' + state + '.png'), animations: 'disabled' });
   }
+  if (row.frame) row.folders = await folders(card, key, state);
   return row;
 }
 
@@ -157,10 +196,19 @@ try {
       ]) {
         const row = await capture(replies.locator(selector), state, out, key);
         report.bubbles.push(row);
-        if (state === 'rest') {
-          assert.ok(row.opacity > 0 && row.opacity < 1, key);
-          resting.push(row);
-        } else assert.equal(row.opacity, 1, key);
+        assert.equal(row.opacity, before && state === 'rest' ? .62 : 1, key);
+        if (state === 'rest' || state === 'awake') {
+          if (state === 'rest') assert.equal(row.folders.length, 2 * AGENT_PALETTE.length);
+          const cue = !before && state === 'rest' ? .62 : 1;
+          for (const sample of [row, ...row.folders]) {
+            assert.deepEqual(sample.frame, [cue, cue], key);
+            assert.equal(sample.bylineOpacity, 1, key);
+            if (state === 'rest') resting.push(sample);
+            for (const [tag, value] of Object.entries({ byline: sample.byline, ...sample.words })) {
+              if (value.contrast < 4.5) failures.push({ key, state, hue: sample.hue, tag, value });
+            }
+          }
+        }
         const { plain, ...formatted } = row.words;
         assert.equal(plain.color, row.ink, key + ' ' + state);
         assert.equal(plain.bg[3], 255);
@@ -194,7 +242,7 @@ try {
       assert.ok(failures.some(x => x.state === state && x.tag === 'strong' && x.value.contrast < 4.5), state);
     }
   } else {
-    console.log('Minimum opacity across sampled folders', Math.max(...resting.map(r => r.floor)));
+    console.log('Opacity required if dimming all the words', Math.max(...resting.map(r => r.floor)));
     assert.deepEqual(failures, []);
   }
 } finally {
