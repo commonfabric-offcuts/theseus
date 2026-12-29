@@ -4715,7 +4715,9 @@ function paintViews(kind, reactionId = null) {
       const restoringAccess = topicUnavailable;
       topicUnavailable = false;
       desktopTopicBar?.setAvailable(true);
+      const archiveChanged = Boolean(topic?.archived) !== Boolean(views.topic.archived);
       topic = views.topic;
+      if (archiveChanged) topicPins?.updatePermissions();
       topicKnowledge?.paste?.refresh();
       paintCurrentTarget();
       // Restore the reader's pick before the rail reads again.
@@ -12843,6 +12845,7 @@ async function initialize() {
       const reached = keptToRead(light);
       if (outcomeReached !== reached) {
         outcomeReached = reached;
+        topicPins?.updatePermissions();
         topicKnowledge?.paste?.refresh();
         singleDossier?.wheelhouse?.refresh();
         paintPhoneForYou();

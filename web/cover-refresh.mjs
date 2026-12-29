@@ -5,7 +5,7 @@ import { linkNode } from './links.mjs';
 import { notTaken, NOT_TAKEN } from './api.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
 import { stackCover } from './stack-order.mjs';
-import { timeNode } from './times.mjs';
+import { clock, datedTime, timeNode } from './times.mjs';
 
 let runtime = null;
 const requests = new Map(), painters = new WeakMap(), activityUpdates = new WeakMap();
@@ -29,7 +29,7 @@ export function refreshRequest(doc, target) {
   const { bootstrap } = runtime(), key = storageKey(bootstrap, target);
   let local = requests.get(key);
   if (!local) {
-    local = { busy: false, request: null, confirmed: null, seen: -1, value: null, targetRevision: 0, error: '' };
+    local = { sending: null, request: null, confirmed: null, seen: -1, value: null, targetRevision: 0, error: '' };
     // Browsers can deny the storage getter itself. Warn on activation
     // unless we actually found a saved request that needs recovery.
     let saved;
@@ -62,6 +62,9 @@ export function refreshRequest(doc, target) {
   const retire = request => {
     if (local.request !== request) return;
     local.request = null;
+    // The refreshed content can arrive ahead of the command response.
+    // Once verified, this operation no longer holds any of its controls.
+    local.sending = null;
     try {
       const storage = doc.defaultView.localStorage;
       // A different tab may already have kept the next request.
@@ -76,13 +79,14 @@ export function refreshRequest(doc, target) {
     }
     // A late request response cannot revive activity after ordinary edited words arrived.
     const pending = refresh?.state === 'pending' && !(target.type === 'message' && local.targetRevision > refresh.observed_revision);
-    const busy = local.busy && !(target.type === 'message' && local.targetRevision > local.sendingRevision);
-    return { refresh, pending, busy, error: local.error };
+    const busy = Boolean(local.sending) && !(target.type === 'message' && local.targetRevision > local.sending.revision);
+    return { refresh, pending, busy, error: local.error, sendingAt: local.sending?.at };
   };
   const send = async () => {
-    if (local.busy || state().pending) return;
-    local.sendingRevision = local.request?.expected?.[revisionField(target)] ?? target.revision;
-    local.busy = true; local.error = ''; repaint();
+    if (state().pending || local.sending) return;
+    const sending = local.sending = { at: clock.now(),
+      revision: local.request?.expected?.[revisionField(target)] ?? target.revision };
+    local.error = ''; repaint();
     const current = runtime();
     try {
       if (local.storageFailed) throw Error('Private request storage is unavailable. Reload before asking for an update.');
@@ -136,7 +140,11 @@ export function refreshRequest(doc, target) {
       }
       accept(receipt);
     } catch (error) { local.error = error.message; }
-    finally { local.busy = false; repaint(); current.changed(); }
+    finally {
+      if (local.sending === sending) local.sending = null;
+      repaint();
+      current.changed();
+    }
   };
   return { key, state, send };
 }
@@ -186,6 +194,35 @@ const writtenCover = cover => Boolean(cover && (cover.by !== null || cover.stand
 const coverTarget = cover => ({ type: 'cover', first: !writtenCover(cover), id: cover.root_id, revision: cover.revision,
   refresh: cover.refresh, refresh_revision: cover.refresh_revision });
 export const coverRequestLine = (doc, cover, context) => refreshLine(doc, coverTarget(cover), context);
+
+// The panel and its menu share one request, including a send started on
+// another copy. Use the press time until Core supplies the request time.
+export function pinUpdateButton(doc, target, isCover, existing, current) {
+  const request = refreshRequest(doc, isCover ? coverTarget(target) : messageTarget(target));
+  if (!request) return null;
+  const button = existing ?? doc.createElement('button');
+  button.type = 'button';
+  button.className = 'topic-pin-update';
+  button.dataset.coverRefresh = request.key;
+  button.onclick = () => !button.disabled && current(button) && request.send();
+  const draw = () => {
+    const { refresh, pending, busy, sendingAt, error } = request.state();
+    button.disabled = pending || busy;
+    const at = pending ? refresh.at_ms : sendingAt;
+    if (button.disabled && Number.isFinite(at)) {
+      if (button.querySelector('time')?.dataset.ms === String(at)) return;
+      const stamp = timeNode(at, doc);
+      stamp.title = datedTime(at);
+      button.replaceChildren('Asked · ', stamp);
+    } else {
+      const words = button.disabled ? 'Asked' : error ? 'Not sent · Try again' : 'Ask for update';
+      if (button.textContent !== words) button.replaceChildren(words);
+    }
+  };
+  painters.set(button, draw);
+  draw();
+  return button;
+}
 
 export function coverUpdateMenuItem(doc, cover) {
   const request = refreshRequest(doc, coverTarget(cover));

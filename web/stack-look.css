@@ -3669,6 +3669,31 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   color: var(--muted);
 }
 .topic-pin-head button:hover { background: var(--row-hover); color: var(--ink); }
+.topic-pin-panel:has(> .topic-pin-head > .topic-pin-update) { container: pin-panel / inline-size; }
+.topic-pin-head .topic-pin-update {
+  display: inline-block;
+  width: auto;
+  height: auto;
+  min-height: 1.9rem;
+  padding: .3rem .5rem;
+  color: var(--ink);
+  background: var(--row-hover);
+  font-weight: 500;
+  white-space: normal;
+}
+.topic-pin-head .topic-pin-update:disabled { color: var(--muted); opacity: 1; background: transparent; }
+@media (max-width: 760px), (hover: none) {
+  .topic-pin-head .topic-pin-update { min-height: 44px; }
+}
+/* Keep the actions together above the full title in a narrow feed. */
+@container pin-panel (max-width: 25rem) {
+  .topic-pin-head {
+    display: grid;
+    grid-template-columns: minmax(1.2rem, 1fr) auto minmax(0, max-content) auto auto;
+  }
+  .topic-pin-head-icon { justify-self: start; }
+  .topic-pin-heading { grid-row: 2; grid-column: 1 / -1; }
+}
 .topic-pin-fold .glyph { transform: rotate(180deg); }
 .topic-pin-picture:not([hidden]) { display: block; width: 100%; border: 0; padding: 0; background: transparent; }
 .topic-pin-picture[data-loading] { height: 0; min-height: 0; overflow: hidden; visibility: hidden; }
