@@ -211,23 +211,42 @@ try {
       for (const route of ['?topic=' + topic, '?workspace=w1']) {
         for (const round of [1,2]) {
           const key = (route.includes('workspace') ? 'workspace' : 'topic') + '-' + round;
-          const phrase = 'Temporary location ' + key;
-          const id = await post('temporary-' + key, phrase, root, true);
+          const phrase = 'Market pickup';
+          const east = await post('east-' + key, 'Market pickup by the east gate.', root, true);
+          const west = await post('west-' + key, 'Market pickup by the west gate.', root, true);
+          const south = await post('south-' + key, 'Market pickup by the south gate.', root, true);
+          const unsend = async id => {
+            const receipt = await other.command({v:1, instance_id, operation_id:'unsend-' + id,
+              kind:'message.unsend', target:{message_id:id}, expected:{authority:{authority_id, authority_epoch}}, args:{}});
+            assert.equal(receipt.status,'committed',JSON.stringify(receipt));
+            assert.equal(receipt.result.removal.kind,'unsent');
+          };
           await page.goto(origin + '/' + route);
           await page.locator('body[data-ready=true]').waitFor();
           await show(true);
           await input.fill(phrase);
           await press('Enter');
-          assert.match(await selected.innerText(), new RegExp(phrase));
-          // A separate client removes the result while the page is still searching.
-          const receipt = await other.command({v:1, instance_id, operation_id:'unsend-' + key,
-            kind:'message.unsend', target:{message_id:id}, expected:{authority:{authority_id, authority_epoch}}, args:{}});
-          assert.equal(receipt.status,'committed',JSON.stringify(receipt));
-          assert.equal(receipt.result.removal.kind,'unsent');
+          assert.equal(await rows.count(),3);
+          await press('ArrowDown');
+          assert.match(await selected.innerText(),/west gate/);
+          // A second client removes the selected row, then the remaining matches.
+          if (key === 'topic-1') await shot('before-removal');
+          await unsend(west);
+          await selected.filter({hasText:'east gate'}).waitFor();
+          assert.equal(await rows.count(),2);
+          assert.doesNotMatch(await sheet.innerText(),/west gate/);
+          assert.equal(await input.inputValue(),phrase);
+          assert.ok(await focus(input) && await sheet.locator('.jump-back').isVisible());
+          if (key === 'topic-1') await shot('after-removal');
+          await unsend(east);
+          await selected.filter({hasText:'south gate'}).waitFor();
+          assert.equal(await rows.count(),1);
+          await unsend(south);
           await sheet.locator('.jump-status').filter({hasText:'No matches'}).waitFor();
           assert.equal(await input.inputValue(),phrase);
           assert.ok(await focus(input) && await sheet.locator('.jump-back').isVisible());
           assert.equal(await rows.count(),0);
+          if (key === 'topic-1') await shot('after-last-match');
           await press('Escape');
           assert.ok(await focus(input));
           await press('Escape');
