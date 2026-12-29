@@ -6,7 +6,7 @@ dialog.desktop-jump {
   padding: 0;
   box-sizing: border-box;
   width: min(560px, 100vw - 32px);
-  height: auto;
+  height: fit-content;
   max-height: 70vh;
   border: 1px solid #39393d;
   border-radius: 16px;

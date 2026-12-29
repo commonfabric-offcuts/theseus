@@ -71,6 +71,10 @@ try {
       await press(cmd + (shift ? 'Shift+' : '') + 'k');
       await input.waitFor();
       await sheet.locator('.jump-status:empty').waitFor({state:'attached'});
+      // The opening animation moves the dialog. Check its resting position.
+      await sheet.evaluate(async el => {
+        await Promise.all(el.getAnimations().map(animation => animation.finished));
+      });
       assert.ok(await focus(input));
     }
     if (phone || mode === 'control') {
@@ -86,8 +90,12 @@ try {
         assert.ok(await focus(opener));
         await show();
         const rect = await sheet.boundingBox();
+        const hints = await sheet.locator('.jump-hints').boundingBox();
+        result.geometry ??= [];
+        result.geometry.push({round,rect,hints});
         assert.ok(rect.height <= 595 && Math.abs(rect.width - 560) <= 1);
         assert.ok(Math.abs(rect.x + rect.width/2 - width/2) <= 1 && Math.abs(rect.y + rect.height/2 - 425) <= 1);
+        assert.ok(Math.abs(rect.y + rect.height - hints.y - hints.height) <= 2, 'no empty panel below the hints');
         assert.deepEqual(await sheet.locator('.jump-section').allTextContents(),['Today','Starred']);
         const name = await rows.first().locator('.jump-main').textContent();
         assert.match(await rows.first().innerText(),/1 sent · 2 received/);
