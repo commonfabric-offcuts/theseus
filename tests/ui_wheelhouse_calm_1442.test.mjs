@@ -110,7 +110,10 @@ test('2034 the fixed Feed shows both actions and focuses the first newly exposed
   assert.equal(more.parent, actions);
   more.onclick();
   assert.equal(opened, more);
+  // Expanding keeps the same Dock count and must leave its text node alone.
+  Object.defineProperty(more, 'textContent', { writable: false });
   await show.onclick();
+  assert.equal(actions.querySelector('.wh-more'), more);
   assert.equal(body.getAttribute('data-summary-expanded'), '');
   assert.equal(links().length, 5);
   assert.equal(doc.activeElement, links()[0]);

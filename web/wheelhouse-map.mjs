@@ -138,7 +138,8 @@ export function movingList(section, { node, link, current, openDock, more, visit
       more ??= node('button', 'wh-more');
       more.type = 'button';
       more.dataset.whFocus = 'more-dossiers';
-      more.textContent = count + ' more in Dossiers ›';
+      const dockLabel = count + ' more in Dossiers ›';
+      if (more.textContent !== dockLabel) more.textContent = dockLabel;
       more.setAttribute('aria-haspopup', 'dialog');
       more.setAttribute('aria-controls', 'open-dossiers-popup');
       more.onclick = () => { if (current()) openDock(more); };
