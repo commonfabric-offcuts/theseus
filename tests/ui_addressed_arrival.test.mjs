@@ -935,7 +935,7 @@ function onPage(scrollY, act) {
       captureOpeningFrame: () => null, feedDistance: () => 1000, feedOf: () => ({ arrange: () => page.draw() }),
     };
     const fns = new Function('env', `with (env) { let recordFoldEnd = null;\n${source}\nreturn { beforeRecordArrival, deferRecordFolds, applyDeferredRecordFolds }; }`)(env);
-    const ids = new Set(batch.map((_, index) => 'm' + (page.messages.size + 1 + index)));
+    const ids = new Set(batch.map((_, index) => 'm' + (page.cards.size + 1 + index)));
     const saved = fns.beforeRecordArrival(ids, null, false);
     page.arriveMany(batch);
     fns.deferRecordFolds(saved);
@@ -1154,6 +1154,80 @@ test('2045 applying a deferred Record observes a pin added during the hold and r
     assert.equal(page.recordRow(), '18 earlier messages');
     assert.equal(page.shown('m4'), false);
   });
+});
+
+for (const when of ['before load', 'before unpin', 'after unpin']) test('2045 late pin restores the same Record when applied ' + when, () => {
+  onPage(0, arrive => {
+    const page = dossier(20, 'open'), control = dossier(20, 'open');
+    const reply = page.messages.get('m4'), card = page.cards.get('m4');
+    page.messages.delete(reply.id);
+    card.remove();
+    page.draw();
+    const apply = arrive(page);
+    arrive(control)();
+    assert.equal(page.state.deferredArrivalFolds.get('m1').archive.has(reply.id), false);
+    messagePins(page, reply.id);
+    if (when === 'before load') apply();
+    page.messages.set(reply.id, reply);
+    page.list.append(card);
+    page.draw();
+    if (when === 'before unpin') apply();
+    assertPinned(page, reply.id);
+    if (when !== 'after unpin') assert.equal(page.recordRow(), '17 earlier messages');
+    messagePins(page);
+    if (when === 'after unpin') apply();
+    assert.equal(page.recordRow(), '18 earlier messages');
+    assert.equal(page.hidden(), control.hidden());
+    assert.equal(page.shown(reply.id), false);
+  });
+});
+
+test('2045 adding an older pin keeps the newest read by each recent author and a previously held reply', () => {
+  let writing = true;
+  const page = dossier(20, 'open', { 4: { author_id: 'agent-c' } }, {
+    on: { unfold() {}, writingSource: id => writing && id === 'm5' },
+  });
+  const reply = page.messages.get('m4'), card = page.cards.get('m4');
+  page.messages.delete('m4');
+  card.remove();
+  page.arrive();
+  writing = false;
+  const before = page.hidden();
+  messagePins(page, 'm4', 'm5');
+  page.messages.set(reply.id, reply);
+  page.list.append(card);
+  page.draw();
+  assertPinned(page, 'm4');
+  messagePins(page);
+  assert.equal(page.hidden(), before);
+  for (const id of ['m4', 'm5', 'm20', 'm21']) assert.equal(page.shown(id), true, id);
+});
+
+test('2045 pinning the only filed reply leaves one working way to load earlier replies', () => {
+  let loads = 0, available = true;
+  const page = dossier(3, 'open', {}, { on: {
+    unfold() {}, earlierReplies: () => available ? { load() { loads++; } } : null,
+  } });
+  page.arrive();
+  for (const open of [false, true]) {
+    assert.equal(page.recordRow(), '1 earlier message');
+    if (open) page.rows('.stack-record-toggle')[0].onclick();
+    messagePins(page, 'm2');
+    assertPinned(page, 'm2');
+    assert.equal(page.recordRow(), null);
+    page.draw();
+    const controls = page.rows('.stack-earlier');
+    assert.equal(controls.length, 1);
+    controls[0].onclick({});
+    assert.equal(loads, open ? 2 : 1);
+    messagePins(page);
+    assert.equal(page.recordRow(), '1 earlier message');
+    assert.equal(page.shown('m2'), false);
+  }
+  messagePins(page, 'm2');
+  available = false;
+  page.draw();
+  assert.equal(page.rows('.stack-earlier').length, 0);
 });
 
 test('2045 only available message pins lift a settled reply and duplicate summaries never repaint it', () => {

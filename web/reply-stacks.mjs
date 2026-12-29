@@ -32,7 +32,7 @@ import { cardIn, opened } from './fold.mjs';
 import { chatItem, chatWindow, paintChatReplies } from './dossier-chat.mjs';
 import { revealDossierFrame } from './fold-motion.mjs';
 import { afterPaint, onLayout, swipeLanding } from './after-paint.mjs';
-import { archiveOrder, closedStarOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival, staysForReader, messagePinned, starredOrPinned } from './stack-order.mjs';
+import { archiveOrder, closedStarOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, arrivalSnapshot, includeLatePins, staysForReader, messagePinned, starredOrPinned } from './stack-order.mjs';
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { dossierPreview, foldedMessagePreview } from './message-preview.mjs';
@@ -100,7 +100,9 @@ export function forgetStackMessages(list, retained) {
   for (const folds of [state.arrivalFolds, state.deferredArrivalFolds]) {
     for (const [root, fold] of folds) {
       if (!retained.has(root)) folds.delete(root);
-      else for (const set of [fold.ids, fold.shown, fold.archive ?? []]) for (const id of set) if (!retained.has(id)) set.delete(id);
+      else for (const set of [fold.ids, fold.shown, fold.archive, fold.outside, fold.unreadAtArrival]) {
+        for (const id of set ?? []) if (!retained.has(id)) set.delete(id);
+      }
     }
   }
   for (const view of state.openRuns.values()) for (const set of [view.kept, view.opened, view.shown]) {
@@ -2449,33 +2451,36 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   // An Ask can be on the cover or arrive while the dossier is open.
   // Its wait is temporary in either case, independent of the folded rows.
   const waiting = item => item !== stack.head && waitingForReader(item, state.viewer);
-  const ids = arrivals && foldReadOnArrival(stack, arrivals, {
+  const options = {
     viewer: state.viewer, waiting, unread: item => state.headerUnread(item) ||
-      arrivals.has(item.id) && !item.addressees?.length,
+      arrivals?.has(item.id) && !item.addressees?.length,
     inUse: item => {
       const entry = byId.get(item.id);
       return held(item) || Boolean(entry && (entry.contains(doc.activeElement) || ranges.some(range => range.intersectsNode(entry))));
     },
-  });
+  };
+  const snapshot = arrivals && arrivalSnapshot(stack, arrivals, options);
   // What the Record does with each card of an archive: it hides it (items),
   // or the card stays for the reader and is drawn whole (lifted), or the card
   // is unread, held or opened by a link and leaves the archive for good (gone).
   // A lifted card is still archived: a dossier closed later files it again.
   const sorted = (archive, peeked) => {
     const items = [], lifted = new Set(), gone = [];
+    let pinned = false;
     for (const item of [stack.head, ...stack.replies]) {
       if (!archive.has(item.id) || waiting(item)) continue;
       if (state.headerUnread(item) || held(item) || peeked(item)) gone.push(item.id);
       // Keep a pin beside the Record like a star, but retain its original
       // archive membership so unpinning can restore the row and count.
-      else if (messagePinned(item, state.messagePins)) continue;
+      else if (messagePinned(item, state.messagePins)) pinned = true;
       else if (staying.has(item.id)) lifted.add(item.id);
       else items.push(item);
     }
-    return { items, lifted, gone };
+    return { items, lifted, gone, pinned };
   };
-  if (ids) {
-    const fold = { archive: ids, ids: new Set(ids), shown: new Set() };
+  if (snapshot) {
+    const ids = snapshot.archive;
+    const fold = { ...snapshot, ids: new Set(ids), shown: new Set() };
     for (const item of stack.replies) if (waiting(item)) fold.ids.delete(item.id);
     // The page may place this arrival by a layout that staying cards changed.
     // A reply sent later leaves such a dossier open (staysOpenAfterSend).
@@ -2493,14 +2498,20 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
       state.arrivalFolds.set(stack.id, fold);
     } else return { skippedArchive: ids };
   }
+  // The pin can be removed before the page releases a deferred fold.
+  includeLatePins(stack, state.deferredArrivalFolds.get(stack.id), state.messagePins, options);
   const fold = state.arrivalFolds.get(stack.id);
   if (!fold) return null;
+  includeLatePins(stack, fold, state.messagePins, options);
   const archive = fold.archive ?? fold.ids;
-  const { items, lifted, gone } = sorted(archive, item => state.peeked.has(item.id));
-  for (const id of gone) archive.delete(id);
+  const { items, lifted, gone, pinned } = sorted(archive, item => state.peeked.has(item.id));
+  for (const id of gone) {
+    archive.delete(id);
+    fold.outside?.add(id);
+  }
   // Scroll anchoring and fold motion read the effective ids directly.
   fold.ids = new Set(items.map(item => item.id));
-  return { record: { ...fold, items, lifted } };
+  return { record: { ...fold, items, lifted, pinned } };
 }
 
 // The topic counts can name questions beyond the first page. Read just those
@@ -2888,10 +2899,10 @@ function paintStack(section, stack, byId, context) {
   // the last addressed card out, then an arrival can replace the archive.
   // A fold that never filed a card on its own still gets no extra row.
   if (!earlierReplies) p.earlierRun = null;
-  else if (arrival?.lifted.size || onArrival?.skippedArchive) {
+  else if (arrival?.lifted.size || arrival?.pinned || onArrival?.skippedArchive) {
     p.earlierRun ??= { opened: new Set(), shown: new Set(), prefixOpen: false, loadingEarlier: null };
   }
-  if (arrival && p.earlierRun && staying.size && record === null) {
+  if (arrival && p.earlierRun && drawnOpen && (staying.size || arrival.pinned) && record === null) {
     p.earlierRun.prefixOpen = false;
     paintOpenRun(section, stack, { kind: 'fold', items: [] }, p.earlierRun, true, earlierReplies, byId, desired, context);
   } else if (earlierReplies && !centerClosed && !runView && (arrival ? arrivalOpen : drawnOpen || single || record)) {

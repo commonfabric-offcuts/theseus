@@ -333,15 +333,24 @@ export function importantOpenMessages(stack, { viewer = null, unread = () => fal
 
 // An arrival takes one snapshot of the visible conversation. Read receipts
 // between arrivals can release a card for the next snapshot, never this one.
-export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () => false, waiting = () => false }) {
+export function foldReadOnArrival(stack, arrivals, options) {
+  return arrivalSnapshot(stack, arrivals, options)?.archive ?? null;
+}
+
+export function arrivalSnapshot(stack, arrivals, options) {
   const recent = [stack.head, ...stack.replies];
   if (!recent.some(item => arrivals.has(item.id))) return null;
+  return classifyArrival(recent, options);
+}
+
+function classifyArrival(recent, { viewer, unread, inUse = () => false, waiting = () => false }) {
   recent.sort((a, b) => b.seq - a.seq);
-  const newest = recent[0];
+  const newest = recent[0], unreadAtArrival = new Set();
   const own = recent.find(item => item.author_id === viewer);
   const authors = new Set(), newestRead = new Set(), keep = new Set([newest.id]);
   for (const item of recent) {
     const fresh = unread(item);
+    if (fresh) unreadAtArrival.add(item.id);
     // A pending question is lifted from the archive only while it waits.
     // It still counts as unread when picking the author's newest read row.
     if (fresh && !waiting(item) || inUse(item)) keep.add(item.id);
@@ -353,7 +362,28 @@ export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () 
     }
   }
   if (own && recent.some(item => keep.has(item.id) && item.reply_to === own.id)) keep.add(own.id);
-  return new Set(recent.filter(item => !keep.has(item.id)).map(item => item.id));
+  const archive = new Set(recent.filter(item => !keep.has(item.id)).map(item => item.id));
+  return { archive, outside: keep, unreadAtArrival, through: newest.seq };
+}
+
+// A named read can supply a pinned reply missing from the arrival snapshot.
+// Classify just those additions against the original cutoff and read state.
+// Never refile a known card, even one that has since left the Record.
+export function includeLatePins(stack, fold, pins, options) {
+  if (!fold?.outside || !pins.size) return;
+  const late = stack.replies.filter(item => item.seq <= fold.through && messagePinned(item, pins) &&
+    !fold.archive.has(item.id) && !fold.outside.has(item.id));
+  if (!late.length) return;
+  const known = item => fold.archive.has(item.id) || fold.outside.has(item.id);
+  const recent = [stack.head, ...stack.replies.filter(known), ...late];
+  const snapshot = classifyArrival(recent, {
+    ...options, unread: item => known(item) ? fold.unreadAtArrival.has(item.id) : options.unread(item),
+  });
+  for (const { id } of late) {
+    if (snapshot.unreadAtArrival.has(id)) fold.unreadAtArrival.add(id);
+    if (snapshot.archive.has(id)) fold.archive.add(id);
+    else fold.outside.add(id);
+  }
 }
 
 // A topic pin shares a star's placement only. It never changes the reader's

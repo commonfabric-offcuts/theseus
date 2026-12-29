@@ -1656,9 +1656,10 @@ async function stepArchive(presentation, ref) {
   try { await opening; }
   finally { clearTimeout(timer); }
 }
-// Stars and confirmed message pins can fall outside the reply window. Read only
-// missing cards for displayed dossiers. A sparse read repaints the list, so
-// keep an attempt per ID until the next opening to avoid eviction loops.
+// The position includes stars beyond the loaded reply window. Confirmed pins
+// can also need older cards. Read only missing cards in displayed dossiers.
+// A sparse read repaints the list, so remember each attempt until the next
+// opening to avoid eviction loops.
 const starReads = new WeakMap(), pinReads = new WeakMap();
 function loadDossierStarsAndPins(center) {
   const paging = views?.dossierPaging;
