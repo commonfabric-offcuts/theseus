@@ -1159,21 +1159,25 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await pressX(ids.last, false);
       await becomes(saved, targets.map(id => [id === ids.middle,id === ids.last,Number(id === ids.last)]), 'the same X saves exactly one fold on the unstarred sibling');
       await becomes(drawn, [false,false,true,false], 'only that sibling folds on screen');
-      if (device === 'laptop') {
-        // X holds the acted reply in place. Move the keyboard to the
-        // chevron before clicking so the page can release that anchor.
-        const tool = `.reply-stack[data-stack="${ids.root}"] > .stack-tools [data-tool="reply"]`;
-        await p.evaluate(`document.querySelector(${JSON.stringify(tool)}).focus({preventScroll:true})`);
-        await p.key('Tab', 8);
-        const toggle = dossierControl(ids.root);
-        await until(() => p.evaluate(`new Promise(done=>{
-          const clear=()=>{const t=document.querySelector(${JSON.stringify(toggle)}), b=t.getBoundingClientRect();
-            return t===document.activeElement && b.top>=document.querySelector('.topic-header-bar').getBoundingClientRect().bottom &&
-              t.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))};
-          requestAnimationFrame(()=>{const first=clear();requestAnimationFrame(()=>done(first&&clear()))})})`),
-          'Shift-Tab puts the focused chevron below the pinned header');
-        await p.point(toggle);
-      } else await dossierToggle(p, device, ids.root);
+      // X holds the folded reply in place until the next gesture. A
+      // scripted scroll alone can be undone while the fold settles.
+      // Move the keyboard back to the chevron before aiming the tap or click.
+      const tool = `.reply-stack[data-stack="${ids.root}"] > .stack-tools [data-tool="reply"]`;
+      await p.evaluate(`document.querySelector(${JSON.stringify(tool)}).focus({preventScroll:true})`);
+      await p.key('Tab', 8);
+      const toggle = dossierControl(ids.root);
+      if (device === 'phone') await centre(p, toggle);
+      // WebKit can stop at a fractional edge (47.875px under a 48px
+      // header). Check the first device pixel whose centre is inside
+      // the button, and the centre. The phone tap checks its own point.
+      await until(() => p.evaluate(`new Promise(done=>{
+        const clear=()=>{const t=document.querySelector(${JSON.stringify(toggle)}), b=t.getBoundingClientRect();
+          const x=b.left+b.width/2, first=(Math.ceil(b.top*devicePixelRatio-.5)+.5)/devicePixelRatio;
+          return t===document.activeElement && first>=document.querySelector('.topic-header-bar').getBoundingClientRect().bottom &&
+            t.contains(document.elementFromPoint(x,first)) && t.contains(document.elementFromPoint(x,b.top+b.height/2))};
+        requestAnimationFrame(()=>{const first=clear();requestAnimationFrame(()=>done(first&&clear()))})})`),
+        'Shift-Tab puts the focused chevron below the pinned header');
+      await press(p, device, toggle);
       await becomes(() => dossierLevel(p, ids.root), 'folded', 'the chevron folds the dossier');
       await dossierOpen(p, device, ids.root);
       assert.equal(await dossierLevel(p, ids.root), 'open', 'the same dossier opens again');
@@ -7805,6 +7809,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
             const after = await ringRead(p, selector, `${at} with the page scrolled (${moved})`, key, {}, wrong);
             assert.ok(Math.abs(moved - start - 48) <= 1, `${at}: the page scrolled 48px`);
             assert.ok(Math.abs(end.box.top - after.box.top - 48) <= 1, `${at}: the whole card moved with the page`);
+            for (const { box } of [end, after]) {
+              assert.ok(box.overflow > 0 && Math.abs(box.scrollTop - box.overflow) <= 1,
+                `${at}: the card reached its end, scrollTop ${box.scrollTop} of ${box.overflow}`);
+            }
             assert.equal(after.box.scrollTop, end.box.scrollTop, `${at}: the card stayed at its end`);
             await shot(p, `stack-ring-scroll-${key}-${device}-${width}-${theme}`);
             await scrolled(p, selector, false, '0'); await centre(p, selector);
