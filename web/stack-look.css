@@ -78,7 +78,7 @@
   --stack-pad:.5rem;                      /* folder edge to sheet */
   --stack-sheet-gap:.45rem;
   --stack-overlap:12px;
-  --stack-contact:0 -1px 2px rgb(54 46 38 / .10);
+  --stack-contact-ink:rgb(54 46 38 / .10);
   --stack-folded-height:44px;
   --stack-folded-ink:var(--stack-read-ink);
   --stack-read-ink:#56616a;
@@ -96,7 +96,7 @@
   --stack-sheet:#2a3437; --stack-read-sheet:#232c2f; --stack-read-hover:#2c3639; --stack-sheet-edge:rgb(255 255 255 / .05);
   --stack-input-edge:rgb(255 255 255 / .2);
   --stack-star:#e8c67f;
-  --stack-contact:0 -1px 2px rgb(0 0 0 / .20);
+  --stack-contact-ink:rgb(0 0 0 / .20);
   --stack-read-ink:#9aaba8;
 }}
 
@@ -110,7 +110,7 @@
 .reply-stack>.stack-frame-head{position:static;height:0;min-height:0}
 :is(.reply-stack,.stack-replies):not(.only-new *)>:is(.message-card,.message-fold){margin:0}
 .reply-stack:not(.only-new *) .message-card{border-radius:var(--stack-r-sheet)}
-.reply-stack:not(.only-new *) .message-card{--stack-folded-ink:var(--muted);outline:none;border-color:transparent;box-shadow:var(--stack-contact)}
+.reply-stack:not(.only-new *) .message-card{--stack-folded-ink:var(--muted);outline:none;border-color:transparent;box-shadow:0 -1px 2px var(--stack-contact,var(--stack-contact-ink))}
 /* Only the current message gets a strong ring. Keyboard focus left behind
    when the pointer moves is not a second selection. */
 .reply-stack:not(.only-new *) .message-card.lit{outline:none;border-color:transparent;box-shadow:0 0 0 2px var(--focus)}
@@ -148,12 +148,48 @@
 
 /* The head's card: no box of its own while it shows only its row; shown whole, it is the first sheet. */
 .reply-stack:not(.only-new *) .stack-head-card{position:static}
-/* Agent talk may dim the message's contents, never the folder tab it holds.
-   Dimming the whole card makes the body's ring show through the tab. */
-.reply-stack:not(.only-new *) .stack-head-card[data-talk=agents]{opacity:1;transition:none}
-.reply-stack:not(.only-new *) .stack-head-card[data-talk=agents]>:not(.stack-head){opacity:.62;transition:opacity .15s ease}
-.reply-stack:not(.only-new *) .stack-head-card[data-talk=agents]:is(:hover,:focus-visible,[data-woken],:focus-within,.lit,:has(.unread-mark))>:not(.stack-head),
-.reply-stack:not(.only-new *) .message-fold:is([data-woken],:focus-within,.lit)>.stack-head-card[data-talk=agents]>:not(.stack-head){opacity:1}
+/* Keep the tab and text opaque, including the first sheet in a folder.
+   The usual wake selectors in aim.css raise the tint, chip and edge together.
+   Grey cards and grey pills have their own dark surfaces even on light Paper. */
+@property --talk-frame-opacity { syntax:"<number>"; inherits:true; initial-value:.62; }
+.message-card[data-talk=agents]:not([data-chat-bubble],[data-folded=true],[data-earlier=true]) {
+  opacity:1;
+  --talk-strength:calc(100% * var(--talk-frame-opacity,.62));
+  --stack-contact:color-mix(in srgb,var(--stack-contact-ink) var(--talk-strength),transparent);
+  background-color:color-mix(in srgb,var(--message-card-surface) var(--talk-strength),var(--paper));
+  @media (prefers-reduced-motion:no-preference) { transition-property:--talk-frame-opacity; }
+
+  /* Terminal's muted author is too close to the name tag. Use the normal
+     author ink, keeping the separate grey pill and light Paper overrides. */
+  :root[data-type=terminal] :where(&) > .message-author .author-name { color:inherit; }
+
+  /* On vivid dark hover and unread fills, muted text and the Copy highlight
+     need more contrast. Black keeps its dark tints on a light system. */
+  @media (prefers-color-scheme:dark) { --talk-lift:60%; }
+  :root[data-look=black] & { --talk-lift:60%; }
+  :root[data-agent-colors=vivid]:not([data-agent-cards=grey]) &.agent-card:is(:hover,:not([data-read])) {
+    & > .message-author .message-time, & > .message-reply-to, & > .message-preview .md-quote {
+      color:color-mix(in srgb,var(--ink) var(--talk-lift,0%),var(--muted));
+      & time { color:inherit; }
+    }
+    & > .message-preview {
+      --talk-copy-ink:color-mix(in srgb,var(--ink) var(--talk-lift,0%),var(--reading-code));
+    }
+  }
+
+  &:is(.agent-card,.person-card) {
+    :root[data-agent-cards=grey] &.agent-card {
+      background-color:color-mix(in srgb,var(--message-card-surface) var(--talk-strength),black);
+    }
+    & > .message-author:not(:has(.delegated-for)) .author-name,
+    & > .message-author .delegated-for {
+      background-color:color-mix(in srgb,var(--agent-tag) var(--talk-strength),var(--paper));
+      :root[data-agent-pills=grey] & {
+        background-color:color-mix(in srgb,var(--grey-pill,#323c3f) var(--talk-strength),black);
+      }
+    }
+  }
+}
 /* The tab stands above the head's own box (none at all while it shows only its row), so the head brought into
    view (the keys, a link) brings the tab with it, and the focus ring round it. */
 .reply-stack[data-single=false]:not(.only-new *)>[data-id],

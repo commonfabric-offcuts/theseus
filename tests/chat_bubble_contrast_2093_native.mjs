@@ -1,4 +1,4 @@
-// Run from the checkout under test. OUT chromium|webkit [--before]
+// Run from the checkout under test. OUT chromium|webkit [--before | --before-cards]
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -9,6 +9,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine, ...flags] = process.argv.slice(2);
 const before = flags.includes('--before');
+const beforeCards = before || flags.includes('--before-cards');
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['aim.css', 'look.css', 'agent-colors.css', 'stack-look.css', 'person-pages.css', 'dossier-chat.mjs']);
 await mkdir(out, { recursive: true });
@@ -56,7 +57,7 @@ function measure(card, probe) {
   };
   const bold = preview.querySelector('strong'), code = preview.querySelector('.md-code');
   const words = { plain: sample(bold.parentElement), strong: sample(bold), code: sample(code) };
-  if (surface && code.classList.contains('inline-code-click')) {
+  if (code.classList.contains('inline-code-click')) {
     code.dataset.copyFocus = '';
     words.codeCopy = sample(code);
     delete code.dataset.copyFocus;
@@ -73,6 +74,30 @@ function measure(card, probe) {
   }
   const row = { side: card.dataset.chatBubble, opacity, ink: style(card).color, words,
     background: style(card).backgroundColor };
+  if (!surface) {
+    const author = card.querySelector('.message-author');
+    const name = author.querySelector('.author-name');
+    row.words.author = sample(name);
+    const time = author.querySelector('.message-time time'), reply = card.querySelector('.message-reply-to');
+    const quote = preview.querySelector('.md-quote');
+    row.words.time = sample(time);
+    row.words.reply = sample(reply);
+    row.words.quote = sample(quote);
+    fill(ctx, [row.background]); // Test the card itself, before compositing its opaque ancestors.
+    row.fillAlpha = ctx.getImageData(0, 0, 1, 1).data[3];
+    row.contentOpacity = [author, name, preview, bold, code, time, time.parentElement, reply, quote]
+      .map(el => Number(style(el).opacity));
+    row.shadow = style(card).boxShadow;
+    row.chip = style(name).backgroundColor;
+    row.folder = style(card.closest('.reply-stack')).backgroundColor;
+    row.frameOpacity = Number(style(card).getPropertyValue('--talk-frame-opacity') || '.62');
+    // Name pills have a separate setting, independent of the card fill.
+    const root = document.documentElement, pills = root.dataset.agentPills;
+    root.dataset.agentPills = 'grey';
+    row.words.greyPill = sample(name);
+    if (pills == null) delete root.dataset.agentPills;
+    else root.dataset.agentPills = pills;
+  }
   if (surface && card.dataset.talk === 'agents') {
     const author = card.querySelector('.message-author');
     row.frame = [Number(style(surface).opacity), Number(getComputedStyle(card, '::before').opacity)];
@@ -118,32 +143,47 @@ async function seed(control) {
   return origin + '/?topic=' + topic_id;
 }
 
-// Apply the same folder marker and class as paintFolderColor for a person
-// with an assigned color. Restore the neutral folder before leaving the probe.
+// Apply the palette markers used by paintFolderColor. A card also has
+// its own author tint. Restore both without disturbing focus or selection.
 async function folders(card, key, state) {
-  const results = [];
-  const folder = card.page().locator('#messages .reply-stack[data-view=chat]:not([data-agent-tint])');
-  const saved = await folder.evaluate(el => [el.className, el.dataset.color, document.documentElement.dataset.agentColors]);
+  const results = [], cards = state.startsWith('cards-');
+  const classes = AGENT_PALETTE.map(hue => 'agent-' + hue);
+  const saved = await card.evaluate((node, classes) => {
+    const stack = node.closest('.reply-stack');
+    const colors = el => classes.filter(c => el.classList.contains(c));
+    return { stack: colors(stack), card: colors(node), color: stack.dataset.color,
+      palette: document.documentElement.dataset.agentColors };
+  }, classes);
+  const paint = data => card.evaluate((node, { classes, cards, data }) => {
+    const stack = node.closest('.reply-stack');
+    const set = (el, key, value) => {
+      if (value == null) delete el.dataset[key];
+      else el.dataset[key] = value;
+    };
+    set(document.documentElement, 'agentColors', data.palette);
+    set(stack, 'color', data.color);
+    for (const el of cards ? [stack, node] : [stack]) {
+      el.classList.remove(...classes);
+      el.classList.add(...(el === stack ? data.stack : data.card));
+    }
+  }, { classes, cards, data });
   try {
     for (const palette of ['quiet', 'vivid']) for (const hue of AGENT_PALETTE) {
-      const shot = key.endsWith('-light-grey') && (key.includes('-paper-') ?
-        palette === 'quiet' && hue === 'indigo' : palette === 'vivid' && hue === 'cyan');
+      const shot = key.includes(cards ? '-light-color' : '-light-grey') && (key.includes('-paper-') ?
+        palette === 'quiet' && hue === 'indigo' : palette === 'vivid' && (hue === 'cyan' || cards && hue === 'green'));
       if (state === 'awake' && !shot) continue;
-      await folder.evaluate((el, { palette, hue, saved }) => {
-        document.documentElement.dataset.agentColors = palette === 'vivid' ? 'vivid' : '';
-        el.dataset.color = 'agent';
-        el.className = saved[0] + ' agent-' + hue;
-      }, { palette, hue, saved });
+      const tint = ['agent-' + hue];
+      await paint({ palette: palette === 'vivid' ? 'vivid' : '', color: 'agent', stack: tint, card: tint });
       results.push({ palette, hue, ...await card.evaluate(measure, true) });
-      if (shot) await card.page().screenshot({ path: join(out, [key, state, palette, hue].join('-') + '.png'), animations: 'disabled' });
+      if (shot) {
+        const code = card.locator('.md-code');
+        if (cards) await code.evaluate(el => { el.dataset.copyFocus = ''; });
+        await card.page().screenshot({ path: join(out, [key, state, palette, hue].join('-') + '.png'), animations: 'disabled' });
+        if (cards) await code.evaluate(el => { delete el.dataset.copyFocus; });
+      }
     }
   } finally {
-    await folder.evaluate((el, [name, color, palette]) => {
-      el.className = name;
-      el.dataset.color = color;
-      if (palette == null) delete document.documentElement.dataset.agentColors;
-      else document.documentElement.dataset.agentColors = palette;
-    }, saved);
+    await paint(saved);
   }
   return results;
 }
@@ -152,21 +192,74 @@ async function capture(card, state, out, key) {
   await card.locator('.message-preview .md-code').waitFor();
   await card.scrollIntoViewIfNeeded();
   if (state.endsWith('awake')) await card.focus();
+  if (state === 'cards-hover') await card.locator('strong').hover();
   await card.evaluate(async node => {
-    const fades = node.getAnimations({ subtree: true }).filter(a => a.transitionProperty === 'opacity');
+    const fades = node.getAnimations({ subtree: true }).filter(a => ['opacity', '--talk-frame-opacity'].includes(a.transitionProperty));
     await Promise.all(fades.map(a => a.finished));
   });
   const row = { state, ...await card.evaluate(measure, false) };
-  if (state.endsWith('rest') || state.endsWith('awake')) {
+  if (state.endsWith('rest') || state.endsWith('awake') || state === 'cards-hover') {
     await card.page().screenshot({ path: join(out, key + '-' + state + '.png'), animations: 'disabled' });
   }
-  if (row.frame) row.folders = await folders(card, key, state);
+  if (row.frame || state.startsWith('cards-')) row.folders = await folders(card, key, state);
   return row;
+}
+
+async function captureCards(card, key, phone) {
+  const rows = [], page = card.page();
+  const other = page.locator('#messages .reply-stack[data-view=chat] .message-card[data-talk=agents]').first();
+  for (const type of ['system', 'terminal', 'editorial']) {
+    // Blurring alone leaves the last focused card selected (.lit).
+    await other.focus();
+    await page.evaluate(async type => {
+      document.activeElement.blur();
+      document.documentElement.dataset.type = type === 'system' ? '' : type;
+      await document.fonts.ready;
+    }, type);
+    await card.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    const record = async state => rows.push({ type, ...await capture(card, state, out, key + '-' + type) });
+    await record('cards-rest');
+    // Reproduce both changes made by marking unread, without saving a
+    // personal mark or navigating away from this fixture.
+    const read = await card.evaluate(node => {
+      const read = node.dataset.read;
+      delete node.dataset.read;
+      const mark = document.createElement('span');
+      mark.className = 'unread-mark';
+      mark.textContent = 'Unread';
+      node.querySelector('.message-time').prepend(mark);
+      return read;
+    });
+    assert.notEqual(read, undefined);
+    await record('cards-unread');
+    await card.evaluate((node, read) => {
+      node.querySelector('.unread-mark').remove();
+      node.dataset.read = read;
+    }, read);
+    if (!phone) {
+      await record('cards-hover');
+      assert.ok(await card.evaluate(node => node.matches(':hover')));
+      await page.mouse.move(1, 1);
+    }
+    await record('cards-awake');
+    assert.ok(await card.evaluate(node => node.matches(':focus-within') && !node.matches(':hover')));
+  }
+  // A press keeps the card awake after the pointer and focus leave.
+  const target = card.locator('strong');
+  if (phone) await target.tap();
+  else await target.click();
+  await page.mouse.move(1, 1);
+  await other.focus();
+  assert.ok(await card.evaluate(node => node.closest('.message-fold').hasAttribute('data-woken')));
+  const pressed = await card.evaluate(measure, false);
+  assert.equal(pressed.opacity, 1, key);
+  if (!before) assert.equal(pressed.frameOpacity, 1, key);
+  return rows;
 }
 
 const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
-const failures = [], resting = [];
+const failures = [], resting = [], cardFailures = [];
 let browser;
 try {
   const url = await seed(control);
@@ -177,7 +270,7 @@ try {
     const key = [engine, width, look, colorScheme, cards].join('-'), phone = width === 390;
     const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
       isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', colorScheme });
-    const report = { key, before, errors: [], bubbles: [] };
+    const report = { key, before, beforeCards, errors: [], bubbles: [] };
     page.on('pageerror', error => report.errors.push(error.message));
     page.setDefaultTimeout(10000);
     try {
@@ -228,12 +321,28 @@ try {
       // Only expand the fold. A pointer click would also wake it for the visit.
       await fold.locator('.fold-line').evaluate(line => line.onclick());
       const controlCard = fold.locator('.message-card[data-talk=agents]');
-      report.control = [
-        await capture(controlCard, 'cards-rest', out, key),
-        await capture(controlCard, 'cards-awake', out, key),
-      ];
-      assert.ok(report.control[0].opacity < 1);
-      assert.equal(report.control[1].opacity, 1);
+      report.control = await captureCards(controlCard, key, phone);
+      for (const row of report.control) {
+        const rest = row.state === 'cards-rest';
+        assert.equal(row.folders.length, 2 * AGENT_PALETTE.length);
+        for (const sample of [row, ...row.folders]) {
+          assert.equal(sample.opacity, beforeCards && rest ? .62 : 1, key);
+          assert.ok(sample.contentOpacity.every(v => v === 1), key);
+          if (!beforeCards) assert.equal(sample.fillAlpha, 255, key);
+          if (!beforeCards) assert.equal(sample.frameOpacity, rest ? .62 : 1, key);
+          for (const [tag, value] of Object.entries(sample.words)) {
+            assert.equal(value.bg[3], 255, key);
+            if (value.contrast < 4.5) cardFailures.push({ key, type: row.type, state: row.state, palette: sample.palette, hue: sample.hue, tag, value });
+          }
+        }
+      }
+      if (!beforeCards) {
+        const [rest, unread] = report.control, awake = report.control.find(r => r.state === 'cards-awake');
+        assert.notDeepEqual(rest.words.plain.bg, awake.words.plain.bg, key);
+        assert.notEqual(rest.chip, awake.chip, key);
+        // Focus can replace the contact shadow with a ring. Unread keeps the edge.
+        assert.notEqual(rest.shadow, unread.shadow, key);
+      }
       assert.deepEqual(report.errors, []);
       console.log(key, report.bubbles.map(({ state, words }) =>
         state + ' ' + Math.min(...Object.values(words).map(x => x.contrast)).toFixed(2)).join(' '));
@@ -242,6 +351,13 @@ try {
       await page.close();
       await writeFile(join(out, key + '.json'), JSON.stringify(report, null, 2));
     }
+  }
+  await writeFile(join(out, engine + '-cards-failures.json'), JSON.stringify(cardFailures, null, 2));
+  if (beforeCards) {
+    for (const tag of ['strong', 'code', 'author', 'time'])
+      assert.ok(cardFailures.some(row => row.state === 'cards-rest' && row.tag === tag), tag);
+  } else {
+    assert.equal(cardFailures.length, 0, JSON.stringify(cardFailures.slice(0, 2)));
   }
   if (before) {
     for (const state of ['peer', 'outline', 'rest']) {
