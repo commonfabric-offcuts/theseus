@@ -2328,9 +2328,23 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-card.scroll-in-place:not([data-dossier-end])>.message-reactions:has(>.message-card-tools){
   position:sticky;inset-block-end:0;background:transparent
 }
-#messages .message-card.scroll-in-place:not([data-dossier-end])>[data-reading-fade]{
+#messages .message-card[data-tall-dossier-end]:not([data-card-reply],[data-card-edit])>.message-reactions{
+  position:sticky;z-index:1;
+  inset-block-end:calc(.45rem + max(env(safe-area-inset-bottom),100dvh - var(--vv-top,0px) - var(--vv-height,100dvh)));
+  background:transparent
+}
+#messages .message-card[data-tall-dossier-end][data-footer-near-byline]>.message-reactions{
+  position:static
+}
+body:has(#new-message-sheet[open]) #messages .message-card[data-tall-dossier-end]>.message-reactions{
+  position:static
+}
+#messages .message-card:is(.scroll-in-place:not([data-dossier-end]),[data-tall-dossier-end])>[data-reading-fade]{
   mask-image:linear-gradient(to bottom,#000 calc(var(--reading-edge) - 16px),transparent var(--reading-edge));
   clip-path:inset(0 0 max(0px,calc(100% - var(--reading-edge))) 0)
+}
+body:has(#new-message-sheet[open]) #messages .message-card[data-tall-dossier-end]>[data-reading-fade]{
+  mask-image:none;clip-path:none
 }
 .message-card.scroll-in-place:not([data-dossier-end])>.message-reactions:has(>.message-card-tools)
   >:is(.reaction-first,.reaction-count,.reaction-choice:not([data-result=chosen]),.reaction-pending,
@@ -2374,6 +2388,12 @@ a.cover-wait-source:hover{text-decoration:underline}
   box-shadow:0 6px 18px -10px rgb(0 0 0/.8);font-size:.8rem;line-height:1;
   visibility:hidden;opacity:0
 }
+#messages .message-reply-slot[data-reply-pair]{
+  display:flex;flex:1 0 auto;justify-content:center;gap:.4rem
+}
+#messages .message-reply-slot[data-reply-pair]>[data-reply-pill]{
+  width:auto;min-inline-size:44px;margin-inline:0;white-space:nowrap;padding-inline:.65rem
+}
 #messages .message-reply-label{position:relative}
 #messages [data-reply-pill][data-edit-pill] .message-reply-label::after{display:none}
 #messages [data-reply-pill][data-edit-pill]>[data-glyph=pencil]{transform:translateY(-1px)}
@@ -2404,7 +2424,7 @@ a.cover-wait-source:hover{text-decoration:underline}
   #messages .message-card:not([data-card-reply]):hover [data-reply-pill]{
     visibility:visible;opacity:1;animation:reply-pill-enter .18s ease-out
   }
-  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-edit-pill],
+  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot:not([data-reply-pair])>[data-edit-pill],
   #messages .message-reply-slot>[data-reply-pill]:hover{
     color:#e5edeb;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent),0 6px 18px -10px rgb(0 0 0/.8)
   }

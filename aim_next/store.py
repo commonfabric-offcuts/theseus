@@ -102,7 +102,7 @@ from .removal import Removal, REMOVAL_UP
 from .piece_freeze import FREEZE_SCHEMA
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA
 from .workspace_links import WorkspaceLinks, LINK_SCHEMA, LINK_TAG_UP
-from .piece_clock import PieceClock
+from .piece_clock import PieceClock, record_busy_lane
 from .search import Search
 from .search_index import SEARCH_FRESH
 from .agent_prompts import AgentPrompts, PROMPT_SCHEMA
@@ -862,6 +862,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             refusal_code = (receipt.get("error") or {}).get("code")
             if refusal_code in ask_guidance.COUNTED_REFUSALS:
                 agent_prose.record_count(db, ask_guidance.REFUSAL_PREFIX + refusal_code + ":" + (writer or actor), now)
+            # The failed claim has rolled back. Record its signal with the receipt, once per operation.
+            if (refusal_code == "LANE_BUSY" and kind == "pipeline.piece_start"
+                    and writer is None and identity["kind"] == "agent"):
+                record_busy_lane(db, actor, envelope, now)
             # Any recorded act is a sign of life: the actor's wakes are answered.
             self._sign_of_life(db, writer or actor, now)
             self._health_acted(db, writer or actor, now)
