@@ -22,10 +22,21 @@ async function committed(request) {
 
 async function holdCommand(page, kind, { loseReply = false } = {}) {
   const resume = Promise.withResolvers();
-  let intercepted = false;
+  let operation, reads = 0, block = loseReply === 'manual';
+  if (loseReply) await page.route('**/api/view*', route => {
+    const view = route.request().postDataJSON();
+    // Losing the response alone lets CommandChecks recover the real receipt.
+    // For manual Retry, also lose only this edit's automatic receipt checks.
+    if (operation && view.name === 'operation' && view.args.operation_id === operation) {
+      reads++;
+      if (block) return route.fulfill({ status: 500, json: { error: { code: 'REQUEST_UNCONFIRMED' } } });
+    }
+    return route.continue();
+  });
   await page.route('**/api/command', async route => {
-    if (intercepted || route.request().postDataJSON()?.kind !== kind) return route.continue();
-    intercepted = true;
+    const command = route.request().postDataJSON();
+    if (operation || command?.kind !== kind) return route.continue();
+    operation = command.operation_id;
     await resume.promise;
     if (loseReply) {
       await route.fetch();
@@ -35,7 +46,20 @@ async function holdCommand(page, kind, { loseReply = false } = {}) {
   const sent = page.waitForRequest(request => new URL(request.url()).pathname === '/api/command' &&
     request.postDataJSON()?.kind === kind);
   sent.catch(() => {});
-  return { sent, release: resume.resolve };
+  return { sent, release: resume.resolve, get reads() { return reads; }, allowReceipt() { block = false; } };
+}
+
+async function checkPlan(words, day) {
+  for (const [selector, text] of [
+    ['strong', 'The harbor sign is ready.'],
+    ['.md-list > .md-item > .md-marker', '•'],
+    ['.md-list > .md-item > .md-item-words', 'Hang it on ' + day + '.'],
+    ['a[href="https://example.test/plan"]', 'See the plan'],
+  ]) {
+    const part = words.locator(selector);
+    await part.waitFor();
+    assert.equal(await part.textContent(), text);
+  }
 }
 
 async function captureSaveDisplay(page, origin, topic, key) {
@@ -57,16 +81,18 @@ async function captureSaveDisplay(page, origin, topic, key) {
   const pending = card.locator('.message-edit-saving-words');
   const retry = card.getByRole('button', { name: 'Try again', exact: true });
   await field.waitFor();
-  await field.evaluate((node, words) => {
+  const fillPlan = day => field.evaluate((node, words) => {
     node.value = words;
     node.dispatchEvent(new Event('input', { bubbles: true }));
-  }, '**The harbor sign is ready.**\n\n- Hang it on Friday.\n\n[See the plan](https://example.test/plan).');
+  }, '**The harbor sign is ready.**\n\n- Hang it on ' + day + '.\n\n[See the plan](https://example.test/plan).');
+  await fillPlan('Friday');
   const frame = async (name, words) => {
     assert.equal(await image.isVisible(), true);
     const dimensions = await words.evaluate(node => ({
       top: (node.firstElementChild ?? node).getBoundingClientRect().top,
       height: node.closest('.message-card').getBoundingClientRect().height,
     }));
+    dimensions.image = await image.boundingBox();
     await page.screenshot({ path: join(out, key + '-save-' + name + '.png') });
     return dimensions;
   };
@@ -78,7 +104,7 @@ async function captureSaveDisplay(page, origin, topic, key) {
     const confirmed = await frame('confirmed', preview);
     return { editing, confirmed, toolbarMotion: Math.abs(confirmed.top - editing.top) };
   }
-  const held = await holdCommand(page, 'message.edit', { loseReply: true });
+  const held = await holdCommand(page, 'message.edit', { loseReply: 'manual' });
   const since = Date.now();
   const saveTimings = page.waitForResponse(response => {
     if (new URL(response.url()).pathname !== '/api/command') return false;
@@ -93,16 +119,7 @@ async function captureSaveDisplay(page, origin, topic, key) {
     await held.sent;
     await pending.waitFor();
     done = await frame('done', pending);
-    for (const [selector, text] of [
-      ['strong', 'The harbor sign is ready.'],
-      ['.md-list > .md-item > .md-marker', '•'],
-      ['.md-list > .md-item > .md-item-words', 'Hang it on Friday.'],
-      ['a[href]', 'See the plan'],
-    ]) {
-      const part = pending.locator(selector);
-      await part.waitFor();
-      assert.equal(await part.textContent(), text);
-    }
+    await checkPlan(pending, 'Friday');
     assert.equal(await card.locator('.message-edited, .message-edit-history-button').count(), 0,
       'a first save cannot show a revision or Changes before confirmation');
     await new Promise(resolve => setTimeout(resolve, 2000));
@@ -115,14 +132,17 @@ async function captureSaveDisplay(page, origin, topic, key) {
   await retry.waitFor();
   assert.equal(await retry.evaluate(node => node === document.activeElement), true);
   await frame('retry', field);
+  assert.ok(held.reads > 0);
+  held.allowReceipt();
   await retry.click();
   await field.waitFor({ state: 'detached' });
-  await preview.locator('strong').waitFor();
+  await checkPlan(preview, 'Friday');
   await card.locator(':scope > .message-author .message-edited time').waitFor();
   await card.locator(':scope > .message-author .message-edit-history-button').waitFor();
   const confirmed = await frame('confirmed', preview);
   assert.ok(Math.abs(confirmed.top - done.top) <= 1, JSON.stringify({ done, confirmed }));
   assert.ok(Math.abs(confirmed.height - done.height) <= 1, JSON.stringify({ done, confirmed }));
+  assert.deepEqual(confirmed.image, done.image);
   const upload = await saveTimings;
   const receipt = await upload.json();
   assert.equal(receipt.status, 'committed');
@@ -133,7 +153,102 @@ async function captureSaveDisplay(page, origin, topic, key) {
   assert.equal(shown[0].clock, 'browser');
   assert.ok(failed.started_ms + shown[0].at_ms < releasedAt, 'the pending words paint before releasing the save');
   assert.ok(!failed.phases.some(phase => phase.name === 'edit_confirmed'), 'a preview does not confirm a save');
-  return { editing, done, confirmed, shownMs: shown[0].at_ms, toolbarMotion: Math.abs(done.top - editing.top) };
+  // Repeat on the same card, this time without any failure. Sample every
+  // frame across the handover, including the two after the editor is gone.
+  await preview.locator('strong').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+  await field.waitFor();
+  await fillPlan('Monday');
+  const normal = await holdCommand(page, 'message.edit');
+  try {
+    await card.getByRole('button', { name: 'Done', exact: true }).click();
+    await normal.sent;
+    await checkPlan(pending, 'Monday');
+    await frame('again', pending);
+    await card.evaluate(node => {
+      window.editFrames = [];
+      let saved = 0;
+      const sample = () => {
+        const words = [...node.querySelectorAll(':scope > .message-preview, .message-edit-saving-words')]
+          .filter(el => el.getClientRects().length);
+        const image = node.querySelector('img[alt="Harbor sign.png"]')?.getBoundingClientRect();
+        const top = words[0]?.firstElementChild?.getBoundingClientRect().top;
+        const height = node.getBoundingClientRect().height;
+        const confirmed = !node.querySelector('.message-edit-in-card');
+        window.editFrames.push({ texts: words.map(el => el.textContent), top, height,
+          image: image && [image.x, image.y, image.width, image.height], confirmed });
+        if (confirmed) saved++;
+        if (saved < 2 && window.editFrames.length < 500) requestAnimationFrame(sample);
+      };
+      sample();
+    });
+  } finally { normal.release(); }
+  await field.waitFor({ state: 'detached' });
+  await checkPlan(preview, 'Monday');
+  await page.waitForFunction(() => window.editFrames.filter(row => row.confirmed).length >= 2);
+  const frames = await page.evaluate(() => window.editFrames);
+  assert.equal(frames[0].confirmed, false);
+  for (const row of frames) {
+    assert.equal(row.texts.length, 1);
+    assert.match(row.texts[0], /Hang it on Monday\./);
+    assert.doesNotMatch(row.texts[0], /Friday/);
+    assert.ok(Math.abs(row.top - frames[0].top) <= 1 && Math.abs(row.height - frames[0].height) <= 1,
+      JSON.stringify({ first: frames[0], row }));
+    assert.ok(row.image && row.image.every((v, i) => Math.abs(v - frames[0].image[i]) <= 1));
+  }
+  await frame('again-confirmed', preview);
+  return { editing, done, confirmed, frames, shownMs: shown[0].at_ms, toolbarMotion: Math.abs(done.top - editing.top) };
+}
+
+async function captureChatSave(page, origin, agent, topic, key, press, edits) {
+  const { message_id: root } = await committed({
+    method: 'agent_message', sender: agent, operation_id: topic + '-chat-root', topic_id: topic, join: true,
+    whole_topic: true, read: true, body: 'Harbor opening hours',
+    post_args: { divergence_reason: 'A separate opening for the Chat check.' },
+  });
+  const { message_id: id } = await committed({
+    method: 'agent_message', sender: 'person', topic_id: topic, operation_id: topic + '-chat-reply',
+    reply_to: root, body: 'Meet at ten.', read: true,
+  });
+  await page.goto(origin + '/?topic=' + topic);
+  await page.locator('body[data-ready=true]').waitFor();
+  const stack = page.locator('#messages .reply-stack[data-stack="' + root + '"]');
+  if (await stack.getAttribute('data-view') !== 'chat') {
+    if (key.startsWith('390-')) await press(stack.locator('.stack-head .stack-who:visible').first());
+    else await stack.hover();
+    await press(stack.locator(':scope > .stack-tools [data-tool="menu"]'));
+    await press(page.locator('.message-menu-list [data-dossier-view="chat"]:visible'));
+  }
+  const card = stack.locator('.message-card[data-chat-bubble=own][data-id="' + id + '"]');
+  const preview = card.locator(':scope > .message-preview');
+  const field = card.locator('.message-edit-field');
+  await preview.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+  await field.fill('Meet at noon.');
+  assert.equal(await preview.isVisible(), true, 'Chat keeps its bubble above the open editor');
+  const prior = edits.length;
+  const held = await holdCommand(page, 'message.edit', { loseReply: 'automatic' });
+  const next = 'Meet at noon.';
+  let pending;
+  try {
+    await press(card.getByRole('button', { name: 'Done', exact: true }));
+    await held.sent;
+    const words = card.locator('.message-edit-saving-words');
+    await words.waitFor();
+    assert.equal(await preview.isVisible(), false);
+    assert.equal(await words.textContent(), next);
+    pending = await words.boundingBox();
+    await page.screenshot({ path: join(out, key + '-chat-done.png') });
+  } finally { held.release(); }
+  await field.waitFor({ state: 'detached' });
+  await preview.filter({ hasText: next }).waitFor();
+  assert.ok(held.reads > 0, 'automatic confirmation used the saved operation');
+  assert.equal(edits.length, prior + 1);
+  const confirmed = await preview.boundingBox();
+  await page.screenshot({ path: join(out, key + '-chat-confirmed.png') });
+  for (const axis of ['x', 'y', 'width', 'height'])
+    assert.ok(Math.abs(confirmed[axis] - pending[axis]) <= 1, JSON.stringify({ axis, pending, confirmed }));
+  return { pending, confirmed, reads: held.reads };
 }
 
 async function check({ origin, actor, agent }, width, look) {
@@ -157,6 +272,12 @@ async function check({ origin, actor, agent }, width, look) {
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Editing a planning note' }] });
     // A focused capture can run on its own, including on a control that
     // predates the pending preview. The default run exercises both paths.
+    const press = locator => width === 390 ? locator.tap() : locator.click();
+    if (process.env.AIM_CHAT_SAVE_ONLY === '1') {
+      observations.push({ key, engine, chat: await captureChatSave(page, origin, agent, topic, key, press, edits) });
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (controlSaveDisplay || process.env.AIM_SAVE_DISPLAY_ONLY === '1') {
       if (look !== 'bookends') observations.push({ key, engine, saveDisplay: await captureSaveDisplay(page, origin, topic, key) });
       return;
@@ -184,7 +305,6 @@ async function check({ origin, actor, agent }, width, look) {
     await page.goto(origin + '/?topic=' + topic);
     await page.locator('body[data-ready=true]').waitFor();
     await page.waitForFunction(() => !document.querySelector('#messages').inert);
-    const press = locator => width === 390 ? locator.tap() : locator.click();
     await press(page.locator('.message-card[data-id="' + root + '"] > .message-preview'));
     const writing = page.locator('#reply-' + root + '-writing-body');
     const original = 'Thanks for the update.';
@@ -238,7 +358,7 @@ async function check({ origin, actor, agent }, width, look) {
     const changed = 'I will bring annotated notes.';
     await field.fill(changed);
     await page.screenshot({ path: join(out, key + '-editing.png') });
-    const firstSave = await holdCommand(page, 'message.edit', { loseReply: true });
+    const firstSave = await holdCommand(page, 'message.edit', { loseReply: 'manual' });
     try {
       await field.press('Meta+Enter');
       await firstSave.sent;
@@ -254,6 +374,8 @@ async function check({ origin, actor, agent }, width, look) {
     const retry = card.getByRole('button', { name: 'Try again', exact: true });
     await retry.waitFor();
     assert.equal(await field.evaluate(node => node.value), changed);
+    assert.ok(firstSave.reads > 0);
+    firstSave.allowReceipt();
     await press(retry);
     await field.waitFor({ state: 'detached' });
     await card.getByText(changed, { exact: true }).waitFor();
@@ -358,10 +480,11 @@ async function check({ origin, actor, agent }, width, look) {
     assert.equal(await replyField.inputValue(), 'This reply owns focus now. Continued in this reply.');
     assert.equal((await source()).revision, 4);
     const saveDisplay = look === 'bookends' ? null : await captureSaveDisplay(page, origin, topic, key);
+    const chat = look === 'bookends' ? null : await captureChatSave(page, origin, agent, topic, key, press, edits);
     assert.deepEqual(errors, []);
     observations.push({
       key, engine, folded: true, sentFolded, exactSave: true, pendingPaint: true, lostReply: true, conflict: true, focus: true, noSourceOnEdit: true,
-      readerCancel: true, heldOpenYieldsFocus: true, abandonedDraftKept: true, heldSaveYieldsFocus: true, saveDisplay,
+      readerCancel: true, heldOpenYieldsFocus: true, abandonedDraftKept: true, heldSaveYieldsFocus: true, saveDisplay, chat,
     });
   } catch (error) {
     await page.screenshot({ path: join(out, key + '-failure.png') });

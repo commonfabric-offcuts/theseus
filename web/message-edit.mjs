@@ -28,6 +28,7 @@ import { listenForFileDrop } from './file-picker.mjs';
 import { paintImageRows } from './image-rows.mjs';
 import { imageChoices, pasteImages } from './writing-helpers.mjs';
 import { drawnText, formatWords, sourcePosition } from './message-format.mjs';
+import { shownTime } from './times.mjs';
 
 function messageCaret(words, x, y) {
   const doc = words.ownerDocument;
@@ -216,6 +217,7 @@ export class MessageEdit {
     this.paint();
   }
   dispose() {
+    this.byline?.style.removeProperty('--edit-time');
     this.cancelReveal?.();
     this.marks?.dispose();
     this.mentions?.dispose();
@@ -229,8 +231,15 @@ export class MessageEdit {
     if (typeof preview === 'string' && !this.previewFailed && drawnText(this.savingWords) !== preview) {
       // This paint runs before the journal write. On failure leave the typed
       // words and saving status visible for the rest of this attempt.
-      try { formatWords(this.savingWords, preview, { editablePlain: Boolean(this.tools) }); }
-      catch { this.previewFailed = true; }
+      try {
+        formatWords(this.savingWords, preview, { editablePlain: Boolean(this.tools) });
+        // Reserve the byline at the local time's width. Only Core can
+        // supply the actual revision, timestamp and history link.
+        if (this.tools) {
+          this.byline = this.host.parentElement?.querySelector(':scope > .message-author');
+          this.byline?.style.setProperty('--edit-time', JSON.stringify(shownTime(Date.now())));
+        }
+      } catch { this.previewFailed = true; }
     }
     const showingPreview = typeof preview === 'string' && !this.previewFailed && drawnText(this.savingWords) === preview;
     const resuming = !showingPreview && !this.savingWords.hidden;

@@ -1974,13 +1974,6 @@ textarea.message-edit-field:focus-visible{outline:none}
 }
 .message-edit-saving-words{white-space:pre-wrap;overflow-wrap:anywhere;user-select:none}
 .message-edit-saving-words[hidden]{display:none}
-/* On the first save the revision time and Changes link can wrap the
-   byline. Reserve their inline space while the receipt is pending, without
-   presenting a revision or an interactive history control before it exists. */
-#messages .message-card:not([data-chat-bubble]):has(> .message-edit-in-card[data-showing-save]) >
-  .message-author:not(.message-window-header):not(:has(> .message-edited))::after{
-  content:"";display:inline-block;inline-size:min(13em,100%);block-size:1px
-}
 .message-edit-body>.message-edit-field{
   background:transparent;outline:2px solid var(--accent);outline-offset:4px;border-radius:.45rem;
   white-space:normal;caret-color:var(--accent);cursor:text;-webkit-user-select:text;user-select:text
