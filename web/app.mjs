@@ -8954,8 +8954,10 @@ async function addDoneFiling({ notice, root, title, wikiOffer, current }) {
 function railDossierMenu(item, anchor, choose, notice) {
   const loaded = item.topic_id === topic?.id && views?.messages.get(item.id);
   const copy = notice ? [railMessageCopyChoice(loaded ?? item, anchor, notice)] : [];
-  if (loaded && !topicUnavailable) return [...copy, ...messageMenuItems(loaded, null, anchor).map(choice => ({ ...choice,
-    act: () => choose(choice.key ?? choice.label, choice.label) }))];
+  // A refresh while the menu is open must not turn the highlighted view into a write.
+  if (loaded && !topicUnavailable) return [...copy, ...messageMenuItems(loaded, null, anchor).map(choice =>
+    choice.dossierView && choice.checked ? choice :
+      { ...choice, act: () => choose(choice.key ?? choice.label, choice.label) })];
   const acts = item.acts ?? {}, position = item.stack_position;
   return [...copy, ...sharedMessageMenuItems(item, { anchor, remote: { choose, stack: {
     cover: firstCoverMenuItem(document, { id: item.id, dossier: item.id, head: item, replies: [] }),
