@@ -24,7 +24,7 @@ import unittest
 from unittest import mock
 
 from aim_next import Store, initialize
-from aim_next import broker_routes, codex_host, owner_signal
+from aim_next import broker_routes, codex_host, owner_signal, pulse_cadence
 from aim_next.health import FAILING_AFTER, WHY, why_words
 from aim_next.profile import write_profile
 
@@ -193,10 +193,15 @@ class HostCase(unittest.TestCase):
         self.act("opening.save", {"workspace_id": "w1", "topic_id": topic, "title": "Count read-through tests",
                                   "participants": [AGENT], "body": body, "attachments": []},
                  {"opening_id": opening}, {"opening_revision": 0})
-        result = self.act("opening.publish", {}, {"opening_id": opening}, {"opening_revision": 1})
-        # A lease renewal can otherwise add a Wheelhouse request to the deliveries under test.
-        self.act("topic.pulse_cadence", {"cadence": "hand"}, {"topic_id": topic}, {"cadence_revision": 0})
-        return result
+
+        # The opening reserves the topic ID. Set its cadence before publication
+        # so a concurrent lease renewal cannot enqueue a Wheelhouse request.
+        def manual_cadence(db):
+            return pulse_cadence.configure(db, topic, "hand", {"cadence_revision": 0},
+                                           current=None, now=time.time_ns() // 1_000_000)["changed"]
+
+        self.store._operator_write(manual_cadence, "configured", "fixture topic cadence")
+        return self.act("opening.publish", {}, {"opening_id": opening}, {"opening_revision": 1})
 
     def post(self, body, topic="t1"):
         return self.act("message.post", {"body": body}, {"topic_id": topic})
