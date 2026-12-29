@@ -433,7 +433,11 @@ function cardFor(doc, data, context) {
         // events after pointerup. Let its click land before the next paint.
         requestAnimationFrame(async () => {
           await context.pressHold?.over();
-          if (!excerpt.matches(':focus-within')) excerpt.classList.remove('wh-revealed');
+          if (excerpt.matches(':focus-within')) return;
+          excerpt.classList.remove('wh-revealed');
+          // Chromium can restore the old scroll offset when the first
+          // Tab went straight to a link below the clamp.
+          excerpt.scrollTop = 0;
         });
       });
     }

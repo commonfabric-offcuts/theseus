@@ -10,7 +10,8 @@ const [out, engine = 'chromium'] = process.argv.slice(2);
 const build = pencilBuild(['press-hold.mjs', 'wheelhouse.mjs', 'stack-look.css', 'wheelhouse.css', 'ask-preview.mjs']);
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 
-async function check(out, long) {
+async function check(out, opening) {
+  const long = opening !== 'short', hasNotice = opening === 'long';
   await mkdir(out, { recursive: true });
   const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--opaque-people-637']);
   const { control, exit, errors } = fixtureControl(fixture);
@@ -30,7 +31,8 @@ async function check(out, long) {
     const root = seed.result.message_id;
     const text = 'Use [the map](' + map + ') for the visitor guide?';
     const early = 'https://example.test/early';
-    const prefix = long ? '[Notice](' + early + ') ' + 'The harbor trail is closed until Friday. '.repeat(8) + '[late note](https://example.test/late). ' : '@reader, ';
+    const notice = hasNotice ? '[Notice](' + early + ') ' : '';
+    const prefix = long ? notice + 'The harbor trail is closed until Friday. '.repeat(8) + '[late note](https://example.test/late). ' : '@reader, ';
     const { message_id: id } = await commit({ method: 'agent_message', topic_id: topic, sender: agent,
       body: prefix + text.replace(' for', '\nfor') + '\n\nKeep the route details.', read: true, whole_topic: true,
       post_args: { intent: 'ask', addressees: [actor], reply_to: root, reply_without_quote: 'The whole plan.',
@@ -83,24 +85,28 @@ async function check(out, long) {
             const late = excerpt.locator('a[href="https://example.test/late"]');
             assert.ok((await late.boundingBox()).y >= resting.y + resting.height);
             await shot('rest');
-            // Hold a mouse press even at phone width to inspect the frame
-            // between down and up. The map below also gets a native tap.
-            const box = await first.boundingBox();
-            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-            await page.mouse.down();
-            await shot('held');
-            assert.deepEqual(await first.boundingBox(), box);
-            assert.deepEqual(await excerpt.boundingBox(), resting);
-            const [note] = await Promise.all([context.waitForEvent('page'), page.mouse.up()]);
-            await note.waitForURL(early);
-            await note.close();
-            await page.mouse.move(0, 0);
+            if (hasNotice) {
+              // Hold a mouse press even at phone width to inspect the frame
+              // between down and up. The map below also gets a native tap.
+              const box = await first.boundingBox();
+              await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+              await page.mouse.down();
+              await shot('held');
+              assert.deepEqual(await first.boundingBox(), box);
+              assert.deepEqual(await excerpt.boundingBox(), resting);
+              const [note] = await Promise.all([context.waitForEvent('page'), page.mouse.up()]);
+              await note.waitForURL(early);
+              await note.close();
+              await page.mouse.move(0, 0);
+            }
             // Tab beyond line three, then press the map without blurring
             // the late link first. Refolding must wait for release.
             await row.evaluate(el => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
             const tab = engine === 'webkit' ? 'Alt+Tab' : 'Tab';
-            await page.keyboard.press(tab);
-            assert.ok(await first.evaluate(el => el === document.activeElement));
+            if (hasNotice) {
+              await page.keyboard.press(tab);
+              assert.ok(await first.evaluate(el => el === document.activeElement));
+            }
             await page.keyboard.press(tab);
             await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
             assert.ok(await late.evaluate(el => {
@@ -117,7 +123,7 @@ async function check(out, long) {
               window.presses.push({ type, href: event.target.closest('a')?.href, x: event.clientX, y: event.clientY });
             }, true);
           });
-          const result = { width, attempt, long };
+          const result = { width, attempt, opening };
           results.push(result);
           try {
             if (long && !phone) {
@@ -167,5 +173,7 @@ async function check(out, long) {
   }
 }
 
-await check(out, false);
-await check(join(out, 'long'), true);
+await check(out, 'short');
+await check(join(out, 'long'), 'long');
+// No earlier link to reveal the excerpt before Tab reaches the hidden one.
+await check(join(out, 'direct'), 'direct');
