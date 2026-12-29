@@ -269,11 +269,14 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   named.className = 'author-name'; named.append(name);
   content.append(named);
   if (principal) {
+    author.dataset.delegated = 'true';
     // Keep the named principal intact when this card moves in and out of Chat.
     const forYou = document.createElement('span');
     forYou.className = 'chat-for-you';
     forYou.textContent = 'for you';
-    content.append(' ', delegatePill(document, principal), forYou);
+    content.append(delegatePill(document, principal), forYou);
+  } else if (author.dataset.delegated) {
+    delete author.dataset.delegated;
   }
   const unread = [];
   if (marked) {

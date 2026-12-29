@@ -4100,14 +4100,14 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     & > .chat-for-you { display:inline; font-weight:400; }
     /* Let the credit use the space to the left without sizing the bubble.
        Only the writer can shrink. Keep “for you” and the time intact. */
-    &:has(> .delegated-for) {
+    &[data-delegated] {
       grid-column:1 / 4;
       justify-self:stretch;
       flex-wrap:nowrap;
-      & > .author-name { min-width:0; overflow:hidden; text-overflow:ellipsis; text-align:start; }
+      & > .author-name { min-width:0; overflow:hidden; text-overflow:ellipsis; text-align:end; }
       & > .chat-for-you, & .message-time { flex:none; white-space:nowrap; }
     }
-    &:not(:has(> .delegated-for)) {
+    &:not([data-delegated]) {
       & > .author-name, & .message-time-separator { display:none; }
     }
     /* The star goes before the entire credit, never between writer and time. */

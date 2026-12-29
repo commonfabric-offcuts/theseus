@@ -393,6 +393,15 @@ test('a marked card keeps the whole name together and puts Unread beside the tim
   paintAuthor(author, 'alice', null, true);
   assert.deepEqual(shape(), [['author-name', 'alice'], ['unread-mark'], ['sr-only']]);
   assert.deepEqual(author.children.slice(1).map(child => child.textContent), ['Unread', ', marked unread']);
+
+  // Reuse the same header when a delegated message gives way to a direct one.
+  paintAuthor(author, 'Guide', sent, false, false, null, null, 'Tony');
+  assert.equal(author.dataset.delegated, 'true');
+  assert.deepEqual(author.children.slice(1, 3).map(child => [child.className, child.textContent]),
+    [['delegated-for', 'for Tony'], ['chat-for-you', 'for you']]);
+  paintAuthor(author, 'Guide', sent, false);
+  assert.ok(!('delegated' in author.dataset));
+  assert.deepEqual(author.children.map(child => child.className), ['author-name', 'message-time']);
 });
 
 test('a superseded open cannot discard the current reading open deferred until focus', async t => {

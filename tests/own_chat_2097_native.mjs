@@ -30,8 +30,11 @@ async function seed({ actor, agent }, topic, writerName) {
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     return receipt.result.message_id;
   }
+  // Different minute digits can push a peer's timestamp onto a second line.
+  // Pin the direct scene so base and head exercise the same wrapping.
+  const sent = new Date().setHours(0, 3, 0, 0);
   const post = (sender, body, post_args) => commit({ method: 'agent_message', topic_id: topic,
-    sender, body, post_args, whole_topic: true, read: true });
+    sender, body, post_args, whole_topic: true, read: true, ...(!writerName && { at_ms: sent + serial }) });
   const root = await post(agent, 'Where shall we meet?', { divergence_reason: 'Planning our walk.' });
   const reply = (who, words) => post(who, words, { reply_to: root,
     ...(who === writer && { reply_without_quote: 'A suggestion for the group.' }) });
@@ -190,6 +193,7 @@ async function checkWriter({ page, stack, rows, ids, writerName, result, phone, 
       assert.equal(!!r.name, i === 1 || i === 3);
       if (i !== 1 && i !== 3) continue;
       const line = header(r.id);
+      assert.equal(await line.getAttribute('data-delegated'), 'true');
       const credit = line.locator('.chat-for-you');
       assert.equal(await credit.innerText(), 'for you');
       assert.ok(!await line.locator('.delegated-for').isVisible());
@@ -200,7 +204,7 @@ async function checkWriter({ page, stack, rows, ids, writerName, result, phone, 
         const style = getComputedStyle(el);
         const line = el.closest('.message-author');
         const rect = selector => line.querySelector(selector).getBoundingClientRect().toJSON();
-        return { star: rect('.card-star'), suffix: rect('.chat-for-you'),
+        return { star: rect('.card-star'), suffix: rect('.chat-for-you'), align: style.textAlign,
           clipped: el.scrollWidth > el.clientWidth, ellipsis: style.textOverflow,
           overflow: style.overflowX, lineOverflow: line.scrollWidth - line.clientWidth };
       });
@@ -211,7 +215,7 @@ async function checkWriter({ page, stack, rows, ids, writerName, result, phone, 
       assert.ok(Math.abs(gap(r) - gap(tail[2])) <= 1, 'same timestamp baseline above the bubble');
       assert.ok(Math.abs(r.time.right - r.words.right) <= 1 && lineOverflow <= 1, 'right text inset');
       assert.equal(clipped, writerName.length >= 40);
-      if (clipped) assert.deepEqual([ellipsis, overflow], ['ellipsis', 'hidden']);
+      if (clipped) assert.deepEqual([ellipsis, overflow, r.metrics.align], ['ellipsis', 'hidden', 'end']);
     }
     assert.ok(Math.abs(tail[1].bubble.width - tail[2].bubble.width) <= 1, 'same words, same bubble width');
   }
