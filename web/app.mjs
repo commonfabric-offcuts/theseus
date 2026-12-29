@@ -10,6 +10,8 @@ import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, fileOp
 import { fileArchive } from './image-rail-menu.mjs';
 let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
+const traceDisposal1907 = globalThis[Symbol.for('theseus.chatTrace1907')];
+traceDisposal1907?.('app.start', appStarted);
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
 import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, pendingSendOf, adoptPendingSend, reconcilePlacedSend, clearPendingSends, hasPendingSendCards, needsPendingPaint, keepPendingSendPlace } from './pending-sends.mjs';
 import { sendFailureReason } from './send-failure.mjs';
@@ -242,12 +244,23 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose();
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true });
+  traceDisposal1907?.('retire.pins'); stopForYouActivation?.(); forYouWindow?.dispose();
+  traceDisposal1907?.('retire.forYou'); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true });
+  traceDisposal1907?.('retire.bar'); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null;
+  traceDisposal1907?.('retire.chrome'); clearPendingSends(ids.get('messages'));
+  traceDisposal1907?.('retire.sends'); retired = ids; clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments();
+  traceDisposal1907?.('retire.documents'); retireFeedPictures(ids);
+  traceDisposal1907?.('retire.images'); olderFeed?.dispose();
+  traceDisposal1907?.('retire.olderFeed');
   // The Dock survives an in-place switch. Keep the outgoing nodes for
   // pagehide, but exclude the old feed from layout as the Dock clears.
   const feed = ids.get('messages');
   if (openDossiers && feed) feed.hidden = true;
-  openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+  traceDisposal1907?.('retire.hidden');
+  openDossiers?.dispose();
+  traceDisposal1907?.('retire.dossiers'); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire();
+  traceDisposal1907?.('retire.notebooks'); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   connectionNotice: text => {
     if (!releaseToasts) return false;
     releaseToasts.transport('opening', text, () => {
@@ -12158,6 +12171,7 @@ function start() {
   return startup;
 }
 async function initialize() {
+  traceDisposal1907?.('initialize.begin');
   $('messages').inert = false;
   $('things').inert = false;
   $('inline-composer').inert = false;
@@ -12863,6 +12877,7 @@ async function initialize() {
       messageAnswer = partner ? checkedView(await displayView(api, 'topic_messages',
         { topic_id:topicId, audience:'all', direction:'before', limit:30 }), bootstrap.instance_id) : opening.feed;
       openTiming?.burstAnswered();
+      traceDisposal1907?.('opening.consume');
       if (newTopicArrival && !partner) {
         workspace = await displayView(api, 'workspace', { workspace_id: topic.workspace_id })
           .then(answer => validate(answer).workspace).catch(() => null);
@@ -13947,8 +13962,10 @@ async function initialize() {
         !inline.sheet?.open && inline.callbacks.notebook.mayWrite === true);
     }
   }
+  traceDisposal1907?.('mount.begin');
   if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
   else views.messagesPage(messageAnswer, { initial: true });
+  traceDisposal1907?.('mount.end');
   if (memoryAnswer) views.memoryPage(memoryAnswer, { initial: true });
   if (messageAnswer.items?.length) openTiming?.cardsShown(topicId);
   if (openingBackground) {
@@ -14079,6 +14096,7 @@ async function initialize() {
       refreshPendingWaitRoots(dossierPaging);
     }
   });
+  traceDisposal1907?.('rails.begin');
   readyRails(topic.workspace_id, { initialRoute: route,
     compose: composeFromTopic, topic, topicRail, openDossiers, openingNotebook, outlineActorCheckpoint: actorCheckpoint, sharedLinks,
     prioritizeTopicList: () => atUnread && registry.inline?.editors.reply.openingRecovery === 'checking',
@@ -14106,6 +14124,7 @@ async function initialize() {
     undoFileBatch: () => stackFeed?.undoBatch('file.archive'),
     undoLinkBatch: () => stackFeed?.undoBatch('workspace.link_batch_remove'),
     rememberDossierUndo: (undo, options) => stackFeed?.remember(undo, options) }, { deferNavigation: true });
+  traceDisposal1907?.('rails.end');
   const stillArriving = () => !retired && !topicUnavailable && landingSerial === arrivalNavigation;
   const showArrivingNote = () => {
     if (!stillArriving()) return null;
@@ -14234,6 +14253,7 @@ async function initialize() {
     return true;
   });
   const recordOpening = () => {
+    traceDisposal1907?.('recordOpening');
     if (!openTiming) {
       void dossierPaging?.chatFill.ready(new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       return;

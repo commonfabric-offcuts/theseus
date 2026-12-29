@@ -95,11 +95,15 @@ export class Scope {
   // Its pagehide listeners hear the page go, as on an unload, and then every
   // listener it added goes.
   end(win) {
+    globalThis[Symbol.for('theseus.chatTrace1907')]?.('scope.begin', this.listeners.length);
+    let pageHides1907 = 0;
     const event = typeof PageTransitionEvent === 'function' ? new PageTransitionEvent('pagehide', { persisted: false }) : new Event('pagehide');
     for (const [target, type, listener] of this.listeners) {
       if (target !== win || type !== 'pagehide') continue;
+      pageHides1907++;
       try { typeof listener === 'function' ? listener.call(target, event) : listener.handleEvent(event); } catch { /* the page is going */ }
     }
+    globalThis[Symbol.for('theseus.chatTrace1907')]?.('scope.pagehide.end', pageHides1907, this.listeners.length);
     for (const [target, type, listener, options] of this.listeners) nativeRemove.call(target, type, listener, options);
     this.listeners = [];
   }
@@ -779,6 +783,7 @@ export class Shell {
     return true;
   }
   async checkMove(way) {
+    globalThis[Symbol.for('theseus.chatTrace1907')]?.('checkMove');
     // A starred dossier's name can be private even in a readable topic.
     // Neither a slow opening nor a paused Send may display it before admission.
     if (way.target?.message) way.title = null;
@@ -838,9 +843,13 @@ export class Shell {
         sourceReads = hold?.();
         // Keep the source usable when a read hangs after the build answers.
         if (sourceReads) sourceReadTimer = setTimeout(releaseSource, 5000);
+        globalThis[Symbol.for('theseus.chatTrace1907')]?.('snapshot.begin');
         let snapshot = this.prepareOpening(way);
+        globalThis[Symbol.for('theseus.chatTrace1907')]?.('snapshot.queued', way.keepSource);
         let opening = this.opening;
+        globalThis[Symbol.for('theseus.chatTrace1907')]?.('preview.begin');
         if (way.keepSource && opening) finishOpening = this.showOpening(way);
+        globalThis[Symbol.for('theseus.chatTrace1907')]?.('preview.end', Boolean(this.topicPreview?.panel));
         watchOpeningIdentity(opening, snapshot);
         let retried = false;
         const buildCheck = this.waitForBuild(() => {
@@ -861,6 +870,7 @@ export class Shell {
         });
         try {
           build = await waitForRead(buildCheck, buildWait?.signal);
+          globalThis[Symbol.for('theseus.chatTrace1907')]?.('build.answer');
         } catch (error) {
           if (!buildWait?.signal.aborted) throw error;
           this.reconnecting(false);
@@ -880,6 +890,7 @@ export class Shell {
           const [fresh, destination] = await waitForRead(
             Promise.allSettled([opening.bootstrap, snapshot]), controller.signal);
           if (destination.status === 'rejected') throw destination.reason;
+          globalThis[Symbol.for('theseus.chatTrace1907')]?.('snapshot.answer');
           if (fresh.status === 'rejected') throw fresh.reason;
           if (fresh.value.build !== this.build) {
             this.dropOpening();
@@ -929,7 +940,9 @@ export class Shell {
         }
       } else this.decide(way, build);
     } finally {
+      globalThis[Symbol.for('theseus.chatTrace1907')]?.('finishOpening.begin');
       finishOpening?.();
+      globalThis[Symbol.for('theseus.chatTrace1907')]?.('finishOpening.end');
       if (sessionLost || this.page !== page || this.leaving || this.peopleFenced) sourceReads?.cancel();
       // stay() schedules the queued choice. Give it a turn to hold its
       // source reads before this opening lets them go.
@@ -1052,6 +1065,7 @@ export class Shell {
   // throw, what the guard cleared has changed, and the page stays and says why
   // (page.refused), or on another build says Theseus updated (updated).
   decide(way, build) {
+    globalThis[Symbol.for('theseus.chatTrace1907')]?.('decide');
     if (this.peopleFenced) { this.stay(way); return; }
     let why = null;
     try {
@@ -1074,6 +1088,7 @@ export class Shell {
   }
   // The move in place, on this document's own build.
   proceed(way, cached) {
+    globalThis[Symbol.for('theseus.chatTrace1907')]?.('proceed', cached);
     this.cancelTopicCreationPaint();
     const { target, popped, landing, writing, timing } = way;
     const newTopic = wayIsTopicCreation(popped, target);
@@ -1347,6 +1362,8 @@ export class Shell {
   // The run that was the page goes as an unload ends it; the page's parts
   // are put back as index.html drew them; a fresh run reads the new place.
   move(cached) {
+    const trace1907 = globalThis[Symbol.for('theseus.chatTrace1907')];
+    trace1907?.('move');
     this.moving = true;
     this.peopleChanged = null;
     const page = this.page, scope = this.scope;
@@ -1354,10 +1371,22 @@ export class Shell {
     // The place the address now names, so a back before the next run is up is measured from it.
     const route = this.route();
     this.at = route ? routeKey(route) : null;
+    trace1907?.('ids.begin');
     const ids = retiredIds(this.doc);
+    trace1907?.('ids.end', ids.size);
+    const feed1907 = ids.get('messages');
+    trace1907?.('outgoing.counts', {
+      cards: feed1907?.querySelectorAll('.message-card[data-id]').length,
+      replies: feed1907?.querySelectorAll('.reply-stack[data-stack] > .stack-replies .message-card[data-id]').length,
+      stacks: feed1907?.querySelectorAll('.reply-stack[data-stack]').length,
+      listeners: scope.listeners.length,
+    });
     this.topicPanels?.close();
-    try { page.retire(ids); } catch { /* the page is going */ }
+    trace1907?.('retire.begin');
+    try { page.retire(ids); } catch (err) { trace1907?.('retire.error', err?.name); }
+    trace1907?.('retire.end');
     scope.end(this.win);
+    trace1907?.('scope.end');
     // Between runs nothing is the page: a listener a stray piece of the old
     // run adds now is its own and goes at once.
     this.scope = { add: (target, type, listener, options) => queueMicrotask(() => nativeRemove.call(target, type, listener, options)) };
@@ -1366,17 +1395,25 @@ export class Shell {
     // IDs still point into the intact old tree. Restore and preview transfer
     // below stay in this same turn, before the next paint.
     const main = ids.get('main'), feed = ids.get('messages');
+    trace1907?.('detach.begin', Boolean(feed?.hidden), Boolean(main?.isConnected));
     if (feed?.hidden && main?.contains(feed)) main.remove();
+    trace1907?.('detach.end', Boolean(main?.isConnected));
     const body = this.doc.body;
     for (const name of Object.keys(body.dataset)) if (!(name in this.pristine.dataset)) delete body.dataset[name];
     body.className = this.pristine.className;
     this.doc.title = this.title;
+    trace1907?.('restore.begin');
     restore(body, this.pristine);
+    trace1907?.('restore.end');
     this.topicPreview?.transfer();
+    trace1907?.('transfer.end', Boolean(this.topicPreview?.panel));
     this.drawer.close();
+    trace1907?.('scroll.begin');
     this.win.scrollTo(0, 0);
+    trace1907?.('scroll.end');
     this.cachedRun = cached;
     this.inPlaceRun = true;
+    trace1907?.('import');
     return this.load(++this.runs, cached).then(() => { this.moving = false; }, () => this.recoverLoad());
   }
 }

@@ -246,14 +246,17 @@ export class TopicPreview {
     }
     panel.append(make('p', 'eyebrow', crumb), make('h1', 'preview-title', title), tabs);
     panel.append(make('p', 'muted preview-opening', 'Opening…'));
+    globalThis[Symbol.for('theseus.chatTrace1907')]?.('preview.geometry.begin');
     const rail = doc.getElementById('rail').getBoundingClientRect();
     const bounds = doc.getElementById('main').getBoundingClientRect();
     const header = doc.querySelector('#main .topic-header')?.getBoundingClientRect();
+    globalThis[Symbol.for('theseus.chatTrace1907')]?.('preview.geometry.end');
     const width = header?.width || Math.min(590, bounds.width - 32);
     panel.style.left = Math.max(16, header?.left || Math.max(rail.right, bounds.left) + 16) + 'px';
     panel.style.width = width + 'px';
     doc.documentElement.setAttribute('data-topic-preview', '');
     doc.body.append(panel);
+    globalThis[Symbol.for('theseus.chatTrace1907')]?.('preview.appended');
     // A live outline may replace or withdraw this row while admission waits.
     this.observer = new doc.defaultView.MutationObserver(() => {
       if (!row.isConnected || titleOf(row) !== title || !canRead(handles) ||

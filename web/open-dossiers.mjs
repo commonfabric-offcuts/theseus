@@ -2401,11 +2401,13 @@ export class OpenDossiers {
   }
 
   clear(hold, { disposing = false } = {}) {
+    const trace1907 = disposing ? globalThis[Symbol.for('theseus.chatTrace1907')] : null;
     this.finishAddress();
     this.close(false);
     this.activeMenu?.close(false);
     this.finishWheel(false);
     this.rail?.list.cancelSwipe();
+    trace1907?.('dock.swipes');
     for (const toast of this.undoNotices.values()) toast.dismiss();
     this.dismissMoveNotice?.();
     this.dismissMoveNotice = null;
@@ -2424,25 +2426,33 @@ export class OpenDossiers {
     this.countAt = -1;
     this.button.hidden = true;
     if (disposing) {
+      trace1907?.('dock.reset');
       // WebKit pays for each removal against the outgoing page. Empty just
       // the row lists in one operation each. If a row still has focus, let
       // paintList move focus before it removes that row as usual.
       for (const view of [this.popList, this.rail?.list]) {
         if (!view?.rows.size || view.list.contains(this.doc.activeElement)) continue;
+        trace1907?.('dock.list.begin', view === this.popList ? 'popup' : 'rail', view.rows.size);
         view.list.replaceChildren();
+        trace1907?.('dock.list.end');
         view.rows.clear();
         view.calendarHeadings?.clear();
       }
     }
+    trace1907?.('dock.paint.begin');
     this.paint(hold);
+    trace1907?.('dock.paint.end');
   }
 
   dispose() {
+    const trace1907 = globalThis[Symbol.for('theseus.chatTrace1907')];
+    trace1907?.('dock.begin');
     // The rail survives the switch, but there is no old row position to restore.
     this.clear({ restore() {} }, { disposing: true });
     this.pointerListeners.abort();
     this.firstWatch?.();
     this.observer?.disconnect();
+    trace1907?.('dock.observer');
     this.said.remove();
     this.pinnedButton?.remove();
     this.newMessage?.remove();
@@ -2451,6 +2461,7 @@ export class OpenDossiers {
     this.rail?.list.below.dispose();
     this.rail?.hideQuiet?.remove();
     this.rail?.list.cancelMenu();
+    trace1907?.('dock.controls');
     this.doc.removeEventListener('pointerdown', this.onPointer, true);
     this.doc.removeEventListener('keydown', this.onKey, true);
     this.doc.removeEventListener('keydown', this.onEscape);
@@ -2461,5 +2472,6 @@ export class OpenDossiers {
     this.doc.removeEventListener('visibilitychange', this.onVisibility);
     this.win.removeEventListener('resize', this.onResize);
     this.media.removeEventListener?.('change', this.onMedia);
+    trace1907?.('dock.end');
   }
 }
