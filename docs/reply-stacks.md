@@ -445,18 +445,17 @@ Its Record opens in the window, groups named exchanges and keeps a visible
 reading anchor in the window's scroller. A popped-out message window keeps
 its own Earlier replies control.
 
-In an open feed dossier, a message addressed to the reader stays whole until
-the reader folds it, individually or with Fold through. Reading, marking
-read, reacting and replying leave it whole. Messages by the reader, messages
-to everyone or to others, and withdrawn, removed or withheld messages keep
-their usual treatment. Folding the message returns it to the ordinary rules
-for runs, one-line rows and the Record.
+In an open feed dossier, replies you write and messages addressed to you
+stay whole until you fold them individually or with Fold through. Reading,
+marking read, reacting and replying leave them whole. Your own opening
+message, other people’s messages to everyone or to someone else, and
+withdrawn, removed or withheld messages keep their usual treatment.
 
-The feed checks the current addressees and personal folds on each draw. It
-keeps these cards out of folded runs and shows them even under a settled
-exchange. They do not enter the set of cards kept for the visit just because
-they address the reader. The rule is limited to paged topic and conversation
-feeds that supply `headerUnread`. Closing the dossier, viewing Only new,
+The feed checks the author, addressees and personal folds on each draw.
+In Cards it keeps these messages out of folded runs and shows them even
+under a settled exchange. Chat also shows your own replies before its
+recent window without displacing other bubbles. The rule applies to paged
+topic and conversation feeds that supply `headerUnread`. Closing the dossier, viewing Only new,
 centering a dossier or using a separate dossier window turns the rule off.
 Dossiers beside the centered one also use their ordinary selection.
 
