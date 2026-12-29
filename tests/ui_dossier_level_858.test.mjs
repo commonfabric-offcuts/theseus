@@ -329,6 +329,10 @@ test('2112 own Chat Asks stay in order with recipients, the real waiting control
   draw('chat');
   assert.equal(card.dataset.chatRun, 'last');
   assert.equal(card.querySelector('.chat-ask-to').textContent, 'Asks Ann, Bob · asks cal (added in an edit)');
+  ask.intent = 'tell';
+  draw('chat');
+  assert.equal(card.querySelector('.chat-ask-to').textContent, 'To Ann, Bob · asks cal (added in an edit)');
+  ask.intent = 'ask';
   delete ask.added_edit_asks;
   state.writing.add(ask.id);
   draw('chat');

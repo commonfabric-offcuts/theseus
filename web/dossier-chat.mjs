@@ -81,7 +81,8 @@ export function chatItem(entry, item, state) {
 // recipients even when the next send has no visible byline of its own.
 function askLabel(item, nameOf) {
   const names = ids => ids.map(id => nameOf(id) || id).join(', ');
-  const original = item.intent === 'ask' && item.addressees?.length ? 'Asks ' + names(item.addressees) : null;
+  const original = item.addressees?.length && (item.intent === 'ask' || item.added_edit_asks?.length)
+    ? (item.intent === 'ask' ? 'Asks ' : 'To ') + names(item.addressees) : null;
   if (!item.added_edit_asks?.length) return original;
   const added = names(item.added_edit_asks);
   return original ? original + ' · asks ' + added + ' (added in an edit)' : 'Asks ' + added + ' (asked in an edit)';
