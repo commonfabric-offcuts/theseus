@@ -338,6 +338,7 @@ try {
         const rest = row.state === 'cards-rest';
         assert.equal(row.folders.length, 2 * AGENT_PALETTE.length);
         for (const sample of [row, ...row.folders]) {
+          assert.ok(sample.words.codeCopy, key + ' ' + row.state + ' Copy highlight');
           assert.equal(sample.opacity, beforeCards && rest ? .62 : 1, key);
           assert.ok(sample.contentOpacity.every(v => v === 1), key);
           if (!beforeCards) assert.equal(sample.fillAlpha, 255, key);
