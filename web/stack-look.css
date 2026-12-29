@@ -3853,11 +3853,14 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 .wh-question > .wh-ask:has(> .ask-opening) {display:block}
 .agent-card-wait-source.ask-prompt,
 :is(.ask-opening,.for-you-context):focus-within {overflow:visible;-webkit-line-clamp:unset}
-/* In Wheelhouse, focusing a question link must not reflow the preceding
-   excerpt between press and release. Reveal only the excerpt with focus. */
-.wh-question .ask-excerpt:focus-within {display:block}
-.wh-question .ask-opening:not(.ask-expanded) .ask-excerpt:not(:focus-within),
 .ask-opening:not(.ask-expanded, .ask-includes-question, :has(.md-fence), :focus-within),
 .ask-opening:not(.ask-expanded, :focus-within) .ask-excerpt {
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden;
 }
+/* Keep the question still between press and release, even when leaving
+   a link inside the excerpt. Tab scrolls that link into the same space.
+   Clipping on blur resets the excerpt to its first line. */
+.wh-question .ask-opening:not(.ask-expanded) .ask-excerpt:not(:focus-within) {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:clip;
+}
+.wh-question .ask-excerpt:focus-within {display:block;max-block-size:3lh;overflow:auto}
