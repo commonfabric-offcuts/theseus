@@ -254,8 +254,9 @@ export function carriesNode(doc, carries, marks = carryMarks(carries)) {
 export function paintAuthor(author, name, sent, marked, edited = false, carries = null, changes = null, principal = null) {
   const marks = carryMarks(carries);
   const revisedAt = cardRevisionTime(changes?.item);
+  const reserve = !edited && Boolean(changes?.reserveRevision);
   const shows = JSON.stringify([marks, name, principal, sent, sent === null ? null : shownTime(sent),
-    marked, edited, changes?.struck, changes?.shown(), revisedAt]);
+    marked, edited, changes?.struck, changes?.shown(), revisedAt, reserve]);
   if (author.dataset.shows === shows) {
     paintCardEditHistory(author, changes?.item, changes?.read);
     return;
@@ -291,6 +292,14 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   }
   const edit = editChangeMark(document, edited, { ...changes, revisedAt }, '·\u00a0');
   if (edit) content.append(edit);
+  else if (reserve) {
+    // Give paintStar the same unbreakable group as the eventual revision,
+    // even when this message has no sent time. No text or control is saved.
+    const space = document.createElement('span');
+    space.className = 'message-edit-revision-space';
+    space.setAttribute('aria-hidden', 'true');
+    content.append(space);
+  }
   // Keep the live press target when a floating header repaints during a press.
   const pills = children.filter(child => child.dataset?.windowAgentTrigger !== undefined);
   const core = [...content.children].map(child => pills.find(pill => pill.className === child.className &&

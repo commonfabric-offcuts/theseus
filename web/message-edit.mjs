@@ -96,8 +96,8 @@ export const SAY = {
 export class MessageEdit {
   // host: the element the mode is drawn in. done(state): it ended, as saved,
   // unchanged, cancelled or discarded.
-  constructor({ host, writing, words, cardMembers, nameOf = id => id, cancel = () => writing.cancel(), submit = action => action(), beforeSave = () => {}, previewDrawn, done = () => {}, doc = globalThis.document }) {
-    Object.assign(this, { host, writing, nameOf, previewDrawn, done, doc });
+  constructor({ host, writing, words, cardMembers, nameOf = id => id, cancel = () => writing.cancel(), submit = action => action(), beforeSave = () => {}, previewLayout, previewDrawn, done = () => {}, doc = globalThis.document }) {
+    Object.assign(this, { host, writing, nameOf, previewLayout, previewDrawn, done, doc });
     const node = (tag, className, text) => { const el = doc.createElement(tag); if (className) el.className = className; if (text !== undefined) el.textContent = text; return el; };
     const control = (text, act, className = '') => { const el = node('button', className, text); el.type = 'button'; el.dataset.act = act; return el; };
     // Only the card supplies a live roster. Its WritingInput handles keys,
@@ -228,11 +228,12 @@ export class MessageEdit {
     if (ENDED.has(state)) { if (!this.ended) { this.ended = true; this.done(state); } return; }
     const preview = state === 'saving' ? w.pending?.args.body ?? w.result?.body : undefined;
     if (state !== 'saving') this.previewFailed = false;
-    if (typeof preview === 'string' && !this.previewFailed && drawnText(this.savingWords) !== preview) {
+    if (typeof preview === 'string' && !this.previewFailed && this.savingWords.hidden) {
       // This paint runs before the journal write. On failure leave the typed
       // words and saving status visible for the rest of this attempt.
       try {
-        formatWords(this.savingWords, preview, { editablePlain: Boolean(this.tools) });
+        if (drawnText(this.savingWords) !== preview)
+          formatWords(this.savingWords, preview, { editablePlain: Boolean(this.tools) });
         // Reserve the byline at the local time's width. Only Core can
         // supply the actual revision, timestamp and history link.
         if (this.tools) {
@@ -243,13 +244,19 @@ export class MessageEdit {
     }
     const showingPreview = typeof preview === 'string' && !this.previewFailed && drawnText(this.savingWords) === preview;
     const resuming = !showingPreview && !this.savingWords.hidden;
-    if (showingPreview && this.savingWords.hidden) {
+    const starting = showingPreview && this.savingWords.hidden;
+    if (starting) {
       const focus = this.doc.activeElement;
       this.restoreSaveFocus = focus === this.doc.body || this.host.contains(focus);
     }
     this.savingWords.hidden = !showingPreview;
     this.host.toggleAttribute('data-showing-save', showingPreview);
     if (this.chips) this.chips.inert = showingPreview;
+    if (resuming) this.byline?.style.removeProperty('--edit-time');
+    if (starting || resuming) {
+      // Layout work must never prevent the journal write or receipt lookup.
+      try { this.previewLayout?.(starting ? preview : null); } catch {}
+    }
     // The field follows the writing when the writing changed without it:
     // words kept from an earlier Edit, read after the cursor was put in the
     // field. While the person types the two are the same, so the caret stays.

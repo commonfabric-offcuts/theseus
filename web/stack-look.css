@@ -1811,10 +1811,9 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
    time while keeping its actual text and the existing history control. */
 #messages .message-card:has(> .message-edit-in-card[data-showing-save]) > .message-author:not(.message-window-header) {
   &:not(:has(.message-edited)) {
-    & > .message-header-tail:has(> .message-time) { display:inline; white-space:normal; }
-    & .message-time::after {
+    & .message-edit-revision-space::before {
       content:"·\00a0revised " var(--edit-time);
-      visibility:hidden; display:inline-block; white-space:nowrap; font-weight:650; margin-inline-start:.25em;
+      visibility:hidden; margin-inline-start:.25em;
     }
     &::after { content:"Changes"; visibility:hidden; }
   }

@@ -22,7 +22,7 @@ async function committed(request) {
 
 async function holdCommand(page, kind, { loseReply = false } = {}) {
   const resume = Promise.withResolvers();
-  let operation, reads = 0, block = loseReply === 'manual';
+  let operation, receiptGate, reads = 0, block = loseReply === 'manual';
   if (loseReply) await page.route('**/api/view*', route => {
     const view = route.request().postDataJSON();
     // Losing the response alone lets CommandChecks recover the real receipt.
@@ -30,6 +30,7 @@ async function holdCommand(page, kind, { loseReply = false } = {}) {
     if (operation && view.name === 'operation' && view.args.operation_id === operation) {
       reads++;
       if (block) return route.fulfill({ status: 500, json: { error: { code: 'REQUEST_UNCONFIRMED' } } });
+      if (receiptGate) await receiptGate;
     }
     return route.continue();
   });
@@ -46,7 +47,7 @@ async function holdCommand(page, kind, { loseReply = false } = {}) {
   const sent = page.waitForRequest(request => new URL(request.url()).pathname === '/api/command' &&
     request.postDataJSON()?.kind === kind);
   sent.catch(() => {});
-  return { sent, release: resume.resolve, get reads() { return reads; }, allowReceipt() { block = false; } };
+  return { sent, release: resume.resolve, get reads() { return reads; }, allowReceipt(gate) { receiptGate = gate; block = false; } };
 }
 
 async function checkPlan(words, day) {
@@ -62,7 +63,7 @@ async function checkPlan(words, day) {
   }
 }
 
-async function captureSaveDisplay(page, origin, topic, key) {
+async function captureSaveDisplay(page, origin, topic, key, edits) {
   const imageName = 'Harbor sign.png';
   const { message_id: id } = await committed({
     method: 'agent_message', sender: 'person', source: 'topic', topic_id: topic, operation_id: topic + '-photo',
@@ -89,6 +90,7 @@ async function captureSaveDisplay(page, origin, topic, key) {
   const frame = async (name, words) => {
     assert.equal(await image.isVisible(), true);
     const dimensions = await words.evaluate(node => ({
+      cardTop: node.closest('.message-card').getBoundingClientRect().top,
       top: (node.firstElementChild ?? node).getBoundingClientRect().top,
       height: node.closest('.message-card').getBoundingClientRect().height,
     }));
@@ -104,6 +106,7 @@ async function captureSaveDisplay(page, origin, topic, key) {
     const confirmed = await frame('confirmed', preview);
     return { editing, confirmed, toolbarMotion: Math.abs(confirmed.top - editing.top) };
   }
+  const prior = edits.length;
   const held = await holdCommand(page, 'message.edit', { loseReply: 'manual' });
   const since = Date.now();
   const saveTimings = page.waitForResponse(response => {
@@ -132,17 +135,33 @@ async function captureSaveDisplay(page, origin, topic, key) {
   await retry.waitFor();
   assert.equal(await retry.evaluate(node => node === document.activeElement), true);
   await frame('retry', field);
-  assert.ok(held.reads > 0);
-  held.allowReceipt();
-  await retry.click();
+  const blocked = held.reads;
+  assert.ok(blocked > 0);
+  // Reaching the retry button can scroll the page. Hold the lookup to
+  // compare the handover in the viewport where the person pressed Retry.
+  const receiptGate = Promise.withResolvers();
+  held.allowReceipt(receiptGate.promise);
+  let retrying;
+  try {
+    await retry.click();
+    await pending.waitFor();
+    retrying = await frame('retrying', pending);
+  } finally { receiptGate.resolve(); }
   await field.waitFor({ state: 'detached' });
+  assert.ok(held.reads > blocked, 'Retry reads the receipt for this operation again');
+  assert.equal(edits.length, prior + 1, 'manual recovery issued only one edit');
   await checkPlan(preview, 'Friday');
   await card.locator(':scope > .message-author .message-edited time').waitFor();
   await card.locator(':scope > .message-author .message-edit-history-button').waitFor();
   const confirmed = await frame('confirmed', preview);
-  assert.ok(Math.abs(confirmed.top - done.top) <= 1, JSON.stringify({ done, confirmed }));
-  assert.ok(Math.abs(confirmed.height - done.height) <= 1, JSON.stringify({ done, confirmed }));
-  assert.deepEqual(confirmed.image, done.image);
+  for (const heldFrame of [done, retrying]) {
+    const delta = heldFrame === done ? confirmed.cardTop - done.cardTop : 0;
+    const detail = JSON.stringify({ done, retrying, confirmed });
+    assert.ok(Math.abs(confirmed.top - heldFrame.top - delta) <= 1, detail);
+    assert.ok(Math.abs(confirmed.height - heldFrame.height) <= 1, detail);
+    for (const axis of ['x', 'y', 'width', 'height'])
+      assert.ok(Math.abs(confirmed.image[axis] - heldFrame.image[axis] - (axis === 'y' ? delta : 0)) <= 1, detail);
+  }
   const upload = await saveTimings;
   const receipt = await upload.json();
   assert.equal(receipt.status, 'committed');
@@ -197,10 +216,10 @@ async function captureSaveDisplay(page, origin, topic, key) {
     assert.ok(row.image && row.image.every((v, i) => Math.abs(v - frames[0].image[i]) <= 1));
   }
   await frame('again-confirmed', preview);
-  return { editing, done, confirmed, frames, shownMs: shown[0].at_ms, toolbarMotion: Math.abs(done.top - editing.top) };
+  return { editing, done, retrying, confirmed, blocked, reads: held.reads, frames, shownMs: shown[0].at_ms, toolbarMotion: Math.abs(done.top - editing.top) };
 }
 
-async function captureChatSave(page, origin, agent, topic, key, press, edits) {
+async function captureChatSave(page, origin, actor, agent, topic, key, press, edits) {
   const { message_id: root } = await committed({
     method: 'agent_message', sender: agent, operation_id: topic + '-chat-root', topic_id: topic, join: true,
     whole_topic: true, read: true, body: 'Harbor opening hours',
@@ -210,45 +229,53 @@ async function captureChatSave(page, origin, agent, topic, key, press, edits) {
     method: 'agent_message', sender: 'person', topic_id: topic, operation_id: topic + '-chat-reply',
     reply_to: root, body: 'Meet at ten.', read: true,
   });
+  await committed({ method: 'stack_act', sender: actor, kind: 'stack.level', operation_id: topic + '-chat-view',
+    message_id: root, args: { level: 'open', view: 'chat' } });
   await page.goto(origin + '/?topic=' + topic);
   await page.locator('body[data-ready=true]').waitFor();
-  const stack = page.locator('#messages .reply-stack[data-stack="' + root + '"]');
-  if (await stack.getAttribute('data-view') !== 'chat') {
-    if (key.startsWith('390-')) await press(stack.locator('.stack-head .stack-who:visible').first());
-    else await stack.hover();
-    await press(stack.locator(':scope > .stack-tools [data-tool="menu"]'));
-    await press(page.locator('.message-menu-list [data-dossier-view="chat"]:visible'));
-  }
-  const card = stack.locator('.message-card[data-chat-bubble=own][data-id="' + id + '"]');
+  const stack = page.locator('#messages .reply-stack[data-view=chat][data-stack="' + root + '"]');
+  const card = stack.locator('.message-card[data-id="' + id + '"]');
   const preview = card.locator(':scope > .message-preview');
   const field = card.locator('.message-edit-field');
-  await preview.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
-  await field.fill('Meet at noon.');
-  assert.equal(await preview.isVisible(), true, 'Chat keeps its bubble above the open editor');
-  const prior = edits.length;
-  const held = await holdCommand(page, 'message.edit', { loseReply: 'automatic' });
-  const next = 'Meet at noon.';
-  let pending;
-  try {
-    await press(card.getByRole('button', { name: 'Done', exact: true }));
-    await held.sent;
-    const words = card.locator('.message-edit-saving-words');
-    await words.waitFor();
-    assert.equal(await preview.isVisible(), false);
-    assert.equal(await words.textContent(), next);
-    pending = await words.boundingBox();
-    await page.screenshot({ path: join(out, key + '-chat-done.png') });
-  } finally { held.release(); }
-  await field.waitFor({ state: 'detached' });
-  await preview.filter({ hasText: next }).waitFor();
-  assert.ok(held.reads > 0, 'automatic confirmation used the saved operation');
-  assert.equal(edits.length, prior + 1);
-  const confirmed = await preview.boundingBox();
-  await page.screenshot({ path: join(out, key + '-chat-confirmed.png') });
-  for (const axis of ['x', 'y', 'width', 'height'])
-    assert.ok(Math.abs(confirmed[axis] - pending[axis]) <= 1, JSON.stringify({ axis, pending, confirmed }));
-  return { pending, confirmed, reads: held.reads };
+  const results = [];
+  for (const [step, next, bubble] of [
+    ['chat', 'Meet at noon.', 'own'], ['chat-list', '- Bring lunch.\n- Bring water.', null],
+    ['chat-plain', 'Meet at one.', 'own'],
+  ]) {
+    await preview.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+    await field.waitFor();
+    await field.evaluate((node, source) => {
+      node.value = source;
+      node.dispatchEvent(new Event('input', { bubbles: true }));
+    }, next);
+    if (!results.length) assert.equal(await preview.isVisible(), true, 'Chat keeps its bubble above the open editor');
+    const prior = edits.length;
+    const held = await holdCommand(page, 'message.edit', { loseReply: step === 'chat' && 'automatic' });
+    const capture = async (words, phase) => {
+      await words.waitFor();
+      await page.screenshot({ path: join(out, key + '-' + step + '-' + phase + '.png') });
+      assert.equal(await card.getAttribute('data-chat-bubble'), bubble, step + ' ' + phase);
+      if (bubble) assert.equal(await words.textContent(), next);
+      else assert.deepEqual(await words.locator('.md-item-words').allTextContents(), ['Bring lunch.', 'Bring water.']);
+      return words.boundingBox();
+    };
+    let pending;
+    try {
+      await press(card.getByRole('button', { name: 'Done', exact: true }));
+      await held.sent;
+      pending = await capture(card.locator('.message-edit-saving-words'), 'done');
+      assert.equal(await preview.isVisible(), false);
+    } finally { held.release(); }
+    await field.waitFor({ state: 'detached' });
+    const confirmed = await capture(preview, 'confirmed');
+    if (!results.length) assert.ok(held.reads > 0, 'automatic confirmation used the saved operation');
+    assert.equal(edits.length, prior + 1);
+    for (const axis of ['x', 'y', 'width', 'height'])
+      assert.ok(Math.abs(confirmed[axis] - pending[axis]) <= 1, JSON.stringify({ step, axis, pending, confirmed }));
+    results.push({ step, pending, confirmed, reads: held.reads });
+  }
+  return { ...results[0], transitions: results.slice(1) };
 }
 
 async function check({ origin, actor, agent }, width, look) {
@@ -274,12 +301,13 @@ async function check({ origin, actor, agent }, width, look) {
     // predates the pending preview. The default run exercises both paths.
     const press = locator => width === 390 ? locator.tap() : locator.click();
     if (process.env.AIM_CHAT_SAVE_ONLY === '1') {
-      observations.push({ key, engine, chat: await captureChatSave(page, origin, agent, topic, key, press, edits) });
+      observations.push({ key, engine, chat: await captureChatSave(page, origin, actor, agent, topic, key, press, edits) });
       assert.deepEqual(errors, []);
       return;
     }
     if (controlSaveDisplay || process.env.AIM_SAVE_DISPLAY_ONLY === '1') {
-      if (look !== 'bookends') observations.push({ key, engine, saveDisplay: await captureSaveDisplay(page, origin, topic, key) });
+      if (look !== 'bookends') observations.push({ key, engine, saveDisplay: await captureSaveDisplay(page, origin, topic, key, edits) });
+      assert.deepEqual(errors, []);
       return;
     }
     const { message_id: root } = await committed({
@@ -479,8 +507,8 @@ async function check({ origin, actor, agent }, width, look) {
     assert.equal(await replyHasFocus(), true, 'a settled Save must not take focus from a newer reply');
     assert.equal(await replyField.inputValue(), 'This reply owns focus now. Continued in this reply.');
     assert.equal((await source()).revision, 4);
-    const saveDisplay = look === 'bookends' ? null : await captureSaveDisplay(page, origin, topic, key);
-    const chat = look === 'bookends' ? null : await captureChatSave(page, origin, agent, topic, key, press, edits);
+    const saveDisplay = look === 'bookends' ? null : await captureSaveDisplay(page, origin, topic, key, edits);
+    const chat = look === 'bookends' ? null : await captureChatSave(page, origin, actor, agent, topic, key, press, edits);
     assert.deepEqual(errors, []);
     observations.push({
       key, engine, folded: true, sentFolded, exactSave: true, pendingPaint: true, lostReply: true, conflict: true, focus: true, noSourceOnEdit: true,

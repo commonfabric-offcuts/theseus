@@ -5847,6 +5847,7 @@ function feedOf() {
       });
     },
     pendingEdit: item => messageEditChoice(item),
+    editPreview: id => messageEdit?.id === id ? messageEdit.preview : null,
     showPendingCard: (id, pointerType) => {
       const entry = messageEntries.get(id), item = feedMessages().get(id);
       if (!entry?.isConnected || entry.hidden || Object.hasOwn(entry.dataset, 'exchangePlaceholder') || !item) return;
@@ -7133,8 +7134,11 @@ function paintPinnedAuthor(author, item) {
 }
 
 function paintMessageByline(author, item, struck) {
-  const changes = { struck, item, read: async ref =>
-    checkedView(await api.view('source', { source_ref: ref }, { readClass: 'foreground' }), bootstrap.instance_id),
+  const changes = { struck, item,
+    reserveRevision: Boolean(messageEdit?.preview && messageEdit.opener === author.parentElement &&
+      !author.classList.contains('message-window-header')),
+    read: async ref =>
+      checkedView(await api.view('source', { source_ref: ref }, { readClass: 'foreground' }), bootstrap.instance_id),
     shown: () => messageChanges?.shown(item.id, revisionOf(item)) ?? true,
     toggle: () => toggleMessageChanges(item.id, revisionOf(item)) };
   paintAuthor(author, displayActor(messageWriter(item)), Number.isSafeInteger(item.sent_ms) ? item.sent_ms : null,
@@ -9497,7 +9501,7 @@ function submitEdit(session, act) {
     markShownAfterPaint(() => messageEdit === session && (!session.presentation ||
       (reader.dialog.open && registry.isSourceCurrent(session.presentation))) &&
       (writing.pending?.args.body ?? writing.result?.body) === words &&
-      visibleInViewport(node, document));
+      visibleInViewport(node, document, { inertPreview: true }));
   };
   session.editorClosed = () => {
     if (pendingEditDraws.get(id) !== observation) return;
@@ -9602,6 +9606,17 @@ async function showCardEditor(id, point, surface, clock) {
         cardMembers: () => whisperPeople().members(source.topic_id ?? shownTopicId),
         submit: act => submitEdit(session, act),
         previewDrawn: (node, value) => timingCall(pendingEditDraws.get(id), 'preview', session, node, value),
+        previewLayout: body => {
+          if (messageEdit !== session || retired || surface) return;
+          const shown = item();
+          if (!shown) return;
+          const attachments = writing.pending?.args.attachments ?? shown.attachments;
+          session.preview = body === null ? null : { body, attachments };
+          const author = card.querySelector(':scope > .message-author');
+          if (author && !wasEdited(shown)) paintCardAuthor(author, shown);
+          // A list, photo or long edit can split or join a run of bubbles.
+          if (card.closest('.reply-stack[data-view=chat] .stack-replies')) stackMessages();
+        },
         beforeSave: () => { session.savePlace = captureWritingPlace(card); },
         cancel: () => leaveEdit(session), done: state => run(() => finishEdit(session, state)) });
       const marker = words.querySelector('.reply-echo-marker');

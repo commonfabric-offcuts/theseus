@@ -48,8 +48,13 @@ export function focusedDossier(host, target = host.ownerDocument.activeElement) 
 // Whether some of the element is actually drawn in the viewport and its
 // scrolling ancestors. A retained .lit or DOM focus outside that area is no
 // visible promise. This reads geometry only; it never scrolls or moves focus.
-function returnShown(el, doc) {
-  if (!el?.isConnected || el.closest('[inert], [hidden]') || !el.getClientRects().length) return false;
+function returnShown(el, doc, { inertPreview = false } = {}) {
+  if (!el?.isConnected) return false;
+  // Saving words are deliberately inert to prevent quoting them. They can
+  // still paint, but an inert ancestor (for example an open modal) wins.
+  if (inertPreview ? el.hidden || el.parentElement?.closest('[inert], [hidden]') :
+    el.closest('[inert], [hidden]')) return false;
+  if (!el.getClientRects().length) return false;
   const win = doc.defaultView, box = el.getBoundingClientRect();
   let left = Math.max(0, box.left), right = Math.min(win.innerWidth, box.right);
   let top = Math.max(0, box.top), bottom = Math.min(win.innerHeight, box.bottom);

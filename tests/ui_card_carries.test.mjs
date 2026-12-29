@@ -8,6 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { carriesOf, carryWords, paintAuthor } from '../web/marks.mjs';
+import { StackFeed } from '../web/stack-feed.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
 import { Freshness } from '../web/freshness.mjs';
 import { visibleInViewport } from '../web/pane-keys.mjs';
@@ -201,8 +202,42 @@ test('an edit box can have client rects while outside the viewport or clipped by
   const words = { parentElement: scroller, style, isConnected: true, closest: () => null,
     getClientRects: () => [box], getBoundingClientRect: () => box };
   assert.equal(visibleInViewport(words, doc), true);
+  words.closest = () => words;
+  scroller.closest = () => null;
+  const preview = { inertPreview: true };
+  assert.equal(visibleInViewport(words, doc), false, 'Return ignores inert words');
+  assert.equal(visibleInViewport(words, doc, preview), true, 'a local preview paints while inert');
+  words.hidden = true;
+  assert.equal(visibleInViewport(words, doc, preview), false);
+  words.hidden = false;
+  scroller.closest = () => scroller;
+  assert.equal(visibleInViewport(words, doc, preview), false, 'an inert ancestor blocks the preview');
+  words.closest = scroller.closest = () => null;
   box = rect(521, 540);
+  assert.equal(visibleInViewport(words, doc, preview), false);
   assert.equal(visibleInViewport(words, doc), false);
   box = rect(620, 680);
   assert.equal(visibleInViewport(words, doc), false);
+});
+
+test('the first pending revision shares its line with the star, including on an untimed message', t => {
+  const doc = withDocument(t);
+  const feed = Object.assign(Object.create(StackFeed.prototype), { doc, actsOf: () => ({}) });
+  for (const sent of [null, 1234]) {
+    const author = doc.createElement('div');
+    const draw = reserveRevision => {
+      paintAuthor(author, 'Avery', sent, false, false, null, { reserveRevision, shown: () => false });
+      feed.paintStar(author, { id: 'own' });
+    };
+    draw(false);
+    draw(true);
+    const tail = author.querySelector('.message-header-tail');
+    assert.deepEqual(parts(tail), ['message-edit-revision-space', 'card-star']);
+    assert.equal(tail.children[0].getAttribute('aria-hidden'), 'true');
+    assert.equal(Boolean(author.querySelector(':scope > .message-time')), sent !== null);
+    assert.equal(author.querySelector('.message-edited'), null);
+    draw(false);
+    assert.equal(author.querySelector('.message-edit-revision-space'), null);
+    assert.equal(author.querySelectorAll('.card-star').length, 1);
+  }
 });
