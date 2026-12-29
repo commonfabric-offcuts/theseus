@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bubbleReply, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
 import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from '../web/dossier-fill.mjs';
-import { defaultChoices, defaultRequest, learnDefaults, receiveDefault } from '../web/dossier-settings.mjs';
+import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, readingSettings, receiveDefault, settingsRequest } from '../web/dossier-settings.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
 import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { laterActs } from '../web/stack-order.mjs';
@@ -295,6 +295,125 @@ test('1907 bound background work, reject stale completions, keep failures manual
   for (const job of pending) { assert.equal(job.valid(), false); job.resolve(); }
   await tick();
   assert.equal(pending.length, 5);
+});
+
+test('2098 topic menu clears matching overrides, including an already checked explicit choice', () => {
+  const paging = { topicId: 'topic' }, selected = [];
+  const settings = { revision: 2, view: 'chat', count: 15 };
+  const opening = { default_revision: 1, default_view: 'cards', reply_count: 15,
+    dossier_overrides: { view: 'cards', count: 15 }, settings_revision: 2 };
+  assert.ok(learnDefaults(paging, opening, settings));
+  const choices = defaultChoices(paging.preferences, value => selected.push(value), settings);
+  assert.deepEqual(choices.filter(c => c.checked).map(c => c.key), ['new-cards', 'recent-15']);
+  for (const choice of choices) choice.act();
+  assert.deepEqual(selected, [{ view: null }, { count: 5 }, { count: 7 }, { count: null }, { count: 30 }]);
+  const request = defaultRequest(paging, selected[0], 'instance', { authority_id: 'a', authority_epoch: 2 }, () => 'op');
+  assert.deepEqual(request.args, { view: null });
+  const answer = { ...request, recorded: true, status: 'committed',
+    result: { default_revision: 2, default_view: 'cards', reply_count: 15, changed: true } };
+  assert.equal(receiveDefault(paging, request, answer, settings), false);
+  answer.result.default_view = 'chat';
+  assert.ok(receiveDefault(paging, request, answer, settings));
+  assert.deepEqual(paging.preferences.dossier_overrides, { view: null, count: 15 });
+  applyReadingSettings(paging, { revision: 3, view: 'cards', count: 30 });
+  assert.deepEqual([paging.preferences.default_view, paging.preferences.reply_count], ['cards', 15]);
+});
+
+test('2098 a late topic page uses the newer Reading settings for following fields only', () => {
+  const paging = { topicId: 'topic' };
+  const settings = { revision: 3, view: 'chat', count: 5 };
+  const old = { default_view: 'cards', reply_count: 7, default_revision: 1,
+    dossier_overrides: { view: 'cards', count: null }, settings_revision: 1 };
+  assert.ok(learnDefaults(paging, old, settings));
+  assert.equal(paging.preferences.default_view, 'cards');
+  assert.equal(paging.preferences.reply_count, 5);
+  assert.equal(paging.preferences.settings_revision, 3);
+  applyReadingSettings(paging, { ...settings, revision: 2, count: 30 });
+  assert.equal(paging.preferences.reply_count, 5);
+});
+
+test('2098 a late topic receipt cannot undo a newer global reply count', () => {
+  const paging = { topicId: 'topic' }, settings = { revision: 1, view: 'chat', count: 5 };
+  const opening = { default_revision: 0, default_view: 'chat', reply_count: 5, settings_revision: 1,
+    dossier_overrides: { view: null, count: null } };
+  learnDefaults(paging, opening, settings);
+  const request = defaultRequest(paging, { view: 'cards' }, 'instance', { authority_id: 'a', authority_epoch: 1 }, () => 'op');
+  const next = { ...settings, revision: 2, count: 30 };
+  applyReadingSettings(paging, next);
+  const result = { default_revision: 1, default_view: 'cards', reply_count: 5, changed: true };
+  assert.ok(receiveDefault(paging, request, { ...request, recorded: true, status: 'committed', result }, next));
+  assert.equal(paging.preferences.reply_count, 30);
+  assert.equal(paging.preferences.default_view, 'cards');
+  assert.equal(learnDefaults(paging, { ...opening, ...result }, settings), false);
+  assert.equal(paging.preferences.reply_count, 30);
+});
+
+test('2098 the Reading controls confirm lost replies, ignore stale results and retire with the reader', async () => {
+  const element = () => ({
+    dataset: {}, children: [], attrs: {},
+    append(...children) { this.children.push(...children); },
+    setAttribute(key, value) { this.attrs[key] = value; },
+    querySelector() { return { textContent: 'Choice' }; },
+    remove() { this.removed = true; },
+  });
+  const view = element(), count = element(), requests = [], learned = [];
+  const doc = { createElement: element, querySelector: selector => selector.includes('newDossiers') ? view : count };
+  const bootstrap = { instance_id: 'instance', dossier_settings: { revision: 2, view: 'cards', count: 7 } };
+  let resolve, checked, fresh = { revision: 1, view: 'chat', count: 5 };
+  const controller = readingSettings({ doc, bootstrap, current: () => true, changed: value => learned.push(value),
+    authority: () => ({ authority_id: 'a', authority_epoch: 1 }), operationId: () => String(requests.length + 1),
+    send(request, options) {
+      requests.push(request);
+      checked = options.onChecked;
+      return new Promise(done => { resolve = done; });
+    },
+    refresh: async () => fresh });
+  const [group, notice] = view.children, [cards, chat] = group.children;
+  const five = count.children[0].children[0];
+  const pending = chat.onclick();
+  assert.equal(cards.attrs['aria-pressed'], 'true');
+  await five.onclick();
+  assert.equal(requests.length, 1);
+  resolve({ ...requests[0], status: 'committed', recorded: true, operation_id: 'unrelated',
+    result: { ...fresh, changed: true, revision: 3 } });
+  await pending;
+  assert.equal(learned.length, 0);
+  assert.equal(notice.hidden, false);
+  const retry = chat.onclick();
+  assert.equal(requests[0], requests[1]);
+  fresh = { revision: 3, view: 'chat', count: 7 };
+  resolve(null);
+  await retry;
+  assert.equal(chat.attrs['aria-pressed'], 'true');
+  assert.equal(notice.hidden, true);
+  assert.deepEqual(learned, [fresh]);
+  const lost = five.onclick();
+  resolve(null);
+  await lost;
+  const confirmed = { ...fresh, revision: 4, count: 5 };
+  checked({ ...requests[2], recorded: true, status: 'committed', result: { ...confirmed, changed: true } });
+  assert.equal(five.attrs['aria-pressed'], 'true');
+  assert.equal(count.children[1].hidden, true);
+  const late = cards.onclick();
+  controller.dispose();
+  resolve({ ...requests[3], recorded: true, status: 'committed', result: { ...confirmed, revision: 5, view: 'cards', changed: true } });
+  await late;
+  assert.ok(group.removed);
+  assert.deepEqual(learned.at(-1), confirmed);
+});
+
+test('2098 Reading retries retain the operation only for the same choice, authority and revision', () => {
+  let serial = 0;
+  const authority = { authority_id: 'a', authority_epoch: 3 }, settings = { revision: 1, view: 'cards', count: 7 };
+  const send = (last, args, saved = settings, pin = authority) =>
+    settingsRequest(last, saved, args, 'instance', pin, () => 'op-' + (++serial));
+  const request = send(null, { count: 5 });
+  assert.deepEqual(request, { v: 1, kind: 'dossier_settings.set', operation_id: 'op-1', instance_id: 'instance',
+    args: { count: 5 }, expected: { authority, settings_revision: 1 }, target: {} });
+  assert.equal(send(request, { count: 5 }), request);
+  assert.notEqual(send(request, { view: 'chat' }).operation_id, request.operation_id);
+  assert.notEqual(send(request, { count: 5 }, { ...settings, revision: 2 }).operation_id, request.operation_id);
+  assert.notEqual(send(request, { count: 5 }, settings, { ...authority, authority_epoch: 4 }).operation_id, request.operation_id);
 });
 
 test('1907 topic choices use a single revision, retain an unanswered operation, reject a stale read', () => {
