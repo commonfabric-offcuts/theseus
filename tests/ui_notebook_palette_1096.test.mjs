@@ -36,10 +36,25 @@ test('1096 palette groups the same live action buttons and focuses the first sta
 test('2095 the Notebook touch sheet names the action instead of the shortcut and still invokes it', () => {
  const {open,acts}=menu({sheet:true,win:{matchMedia:()=>({matches:true})}});
  const undo=buttons(open.root).find(button=>button.dataset.notebookAction==='undo');
- assert.equal(open.root.querySelector('.notebook-menu-keys'),null);
+ assert.equal(open.root.querySelectorAll('.notebook-menu-keys').length,0);
  assert.equal(undo.textContent,'Undo');
  undo.onclick({stopPropagation(){}});
  assert.deepEqual(acts,['undo']);
+});
+test('2095 an overflowing Notebook sheet reveals requested focus, End, Home and horizontal wrap', () => {
+ const doc=documentPort(),anchor=doc.createElement('button'),shown=[],create=doc.createElement;
+ doc.body.append(anchor);
+ doc.createElement=tag=>Object.assign(create(tag),{clientHeight:200,scrollHeight:400,
+  scrollIntoView(options){assert.equal(options.block,'nearest');shown.push(this.dataset.menuKey);}});
+ const items=['edit','undo','new'].map(key=>({key,place:'key',label:key,glyph:'pencil',act(){}}));
+ const menu=openNotebookMenu({doc,anchor,items,focusKey:'new',sheet:true,win:{matchMedia:()=>({matches:true})}});
+ try {
+  assert.equal(shown.at(-1),'new');
+  shown.length=0;
+  for(const key of ['Home','ArrowLeft','ArrowRight','End'])
+   menu.root.listeners.keydown({key,preventDefault(){},stopPropagation(){}});
+  assert.deepEqual(shown,['edit','new','edit','new']);
+ } finally {menu.close(false);}
 });
 test('1096 left/right moves across enabled controls including keys, never a disabled Delete',()=>{
  const {doc,open}=menu();

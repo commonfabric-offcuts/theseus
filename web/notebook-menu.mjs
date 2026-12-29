@@ -45,7 +45,7 @@ export function openNotebookMenu(options) {
   root.addEventListener('keydown',event=>{
     if(!['ArrowLeft','ArrowRight'].includes(event.key))return;
     event.preventDefault();event.stopPropagation();const enabled=buttons.filter(b=>!b.disabled),i=enabled.indexOf(doc.activeElement);
-    enabled[(i+(event.key==='ArrowRight'?1:-1)+enabled.length)%enabled.length]?.focus({preventScroll:true});
+    menu.focusButton(enabled[(i+(event.key==='ArrowRight'?1:-1)+enabled.length)%enabled.length]);
   });
   const requested=options.focusKey==null?-1:items.findIndex(i=>i.key===options.focusKey);
   const ordinary=(i,n)=>!buttons[n].disabled&&!['mark','swatch','danger','key'].includes(i.place);
@@ -53,7 +53,7 @@ export function openNotebookMenu(options) {
   // moves to the front. The card's existing first action remains Copy text.
   const preferred=items.findIndex((i,n)=>ordinary(i,n)&&(options.label==='This card'||i.key!=='copy-text'));
   const first=preferred>=0?preferred:items.findIndex(ordinary);
-  (buttons[requested>=0&&!buttons[requested].disabled?requested:first>=0?first:buttons.findIndex(b=>!b.disabled)])?.focus({preventScroll:true});
+  menu.focusButton(buttons[requested>=0&&!buttons[requested].disabled?requested:first>=0?first:buttons.findIndex(b=>!b.disabled)]);
   if(!root.classList.contains('menu-sheet')) {
     const box=anchor.getBoundingClientRect(),width=root.offsetWidth||0,height=root.offsetHeight||0,W=win.innerWidth??Infinity,H=win.innerHeight??Infinity;
     const x=at?at.x:box.right-width,below=at?at.y:box.bottom+4,above=(at?at.y:box.top-4)-height;

@@ -1690,6 +1690,14 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
       event.stopPropagation();
     });
   }
+  // A sheet can be shorter than its contents even without desktop fitting.
+  // Reveal keyboard and requested focus without moving the underlying page.
+  const focusButton = (button, reveal = false) => {
+    if (!button) return;
+    button.focus({ preventScroll: true });
+    if ((reveal || root.classList.contains('menu-sheet')) && root.scrollHeight > root.clientHeight)
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
   const requested = focusKey === null ? null : palette?buttons.find(button=>button.dataset.menuKey===focusKey):buttons[items.findIndex(item => item.key === focusKey)];
   const first = requested && !requested.disabled ? focusTarget(requested) : palette?.first ?? buttons
     .filter(button => !button.disabled && button.getAttribute('aria-disabled') !== 'true')
@@ -1742,8 +1750,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     if (!enabled.length) return;
     const now = enabled.indexOf(doc.activeElement);
     const next = step === -Infinity ? 0 : step === Infinity ? enabled.length - 1 : ((now < 0 ? 0 : now) + step + enabled.length) % enabled.length;
-    enabled[next].focus({ preventScroll: true });
-    if (fit && root.scrollHeight > root.clientHeight) enabled[next].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    focusButton(enabled[next], fit);
   };
   const dismissal = dismissPopoverOnPress(doc, root,
     target => root.contains(target) || (!restoreOnOutside && at === null && anchor.contains(target)),
@@ -1777,7 +1784,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     button.dataset.menuLabel = label;
     button.setAttribute('aria-label', label);
   }
-  const menu = { anchor, root, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons.find(button => button.dataset.menuKey === select.key), refreshBringBackLabel, settle(confirmed, words = '') {
+  const menu = { anchor, root, focusButton, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons.find(button => button.dataset.menuKey === select.key), refreshBringBackLabel, settle(confirmed, words = '') {
     if (open !== menu || !foot) return;
     if (confirmed) {
       const byKey = new Map(confirmed.map(item => [item.key, item]));
@@ -1832,7 +1839,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   mountMessageMenu(doc, anchor, root);
   const box = anchor.getBoundingClientRect();
   placeMessageOverlay(root, box, { anchor, at, sheet, fit, win });
-  first?.focus({ preventScroll: true });
+  focusButton(first);
   return menu;
 }
 

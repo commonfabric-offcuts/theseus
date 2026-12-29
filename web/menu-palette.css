@@ -34,6 +34,7 @@
    Its bottom already follows the visual viewport, including Safari's bars. */
 .message-menu-list.menu-sheet {
   max-block-size:calc(var(--vv-height,100dvh) - 48px);
+  scroll-padding-block:4px; /* keep the focus ring inside the sheet */
   overflow:auto;
   overscroll-behavior:contain;
 }

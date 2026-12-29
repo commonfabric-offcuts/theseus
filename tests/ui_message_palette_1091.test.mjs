@@ -274,7 +274,7 @@ test('2095 touch sheets keep the Move or join action in the rows and skip shortc
   for (const label of ['This message', 'This dossier']) {
     const { menu, doc } = opening(t, { win, label, sheet: true, items: [...offered(), moves] });
     const root = menu.root;
-    assert.equal(root.querySelector('.palette-keys'), null);
+    assert.equal(root.querySelectorAll('.palette-keys').length, 0);
     assert.deepEqual(root.querySelectorAll('.menu-keys').map(el => el.textContent), ['▸']);
     const button = buttons(root.querySelector('.palette-rows')).find(el => el.dataset.menuKey === 'moves');
     assert.equal(button.getAttribute('aria-haspopup'), 'menu');
