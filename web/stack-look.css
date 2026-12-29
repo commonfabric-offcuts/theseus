@@ -4048,6 +4048,8 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   overflow:visible;
   overflow-wrap:anywhere;
   text-align:start;
+  /* Keep controls and credits compact. The preview uses Cards leading. */
+  line-height:1.38;
 
   &[hidden] { display:none; }
   &[data-chat-bubble=own] {
