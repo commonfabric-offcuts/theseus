@@ -375,7 +375,7 @@ test('862 actual rail wiring provides shared Notebook owners and topic arrivals 
   // Supply the module dependencies explicitly when extracting readyRails.
   const topicClosing={start(){assert.equal(calls.length,1,'rails are ready before recovery starts');closing.push(['start']);},send(...args){closing.push(['send',...args]);return 'kept';}};
   const newPersonMarker = 'theseus-new-person:reader';
-  const env={personPage:null,shell,topicClosing,railReadOrder,newPersonMarker,beginTiming(){},displayActor:id=>id,api:{},bootstrap:{},live:{},tagRailResource(){},tagRailDossier(){},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},floatStarredPage(){},floatStarredDossier(){},captureImageStar(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
+  const env={personPage:null,shell,topicClosing,railReadOrder,newPersonMarker,beginTiming(){},displayActor:id=>id,api:{},bootstrap:{},live:{},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},floatStarredPage(){},floatStarredDossier(){},captureImageStar(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
   const pin = { key: 'pin-page', label: 'Pin to top' };
   let inTopic = false;
   env.forYouDismissals = () => new Map();
@@ -393,8 +393,6 @@ test('862 actual rail wiring provides shared Notebook owners and topic arrivals 
   assert.equal(ports.railReadOrder,railReadOrder);
   assert.equal(ports.beginTiming, env.beginTiming);
   assert.equal(ports.newPersonMarker, newPersonMarker);
-  assert.equal(ports.tagRailResource,env.tagRailResource);
-  assert.equal(ports.tagRailDossier,env.tagRailDossier);
   assert.deepEqual(closing,[['start']]);
   const current={id:'t',workspace_id:'w'},envelope={operation_id:'kept-topic-close'};
   assert.equal(ports.closeTopic(current,envelope),'kept');
@@ -416,34 +414,21 @@ test('862 topic move delegates to existing visible ordering and names an absent 
 });
 test('862 actual Notebook rail adapter only reads layout and view preferences while drawing', () => {
   let constructed=0;const shell={handles:{}},source=notebookSource();
-  const env={railNotebook:null,NotebookRailMenu,tagRailResource(){},notebookSheet:null,notebookWindows:null,wikiNotebookSheets:null,topic:{id:'t'},views:{},notebookViewsOf:()=>({get:()=> 'text'}),notebookDockWanted:()=>true,
+  const env={railNotebook:null,NotebookRailMenu,notebookSheet:null,notebookWindows:null,wikiNotebookSheets:null,topic:{id:'t'},views:{},notebookViewsOf:()=>({get:()=> 'text'}),notebookDockWanted:()=>true,
     globalThis:{matchMedia:()=>({matches:true})},retired:false,shell,panes:{},openNotebook:()=>{constructed++;assert.fail('drawing opened Notebook');}};
   const make=appFunction('function notebookRailMenu()', 'async function openNotebook(',env,'notebookRailMenu');
   const owner=make(),items=owner.items(source,()=>{});
   assert.equal(items.find(x=>x.key==='text').checked,true);assert.ok(!items.some(x=>x.key==='layout'),'1096 leaves layout in the sheet header');assert.equal(items.find(x=>x.key==='draft').checked,true);assert.equal(constructed,0);
 });
 
-test('a current topic Notebook row offers Tags and opens the picker without opening the writer', async () => {
+test('a current topic Notebook row offers filing choices after its display controls', async () => {
   const source = notebookSource(), f = notebookPorts(source);
-  const row = { railTagResource: { target: { page_id: 'p', topic_id: 't' } } };
-  f.rail.tag = target => { assert.equal(target, row); f.calls.push('picker'); return true; };
-  const choices = f.rail.items(source, (key, label) => f.rail.act(source, key, label, row, null, f.handles), null, row);
-  const tags = choices.find(choice => choice.key === 'tags');
-  assert.equal(tags?.label, 'Tags…');
-  assert.deepEqual(choices.slice(0, 8).map(choice => choice.key),
-    ['star', 'draft', 'copy', 'text', 'cards', 'tags', 'start-topic', 'start-dossier']);
-  assert.equal(await tags.act(), true);
-  assert.deepEqual(f.calls, ['picker']);
-  const outcomePage = { ...source, owner_scope: { kind: 'workspace', id: 'w' } };
-  assert.ok(!f.rail.items(outcomePage, () => {}, null, row).some(choice => choice.key === 'tags'));
-  assert.ok(!f.rail.items(source, () => {}, null, {}).some(choice => choice.key === 'tags'));
-  assert.ok(!f.rail.items({ ...source, deleted: true }, () => {}, null, row).some(choice => choice.key === 'tags'));
-  f.depart();
-  assert.equal(await tags.act(), false);
-  assert.deepEqual(f.calls, ['picker']);
+  const choices = f.rail.items(source, () => {});
+  assert.deepEqual(choices.slice(0, 7).map(choice => choice.key),
+    ['star', 'draft', 'copy', 'text', 'cards', 'start-topic', 'start-dossier']);
 });
 
-test('a rail tag retries the same revision and sends a new operation for a later revision', async () => {
+test('a rail image star retries the same revision and sends a new operation for a later revision', async () => {
   const commands = new RailMenuCommands(), sent = [];
   let dropReply = true;
   const handles = {
@@ -454,9 +439,9 @@ test('a rail tag retries the same revision and sends a new operation for a later
       return { status: 'committed' };
     } },
   };
-  const request = (operation_id, tag_revision, applied) => ({
-    operation_id, kind: 'stack.tag', target: { page_id: 'page', topic_id: 'topic' },
-    args: { name: 'Keep', applied }, expected: { tag_revision },
+  const request = (operation_id, star_revision, starred) => ({
+    operation_id, kind: 'image.star', target: { attachment_id: 'image', topic_id: 'topic' },
+    args: { starred }, expected: { star_revision },
   });
   await assert.rejects(commands.send(handles, request('first-apply', 0, true)), /unknown/);
   await assert.rejects(commands.send(handles, request('retry', 0, true)), /unknown/);

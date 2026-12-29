@@ -2,7 +2,7 @@
 // local command name never proves that another recorded consequence is absent.
 import { scopedChangesPage, supportsAdmission, readFailure, bindingOf, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
 
-export const recordedReads = () => new Set(['pipeline', 'topics', 'conversation', 'marks', 'unread', 'tagRows', 'read', 'shown', 'wakes', 'participants']);
+export const recordedReads = () => new Set(['pipeline', 'topics', 'conversation', 'marks', 'unread', 'read', 'shown', 'wakes', 'participants']);
 
 export function recordedInvalidation(windows, markedHere) {
   const dirty = new Set(), add = (...names) => names.forEach(name => dirty.add(name));
@@ -38,8 +38,8 @@ export function recordedInvalidation(windows, markedHere) {
       if (kind === 'memory_read') add('read', 'shown');
       else if (['image_star', 'memory_star', 'outcome_order', 'outcome_color', 'unfollowed_outcomes'].includes(kind)) continue; // Shell owns these projections.
       else if (kind === 'topic_order') add('topics');
-      else if (kind === 'mark') add('unread', 'tagRows', 'read', 'topics', 'conversation');
-      else if (kind === 'delivery') add('unread', 'tagRows', 'read', 'topics', 'conversation', 'wakes');
+      else if (kind === 'mark') add('unread', 'read', 'topics', 'conversation');
+      else if (kind === 'delivery') add('unread', 'read', 'topics', 'conversation', 'wakes');
       else if (['waiting', 'whisper'].includes(kind)) add('unread', 'read', 'topics', 'conversation', 'wakes');
       else if (['acts', 'dossier_move', 'source_cover', 'source_cover_read', 'question', 'withdrawal', 'removal'].includes(kind)) add('topics', 'conversation', 'unread', 'read');
       else if (kind === 'hosted_seat') add('wakes', 'participants', 'seatPeople');
@@ -90,7 +90,7 @@ export class RecordedActionChanges {
     return true;
   }
   reading() {
-    const dirty = new Set(['topics', 'unread', 'tagRows']);
+    const dirty = new Set(['topics', 'unread']);
     if (this.hasConversation()) dirty.add('conversation');
     return dirty;
   }
@@ -158,7 +158,7 @@ export function recordedActionRefresh({ follow, live, bootstrap, workspaceId, to
     if (!current()) return false;
     const selected = dirty ?? recordedReads(), results = [];
     if (selected.has('pipeline') || selected.has('topics')) results.push(await owners.sections(dirty, openingTrigger));
-    for (const name of ['conversation', 'marks', 'unread', 'tagRows', 'read', 'shown', 'wakes', 'participants']) {
+    for (const name of ['conversation', 'marks', 'unread', 'read', 'shown', 'wakes', 'participants']) {
       if (!current()) return false;
       if (selected.has(name)) results.push(await (name === 'participants'
         ? owners.participants(!dirty || selected.has('seatPeople')) : name === 'unread'

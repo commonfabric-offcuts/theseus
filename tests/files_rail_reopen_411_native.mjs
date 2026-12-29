@@ -34,12 +34,10 @@ async function run(engine, width) {
     const api = new Api(facts.token, (url, init) => fetch(new URL(url, origin), {
       ...init, headers: { ...init.headers, Origin: origin },
     }));
-    const boot = await api.bootstrap();
-    const { authority_id, authority_epoch } = boot.authority;
-    const tagA = async name => {
-      const result = await api.command({ v: 1, instance_id: boot.instance_id, kind: 'stack.tag',
-        operation_id: name, target: { topic_id: a, media_id: media(a) }, args: { name, applied: true },
-        expected: { tag_revision: 0, authority: { authority_id, authority_epoch } } });
+    await api.bootstrap();
+    const addImage = async name => {
+      const result = await control({ method: 'agent_message', sender: 'person', source: 'topic', topic_id: a,
+        operation_id: name, body: name, attachments: [{ name: name + '.png', png: [71, 41] }] });
       assert.equal(result.status, 'committed', JSON.stringify(result));
     };
 
@@ -86,9 +84,9 @@ async function run(engine, width) {
       const query = view(response.request());
       return query?.name === 'topic_images' && query.args.topic_id === id && query.args.include_files;
     });
-    const sawTag = async (response, name) => {
-      const image = (await response.json()).items.find(item => item.attachment.id === media(a));
-      assert.ok(image.file_tag_labels.includes(name), JSON.stringify(image.file_tag_labels));
+    const sawImage = async (response, name) => {
+      const ids = (await response.json()).items.map(item => item.attachment.id);
+      assert.ok(ids.includes(media(a)) && ids.includes(name + '-media-0'), JSON.stringify(ids));
     };
 
     await page.goto(`${origin}/?topic=${a}`);
@@ -106,16 +104,16 @@ async function run(engine, width) {
     mark('unchangedB', since, b, baseline ? 1 : 0);
 
     since = reads.length;
-    const seenTag = page.waitForResponse(async response => {
+    const seenCarrier = page.waitForResponse(async response => {
       if (!actorChanges(response.request())?.args.cursor || !response.ok()) return false;
-      return (await response.json()).items.some(item => item.resource_kind === 'file_tags' && item.resource_id === a);
+      return (await response.json()).items.some(item => item.resource_kind === 'file_carriers' && item.resource_id === a);
     });
-    await tagA('Changed-while-closed');
-    await seenTag;
-    const taggedImages = nextImages(a);
+    await addImage('Changed-while-closed');
+    await seenCarrier;
+    const changedImages = nextImages(a);
     await move(a);
-    await sawTag(await taggedImages, 'Changed-while-closed');
-    mark('taggedA', since, a, 1);
+    await sawImage(await changedImages, 'Changed-while-closed');
+    mark('changedA', since, a, 1);
     mark('whileBOpen', since, b, 0);
     if (!baseline) {
       await move(b);
@@ -150,7 +148,7 @@ async function run(engine, width) {
       });
       const openImages = nextImages(b);
       try {
-        await tagA('Changed-during-gap');
+        await addImage('Changed-during-gap');
         setGapEnd((await api.view('changes', { scope: actorScope, limit: 1 })).checkpoint.after_seq);
       } finally { setGapEnd(0); }
       await Promise.all([refused, baselineRead, openImages]);
@@ -159,7 +157,7 @@ async function run(engine, width) {
       since = reads.length;
       const recoveredImages = nextImages(a);
       await move(a);
-      await sawTag(await recoveredImages, 'Changed-during-gap');
+      await sawImage(await recoveredImages, 'Changed-during-gap');
       mark('gapReturnA', since, a, 1);
     }
     assert.deepEqual(pageErrors, []);

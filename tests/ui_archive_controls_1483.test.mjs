@@ -64,15 +64,11 @@ test('1483 both controls survive an empty shelf and only opening Trash reads it'
   assert.equal(shelf.trash.count.textContent, '1');
 });
 
-test('1483 the stored choices survive hiding the rail, tag filters and a fresh page', async () => {
+test('1483 the stored choices survive hiding the rail and a fresh page', async () => {
   const store = new Map(), { shelf } = shelfFor(store);
   shelf.archived.toggle.onclick();
   await shelf.trash.summary.onclick();
   shelf.view.buttons[2].onclick();
-  shelf.pickedTag = { key: 'trail' };
-  shelf.update(false, true);
-  assert.equal(shelf.trash.summary.hidden, true);
-  shelf.pickedTag = null;
   shelf.update(false, false);
   assert.equal(shelf.root.hidden, true);
   shelf.update(false, true);

@@ -14,7 +14,7 @@ const fixture = fixtureControl(child);
 let browser;
 try {
   const { origin } = await fixture.control({ method: 'ready' });
-  const ids = await fixture.control({ method: 'for-you-still-needed-781', checked_ask_tag: 'Reviews' });
+  const ids = await fixture.control({ method: 'for-you-still-needed-781' });
   await fixture.control({ method: 'for-you-checking-page-783', asks: [ids.two_day] });
   const counts = await fixture.control({ method: 'for-you-checking-781' });
   assert.deepEqual(counts.checking, [ids.two_day]);
@@ -44,32 +44,30 @@ try {
   await page.keyboard.press('Escape');
   await popup.waitFor({ state: 'hidden' });
   const things = page.locator('#things');
-  const reviews = things.locator('.tag-switch[data-tag-key="reviews"]');
   const thingsOpen = page.locator('#things-open');
   if (await thingsOpen.isVisible()) await thingsOpen.click();
-  await reviews.click();
-  const tagged = details(things.locator('[data-key=dossiers]'));
-  await tagged.filter({ hasText: /\bChecking$/ }).waitFor();
-  await page.screenshot({ path: join(output, 'tagged-checking.png') });
+  const railDetail = details(things.locator('[data-key=dossiers]'));
+  await railDetail.filter({ hasText: /\bChecking$/ }).waitFor();
+  await page.screenshot({ path: join(output, 'railDetail-checking.png') });
 
   await fixture.control({ method: 'for-you-checking-response-783', ask: ids.two_day, withdraw: false });
-  await tagged.filter({ hasText: /\bWaiting on you$/ }).waitFor();
-  await page.screenshot({ path: join(output, 'tagged-confirmed.png') });
+  await railDetail.filter({ hasText: /\bWaiting on you$/ }).waitFor();
+  await page.screenshot({ path: join(output, 'railDetail-confirmed.png') });
   await page.locator('#open-dossiers-count').click();
   await details(popup).filter({ hasText: /\bWaiting on you$/ }).waitFor();
   await page.keyboard.press('Escape');
   await popup.waitFor({ state: 'hidden' });
 
   await fixture.control({ method: 'for-you-checking-page-783', asks: [ids.two_day] });
-  await tagged.filter({ hasText: /\bChecking$/ }).waitFor();
+  await railDetail.filter({ hasText: /\bChecking$/ }).waitFor();
   await page.locator('.topic-header-wait').click();
   const forYou = page.locator('.for-you-window');
   await forYou.locator('summary').filter({ hasText: /^Checking · 1$/ }).click();
   await forYou.getByRole('button', { name: 'Pull back', exact: true }).click();
-  await tagged.filter({ hasText: /\bWaiting on you$/ }).waitFor();
+  await railDetail.filter({ hasText: /\bWaiting on you$/ }).waitFor();
   assert.deepEqual((await fixture.control({ method: 'for-you-checking-781' })).checking, []);
   await writeFile(join(output, 'checking-asks.json'), JSON.stringify({ counts, ids, actual,
-    openDossiers: ['Checking', 'Waiting on you'], tagged: ['Checking', 'Waiting on you'],
+    openDossiers: ['Checking', 'Waiting on you'], railDetail: ['Checking', 'Waiting on you'],
     pullBack: 'Waiting on you' }, null, 2) + '\n');
 } finally {
   await browser?.close();

@@ -1741,14 +1741,6 @@ def main():
                             expected = {"cover_revision": cover["cover_revision"]}
                         elif request["kind"] in ("action.result", "message.withdraw"):
                             expected = {}
-                        elif request["kind"] == "stack.tag":
-                            sender = request["sender"]
-                            topic = store().view(sender, "topic", {"topic_id": request["topic_id"]})["topic"]
-                            names = store().view(sender, "dossier_tag_names", {
-                                "workspace_id": topic["workspace_id"], "message_id": request["message_id"],
-                                "prefix": request["args"]["name"]})
-                            assert "error" not in names, names
-                            expected = {"tag_revision": (names.get("exact") or {}).get("tag_revision", 0)}
                         else:
                             field = "cover_revision" if request["kind"] in ("stack.cover", "stack.cover_refresh") else STACK_KINDS[request["kind"]][1]
                             revision = stack_acts(request["sender"], request["message_id"]).get(field, 0)

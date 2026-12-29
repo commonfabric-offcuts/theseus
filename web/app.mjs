@@ -97,7 +97,6 @@ import { paintKeptLine, sendEnd } from './outcome-end.mjs';
 import { OutcomeReferences } from './outcome-references.mjs';
 import { OutcomeTopicCards } from './outcome-topic-cards.mjs';
 import { OutcomePageLayout } from './outcome-page-layout.mjs';
-import { OutcomeTags } from './outcome-tags.mjs';
 import { NotebookViews } from './notebook-view.mjs';
 import { openIntentJournal } from './intent-journal.mjs';
 import { OpeningDraft } from './opening.mjs';
@@ -169,8 +168,6 @@ import { ToolPage, OutcomeTools, ToolsRail, TopicTools } from './skills.mjs';
 import { openDossierMove } from './dossier-move.mjs';
 import { MovedDossiers } from './moved-dossiers.mjs';
 import { MessageMenu, openMessageMenu, refreshOpenBringBackLabel, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
-import { openDossierTagPicker, railTagRowSelector } from './dossier-tag-picker.mjs';
-import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
 import { NotebookStarts } from './notebook-start.mjs';
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
@@ -179,7 +176,6 @@ import { ImageWindows } from './image-windows.mjs';
 import { keepWindowScroll } from './window-scroll.mjs';
 import { configureImageWindows, messagePictures, openImageTab, stashPictureRun, takePictureRun } from './image-window-links.mjs';
 import { teamCardReader, WindowAgentCard } from './window-agent-card.mjs';
-import { dossierRailRow } from './dossier-selection.mjs';
 import { NotebookPassages } from './notebook-passages.mjs';
 import { NotebookQuoteTransfer } from './notebook-quote-transfer.mjs';
 import { paintEmojiChips, paintMessageEmoji } from './emoji-reactions.mjs';
@@ -228,7 +224,7 @@ import { connectionRow, failedRefresh, showLine, showLineVisibility, lineText } 
 // Each page is one run of this module (in-place-navigation.mjs). A run that a
 // move in place has ended finds its own elements still, so work it had under
 // way lands there and never on the page that followed it.
-let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitle = null, mentionNotices = null, dossierTags = null, wikiFiling = null, dossierLift = null;
+let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitle = null, mentionNotices = null, wikiFiling = null, dossierLift = null;
 let notebookWindows = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let desktopJump, topicPins = null;
@@ -243,7 +239,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; desktopJump?.dispose(); clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose();
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; desktopJump?.dispose(); clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose();
   // The Dock survives an in-place switch. Keep the outgoing nodes for
   // pagehide, but exclude the old feed from layout as the Dock clears.
   const feed = ids.get('messages');
@@ -4847,13 +4843,6 @@ function paintViews(kind, reactionId = null) {
       if (archiveChanged) topicPins?.updatePermissions();
       topicKnowledge?.paste?.refresh();
       paintCurrentTarget();
-      // Restore the reader's pick before the rail reads again.
-      if (bootstrap.actor_kind === 'human') {
-        railTag = savedRailTag();
-        openDossiers?.setTag(railTag);
-        stackFeed?.shelf?.tagChanged(railTag);
-        if (restoringAccess) shell.tagChanged();
-      }
       if (questionStates && questionStates.archived !== Boolean(topic.archived)) {
         questionStates.archived = Boolean(topic.archived);
         freshness?.invalidate('acts', 0, true);
@@ -5195,7 +5184,6 @@ function paintWindowGaps() {
         roster.open(roster.heading, button);
         return;
       }
-      chooseRailTag(null);
       if (!panes.things?.shows()) panes.things?.open();
       await roster.focusFirstKept(() => roster === openDossiers && gesture === readingGesture);
     });
@@ -5857,9 +5845,6 @@ function feedOf() {
       return run(() => cardScroll.showFull(card, item, current));
     },
     archiveTopic: topic?.id, keepArchivedStarred: Boolean(views?.dossierPaging), dockShortcuts: Boolean(views?.dossierPaging),
-    tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
-    tagSwitches: bootstrap.actor_kind === 'human' && topic?.id
-      ? { choose: chooseRailTag, picked: () => railTag, learnCount: learnRailTagCount, readCounts: taggedDossierCounts } : null,
     dossierNotice: views?.dossierPaging ? showOpenDossierUndo : null,
     doneFiling: addDoneFiling,
     archiveFiling: (item, at, title) => wikiFilingChoice(item, at, title),
@@ -8425,11 +8410,6 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   const filing = !direct && available && !ended && (remote || !topic?.archived) &&
     (messageOnly ? cardFilingChoice(item, anchor) : wikiFilingChoice(item, anchor));
   if (filing) items.push(filing);
-  if (!messageOnly && !remote && available && !ended && anchor && stackFeed && bootstrap.actor_kind === 'human' &&
-      item.topic_id === topic?.id && (item.stack_position?.root_id ?? item.dossier?.root_id) === item.id &&
-      !item.acts?.trashed && !item.removal && !item.withheld) {
-    items.push({ label: 'Tags…', glyph: 'dossier', keys: '⌥T', act: () => tagDossierFrom(item, { anchor }) });
-  }
   if (!remote && available && stackFeed?.pinItems) {
     const pins = stackFeed.pinItems(item);
     items.push(...(inReader ? pins.filter(pin => pin.key === 'pin-message') : pins));
@@ -8618,101 +8598,22 @@ async function changeCardDesign(item, design) {
   } finally { write.busy = false; }
 }
 
-async function readDossierTagNames(workspaceId, id, prefix) {
-  return checkedView(await api.view('dossier_tag_names', {
-    workspace_id: workspaceId, message_id: id, prefix,
-  }, { readClass: 'foreground' }), bootstrap.instance_id);
-}
-
-async function useCoverAsExample(id, topicId, button, callbacks) {
-  const feed = stackFeed, workspaceId = topic?.workspace_id;
-  const current = () => {
-    if (!button.isConnected || feed !== stackFeed || !coverActionAvailable(topicId)) return false;
-    const dossier = button.closest('.topic-pin-cover') ?
-      topicPins?.coverFor(id, button) : feed?.dossierCover(id, { alone: true });
-    return dossier?.topicId === topicId && dossier.rootId === id && dossier.cover.owner === bootstrap.actor;
-  };
-  try {
-    if (!workspaceId || !current()) throw Error('This dossier is unavailable.');
-    // A cleared tag can have a nonzero revision. Use the tag picker's exact
-    // name read on press to keep its versioned write and recovery.
-    const names = await readDossierTagNames(workspaceId, id, 'Example');
-    if (!current() || names.workspace_id !== workspaceId) throw Error('This dossier is unavailable.');
-    const tag = names.exact ?? { name: 'Example', key: 'example', tag_revision: 0 };
-    if (tag.key !== 'example' || typeof tag.name !== 'string' || !Number.isSafeInteger(tag.tag_revision)) {
-      throw Error('The Example tag could not be read.');
-    }
-    if (tag.applied) callbacks.committed();
-    else feed.tagDossier({ id, topic_id: topicId }, tag, true, callbacks);
-  } catch (error) {
-    callbacks.refused(error);
-  }
-}
-
-function tagDossierFrom(item, { anchor, trigger = anchor, focusTarget = anchor }) {
-  const openedTopic = topic, feed = stackFeed, page = shell.page;
-  const row = dossierRailRow(anchor), rail = row?.closest('#things');
-  const lifecycle = rail ? railDossierTagAnchor(rail, row, item.id) : {};
-  if (rail && !lifecycle.resolveAnchor()) return;
-  const current = () => !retired && !topicUnavailable && !outcomeReached && !authorityReviewPending() &&
-    openedTopic === topic && feed === stackFeed && page === shell.page;
-  const read = async (name, args) => checkedView(await api.view(name, args, { readClass: 'foreground' }), bootstrap.instance_id);
-  dossierTags?.close();
-  dossierTags = openDossierTagPicker({
-    anchor, trigger, focusTarget, ...lifecycle, isCurrent: current, outcomeName: here?.title || 'this outcome',
-    dossierName: feed.dossierName(item.id) || dossierPreview(item) || 'Dossier',
-    async loadTags() {
-      const answer = await read('topic_messages', { topic_id: item.topic_id, message_ids: [item.id] });
-      const chosen = answer.items?.[0];
-      if (chosen?.id !== item.id || chosen.topic_id !== item.topic_id || chosen.stack_position?.root_id !== item.id ||
-          chosen.withheld || chosen.removal || chosen.acts?.trashed) {
-        throw Error('This dossier is unavailable or has moved.');
-      }
-      return { tags: chosen.acts?.tags ?? [],
-        name: chosen.stack_position.name?.text || dossierPreview(chosen) || 'Dossier' };
-    },
-    readNames: prefix => readDossierTagNames(openedTopic.workspace_id, item.id, prefix),
-    writeTag: (tag, applied, callbacks) => feed.tagDossier(item, tag, applied, callbacks),
-  });
-  if (rail) placeRailTagPicker(rail);
-}
-function railDossierTagChoice(root, row) {
-  if (!root || !row?.isConnected || !topic || !stackFeed || outcomeReached ||
-      !canReadOpenDossiers() || bootstrap.actor_kind !== 'human') return null;
-  const item = feedMessages().get(root);
-  if (item?.withheld || item?.removal || item?.acts?.trashed) return null;
-  return { label: 'Tags…', glyph: 'dossier', keys: '⌥T', act: () => {
-    tagDossierFrom(item ?? { id: root, topic_id: topic.id, body: '' }, { anchor: row });
-  } };
-}
-
-function tagRailDossier(root, row) {
-  const choice = railDossierTagChoice(root, row);
-  choice?.act();
-  return Boolean(choice);
-}
-
 function dossierMenuShortcut(event) {
   if (retired || topicUnavailable || outcomeReached || authorityReviewPending() || !stackFeed ||
       bootstrap.actor_kind !== 'human') return;
-  const file = fileDossierKey(event);
-  const target = menu?.dossierControlTarget(event, file ? 'KeyK' : 'KeyT');
+  if (!fileDossierKey(event)) return;
+  const target = menu?.dossierControlTarget(event, 'KeyK');
   if (!target) return;
   const messages = feedMessages(), selected = messages.get(target.id);
   const root = selected?.stack_position?.root_id;
   if (!root || selected.topic_id !== topic?.id || selected.stack_position.trashed) return;
   const dossier = messages.get(root);
   if (dossier?.withheld || dossier?.removal || dossier?.acts?.trashed) return;
-  if (file) {
-    const choice = !topic.archived && wikiFilingChoice(dossier, target.anchor, stackFeed.dossierName(root));
-    if (!choice) return;
-    event.preventDefault();
-    event.stopPropagation();
-    return choice.act();
-  }
+  const choice = !topic.archived && wikiFilingChoice(dossier, target.anchor, stackFeed.dossierName(root));
+  if (!choice) return;
   event.preventDefault();
   event.stopPropagation();
-  tagDossierFrom(dossier ?? { id: root, topic_id: selected.topic_id, body: '' }, target);
+  return choice.act();
 }
 function copiedWords(done) {
   status(done ? '' : COPY_REFUSED, done ? 'done' : 'trouble', 'copy-words');
@@ -10567,44 +10468,6 @@ function canReadOpenDossiers() {
   return !retired && !topicUnavailable && !authorityReviewPending() && !registry?.disposed;
 }
 
-let railTag = null;
-
-function savedRailTag() {
-  if (!topic?.id) return null;
-  return shell.railTags(bootstrap)?.get(topic.id) ?? null;
-}
-
-function chooseRailTag(tag) {
-  if (!registry || !topic?.id || !canReadOpenDossiers() || railTag?.key === tag?.key) return;
-  const picks = shell.railTags(bootstrap);
-  if (!picks) return;
-  panes.things?.dossierSetMenu.dismiss(true);
-  panes.things?.dossierSelection.clear();
-  railTag = tag;
-  if (tag) picks.set(topic.id, tag);
-  else picks.delete(topic.id);
-  openDossiers?.setTag(tag);
-  stackFeed?.shelf?.tagChanged(tag);
-  shell.tagChanged();
-}
-
-// Share the initial tagged Dock read. Shelf actions can change the split
-// without changing any Open row, so never reuse a completed page on refresh.
-async function taggedDossierCounts(tag) {
-  const dock = openDossiers, page = dock?.railPage;
-  const current = () => dock === openDossiers && railTag?.key === tag.key;
-  if (page?.tag?.key === tag.key && !page.counts && await dock.currentRows() && page === dock.railPage && page.counts)
-    return page.counts;
-  if (current()) return (await readOpenDossiers({ limit: 1 }, current, tag)).counts;
-}
-
-function learnRailTagCount({ key, count, count_more: more }) {
-  if (railTag?.key !== key || railTag.count === count && railTag.count_more === more) return;
-  railTag.count = count;
-  railTag.count_more = more;
-  shell.tagChanged();
-}
-
 function projectOpenDossierRow(row) {
   const editor = registry?.cards.get(row.root_id)?.editors.reply;
   const replyDraft = Boolean(stackFeed?.singleDossierWorkflow?.view.enabled &&
@@ -10633,15 +10496,15 @@ function projectOpenDossierRow(row) {
   return { ...row, waits: false, stage: row.stage === 'Waiting on you' ? stage : row.stage };
 }
 
-async function readOpenDossiers(args, current, tag, { whileBusy } = {}) {
+async function readOpenDossiers(args, current, { whileBusy } = {}) {
   const topicId = topic.id;
   const center = stackFeed?.singleDossierWorkflow;
   const workflow = center?.view.enabled ? { one_dossier: true } : {};
   let answer;
   try {
     answer = checkedView(await registry.cleanup.list(options =>
-      api.view(tag ? 'topic_open_dossiers_by_tag' : 'topic_open_dossiers',
-        { topic_id: topicId, ...args, ...workflow, ...(tag ? { name: tag.name } : { include_notices: true }) },
+      api.view('topic_open_dossiers',
+        { topic_id: topicId, ...args, ...workflow, include_notices: true },
         { ...options, whileBusy, readCause: 'open_dossiers' })), bootstrap.instance_id);
   } finally {
     // Even a read started before lift repaints the Dock on success or error.
@@ -10649,7 +10512,6 @@ async function readOpenDossiers(args, current, tag, { whileBusy } = {}) {
   }
   if (!current()) return answer;
   validDossierCounts(answer, topicId);
-  if (tag && answer.key !== tag.key) throw Error('The open dossier tag could not be confirmed.');
   if (!Number.isSafeInteger(answer.commit_seq) || answer.commit_seq < 0 ||
       !dossierCursor(answer.next_cursor) || !Array.isArray(answer.items) || answer.items.length > args.limit ||
       (answer.snoozed !== undefined && (!Array.isArray(answer.snoozed) || answer.snoozed.some(row =>
@@ -11163,7 +11025,6 @@ function openKeptDossierMenu(item, projection, row, at, moveItems) {
       showUndo(`${action} “${title}”`, undo);
     } }] : []),
     dossierCoverChoice(item, { id, dossier: id, head: item, replies: [] }),
-    { label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(item, { anchor: row }) },
     wikiFilingChoice(item, row, title),
     { label: 'Copy link', glyph: 'link', act: () => run(() => copyLink(topic_id, id)) },
     ...(!item.stack_position.aside_done ? [markDoneMenuItem(() => {
@@ -11744,9 +11605,6 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       shell.fileWorkspaceChanged(id, seq);
       if (topicKnowledge?.wikiFrame?.documents?.visible()) freshness.invalidate('wiki_documents', seq);
       if (topicKnowledge?.wikiFrame?.pagePhotos) freshness.invalidate('wiki_photos', seq);
-    },
-    tagChange: (topics, workspaces) => {
-      if (topics.has(topic?.id) || workspaces.has(topic?.workspace_id)) stackFeed?.shelf?.refresh();
     },
     actorRead: cursor => shell.fileChangesRead(cursor),
     actorChanges: items => {
@@ -12449,7 +12307,7 @@ async function initialize() {
     }),
     writeAsk: (...args) => coverAsks.mount(...args),
     makeRule: (id, topicId, button, quote) => run(() => askFromCover(id, topicId, button, quote, 'tony-hands')),
-    sendChoices: sendCoverChoices, useExample: bootstrap.actor_kind === 'human' ? useCoverAsExample : null });
+    sendChoices: sendCoverChoices });
   configureAttachmentMenus(messageAttachmentMenuActions, picturePinItems);
   configureImageWindows((ref, opener) => {
     // Keep a separate editing sheet open with its writing and choices intact.
@@ -12883,7 +12741,6 @@ async function initialize() {
     $('messages').dataset.direct = '';
     personPage = buildPersonPage(partner, topic.id);
   }
-  railTag = savedRailTag();
   here = { workspaceId: topic.workspace_id, outcomesKey: live?.outcomes ?? bootstrap.outline_version,
     title: partner ? 'People' : topic.outcome_title ?? shell.outline?.knownOutcomeTitle?.(bootstrap, topic.workspace_id) ??
       (newTopicArrival || shell.outline?.phone ? 'This outcome' : topic.workspace_id), view: null, conversation: topic.kind === 'conversation' };
@@ -12943,7 +12800,6 @@ async function initialize() {
         return atHeading ? stackFeed?.undo() : (atDockRow && stackFeed?.undoBatch('dock-move')) ||
           stackFeed?.undoBatch('rail-dossier-shortcut') || stackFeed?.undoBatch('kept-dossier');
       }, failed });
-    openDossiers.setTag(railTag);
     if (bootstrap.actor_kind === 'human') {
       singleDossier = new SingleDossierView({ dock: openDossiers, preference: bootstrap.steady_dossier_order,
         open: openSingleDossier, position: singleDossierPlace,
@@ -14027,7 +13883,6 @@ async function initialize() {
       markedHere: id => marks.isMarkedIn(topic.id, id),
       unread: loadUnread, read: loadReadState, shown: loadShownPage,
       wakes: projection => wakeLights.load(projection, () => recordedCurrent() ? participantsPanel : null),
-      tagRows: () => stackFeed?.shelf?.tags?.refreshRows?.(views.unreadAt),
       participants: seatChanged => {
         if (seatChanged) return refreshSeatPeople();
         participantsPanel?.paint(); return true;
@@ -14685,13 +14540,11 @@ function readyRails(workspaceId, handles = {}, options = {}) {
     followingChanged: () => { attention?.refresh(); forYouWindow?.refresh(0); },
     forYouOutcomes: items => forYouWindow?.setOutcomes(items),
     forYouDismissals, openRailForYou: bootstrap.actor_kind === 'human' ? opener => run(() => openRailForYou(opener)) : null,
-    ...(bootstrap.actor_kind === 'human' && handles.topic?.id
-      ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
     view: async (name, args, readClass = 'background', whileBusy, openingTrigger, signal, readTurn, openingRetry) =>
       checkedView(await api.view(name, args, { readClass, whileBusy, openingTrigger, signal, readTurn, openingRetry,
         readCause: name === 'changes' ? 'sidebar_check' : 'rail_view' }), bootstrap.instance_id),
-    open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, tagRailResource, tagRailDossier,
+    open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator,
     dossierMenu: railDossierMenu, dossierMenuChoice: runDossierMenuChoice, topicMenuAction: runTopicMenuAction,
     closeTopic: (current, envelope) => topicClosing.send(current, envelope),
     topicTitleSaved: result => {
@@ -15705,15 +15558,6 @@ async function initializeOutcomePage(route) {
         readOnly: Boolean(!targetReady || onboarding.workspace.end || targets.view?.reached || targets.view?.end),
       }),
     });
-    const outcomeTags = bootstrap.actor_kind === 'human' ? new OutcomeTags({ host: side, anchor: $('outcome-tools'), current: () => permitted && current(),
-      read: async (cursor, whileBusy) => {
-        const answer = checkedView(await displayView(api, 'dossier_tag_names', { workspace_id: route.id, ...(cursor ? { cursor } : {}) },
-          { readClass: 'background', whileBusy }), bootstrap.instance_id);
-        if (answer.workspace_id !== route.id || !Array.isArray(answer.items)) throw Error('The outcome tags could not be read.');
-        return answer;
-      },
-      open: (name, opener) => outcomePencil.openTag(name, opener),
-    }) : null;
     outcomePencil = new OutcomePencil({ api, bootstrap, workspace: () => permitted && !retired ? onboarding.workspace : null,
       button: $('new-message'), sheet: $('new-message-sheet'), starCallbacks: composerStarCallbacks(),
       recovery: { state: reviewState, changed: invalidateComparison, open: (...args) => run(() => showVersions(...args)) },
@@ -15783,7 +15627,6 @@ async function initializeOutcomePage(route) {
           // Its Notebook pages, and any open in place, go with it; a recovered read lists them again.
           $('outcome-references').hidden=true;$('page-here').hidden=true;$('outcome-standing').hidden=true;$('also-waiting').hidden=true;$('outcome-tools').hidden=true;
           outcomeWheelhouse.clear();
-          outcomeTags?.clear();
           outcomePageLayout.members([]);
           shell.topicChanged();
         }
@@ -15807,7 +15650,7 @@ async function initializeOutcomePage(route) {
       }
       if(!outcomeReferences)outcomeReferences=outcomePages(route.id,()=>run(reload));
       const jobs = [['actors',()=>refreshDirectory(true)], ['team',()=>paintTeam(workspace,()=>reload(),members=>{outcomeMembers=members;outcomePageLayout.members(members);topicCards.repaint();})], ['standing',()=>stands(workspace)], ['targets',async()=>{targetReady=await targets.load();return targetReady;}],
-        ['tools',()=>outcomeTools.load()], ['tags',()=>outcomeTags?.load()], ['references',()=>outcomeReferences.load()],
+        ['tools',()=>outcomeTools.load()], ['references',()=>outcomeReferences.load()],
         ['pipeline',()=>paintPipelineLine($('pipeline-line'),{workspace:route.id,read:pipelineView})]];
       const results = await Promise.all([rails,...jobs.filter(([key])=>dirty.has(key)).map(([,read])=>read())]);
       if (current() && permitted && serial === refreshSerial &&
@@ -16331,7 +16174,7 @@ function knowledgeControls(current) {
     read: async (name, args, signal, whileBusy, readClass = 'foreground', timing) => {
       const options = { readClass, signal, whileBusy, timing };
       const list = ['knowledge', 'knowledge_wikis', 'outcome_knowledge_facts', 'outcome_knowledge_wikis',
-        'outcome_knowledge_pages', 'dossier_tag_names'].includes(name);
+        'outcome_knowledge_pages'].includes(name);
       return checkedView(await (list ? displayView(api, name, args, options) : api.view(name, args, options)), bootstrap.instance_id);
     },
     envelope: command => {
@@ -16434,13 +16277,6 @@ function showTopicKnowledge(restoreScroll = false) {
       outcome: outcome ? {
         makePage: notebookCreator,
         openPage: (id, opener) => run(() => openNotebook(id, { opener })),
-        openTag: bootstrap.actor_kind === 'human' ? (name, opener) => {
-          if (!current()) return;
-          inline?.pop('search', { returnFocus: opener });
-          if (!$('new-message-sheet').open) return;
-          inline?.search?.setEverywhere(false);
-          inline?.search?.chooseTag(name);
-        } : null,
       } : null,
       beginWikiChoice,
       rememberWiki: (wiki, page, explicit) => {
@@ -16479,7 +16315,6 @@ function showTopicKnowledge(restoreScroll = false) {
           const updated = await Promise.all([
             dirty.has('knowledge') ? shown.reread(shown.view.bind(shown)) : null,
             dirty.has('references') ? sections.loadPages() : null,
-            dirty.has('tags') ? sections.tags?.load() : null,
           ]);
           if (updated.some(result => result === false)) return false;
           accept();
@@ -16493,7 +16328,7 @@ function showTopicKnowledge(restoreScroll = false) {
         if (current() && refreshesContent(event)) void refresh();
       });
     }
-    return Promise.all([shown.load(), shown.loadWikis(), sections?.loadPages(), sections?.tags?.load()]).then(async () => {
+    return Promise.all([shown.load(), shown.loadWikis(), sections?.loadPages()]).then(async () => {
       if (!current()) return;
       if (!outcome) void controls.read('knowledge_wiki_setup', { topic_id: topicId }, shown.abort.signal, current, 'background')
         .then(answer => {
@@ -18159,46 +17994,12 @@ function notebookSheetOf() {
   followCommits(async () => (await Promise.all(sheet.pages().map(page => sheet.followed(page)))).every(read => read !== false));
   return notebookSheet;
 }
-const visibleRailTagControl = control => control?.getClientRects().length &&
-  getComputedStyle(control).visibility === 'visible' && !control.closest('[inert]');
-
-function railTagAnchor(rail, row, resolveAnchor) {
-  const section = row.closest('details');
-  return {
-    resolveAnchor, watchAnchor: rail,
-    focusFallback: () => [
-      rail.querySelector('.tag-switch[aria-pressed=true]'),
-      rail.querySelector('.rail-tag-clear'),
-      section?.querySelector('.things-disclosure'),
-      ...rail.querySelectorAll('.things-disclosure, #things-close'),
-      $('things-open'),
-    ].find(visibleRailTagControl),
-  };
-}
-
-function railDossierTagAnchor(rail, row, id) {
-  const group = row.closest('.things-sec, .archive-shelf');
-  const attribute = row.hasAttribute('data-open-dossier') ? 'data-open-dossier' : 'data-id';
-  const isRow = candidate => candidate.getAttribute(attribute) === id &&
-    dossierRailRow(candidate) === candidate && visibleRailTagControl(candidate);
-  return railTagAnchor(rail, row, () => isRow(row) ? row :
-    [...(group?.querySelectorAll(`[${attribute}]`) ?? [])].find(isRow));
-}
-
-let railTagCommands = null;
-
 async function messageAttachmentMenuActions(file, anchor, active, notice) {
   const handles = shell.handles;
   if (!handles || retired) return [];
   const current = () => active() && shell.handles === handles && !retired &&
     handles.current?.() !== false && handles.readable?.() !== false;
   const items = [];
-  if (topic?.id === file.topic_id && bootstrap.actor_kind === 'human' && canReadOpenDossiers()) {
-    const resource = { target: { media_id: file.attachment.id, topic_id: file.topic_id }, title: file.attachment.name };
-    items.push({ label: 'Tags…', glyph: 'dossier', keys: '⌥T', act: () => {
-      if (current()) tagRailResource(anchor, anchor, resource);
-    } });
-  }
   const plan = await fileArchive.prepare(handles, file, current).catch(() => null);
   if (plan && current()) items.push(fileArchive.item(handles, plan, current, (words, undo) => {
     if (!undo) { notice(words); return; }
@@ -18214,67 +18015,9 @@ async function messageAttachmentMenuActions(file, anchor, active, notice) {
   return items;
 }
 
-function tagRailResource(row, focusTarget = row, resource = row?.railTagResource) {
-  const handles = shell.handles, rail = row?.closest?.('#things');
-  if (!topic || !registry || !handles || !resource || resource.writable === false ||
-      !canReadOpenDossiers() || bootstrap.actor_kind !== 'human' || handles.topic?.id !== topic.id) return false;
-  const target = resource.target, workspace = topic.workspace_id;
-  if (target.link_seq === undefined ? target.topic_id !== topic.id : target.workspace_id !== workspace) return false;
-  const identity = JSON.stringify(target);
-  if (!visibleRailTagControl(row)) return false;
-  const locate = () => rail ? [...rail.querySelectorAll(railTagRowSelector)]
-    .find(item => item.railTagResource?.writable !== false && JSON.stringify(item.railTagResource?.target) === identity && visibleRailTagControl(item))
-    : visibleRailTagControl(row) ? row : null;
-  const focusedImage = focusTarget?.matches?.('img.image-thumb');
-  const current = () => shell.handles === handles && canReadOpenDossiers() &&
-    handles.current?.() !== false && handles.readable?.() !== false;
-  dossierTags?.close();
-  dossierTags = openDossierTagPicker({
-    anchor: row, ...(rail ? railTagAnchor(rail, row, locate)
-      : { resolveAnchor: locate, watchAnchor: row.closest('article, dialog') ?? row.parentElement }), isCurrent: current,
-    resolveFocus: present => focusedImage && visibleRailTagControl(present.querySelector('img.image-thumb'))
-      ? present.querySelector('img.image-thumb') : present,
-    dossierName: resource.title, outcomeName: here?.title || 'this outcome',
-    loadTags: async () => ({ name: resource.title, tags: target.media_id ? [] : locate()?.railTagResource?.tags ?? [] }),
-    readNames: prefix => handles.view('dossier_tag_names', {
-      workspace_id: workspace, ...target, prefix, ...(target.media_id && !prefix ? { include_applied: true } : {}),
-    }, 'foreground'),
-    writeTag: (tag, applied, callbacks) => {
-      if (!current()) return;
-      const { authority_id, authority_epoch } = registry.runtime.current;
-      const envelope = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
-        kind: 'stack.tag', target, args: { name: tag.name, applied },
-        expected: { tag_revision: tag.tag_revision, authority: { authority_id, authority_epoch } } };
-      callbacks.pending();
-      railTagCommands ??= new RailMenuCommands();
-      railTagCommands.send(handles, envelope).then(receipt => {
-        const result = receipt.result;
-        if (!result || !Object.entries(target).every(([key, value]) => result[key] === value) ||
-            typeof result.key !== 'string' || typeof result.name !== 'string' ||
-            result.applied !== applied || !Number.isSafeInteger(result.tag_revision))
-          throw Error('The saved tag could not be confirmed.');
-        callbacks.committed(result);
-        if (current() && (!handles.live?.connected || !result.changed)) {
-          if (target.media_id) shell.filesChanged(target.topic_id);
-          else shell.notebookTagsChanged();
-          stackFeed?.shelf?.refresh();
-        }
-      }).catch(callbacks.refused);
-    },
-  });
-  if (rail) placeRailTagPicker(rail);
-  return true;
-}
-
-function placeRailTagPicker(rail) {
-  dossierTags.root.style.zIndex = String(Math.max(
-    Number(getComputedStyle(dossierTags.root).zIndex) || 0, (Number(getComputedStyle(rail).zIndex) || 0) + 1));
-}
-
 let railNotebook = null;
 function notebookRailMenu() {
   return railNotebook ??= new NotebookRailMenu({
-    tag: tagRailResource,
     loaded: id => openedNotebook(id),
     open: (id, options) => openNotebook(id, options),
     mode: id => notebookViewsOf().get(id),

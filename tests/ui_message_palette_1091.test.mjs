@@ -183,7 +183,7 @@ test('1307 Reader reuses dossier rows, keeps three pin targets distinct and adds
     'floating-window', 'open-tab', 'open-window', 'pin-message', 'Start a new dossier', 'Start a topic from this',
     'File to wiki…', 'layout-wide', 'layout-stacked', 'Quote selection', 'Withdraw question',
     'reader-above', 'reader-below', 'reader-close', 'reader-reply', 'fold'];
-  const excluded = ['Discarded reply drafts', 'keep-dossier', 'mark-done', 'aside', 'trash', 'Tags…', 'pin-dossier', 'pin-cover',
+  const excluded = ['Discarded reply drafts', 'keep-dossier', 'mark-done', 'aside', 'trash', 'pin-dossier', 'pin-cover',
     'Move dossier to a new topic', 'Move to topic…', 'Add to pipeline', 'Mark topic done', 'Archive topic', 'split', 'rename'];
   const labels = { 'pin-message': 'This message' };
   const keys = { 'reader-above': '↑', 'reader-below': '↓', 'reader-close': 'esc', 'reader-reply': '⌘↵', fold: 'x' };
@@ -242,15 +242,15 @@ test('1495 the opening card and dossier palettes offer three ordered pin choices
 });
 
 for (const [label, glyph] of [['Update cover', 'refresh'], ['Ask for a cover', 'coverplus'], ['Open the cover request', 'link']]) {
-  test('1650 dossier presents one labeled cover action before filing and tags: ' + label, t => {
+  test('1650 dossier presents one labeled cover action before filing: ' + label, t => {
     const calls = [];
     const { menu } = opening(t, { label: 'This dossier', items: [
-      item('star', 'Star for me', 'star'), item('Tags…'), item('File to wiki…'),
+      item('star', 'Star for me', 'star'), item('File to wiki…'),
       item('cover-refresh', label, glyph, { act: () => calls.push(label) }),
     ] });
     assert.deepEqual(names(menu.root.querySelector('.palette-marks')), ['Star for me']);
     const rows = menu.root.querySelector('.palette-rows');
-    assert.deepEqual(names(rows), [label, 'File to wiki…', 'Tags…']);
+    assert.deepEqual(names(rows), [label, 'File to wiki…']);
     assert.equal(buttons(rows)[0].textContent, label);
     press(buttons(rows)[0]);
     assert.deepEqual(calls, [label]);
@@ -258,7 +258,7 @@ for (const [label, glyph] of [['Update cover', 'refresh'], ['Ask for a cover', '
 }
 
 test('1650 a pending cover cannot be requested from the dossier menu again', t => {
-  const { menu } = opening(t, { label: 'This dossier', items: [item('Tags…'),
+  const { menu } = opening(t, { label: 'This dossier', items: [
     item('cover-refresh', 'Awaiting Sam’s new cover', 'refresh', { awaiting: true, act: assert.fail })] });
   const row = buttons(menu.root.querySelector('.palette-rows'))[0];
   assert.equal(row.textContent, 'Awaiting Sam’s new cover');

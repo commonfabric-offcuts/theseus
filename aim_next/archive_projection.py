@@ -5,10 +5,9 @@ from __future__ import annotations
 import json
 
 from .contract import Refusal, _page_size
-from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import words
-from .stacks import ARCHIVED_ASIDE, MEMBERS, StackRoots, _dossier_totals, dossier_starred, human_reader, topic_stars
+from .stacks import ARCHIVED_ASIDE, MEMBERS, StackRoots, _dossier_totals, human_reader, topic_stars
 from .topic_reading import unread_delivery, unread_groups
 from .whispers import VISIBLE
 
@@ -58,7 +57,7 @@ def dossier_unread(db, actor, root, groups):
         {"actor": actor, "root": root, "groups": groups}).fetchone()[0]
 
 
-def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
+def archive_page(db, actor, topic, instance, args, *, keep_starred):
     limit = min(_page_size(args), 40)
     tier, rank, tie, seq = _cursor(args)
     roots = StackRoots(db, actor)
@@ -66,17 +65,8 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
     params = {"actor": actor, "topic": topic, "keep_starred": keep_starred,
               "tier": tier, "rank": rank, "tie": tie, "seq": seq, "budget": budget + 1}
     source = "message_acts a INDEXED BY reader_stars JOIN messages m ON m.id=a.message_id"
-    narrowed = ""
-    if tag is None:
-        params["stars"] = json.dumps(list(topic_stars(db, actor, topic, {"roots": roots})))
-        starred = "(a.message_id IN (SELECT value FROM json_each(:stars)))"
-    else:
-        source = TAGGED_ROOTS_SOURCE + " CROSS JOIN message_acts a ON a.message_id=m.id"
-        narrowed = TAGGED_ROOTS_SCOPE
-        params["workspace"], params["tag"] = tag
-        # Only those tagged archives participate in the order. A visible
-        # starred reply still stars its root, just as on the ordinary shelf.
-        starred = dossier_starred("SELECT a.message_id")
+    params["stars"] = json.dumps(list(topic_stars(db, actor, topic, {"roots": roots})))
+    starred = "(a.message_id IN (SELECT value FROM json_each(:stars)))"
     # Keep the other fold out of the candidate budget, cursor and lookahead.
     fold_filter = ""
     if "fold" in args:
@@ -100,7 +90,7 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=a.message_id"
         " WHERE a.owner=:actor AND a.kind='aside' AND a.topic_id=:topic AND m.topic_id=:topic"
         f" AND {ARCHIVED_ASIDE}"
-        " AND " + VISIBLE + narrowed +
+        " AND " + VISIBLE +
         " AND a.revision=(SELECT max(b.revision) FROM message_acts b"
         " WHERE b.message_id=a.message_id AND b.kind='aside' AND b.owner=:actor)"
         " AND coalesce((SELECT json_extract(b.value,'$.trashed') FROM message_acts b"
@@ -151,6 +141,6 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
         cursor = _key(candidates[at - 1])
     page = {"instance_id": instance, "topic_id": topic, "items": items,
             "next_cursor": cursor, "remaining": remaining}
-    if tag is None and not items and cursor is None and args.get("cursor") is None and _trash_known_empty(db, actor, topic):
+    if not items and cursor is None and args.get("cursor") is None and _trash_known_empty(db, actor, topic):
         page["trash_empty"] = True
     return page

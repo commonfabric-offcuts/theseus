@@ -1082,20 +1082,6 @@ export class TopicPins {
     return link;
   }
 
-  // A pin can be the only loaded copy of this cover. Recheck the exact
-  // button's row and its latest root on both sides of the tag-name read.
-  coverFor(id, button) {
-    if (!this.current() || this.abort.signal.aborted) return null;
-    for (const row of this.rows.values()) {
-      if (row.pin.kind !== 'cover' || row.pin.root_id !== id || !row.open || row.host.hidden ||
-          !row.cover?.contains(button) || !row.panel.contains(button)) continue;
-      const root = row.items.get(id);
-      const cover = root && !root.removal && !root.withdrawal && coverOf(root);
-      if (cover) return { topicId: this.topicId, rootId: id, cover };
-    }
-    return null;
-  }
-
   forEachCard(visit) {
     for (const row of this.rows.values()) for (const [id, { card }] of row.nodes) {
       const item = row.items.get(id);

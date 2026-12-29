@@ -814,6 +814,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 db.rollback()
                 hold.released()
                 return json.loads(previous["outcome"])
+            # Former clients may recover an exact receipt above. New attempts
+            # must leave no receipt, reservation, change notification or wake.
+            if kind == "stack.tag" or (kind == "stack.batch" and envelope["args"].get("act") == "stack.tag"):
+                raise Refusal("UNKNOWN_COMMAND", "Personal tags are no longer available", recorded=False)
             self._check_send_reservation(db, actor, envelope, delegated=act)
             if writer is None:
                 self._check_media_reservation(db, actor, envelope)

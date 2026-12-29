@@ -9,7 +9,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [output, engine = 'chromium'] = process.argv.slice(2);
 const before = process.argv.includes('--before'), quick = process.argv.includes('--quick');
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['archive-shelf.mjs', 'archive-controls.mjs', 'dossier-tag-panel.mjs', 'stack-feed.mjs', 'pane-keys.mjs', 'archive-shelf.css', 'rails.css']);
+const build = pencilBuild(['archive-shelf.mjs', 'archive-controls.mjs', 'stack-feed.mjs', 'pane-keys.mjs', 'archive-shelf.css', 'rails.css']);
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
@@ -33,8 +33,6 @@ async function seed(actor, done) {
     args: { topic_id, direction: 'before', limit: 100 } });
   for (const [key, rows] of Object.entries(ids)) for (const id of rows) {
     await act('stack.aside', id, { through: messages.items.find(row => row.id === id).seq, ...(key === 'done' && { done: true }) });
-    await act('stack.tag', id, { name: 'Fieldwork', applied: true });
-    if (rows.length === 1) await act('stack.tag', id, { name: 'Single', applied: true });
   }
   return { topic_id, ids };
 }
@@ -54,13 +52,12 @@ async function check(origin, { topic_id, ids }, width, look) {
   page.on('request', request => {
     if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/api/view') return;
     const { name, args } = request.postDataJSON();
-    if (name === 'dossier_archive' || name === 'dossier_archive_by_tag') reads.push({ name, tag: args.name, fold: args.fold, cursor: args.cursor });
+    if (name === 'dossier_archive') reads.push({ name, fold: args.fold, cursor: args.cursor });
   });
   const activate = button => phone ? button.tap() : button.click();
   const rail = page.locator('#things'), shelf = rail.locator('.archive-shelf');
   const button = key => shelf.locator('[aria-controls="' + (key === 'done' ? 'done' : 'archive') + '-panel"]');
   const rows = key => shelf.locator('[data-fold="' + key + '"] .shelf-dossier');
-  const tag = key => rail.locator('.tag-switch[data-tag-key="' + key + '"]');
   const badge = (key, n) => button(key).locator('.ol-footer-count').filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
   const photo = async name => {
     if (phone && name !== 'failure') {
@@ -73,7 +70,6 @@ async function check(origin, { topic_id, ids }, width, look) {
     await page.locator('body[data-ready=true]').waitFor();
     if (phone) await activate(page.locator('#things-open'));
     await shelf.waitFor();
-    await tag('fieldwork').waitFor();
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
     if (!before) for (const key in ids) await badge(key, ids[key].length);
   };
@@ -93,11 +89,6 @@ async function check(origin, { topic_id, ids }, width, look) {
       assert.equal(await button('done').count(), 0);
       await shelf.locator('.shelf-dossier').nth(23).waitFor({ state: 'attached' });
       assert.ok(reads.some(read => !read.fold));
-      await activate(tag('fieldwork'));
-      await rail.locator('.rail-tag-bar').waitFor();
-      await page.waitForFunction(() => document.querySelector('.tag-switch[data-tag-key=fieldwork]')?.getAttribute('aria-pressed') === 'true');
-      await page.waitForLoadState('networkidle');
-      assert.ok(reads.some(read => read.name === 'dossier_archive_by_tag' && !read.fold));
       return;
     }
     assert.deepEqual(reads, []);
@@ -122,14 +113,8 @@ async function check(origin, { topic_id, ids }, width, look) {
     }
     await shelf.scrollIntoViewIfNeeded();
     await photo('closed');
-    for (const selected of [false, true]) {
+    {
       const start = reads.length;
-      if (selected) {
-        await activate(tag('fieldwork'));
-        await rail.locator('.rail-tag-bar').waitFor();
-        for (const key in ids) await badge(key, ids[key].length);
-        assert.equal(await shelf.locator('.shelf-trash-toggle').isVisible(), false);
-      }
       assert.equal(reads.length, start);
       for (const key of [first, second]) {
         const control = button(key);
@@ -149,57 +134,23 @@ async function check(origin, { topic_id, ids }, width, look) {
           assert.notEqual(hover[0], rest[0]);
           assert.equal(hover[0], expanded[0]);
         }
-        (result.states ??= []).push({ key, selected, rest, hover, expanded });
-        assert.deepEqual(reads.slice(start).map(r => [r.name, r.fold, r.name === 'dossier_archive_by_tag' ? r.tag : null]),
+        (result.states ??= []).push({ key, rest, hover, expanded });
+        assert.deepEqual(reads.slice(start).map(r => [r.name, r.fold]),
           (key === first ? [first] : [first, second]).map(fold =>
-            selected ? ['dossier_archive_by_tag', fold, 'Fieldwork'] : ['dossier_archive', fold, null]));
+            ['dossier_archive', fold]));
         if (key === first) {
           assert.equal(await button(second).getAttribute('aria-expanded'), 'false');
           assert.equal(await rows(second).count(), 0);
-          await photo(selected ? 'tag' : 'single');
+          await photo('single');
         }
       }
       await verifyRows(first);
       assert.equal(await shelf.locator('.ol-footer-count').filter({ hasText: /^0$/ }).count(), 0);
-      await photo(selected ? 'tag-both' : 'both');
+      await photo('both');
       await activate(button(second));
       await verifyRows(first);
       await activate(button(first));
     }
-    if (first === 'done' && (quick || look === 'paper')) {
-      // A rejected tag page must leave the successful Dock count usable.
-      await page.waitForLoadState('networkidle');
-      const start = reads.length;
-      let failed = false;
-      const failList = async route => {
-        if (route.request().postDataJSON()?.name !== 'dossier_topic_tags') return route.continue();
-        const response = await route.fetch();
-        failed = true;
-        await route.fulfill({ response, json: { ...await response.json(), topic_id: 'another-topic' } });
-      };
-      await page.route('**/api/view', failList);
-      const retry = rail.locator('.tag-switch-more', { hasText: 'Retry' });
-      try {
-        await activate(tag('single'));
-        await retry.waitFor();
-        await badge('done', 1);
-        await button('archived').waitFor({ state: 'hidden' });
-        assert.equal(failed, true);
-        await photo('retry');
-      } finally {
-        await page.unroute('**/api/view', failList);
-      }
-      if (phone) await retry.tap();
-      else await retry.press('Enter');
-      await retry.waitFor({ state: 'hidden' });
-      assert.equal(reads.length, start);
-      result.retried = true;
-    } else await activate(tag('single'));
-    await rail.locator('.rail-tag-bar').getByText('1 here', { exact: true }).waitFor();
-    await badge(first, 1);
-    await button(second).waitFor({ state: 'hidden' });
-    assert.equal(await button(second).locator('.ol-footer-count').textContent(), '');
-    await activate(rail.locator('.rail-tag-clear'));
     await badge(second, 24);
     await activate(button(first));
     await verifyRows(first);
@@ -230,7 +181,7 @@ async function checkPages(origin, { topic_id, ids }) {
   page.on('request', request => {
     if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/api/view') return;
     const { name, args } = request.postDataJSON();
-    if (name === 'dossier_archive' || name === 'dossier_archive_by_tag') reads.push({ ...args, view: name });
+    if (name === 'dossier_archive') reads.push({ ...args, view: name });
   });
   try {
     await page.goto(origin + '/?topic=' + topic_id);
@@ -241,11 +192,7 @@ async function checkPages(origin, { topic_id, ids }) {
         window.pagingEvents.push([name, event.key, event.target.getAttribute('aria-label') ?? event.target.className, event.target.id]);
       }, true);
     });
-    for (const tagged of [false, true]) {
-      if (tagged) {
-        await page.locator('.tag-switch[data-tag-key=fieldwork]').click();
-        await page.locator('.rail-tag-bar').getByText('53 here', { exact: true }).waitFor();
-      }
+    for (const direct of [false, true]) {
       await page.waitForLoadState('networkidle');
       const start = reads.length;
       const panel = key => page.locator('.archive-panel[data-fold="' + key + '"]');
@@ -262,9 +209,9 @@ async function checkPages(origin, { topic_id, ids }) {
       for (const key of ['archived', 'done']) {
         const more = panel(key).locator('.archive-shelf-more');
         await more.waitFor();
-        // After a pointer tag choice, Return still belongs to the focused
+        // After a pointer click, Return still belongs to the focused
         // button even when keyboard navigation has not painted its ring.
-        if (tagged) await more.focus();
+        if (direct) await more.focus();
         else {
           await rows(key).nth(23).focus();
           await page.keyboard.press('ArrowDown');
@@ -276,7 +223,7 @@ async function checkPages(origin, { topic_id, ids }) {
         assert.equal(await more.isVisible(), false);
       }
       assert.deepEqual(reads.slice(start).map(r => [r.view, r.fold, Boolean(r.cursor)]),
-        ['done', 'archived', 'archived', 'done'].map((key, i) => [tagged ? 'dossier_archive_by_tag' : 'dossier_archive', key, i >= 2]));
+        ['done', 'archived', 'archived', 'done'].map((key, i) => ['dossier_archive', key, i >= 2]));
       for (const key of ['done', 'archived']) await toggle(key).click();
     }
   } catch (error) {
@@ -291,19 +238,16 @@ async function checkPages(origin, { topic_id, ids }) {
   } finally { await context.close(); }
 }
 
-async function checkTagChanges(origin, actor) {
-  const topic_id = 'survey-changes', name = 'Fieldwork';
+async function checkFoldChanges(origin, actor) {
+  const topic_id = 'survey-changes';
   const send = request => control({ operation_id: 'survey-' + ++operation, sender: actor, topic_id, ...request }).then(committed);
   const post = body => send({ method: 'agent_message', source: 'topic', read: true, body, divergence_reason: 'Separate field note.' });
-  const tag = (message_id, applied) => send({ method: 'stack_act', message_id, kind: 'stack.tag', args: { name, applied } });
   const open = await post('Keep open'), filed = await post('Mark done from the shelf');
   const messages = await control({ method: 'agent_view', actor, name: 'topic_messages',
     args: { topic_id, direction: 'before', limit: 10 } });
   const id = filed.message_id;
   await send({ method: 'stack_act', kind: 'stack.aside', message_id: id,
     args: { through: messages.items.find(row => row.id === id).seq } });
-  await tag(open.message_id, true);
-  await tag(id, true);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   const page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -312,8 +256,6 @@ async function checkTagChanges(origin, actor) {
     await page.goto(origin + '/?topic=' + topic_id);
     const shelf = page.locator('#archive-shelf'), done = shelf.locator('.shelf-topics-done-toggle');
     const archived = shelf.locator('.shelf-archive-toggle'), row = shelf.locator('.shelf-dossier[data-id="' + id + '"]');
-    await page.locator('.tag-switch[data-tag-key=fieldwork]').click();
-    await page.locator('.rail-tag-bar').getByText('2 here', { exact: true }).waitFor();
     await page.locator('#things [data-open-dossier="' + open.message_id + '"]').waitFor();
     await archived.click();
     await row.press('Shift+F10');
@@ -327,13 +269,8 @@ async function checkTagChanges(origin, actor) {
     await done.waitFor({ state: 'hidden' });
     await row.and(page.locator(':focus')).waitFor();
     assert.equal(await archived.locator('.ol-footer-count').textContent(), '1');
-    await tag(id, false);
-    await page.locator('.rail-tag-bar').getByText('1 here', { exact: true }).waitFor();
-    await shelf.waitFor({ state: 'hidden' });
-    assert.equal(await shelf.count(), 1);
-    assert.equal(await page.locator('.tag-switch[data-tag-key=fieldwork]').isVisible(), true);
     assert.deepEqual(errors, []);
-    report.tagChanges = ['mark done', 'undo', 'untag last archived'];
+    report.foldChanges = ['mark done', 'undo'];
   } finally { await context.close(); }
 }
 
@@ -359,7 +296,7 @@ try {
     }
   }
   if (!before && !quick && !changesOnly) await checkPages(origin, await seed(actor, 26));
-  if (!before && !quick) await checkTagChanges(origin, actor);
+  if (!before && !quick) await checkFoldChanges(origin, actor);
 } finally {
   await browser?.close();
   fixture.kill();

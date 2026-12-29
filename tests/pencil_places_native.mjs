@@ -40,9 +40,8 @@ try {
   const nearby = await post('178-local', 't1', 'Spring greenhouse orders');
   const distant = await post('178-distant', 't-178-other', 'Summer greenhouse orders');
   const discarded = await post('178-trash', 't1', 'Old greenhouse plans');
-  for (const [i, id] of [nearby, distant].entries())
-    await act('178-tag-' + i, 'stack.tag', { message_id: id }, { name: 'Seed orders', applied: true }, { tag_revision: 0 });
   await act('178-star', 'message.star', { message_id: nearby }, { starred: true }, { star_revision: 0 });
+  await act('178-far-star', 'message.star', { message_id: distant }, { starred: true }, { star_revision: 0 });
   await act('178-discard', 'stack.trash', { message_id: discarded }, { trashed: true }, { trash_revision: 0 });
 
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -69,7 +68,6 @@ try {
       const input = sheet.locator('#inline-search-query');
       const scope = sheet.locator('#inline-search-scope');
       const status = sheet.locator('#inline-search-status');
-      const tags = sheet.getByRole('group', { name: 'Your tags in Isolated wiring', exact: true });
       const places = sheet.getByRole('group', { name: 'Places', exact: true });
       const choice = text => sheet.getByRole('option', { name: text, exact: true });
       const expectStatus = async message => {
@@ -78,14 +76,15 @@ try {
       };
 
       await input.fill('tag:');
-      const suggested = tags.getByRole('option');
+      const suggested = choice('Starred');
       await suggested.waitFor();
-      assert.equal(await suggested.locator('small').textContent(), '1');
       assert.equal(await places.getByRole('option').count(), 3);
       assert.equal(await input.getAttribute('aria-activedescendant'), await suggested.getAttribute('id'));
       await page.screenshot({ path: join(out, label + '-suggestions.png'), animations: 'disabled' });
 
       await input.press('ArrowDown');
+      assert.equal(await input.getAttribute('aria-activedescendant'), await choice('Archived').getAttribute('id'));
+      await input.press('ArrowUp');
       assert.equal(await input.getAttribute('aria-activedescendant'), await choice('Starred').getAttribute('id'));
       await input.press('Enter');
       await sheet.getByRole('option').filter({ hasText: 'Spring greenhouse orders' }).waitFor();
@@ -110,8 +109,8 @@ try {
 
       await input.fill('tag:');
       await suggested.waitFor();
-      await input.press('Enter');
-      assert.equal(await input.inputValue(), 'tag:"Seed orders"');
+      await activate(suggested);
+      assert.equal(await input.inputValue(), 'tag:starred');
       await sheet.getByRole('option').filter({ hasText: 'Spring greenhouse orders' }).waitFor();
       assert.equal(await sheet.getByRole('option').filter({ hasText: 'Summer greenhouse orders' }).count(), 0);
       await input.press('ArrowUp');
@@ -120,7 +119,7 @@ try {
       const summer = sheet.getByRole('option').filter({ hasText: 'Summer greenhouse orders' });
       await summer.waitFor();
       assert.match(await summer.textContent(), /Another garden.*Summer notes/);
-      assert.equal(await scope.textContent(), 'Everywhere · tagged “Seed orders”');
+      assert.equal(await scope.textContent(), 'Everywhere · Starred');
       assert.equal(calls.at(-1).everywhere, true);
       await page.screenshot({ path: join(out, label + '-everywhere.png'), animations: 'disabled' });
       await input.fill('tag:');

@@ -8,7 +8,6 @@ import { routeHref } from './topic-navigation.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { stackActEnvelope } from './stack-feed.mjs';
 import { archiveReadConfirmed } from './archive-new.mjs';
-import { railTileTagChoice } from './dossier-tag-picker.mjs';
 
 const still = current => { if (!current()) throw Error('The page changed. Open the file menu again.'); };
 export const imageAddress = (image, origin = null) => origin
@@ -249,7 +248,6 @@ export class ImageRailMenu {
           address: () => inline ? imageAddress(image) : placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }),
           notice: words => this.notice(words) }),
         ...(star ? [pictureStarItem(rail.doc, handles, star, active, words => this.notice(words))] : []),
-        ...railTileTagChoice(row, () => perform(() => handles.tagRailResource?.(row, anchor))),
         ...(plan ? [this.archive.item(handles, plan, active, (words, undo) => this.notice(words, undo))] : []),
       ];
       this.menu = openMessageMenu({ anchor, at, label, items, sheet: true,

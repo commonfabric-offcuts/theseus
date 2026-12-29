@@ -2,7 +2,6 @@ import { outsideMark } from './outside-agent.mjs';
 import { coverWithChoices, currentQuestionCover } from './question-state.mjs';
 import { prepareCoverVisuals } from './cover-visuals.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
-import { coverExampleControl } from './cover-example.mjs';
 import { drawCoverAsk } from './cover-ask.mjs';
 import { drawCoverActions, runReplyKey } from './cover-actions.mjs';
 import { drawSettledEntries, refreshSettledCredit } from './cover-settled.mjs';
@@ -390,14 +389,6 @@ function coverFooter(doc, cover, context, previous) {
     footer.refresh = refreshControl(doc, cover, context);
     if (footer.refresh) footer.meta.append(footer.refresh);
     footer.refreshKey = refreshKey;
-  }
-  const useExample = context.viewer && context.viewer === cover.owner && context.rootId && coverActions?.useExample;
-  if (useExample && !footer.example) {
-    footer.example = coverExampleControl(doc, context, useExample);
-    footer.links.append(footer.example);
-  } else if (!useExample && footer.example) {
-    footer.example.remove();
-    footer.example = null;
   }
   return footer;
 }

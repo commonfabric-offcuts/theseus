@@ -4,7 +4,7 @@ import { COVER_REQUEST_KEY } from './stack-menu-items.mjs';
 const keyOf=item=>item.key??item.label;
 const pressed=new Set(['Unstar','Mark read','Bring back']);
 const keyItems=new Set(['fold','fold-stack','open-stack','level','move-up','move-down','join-up','join-down','undo','reset','moves']);
-const rowOrder=['Copy text','Ask for update','cover-refresh','Edit','Tags…','pin-dossier','pin-cover','pin-message','Start a topic from this','Start a new dossier','Add to pipeline','Move dossier to a new topic','Move to topic…','Withdraw question','Show full message','split'];
+const rowOrder=['Copy text','Ask for update','cover-refresh','Edit','pin-dossier','pin-cover','pin-message','Start a topic from this','Start a new dossier','Add to pipeline','Move dossier to a new topic','Move to topic…','Withdraw question','Show full message','split'];
 const families=[['fold',['fold','fold-stack','open-stack','level']],['move',['move-up','move-down']],['join',['join-up','join-down']],['',['undo','reset','moves']]];
 const short={reset:'reset place',moves:'move or join…'};
 
@@ -78,7 +78,7 @@ function dossierPaletteParts(items, showRename) {
     sections: [
       groupRows(pick(['floating-window', 'open-tab', 'open-window']), [open]),
       pick(['dossier-view', 'Snooze', 'keep-dossier', 'mark-done', 'aside', 'trash']),
-      groupRows(pick([COVER_REQUEST_KEY, 'File to wiki…', 'Tags…', ...pin.choices.keys(), ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
+      groupRows(pick([COVER_REQUEST_KEY, 'File to wiki…', ...pin.choices.keys(), ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
         ...(showRename ? ['rename'] : [])]), [pin, quote, move]),
       [...items.filter(item => keyItems.has(keyOf(item)) && item.description !== undefined), ...pick(['select'])],
     ],

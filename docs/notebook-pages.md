@@ -305,31 +305,3 @@ restores it with another revision. A deleted page leaves listings and the
 reader's starred outline, while its immutable history, personal stars and
 private writing remain. Exact old source/attachment links report deletion
 until restored. See [Notebook Cards](decks.md) for menu behavior.
-
-## Personal tags in a topic Notebook
-
-A person who can read a topic Notebook can set or clear their own page tags.
-Use **Tags…** in a page row's menu or press Alt+T with the row focused.
-The row shows up to two names beneath its first words, then the number of
-additional tags. The picker shows every applied name and supports selecting
-several without opening the page.
-Send `stack.tag` with `target: {page_id, topic_id}`, `args: {name, applied}`
-and the expected `tag_revision`. Revision zero means no previous assignment
-for that name. To read a previously cleared revision, use `dossier_tag_names`
-with `workspace_id`, `topic_id`, `page_id` and the name as `prefix`.
-
-The existing `memory_items` read carries each person's `tags` on topic pages.
-Each mark has its normalized `key`, display `name` and `tag_revision`.
-Core emits the actor-scoped `memory_tags` change keyed by topic. The Things
-rail already refreshes its current reads on Live commits. Agents receive no
-marks or tag revisions.
-
-Deleting a page rests its tags. Restoring it wakes tags for readers who can
-still open it. Tags are personal, so a copy has no inherited assignments.
-Undoing the copy rests any tags added to the copy after it was made.
-
-A page moved to another topic in the same outcome carries its tags to that
-topic. Each tag is visible only while its reader can open the destination
-Notebook. Moving to an outcome Notebook or to a different outcome rests the
-original assignments in their own outcome. Returning to an eligible topic
-there wakes them. Move Undo uses the same rules at the restored location.

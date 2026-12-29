@@ -27,7 +27,7 @@ function bounds(home) {
     summary: find('.knowledge-summary').textContent,
     search: rect('.knowledge-search-field'), shelf: rect('.topic-wiki-grid'),
     shadow: css('.topic-wiki-grid').boxShadow, facts: rect('.knowledge-all-facts'),
-    materials: rect('.knowledge-materials'), tags: find('#outcome-knowledge-tags') && rect('#outcome-knowledge-tags'),
+    materials: rect('.knowledge-materials'),
     widths: tiles.map(tile => tile.getBoundingClientRect().width),
     height: Math.min(...tiles.map(tile => tile.getBoundingClientRect().height)),
     lines: Math.max(...labels.map(label => label.getBoundingClientRect().height / parseFloat(getComputedStyle(label).lineHeight))),
@@ -166,7 +166,6 @@ try {
         assert.match(layout.summary, outcome ? /^3 facts · 4 wikis$/ : /^3 facts · 3 wikis$/);
         assert.ok(layout.search.bottom <= layout.shelf.top && layout.shelf.bottom <= layout.materials.top);
         assert.ok(layout.materials.bottom <= layout.facts.top + 1);
-        if (outcome) assert.ok(layout.facts.bottom <= layout.tags.top && layout.tags.height > 0);
         assert.match(layout.shadow, /inset/);
         assert.ok(layout.borders.every(value => value === '0px'), JSON.stringify(layout.borders));
         assert.ok(layout.height >= 44 && Math.min(...layout.widths) >= 44 && layout.lines <= 2.1 && layout.overflow <= 0);
@@ -190,7 +189,6 @@ try {
           else await facts.press('Enter');
           const back = home.getByRole('button', { name: '‹ Knowledge' });
           await back.waitFor();
-          if (outcome) assert.equal(await home.locator('#outcome-knowledge-tags').isVisible(), false);
           await back.click();
           assert.ok(await facts.evaluate(el => el === document.activeElement));
         }

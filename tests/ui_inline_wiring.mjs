@@ -324,7 +324,6 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
       problems: null, releases: [], relevant_versions: { checks: 0, workspace: 1 } };
     // An outcome that homes and uses no skill or tool, as Core answers for one (docs/skills-and-tools.md).
     if (name === 'tools') return { instance_id: 'fixture', workspace_id: args.workspace_id, own: [], used: [], offer: [], reader_may_use: false };
-    if (name === 'dossier_tag_names') return { instance_id: 'fixture', workspace_id: args.workspace_id, items: [], next_cursor: null };
     return { instance_id: 'fixture', items: [], next_cursor: null };
   }, command: async envelope => {
     calls.push({ kind: envelope.kind, envelope });

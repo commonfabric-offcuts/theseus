@@ -28,30 +28,25 @@ try {
   const send = (kind, target, args, revision) => commit(api.command({ v: 1, instance_id,
     operation_id: 'rail-resource-' + ++sequence, kind, target, args,
     expected: { authority: { authority_id, authority_epoch }, ...revision } }));
-  const tag = (target, name = 'Field kit') => send('stack.tag', target, { name, applied: true }, { tag_revision: 0 });
   for (const [id, title] of [['field-kit', 'Field kit notes'], ['survey-log', 'Unrelated survey log']]) {
     await commit(control({ method: 'agent_page', operation_id: 'create-' + id, topic_id: 't1',
       item_id: id, title, body: 'Weather and survey observations.' }));
   }
-  await tag({ topic_id: 't1', page_id: 'field-kit' });
-  await tag({ topic_id: 't1', page_id: 'survey-log' }, 'Notebook only');
   const saved = 'https://field-guide.test/route';
-  const guide = await send('workspace.link_set', { workspace_id: 'w1' },
+  await send('workspace.link_set', { workspace_id: 'w1' },
     { url: saved, title: 'Field guide', removed: false }, { link_revision: 0 });
-  await tag({ workspace_id: 'w1', link_seq: guide.link.seq });
   const loose = 'https://field-guide.test/preview/loose';
   const files = [];
   for (let start = 0; start < 27; start += 3) {
-    const id = 'tagged-rail-files-' + start;
+    const id = 'paged-rail-files-' + start;
     const names = Array.from({ length: 3 }, (_, offset) => 'Survey sheet ' + (start + offset) + '.png');
     await commit(control({ method: 'agent_message', source: 'topic', sender: 'person', operation_id: id,
       divergence_reason: 'Independent field packet.', topic_id: 't1', read: true,
       body: start === 24 ? '[Loose preview](' + loose + ')' : 'Field packet ' + start,
       attachments: names.map(name => ({ name, png: [70, 40] })) }));
-    for (let offset = 0; offset < names.length && start + offset < 26; offset++) {
+    for (let offset = 0; offset < names.length; offset++) {
       const media = id + '-media-' + offset;
       files.push(media);
-      await tag({ media_id: media, topic_id: 't1' });
     }
   }
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -72,73 +67,74 @@ try {
       const activate = item => phone ? item.tap() : item.click();
       await page.goto(origin + '/?topic=t1');
       await page.locator('body[data-ready=true]').waitFor();
-      if (phone) await activate(page.locator('#things-open'));
-      const rail = page.locator('#things'), bar = rail.locator('.rail-tag-bar');
-      const note = rail.locator('details[data-key=notebook]'), images = rail.locator('details[data-key=images]');
-      const links = rail.locator('details[data-key=previews]');
-      const tiles = images.locator('[data-rail-image]'), more = images.locator('.things-more');
-      const field = rail.locator('.tag-switch[data-tag-key="field kit"]');
-      const notebookOnly = rail.locator('.tag-switch[data-tag-key="notebook only"]');
-      await field.waitFor();
       const start = info.reads.length;
-      await activate(field);
-      await bar.getByText('28 here', { exact: true }).waitFor();
+      // Model a file window with older messages, retaining the real carrier cursor and items.
+      await page.route('**/api/view', async route => {
+        const read = route.request().postDataJSON();
+        if (read.name !== 'topic_files' || read.args.cursor) return route.fallback();
+        const response = await route.fetch(), body = await response.json();
+        assert.equal(body.total, 27);
+        assert.equal(body.items.length, 24);
+        assert.ok(body.next_cursor);
+        const { total, ...window } = body;
+        return route.fulfill({ response, json: { ...window, total_at_least: total } });
+      });
+      await activate(page.getByRole('tab', { name: /^Knowledge/ }));
+      const rail = page.locator('.topic-knowledge-home'), note = rail.locator('.knowledge-grid');
+      const links = note, tiles = note.locator('[data-rail-image]');
+      const more = rail.getByRole('button', { name: 'Show more files', exact: true });
+      await activate(rail.locator('.knowledge-resource-more'));
       await note.locator('[data-page-id=field-kit]').waitFor();
       await links.locator('[data-outcome-link="' + saved + '"]').waitFor();
       await tiles.nth(23).waitFor();
       assert.equal(await tiles.count(), 24);
-      assert.equal(await note.locator('[data-page-id=survey-log]').count(), 0);
-      assert.equal(await links.locator('[data-outcome-link="' + loose + '"]').count(), 0);
-      await note.scrollIntoViewIfNeeded();
+      await note.locator('[data-page-id=survey-log]').waitFor();
+      await links.locator('[data-outcome-link="' + loose + '"]').waitFor();
       await page.screenshot({ path: join(output, label + '-resources.png'), animations: 'disabled' });
       await more.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(output, label + '-more-files.png'), animations: 'disabled' });
-      const failTaggedLinks = async route => {
-        if (route.request().postDataJSON()?.name === 'topic_links_by_tag')
+      const failLinks = async route => {
+        if (route.request().postDataJSON()?.name === 'workspace_links')
           return route.fulfill({ json: { instance_id, error: { code: 'INTERNAL', message: 'Fixture Links error', retryable: false } } });
         return route.fallback();
       };
-      await page.route('**/api/view', failTaggedLinks);
+      await page.route('**/api/view', failLinks);
       await more.focus();
       await page.keyboard.press('Space');
-      await tiles.nth(25).waitFor();
+      await tiles.nth(26).waitFor();
       assert.deepEqual((await tiles.evaluateAll(nodes => nodes.map(node => node.dataset.railImage))).sort(), [...files].sort());
       await page.waitForFunction(() => document.activeElement?.hasAttribute('data-rail-image'));
-      assert.equal(await more.count(), 0);
+      assert.equal(await more.isVisible(), false);
       await rail.getByText('Some of this could not be read just now; what shows is what was read last.').waitFor();
       assert.equal(await links.locator('[data-outcome-link="' + saved + '"]').isVisible(), true);
-      assert.equal(await links.getByText('Nothing here tagged “Field kit”').count(), 0);
-      await page.unroute('**/api/view', failTaggedLinks);
+      await page.unroute('**/api/view', failLinks);
       await links.locator('[data-outcome-link="' + saved + '"]').scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(output, label + '-links.png'), animations: 'disabled' });
       const reads = info.reads.slice(start);
-      assert.ok(reads.some(read => read?.name === 'topic_files_by_tag' && Array.isArray(read.args.cursor)));
-      for (const name of ['topic_pages_by_tag', 'topic_files_by_tag', 'topic_links_by_tag'])
-        assert.ok(reads.some(read => read?.name === name), name);
-      const first = reads.findIndex(read => read?.name === 'topic_pages_by_tag');
-      assert.equal(reads.slice(first).some(read => ['memory_items', 'topic_images', 'workspace_links'].includes(read?.name)), false);
-      const pencil = links.getByRole('button', { name: 'Add link', exact: true });
-      const form = links.getByRole('form', { name: 'Save outcome link' });
+      assert.ok(reads.some(read => read?.name === 'topic_files' && Array.isArray(read.args.cursor)));
+      assert.equal(reads.some(read => read.name.endsWith('_by_tag')), false);
+      const addLink = async () => {
+        await activate(rail.locator('.knowledge-add'));
+        await activate(page.getByRole('menuitem', { name: 'Add link', exact: true }));
+      };
+      const form = rail.getByRole('form', { name: 'Save outcome link' });
       const url = form.getByRole('textbox', { name: 'Link URL' });
       const title = form.getByRole('textbox', { name: 'Link title' });
       const draftUrl = 'https://field-guide.test/draft';
       const draftTitle = 'Survey route draft';
-      await activate(pencil);
+      await addLink();
       await url.fill(draftUrl);
       await title.fill(draftTitle);
-      await activate(notebookOnly);
-      await bar.getByText('1 here', { exact: true }).waitFor();
-      await note.locator('[data-page-id=survey-log]').waitFor();
-      for (const section of [images, links]) await section.getByText('Nothing here tagged “Notebook only”').waitFor();
+      await activate(form.getByRole('button', { name: 'Cancel' }));
       await form.waitFor({ state: 'hidden' });
-      await activate(pencil);
-      assert.equal(await url.inputValue(), draftUrl, 'changing tags keeps the new Link address');
-      assert.equal(await title.inputValue(), draftTitle, 'changing tags keeps the new Link title');
-      await activate(bar.getByRole('button', { name: 'Clear tag', exact: true }));
+      await addLink();
+      assert.equal(await url.inputValue(), draftUrl, 'closing the form keeps the new Link address');
+      assert.equal(await title.inputValue(), draftTitle, 'closing the form keeps the new Link title');
+      await title.press('Escape');
       await form.waitFor({ state: 'hidden' });
-      await activate(pencil);
-      assert.equal(await url.inputValue(), draftUrl, 'clearing the tag keeps the address');
-      assert.equal(await title.inputValue(), draftTitle, 'clearing the tag keeps the title');
+      await addLink();
+      assert.equal(await url.inputValue(), draftUrl, 'Escape keeps the address');
+      assert.equal(await title.inputValue(), draftTitle, 'Escape keeps the title');
       await activate(form.getByRole('button', { name: 'Cancel' }));
       assert.equal(await links.locator('[data-outcome-link="' + draftUrl + '"]').count(), 0);
       assert.deepEqual(info.errors, []);

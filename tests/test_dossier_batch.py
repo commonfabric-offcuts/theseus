@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from unittest.mock import patch
 
 from test_stacks import StackCase
@@ -16,10 +15,6 @@ class DossierBatchTest(StackCase):
 
     def star_target(self, message, revision=0, fold_revision=0, stars=None):
         return self.target(message, revision, fold_revision=fold_revision, stars=stars or {})
-
-    def tag(self, message, name, applied=True, revision=0):
-        return self.committed(self.command("stack.tag", {"name": name, "applied": applied},
-                                           {"message_id": message}, {"tag_revision": revision}))
 
     def changes_since(self, checkpoint):
         return self.sql("SELECT scope_kind,scope_id,resource_id,version FROM changes "
@@ -68,8 +63,7 @@ class DossierBatchTest(StackCase):
         targets = [self.star_target(first, fold_revision=1), self.star_target(second)]
         with patch.object(self.store, "_refresh_dossier_tags", wraps=self.store._refresh_dossier_tags) as refresh:
             receipt = self.batch("message.star", targets, starred=True, op="batch-retry")
-            refresh.assert_called_once()
-            self.assertEqual(refresh.call_args.args[1], [first, second])
+            refresh.assert_not_called()
         result = self.committed(receipt)
         star, fold = result["changes"][0]["acts"]
         self.assertEqual(star, {"message_id": first, "kind": "message.star", "previous": {"starred": False},
@@ -144,48 +138,6 @@ class DossierBatchTest(StackCase):
         self.assertEqual(self.changes_since(before), [])
         self.refusals(self.batch("message.star", [self.star_target(private), self.star_target(valid)],
                                  starred=True, actor="agent-a"), [(private, "FORBIDDEN")])
-
-    def test_tag_counts_and_cleared_revision_commit_together(self):
-        existing, cleared, fresh, trash = (self.post() for _ in range(4))
-        self.tag(existing, "Work")
-        self.tag(cleared, "WORK")
-        self.tag(cleared, "work", False, 1)
-        self.committed(self.command("stack.trash", {"trashed": True}, {"message_id": trash}, {"trash_revision": 0}))
-        self.refusals(self.batch("stack.tag", [self.target(fresh), self.target(trash), self.target(cleared)],
-                                 name="work", applied=True), [(trash, "DOSSIER_UNAVAILABLE"), (cleared, "REVISION_CONFLICT")])
-        self.refusals(self.batch("stack.tag", [self.target(fresh)], name="work", applied=True, actor="agent-a"),
-                      [(fresh, "FORBIDDEN")])
-        self.assertEqual(self.sql("SELECT name,dossier_count,holding_count FROM tag_names"), [("Work", 1, 1)])
-        before = self.checkpoint()
-        results = self.committed(self.batch("stack.tag", [self.target(existing, 1), self.target(cleared, 2), self.target(fresh)],
-                                            name="  woRK ", applied=True))
-        self.assertEqual(results["unchanged"], [existing])
-        self.assertEqual(self.sql("SELECT name,dossier_count,holding_count FROM tag_names"), [("Work", 3, 3)])
-        self.assertEqual(results["changes"][0]["acts"][0], {
-            "message_id": cleared, "kind": "stack.tag", "previous": {"state": "cleared"}, "key": "work",
-            "name": "Work", "before_revision": 2, "after_revision": 3})
-        self.assertEqual(self.changes_since(before), [("actor", "owner", "t1", results["acts_version"])])
-        self.committed(self.batch("stack.tag", [self.target(existing, 1), self.target(fresh, 1)], name="WORK", applied=False))
-        self.assertEqual(self.sql("SELECT name,dossier_count,holding_count FROM tag_names"), [("Work", 1, 1)])
-
-    def test_both_tag_limits_refuse_in_the_same_snapshot(self):
-        full, spare = self.post(), self.post()
-        for index in range(20):
-            self.tag(full, "Tag %02d" % index)
-        names = ["tag-%03d" % index for index in range(980)]
-        holders = [self.post() for _ in range(49)]
-        with sqlite3.connect(self.path) as db:
-            db.executemany("INSERT INTO tag_names(actor_id,workspace_id,name_key,name,dossier_count,holding_count,used_ms) "
-                           "VALUES ('owner','w1',?,?,1,1,0)", [(name, name) for name in names])
-            db.executemany("INSERT INTO target_tags SELECT 'owner','w1',?,'dossier',id,'t1',seq,'applied',1,0,NULL "
-                           "FROM messages WHERE id=?", [(name, holders[index // 20]) for index, name in enumerate(names)])
-        targets = [self.target(full), self.target(spare)]
-        self.refusals(self.batch("stack.tag", targets, name="New one", applied=True),
-                      [(full, "DOSSIER_TAG_LIMIT"), (spare, "OUTCOME_TAG_LIMIT")])
-        self.assertEqual(self.sql("SELECT count(*) FROM target_tags")[0][0], 1000)
-        result = self.committed(self.batch("stack.tag", [self.target(full, 1), self.target(spare)],
-                                           name="TAG 01", applied=True))
-        self.assertEqual(result["unchanged"], [full])
 
     def test_archive_records_exact_order_and_preserves_the_observed_boundary(self):
         first, second = self.post(), self.post()
@@ -279,7 +231,7 @@ class DossierBatchTest(StackCase):
         result = self.committed(self.batch("message.star", targets[:100], starred=True))
         self.assertEqual(len(result["changes"]), 100)
         self.committed(end("completed"))
-        self.committed(self.batch("stack.tag", [self.target(roots[0])], name="After the end", applied=True))
+        self.committed(self.batch("message.star", targets[100:], starred=True))
         self.committed(end("open"))
         self.committed(self.command("outcome.kind_set", {"kind": "reach"}, {"workspace_id": "w1"},
                                     {"workspace_revision": version()}))

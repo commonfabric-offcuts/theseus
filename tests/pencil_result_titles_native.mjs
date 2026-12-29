@@ -24,23 +24,21 @@ try {
   const authority = { authority_id, authority_epoch };
   let sequence = 0;
   const commit = async (kind, message_id, args, expected) => {
-    const result = await api.command({ v: 1, instance_id: facts.instance_id, operation_id: 'result-tag-' + ++sequence,
+    const result = await api.command({ v: 1, instance_id: facts.instance_id, operation_id: 'result-title-' + ++sequence,
       kind, target: { message_id }, args, expected: { authority, ...expected } });
     assert.equal(result.status, 'committed', JSON.stringify(result));
   };
   const topic = 't1';
-  const post = async (title, body, tags = []) => {
+  const post = async (title, body) => {
     const result = await control({ method: 'agent_message', operation_id: 'search-result-' + ++sequence, topic_id: topic,
       sender: facts.actor, source: 'topic', body, divergence_reason: 'Independent fixture dossier.' });
     assert.equal(result.status, 'committed', JSON.stringify(result));
     const id = result.result.message_id;
     await commit('stack.name', id, { name: title }, { name_revision: 0 });
-    for (const name of tags) await commit('stack.tag', id, { name, applied: true }, { tag_revision: 0 });
     return id;
   };
-  const inspection = await post('Greenhouse inspection', 'The greenhouse glass is ready for inspection.',
-    ['Summer', 'Inspection', 'Glass panes']);
-  await post('Greenhouse supply check', 'The greenhouse supplies need a count.', ['Planning']);
+  const inspection = await post('Greenhouse inspection', 'The greenhouse glass is ready for inspection.');
+  await post('Greenhouse supply check', 'The greenhouse supplies need a count.');
   await post('Greenhouse schedule', 'The greenhouse visit is on Friday.');
 
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -69,32 +67,18 @@ try {
       await input.fill('greenhouse');
       const options = sheet.getByRole('group', { name: /^Dossiers/ }).getByRole('option');
       const result = title => options.filter({ has: page.locator('strong', { hasText: title }) });
-      const tagged = result('Greenhouse inspection');
-      await tagged.waitFor();
+      const firstMatch = result('Greenhouse inspection');
+      await firstMatch.waitFor();
       assert.equal(await options.count(), 3);
-      const line = tagged.locator('.pencil-search-tagged-title');
-      const tags = line.locator('.pencil-search-tags');
+      const line = firstMatch;
       assert.equal(await line.locator('strong').textContent(), 'Greenhouse inspection');
-      assert.equal(await tags.locator('svg[data-glyph=tag][aria-hidden=true]').count(), 1);
-      assert.equal(await tags.locator('span').first().textContent(), 'Glass panes, Inspection');
-      assert.equal(await tags.locator('[aria-label="1 more tag"]').textContent(), '+1');
-      assert.equal(await result('Greenhouse supply check').locator('.pencil-search-tags span').textContent(), 'Planning');
-      assert.equal(await result('Greenhouse schedule').locator('.pencil-search-tags').count(), 0);
-      const geometry = await line.evaluate(row => {
-        const [title, tags] = row.children;
-        return { title: title.getBoundingClientRect().right, tags: tags.getBoundingClientRect().left,
-          tagEnd: tags.getBoundingClientRect().right, rowEnd: row.getBoundingClientRect().right,
-          color: getComputedStyle(tags).color, ink: getComputedStyle(title).color };
-      });
-      assert.ok(geometry.tags >= geometry.title && geometry.tagEnd <= geometry.rowEnd + 1, JSON.stringify(geometry));
-      assert.notEqual(geometry.color, geometry.ink);
       assert.deepEqual(searches, ['greenhouse']);
       if (!phone) await page.mouse.move(0, 0);
-      await page.screenshot({ path: join(output, label + '-search-tags.png') });
-      await activate(tagged);
+      await page.screenshot({ path: join(output, label + '-search-titles.png') });
+      await activate(firstMatch);
       await page.waitForFunction(id => document.activeElement?.dataset.id === id, inspection);
       assert.deepEqual(pageErrors, []);
-      report.cases.push({ width, colorScheme, served, geometry });
+      report.cases.push({ width, colorScheme, served });
     } finally {
       await context.close();
     }

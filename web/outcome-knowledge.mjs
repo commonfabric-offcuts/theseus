@@ -1,8 +1,7 @@
-import { OutcomeTags } from './outcome-tags.mjs';
 import { readFailure } from './freshness.mjs';
 
 export class OutcomeKnowledgeSections {
-  constructor(owner, { makePage, openPage, openTag }) {
+  constructor(owner, { makePage, openPage }) {
     Object.assign(this, { owner, openPage });
     this.workspace = owner.topic.workspace_id;
     const heading = owner.node('div', 'rail-heading');
@@ -15,15 +14,6 @@ export class OutcomeKnowledgeSections {
     this.retry = owner.button('Try again', () => this.loadPages(), 'knowledge-link');
     this.retry.hidden = true;
     owner.resourceStatus.append(this.status, this.retry);
-    if (openTag) this.tags = new OutcomeTags({
-      host: owner.home, anchor: null, id: 'outcome-knowledge-tags', open: openTag, current: () => owner.active(),
-      read: async (cursor, current) => {
-        const answer = await owner.view('dossier_tag_names', { workspace_id: this.workspace, ...(cursor ? { cursor } : {}) }, current);
-        if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items))
-          throw Error('The outcome tags could not be read.');
-        return answer;
-      },
-    });
     this.items = [];
   }
 
@@ -84,6 +74,5 @@ export class OutcomeKnowledgeSections {
 
   dispose() {
     this.stopWatching?.();
-    this.tags?.clear();
   }
 }

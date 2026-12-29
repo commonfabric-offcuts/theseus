@@ -45,7 +45,7 @@ import { coordinationStack } from './coordination-stacks.mjs';
 import { carriesNode, carriesOf } from './marks.mjs';
 import { coverKey, coverSheet, paintCoverPills } from './dossier-cover.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
-import { glyph, showGlyph, tagMark } from './glyphs.mjs';
+import { glyph, showGlyph } from './glyphs.mjs';
 import { cardRevisionTime, makeDossierEditEcho, placeDossierEditEcho } from './edit-echo.mjs';
 import { coverRefreshTool, coverRequestError, firstCoverTarget, refreshLine } from './cover-refresh.mjs';
 import { coverRevisionLabels, drawCoverRevision } from './cover-revision-detail.mjs';
@@ -1731,30 +1731,6 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   state.on?.starAvailability?.(star, dossierOf(stack));
   const newHead = forYou === null && (checking?.kind === 'head' || (!checking && head.headNew))
     ? newMark('stack-new', checking ? '✓' : 'New') : null;
-  const tags = original ? stack.head.acts?.tags : null;
-  const tagLine = tags?.length ? piece('tags', () => element(doc, 'span', 'stack-tags')) : null;
-  if (tagLine) {
-    const mark = piece('tag-mark', () => tagMark(doc, { class: 'stack-tag-mark', role: 'img', 'aria-label': 'Tags' }));
-    const labels = [mark];
-    for (const [index, { name }] of tags.slice(0, 2).entries()) {
-      if (index > 0) {
-        const comma = piece('tag-comma', () => element(doc, 'span', 'stack-tag-comma'));
-        detailText(comma, ', ');
-        labels.push(comma);
-      }
-      const label = piece('tag-' + index, () => element(doc, 'span', 'stack-tag'));
-      detailText(label, name);
-      labels.push(label);
-    }
-    if (tags.length > 2) {
-      const hidden = tags.length - 2;
-      const more = piece('tags-more', () => element(doc, 'span', 'stack-tags-more'));
-      detailText(more, `+${hidden}`);
-      more.setAttribute('aria-label', `${hidden} more ${hidden === 1 ? 'tag' : 'tags'}`);
-      labels.push(more);
-    }
-    detailChildren(tagLine, labels);
-  }
   const hide = open ? piece('hide', () => act('hide', 'stack-hide')) : null;
   if (hide) detailText(hide, hasRecord ? 'Close dossier' : 'Show latest and unread replies');
   const titleLine = piece('title-line', () => element(doc, 'span', 'stack-tab-title'));
@@ -1766,7 +1742,7 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   detailChildren(detailLine, [
     who,
     ...(carried ? [carried] : []),
-    ...[minted, newHead, star, closed, meta, tagLine, removal, update].filter(Boolean),
+    ...[minted, newHead, star, closed, meta, removal, update].filter(Boolean),
   ]);
   detailChildren(row, [titleLine, detailLine, hide].filter(Boolean));
   row.dataset.renaming = String(state.renaming === stack.id);

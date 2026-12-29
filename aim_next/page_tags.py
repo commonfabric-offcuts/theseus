@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from .contract import READABLE, Refusal, _identifier, _revision
+from .contract import READABLE
 from .delivery import _now_ms
-from .dossier_tags import MAX_TAGS, _act_version, _tag_name, change_tag_counts
+from .dossier_tags import _act_version, change_tag_counts
 
 
 PAGE_TAG_UP = [
@@ -13,65 +13,8 @@ PAGE_TAG_DOWN = ("DROP INDEX resource_page_marks",)
 # Earlier writers cannot settle these assignments when a page becomes hidden.
 PAGE_TAG_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM resource_tags WHERE target_kind='page')"
 
-PAGE_MARKS = """, (SELECT json_group_array(json_object('key',g.name_key,'name',g.name,'tag_revision',g.revision))
- FROM (SELECT r.name_key,n.name,r.revision FROM resource_tags r INDEXED BY resource_page_marks
-       JOIN tag_names n USING (actor_id,workspace_id,name_key)
-       WHERE r.target_kind='page' AND r.state='applied' AND r.target_id=i.id
-         AND r.actor_id=:actor AND r.topic_id=:scope ORDER BY r.name_key) g) AS tag_marks"""
-
 
 class PageTags:
-    def _tag_page(self, db, actor, topic_id, page_id):
-        topic = self._topic(db, actor, topic_id)
-        page = db.execute("SELECT i.id,i.seq,r.deleted FROM memory_items i JOIN memory_revisions r "
-                          "ON r.item_id=i.id AND r.revision=i.current_revision "
-                          "WHERE i.id=? AND i.scope_kind='topic' AND i.scope_id=?",
-                          (_identifier(page_id, "page_id"), topic_id)).fetchone()
-        if page is None:
-            raise Refusal("FORBIDDEN", "No readable Notebook page in this topic")
-        if page["deleted"]:
-            raise Refusal("PAGE_DELETED", "Put the Notebook page back before changing its tags")
-        return page, topic
-
-    def _command_page_tag(self, db, actor, envelope):
-        target, args = envelope["target"], envelope["args"]
-        page, topic = self._tag_page(db, actor, target["topic_id"], target["page_id"])
-        name, key = _tag_name(args["name"])
-        page_id, topic_id, workspace = page["id"], topic["id"], topic["workspace_id"]
-        current_name = self._dossier_tag_name(db, actor, workspace, key)
-        prior = db.execute("SELECT state,revision FROM resource_tags WHERE target_kind='page' AND target_id=? "
-                           "AND file_topic_id='' AND actor_id=? AND workspace_id=? AND name_key=?",
-                           (page_id, actor, workspace, key)).fetchone()
-        state, revision = prior if prior else ("cleared", 0)
-        _revision(envelope["expected"], "tag_revision", revision)
-        wanted = "applied" if args["applied"] else "cleared"
-        result = dict(page_id=page_id, topic_id=topic_id, key=key, applied=args["applied"],
-                      name=current_name["name"] if current_name else name)
-        if wanted == state:
-            return dict(result, tag_revision=revision, changed=False), []
-        if wanted == "applied":
-            if limit := self._dossier_tag_name_limit(db, actor, workspace, current_name):
-                raise limit
-            if state == "cleared" and db.execute(
-                "SELECT count(*) FROM resource_tags WHERE target_kind='page' AND target_id=? AND file_topic_id='' "
-                "AND actor_id=? AND workspace_id=? AND state!='cleared'", (page_id, actor, workspace),
-            ).fetchone()[0] >= MAX_TAGS:
-                raise Refusal("PAGE_TAG_LIMIT", "A Notebook page holds up to 20 tags. Remove one to add another.")
-
-        now = _now_ms()
-        if wanted == "applied":
-            db.execute("INSERT INTO tag_names(actor_id,workspace_id,name_key,name,dossier_count,holding_count,used_ms) "
-                       "VALUES (?,?,?,?,0,0,?) ON CONFLICT DO NOTHING", (actor, workspace, key, name, now))
-        db.execute("INSERT INTO resource_tags(actor_id,workspace_id,name_key,target_kind,target_id,topic_id,target_seq,"
-                   "state,revision,changed_ms) VALUES (?,?,?,'page',?,?,?,?,?,?) ON CONFLICT DO UPDATE SET "
-                   "topic_id=excluded.topic_id,state=excluded.state,revision=excluded.revision,changed_ms=excluded.changed_ms",
-                   (actor, workspace, key, page_id, topic_id, page["seq"], wanted, revision + 1, now))
-        change_tag_counts(db, actor, workspace, key, state, wanted, used_ms=now)
-        version = _act_version(db)
-        self._change(db, "actor", actor, "memory_tags", topic_id, version)
-        return dict(result, tag_revision=revision + 1, changed=True), [
-            {"kind": "memory_tags", "id": topic_id, "version": version}]
-
     def _settle_page_tags(self, db, predicate, params, *, moved=False):
         # The caller has already changed the page or access in this transaction.
         # A move retargets held assignments in the destination outcome. Held

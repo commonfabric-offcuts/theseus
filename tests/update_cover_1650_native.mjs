@@ -128,7 +128,7 @@ async function check({ origin, actor, agent }, width, look, kept) {
       assert.equal((await refresh.innerText()).trim(), 'Update cover');
       assert.equal(await refresh.locator('svg[data-glyph=refresh]').count(), 1);
       const next = await refresh.evaluate(button => button.nextElementSibling?.textContent);
-      assert.match(next, kept ? /^Tags…/ : /^(File to wiki…|Tags…)/);
+      assert.match(next, kept ? /^(File to wiki…|Copy link)/ : /^(File to wiki…|Pin|Start a new dossier)/);
       await shot('ready');
       const held = new Promise(resolve => { resume = resolve; });
       await page.route('**/api/command', async route => {

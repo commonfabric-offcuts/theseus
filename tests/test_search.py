@@ -12,11 +12,9 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 from aim_next import store
-from aim_next.dossier_tags import shown_tags
 from aim_next.migrations import STEPS, migrate
 from aim_next.profile import write_profile
 from aim_next.search_index import SEARCH_UP
-from aim_next.search_tags import tagged_candidates, word_suggestion
 from aim_next.server import create_server
 from reader_fixture import ReaderCase
 from tests.historical_fixture import pre_delegation_message_rows, untimed_operation_fixture
@@ -37,10 +35,6 @@ class SearchCase(ReaderCase):
 
     def group(self, words, actor='owner', kind='dossier', **options):
         return self.query(words, actor, (kind,), **options)['groups'][0]
-
-    def tag(self, root, name, actor='owner'):
-        self.committed(self.command('stack.tag', {'name': name, 'applied': True},
-                                    target={'message_id': root}, expected={'tag_revision': 0}, actor=actor))
 
     def test_pencil_destinations_prioritize_current_and_recent_postable_topics(self):
         target = {"workspace_id": "w1"}
@@ -182,133 +176,26 @@ class SearchCase(ReaderCase):
         self.rejected(self.command("message.post", post, target=topic, expected=fence), "PENCIL_DRAFT_CHANGED")
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE body=?", (writing,)), [(1,)])
 
-    def test_tag_search_finds_words_in_a_tagged_dossier_and_keeps_tags_personal(self):
-        root = self.post('Greenhouse notes')
-        hit = self.post('Perennial violet', reply_to=root)
-        untagged = self.post('Perennial violet')
-        self.tag(root, 'Seed orders')
-        self.participation('other-reader', True)
-        self.tag(untagged, 'Seed orders', 'other-reader')
-        group = self.group('tag:"SEED   ORDERS" perennial vio')
-        self.assertEqual([row['id'] for row in group['results']], [root])
-        self.assertEqual(group['results'][0]['match']['message_id'], hit)
-        self.assertEqual([row['id'] for row in self.group('tag:"seed orders"')['results']], [root])
-        self.assertEqual([row['id'] for row in self.group('tag:"seed orders"', 'other-reader', topic_id='t1')['results']],
-                         [untagged])
-        self.assertEqual(self.group('tag:"seed orders" greenhouse', 'other-reader', topic_id='t1')['total'], 0)
-        refused = self.store.view('agent-a', 'search', {'query': 'tag:"Seed orders"', 'topic_id': 't1'})
-        self.assertEqual(refused['error']['code'], 'FORBIDDEN')
-
-    def test_dossier_results_project_only_the_readers_tags_on_each_page(self):
-        tagged = self.post('Greenhouse inspection')
-        matched_reply = self.post('Greenhouse invoice', reply_to=tagged)
-        untagged = self.post('Greenhouse schedule')
-        self.participation('other-reader', True)
-        for name in ('Summer', 'Glass panes', 'Inspection'):
-            self.tag(tagged, name)
-        self.tag(tagged, 'Private roster', 'other-reader')
-
-        with patch('aim_next.search.shown_tags', wraps=shown_tags) as project:
-            first = self.group('greenhouse', topic_id='t1', limit=1)
-            project.assert_called_once()
-            self.assertEqual(project.call_args.args[1:], ('owner', [untagged]))
-        self.assertEqual(first['total'], 2)
-        self.assertNotIn('tags', first['results'][0])
-        second = self.group('greenhouse', topic_id='t1', limit=1, more=first['more'])
-        row = second['results'][0]
-        self.assertEqual((row['id'], row['match']['message_id']), (tagged, matched_reply))
-        self.assertEqual((row['tags'], row['more_tags']), (['Glass panes', 'Inspection'], 1))
-        self.assertIsNone(second['more'])
-
-        other = self.group('greenhouse', 'other-reader', topic_id='t1')['results'][1]
-        self.assertEqual((other['tags'], other['more_tags']), (['Private roster'], 0))
-        agent = self.group('greenhouse', 'agent-a', topic_id='t1')['results'][1]
-        self.assertNotIn('tags', agent)
-        self.assertEqual(self.group('inspection', 'other-reader', topic_id='t1')['total'], 1)
-        self.assertEqual(self.group('summer', topic_id='t1')['total'], 0)
-
-    def test_tag_search_excludes_trash_and_signals_a_bounded_candidate_set(self):
-        tagged = [self.post('Perennial violet') for _ in range(4)]
-        for root in tagged:
-            self.tag(root, 'Garden')
-        self.committed(self.command('stack.trash', {'trashed': True}, target={'message_id': tagged[0]},
-                                    expected={'trash_revision': 0}))
-        self.assertEqual({row['id'] for row in self.group('tag:garden')['results']}, set(tagged[1:]))
-        with patch('aim_next.search.MAX_MATCH_ROWS', 2):
-            bounded = self.query('tag:garden perennial', topic_id='t1')
-        self.assertTrue(bounded['partial'])
-        group = bounded['groups'][0]
-        self.assertIsNone(group['total'])
-        self.assertIsNone(group['more'])
-        self.assertEqual(len(group['results']), 2)
-
-    def test_tag_only_results_have_distinct_current_unmarked_opening_words(self):
-        peas = self.post('Sow peas')
-        bulbs = self.post('Order flower bulbs')
-        for identity in (peas, bulbs):
-            self.tag(identity, 'Garden')
-        self.committed(self.command('message.edit', {'body': 'Plant peas ' + 'x' * 200},
-                                    target={'message_id': peas}, expected={'message_revision': 1}))
-        rows = {row['id']: row for row in self.group('tag:garden')['results']}
-        self.assertEqual(rows[bulbs]['excerpt'], 'Order flower bulbs')
-        self.assertEqual(rows[peas]['excerpt'], ('Plant peas ' + 'x' * 200)[:160])
-        self.assertTrue(all((row['match']['start'], row['match']['end']) == (0, 0) for row in rows.values()))
-        self.committed(self.command('message.retract', target={'message_id': bulbs}))
-        rows = self.group('tag:garden')['results']
-        self.assertTrue(all('Order flower bulbs' not in row['excerpt'] for row in rows))
-
-    def test_tag_search_matches_joined_words_and_retains_archived_dossiers(self):
-        root = self.post('Spring orders')
-        joined = self.post('Celestial bluebell')
-        self.tag(root, 'Garden')
-        self.committed(self.command('stack.join', {'into': root}, target={'message_id': joined},
-                                    expected={'join_revision': 0}))
-        seq = self.sql('SELECT seq FROM messages WHERE id=?', (joined,))[0][0]
-        self.committed(self.command('stack.aside', {'through': seq}, target={'message_id': root},
-                                    expected={'aside_revision': 0}))
-        archived = self.group('tag:Garden "celestial bluebell"', kind='archived', workspace_id='w1')
-        self.assertEqual([(row['id'], row['match']['message_id'], row['archived'])
-                          for row in archived['results']], [(root, joined, True)])
-        self.assertEqual(self.group('tag:Garden', kind='page', workspace_id='w1')['total'], 0)
-        across = self.group('tag:Garden', everywhere=True)
-        self.assertEqual([row['id'] for row in across['results']], [root])
-
-    def test_tag_suggestions_are_bounded_counted_and_reader_owned(self):
-        root = self.post('Spring orders')
-        for i in range(10):
-            self.tag(root, f'Garden {i}')
-        reply = self.query('tag:', workspace_id='w1')
-        suggestions = reply['tag_suggestions']
-        self.assertEqual(len(suggestions), 11)
-        self.assertEqual([(r['name'], r['place']) for r in suggestions[8:]],
-                         [('Starred', True), ('Archived', True), ('Trash', True)])
-        self.assertTrue(all(r['name'].startswith('Garden ') and r['count'] == 1
-                            for r in suggestions[:8]))
-        self.participation('other-reader', True)
-        reply = self.query('tag:', 'other-reader', topic_id='t1')
-        self.assertEqual(reply['tag_suggestions'], suggestions[8:])
-        refused = self.store.view('agent-a', 'search', {'query': 'tag:', 'topic_id': 't1'})
-        self.assertEqual(refused['error']['code'], 'FORBIDDEN')
-
-    def test_word_search_offers_one_personal_tag_and_keeps_its_word_results(self):
-        tagged = self.post('Routine greenhouse jobs')
+    def test_word_search_ignores_old_assignments_and_rejects_stale_filters(self):
+        from legacy_assignments import dossier
+        dormant = self.post('A different result')
+        dossier(self.path, dormant, 'Seed')
         word = self.post('Seed orders arrived')
         self.participation('other-reader', True)
-        with patch('aim_next.dossier_tags._now_ms', return_value=100):
-            self.tag(tagged, 'Seed')
-            self.tag(tagged, 'Seed orders')
-        with patch('aim_next.dossier_tags._now_ms', return_value=200):
-            self.tag(word, 'Seed stock')
-        self.tag(word, 'Private seed list', 'other-reader')
-
         exact = self.query('sEEd', workspace_id='w1')
-        self.assertEqual(exact['tag_suggestion'], {'name': 'Seed', 'count': 1})
+        self.assertNotIn('tag_suggestion', exact)
         self.assertEqual([row['id'] for row in exact['groups'][0]['results']], [word])
-        self.assertEqual(self.query('se', topic_id='t1')['tag_suggestion'], {'name': 'Seed stock', 'count': 1})
-        self.assertEqual(self.query(' seed   or  ', everywhere=True)['tag_suggestion'], {'name': 'Seed orders', 'count': 1})
+        places = self.query('tag:', workspace_id='w1')
+        self.assertEqual(places['places'], ['Starred', 'Archived', 'Trash'])
+        self.assertEqual(places['groups'], [])
+        self.assertNotIn('tag_suggestions', places)
+        for query in ('tag: garden', 'tag:""', 'tag:Seed', 'tag:"Seed" orders', 'orders tag:Seed'):
+            result = self.store.view('owner', 'search', {'query': query, 'topic_id': 't1'})
+            self.rejected(result, 'INVALID_ARGUMENT')
+        self.assertEqual(self.group('#Seed', topic_id='t1')['total'], 1)
+        self.assertNotIn('tags', self.group('different', topic_id='t1')['results'][0])
         self.assertNotIn('tag_suggestion', self.query('seed', 'other-reader', topic_id='t1'))
         self.assertNotIn('tag_suggestion', self.query('seed', 'agent-a', topic_id='t1'))
-        self.assertNotIn('tag_suggestion', self.query('tag:seed', workspace_id='w1'))
 
     def test_place_filters_keep_current_private_stars_archived_and_trash_separate(self):
         archived = self.post('Archive greenhouse')
@@ -335,27 +222,6 @@ class SearchCase(ReaderCase):
         self.committed(self.command('message.star', {'starred': False}, target={'message_id': reply},
                                     expected={'star_revision': 1}))
         self.assertEqual(self.group('tag:starred', workspace_id='w1')['total'], 0)
-
-    def test_search_everywhere_looks_up_the_same_quoted_name_in_each_outcome(self):
-        first = self.post('First lantern')
-        self.tag(first, 'Garden "west"')
-        self.committed(self.command('workspace.create', {'id': 'w2', 'title': 'Other garden', 'team': []}))
-        source = {'kind': 'new_topic', 'id': 'second-garden', 'workspace_id': 'w2'}
-        draft, submission = 'other-garden-draft', 'other-garden-send'
-        self.committed(self.save_draft(draft, source, 't2', 'Second lantern',
-                       opening={'workspace_id': 'w2', 'title': 'Other topic', 'participants': []}))
-        self.committed(self.prepare(draft, 't2', submission=submission, send_op=submission))
-        second = self.committed(self.command('topic.create_and_send', {'submission_id': submission},
-                                target={'topic_id': 't2'}, op=submission))['message_id']
-        self.tag(second, 'Garden "west"')
-        query = r'tag:"Garden \"west\"" lantern'
-        self.assertEqual([r['id'] for r in self.group(query, workspace_id='w1')['results']], [first])
-        all_outcomes = self.group(query, everywhere=True)
-        self.assertEqual({r['id'] for r in all_outcomes['results']}, {first, second})
-        self.assertEqual(self.query('garden', workspace_id='w1')['tag_suggestion'],
-                         {'name': 'Garden "west"', 'count': 1})
-        self.assertEqual(self.query('garden', everywhere=True)['tag_suggestion'],
-                         {'name': 'Garden "west"', 'count': 2})
 
     def add_fact(self, subject, words, *, topic='t1', sources=()):
         fact = self.command('knowledge.add', {'subject': subject, 'words': words, 'sources': list(sources)},
@@ -510,48 +376,6 @@ class SearchCase(ReaderCase):
             reads.clear()
             cursor = {'more': page['more']}
         self.assertIsNone(cursor['more'])
-
-    def test_search_everywhere_skips_outcomes_with_only_cleared_tags(self):
-        root = self.post('Current garden')
-        self.tag(root, 'Garden')
-        params = {'actor': 'owner', 'workspace': None, 'topic': None, 'tag_key': 'garden'}
-
-        def measured(db, lookup):
-            steps = 0
-
-            def tick():
-                nonlocal steps
-                steps += 1
-                return 0
-
-            db.set_progress_handler(tick, 1)
-            try:
-                return lookup(db), steps
-            finally:
-                db.set_progress_handler(None, 0)
-
-        with sqlite3.connect(self.path) as db:
-            db.row_factory = sqlite3.Row
-            dossiers = lambda conn: tagged_candidates(conn, params, 1536)
-            suggestion = lambda conn: word_suggestion(conn, 'owner', {'everywhere': True}, 'Garden')
-            baseline, before = measured(db, dossiers)
-            suggested, suggested_before = measured(db, suggestion)
-            # Cleared workspaces on both sides exercise both indexed seeks.
-            scopes = [(f'{side}-cleared-{index:04d}',) for side in ('a', 'z') for index in range(5000)]
-            db.executemany("INSERT INTO workspaces(id,owner_id,title,purpose,version) "
-                           "VALUES (?,'owner','Cleared tags','',1)", scopes)
-            db.executemany("INSERT INTO tag_names(actor_id,workspace_id,name_key,name,dossier_count,holding_count,used_ms) "
-                           "VALUES ('owner',?,'garden','Garden',0,0,1)", scopes)
-            actual, after = measured(db, dossiers)
-            suggested_after_name, suggested_after = measured(db, suggestion)
-
-        self.assertEqual(baseline, ([root], False))
-        self.assertEqual(actual, baseline)
-        self.assertLessEqual(after, before + 100, (before, after))
-        self.assertEqual(suggested, {'name': 'Garden', 'count': 1})
-        self.assertEqual(suggested_after_name, suggested)
-        self.assertLessEqual(suggested_after, suggested_before + 100, (suggested_before, suggested_after))
-        self.assertEqual([r['id'] for r in self.group('tag:garden', everywhere=True)['results']], [root])
 
     def test_groups_dossier_matches_and_uses_a_scoped_cursor(self):
         a = self.post('Garden violet')

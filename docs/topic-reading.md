@@ -743,8 +743,7 @@ The counts use the same reader-specific canonical roots, visibility and
 archive boundary as the feed. `counts.open` is the feed total and
 `counts.archived` includes every dossier on the reader's archive shelf.
 `counts.done` counts the subset marked Done, including zero. Subtract it
-from `counts.archived` to get the ordinary Archived total. The same counts
-on a tag-filtered Dock read cover only roots with that tag.
+from `counts.archived` to get the ordinary Archived total.
 `counts.open_dossiers` includes dossiers kept outside the feed. A star
 keeps a dossier in the Dock unless an Ask choice marked it Done. The Dock
 also keeps a dossier hidden by that reader's aside act with
@@ -817,7 +816,7 @@ One dossier advance until they return.
 If a dossier stays open after a snooze, with no other awake wait or
 pending check there, the row carries `snoozed_until_ms`, the earliest of
 that reader's active wake times. Its stage is `Snoozed` unless a live
-shipment takes precedence. The compact Moving list and tag views use the
+shipment takes precedence. The compact Moving list uses the
 same rule. A timer on a settled Ask, archived or replaced topic, or closed
 outcome does not set this stage or wake time. A snooze does not add to
 the waiting count.
@@ -850,7 +849,7 @@ A row in the feed shows an outline open folder. A kept row shows a solid
 folder and starts its detail with “closed”. The accessible name ends with
 “in the feed” or “closed” after any wait details.
 Archive gestures flash the row. Its menu gives Back to the feed, Unstar,
-Tags…, Copy link and Move to Trash. The last Unstar on a kept archive
+Copy link and Move to Trash. The last Unstar on a kept archive
 moves the dossier to Archived and adds one Undo for the stars removed by
 that choice. A dossier you closed into the Dock stays there when its last
 star is removed. An explicit Archive or Back to the feed clears its hide act.

@@ -140,7 +140,7 @@ can also choose Bring back to return it.
 Core positions include the reader's visible starred message IDs for the
 dossier, including messages outside the loaded page. In a topic, an archive
 leaves a starred dossier in its place in Dossiers. The feed and Archived
-exclude it, and its tagged row carries the same kept state. Unstarring its last
+exclude it. Unstarring its last
 star moves it to Archived. The Conversation keeps its existing Archive star
 ordering.
 

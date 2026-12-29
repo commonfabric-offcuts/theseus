@@ -15,35 +15,31 @@ let browser;
 
 try {
   const { origin, actor, instance_id: instanceId } = await control({ method: 'ready' });
-  const topic = 'tagged-dossiers';
+  const topic = 'survey-dossiers';
   await control({ method: 'light_outcome', outcome: 'fieldwork', title: 'Fieldwork',
     topic: { id: topic, title: 'Survey work' } });
   let sequence = 0;
   const command = async request => {
-    const receipt = await control({ operation_id: 'tag-dossiers-' + ++sequence, sender: actor, topic_id: topic, ...request });
+    const receipt = await control({ operation_id: 'survey-dossiers-' + ++sequence, sender: actor, topic_id: topic, ...request });
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     return receipt.result;
   };
   const post = async body => (await command({ method: 'agent_message', source: 'topic', body,
     divergence_reason: 'Independent survey note.', read: true })).message_id;
   const act = (kind, message_id, args) => command({ method: 'stack_act', kind, message_id, args });
-  const tag = (id, name = 'Fieldwork', applied = true) => act('stack.tag', id, { name, applied });
   const opened = [], archived = [];
   for (let index = 0; index < 43; index++) opened.push(await post('Open survey ' + index));
   for (let index = 0; index < 27; index++) archived.push(await post('Completed survey ' + index));
   const unrelated = await post('Unfiltered memo');
-  const archiveUntyped = await post('Unfiltered archive');
+  const recentArchive = await post('Unfiltered archive');
   const latest = await control({ method: 'agent_view', actor, name: 'topic_messages',
     args: { topic_id: topic, direction: 'before', limit: 100 } });
-  for (const id of [...archived, archiveUntyped])
+  for (const id of [...archived, recentArchive])
     await act('stack.aside', id, { through: latest.items.find(row => row.id === id).seq });
-  for (const id of [...opened, ...archived]) await tag(id);
   const { counts } = await control({ method: 'agent_view', actor, name: 'topic_open_dossiers',
     args: { topic_id: topic, limit: 1 } });
   const headerCount = '(' + counts.open + ')';
   const last = archived[0];
-  await tag(last, 'For follow-up');
-  await tag(opened[0], 'For open follow-up');
 
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.browserVersion = browser.version();
@@ -61,46 +57,38 @@ try {
       page.on('request', request => {
         if (new URL(request.url()).pathname !== '/api/view' || request.method() !== 'POST') return;
         const { name, args } = request.postDataJSON();
-        if (['topic_open_dossiers', 'topic_open_dossiers_by_tag', 'dossier_archive', 'dossier_archive_by_tag'].includes(name))
-          reads.push({ name, tag: args.name, cursor: args.cursor });
+        if (['topic_open_dossiers', 'dossier_archive'].includes(name))
+          reads.push({ name, cursor: args.cursor });
       });
       const activate = element => phone ? element.tap() : element.click();
       await page.goto(origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
       if (phone) await activate(page.locator('#things-open'));
-      const rail = page.locator('#things'), bar = rail.locator('.rail-tag-bar');
-      const row = key => rail.locator('.tag-switch[data-tag-key="' + key + '"]');
+      const rail = page.locator('#things');
       const selected = rail.locator('[data-key=dossiers]'), shelf = rail.locator('.archive-shelf');
       const openRows = selected.locator('[data-open-dossier]'), archivedRows = shelf.locator('.shelf-dossier');
       await animateCount('#open-dossiers-count', headerCount);
       const archive = shelf.locator('.shelf-archive-toggle');
       await activate(archive);
       await shelf.locator('.shelf-dossier').first().waitFor();
-      assert.equal(reads.some(read => read.tag), false);
       await openRows.first().waitFor();
       await page.waitForLoadState('networkidle');
-      await activate(row('fieldwork'));
-      await bar.getByText('70 here', { exact: true }).waitFor();
       await openRows.nth(39).waitFor();
       await archivedRows.nth(23).waitFor({ state: 'attached' });
       assert.equal(await openRows.count(), 40);
       assert.equal(await archivedRows.count(), 24);
       assert.equal(await selected.getAttribute('open'), '');
-      assert.equal(await selected.locator('[data-open-dossier="' + unrelated + '"]').count(), 0);
-      assert.equal(await shelf.locator('[data-id="' + archiveUntyped + '"]').count(), 0);
+      assert.equal(await selected.locator('[data-open-dossier="' + unrelated + '"]').count(), 1);
+      assert.equal(await shelf.locator('[data-id="' + recentArchive + '"]').count(), 1);
       await selected.locator('.things-disclosure').scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(output, label + '-dossiers.png'), animations: 'disabled' });
       await activate(selected.locator('.open-dossiers-more:not([hidden])'));
-      await openRows.nth(42).waitFor();
-      assert.equal(await openRows.count(), 43);
+      await openRows.nth(43).waitFor();
+      assert.equal(await openRows.count(), 44);
       await activate(shelf.locator('.archive-shelf-more:not([hidden])'));
-      await archivedRows.nth(26).waitFor({ state: 'attached' });
-      assert.equal(await archivedRows.count(), 27);
-      const firstScoped = reads.findIndex(read => read.tag === 'Fieldwork');
-      assert.ok(firstScoped >= 0);
-      assert.deepEqual(reads.slice(firstScoped).filter(read => !read.tag), [],
-        'the two filtered sections use only their scoped views after the pick');
-      for (const name of ['topic_open_dossiers_by_tag', 'dossier_archive_by_tag'])
+      await archivedRows.nth(27).waitFor({ state: 'attached' });
+      assert.equal(await archivedRows.count(), 28);
+      for (const name of ['topic_open_dossiers', 'dossier_archive'])
         assert.ok(reads.some(read => read.name === name && read.cursor), name + ' must page with a cursor');
 
       if (!phone) {
@@ -109,12 +97,11 @@ try {
         await page.keyboard.press('Shift+F10');
         const menu = page.getByRole('menu', { name: '2 dossiers selected' });
         await menu.waitFor();
-        await activate(row('for follow-up'));
+        assert.equal(await menu.getByRole('menuitem', { name: /^Tags/ }).count(), 0);
+        await page.keyboard.press('Escape');
         await menu.waitFor({ state: 'hidden' });
+        await page.keyboard.press('Escape');
         await rail.locator('.things-selection-bar').waitFor({ state: 'hidden' });
-        await selected.getByText('Nothing here tagged “For follow-up”').waitFor();
-        await activate(row('fieldwork'));
-        await bar.getByText('70 here', { exact: true }).waitFor();
       }
 
       if (phone) await activate(page.locator('#things-close'));
@@ -125,69 +112,18 @@ try {
       await page.keyboard.press('Escape');
       await popup.waitFor({ state: 'hidden' });
       if (phone) await activate(page.locator('#things-open'));
-      await bar.getByText('70 here', { exact: true }).waitFor();
 
-      await activate(row('for follow-up'));
       const lastRow = shelf.locator('[data-id="' + last + '"] .shelf-dossier, .shelf-dossier[data-id="' + last + '"]');
       await lastRow.waitFor();
       await lastRow.click({ button: 'right' });
       await page.getByRole('menu', { name: 'Archived dossier' }).waitFor();
-      await tag(last, 'For follow-up', false);
-      await bar.getByText('0 here', { exact: true }).waitFor();
-      await archive.waitFor({ state: 'hidden' });
-      assert.equal(await archivedRows.count(), 0);
-      await page.waitForFunction(() => document.activeElement?.dataset.tagKey === 'for follow-up');
-      await tag(last, 'For follow-up');
-      await activate(row('for open follow-up'));
+      await page.keyboard.press('Escape');
       const openTail = openRows.and(page.locator('[data-open-dossier="' + opened[0] + '"]'));
       await openTail.click({ button: 'right' });
       const openMenu = page.locator('.message-menu-list[role=menu]');
       await openMenu.waitFor();
-      await tag(opened[0], 'For open follow-up', false);
-      await bar.getByText('0 here', { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
       await openMenu.waitFor({ state: 'detached' });
-      await selected.getByText('Nothing here tagged “For open follow-up”').waitFor();
-      await page.waitForFunction(() => document.activeElement?.closest('details[data-key=dossiers]')?.querySelector('.things-disclosure') === document.activeElement);
-      await tag(opened[0], 'For open follow-up');
-
-      // The archive waits for the tagged Dock counts before opening a
-      // nonempty fold. Exercise each stale response at its own boundary.
-      for (const view of ['topic_open_dossiers_by_tag', 'dossier_archive_by_tag']) {
-        const held = Promise.withResolvers(), release = Promise.withResolvers();
-        const delayFieldwork = async route => {
-          const { name, args } = route.request().postDataJSON();
-          if (name !== view || args.name !== 'Fieldwork' || args.cursor) return route.continue();
-          const response = await route.fetch();
-          held.resolve(route.request());
-          await release.promise;
-          await route.fulfill({ response });
-        };
-        await page.route('**/api/view', delayFieldwork);
-        try {
-          await activate(row('fieldwork'));
-          let timeout, earlier;
-          try {
-            earlier = await Promise.race([held.promise, new Promise((_, reject) => {
-              timeout = setTimeout(() => reject(Error(view + ' should be in flight')), 10000);
-            })]);
-          } finally {
-            clearTimeout(timeout);
-          }
-          await activate(row('for follow-up'));
-          await lastRow.waitFor();
-          await selected.getByText('Nothing here tagged “For follow-up”').waitFor();
-          const earlierResponse = page.waitForResponse(response => response.request() === earlier);
-          release.resolve();
-          await (await earlierResponse).finished();
-          await page.waitForFunction(() => !document.querySelector('.open-dossiers-status')?.textContent?.includes('Loading'));
-          assert.equal(await openRows.count(), 0, 'the earlier tag cannot repaint Open dossiers');
-          assert.equal(await archivedRows.count(), 1, 'the earlier tag cannot repaint Archived');
-        } finally {
-          release.resolve();
-          await page.unroute('**/api/view', delayFieldwork);
-        }
-      }
-      await activate(row('fieldwork'));
       await openRows.nth(39).waitFor();
       await archivedRows.nth(23).waitFor({ state: 'attached' });
       if (phone) await activate(page.locator('#things-close'));
@@ -214,14 +150,12 @@ try {
       await openRows.first().waitFor();
       await archivedRows.first().waitFor({ state: 'attached' });
       const recovered = reads.slice(recoveryRead);
-      assert.deepEqual(recovered.filter(read => !read.tag), [], 'retry keeps both sections on their by-tag views');
-      for (const name of ['topic_open_dossiers_by_tag', 'dossier_archive_by_tag'])
-        assert.ok(recovered.some(read => read.name === name && read.tag === 'Fieldwork'), name + ' recovers the selected tag');
-      await bar.getByText('70 here', { exact: true }).waitFor();
+      for (const name of ['topic_open_dossiers', 'dossier_archive'])
+        assert.ok(recovered.some(read => read.name === name), name + ' recovers after access returns');
       assert.equal(await openRows.count(), 40);
       assert.equal(await archivedRows.count(), 24);
-      assert.equal(await selected.locator('[data-open-dossier="' + unrelated + '"]').count(), 0);
-      assert.equal(await shelf.locator('[data-id="' + archiveUntyped + '"]').count(), 0);
+      assert.equal(await selected.locator('[data-open-dossier="' + unrelated + '"]').count(), 1);
+      assert.equal(await shelf.locator('[data-id="' + recentArchive + '"]').count(), 1);
 
       if (phone) await activate(page.locator('#things-close'));
       await activate(header);

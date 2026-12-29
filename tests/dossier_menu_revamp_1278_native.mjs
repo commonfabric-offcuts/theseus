@@ -127,7 +127,7 @@ try {
           const labels = await menu.locator('button').evaluateAll(nodes => nodes.map(node => node.dataset.menuLabel));
           const ordered = ['Reply', 'Star for me', 'Copy Link', 'Copy text', ...(phone ? [] : ['Floating window']), 'Tab', 'Window',
             single ? 'Put away · stays in the Dock' : 'Close · stays in the Dock', 'Mark done', 'Archive dossier',
-            'Move to Trash', coverAction, 'File to wiki…', 'Tags…', 'Start a new dossier',
+            'Move to Trash', coverAction, 'File to wiki…', 'Start a new dossier',
             'Start a topic from this', 'Move dossier to a new topic', 'Move to topic…'];
           assert.ok(!labels.includes('Split back out…'), 'replies alone do not make a joined dossier');
           let prior = -1;
