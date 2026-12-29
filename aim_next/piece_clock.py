@@ -487,6 +487,8 @@ class PieceClock:
             return False
         member_set = set(members)
         completions = page["completions"] if page else None
+        # Shipment is shared within this read. A build-base approval belongs to one piece.
+        finished = page["finished"] if page else {}
         sources = None
         approved = None
         checked, cache = {}, {}
@@ -517,7 +519,9 @@ class PieceClock:
                     else:
                         if completions is None:
                             completions = self._item_completions(db, pipeline)
-                        checked[dep] = self._prerequisite_finished(db, pipeline, dep, completions)
+                        if dep not in finished:
+                            finished[dep] = self._prerequisite_finished(db, pipeline, dep, completions)
+                        checked[dep] = finished[dep]
                 if not checked[dep]:
                     return True
         return False

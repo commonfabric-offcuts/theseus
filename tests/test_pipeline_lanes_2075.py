@@ -81,6 +81,17 @@ class PipelineLanes(fixture.BlockedLaneStepAsideCase):
             self._update_topic("first-build", change)
             self.assert_lanes({self.original: (BUILDER, occupies)})
 
+    def test_combined_release_does_not_inherit_source_lane(self):
+        self.review(self.original)
+        self.committed(self.command("pipeline.combine", {
+            "piece_ids": [self.original], "topic_id": "first-build",
+        }, self.workspace))
+        for _ in range(2):
+            page = self.store.view(BUILDER, "pipeline", self.workspace)
+            self.assertEqual(page["pieces"], [])
+            for piece in (page["release_piece"], page["items"][0]["piece"]):
+                self.assertEqual((piece["kind"], piece["lane"], piece["occupies_lane"]), ("release", None, False))
+
     def test_newest_eligible_entry_wins_even_on_a_different_page(self):
         number = self.add_item("Same lane", section="now")
         later = self.committed(self.start(number, BUILDER, "also-building"))["piece_id"]
@@ -116,6 +127,21 @@ class PipelineLanes(fixture.BlockedLaneStepAsideCase):
         self.assertEqual(len(clocks), 2, clocks)
         self.assertFalse(any("SELECT needs FROM pipeline_items" in q for q in statements))
         self.assertFalse(any(q.startswith(("INSERT ", "UPDATE ", "DELETE ")) for q in statements))
+
+    def test_shared_external_prerequisite_checked_once_per_page(self):
+        dep = self.add_item("Shared prerequisite", section="later")
+        self.edit_needs(self.next, [dep])
+        other = self.add_item("Other lane", section="now")
+        second = self.committed(self.start(other, fixture.OTHER_LANE, "other"))["piece_id"]
+        self.edit_needs(other, [dep])
+        for shipped in (False, True):
+            if shipped:
+                self.record(dep)
+            with patch.object(self.store, "_prerequisite_finished",
+                              wraps=self.store._prerequisite_finished) as finished:
+                self.assert_lanes({self.original: (BUILDER, shipped), second: (fixture.OTHER_LANE, shipped)}, limit=1)
+            # Two independent page reads, with two lanes needing the same number each time.
+            self.assertEqual([call.args[2] for call in finished.call_args_list], [dep, dep])
 
 
 @own_cases

@@ -2306,7 +2306,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             by_id = {piece["id"]: piece for piece in pieces}
             for piece in pieces:
                 piece.update(lane=None, occupies_lane=False)
-            page = {"pieces": by_id, "pipeline": pipeline, "completions": releases, "member_needs": cache["member_needs"]}
+            page = {"pieces": by_id, "pipeline": pipeline, "completions": releases,
+                    "member_needs": cache["member_needs"], "finished": {}}
             for row, occupies in self._piece_lane_states(db, workspace["id"], page=page):
                 by_id[row["id"]].update(lane=row["lane"], occupies_lane=occupies)
         live = db.execute("SELECT number,deployed_ms,items FROM releases ORDER BY number DESC LIMIT 1").fetchone() if pipeline["ships_in_releases"] else None
