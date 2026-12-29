@@ -426,11 +426,10 @@ try {
         const newRow = card.locator('[data-unread][data-wh-focus="moving:' + quiet + '"]');
         await newRow.waitFor({ state: 'visible' });
         const less = card.getByRole('button', { name: 'Show less', exact: true });
-        await less.evaluate(button => {
-          button.scrollIntoView({ block: 'center', behavior: 'instant' });
-          // A Dock refill can replace the button between positioning and the tap.
-          const host = button.closest('#feed-wheelhouse');
+        await page.locator('#feed-wheelhouse').evaluate(host => {
+          // A Dock refill can replace the button before Playwright presses it.
           const expanded = '.wh-show-all[aria-expanded="true"]';
+          host.querySelector(expanded)?.scrollIntoView({ block: 'center', behavior: 'instant' });
           let pressTop = null, pressScroll = null;
           window.calmCollapseTops = null;
           host.addEventListener('pointerdown', event => {
