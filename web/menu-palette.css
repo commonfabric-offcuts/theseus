@@ -58,6 +58,13 @@
   .dossier-palette .palette-pin-choices{gap:.2rem}
   .message-menu-list.menu-palette .palette-pin-choices button{padding-inline:.25rem}
 }
+@media(max-width:760px),(pointer:coarse){
+  .message-menu-list.menu-palette .palette-seg button[data-dossier-view] {
+    min-inline-size:44px;
+    min-block-size:max(44px,2.75rem);
+  }
+}
+.message-menu-list.menu-palette .palette-seg button[data-dossier-view][aria-checked=true],
 .message-menu-list.reader-palette .palette-seg button[aria-pressed=true] {
   color:var(--paper);
   background:var(--ink);
