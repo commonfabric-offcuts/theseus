@@ -76,19 +76,13 @@ def _emoji(value):
     # characters, control bytes and oversize sequences again at the relay.
     if not isinstance(value, str) or not 0 < len(value.encode()) <= 16:
         return False
-    if len(value) == 2 and all(0x1F1E6 <= ord(c) <= 0x1F1FF for c in value):
+    # macOS may send a newer emoji than the system Python knows. Consult
+    # the same Unicode data as Core, preserving the exact spelling on wire.
+    from aim_next.emoji_reactions import EMOJI
+    if value in EMOJI or (len(value) == 2 and all(0x1F1E6 <= ord(c) <= 0x1F1FF for c in value)):
         return True
-    need_base = True
-    for c in value:
-        if need_base:
-            if not c.isprintable() or c.isspace():
-                return False
-            need_base = False
-        elif c == "\u200d":
-            need_base = True
-        elif not (unicodedata.category(c).startswith("M") or 0x1F3FB <= ord(c) <= 0x1F3FF):
-            return False
-    return not need_base
+    return (value[0].isprintable() and not value[0].isspace()
+            and all(unicodedata.category(c).startswith("M") or 0x1F3FB <= ord(c) <= 0x1F3FF for c in value[1:]))
 
 
 def _feedback(raw, guid, generation, order):

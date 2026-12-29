@@ -152,6 +152,18 @@ class FeedbackCase(IntakeFixture):
         self.assertFalse(list(self.acks.iterdir()))
         self.assertFalse(self.sql("SELECT id FROM messages WHERE author_id=?", (RELAY,)))
 
+    def test_custom_emoji_newer_than_system_python_and_joined_letters(self):
+        self.reserve(GUID, 0)
+        target = identifier()
+        for order, symbol in enumerate(("🫨", "👨‍🚀", "🇳🇿", "👍🏽"), 1):
+            event = self.reaction(target, 1, reaction="emoji", emoji=symbol)
+            self.receiver.receive(self.enqueue(event, order))
+            self.assertEqual(self.status_for(GUID)["messages"][0]["reactions"][0]["emoji"], symbol)
+        malformed = self.reaction(target, 1, reaction="emoji", emoji="a\u200db")
+        with self.assertRaises(Refusal):
+            self.receiver.receive(self.enqueue(malformed, 5))
+        self.assertFalse((self.acks / malformed["guid"]).exists())
+
     def test_cross_route_and_stopped_group_do_not_leak(self):
         self.bind_group()
         self.reserve(GUID, 0)
