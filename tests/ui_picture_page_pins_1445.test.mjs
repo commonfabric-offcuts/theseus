@@ -216,13 +216,28 @@ test('undo restores the only outcome page pin live, while unpin and a move back 
   const outcome = { ...page, scope_kind: 'workspace', scope_id: 'w' };
   const { doc, pins, records, rows } = await fixture(t, [outcome]);
   doc.visibilityState = 'visible';
-  const change = () => expectRefresh(pins, () => pins.workspaceChanged());
+  const signal = id => pins.changed({ resource_kind: 'pin_workspace', resource_id: id });
+  signal('other');
+  assert.ok(!pins.timer);
+  const change = () => expectRefresh(pins, () => signal(topic_id));
   records.pop();
   await change();
   assert.equal(rows().length, 0);
   records.push(outcome);
   await change();
   assert.equal(rows()[0].pin.title, page.title);
+  // Even if a late cursor key arrives while hidden, the visible return
+  // rechecks the saved tile without waiting for another commit or focus.
+  doc.visibilityState = 'hidden';
+  doc.dispatchEvent(new Event('visibilitychange'));
+  records[0] = { ...outcome, title: 'Night route', revision: 2 };
+  signal(topic_id);
+  assert.ok(!pins.timer);
+  await expectRefresh(pins, () => {
+    doc.visibilityState = 'visible';
+    doc.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal(rows()[0].pin.title, 'Night route');
   records[0] = page;
   await change();
   pins.workspaceChanged();

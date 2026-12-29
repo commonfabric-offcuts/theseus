@@ -144,8 +144,8 @@ class Changes:
              "upper": upper, "limit": limit + 1, "actor": actor}).fetchall()), key=lambda row: row["seq"])[:limit + 1]
         items, consumed = [], cursor["after_seq"]
         if pin_topic:
-            from .topic_pins import affected_pins
-            hits = affected_pins(self, db, actor, pin_topic, rows[:limit])
+            from .topic_pins import pin_change_page
+            rows, hits = pin_change_page(self, db, actor, pin_topic, rows, consumed, upper, limit)
         for index, row in enumerate(rows[:limit]):
             if row["resource_id"] is not None:
                 key = dict(row)

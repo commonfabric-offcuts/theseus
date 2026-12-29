@@ -172,13 +172,15 @@ export class TopicPins {
     this.timer = setTimeout(() => { this.timer = null; void this.refresh(); }, 160);
   }
 
-  // Outcome page changes bypass the topic cursor. Delete hides a pin from
-  // the summary, so keep watching for Undo even when the list is empty.
+  // Outcome changes bypass the topic cursor. Keep watching a deleted
+  // page for Undo even while its tile is missing.
+  watchWorkspace() {
+    return this.workspacePages.size > 0 || this.wikiPages.size > 0 ||
+      [...this.rows.values()].some(row => row.pin.kind === 'link');
+  }
+
   workspaceChanged() {
-    // Link saves and changes to a wiki in another topic need not appear
-    // on either this Feed's topic cursor or its actor cursor.
-    if (this.doc.visibilityState === 'visible' && (this.workspacePages.size || this.wikiPages.size ||
-        [...this.rows.values()].some(row => row.pin.kind === 'link'))) this.schedule(true);
+    if (this.doc.visibilityState === 'visible' && (this.loading || this.watchWorkspace())) this.schedule(true);
   }
 
   watchMessages() {
@@ -199,6 +201,10 @@ export class TopicPins {
   // No item means the changes cursor expired. Recheck every open panel.
   changed(item) {
     const kind = item?.resource_kind;
+    if (kind === 'pin_workspace') {
+      if (item.resource_id === this.topicId) this.workspaceChanged();
+      return;
+    }
     // Core projects a workspace page change onto the actor cursor as
     // linked_knowledge, identifying the outcome instead of the page.
     if (item?.resource_kind === 'knowledge_page' || item?.resource_kind === 'linked_knowledge') {

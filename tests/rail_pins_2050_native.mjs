@@ -36,28 +36,37 @@ try {
       const created = await control({ method: 'navigation_topics', topics: topics.map((id, i) =>
         ({ id, title: ['Field notes', 'Harbor walks', 'Orchard plans', 'Other business'][i], participants: [agent] })) });
       for (const receipt of created) assert.equal(receipt.status, 'committed');
+      const sequences = new Map();
       const post = async (topic_id, body, reply_to, sender = agent) => {
         const result = await control({ method: 'agent_message', operation_id: 'post-' + ++seq, sender, topic_id,
           body, source: 'topic', ...(sender === agent ? { addressees: [actor] } : {}),
           ...(reply_to ? { reply_to, ...(sender === agent ? { reply_without_quote: 'Fixture trail update.' } : {}) }
             : { divergence_reason: 'Independent trail record.' }) });
         assert.equal(result.status, 'committed', JSON.stringify(result));
+        sequences.set(result.result.message_id, result.result.seq);
         return result.result.message_id;
       };
-      const pin = async (topic_id, message_id, kind, pinned = true) => {
+      const command = async (kind, target, args, revisions = {}) => {
         const response = await context.request.post(origin + '/api/command', {
           headers: { Authorization: 'Bearer ' + token, Origin: origin },
-          data: { v: 1, operation_id: 'pin-' + ++seq, instance_id, kind: 'topic_pin.set',
-            target: { topic_id, message_id }, args: { kind, pinned },
-            expected: { authority: { authority_id, authority_epoch } } },
+          data: { v: 1, operation_id: 'pin-' + ++seq, instance_id, kind, target, args,
+            expected: { authority: { authority_id, authority_epoch }, ...revisions } },
         });
         const receipt = await response.json();
         assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+        return receipt;
       };
+      const pin = (topic_id, message_id, kind, pinned = true) =>
+        command('topic_pin.set', { topic_id, message_id }, { kind, pinned });
+      const saveLink = (title, link_revision) => command('workspace.link_set', { workspace_id: 'w1' },
+        { url: 'https://example.test/trail', title, removed: false }, { link_revision });
+      const link = (await saveLink('Trail map', 0)).result.link;
+      await command('topic_pin.set', { topic_id: 'trail', link_seq: link.seq }, { kind: 'link', pinned: true });
       const trail = created[0].result.message_id, harbor = created[1].result.message_id;
       const garden = created[2].result.message_id;
       const seed = await post('trail', 'Start at the lower gate.', trail);
-      const local = await post('trail', 'The west gate opens at nine.');
+      const other = await post('trail', 'Bring a water bottle.', undefined, actor);
+      const local = await post('trail', 'The west gate opens at nine.', undefined, actor);
       await pin('trail', local, 'dossier');
       await pin('harbor', harbor, 'dossier');
       for (const body of ['Footbridge', 'Hill path', 'Wildflowers', 'Bird count', 'Picnic stops', 'Tide times', 'Bus stop', 'Bench'])
@@ -134,6 +143,28 @@ try {
         assert.equal(report.checks.unrelatedReads, 0, JSON.stringify(report.reads));
         if (!phone) assert.ok(report.receipts.some(r => r.phase === 'other-root'), 'positive unpinned receipt');
       }
+      phase = 'link';
+      await saveLink('Updated trail map', 1);
+      await page.waitForTimeout(1700);
+      report.checks.linkReads = report.reads.filter(r => r.phase === 'link' && r.name === 'topic_pins').length;
+      if (!controlBuild) assert.ok(report.checks.linkReads, 'a saved link change refreshes mixed pins');
+      if (!controlBuild) {
+        // These two roots have no pending deliveries. Each batch emits a
+        // single acts key, including when the last root is not pinned.
+        report.checks.batch = [];
+        for (const [revision, roots] of [[0, [local, other]], [2, [other, local]]]) {
+          phase = 'trash-' + revision;
+          const targets = roots.map(message_id => ({ message_id, through: sequences.get(message_id), revision }));
+          const { operation_id } = await command('stack.batch', { topic_id: 'trail' },
+            { act: 'stack.trash', trashed: true, targets });
+          await count(0);
+          phase = 'undo-' + revision;
+          await command('stack.batch_undo', { topic_id: 'trail', operation_id }, {});
+          await count(1);
+          assert.match(await buttons.first().innerText(), /west gate/);
+          report.checks.batch.push(roots[0] === local ? 'pinned first' : 'pinned last');
+        }
+      }
       phase = 'pinned';
       await post('trail', 'Look out for a fallen branch.', local);
       await page.waitForTimeout(1500);
@@ -192,6 +223,18 @@ try {
         assert.equal(await section.locator('.open-dossier-detail:visible').count(), 0);
         assert.equal(await buttons.nth(1).locator('.open-dossier-unread[data-signal=waiting]').textContent(), '1');
         assert.match(await buttons.nth(2).innerText(), /Meet by the plum trees/);
+        // Stress a local title beyond the 200-character input limit, then
+        // restore the real text before testing navigation and Unpin.
+        const title = buttons.nth(1).locator('.open-dossier-title');
+        const original = await title.textContent();
+        const stressName = 'Orchard walking route and transit connections. '.repeat(7).slice(0, 300);
+        await title.scrollIntoViewIfNeeded();
+        await title.evaluate((el, text) => { el.textContent = text; }, stressName);
+        assert.ok(await title.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
+        await shot('synthetic-300');
+        assert.equal(await title.textContent(), stressName);
+        report.syntheticNameLength = stressName.length;
+        await title.evaluate((el, text) => { el.textContent = text; }, original);
         const ids = () => buttons.evaluateAll(rows => rows.map(row => JSON.parse(row.dataset.railPin)[1]));
         assert.deepEqual((await ids()).slice(0, 3), [garden, ask.result.message_id, message]);
         await press(more);
@@ -232,6 +275,55 @@ try {
           }, message);
         }
         report.checks.exactReplyLandings = 2;
+        // A new reply triggers verification. Remove the focused pin in
+        // another client during that read, then repeat for the last pins.
+        await open();
+        const ring = el => {
+          const style = getComputedStyle(el);
+          return el === document.activeElement && el.matches(':focus-visible') &&
+            style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+        };
+        const whileChecking = async mutate => {
+          const pinRead = request => request.method() === 'POST' && request.url().endsWith('/api/view') &&
+            request.postDataJSON().name === 'topic_pins';
+          let release;
+          const gate = new Promise(resolve => { release = resolve; });
+          const routeRead = async route => {
+            if (pinRead(route.request())) await gate;
+            await route.continue();
+          };
+          await page.route('**/api/view', routeRead);
+          try {
+            await Promise.all([page.waitForRequest(pinRead), post('garden', 'Another orchard note.', garden)]);
+            await mutate();
+          } finally {
+            release();
+            await page.unroute('**/api/view', routeRead);
+          }
+        };
+        await buttons.nth(1).focus();
+        await page.keyboard.press('ArrowUp');
+        assert.ok(await buttons.first().evaluate(ring));
+        const [first, nextPin, arrowDown] = await ids();
+        const unpin = row => pin('garden', row.id, row.kind, false);
+        await whileChecking(async () => unpin((await pinned()).pins.find(row => row.id === first)));
+        await page.waitForFunction(id => {
+          const el = document.querySelector('#things .rail-pins li button');
+          return el && JSON.parse(el.dataset.railPin)[1] === id && el === document.activeElement;
+        }, nextPin);
+        assert.ok(await buttons.first().evaluate(ring));
+        await shot('next-pin');
+        await page.keyboard.press('ArrowDown');
+        assert.equal((await ids())[1], arrowDown);
+        assert.ok(await buttons.nth(1).evaluate(ring));
+        await whileChecking(async () => {
+          for (const row of (await pinned()).pins) await unpin(row);
+        });
+        await section.waitFor({ state: 'hidden' });
+        assert.equal((await pinned()).pins.length, 0);
+        const nextHeading = dock.locator(':scope > summary');
+        assert.ok(await nextHeading.evaluate(ring));
+        report.afterRemoval = { nextPin, arrowDown, emptyHeading: await nextHeading.evaluate(el => el.parentElement.dataset.key) };
         assert.ok(!report.reads.some(r => r.name === 'rail_pins'));
       }
       assert.deepEqual(report.errors, []);

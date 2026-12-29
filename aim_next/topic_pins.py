@@ -17,7 +17,7 @@ from .stacks import ARCHIVE_RETURN, StackRoots, dossier_members, dossier_unread_
 from .topic_preview import TABLE_WHITESPACE, opening
 from .whispers import VISIBLE
 from .wiki_photos import HERO_AVAILABLE
-from .workspace_links import link_sequence, saved_link_groups
+from .workspace_links import comparison_url, link_sequence, saved_link_groups
 
 MAX_PINS = 50
 MESSAGE_KINDS = {"dossier", "cover", "message"}
@@ -233,14 +233,60 @@ def _reply_counts(db, actor, branches, unread):
         {"actor": actor, "branches": _json(branches), "unread": _json(unread)})}
 
 
-def affected_pins(store, db, actor, topic, rows):
+def pin_change_page(store, db, actor, topic, rows, after, upper, limit):
+    pins = _saved(db, _key(actor, topic))
+    extra = _workspace_pin_changes(store, db, actor, topic, pins, after, upper, limit + 1)
+    if extra:
+        rows = sorted(rows + extra, key=lambda row: row["seq"])[:limit + 1]
+    return rows, _affected_pins(store, db, actor, topic, rows[:limit], pins)
+
+
+def _workspace_pin_changes(store, db, actor, topic, pins, after, upper, limit):
+    """Merge one bounded outcome range into the reader's opt-in pin window.
+
+    Deleted pages can still be restored. Match the saved identities, never
+    the visible tiles. Keep the raw positions for pagination, but expose only
+    a topic signal, never an outcome resource ID or its revision.
+    """
+    pages = {p["id"] for p in pins if p["kind"] == "page"}
+    wiki = {p["id"] for p in pins if p["kind"] == "wiki_page"}
+    links = {p["id"] for p in pins if p["kind"] == "link"}
+    if not (pages or wiki or links):
+        return []
+    try:
+        workspace = store._pin_workspace(db, actor, store._pin_topic(db, actor, topic))
+    except Refusal:
+        return []
+    if workspace is None:
+        return []
+    changes = db.execute(
+        "SELECT seq,resource_kind,resource_id FROM changes WHERE scope_kind='workspace' AND scope_id=? "
+        "AND seq>? AND seq<=? ORDER BY seq LIMIT ?", (workspace, after, upper, limit)).fetchall()
+    # A newer sequence can be an alias for the saved URL. Only look up
+    # the changed and saved identities, and only on a link change.
+    changed = {ident for _, kind, ident in changes if kind == "workspace_link"}
+    if links and changed - links:
+        keys = {str(seq): comparison_url(url) for seq, url in db.execute(
+            "SELECT l.seq,l.url FROM json_each(?) w CROSS JOIN workspace_links l ON l.seq=w.value "
+            "WHERE l.workspace_id=?", (_json(list(links | changed)), workspace))}
+        saved = {keys.get(ident) for ident in links} - {None}
+        links.update(ident for ident in changed if keys.get(ident) in saved)
+    rows = []
+    for seq, kind, ident in changes:
+        match = (kind == "memory" and ident in pages or kind == "workspace_link" and ident in links
+                 or kind == "knowledge_page" and ident in wiki or kind == "knowledge_wiki" and wiki)
+        rows.append(dict(seq=seq, resource_kind="pin_workspace", resource_id=topic if match else None, version=1))
+    return rows
+
+
+def _affected_pins(store, db, actor, topic, rows, pins):
     """Classify a bounded private change page without returning message or root IDs.
 
     Delivery keys are opaque and acknowledgements can be for off-page replies.
     Only the requesting reader's deliveries, marks and readable acts can match.
     An ordinary changes reader pays nothing for this projection.
     """
-    changed, deliveries, acts, sessions = {}, {}, {}, set()
+    groups, deliveries, acts, sessions = {}, {}, {}, set()
     for row in rows:
         kind, ident, seq = row["resource_kind"], row["resource_id"], row["seq"]
         if not ident:
@@ -251,7 +297,7 @@ def affected_pins(store, db, actor, topic, rows):
             acts[seq] = row["version"]
         elif kind in ("mark", "edit", "edit_session", "reaction", "withdrawal", "removal",
                       "question", "answered_in", "message_design"):
-            changed[seq] = ident
+            groups[seq] = {ident}
             if kind == "edit_session":
                 sessions.add(seq)
     # A single read-through can acknowledge an entire page of deliveries.
@@ -260,23 +306,37 @@ def affected_pins(store, db, actor, topic, rows):
         by_id = dict(db.execute(
             "SELECT d.id,d.message_id FROM json_each(?) wanted CROSS JOIN deliveries d ON d.id=wanted.value "
             "WHERE d.recipient_id=? AND d.topic_id=?", (_json(list(deliveries.values())), actor, topic)))
-        changed.update((seq, by_id.get(key)) for seq, key in deliveries.items())
+        groups.update((seq, {by_id.get(key)}) for seq, key in deliveries.items())
     if acts:
-        # Joining or splitting can also change the old root. Leave those
-        # keys unclassified so the reader rechecks the local summary.
-        by_id = dict(db.execute(
-            "SELECT a.id,a.message_id FROM json_each(?) wanted CROSS JOIN message_acts a ON a.id=wanted.value "
-            "WHERE a.topic_id=? AND a.owner IN ('',?) AND a.kind!='join'", (_json(list(acts.values())), topic, actor)))
-        changed.update((seq, by_id[key]) for seq, key in acts.items() if key in by_id)
-    ids = set(changed.values()) - {None}
-    hits = dict.fromkeys(changed, False)
+        # A batch (including Undo) writes consecutive personal acts and
+        # announces just the last ID. Walk their primary keys back to the
+        # preceding announcement for this reader and topic. A shared act
+        # stands alone. Leave joins and reserved tag versions unclassified.
+        for seq, mid in db.execute("""
+            WITH RECURSIVE batch(seq, id, message_id, floor) AS (
+                SELECT CAST(w.key AS INTEGER), a.id, a.message_id,
+                       CASE WHEN a.owner=:actor THEN coalesce((
+                           SELECT version FROM changes INDEXED BY source_cover_changes
+                           WHERE scope_kind='actor' AND scope_id=:actor AND resource_kind='acts'
+                             AND resource_id=:topic AND seq<CAST(w.key AS INTEGER)
+                           ORDER BY seq DESC LIMIT 1), 0) ELSE a.id END
+                  FROM json_each(:acts) w CROSS JOIN message_acts a ON a.id=w.value
+                 WHERE a.topic_id=:topic AND a.owner IN ('',:actor) AND a.kind!='join'
+                UNION ALL
+                SELECT b.seq, a.id, a.message_id, b.floor
+                  FROM batch b CROSS JOIN message_acts a ON a.id=b.id-1
+                 WHERE a.id>b.floor AND a.owner=:actor AND a.topic_id=:topic
+            ) SELECT seq, message_id FROM batch
+            """, {"acts": _json(acts), "actor": actor, "topic": topic}):
+            groups.setdefault(seq, set()).add(mid)
+    ids = {mid for group in groups.values() for mid in group if mid is not None}
+    hits = dict.fromkeys(groups, False)
     if not ids:
         return hits
     try:
         store._topic(db, actor, topic)
     except Refusal:
         return hits
-    pins = _saved(db, _key(actor, topic))
     attachments = {p["id"] for p in pins if p["kind"] in ATTACHMENT_KINDS}
     saved = attachments | {p["id"] for p in pins if p["kind"] in MESSAGE_KINDS}
     if not saved:
@@ -290,8 +350,9 @@ def affected_pins(store, db, actor, topic, rows):
     watched = {roots.root(mid) for mid in saved & local}
     # Opening an edit hides only its carrier, and closing it restores that
     # attachment even if the summary was empty while the edit was held.
-    for seq, mid in changed.items():
-        hits[seq] = mid in local and (mid in attachments if seq in sessions else roots.root(mid) in watched)
+    for seq, group in groups.items():
+        hits[seq] = any(mid in local and (mid in attachments if seq in sessions else roots.root(mid) in watched)
+                        for mid in group)
     return hits
 
 

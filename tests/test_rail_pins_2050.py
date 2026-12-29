@@ -85,6 +85,36 @@ class RailPinsCase(reader_fixture.ReaderCase):
         self.committed(self.set_pin(root, pinned=False))
         self.assertEqual(self.store.view("owner", "topic_pins", {"topic_id": "t1"})["pins"], [opening, child])
 
+    def test_batch_trash_and_undo_signal_all_roots_in_either_order(self):
+        pinned, other, third = [self.post(name) for name in ("River", "Bridge", "Cove")]
+        self.committed(self.set_pin(pinned))
+        scope = {"kind": "actor", "id": "owner"}
+        def target(mid, revision):
+            seq = self.sql("SELECT seq FROM messages WHERE id=?", (mid,))[0][0]
+            return {"message_id": mid, "through": seq, "revision": revision}
+
+        cursor = self.store.view("owner", "changes", {"scope": scope})["checkpoint"]
+        revisions = dict.fromkeys([pinned, other, third], 0)
+        for roots in ([pinned, other], [other, pinned], [third, other]):
+            targets = [target(mid, revisions[mid]) for mid in roots]
+            forward = self.command("stack.batch", {"act": "stack.trash", "trashed": True, "targets": targets},
+                                   {"topic_id": "t1"})
+            self.committed(forward)
+            for undo in (False, True):
+                if undo:
+                    self.committed(self.command("stack.batch_undo", {}, {
+                        "topic_id": "t1", "operation_id": forward["operation_id"]}))
+                page = self.store.view("owner", "changes", {"scope": scope, "cursor": cursor, "pin_topic": "t1"})
+                cursor = page["checkpoint"]
+                with self.subTest(roots=roots, undo=undo):
+                    self.assertEqual([i["pin_hit"] for i in page["items"] if i["resource_kind"] == "acts"],
+                                     [pinned in roots])
+                    self.assertNotIn(pinned, str(page))
+                    summary = self.store.view("owner", "topic_pins", {"topic_id": "t1"})
+                    self.assertEqual([p["id"] for p in summary["pins"]], [pinned] if undo or pinned not in roots else [])
+            for mid in roots:
+                revisions[mid] += 2
+
     def test_private_changed_pin_signal_for_arrivals_marks_and_acks(self):
         root, other = self.post("River"), self.post("Bridge")
         self.committed(self.set_pin(root))

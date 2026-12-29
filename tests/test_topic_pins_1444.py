@@ -307,6 +307,26 @@ class PicturePagePinsCase(ReaderCase):
         self.assertEqual(updated["title"], "z" * 512)
         self.assertTrue(updated["title_cut"])
 
+    def test_private_pin_cursor_tracks_only_saved_outcome_pages_including_restore(self):
+        self.committed(self.set_pin(self.root))
+        self.committed(self.memory(item="shared", scope=OUTCOME))
+        self.committed(self.page("shared"))
+        scope = {"kind": "actor", "id": "owner"}
+        cursor = self.store.view("owner", "changes", {"scope": scope})["checkpoint"]
+        self.committed(self.memory(item="different", scope=OUTCOME))
+        self.committed(self.command("memory.delete", {"deleted": True}, {"item_id": "shared"}, {"item_revision": 1}))
+        self.assertEqual([p["id"] for p in self.pins()], [self.root])
+        self.committed(self.command("memory.delete", {"deleted": False}, {"item_id": "shared"}, {"item_revision": 2}))
+        plain = self.store.view("owner", "changes", {"scope": scope, "cursor": cursor})
+        self.assertNotIn("pin_workspace", str(plain))
+        signals = []
+        while cursor:
+            page = self.store.view("owner", "changes", {"scope": scope, "cursor": cursor, "limit": 1, "pin_topic": "t1"})
+            signals.extend(i["resource_id"] for i in page["items"] if i["resource_kind"] == "pin_workspace")
+            self.assertNotIn("shared", str(page))
+            cursor = page["continuation"]
+        self.assertEqual(signals, ["t1", "t1"])
+
     def test_page_delete_restore_and_unpin_after_loss(self):
         self.committed(self.memory(item="page"))
         self.committed(self.page("page"))

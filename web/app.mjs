@@ -11550,7 +11550,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     ...(topicKnowledge ? [{ key: 'knowledge', version: 0 }] : [])];
   const fileCheckpoint = shell.startFileChanges?.(actorCheckpoint) ?? actorCheckpoint;
   freshness = new Freshness({ api, bootstrap, topicId: topic.id, checkpoint, topicKnowledge: true,
-    watchPins: () => topicPins?.watchMessages(),
+    watchPins: () => topicPins?.loading != null || topicPins?.watchMessages() || topicPins?.watchWorkspace(),
     actorCheckpoint: fileCheckpoint, actorTarget: actorCheckpoint?.after_seq ?? 0,
     fileChange: (id, seq) => {
       shell.filesChanged(id, seq);
@@ -11864,7 +11864,6 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     if (event.state === 'live') topicState?.reconnected();
     if (refreshesContent(event)) {
       checkOutcomeName();
-      topicPins?.workspaceChanged();
       if (topicKnowledge?.cardId && topicKnowledge.cardTopicId !== topic.id)
         freshness.invalidate('knowledge_card', 0, true);
       freshness.request({ contentChanged: true });

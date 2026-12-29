@@ -580,6 +580,14 @@ on open message and dossier cards without fetching the pin list. A move
 or access change masks the old controls until the topic confirms its
 contents again.
 
+A batch and its Undo each publish one act change. Its `pin_hit` covers
+every affected root, regardless of the order of the targets. The same
+private window can return `pin_workspace` with the open topic ID when a
+saved outcome page, Wiki or Link changes. Core rechecks access on each
+page, including continuations. It matches deleted pages for Undo and
+compares saved Link addresses to catch aliases. No outcome resource IDs
+are added to the actor window. Other commits need no pin read.
+
 When several saved dossier pins share a root after a join, the root's
 own Unpin comes first. The menu names each other saved dossier using
 `joined_title`. Removing one leaves the others intact after a split.
