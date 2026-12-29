@@ -81,7 +81,7 @@ class StartupReads(unittest.TestCase):
                         self.assertEqual(answer, expected)
                     else:
                         self.assertTrue(answer["people_admin"])
-                        for key in ("limits", "authority", "attention", "actor_kind", "read_formats", "steady_dossier_order", "prose"):
+                        for key in ("limits", "authority", "attention", "actor_kind", "read_formats", "steady_dossier_order", "prose", "dossier_settings"):
                             self.assertEqual(answer[key], expected[key])
                     self.assertEqual(len(opened), 1)
                     read.assert_called_once()
@@ -96,7 +96,7 @@ class StartupReads(unittest.TestCase):
         self.assertEqual(self.local_request({"name": "capabilities", "args": {}}), self.store.view("agent-a", "capabilities", {}))
         answer = self.local_request()
         self.assertEqual(answer["actor_kind"], "agent")
-        for key in ("people_admin", "operator_delegation", "prose", "steady_dossier_order"):
+        for key in ("people_admin", "operator_delegation", "prose", "steady_dossier_order", "dossier_settings"):
             self.assertNotIn(key, answer)
         invalid = self.local_request({"name": "capabilities", "args": {"actor": "owner"}})
         self.assertEqual(invalid["error"]["code"], "INVALID_ARGUMENT")
