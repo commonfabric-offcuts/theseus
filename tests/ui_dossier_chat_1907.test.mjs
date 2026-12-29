@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bubbleReply, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
+import { bubbleReply, chatItem, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
 import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from '../web/dossier-fill.mjs';
 import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault, readingSettings, receiveDefault, settingsRequest } from '../web/dossier-settings.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
@@ -22,6 +22,16 @@ test('1907 classify by the current words and content, never by pixel width', () 
     { question: {} }, { removal: {} }, { withheld: true }])
     assert.equal(bubbleReply({ ...item, ...extra }), false);
   assert.equal(bubbleReply(Object.assign(item, { attachments: [{}] })), false);
+});
+
+test('2115 a fold never promotes a record, earlier row or unavailable reply into Chat', () => {
+  const item = { id: 'r', body: '# Summary', author_id: 'peer' };
+  const state = { folded: new Set(['r']), recordRows: new Set(), earlierRows: new Set(), writing: new Set(), viewer: 'me' };
+  assert.equal(chatItem(null, item, state), true);
+  for (const extra of [{ record: {} }, { record_card: true }, { removal: {} }, { withdrawal: {} }, { withheld: true }])
+    assert.equal(chatItem(null, { ...item, ...extra }, state), false);
+  for (const key of ['recordRows', 'earlierRows'])
+    assert.equal(chatItem(null, item, { ...state, [key]: new Set(['r']) }), false);
 });
 
 test('1907 addresses, quoted parent and viewer decide the side independently of the speaker run', () => {
@@ -156,7 +166,7 @@ test('1907 six kinds of changes match a fresh walk after every paint and do no r
     if (open) for (const row of rows) {
       const item = messages.get(row.dataset.id);
       if (state.only && !item.fresh) continue;
-      if (state.folded.has(item.id) || item.body !== 'hello') { flush(); continue; }
+      if (!state.folded.has(item.id) && item.body !== 'hello') { flush(); continue; }
       if (group.length && group[0].author_id !== item.author_id) flush();
       group.push(item);
     }

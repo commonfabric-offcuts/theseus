@@ -310,22 +310,53 @@ test('1907 switching the actual renderer preserves the opening and a personal re
   page.draw();
   assert.equal(state.sections.get('root').dataset.view, 'chat');
   assert.ok(state.folded.has('r1'));
-  assert.equal(cards.get('r1').dataset.chatBubble, undefined);
+  assert.equal(cards.get('r1').dataset.chatBubble, 'peer');
+  assert.equal(cards.get('r1').dataset.chatRun, 'first');
+  assert.equal(cards.get('r1').dataset.chatFace, undefined);
+  assert.equal(cards.get('r1').querySelector('.folded-words').textContent, 'Reply 1');
   assert.equal(root.dataset.chatBubble, undefined);
-  assert.equal(first.dataset.chatRun, 'first');
+  assert.equal(first.dataset.chatRun, 'middle');
   assert.equal(last.dataset.chatRun, 'last');
   assert.equal(last.dataset.chatFace, 'WR');
   assert.equal(first.querySelectorAll('.chat-surface').length, 1);
   messages.get('r3').body = 'p'.repeat(601);
   page.draw();
   assert.equal(last.dataset.chatBubble, undefined);
-  assert.equal(first.dataset.chatRun, 'only');
+  assert.equal(first.dataset.chatRun, 'last');
+  assert.equal(first.dataset.chatFace, 'WR');
   for (const item of messages.values()) item.stack_position.view = 'cards';
   page.draw();
   assert.equal(state.sections.get('root').dataset.view, 'cards');
   assert.ok(state.folded.has('r1'));
+  assert.equal(cards.get('r1').dataset.chatBubble, undefined);
+  assert.equal(cards.get('r1').querySelector('.chat-surface'), null);
+  assert.equal(cards.get('r1').dataset.folded, 'true');
   assert.equal(first.dataset.chatBubble, undefined);
   assert.equal(first.querySelectorAll('.chat-surface').length, 0);
+});
+
+test('2115 folded rich, file-only and between-agent replies keep their Chat sides and personal fold', () => {
+  const { cards, messages, draw, state } = renderer('open', 1);
+  for (const item of messages.values()) item.stack_position.view = 'chat';
+  Object.assign(messages.get('r1'), { author_id: 'reader', body: '# First line\n\nMore' });
+  Object.assign(messages.get('r2'), { body: '', attachments: [{ id: 'f', name: 'Pier.pdf' }], acts: { folded: true } });
+  Object.assign(messages.get('r3'), { author_id: 'guide', author_kind: 'agent', addressees: ['writer'],
+    body: 'Take the ferry.\nMeet on board.', acts: { folded: true } });
+  draw();
+  for (const [id, side, words] of [['r1', 'own', 'First line'], ['r2', 'peer', 'Pier.pdf'], ['r3', 'outline', 'Take the ferry.']]) {
+    const card = cards.get(id);
+    assert.equal(card.dataset.chatBubble, side);
+    assert.equal(card.dataset.folded, 'true');
+    assert.equal(card.querySelector('.folded-words').textContent, words);
+  }
+  const note = cards.get('r3'), surface = note.querySelector('.chat-surface');
+  assert.equal(note.dataset.chatFace, 'GU');
+  state.peeked.add('r3');
+  draw();
+  assert.equal(note.querySelector('.message-folded'), null);
+  assert.equal(note.querySelector('.chat-surface'), surface);
+  assert.equal(note.dataset.chatBubble, 'outline');
+  assert.equal(messages.get('r3').acts.folded, true);
 });
 
 test('1907 Reply holds the bubble and omits only the opening context until Cards returns', () => {

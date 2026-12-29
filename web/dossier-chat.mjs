@@ -83,9 +83,13 @@ export function chatItem(entry, item, state) {
 }
 
 function eligible(entry, item, state) {
-  return !state.recordRows.has(item.id) && !state.folded.has(item.id) && !state.earlierRows.has(item.id) &&
-    (!state.writing.has(item.id) || item.author_id === state.viewer ||
-      cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item);
+  if (state.recordRows.has(item.id) || state.earlierRows.has(item.id)) return false;
+  // A personal fold shows the existing one-line preview, even when the
+  // open reply needs a full card. Keep its place in the speaker's run.
+  if (state.folded.has(item.id)) return !item.record && !item.record_card &&
+    !item.removal && !item.withdrawal && !item.withheld;
+  return (!state.writing.has(item.id) || item.author_id === state.viewer ||
+    cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item);
 }
 
 function decorate(entry, item, run, nameOf, root) {
