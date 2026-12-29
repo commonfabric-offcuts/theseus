@@ -47,7 +47,7 @@ try {
   const raw = 'Use [the map](' + map + ') for the visitor guide?';
   const prompt = heading ? '## ' + raw : wrapped ? raw : '**' + raw + '**';
   const details = 'Keep the route details.';
-  const body = wrapped ? '@reader, ' + raw.replace(' for', '\nfor') + '\n\n' + details :
+  const body = wrapped ? '@reader,\n\n' + raw.replace(' for', '\nfor') + '\n\n' + details :
     heading ? prompt + '\n\n' + details : prompt;
   const ask = await question(prompt, ['Use it', 'Not yet'], root, body);
   for (let i = 0; i < 32; i++) await commit({ method: 'agent_message', topic_id: topic, sender: agent,
@@ -95,7 +95,9 @@ try {
     const press = el => phone ? el.tap() : el.click();
     const workspace = origin + '/?workspace=w1';
     const row = id => page.locator('#outcome-wheelhouse .wh-wait[data-ask="' + id + '"]');
-    const title = () => row(ask).locator('a.wh-ask').first();
+    // Wrapped text can be inside a clamped opening. Use its dedicated
+    // dossier tab stop for keyboard and modified-click navigation.
+    const title = () => row(ask).locator('a.wh-ask:not([tabindex="-1"])');
     const visit = async () => {
       // A hard navigation would interrupt reads still settling in WebKit.
       await page?.close();
@@ -112,24 +114,31 @@ try {
       const target = section + (legacy ? ' [data-question-source="' : ' .message-card[data-id="') + id + '"]:focus.waiting-landing';
       // Focus can precede the feed's scroll correction. Observe the same
       // focused row across paints without scrolling it into view ourselves.
-      const sample = await p.evaluateHandle(selector => ({ selector, frames: 0 }), target);
-      const bounds = await p.waitForFunction(state => {
-        const row = document.querySelector(state.selector);
-        const box = row?.getBoundingClientRect();
-        if (!box || box.width <= 0 || box.height <= 0 || box.top < -1 || box.bottom > innerHeight + 1 ||
-            box.left < -1 || box.right > innerWidth + 1 ||
-            !row.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) {
-          state.frames = 0;
-          return false;
+      // Older Playwright waitForFunction evaluates strings, which the page
+      // forbids. Observe animation frames directly under the page's CSP.
+      await p.locator(target).waitFor();
+      const bounds = await p.evaluate(async selector => {
+        const deadline = performance.now() + 6500;
+        let previous, bounds, frames = 0;
+        while (performance.now() < deadline) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          const row = document.querySelector(selector);
+          const box = row?.getBoundingClientRect();
+          if (!box || box.width <= 0 || box.height <= 0 || box.top < -1 || box.bottom > innerHeight + 1 ||
+              box.left < -1 || box.right > innerWidth + 1 ||
+              !row.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) {
+            frames = 0;
+            continue;
+          }
+          const same = row === previous && box.x === bounds.x && box.y === bounds.y &&
+            box.width === bounds.width && box.height === bounds.height;
+          previous = row;
+          bounds = box;
+          frames = same ? frames + 1 : 1;
+          if (frames >= 3) return { top: box.top, bottom: box.bottom, viewportHeight: innerHeight };
         }
-        const same = row === state.row && box.x === state.box.x && box.y === state.box.y &&
-          box.width === state.box.width && box.height === state.box.height;
-        state.row = row;
-        state.box = box;
-        state.frames = same ? state.frames + 1 : 1;
-        return state.frames >= 3 && { top: box.top, bottom: box.bottom, viewportHeight: innerHeight };
-      }, sample);
-      await sample.dispose();
+        throw Error('No stable, focused landing for ' + selector);
+      }, target);
       assert.equal(await p.locator('#reader[open]').count(), 0);
       assert.equal(new URL(p.url()).searchParams.get('topic'), topic);
       assert.equal(await stack.locator('.message-card[data-id="' + id + '"]:visible').count(), legacy ? 0 : 1);
@@ -139,7 +148,7 @@ try {
         assert.equal(await stack.locator('.stack-record-toggle[aria-expanded=true]').count(), 0);
       }
       const trace = reads.splice(0);
-      results.push({ width, gesture, id, dossier, saved, fold, bounds: await bounds.jsonValue(), trace });
+      results.push({ width, gesture, id, dossier, saved, fold, bounds, trace });
       if (!legacy && id === ask) {
         assert.deepEqual(trace.filter(({ name, args }) => name === 'dossier_cover_revisions' ||
           (name === 'topic_messages' && args.dossier_id === root && args.cursor != null)), []);
@@ -190,12 +199,12 @@ try {
         await tab.close();
         assert.equal(page.url(), workspace);
       }
-      const [resource] = await Promise.all([context.waitForEvent('page'), press(row(ask).locator('a.for-you-link'))]);
+      const [resource] = await Promise.all([context.waitForEvent('page'), press(row(ask).locator('a.for-you-link:visible'))]);
       await resource.waitForURL(map);
       await resource.close();
       assert.equal(page.url(), workspace);
       reads.length = 0;
-      await press(row(ask).locator('a.wh-ask').filter({ hasText: 'visitor guide' }));
+      await press(row(ask).locator('a.wh-ask:visible').filter({ hasText: 'visitor guide' }));
       await landed(page, 'click');
       await visit();
       reads.length = 0;
