@@ -88,6 +88,12 @@ async function scene(facts, width, look, colorScheme) {
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', colorScheme });
   const report = { key, errors: [], rows: {}, opens: [] };
+  report.foldWrites = 0;
+  page.on('request', request => {
+    if (!request.url().endsWith('/api/command')) return;
+    const act = request.postDataJSON();
+    if (act?.kind === 'message.fold') report.foldWrites++;
+  });
   reports.push(report);
   page.on('pageerror', e => report.errors.push(e.message));
   page.setDefaultTimeout(12000);
@@ -147,6 +153,17 @@ async function scene(facts, width, look, colorScheme) {
     // tap down the stack without dismissing the preceding touch bar.
     for (const name of before ? ['own'] : Object.keys(data.ids)) {
       const id = data.ids[name], target = card(id), line = target.locator('.message-folded');
+      if (name === 'note' || name === 'rich') {
+        const author = target.locator('.message-author .author-name[data-open-agent]');
+        await center(author);
+        await press(author);
+        // The fixture agent is a topic participant outside the outcome team.
+        await page.locator('body[data-topic-agents] #team-page').waitFor();
+        await press(page.getByRole('tab', { name: 'Feed', exact: true }));
+        await line.waitFor();
+        assert.equal(report.foldWrites, report.opens.length, 'opening Agents must not change a fold');
+        (report.byline ??= []).push(name);
+      }
       await center(line);
       const response = page.waitForResponse(r => {
         try { return r.request().postDataJSON()?.kind === 'message.fold'; } catch { return false; }
@@ -170,6 +187,7 @@ async function scene(facts, width, look, colorScheme) {
       }
       if (name === 'rich') await target.locator('.message-preview').waitFor();
       report.opens.push(name);
+      assert.equal(report.foldWrites, report.opens.length, 'one fold write per line press');
     }
     await shot('open');
     assert.deepEqual(report.errors, []);

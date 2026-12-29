@@ -14,6 +14,27 @@ import { gather, shown, rowsOf, rowFolded } from '../web/stack-order.mjs';
 
 Object.defineProperty(Element.prototype,'ownerDocument',{get(){return this.document;}});
 const item = (seq, extra = {}) => ({id:'m'+seq,seq,author_id:'agent',body:'Exact words '+seq,addressees:['other'],...extra});
+test('2115 a folded Chat byline keeps its own action and only the line changes the fold', () => {
+  const doc = miniDocument(), card = doc.createElement('article'), list = doc.createElement('div');
+  const state = stackState(list), writes = [];
+  Object.assign(card.dataset, { id: 'm1', folded: 'true', chatBubble: 'outline' });
+  state.folded.add('m1');
+  state.on = { unfold: id => writes.push(id) };
+  const byline = doc.createElement('span'), line = doc.createElement('span');
+  byline.className = 'message-author';
+  line.className = 'message-folded';
+  card.append(byline, line);
+  for (const style of ['author-name', 'delegated-for']) {
+    const name = doc.createElement('span'), label = doc.createElement('span');
+    name.className = style;
+    name.append(label);
+    byline.append(name);
+    assert.equal(foldedClick(list, card, { target: label }), false);
+  }
+  assert.deepEqual(writes, []);
+  assert.ok(foldedClick(list, card, { target: line }));
+  assert.deepEqual(writes, ['m1']);
+});
 test('2115 opening a folded Chat note reveals the full card beneath its automatic fold', () => {
   const doc = miniDocument(), card = doc.createElement('article'), list = doc.createElement('div');
   doc.createTextNode = text => text;
