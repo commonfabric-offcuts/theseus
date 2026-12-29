@@ -136,8 +136,10 @@
    archive the explicit input source takes precedence over :focus-visible. */
 #messages:not([data-dossier-pointer],.only-new) .reply-stack[data-head-open=false]:has(.stack-head-card.lit:focus-visible),
 #messages:not([data-dossier-pointer],.only-new) .reply-stack[data-open-dossier-focus],
+#messages:not([data-dossier-pointer],.only-new,:has(.lit)) .reply-stack:not(._):has(
+  :is(.stack-toggle,.stack-head,.stack-rename-input):is(:focus-visible:not([data-dossier-focus=pointer]),[data-dossier-focus=keyboard]:focus)),
 #messages:not([data-dossier-pointer],.only-new,:has(.lit)) .reply-stack:has(
-  :is(.stack-toggle,.stack-head,.stack-rename-input,.stack-frame-head .stack-name):is(:focus-visible:not([data-dossier-focus=pointer]),[data-dossier-focus=keyboard]:focus)){
+  .stack-frame-head .stack-name:is(:focus-visible:not([data-dossier-focus=pointer]),[data-dossier-focus=keyboard]:focus)){
   --stack-tab-shadow:0 0 0 1px var(--stack-ring-gap),0 0 0 2px var(--line);
   box-shadow:var(--stack-tab-shadow),var(--stack-lift);
   --stack-tab-fillet:radial-gradient(circle at 100% 0,transparent calc(var(--stack-r-tab) - 2.5px),
@@ -827,11 +829,25 @@
 /* In the narrowest tabs the star and a multi-digit badge alone can exceed
    the available width. Give New its own row inside the tab. */
 @media (max-width:23rem) and (pointer:coarse){
+  /* Five tools beside a narrow Cards tab would squeeze out the count.
+     Reserve their row even while clipped. Growing it on focus moves the
+     pressed button between Chrome's compatibility mousedown and click. */
+  .reply-stack[data-view=cards][data-single=false]:where([data-compact=false]:not([data-unframed=true],.only-new *)){
+    --stack-tools-room:0px;
+    --stack-tools-row:var(--stack-tool-size);
+    --stack-details-height:44px;
+    --stack-tab-h:calc(.75rem + var(--stack-name-lh) + var(--stack-details-height) + var(--stack-tools-row));
+    & > .stack-tools{top:calc(-1 * var(--stack-tool-size));height:var(--stack-tool-size);left:0;right:auto}
+    & .stack-head-card>.stack-head{min-width:min(var(--stack-tab-max),var(--stack-tools-w))}
+    & .stack-tab-details{flex-basis:var(--stack-details-height);align-items:center}
+    & .stack-tab-details>.stack-meta>.stack-count{
+      box-sizing:border-box;min-width:44px;min-height:44px;padding-block:calc((44px - var(--stack-meta-lh)) / 2)}
+  }
   .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action){
-    --stack-tab-h:calc(var(--stack-name-lh) + .7rem + var(--stack-meta-lh) + 44px)}
-  .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){flex-basis:var(--stack-meta-lh)}
+    --stack-tab-h:calc(var(--stack-name-lh) + .7rem + var(--stack-details-height,var(--stack-meta-lh)) + 44px + var(--stack-tools-row,0px))}
+  .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){flex-basis:var(--stack-details-height,var(--stack-meta-lh))}
   .reply-stack:not([data-compact=true]) .stack-tab-details .stack-new-action{
-    position:absolute;bottom:0;inset-inline:.25rem;margin:0;overflow:hidden;text-overflow:ellipsis}
+    position:absolute;bottom:var(--stack-tools-row,0px);inset-inline:.25rem;margin:0;overflow:hidden;text-overflow:ellipsis}
 }
 /* A touch screen: quiet line buttons keep full tap targets. */
 @media(pointer:coarse){:is(.stack-split,.stack-unplace){min-height:2.75rem;margin-block:-.5rem}}
@@ -2644,10 +2660,21 @@ body:has(#new-message-sheet[open]) #messages .message-card[data-tall-dossier-end
   content:"";position:absolute;inset:4px;border-bottom:1px solid #afb7b7;border-right:1px solid #afb7b7;border-radius:0 0 .2rem
 }
 .for-you-window{
-  grid-template-rows:42px minmax(0,1fr);
+  grid-template-rows:12px 42px minmax(0,1fr);
   background:var(--panel);color:var(--ink);border-color:var(--line);
   font-size:.82rem
 }
+.for-you-window[data-folded="true"]>.for-you-top-grip{display:none}
+.for-you-top-grip{
+  display:grid;place-items:center;cursor:ns-resize;touch-action:none;user-select:none
+}
+.for-you-top-grip::before{
+  content:"";width:36px;height:4px;border-radius:1rem;background:var(--line)
+}
+.for-you-top-grip:is(:hover,[data-dragging])::before{
+  background:color-mix(in srgb,var(--line) 65%,black)
+}
+.for-you-top-grip:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .for-you-window[data-folded="false"] .for-you-empty-byline{display:none}
 /* Keep each count with its label, even in a manually narrowed bar. */
 .for-you-window[data-folded="true"]:has(.for-you-empty-byline){grid-template-rows:minmax(42px,auto)}
@@ -2815,7 +2842,7 @@ dialog.for-you-sheet[data-empty-outcome][open] {
   background: var(--highlight);
 }
 .for-you-window:not([data-folded="true"]):has(>.floating-window-footer:not([hidden])) {
-  grid-template-rows: 42px minmax(0,1fr) auto;
+  grid-template-rows: 12px 42px minmax(0,1fr) auto;
 }
 .for-you-window>.floating-window-footer {
   border-block-start: 1px solid var(--line);
@@ -3765,7 +3792,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   .topic-pin-line :is(.topic-pin-actions, .topic-pin-discuss) { display: none; }
   .topic-pin-line .topic-pin-remove {
     left: auto;
-    right: calc(50% - var(--pin-icon) / 2 - .35rem);
+    right: max(0px, 50% - var(--pin-icon) / 2 - .35rem);
     opacity: 1;
     width: 1.15rem;
     height: 1.15rem;
@@ -3779,8 +3806,24 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) { --pin-icon: 54px; }
   .topic-pins { padding: .65rem .5rem .55rem; }
   .topic-pins-lead { position: static; padding-inline-start: .3rem; margin-bottom: .2rem; }
-  .topic-pins-list { --lead: 0px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; }
+  /* Unpin gets its own strip above Open. Share it between the row gap and
+     the top of each tile so no part of the artwork can remove a pin. */
+  .topic-pins-list {
+    --lead: 0px;
+    --unpin-size: 44px;
+    --unpin-rise: 24px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--unpin-rise) .25rem;
+  }
   .topic-pin-line { width: auto; }
+  .topic-pins-list .topic-pin-line { padding-top: calc(var(--unpin-size) - var(--unpin-rise)); }
+  .topic-pins-list .topic-pin-remove { top: 0; }
+  .topic-pin-remove::before {
+    inset: calc(-1 * var(--unpin-rise)) 0 auto auto;
+    width: var(--unpin-size);
+    height: var(--unpin-size);
+  }
   /* Let Wiki captions use the name's padding in the four-column grid. */
   .topic-pin[data-kind=wiki_page] .topic-pin-kind { margin-inline: -.35rem; }
   .topic-pin-panel { grid-column: 1 / -1; }

@@ -1,23 +1,36 @@
-import { afterPaint } from './after-paint.mjs';
+import { menuDoor } from './menu-door.mjs';
 import { makeDossierListRow, paintDossierListRow } from './dossier-list-row.mjs';
-import { readFailure } from './freshness.mjs';
 import { glyph } from './glyphs.mjs';
 
 const folded = 8;
-const key = row => JSON.stringify([row.topic_id, row.kind, row.id]);
+const key = row => JSON.stringify([row.kind, row.id]);
 
-function valid(row) {
-  return [row?.id, row?.root_id, row?.topic_id, row?.title, row?.topic_title].every(value => typeof value === 'string') &&
-    (row.kind === 'message' ? typeof row.author_name === 'string' :
-      row.kind === 'dossier' && Number.isSafeInteger(row.unread) && row.unread >= 0 && typeof row.waits === 'boolean');
+// A dossier and its opening card have separate saved identities. The newest
+// pin sets their shared position, while the dossier supplies marks and landing.
+function railRows(pins) {
+  const groups = new Map();
+  for (const pin of [...pins].reverse().sort((a, b) => b.pinned_ms - a.pinned_ms)) {
+    if (pin.moved || !['message', 'dossier'].includes(pin.kind) || !pin.root_id) continue;
+    const id = pin.kind === 'dossier' ? pin.root_id : pin.id;
+    const pair = groups.get(id) ?? { joined: [] };
+    if (pin.kind === 'dossier' && pin.id !== pin.root_id) pair.joined.push(pin);
+    else pair[pin.kind] ??= pin;
+    groups.set(id, pair);
+  }
+  return [...groups.values()].map(({ dossier, message, joined }) => {
+    // A join retains the old saved identities for a later split. Prefer
+    // the root itself, then expose each remaining Unpin separately.
+    const primary = dossier ?? joined.shift();
+    return { pin: primary ?? message, opening: primary && message, joined };
+  });
 }
 
 // Keep pins out of the current topic's queue, counts, ordering and swipe targets.
 export class RailPins {
-  constructor({ doc, read, current, visible, open, failed, changed }) {
-    Object.assign(this, { doc, read, current, visible, open, failed, changed });
+  constructor({ doc, current, open, menu, failed, changed }) {
+    Object.assign(this, { doc, current, open, menu, failed, changed });
     this.rows = new Map();
-    this.dirty = true;
+    this.items = [];
     this.section = doc.createElement('section');
     this.section.className = 'rail-pins';
     this.section.hidden = true;
@@ -49,26 +62,33 @@ export class RailPins {
     this.more.dataset.railPin = 'more';
     this.more.onclick = () => {
       if (!this.current() || this.section.dataset.verifying || this.more.hidden) return;
-      if (this.loading) {
-        // Remember the visible action once on this read. A second press on
-        // the same label cannot reverse a toggle that's already underway.
-        if (this.request && !this.error) this.request.expand = this.more.getAttribute('aria-expanded') === 'false';
-        return;
-      }
-      const expanding = !this.error && !this.expanded;
-      if (!this.error) this.expanded = expanding;
-      return this.load({ expanding });
+      if (this.retry) return this.retry();
+      this.expanded = !this.expanded;
+      this.paint({ expanding: this.expanded });
     };
     this.section.append(label, this.list, this.more);
   }
 
-  clear({ keepExpansion = false } = {}) {
-    this.cancel?.();
-    this.cancel = this.request = null;
-    this.dirty = false;
-    if (!keepExpansion) this.expanded = false;
-    if (keepExpansion && (this.rows.size || this.section.dataset.verifying)) this.mask();
-    else this.paint([], 0, { retiring: !keepExpansion });
+  update(pins) {
+    if (!this.current()) return;
+    this.retry = null;
+    this.items = railRows(pins);
+    if (this.items.length <= folded) this.expanded = false;
+    this.paint();
+  }
+
+  interrupted(retry) {
+    if (!this.current()) return;
+    this.items = [];
+    this.retry = retry;
+    this.paint();
+  }
+
+  clear() {
+    this.retry = null;
+    this.items = [];
+    this.expanded = false;
+    this.paint({ retiring: true });
   }
 
   // Use identities in the prior order, never a position in a changed list.
@@ -107,6 +127,7 @@ export class RailPins {
       this.resumePins = this.focusOrder(active);
       this.section.focus({ preventScroll: true });
     }
+    this.items = [];
     this.rows.clear();
     this.more.remove();
     for (const item of this.list.children) {
@@ -116,80 +137,8 @@ export class RailPins {
     this.changed();
   }
 
-  invalidate(lost = false) {
-    // Revalidate access before showing any pins.
-    if (lost) this.clear({ keepExpansion: true });
-    this.dirty = true;
-    this.shown();
-  }
-
-  shown() {
-    if (!this.dirty || this.cancel || this.loading) return;
-    this.cancel = afterPaint(this.doc.defaultView, () => {
-      this.cancel = null;
-      if (this.dirty && this.current() && this.visible()) return () => { void this.load(); };
-    });
-  }
-
-  async load({ expanding = false } = {}) {
-    if (!this.current() || this.loading) return;
-    const request = this.request = {};
-    const still = () => this.request === request && this.current();
-    this.loading = true;
-    this.dirty = false;
-    this.section.setAttribute('aria-busy', 'true');
-    const limit = this.expanded ? 100 : folded;
-    let cursor, retry = true, total;
-    const items = [];
-    try {
-      for (;;) {
-        let page;
-        try { page = await this.read({ limit, ...(cursor && { cursor }) }, still); }
-        catch (error) {
-          if (!still()) return;
-          if (!cursor || !retry || readFailure(error).code !== 'INVALID_ARGUMENT') throw error;
-          // A pin disappeared or changed during expansion. Discard every old page.
-          retry = false;
-          items.length = 0;
-          cursor = total = undefined;
-          this.mask();
-          continue;
-        }
-        if (!still()) return;
-        total ??= page.total;
-        if (!Number.isSafeInteger(total) || total < 0 || page.total !== total ||
-            !Array.isArray(page.items) || page.items.length > limit || !page.items.every(valid) ||
-            items.length + page.items.length > total || (page.next_cursor !== null &&
-              (!page.items.length || !Array.isArray(page.next_cursor) || page.next_cursor[1] !== items.length + page.items.length)))
-          throw Error('Pinned rows could not be confirmed.');
-        items.push(...page.items);
-        cursor = page.next_cursor;
-        if (!this.expanded || !cursor) break;
-      }
-      if (items.length !== (this.expanded ? total : Math.min(folded, total)))
-        throw Error('Pinned rows are incomplete.');
-    } catch (error) {
-      if (still()) this.paint([], 0, { error: !['authority', 'forbidden', 'resync'].includes(readFailure(error).kind) });
-      return;
-    } finally {
-      this.section.removeAttribute('aria-busy');
-      this.loading = false;
-      if (this.dirty) this.shown();
-    }
-    // A held Show fewer can use the verified page we just received.
-    if (request.expand === false && this.expanded) {
-      this.expanded = false;
-      items.splice(folded);
-    }
-    this.paint(items, total, { expanding });
-    if (request.expand && !this.expanded && total > folded && still()) {
-      this.expanded = true;
-      // Keep focus where the reader left it while the refresh was pending.
-      return this.load();
-    }
-  }
-
-  paint(items, total, { error = false, expanding = false, retiring = false } = {}) {
+  paint({ expanding = false, retiring = false } = {}) {
+    const total = this.items.length, items = this.expanded ? this.items : this.items.slice(0, folded);
     const previous = this.doc.activeElement, next = new Map();
     const resume = !retiring && (previous === this.section ? this.resumePins : this.focusOrder(previous));
     if (this.section.dataset.verifying) {
@@ -199,7 +148,7 @@ export class RailPins {
       this.list.replaceChildren();
       this.section.append(this.more);
     }
-    for (const row of items) {
+    for (const { pin: row, opening, joined } of items) {
       const id = key(row), message = row.kind === 'message';
       let entry = this.rows.get(id);
       if (!entry) {
@@ -208,16 +157,26 @@ export class RailPins {
         entry.button.type = 'button';
         entry.button.tabIndex = -1;
         entry.button.dataset.railPin = id;
+        const current = () => this.rows.get(id) === entry && this.current();
         entry.button.onclick = () => {
-          if (this.rows.get(id) !== entry || !this.current()) return;
-          return Promise.resolve(this.open(entry.row, entry.button)).catch(this.failed);
+          if (current()) return Promise.resolve(this.open(entry.row, entry.button)).catch(this.failed);
         };
+        menuDoor(entry.button, () => entry.button, (anchor, at) => {
+          if (!current()) return;
+          const { row, opening, joined } = entry;
+          this.menu(row, anchor, at, { opening, joined, open: entry.button.onclick, current: () =>
+            current() && entry.row.root_id === row.root_id && entry.opening?.id === opening?.id &&
+            entry.row.joined_title === row.joined_title && joined.length === entry.joined.length &&
+            joined.every((pin, i) => pin.id === entry.joined[i].id && pin.joined_title === entry.joined[i].joined_title) });
+        }, { clearSecondarySelection: true });
         entry.item.append(entry.button);
       }
       entry.row = row;
+      entry.opening = opening;
+      entry.joined = joined;
       paintDossierListRow(entry, {
-        title: message ? row.author_name + ' · ' + row.title : row.title,
-        stage: row.topic_title, unread: row.unread, waits: row.waits, wait_counts: row.wait_counts,
+        title: row.author_name + ' · ' + row.title,
+        unread: row.unread, waits: row.waits, wait_counts: row.wait_counts,
       }, false, { singleDossier: true });
       const before = this.list.children[next.size];
       if (before !== entry.item) this.list.insertBefore(entry.item, before ?? null);
@@ -225,10 +184,10 @@ export class RailPins {
     }
     for (const [id, entry] of this.rows) if (!next.has(id)) entry.item.remove();
     this.rows = next;
-    this.error = error;
-    this.section.hidden = !total && !error;
-    this.more.hidden = total <= folded && !error;
-    this.more.textContent = error ? 'Pinned rows did not load. Try again.' : this.expanded ? 'Show fewer' : 'Show all ' + total;
+    this.section.hidden = !total && !this.retry;
+    this.more.hidden = total <= folded && !this.retry;
+    this.more.textContent = this.retry ? 'Pinned rows did not load. Try again.' :
+      this.expanded ? 'Show fewer' : 'Show all ' + total;
     this.more.setAttribute('aria-expanded', String(Boolean(this.expanded)));
     if (expanding && previous === this.more && items.length > folded) {
       this.list.children[folded].querySelector('button').focus();
@@ -236,9 +195,9 @@ export class RailPins {
       // Prefer the original destination, then a verified neighbor. Leave a
       // keyboard path even when none of the previous pins remain.
       const id = resume.find(id => id === 'more' ? !this.more.hidden : next.has(id));
-      const target = error || id === 'more' ? this.more : next.get(id)?.button ??
-        (total ? this.heading : this.nextHeading());
-      if (target && target !== this.doc.activeElement) target.focus({ preventScroll: id === resume[0] && !error });
+      const target = id === 'more' ? this.more : next.get(id)?.button ??
+        (this.retry ? this.more : total ? this.heading : this.nextHeading());
+      if (target && target !== this.doc.activeElement) target.focus({ preventScroll: id === resume[0] });
     }
     this.changed();
   }

@@ -682,7 +682,7 @@ export class TopicRail {
     Object.assign(this, { pages, host, more, retry, message, loadingRow, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, activateTopic, compose, canCompose, levelOrder, foldersAtLevel, placeLocalFolders });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
-    this.epoch = 0; this.selected = pages.current;
+    this.epoch = 0; this.readAttempt = 0; this.selected = pages.current;
     this.denied = false; this.loading = null; this.queued = null; this.queuedAsked = false; this.failedMore = false; this.serial = 0;
     this.lists = [{ name: 'active', pages, host, more, foldButton }];
     const kept = this.kept();
@@ -767,7 +767,7 @@ export class TopicRail {
     this.stopCloseProjection?.(); this.stopCloseProjection = null;
     this.stopOrder?.(); this.stopOrder = null;
   }
-  // Which folded lines this person keeps open, on this browser.
+  // Which folded lines this person keeps open in this tab.
   get flatStorageKey() { return `aim-next.topic-lists.${this.pages.instanceId}.${this.reader}`; }
   get storageKey() {
     const placement = this.pages.folderId ?? (this.outline ? 'root' : null);
@@ -1174,7 +1174,7 @@ export class TopicRail {
   // reads its list from the start, as a reload does. Settles true when the
   // lists were read, false when they were not. more is true for the first
   // list's More, or the list whose More or line was pressed.
-  load(more = false, asked = more !== false, openingTrigger = 'initial') {
+  load(more = false, asked = more !== false, openingTrigger = 'initial', sharedRoot = null) {
     const target = more === true ? this.lists[0] : more || null, first = target !== null && !target.pages.started;
     if (this.loading) {
       if (target && (!first || target.reading)) return this.loading;
@@ -1185,6 +1185,7 @@ export class TopicRail {
       this.queued ??= this.loading.then(() => {
         const again = this.queuedAsked, trigger = this.queuedTrigger;
         this.queued = null; this.queuedAsked = false; this.queuedTrigger = null;
+        // A queued refresh may follow a newer commit. It must read its own root.
         return this.load(false, again, trigger);
       });
       return this.queued;
@@ -1194,6 +1195,9 @@ export class TopicRail {
     const previousIds = new Set(this.lists.flatMap(list => list.pages.items.map(item => item.id)));
     // Keep busy controls focusable; repeated activation shares this read.
     for (const control of [this.retry, ...this.lists.map(list => list.more)]) control.setAttribute('aria-disabled', 'true');
+    // A failed read also retires any first page another list could share.
+    // Only published pages advance serial.
+    ++this.readAttempt;
     const epoch = this.epoch, owner = this.readOwner?.();
     const current = () => epoch === this.epoch && owner?.() !== false;
     const drafts = new Map();
@@ -1205,7 +1209,7 @@ export class TopicRail {
       const scoped = folder ? { folder_id: folder } : this.rootScope &&
         (mode === 'root' || list === this.lists[0] && !args.cursor) ? { scope: 'root' } : {};
       const order = this.levelOrder && (folder || scoped.scope) ? { order_scope: 'level' } : {};
-      const answer = await this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...scoped, ...order, ...args }, openingTrigger, current);
+      const answer = await this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...scoped, ...order, ...args }, openingTrigger, current, sharedRoot);
       if (!this.rootScope || folder) return answer;
       const outlineScope = answer.outline_scope ?? (scoped.scope ? 'root' : 'flat');
       if (list === this.lists[0] && !args.cursor) mode = outlineScope;
@@ -1422,6 +1426,7 @@ export function paintMarks(host, item, reader, nameOf, showWaitBadge = false) {
   }
   paintState(host, item, reader, nameOf, showWaitBadge);
   paintWork(host, item, reader, nameOf);
+  return count;
 }
 // The count, or null when nothing waits unread.
 export function paintUnread(host, item) {

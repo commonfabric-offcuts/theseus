@@ -215,7 +215,7 @@ import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, drawnText, formatWords, proseIdOffsets, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
-import { shell } from './rails.mjs';
+import { shell, clearCopiedRailNavigation, importRailFolds } from './rails.mjs';
 import { bindPendingChanges } from './pending-change.mjs';
 import { movesInPlace } from './in-place-navigation.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
@@ -243,7 +243,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; desktopJump?.dispose(); clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose();
+const thisRun = shell.begin({ open: openRailDestination, retire: ids => { personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; desktopJump?.dispose(); clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose();
   // The Dock survives an in-place switch. Keep the outgoing nodes for
   // pagehide, but exclude the old feed from layout as the Dock clears.
   const feed = ids.get('messages');
@@ -2728,12 +2728,78 @@ function restoreListAnchor(saved, { painted = false } = {}) {
           interaction && entry.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING)) newAbove.add(entry.dataset.id);
   }
 }
-function rememberListAnchor(landing = false) {
-  if (landing) { anchorHold = null; listEndHold = null; anchorWatch?.interaction.rebase(); }
+function rememberListAnchor(landing = false, waitingCard = null) {
+  if (landing) {
+    anchorHold = null;
+    listEndHold = null;
+    anchorWatch?.interaction.rebase();
+    if (anchorWatch) anchorWatch.waitingLanding = waitingCard ? {
+      card: waitingCard, top: waitingCard.getBoundingClientRect().top, y: window.scrollY,
+      serial: landingSerial, request: windowReadSerial, access: listAccessEpoch,
+    } : null;
+    if (anchorWatch?.waitingLanding) finishWaitingLanding(anchorWatch.waitingLanding);
+  } else if (anchorWatch?.waitingLanding) settleWaitingLanding($('messages'), anchorWatch.waitingLanding);
+  refreshListAnchor();
+}
+function refreshListAnchor() {
   if (retired || !$('messages')?.isConnected) return;
   paintNewAbove();
   anchorWatch?.observe();
   anchorWatch?.mutations.takeRecords();
+}
+// The summary, pins and their restored panels can start on either side
+// of a landing. Keep their original promises and never delay the target.
+function trackFeedPanel(read) {
+  const pending = anchorWatch?.panelReads;
+  if (pending && read?.then) {
+    pending.add(read);
+    const done = () => pending.delete(read);
+    read.then(done, done);
+  }
+  return read;
+}
+// A rail Ask is highlighted without taking focus. Even with the header in
+// view, keep that first position while the cover and pin strip fill in.
+function finishWaitingLanding(place) {
+  // A count can queue a second read after 250 ms. Let that and the deferred
+  // first paint start, then follow only reads that can move this feed.
+  const schedule = () => {
+    if (anchorWatch?.waitingLanding !== place) return;
+    window.setTimeout(() => {
+      if (anchorWatch?.waitingLanding === place) afterPaint(window, () => check);
+    }, 300);
+  };
+  const check = () => {
+    if (anchorWatch?.waitingLanding !== place) return;
+    const pending = [...anchorWatch.panelReads, topicSharedLinks?.pending,
+      attention?.running, views?.dossierPaging?.countFlight, stackFeed?.singleDossierWorkflow?.flight].filter(Boolean);
+    if (pending.length) {
+      void Promise.allSettled(pending).then(schedule);
+      return;
+    }
+    settleWaitingLanding($('messages'), place);
+    if (anchorWatch?.waitingLanding === place) anchorWatch.waitingLanding = null;
+  };
+  schedule();
+}
+function settleWaitingLanding(list, place) {
+  const { card, top } = place;
+  if (retired || topicUnavailable || authorityReviewPending() || !list?.isConnected || list.hidden ||
+      place.serial !== landingSerial || place.request !== windowReadSerial || place.access !== listAccessEpoch ||
+      !list.contains(card) || typingField(document.activeElement)) {
+    anchorWatch.waitingLanding = null;
+    return;
+  }
+  const box = card.getBoundingClientRect();
+  if (!box.height) { anchorWatch.waitingLanding = null; return; }
+  // A normal feed paint may have compensated already. Never undo a scroll.
+  if (Math.abs(box.top - top) <= 1) { place.y = window.scrollY; return; }
+  if (window.scrollY !== place.y) { anchorWatch.waitingLanding = null; return; }
+  const delta = holdRoom(list, card, top, undefined, true, true, { coverRoom: true });
+  if (Math.abs(delta) > .5)
+    window.scrollBy({ top: Number.isInteger(place.y) ? Math.round(delta) : delta, behavior: 'instant' });
+  place.y = window.scrollY;
+  if (roomy) roomy.scrollY = place.y;
 }
 function releaseTopArrivals(absorb = false, releaseReplyOrder = false) {
   const list = $('messages'), state = stackState(list), { waiting } = state;
@@ -3903,8 +3969,10 @@ function watchListAnchor() {
     }
     if (anchorHold?.y !== window.scrollY || nested) anchorHold = null;
     if (listEndHold?.y !== window.scrollY || nested) listEndHold = null;
+    if (anchorWatch?.waitingLanding && (nested || anchorWatch.waitingLanding.y !== window.scrollY))
+      anchorWatch.waitingLanding = null;
     if (stackFeed?.centerFramePending) { settle(); return; }
-    rememberListAnchor();
+    refreshListAnchor();
     trimWritingRooms();
     paintNewBelow();
   };
@@ -3912,6 +3980,10 @@ function watchListAnchor() {
   // A frame callback also covers handlers that stop the event's bubbling.
   let actionFrame = 0;
   const acted = event => {
+    const focus = event?.type === 'focusin';
+    if (focus && !typingField(event.target)) return;
+    if (anchorWatch?.interaction === interaction) anchorWatch.waitingLanding = null;
+    if (focus) return;
     noteReaderScroll(event);
     anchorActing = true;
     // This owner only records the action frame. Each deliberate destination
@@ -3922,7 +3994,7 @@ function watchListAnchor() {
       actionFrame = 0; anchorActing = false; settle();
     });
   };
-  const acts = ['pointerdown', 'click', 'keydown', 'input', 'wheel', 'touchstart', 'touchmove', 'touchend'];
+  const acts = ['pointerdown', 'click', 'keydown', 'input', 'wheel', 'touchstart', 'touchmove', 'touchend', 'focusin'];
   for (const kind of acts) document.addEventListener(kind, acted, true);
   window.addEventListener('scroll', scrolled, { passive: true });
   main.addEventListener('scroll', scrolled, { capture: true, passive: true });
@@ -3932,7 +4004,8 @@ function watchListAnchor() {
   window.visualViewport?.addEventListener('resize', scheduleFeedHolds);
   window.visualViewport?.addEventListener('scroll', scheduleFeedHolds, { passive: true });
   document.addEventListener('load', settleWritingPlace, true);
-  anchorWatch = { interaction, mutations, observe, stop: () => {
+  anchorWatch = { interaction, mutations, observe, panelReads: new Set(), stop: () => {
+    if (anchorWatch?.interaction === interaction) anchorWatch.waitingLanding = null;
     recordFoldEnd?.(); recordFoldEnd = null;
     newBelow.clear(); newBelowJump = null;
     if (newArrivalSightTimer !== null) { clearTimeout(newArrivalSightTimer); newArrivalSightTimer = null; }
@@ -5439,7 +5512,7 @@ function registerOneDossierWorkflow(view) {
   const wheelOptions = {
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
     bootstrap, topicId, viewer: bootstrap.actor, pressHold,
-    read: (view, args) => readRecordCover(view, args, 'wheelhouse'), nameOf: displayActor,
+    read: (view, args) => trackFeedPanel(readRecordCover(view, args, 'wheelhouse')), nameOf: displayActor,
     openDestination, openComingUp,
     open: id => view.enabled ? open(id) : run(() => jumpOpenDossier(id, target)),
     reply: (row, opener) => run(() => replyToChoice(row, opener)),
@@ -5448,7 +5521,7 @@ function registerOneDossierWorkflow(view) {
     current: inFeed => target() && !feed.noticePage && (inFeed ?
       !view.enabled && !shell.peopleFenced : view.enabled && !view.root && !view.waitingForCenter),
     feedRows: async (current, all = false) => {
-      const rows = await (all ? openDossiers.wheelhouseRows(current) : openDossiers.feedSummary(current));
+      const rows = await trackFeedPanel(all ? openDossiers.wheelhouseRows(current) : openDossiers.feedSummary(current));
       if (!current()) return [];
       // A bounded summary is not a complete Dock snapshot. It cannot
       // confirm outstanding dismissal receipts for absent roots.
@@ -5869,6 +5942,8 @@ function dossierDestinations(target, closeFloating) {
     const other = window.open('about:blank', '_blank', popup ? 'popup' : '');
     if (!other) return status('Allow pop-ups to open this dossier.');
     other.opener = null;
+    // about:blank already inherited a session. The destination will have no opener to detect.
+    clearCopiedRailNavigation(other);
     other.location.replace(target.href);
     closeFloating();
   };
@@ -6095,7 +6170,7 @@ function landOn(id, { full = false, waiting = false, question = false, windowOnl
     const card = opened(reveal(entry, { full, landing: true, ...(record && { record }) }));
     if (waiting && !card.getClientRects().length) return null;
     revealLanding(card);
-    rememberListAnchor(true);
+    rememberListAnchor(true, waiting ? card : null);
     return card;
   }
   if (entry.closest('.reply-stack')?.dataset.fold === 'open') {
@@ -6380,42 +6455,64 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
   return true;
 }
 // An explicit wait jump can need the current bounded summary.
-async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader = false, preview = false } = {}) {
+async function landOnTopicWait(message, serial = ++landingSerial, {
+  fromHeader = false, preview = false, position = null, still = () => true, refresh = null, prior = topic,
+  fresh = () => true,
+} = {}) {
   const id = topic.id, access = listAccessEpoch;
-  const current = () => !retired && !topicUnavailable && !registry.disposed && !authorityReviewPending() &&
-    serial === landingSerial && topic?.id === id && listAccessEpoch === access;
+  const owned = () => !retired && !topicUnavailable && !registry.disposed && !authorityReviewPending() &&
+    serial === landingSerial && topic?.id === id && listAccessEpoch === access && still();
+  const current = () => owned() && fresh();
   try {
+    if (!current()) return false;
     if (reader?.dialog.open) await reader.close('parent');
     if (!current() || reader?.dialog.open) return false;
     if (shell.drawer?.isOpen()) shell.drawer.close();
     showLine($('topic-navigation-status'), '');
-    let waits = Object.values(views.dossierPaging?.agentAttention?.waiting_by_author ?? {});
-    const isChecking = id => topic.asks?.some(ask => ask.message_id === id && ask.checking);
-    const checking = message && isChecking(message);
+    // The live cursor can advance before the page has repainted its header.
+    // Revalidate the target without installing a second header or reusing old counts.
+    const header = refresh ? (await refresh()).topic : topic;
+    if (!current()) return false;
+    if (header?.id !== id) throw Error('The topic identity could not be confirmed.');
+    let waits = refresh ? [] : Object.values(views.dossierPaging?.agentAttention?.waiting_by_author ?? {});
+    const isChecking = id => header.asks?.some(ask => ask.message_id === id && ask.checking);
+    // An observer may have followed a Conversation link to somebody else's
+    // question. Preserve that exact inspection only while it is still offered.
+    const inspection = refresh && message && header.kind === 'conversation' &&
+      !prior.asks?.some(ask => ask.message_id === message && activeAskFor(ask, bootstrap.actor)) &&
+      topicQuestionOf(header, bootstrap.actor) === message;
+    const named = message && (refresh
+      ? header.asks?.some(ask => ask.message_id === message &&
+        (activeAskFor(ask, bootstrap.actor) || inspection && !ask.checking && !ask.withheld &&
+          prior.asks?.some(old => old.message_id === message && activeAskFor(old, ask.actor_id))))
+      : !isChecking(message));
     // A snoozed preview is absent from the active waits. Resolve only its
     // named source and never substitute a different wait from the badge.
-    const coverWait = preview ? { first: await dossierRootForMessage(message), first_message_id: message } :
-      message && !checking && waits.find(wait => wait.first_message_id === message && !wait.first_is_question);
+    const coverWait = preview ? { first: position?.dossier.root_id ?? await dossierRootForMessage(message), first_message_id: message } :
+      named && waits.find(wait => wait.first_message_id === message && !wait.first_is_question);
     if (!current()) return false;
-    let ask = coverWait ? null : (checking ? null : message) ?? firstActiveQuestionOf(topic, bootstrap.actor);
+    let ask = coverWait ? null : named ? message : firstActiveQuestionOf(header, bootstrap.actor);
     // The topic can reread before the waiting projection. Resolve that badge
     // against the current waits when its cached source has moved into Checking.
-    if (!ask && !coverWait && (topic.kind === 'conversation' || !waits.length ||
+    if (!ask && !coverWait && (header.kind === 'conversation' || !waits.length ||
         isChecking(waits[0].first_message_id))) {
       const answer = checkedView(await registry.cleanup.list(options =>
         api.view('topic_dossier_counts', { topic_id: id }, options)), bootstrap.instance_id);
-      if (!current()) return false;
       waits = Object.values(validDossierCounts(answer, id).waiting_by_author ?? {});
+      if (!owned() || !fresh(answer.commit_seq, waits.length > 0)) return false;
+      position = null;
     }
     const wait = coverWait || (!ask && waits[0]);
     if (!ask && wait?.first_is_question) ask = wait.first_message_id;
     // A stale personal wait can disappear during the read. Only explicit
     // inspection may fall back to a question addressed to somebody else.
-    if (!ask && !wait) ask = fromHeader ? topicQuestionOf(topic, bootstrap.actor) : firstActiveQuestionOf(topic, bootstrap.actor);
+    if (!ask && !wait) ask = fromHeader ? topicQuestionOf(header, bootstrap.actor) : firstActiveQuestionOf(header, bootstrap.actor);
     if (ask) {
       // A Conversation Ask can be represented by its answer row on the cover.
-      const question = fromHeader || topic.kind === 'conversation';
-      if (await landOnMessage(ask, { serial, current, exact: true, waiting: !question, question })) return true;
+      const question = fromHeader || header.kind === 'conversation';
+      // The opening locates only the original message. A fresh wait can name a different Ask.
+      if (await landOnMessage(ask, { serial, current, exact: true, waiting: !question, question,
+        source: ask === message ? position : null })) return true;
     } else if (wait?.first) {
       const source = wait.first_message_id;
       const root = wait.first_dossier_source_id ? await dossierRootForMessage(source) : wait.first;
@@ -6464,7 +6561,7 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
       }
     }
   } catch (error) {
-    if (current()) stayedWhy(Error('The wait could not be opened. Try the question badge again.', { cause: error }));
+    if (owned()) stayedWhy(Error('The wait could not be opened. Try the question badge again.', { cause: error }));
     return false;
   }
   if (current()) stayedWhy(Error('The question or cover wait is no longer available to open.'));
@@ -10454,26 +10551,11 @@ async function jumpOpenDossier(root, still = () => true, { focus = true, action 
   return true;
 }
 
-async function openRailPin(row, opener) {
+async function openRailPin(row) {
   if (!canReadOpenDossiers() || shell.peopleFenced) return;
-  if (row.topic_id === topic.id) {
-    if (row.kind === 'dossier') return followDossierJump(() => jumpOpenDossierUnread(row.root_id));
-    panes.things?.leave();
-    return landOnMessage(row.id, { exact: true, highlight: true });
-  }
-  if (row.kind === 'message') return openDestination(topicTarget(row.topic_id, row.id), row.topic_title, opener);
-
-  // Another device may have cleared unread since the rail was drawn.
-  const serial = ++landingSerial, access = listAccessEpoch;
-  const current = () => canReadOpenDossiers() && !shell.peopleFenced && landingSerial === serial &&
-    access === listAccessEpoch && opener.isConnected;
-  const wanted = await readDossierUnread(row.topic_id, row.root_id, current);
-  if (!current()) return;
-  // A dossier address must name its canonical root. The message route
-  // resolves a reply's own root and fetches the reply even beyond page one.
-  const id = wanted?.id ?? row.root_id;
-  return openDestination({ ...topicTarget(row.topic_id, id), land: id === row.root_id ? 'dossier' : true },
-    row.topic_title, opener);
+  if (row.kind === 'dossier') return followDossierJump(() => jumpOpenDossierUnread(row.root_id));
+  panes.things?.leave();
+  return landOnMessage(row.id, { exact: true, highlight: true });
 }
 
 async function jumpOpenDossierUnread(root, still = () => true) {
@@ -11670,6 +11752,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     ...(topicKnowledge ? [{ key: 'knowledge', version: 0 }] : [])];
   const fileCheckpoint = shell.startFileChanges?.(actorCheckpoint) ?? actorCheckpoint;
   freshness = new Freshness({ api, bootstrap, topicId: topic.id, checkpoint, topicKnowledge: true,
+    watchPins: () => topicPins?.loading != null || topicPins?.watchMessages() || topicPins?.watchWorkspace(),
     actorCheckpoint: fileCheckpoint, actorTarget: actorCheckpoint?.after_seq ?? 0,
     fileChange: (id, seq) => {
       shell.filesChanged(id, seq);
@@ -11738,7 +11821,9 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     keys: item => {
       if (item.resource_kind === 'topic_pulse' || item.resource_kind === 'topic_pulse_refresh' || item.resource_kind === 'topic_pulse_cadence')
         return [{ key: 'wheelhouse', version: item.seq }];
-      topicPins?.changed(item);
+      // This cursor requests topic_knowledge, so only its specific Wiki
+      // signal needs to recheck open receipts. Feed arrivals carry the roots.
+      if (item.resource_kind !== 'topic') topicPins?.changed(item);
       if (item.resource_kind === 'topic_knowledge') {
         if (topicKnowledge) {
           topicKnowledge.invalidated = true;
@@ -11981,7 +12066,6 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     if (event.state === 'live') topicState?.reconnected();
     if (refreshesContent(event)) {
       checkOutcomeName();
-      topicPins?.workspaceChanged();
       if (topicKnowledge?.cardId && topicKnowledge.cardTopicId !== topic.id)
         freshness.invalidate('knowledge_card', 0, true);
       freshness.request({ contentChanged: true });
@@ -12268,6 +12352,8 @@ async function initialize() {
   }
   if (cachedRun && bootstrap?.build !== shell.build) { shell.leave(); return; }
   if (!bootstrap?.instance_id || !bootstrap.actor || bootstrap.error) throw Error('The instance and reader identity could not be established.');
+  // Do this before Home, the provisional topic and either rail read folds.
+  if (!shell.inPlaceRun && !retired && api === client) await importRailFolds(window, bootstrap);
   if (retired || api !== client) return;
   pendingDialogs = bindPendingChanges(bootstrap);
   // Each authenticated reader owns the names, misses and in-flight reads.
@@ -12642,6 +12728,8 @@ async function initialize() {
   const atUnread = route.kind === 'topic' && route.at === 'unread';
   const atLatest = route.kind === 'topic' && route.at === 'latest';
   const atWaiting = route.kind === 'topic' && (route.at === 'waiting' || anchoredLand === 'waiting' || anchoredLand === 'preview');
+  const waitGesture = atWaiting ? readingGesture : null;
+  const ownsWait = () => waitGesture === readingGesture && !typingField(document.activeElement);
   // A link needs its position before the route drops the message address.
   // Consume the prepared snapshot once, under the same run and identity checks
   // as a plain opening. A missing or incompatible snapshot keeps the old path.
@@ -12650,14 +12738,18 @@ async function initialize() {
   const loadOpening = () => preparedSnapshot === undefined
     ? readTopicOpening(api, bootstrap, topicId, undefined, shell.forYouDismissals, anchored) : preparedSnapshot;
   let opening, anchoredSource;
-  if (anchored && !atWaiting) {
+  if (anchored) {
     try {
       opening = await loadOpening();
       if (retired || supersededOpening()) return;
+      // A prepared header can still show an Ask that entered Checking before
+      // bootstrap. Reject the whole snapshot before choosing the current wait.
       if (opening && opening.commit < (bootstrap.transport?.live?.seq ?? 0)) opening = null;
-      anchoredSource = opening?.landing ?? checkedView(await api.view('source', { source_ref: { kind: 'message', id: anchored } },
-        { readClass: 'foreground', openingTrigger: 'link_destination' }), bootstrap.instance_id);
-      topicId = anchoredSource.topic_id;
+      if (!atWaiting) {
+        anchoredSource = opening?.landing ?? checkedView(await api.view('source', { source_ref: { kind: 'message', id: anchored } },
+          { readClass: 'foreground', openingTrigger: 'link_destination' }), bootstrap.instance_id);
+        topicId = anchoredSource.topic_id;
+      }
     } catch (error) {
       if (supersededOpening()) return;
       if (openingMessageLink) attention.refresh();
@@ -12702,6 +12794,39 @@ async function initialize() {
   const freshOpening = () => !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending() &&
     listAccessEpoch === openingAccess && Number.isSafeInteger(opening?.commit) &&
     opening.commit >= Math.max(bootstrap.transport?.live?.seq ?? 0, latestContentCommit()) ? opening : null;
+  const openWaitingAddress = async () => {
+    const preview = anchoredLand === 'preview';
+    const still = () => ownsWait() && listAccessEpoch === openingAccess && !shell.peopleFenced && topic?.id === topicId;
+    // A content update can overtake a lookup without superseding the click.
+    // Use a reply that covers the update, otherwise resolve again without the
+    // opening's position. Bound repeated reads on a continually changing feed.
+    const headerCommit = opening?.commit ?? bootstrap.transport?.live?.seq ?? 0;
+    let required = headerCommit;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const snapshot = attempt ? null : freshOpening();
+      required = Math.max(required, latestContentCommit());
+      const stale = attempt > 0 || !snapshot && (Boolean(opening) || headerCommit < required);
+      // The topic view has no commit stamp. A fresh read covers changes known
+      // at dispatch. Only counts naming a destination can advance that bound:
+      // newer empty counts require a new header before falling back to its Asks.
+      let through = required, overtaken = false;
+      const fresh = (countsCommit, hasWait) => {
+        if (Number.isSafeInteger(countsCommit)) {
+          required = Math.max(required, countsCommit);
+          through = hasWait ? countsCommit : Math.min(through, countsCommit);
+        }
+        if (through < Math.max(required, latestContentCommit())) overtaken = true;
+        return !overtaken;
+      };
+      const landed = await landOnTopicWait(anchored, arrivalNavigation, { preview, still, fresh, prior: result.topic,
+        position: snapshot?.landing, refresh: !preview && stale ? readTopic : null });
+      if (landed || !overtaken) return landed;
+      if (!still() || retired || topicUnavailable || registry.disposed || authorityReviewPending() ||
+          arrivalNavigation !== landingSerial) return false;
+    }
+    stayedWhy(Error('The wait could not be opened. Try the question badge again.'));
+    return false;
+  };
   let noteThrough = opening?.commit;
   // Reuse the confirmed page only while its owning Notebook is at the same
   // version. If the page moved meanwhile, its current owner still wins.
@@ -12746,6 +12871,7 @@ async function initialize() {
     archiveCountChanged: refreshArchiveCounts,
     requestRefresh: options => freshness?.request(options), holds, reading, actMessages: feedMessages, audienceChanged, arrived: items => {
     visitNew.arrive(items);
+    topicPins?.arrived(items);
     // Keep live arrivals until the feed paints, including during a held press.
     arrivalsForFeed ??= new Set();
     for (const item of items) if (inArrivalScope(item.id, item)) arrivalsForFeed.add(item.id);
@@ -13828,8 +13954,9 @@ async function initialize() {
       target: { topic_id: topicId }, expected: { authority: { authority_id, authority_epoch } },
       args: sightingArgs(from, seq, versions) }).then(receipt => {
       if (receipt?.status === 'committed' && receipt.result.acknowledged > 0) {
+        // The matching private delivery changes refresh only affected pins.
+        // This receipt alone can span many unrelated messages.
         refreshOpeningUnread(receipt);
-        readThrough.pinsChanged?.();
         if (receipt.result.topic_id === topic?.id || topicKnowledge) {
           if (views?.dossierPaging?.counts?.knowledge_unread || topicKnowledge) refreshDossierCounts();
           if (topicKnowledge && freshness) {
@@ -13849,6 +13976,9 @@ async function initialize() {
   window.addEventListener('focus', noteRead);
   document.addEventListener('visibilitychange', notePageRead);
   window.addEventListener('focus', notePageRead);
+  // The same departure callback reaches the shell before and after its
+  // build read. Keep its identity for the local writing guard.
+  const agentDossierMoves = new WeakSet();
   topicNavigation = new TopicNavigation({ registry, current: route,
     beforeLeave: async (...args) => {
       if (topicKnowledge?.canLeave() === false)
@@ -13859,8 +13989,10 @@ async function initialize() {
       return keepNotebookRenames(...args);
     },
     sending: () => retiringWikiWriters.size > 0 || topicKnowledge?.activeDiscussions?.unprotected,
-    navigateTarget: (target, still, title, started, opening) =>
-      navigateDestination(target, still, title, started, opening, () => marks.leave()) });
+    navigateTarget: (target, still, title, started, opening) => {
+      if (topicAgents && isDossierLanding(target)) agentDossierMoves.add(still);
+      return navigateDestination(target, still, title, started, opening, () => marks.leave());
+    } });
   const place = dossierPaging ? dossierPlace() : null;
   const hasSavedPlace = typeof place?.root === 'string' && Number.isFinite(place.offset);
   holdCardReplyRestores = true;
@@ -13975,7 +14107,9 @@ async function initialize() {
   shell.guard(still => (still && still === registry.localDeparture ? registry.hasUnprotectedLocalWriting : registry.hasUnprotectedWriting) ||
     outcomeTitle?.hasUnprotectedWriting || coverAsks.unprotected ||
     topicKnowledge?.activeDiscussions?.unprotected || retiringWikiWriters.size > 0);
-  shell.guard(() => topicAgents?.day?.inlineSetup?.holdsRetirement() || topicAgents?.cards?.holdsRetirement());
+  shell.guard(still => topicAgents && agentDossierMoves.has(still)
+    ? !mayLeaveTopicAgents(topicAgents)
+    : topicAgents?.day?.inlineSetup?.holdsRetirement() || topicAgents?.cards?.holdsRetirement());
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
   window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal?.close(); revokeMedia(); messageEdit?.writing?.close(); });
   const linkedFeed = openingMessageLink ? $('messages') : null;
@@ -14048,7 +14182,8 @@ async function initialize() {
     singleDossierStarted = true;
     if (singleDossier?.enabled) {
       const serial = landingSerial, access = listAccessEpoch;
-      const still = () => singleDossier.enabled && canReadOpenDossiers() && serial === landingSerial && access === listAccessEpoch;
+      const still = () => singleDossier.enabled && canReadOpenDossiers() && serial === landingSerial && access === listAccessEpoch &&
+        (!atWaiting || ownsWait());
       if (route.act) return;
       // A prefetched opening can predate an Archive or Trash on another device.
       const commit = opening?.commit ?? messageAnswer.commit_seq;
@@ -14080,7 +14215,7 @@ async function initialize() {
       return;
     }
     if (views.directMessages && !anchored && !pageAnchor && !atUnread) views.directMessages.show();
-    if (!dossierPaging || anchored || pageAnchor || route.act || atUnread || atLatest || notebookReturning()) return;
+    if (!dossierPaging || anchored || pageAnchor || route.act || atUnread || atLatest || atWaiting || notebookReturning()) return;
     const gesture = readingGesture, landing = landingSerial;
     const current = () => !retired && !topicUnavailable && gesture === readingGesture && landing === landingSerial;
     const beforeRead = openingBackground?.waiting;
@@ -14225,7 +14360,7 @@ async function initialize() {
     topicPins = new TopicPins({ host: $('topic-pins'), topicId: readerTopic, workspaceId: topic.workspace_id, bootstrap, current, run,
       canUpdate: kind => !outcomeReached && (kind !== 'cover' || !topic?.archived),
       markDone: (item, anchor, title) => current() && stackFeed?.markPanelDone(item, anchor, title),
-      read: (name, args, options) => api.view(name, args, options),
+      read: (name, args, options) => trackFeedPanel(api.view(name, args, options)),
       send: (target, args) => {
         const { authority_id, authority_epoch } = registry.runtime.current;
         return api.command({ v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
@@ -14268,14 +14403,10 @@ async function initialize() {
       center: (root, still) => singleDossier?.enabled ? openSingleDossier(root, { restore: false, focus: false, still, fromPins: true }) : false,
     });
     const pins = topicPins, view = singleDossier;
-    openDossiers.setRailPins({ current, open: openRailPin,
-      read: async (args, still) => checkedView(await registry.cleanup.list(options =>
-        api.view('rail_pins', args, { ...options, readClass: 'background', whileBusy: still })), bootstrap.instance_id),
+    const rail = openDossiers.setRailPins({ current, open: openRailPin,
+      menu: (pin, anchor, at, options) => pins.railMenu(pin, anchor, at, options),
     });
-    pins.railChanged = (lost, kind) => {
-      const rail = openDossiers?.pins;
-      if (rail && (rail.rows.size || !kind || lost || kind === 'acts')) rail.invalidate(lost);
-    };
+    pins.rail = rail;
     stackFeed.pinItems = item => pins.menuItems(item);
     pins.pinsChanged = () => {
       if (!current()) return;
@@ -14286,7 +14417,6 @@ async function initialize() {
       if (menu?.lit) menu.paintBar();
     };
     readThrough.pinsShown = () => pins.readShown();
-    readThrough.pinsChanged = () => { pins.schedule(); pins.railChanged(false, 'mark'); };
     void initialWriting.then(() => {
       if (current()) afterPaint(window, () => () => {
         if (!current()) return;
@@ -14403,7 +14533,7 @@ async function initialize() {
       run(async () => {
         const arrival = menuArrival && consumeMenuRoute(menuArrival);
         if (atWaiting || addressedDossier) {
-          const current = () => still() && (!addressedDossier || addressGesture === readingGesture);
+          const current = () => still() && (atWaiting ? ownsWait() : addressGesture === readingGesture);
           try {
             await firstReading;
             if (!current()) return;
@@ -14412,7 +14542,7 @@ async function initialize() {
               singleDossier.refuseAddress();
               return;
             }
-            const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation, { preview: anchoredLand === 'preview' }) :
+            const landed = atWaiting ? await openWaitingAddress() :
               await landOnMessage(anchored, { serial: arrivalNavigation, current, dossier: anchoredDossier,
                 readClosed: !menuArrival, question: anchoredQuestion, exact: anchoredQuestion, source: anchoredSource,
                 foldCover: anchoredLand === 'cover', askCard: anchoredLand === 'ask' });
@@ -14459,7 +14589,7 @@ async function initialize() {
     } else if (draft && !pageAnchor && !atWaiting && !atUnread && !atLatest && !menuArrival) {
       run(() => openSource(draft.source, $('main'), null, draft.kind, null, { replyTopicId: draft.topicId, still }));
     } else if (atWaiting) {
-      run(() => firstReading.then(() => still() && landOnTopicWait(null, arrivalNavigation)).finally(finishDossierArrival));
+      run(() => firstReading.then(() => still() && openWaitingAddress()).finally(finishDossierArrival));
     } else if (!pageAnchor && notebookReturning()) {
       // Back from a reply stack in another topic, by the way back its Reader showed.
       notebookSheetOf().resume();
@@ -15045,7 +15175,7 @@ async function switchDestination(value) {
 // to keep each open is remembered, and the area the lists keep still under.
 function topicFolds() {
   let storage = null;
-  try { storage = window.localStorage; } catch { /* each line starts closed */ }
+  try { storage = window.sessionStorage; } catch { /* each line starts closed */ }
   const fold = name => ({ details: $(`${name}-topics`), label: $(`${name}-topics-label`), host: $(`${name}-topic-list`), more: $(`more-${name}-topics`) });
   return { done: fold('done'), archived: fold('archived'), storage, area: $('topic-navigation') };
 }
@@ -15106,6 +15236,22 @@ function navigateDestination(target, still, title, started, opening, depart) {
   if (!shell.go(target, still, title, started, opening)) shell.leave(routeHref(target));
   return true;
 }
+function isDossierLanding(target) {
+  return target.kind === 'topic' && target.message && !target.act && (target.land === 'dossier' || target.land === true);
+}
+
+function openRailDestination(target, title, options) {
+  if (topicAgents && !options?.popped && isDossierLanding(target)) {
+    // A title or unread badge chooses Feed. An older move waiting on a
+    // save must not take over after this click, even when Setup refuses it.
+    topicNavigation?.cancelPending();
+    // Local landings close Agents below, without restoring the old center.
+    // For another topic keep the pane and history intact until the move wins.
+    if (target.id !== topic.id && !mayLeaveTopicAgents(topicAgents)) return false;
+  }
+  return openDestination(target, title, null, false, options);
+}
+
 // from: the link pressed, which takes the focus back when the Reader closes.
 async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false, railMove = null, outcomeChoice = null, draftOpening = null } = {}) {
   const landing = ++landingSerial;
@@ -16426,12 +16572,16 @@ function showTopicKnowledge(restoreScroll = false) {
   return opening;
 }
 
+function mayLeaveTopicAgents(showing) {
+  return showing.day?.inlineSetup?.prepareToLeave() !== false && showing.cards?.prepareToLeave() !== false;
+}
+
 function closeTopicAgents(restore = true, { force = false, switchingTabs = false, landing = false } = {}) {
   if (force) for (const toast of document.querySelectorAll('[data-agent-undo-pin]')) toast.remove();
   const showing = topicAgents;
   if (!showing) return true;
   if (!force) {
-    if (showing.day?.inlineSetup?.prepareToLeave() === false || showing.cards?.prepareToLeave() === false) return false;
+    if (!mayLeaveTopicAgents(showing)) return false;
     showing.page?.management?.pinUndoBefore(showing.host);
   }
   topicAgents = null;
@@ -17067,7 +17217,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   host.append(page.sheet);
   showing.openAgent = async (row, { setup: editing = false, waiting = null, opener: fromList = null,
     focusComposer: focusWriting = false } = {}) => {
-    const mayLeave = () => showing.day?.inlineSetup?.prepareToLeave() !== false && cards.prepareToLeave();
+    const mayLeave = () => mayLeaveTopicAgents(showing);
     if (!mayLeave()) return;
     const requested = startAction();
     page.clearCreationFailure();

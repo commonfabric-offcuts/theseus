@@ -998,12 +998,12 @@ function makeTools(doc) {
   tools.setAttribute('role', 'group');
   tools.addEventListener('mousedown', event => {
     if (event.button !== 0 || !doc.documentElement.hasAttribute('data-touch-card-tools')) return;
-    const cover = tools.parentElement?.querySelector(':scope > .dossier-cover.scroll-in-place');
-    // A touch sends mousedown between pointerup and click. Moving focus
-    // off the cover (or the chevron on a bare dossier) in that gap clips
-    // the selected tools before WebKit delivers the click.
-    if (cover?.contains(doc.activeElement) ||
-        (event.target.closest?.('[data-tool=update]') && tools.parentElement?.contains(doc.activeElement))) event.preventDefault();
+    // WebKit sends mousedown after touchend. Blurring the header here can
+    // clip the tools before the click and send it to the card underneath.
+    const active = doc.activeElement;
+    if (!tools.parentElement?.contains(active)) return;
+    if (active.closest('.stack-head, .stack-toggle, .stack-tools, .dossier-cover.scroll-in-place') ||
+        event.target.closest('[data-tool=update]')) event.preventDefault();
   });
   for (const name of ['reply', 'archive', 'menu', 'keep']) {
     const button = element(doc, 'button', 'stack-tool'); button.type = 'button'; button.dataset.tool = name;

@@ -59,7 +59,7 @@ async function check({ origin, instance_id, actor }, width, mode, look, mobile =
     await page.addInitScript(({ scope, mode, look }) => {
       localStorage.setItem('theseus-look', look);
       localStorage.setItem('theseus-one-outcome', mode === 'multi' ? '' : 'on');
-      localStorage.setItem('aim-next.outline-open.' + scope, '{"trail-19":true}');
+      sessionStorage.setItem('aim-next.outline-open.' + scope, '{"trail-19":true}');
     }, { scope: JSON.stringify([instance_id, actor]), mode, look });
     await page.goto(origin + '/?topic=walk-0');
     await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
