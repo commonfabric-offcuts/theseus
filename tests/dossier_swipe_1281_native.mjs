@@ -200,8 +200,7 @@ try {
       if (through) {
         await prefer('On', 'Off');
         await mode(true);
-        // The agent's first reply automatically folded the author's opening.
-        await act('message.fold', () => press(card(root).locator('.message-folded')));
+        assert.notEqual(await card(root).getAttribute('data-folded'), 'true', 'the agent leaves my opening open');
         // Reading the first replies in Feed can put them behind the earlier
         // replies control when switching to Single Dossier.
         const earlier = section.locator('.stack-run[aria-expanded=false]:visible').filter({ hasText: /earlier replies/ });

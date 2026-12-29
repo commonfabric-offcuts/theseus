@@ -7,7 +7,7 @@ import json
 from . import dossier_order
 from .contract import LIMITS, Refusal, _identifier, _revision
 from .dossier_tags import _act_version, _tag_name
-from .stacks import (MEMBERS, NONE, StackRoots, _dossier_totals, _manual_done, _seen_acts, _seen_seq,
+from .stacks import (MEMBERS, NONE, StackRoots, _dossier_totals, _fold_snapshot, _manual_done, _seen_acts, _seen_seq,
                      _value, dossier_members)
 from .topic_reading import unread_delivery, unread_groups
 
@@ -77,6 +77,9 @@ def _batch_targets(targets, fields):
 
 
 def _snapshot(db, actor, message_id, kind):
+    if kind == "fold":
+        choice, revision = _fold_snapshot(db, actor, message_id)
+        return choice or NONE[kind], revision
     row = db.execute("SELECT value,revision FROM message_acts WHERE message_id=? AND kind=? AND owner=? "
                      "ORDER BY revision DESC LIMIT 1", (message_id, kind, actor)).fetchone()
     if row is None:
