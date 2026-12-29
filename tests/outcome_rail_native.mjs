@@ -1,4 +1,4 @@
-import { seedMessage, seedAsk, pieceTopic } from './posting_seed.mjs';
+import { fixtureCommand, seedMessage, seedAsk, pieceTopic } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { pointTopicSettings, topicSettingsChoice } from './topic-settings-native.mjs';
 import { desktopOutcomeDisclosure944Checks } from './desktop_outcome_disclosure_944_native.mjs';
@@ -1405,31 +1405,75 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual(p.errors, []); await p.close();
   });
 
-  await check('rail a section of the right rail folded stays folded across a move in place and a reload, and opens again when unfolded', async () => {
-    const p = await page('rail-section-fold', null, true, { url: facts.origin + '/?topic=t1', beforeNavigate: async q => { await q.send('Emulation.setDeviceMetricsOverride', SIZES.laptop); } });
-    await settled(p, 'the topic is up');
-    // The Notebook: the topic's pages, and on the Conversation the outcome's, empty but kept for its pencil.
-    const tools = "document.querySelector('#things .things-sec[data-key=notebook]')";
-    const open = () => p.evaluate(`(()=>{const d=${tools};return d.getClientRects().length>0?d.open:null})()`);
-    // A press on the section's heading, waited out until the section has said it folded or opened.
-    const toggle = async () => {
-      await p.evaluate(`(window.railToggled=new Promise(resolve=>${tools}.addEventListener('toggle',resolve,{once:true})),true)`);
-      await press(p, '#things .things-sec[data-key=notebook] summary');
-      await p.evaluate('window.railToggled.then(()=>true)');
+  // A fresh outcome keeps the Dock and its sibling topic independent of the
+  // earlier rail checks, including when either case runs alone.
+  const railPair = async outcome => {
+    const add = async (id, exists) => {
+      const receipt = await control({ method: 'light_outcome', outcome, title: 'Field work', exists, topic: { id, title: id } });
+      assert.equal(receipt.status, 'committed');
+      return { id, outcome, root: receipt.result.message_id };
     };
-    assert.equal(await open(), true, 'the Notebook shows, open');
+    return [await add(outcome + '-a', false), await add(outcome + '-b', true)];
+  };
+  // The topic rows can already be in the DOM under a folded outcome.
+  const revealRailTopic = async (p, topic) => {
+    const parent = `#outline .ol-outcome[data-workspace-id="${topic.outcome}"]`;
+    const link = parent + ` .ol-topics a[data-topic-id="${topic.id}"]`;
+    await until(() => p.evaluate(`Boolean(document.querySelector('${parent} .ol-disclosure')?.getClientRects().length)`), 'the outcome disclosure is visible');
+    if (!await p.evaluate(`document.querySelector('${parent}').hasAttribute('data-open')`)) await press(p, parent + ' .ol-disclosure');
+    // A link can have a box one frame before KeyTree makes it a keyboard
+    // stop. Focusing it then leaves focus on the disclosure.
+    await until(() => p.evaluate(`(()=>{
+      const row = document.querySelector('${link}'), group = document.querySelector('${parent}');
+      return group?.querySelector('.ol-disclosure')?.getAttribute('aria-expanded') === 'true' &&
+        group.querySelector('.ol-name')?.getAttribute('aria-expanded') === 'true' &&
+        row?.matches('[role=treeitem][tabindex]') && !row.closest('[inert]') && row.checkVisibility();
+    })()`), topic.id + ' is an available keyboard row in the expanded outline');
+    return link;
+  };
+  const dock = '#things details[data-key=dossiers]';
+  const noScope = async p => assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#things .things-scope, #things button, #things [role=tab]')]
+    .filter(e=>e.matches('.things-scope')||/^(Just this topic|All of this outcome)$/.test(e.getAttribute('aria-label')??e.textContent.trim()))
+    .map(e=>e.outerHTML)`), [], 'no retired topic/outcome switch, even hidden');
+
+  await check('rail a section of the right rail folded stays folded across a move in place and a reload, and opens again when unfolded', async () => {
+    const [a, b] = await railPair('rail-fold');
+    const p = await open('rail-section-fold', '/?topic=' + a.id);
+    const disclosure = dock + ' > summary > .things-disclosure';
+    const expectDock = async (topic, expanded, what) => {
+      await settled(p, what);
+      await noScope(p);
+      await until(() => p.evaluate(`document.querySelector('${disclosure}')?.checkVisibility() &&
+        document.querySelector('#topic-menu')?.dataset.topicId === '${topic.id}'`), what + ': the topic and its disclosure are drawn');
+      const read = () => p.evaluate(`(()=>{const section=document.querySelector('${dock}'), button=document.querySelector('${disclosure}');
+        return {open:section.open, expanded:button.getAttribute('aria-expanded'),
+          rows:[...section.querySelectorAll('button[data-open-dossier]')].filter(e=>e.checkVisibility()).map(e=>e.dataset.openDossier)}})()`);
+      if (expanded) await until(async () => (await read()).rows.includes(topic.root), what + ': the opening appears');
+      assert.deepEqual(await read(), { open: expanded, expanded: String(expanded), rows: expanded ? [topic.root] : [] }, what);
+    };
+    const toggle = async () => {
+      await p.evaluate(`(()=>{window.railToggled=false;document.querySelector('${dock}').addEventListener('toggle',()=>{window.railToggled=true},{once:true})})()`);
+      await press(p, disclosure);
+      await until(() => p.evaluate('window.railToggled'), 'the native toggle and its persistence handler ran');
+    };
+    await expectDock(a, true, 'the first topic shows its own opening');
     await toggle();
-    assert.equal(await open(), false, 'a press on its heading folds it');
-    await press(p, '.ol-outcome[data-workspace-id="w1"] .ol-name');
-    await arrived(p, '?conversation=w1', null, 'the Conversation opens in place');
-    await settled(p, 'the Conversation is up');
-    assert.equal(await open(), false, 'still folded on the Conversation');
-    await reloaded(p, 'the page loads again');
-    assert.equal(await open(), false, 'still folded after a reload');
+    await expectDock(a, false, 'the disclosure folds Dossiers');
+    const before = await placeOf(p);
+    await press(p, await revealRailTopic(p, b));
+    const moved = await arrived(p, '?topic=' + b.id, null, 'the sibling topic opens');
+    assert.equal(moved.origin, before.origin, 'navigation kept the document');
+    await expectDock(b, false, 'still folded on the other topic');
     await toggle();
-    assert.equal(await open(), true, 'unfolded');
-    await reloaded(p, 'the page loads again');
-    assert.equal(await open(), true, 'and open after a reload');
+    await expectDock(b, true, 'the in-place move replaced the first topic’s opening');
+    await toggle();
+    await expectDock(b, false, 'folded again before reload');
+    await reloaded(p, 'a new document on the other topic');
+    await expectDock(b, false, 'still folded after reload');
+    await toggle();
+    await expectDock(b, true, 'unfolding shows only the other topic’s opening');
+    await reloaded(p, 'reload after reopening');
+    await expectDock(b, true, 'the second topic stays open after reload');
     assert.deepEqual(p.errors, []); await p.close();
   });
 
@@ -4470,7 +4514,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     if (gone.length) console.log('arrow closure', scope, 'gone while pressed', JSON.stringify(gone));
     // What each arrow did, for the evidence when a control is missed.
     if (missing.length || dead.length) console.log('arrow closure', scope, JSON.stringify({ start, missing, dead, skipped: [...skipped].map(label), edges: edges.map(edge => `${label(edge.from)} ${edge.key} → ${label(edge.to)}`) }));
-    return { missing, lost: edges.filter(edge => edge.to === 'page').map(edge => `${label(edge.from)} ${edge.key}`), dead, count: nodes.length };
+    return { missing, gone, marked: nodes.map(node => node.label), lost: edges.filter(edge => edge.to === 'page').map(edge => `${label(edge.from)} ${edge.key}`), dead, count: nodes.length };
   };
 
   await check('rail arrows ↑ above the outline\'s first row goes on up the side rail to New outcome, the chips and the logo block, ↓ below its last row reaches Keys and then the rail\'s foot, and the arrows reach every control in the side rail', async () => {
@@ -4629,57 +4673,98 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual(p.errors, []); await p.close();
   });
 
-  await check('rail arrows ↑ above the right rail\'s first section reaches "Just this topic" and "All of this outcome", → and ← move along them, ↓ comes back to the sections, and the arrows reach every control in the right rail', async () => {
-    const p = await arrowsAt('rail-arrows-things', '/?topic=t1', 'laptop');
-    await settled(p, 'the topic is up');
-    await until(() => p.evaluate(`Boolean(document.querySelector('#things .things-sec:not([hidden]) > summary')?.checkVisibility()) && Boolean(document.querySelector('#things .things-scope:not([hidden])'))`), 'the right rail has loaded, with its chips');
-    await p.evaluate("document.activeElement?.blur()");
-    for (let n = 0; n < 3 && !(await focusAt(p)).startsWith('things:'); n++) await p.key('ArrowRight');
-    assert.match(await keyedAt(p), /^things:/, '→ reaches the right rail');
-    await p.key('Home');
-    const top = await keyedAt(p);
-    await p.key('ArrowUp');
-    const chip = await focusAt(p);
-    assert.match(chip, /^things:(Just this topic|All of this outcome)$/, `↑ above the first section (${top}) reaches the rail's chips, not ${chip}`);
-    // To the other chip by the arrow pointing at it: beside it, or below it where the rail is too narrow for both in a row.
-    const toward = await p.evaluate(`(()=>{const [a,b]=[...document.querySelectorAll('#things .things-scope .chip')].map(e=>e.getBoundingClientRect()),me=document.activeElement.getBoundingClientRect(),other=Math.abs(me.left-a.left)<1&&Math.abs(me.top-a.top)<1?b:a;
-      return Math.abs(other.top-me.top)<2?(other.left>me.left?'ArrowRight':'ArrowLeft'):(other.top>me.top?'ArrowDown':'ArrowUp')})()`);
-    await p.key(toward);
-    assert.match(await focusAt(p), /^things:(Just this topic|All of this outcome)$/, `${toward} moves to the other chip`);
-    assert.notEqual(await focusAt(p), chip, `${toward} moves to the other chip`);
-    // From the first chip, ↓ goes on down to the sections (from the second, beside a heading's pencil, ↓ may land on the pencil first).
-    await p.evaluate("document.querySelector('#things .things-scope .chip').focus()");
-    const down = await walk(p, 'ArrowDown', 6, at => at.startsWith('things:row:'));
-    assert.ok(!down.includes('page'), 'never lost: ' + down.join(' → '));
-    assert.ok((await focusAt(p)).startsWith('things:row:'), '↓ comes back to the sections: ' + down.join(' → '));
-    // From the pencil in the Notebook's heading, a control inside a row, ↓ goes on to the row below and ↑ above it.
-    await p.evaluate("document.querySelector('#things .notebook-create').focus()");
-    await p.key('ArrowDown');
-    assert.match(await focusAt(p), /^things:row:/, '↓ from the Notebook heading\'s pencil lands on the row below');
-    await p.evaluate("document.querySelector('#things .notebook-create').focus()");
-    await p.key('ArrowUp');
-    assert.notEqual(await focusAt(p), 'things:New Notebook page', '↑ from the pencil moves too');
-    // The pencil is the Notebook row's own, as a card's speech bubble is: → from the open row gives it the focus,
-    // → from it goes on to the first page under the row, and ← from it comes back to the row.
-    const NOTEBOOK_ROW = "#things .things-sec[data-key=notebook] > summary";
-    const onRow = () => p.evaluate(`document.activeElement===document.querySelector('${NOTEBOOK_ROW}')`);
-    const onFirstPage = () => p.evaluate(`(r=>{const rows=[...r.parentElement.querySelectorAll('[role=treeitem]')].filter(e=>e!==r&&e.checkVisibility());return rows.length>0&&document.activeElement===rows[0]})(document.querySelector('${NOTEBOOK_ROW}'))`);
-    await p.evaluate(`(s=>{s.parentElement.open=true;s.focus()})(document.querySelector('${NOTEBOOK_ROW}'))`);
-    await until(() => p.evaluate(`document.querySelectorAll('${NOTEBOOK_ROW} ~ * [role=treeitem]').length > 0`), 'the open Notebook shows its pages as rows');
-    await p.key('ArrowRight');
-    assert.equal(await focusAt(p), 'things:New Notebook page', '→ on the open Notebook row gives its pencil the focus');
-    await p.key('ArrowRight');
-    assert.equal(await onFirstPage(), true, '→ from the pencil goes on to the first page under the row: ' + await focusAt(p));
-    await p.evaluate("document.querySelector('#things .notebook-create').focus()");
-    await p.key('ArrowLeft');
-    assert.equal(await onRow(), true, '← from the pencil comes back to the Notebook row: ' + await focusAt(p));
-    // A row with no control set in it keeps the tree's →: on a folded section it opens it, the focus staying.
-    const plain = await p.evaluate(`(d=>{if(!d)return null;d.open=false;d.querySelector(':scope > summary').focus();return d.dataset.key})([...document.querySelectorAll('#things .things-sec:not([hidden])')].find(d=>d.dataset.key!=='notebook'&&!d.querySelector(':scope > summary button')))`);
-    if (plain) {
-      await p.key('ArrowRight');
-      assert.equal(await p.evaluate(`(d=>d.open&&document.activeElement===d.querySelector(':scope > summary'))(document.querySelector('#things .things-sec[data-key=${plain}]'))`), true, `→ on the folded ${plain} section opens it and keeps the focus on its row`);
+  await check('rail arrows ↑ above the right rail reach Clear tag, ↓ returns to Dossiers, and the keys reach the current topic’s Notebook and every rail control', async () => {
+    // A topic normally shows the Dock alone. A real tag filter draws the
+    // Notebook here with a control above the first section. The same tag
+    // on a sibling topic must never bring that topic’s page into this tree.
+    const [a, b] = await railPair('rail-keys');
+    const tag = (id, target) => fixtureCommand(facts, 'rail-tag-' + id, 'stack.tag', target,
+      { name: 'Fieldwork', applied: true }, { tag_revision: 0 });
+    await tag('opening', { message_id: a.root });
+    for (const { id } of [a, b]) {
+      const page = id + '-page';
+      const receipt = await control({ method: 'agent_page', operation_id: 'create-' + page, topic_id: id,
+        item_id: page, title: 'Field notes', body: 'Observations in ' + id });
+      assert.equal(receipt.status, 'committed');
+      await tag(page, { topic_id: id, page_id: page });
     }
-    const { missing, lost, dead } = await arrowClosure(p, '#things', treeStart(p, '#things'));
+    // The agent opened this topic. Start with it read so the separate unread
+    // action cannot disappear between the two Down presses.
+    await fixtureCommand(facts, 'rail-keys-read', 'topic.read_through', { topic_id: a.id }, { seq: Number.MAX_SAFE_INTEGER });
+    const p = await arrowsAt('rail-arrows-things', '/?topic=' + a.id, 'laptop');
+    await settled(p, 'the topic is up');
+    await noScope(p);
+    const filter = '#things .tag-switch[data-tag-key=fieldwork]';
+    const first = dock + ' > summary', opening = dock + ` button[data-open-dossier="${a.root}"]`;
+    const notebook = '#things details[data-key=notebook]', heading = notebook + ' > summary';
+    const create = heading + ' .notebook-create', note = notebook + ' a[data-page-id]';
+    const drawn = selector => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.checkVisibility({visibilityProperty:true}))`);
+    await until(() => drawn(filter), 'the topic offers the seeded tag');
+    await press(p, filter);
+    await until(async () => await drawn(filter + '[aria-pressed=true]') && await drawn(opening) &&
+      await drawn(create) && await drawn(note + '[role=treeitem]'), 'the tag shows its dossier, Notebook action and page');
+    await settled(p, 'tagged sections have finished reading');
+    await until(async () => !(await drawn(dock + ' [data-open-dossier-unread]')), 'the opening has no unread stop');
+    await noScope(p);
+    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('${note}')].map(e=>[e.dataset.pageId,e.getAttribute('href')])`),
+      [[a.id + '-page', '?topic=' + a.id + '&page=' + a.id + '-page']], 'only this topic’s page, with the right destination');
+
+    const on = selector => p.evaluate(`document.activeElement.matches(${JSON.stringify(selector)})`);
+    const step = async (key, selector, why) => {
+      await p.key(key);
+      assert.ok(await on(selector), `${why}, got ${await focusAt(p)}`);
+      assert.ok(await focusInView(p), why + ': focus is in view');
+    };
+    const reachRail = async () => {
+      for (let n = 0; n < 3; n++) {
+        await p.key('ArrowRight');
+        if ((await focusAt(p)).startsWith('things:')) break;
+      }
+      assert.match(await keyedAt(p), /^things:/, '→ reaches the right rail');
+      assert.ok(await focusInView(p), 'the rail receives visible focus');
+    };
+    const start = await revealRailTopic(p, a);
+    await p.evaluate(`document.querySelector('${start}').focus()`);
+    assert.equal(await keyedAt(p), 'topic:' + a.id, 'the keys start on this topic in the outline');
+    assert.ok(await focusInView(p), 'the outline topic is in view');
+    await reachRail();
+    await step('Home', first, 'Home reaches Dossiers');
+    await step('ArrowUp', '#things .rail-tag-clear', '↑ above the first heading reaches Clear tag');
+    await step('ArrowDown', first, '↓ returns to the first heading');
+    await step('ArrowRight', first + ' .things-disclosure', '→ reaches the separate disclosure');
+    await step('ArrowDown', opening, '↓ from the disclosure reaches the tagged opening');
+    await step('ArrowDown', heading, '↓ reaches the Notebook heading');
+    const toCreate = async () => {
+      await step('ArrowRight', heading + ' .things-disclosure', '→ on open Notebook reaches its disclosure');
+      await step('ArrowRight', create, '→ reaches New page');
+    };
+    await toCreate();
+    await step('ArrowUp', opening, '↑ from New page goes to the preceding dossier');
+    await step('ArrowDown', heading, '↓ returns to Notebook');
+    await toCreate();
+    await step('ArrowDown', note, '↓ from New page reaches the page below');
+    await step('ArrowUp', heading, '↑ from the page returns to the section');
+    await toCreate();
+    await step('ArrowRight', note, '→ from New page enters the first page');
+    assert.deepEqual(await pressRing(p), { visible: true, ring: 'solid', rails: 1 }, 'only the page has the keyboard ring');
+    await step('ArrowUp', heading, 'back on the heading');
+    await p.key('ArrowLeft', 4);
+    await until(() => on(heading + '[aria-expanded=false]'), '⌘← folds Notebook in place');
+    assert.equal(await drawn(note), false, 'the folded page is out of the tree');
+    await step('ArrowRight', heading, '→ opens the folded section without moving the focus');
+    await until(() => drawn(note + '[role=treeitem]'), 'the page is a tree row again');
+    await toCreate();
+    await step('ArrowLeft', '#messages [data-id], #messages [data-id] *', '← from New page returns to the messages');
+    await reachRail();
+    await step('End', filter, 'End reaches the last row, the only tag');
+    await step('Home', first, 'Home returns from the last row');
+    // Left into the feed and Right back were checked above. Following
+    // the other panes' arrows here can change the topic and discard the
+    // Dock controls before we check whether the right rail reached them.
+    const { missing, gone, marked, lost, dead } = await arrowClosure(p, '#things', treeStart(p, '#things'), '#main, #rail');
+    for (const label of ['One dossier at a time', 'Every dossier in the feed', 'Hide quiet'])
+      assert.ok(marked.includes(label), label + ' was a visible keyboard stop at the start of the traversal');
+    assert.deepEqual(gone, [], 'no unreached right rail control disappeared during traversal');
     assert.deepEqual(missing, [], 'the arrows reach every control in the right rail from its sections');
     assert.deepEqual(lost, [], 'and no arrow there loses the focus to the page');
     assert.deepEqual(dead, [], 'and none stays put where a control lies that way');

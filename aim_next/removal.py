@@ -45,6 +45,10 @@ REMOVAL_DOWN = _rebuilt_deliveries(ANSWER_DELIVERIES, DELIVERY_COLUMNS + ',revis
 REMOVAL_OCCUPIED = 'SELECT EXISTS (SELECT 1 FROM message_removals)'
 VISIBLE = "NOT EXISTS (SELECT 1 FROM message_removals removal WHERE removal.message_id=m.id AND removal.kind='unsent')"
 ACTIVE = "NOT EXISTS (SELECT 1 FROM message_removals removal WHERE removal.message_id=m.id)"
+# A whisper between other readers can survive Unsend. Keep its stored link,
+# but omit the parent from both the source and the topic's reply preview.
+REPLY_TO = ("CASE WHEN m.private_to IS NULL THEN m.reply_to WHEN "
+            + VISIBLE.replace("m.id", "m.reply_to") + " THEN m.reply_to END")
 
 
 def value(db, message_id):
@@ -139,15 +143,21 @@ class Removal:
                 item.update(go_ahead=False, blocks=None, no_answer=False)
 
     def _removal_action(self, db, actor, message_id):
+        from .whispers import VISIBLE as visible_reference
+
         row = db.execute('SELECT m.author_id,m.seq,a.kind FROM messages m JOIN actors a ON a.id=m.author_id WHERE m.id=?', (message_id,)).fetchone()
         if not row or row['author_id'] != actor or row['kind'] != 'human' or value(db, message_id):
             return None
+        # A private reference between other readers must not change the author's menu.
+        params = {'message': message_id, 'actor': actor}
         seen = (row['seq'] <= db.execute('SELECT max((SELECT seq FROM message_removal_horizon),(SELECT seq FROM message_edit_horizon))').fetchone()[0]
                 or db.execute('SELECT 1 FROM message_first_exposures WHERE message_id=?', (message_id,)).fetchone()
                 or db.execute('SELECT 1 FROM message_exposures WHERE message_id=? AND actor_id<>? LIMIT 1', (message_id, actor)).fetchone()
                 or db.execute('SELECT 1 FROM message_edit_sessions WHERE message_id=?', (message_id,)).fetchone()
-                or db.execute('SELECT 1 FROM message_quote_sources WHERE source_id=? LIMIT 1', (message_id,)).fetchone()
-                or db.execute('SELECT 1 FROM messages INDEXED BY message_reply_links WHERE reply_to=? LIMIT 1', (message_id,)).fetchone())
+                or db.execute('SELECT 1 FROM message_quote_sources q CROSS JOIN messages m ON m.id=q.message_id '
+                              'WHERE q.source_id=:message AND ' + visible_reference + ' LIMIT 1', params).fetchone()
+                or db.execute('SELECT 1 FROM messages m INDEXED BY message_reply_links '
+                              'WHERE m.reply_to=:message AND ' + visible_reference + ' LIMIT 1', params).fetchone())
         return 'retract' if seen else 'unsend'
 
     def _command_message_unsend(self, db, actor, envelope):

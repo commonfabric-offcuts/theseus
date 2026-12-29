@@ -12,7 +12,7 @@ import { coverAnswers } from './cover-answers.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
 import { calendarHeadings, makeCalendarHeading } from './dossier-calendar.mjs';
 import { DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
-import { FloatingWindow } from './floating-window.mjs';
+import { clamp, FloatingWindow, windowDrag } from './floating-window.mjs';
 import { ForYouArrivals } from './for-you-arrivals.mjs';
 import { forYouPayloadLink, forYouRow, forYouSourceLinks, forYouWords } from './for-you-row.mjs';
 import { resizeForYouSheet } from './for-you-sheet.mjs';
@@ -40,6 +40,8 @@ const askerCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' 
 import { appendOutside, outsideMark } from './outside-agent.mjs';
 
 const dockMargin = 12;
+const dockTop = 16 - dockMargin; // Keep the current bottom inset at full height.
+const openingHeight = 300;
 const composerGap = 8;
 const dockMinimumWidth = 280;
 const dockWidth = 344;
@@ -1534,26 +1536,28 @@ export class ForYouWindow {
     row.status.textContent = superseded ? 'Close this reply to update the wait.' : '';
   }
 
-  create() {
-    this.windowHeight = 300;
+  loadHeight() {
+    this.windowHeight = openingHeight;
+    this.restoreHeight = null;
     if (this.heightKey) {
       try {
         const height = Number(this.win.localStorage.getItem(this.heightKey));
-        if (Number.isFinite(height) && height >= 44) this.windowHeight = height;
+        if (!Number.isFinite(height) || height < 44) return;
+        this.windowHeight = height;
+        const restore = Number(this.win.localStorage.getItem(this.heightKey + ':restore'));
+        if (restore >= 44 && restore < height) this.restoreHeight = restore;
       } catch { /* Device storage is optional. */ }
     }
+  }
+
+  create() {
+    this.loadHeight();
     const frame = this.frame = new FloatingWindow({
       layer: this.layer, label: 'For you', saved: { width: dockWidth, height: this.windowHeight, folded: true },
-      margin: dockMargin, minimumWidth: dockMinimumWidth,
+      margin: dockMargin, topMargin: dockTop, minimumWidth: dockMinimumWidth,
       // Keep the list usable below the sticky scope controls.
       minimumHeight: () => this.scope ? scopedMinimumHeight : 0,
-      onResize: height => {
-        this.windowHeight = height;
-        if (this.heightKey) {
-          try { this.win.localStorage.setItem(this.heightKey, String(height)); }
-          catch { /* Keep the height for this window when storage is unavailable. */ }
-        }
-      },
+      onResize: height => this.saveHeight(height),
       wholeHeader: true, onMore: anchor => this.more(anchor),
       onClose: () => frame.state.folded ? this.close().catch(this.notice) : this.minimize(true),
       changed: () => {
@@ -1563,6 +1567,7 @@ export class ForYouWindow {
       },
     });
     frame.panel.classList.add('for-you-window');
+    this.addTopGrip(frame);
     // Answer controls stop key events before they reach the window.
     // Leave Escape in editors and menus to those controls.
     frame.body.addEventListener('keydown', event => {
@@ -1579,7 +1584,7 @@ export class ForYouWindow {
     frame.newBadge.setAttribute('aria-hidden', 'true');
     frame.title.after(frame.newBadge);
     frame.more.setAttribute('aria-label', 'For you window actions');
-    frame.undock = () => { this.docked = false; };
+    frame.undock = () => { this.docked = false; this.dock = null; };
     frame.dockedPosition = (width, height) => this.docked && this.dock ? this.dockPosition(width, height) : null;
     this.docked = true;
     this.mountRows(frame.body);
@@ -1589,6 +1594,115 @@ export class ForYouWindow {
       for (const element of this.boundary().observe) this.sizes.observe(element);
     }
     return frame;
+  }
+
+  saveHeight(height, restore = null) {
+    this.windowHeight = height;
+    this.restoreHeight = restore;
+    if (this.heightKey) {
+      try {
+        const storage = this.win.localStorage;
+        storage.setItem(this.heightKey, String(height));
+        // A normal resize from either grip supersedes the last full-height toggle.
+        if (restore === null) storage.removeItem(this.heightKey + ':restore');
+        else storage.setItem(this.heightKey + ':restore', String(restore));
+      } catch { /* Keep both heights in memory if storage is unavailable. */ }
+    }
+  }
+
+  topBounds() {
+    const frame = this.frame;
+    const { height, y } = frame.state;
+    // Use display order across all sections. Folded groups can leave rows
+    // mounted under a hidden ancestor, in which case they have no layout box.
+    const rows = frame.body.querySelectorAll(
+      '.for-you-list-row:not([hidden]):not(.for-you-settled), .for-you-answer, .snoozed-row, .for-you-schedule-summary');
+    let content = 44;
+    for (const row of rows) {
+      const box = row.getBoundingClientRect();
+      if (!box.height) continue;
+      // Include the scope controls and any headings, regardless of scroll.
+      content = Math.ceil(box.bottom - frame.body.getBoundingClientRect().top + frame.body.scrollTop);
+      break;
+    }
+    // y is measured from the top inset. A window moved higher has less room.
+    const max = y + height;
+    const fullRow = frame.chromeHeight() + content;
+    // An oversized row must scroll. A row that fits exactly stays intact.
+    const minimum = Math.max(frame.minimumHeight(), fullRow <= max ? fullRow : openingHeight);
+    // A compact corner-grip size below one row must not grow on ArrowDown.
+    return { min: Math.min(minimum, height), max, height };
+  }
+
+  addTopGrip(frame) {
+    const grip = frame.topGrip = node(this.doc, 'div', 'for-you-top-grip');
+    grip.tabIndex = 0;
+    grip.setAttribute('role', 'separator');
+    grip.setAttribute('aria-orientation', 'horizontal');
+    grip.setAttribute('aria-label', 'For you height');
+    grip.title = 'Drag or use ↑ and ↓ to resize. Double-click for full height or to restore.';
+    frame.panel.prepend(grip);
+    let drag;
+    frame.layout = () => {
+      if (frame.state.folded) return;
+      const { min, max } = drag ?? this.topBounds();
+      const height = frame.state.height;
+      for (const [name, value] of [['min', min], ['max', max], ['now', height]]) {
+        const key = 'aria-value' + name;
+        if (grip.getAttribute(key) !== String(value)) grip.setAttribute(key, value);
+      }
+    };
+    const commit = ({ height, max }) => {
+      if (frame.state.height === height) return;
+      this.saveHeight(frame.state.height, frame.state.height === max ? height : null);
+    };
+    const resize = (bounds, target) => {
+      const next = clamp(target, bounds.min, bounds.max);
+      if (frame.state.height === next) return;
+      // A narrow dock may have chosen the space above or below the composer.
+      // Keep that choice until its surroundings change.
+      if (this.docked) this.dock.anchor = bounds.max + dockTop;
+      frame.state.y = bounds.max - next;
+      frame.state.height = next;
+      if (!drag) commit(bounds);
+      frame.changed(false);
+    };
+    windowDrag(grip, event => {
+      if (frame.state.folded || frame.resizing) return false;
+      event.preventDefault(); // Keep the current editor and selection during a pointer resize.
+      return true;
+    }, {
+      start: () => {
+        drag = this.topBounds();
+        frame.resizing = true;
+        grip.dataset.dragging = '';
+      },
+      move: (_, dy) => resize(drag, drag.height - dy),
+      end: () => {
+        commit(drag);
+        drag = null;
+        delete grip.dataset.dragging;
+        frame.resizing = false;
+        frame.changed();
+      },
+    });
+    grip.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (frame.resizing || frame.state.folded) return;
+      const bounds = this.topBounds();
+      resize(bounds, bounds.height + (event.key === 'ArrowUp' ? 24 : -24));
+    });
+    grip.addEventListener('dblclick', () => {
+      if (frame.resizing || frame.state.folded) return;
+      const bounds = this.topBounds();
+      if (bounds.height < bounds.max) return resize(bounds, bounds.max);
+      // Only an actual saved size may restore below the one-row minimum.
+      if (this.restoreHeight && this.restoreHeight < bounds.max) {
+        resize({ ...bounds, min: frame.minimumHeight() }, this.restoreHeight);
+      } else resize(bounds, openingHeight);
+    });
   }
 
   mountRows(body) {
@@ -1829,12 +1943,13 @@ export class ForYouWindow {
   }
 
   dockPosition(width, height) {
-    const { right, bottom, composerTop, composerBottom } = this.dock;
+    const { right, bottom, composerTop, composerBottom, anchor } = this.dock;
+    if (anchor != null) return { x: right - width - dockMargin, y: anchor - height - dockTop };
     const corner = bottom - height;
     const above = composerTop == null ? corner : Math.min(corner, composerTop - composerGap - height);
     // If the composer is too high to fit above it, stay in the corner when that clears Send.
-    const top = above < dockMargin && composerBottom + composerGap <= corner ? corner : above;
-    return { x: right - width - dockMargin, y: top - dockMargin };
+    const top = above < dockTop && composerBottom + composerGap <= corner ? corner : above;
+    return { x: right - width - dockMargin, y: top - dockTop };
   }
 
   place() {
@@ -1847,7 +1962,10 @@ export class ForYouWindow {
       this.afterFlight ??= landing.then(() => { this.afterFlight = null; this.schedulePlace(); });
       return;
     }
-    if (this.docked) this.dock = this.dockBounds();
+    if (this.docked) {
+      const bounds = this.dockBounds();
+      if (!this.dock || Object.keys(bounds).some(key => bounds[key] !== this.dock[key])) this.dock = bounds;
+    }
     const height = frame.resizing ? frame.state.height : this.windowHeight;
     frame.place({ width: this.docked ? this.dock.width : frame.state.width, height });
     this.changed();

@@ -21,6 +21,57 @@ test('1163 a dossier count and Return use its oldest unread through the existing
   assert.deepEqual(f.calls.map(c => c.title), ['Orchard plan', 'Orchard plan', 'Orchard plan']);
 });
 
+test('2085 a pressed dossier keeps its star, title and unchanged count while unread destinations refresh', t => {
+  const f = outline1163(t), entry = star1163('root', 1, 'before');
+  const repaint = change => { Object.assign(entry.dossier, change); f.paint([entry]); };
+  repaint({ addressed: 1 });
+  const link = f.state.links.get('root'), [star, words, badge, spoken] = link.childNodes;
+  const title = words.lastChild;
+  link.replaceChildren = () => assert.fail('detached the pressed star and title');
+  repaint({ oldest_unread: { id: 'after' } });
+  assert.equal(link.childNodes[0], star);
+  assert.equal(words.lastChild, title);
+  assert.equal(link.querySelector('.unread-count'), badge);
+  assert.equal(link.querySelector('.sr-only'), spoken);
+  assert.equal(spoken.textContent, ', 1 unread, 1 sent to you by name');
+  press1163(link, badge);
+  press1163(link, link, { detail: 0 });
+  press1163(link, words);
+  repaint({ oldest_unread: null });
+  assert.equal(badge.dataset.lands, undefined);
+  assert.doesNotMatch(link.getAttribute('aria-label'), /Return/);
+  press1163(link, link, { detail: 0 });
+  assert.deepEqual(f.calls.map(c => c.target.message), ['after', 'after', 'root', 'root']);
+  repaint({ addressed: 0 });
+  assert.equal(link.querySelector('.unread-count').classList.contains('addressed'), false);
+  assert.deepEqual(link.querySelectorAll('.sr-only').map(node => node.textContent), [', 1 unread']);
+  repaint({ unread: 2 });
+  assert.deepEqual(link.querySelectorAll('.unread-count').map(node => node.textContent), ['2']);
+  assert.deepEqual(link.querySelectorAll('.sr-only').map(node => node.textContent), [', 2 unread']);
+  assert.equal(words.lastChild, title);
+  repaint({ unread: 0, name: 'Garden plan' });
+  assert.equal(link.querySelector('.ol-dossier-words'), words);
+  assert.equal(words.textContent, 'Garden plan');
+  assert.equal(link.querySelectorAll('.unread-count, .sr-only').length, 0);
+  assert.equal(link.getAttribute('aria-label'), 'Starred dossier: Garden plan');
+});
+
+test('2085 refreshing the count keeps the retraction after the visible and spoken count', t => {
+  const f = outline1163(t), entry = star1163('root', 0, null);
+  entry.dossier.removal = { kind: 'retracted', at_ms: 1000 };
+  f.paint([entry]);
+  const link = f.state.links.get('root'), removal = link.querySelector('.message-retracted');
+  Object.defineProperty(removal, 'parentElement', { get: () => removal.parent });
+  entry.dossier.unread = 1;
+  f.paint([entry]);
+  assert.equal(link.lastChild, removal);
+  assert.equal(link.childNodes[3].textContent, ', 1 unread');
+  entry.dossier.unread = 0;
+  f.paint([entry]);
+  assert.equal(link.lastChild, removal);
+  assert.equal(link.childNodes.length, 3);
+});
+
 test('1163 zero unread removes the badge and stale destination while preserving the focused row', t => {
   const f = outline1163(t); f.paint([star1163('root')]);
   const link = f.state.links.get('root'); link.focus();

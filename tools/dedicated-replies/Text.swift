@@ -204,8 +204,7 @@ enum PlainRun {
 
     private static func completeRuns(_ attributes: ArraySlice<UInt8>, mutable: Bool, length: Int) -> Bool {
         let start: [UInt8] = [0x86, 0x84, 2, 0x69, 0x49]
-        guard attributes.starts(with: start),
-              Data(attributes).range(of: Data("__kIMFileTransferGUIDAttributeName".utf8)) == nil else { return false }
+        guard attributes.starts(with: start) else { return false }
         var fields = Fields(attributes.dropFirst(start.count), mutable: mutable)
         var remaining = length
         var dictionaries = 0
