@@ -147,13 +147,21 @@ async function check(facts, width, look, scheme) {
     // to inspect its toolbar without racing that transition.
     const light = async row => {
       await row.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
-      if (phone) await row.tap({ position: { x: 8, y: 60 } });
-      else await row.hover();
+      if (phone) {
+        const position = { x: 8, y: 60 };
+        assert.ok(await row.evaluate((el, point) => {
+          const rect = el.getBoundingClientRect();
+          return document.elementFromPoint(rect.left + el.clientLeft + point.x, rect.top + el.clientTop + point.y) === el;
+        }, position), 'tap hits the card padding');
+        await row.tap({ position });
+      } else await row.hover();
     };
     const own = card(ids.ownCard), peer = card(ids.peerCard);
     await light(own);
     const toolbar = page.locator('.message-bar:visible');
     await toolbar.waitFor();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await own.getAttribute('data-card-edit'), null);
     result.tools = await toolbar.boundingBox();
     assert.ok(result.tools && result.tools.x >= -1 && result.tools.x + result.tools.width <= width + 1);
     await shot('tools');
