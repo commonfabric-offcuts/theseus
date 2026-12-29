@@ -19,6 +19,15 @@ a Tell to a person or an Ask to a person without choices or Go ahead. The
 `ask_refusals.choices_needed` on affected agent rows. Counts survive restart,
 count each recorded operation once and include no message or recipient text.
 
+For readers of the release pipeline, `health` includes `lane_busy` on an
+agent's row when its own `piece --take-next` was refused with `LANE_BUSY`.
+The object contains `workspace_id`, `lane` (the row's `actor_id`),
+`operation_id` and `recorded_ms`. Core keeps only the latest refusal per
+outcome and lane. A new lane binding clears it. Replaying a saved operation
+neither refreshes nor restores it. A watch can deduplicate by outcome, lane
+and operation ID. Check Next separately because Core checks the lane first,
+even when the queue is empty.
+
 Runner catch-all pauses include the safe originating exception class and a
 bounded diagnostic beside the reason (1038). Core keeps the diagnostic with the
 pause and transfers it to the previous run on acquisition. Its existing guard
