@@ -16,10 +16,10 @@ await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--live', '--freshness',
   '--other-person', '--agent-colors']);
 const { control, exit, errors } = fixtureControl(fixture);
-const report = { engine, before, cases: [] };
+const report = { engine, before, cases: [], folds: [] };
 let browser;
 
-async function seed({ actor, agent }, topic) {
+async function seed({ actor, agent }, topic, folded = false) {
   const peer = 'fixture-other-person';
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Garden', participants: [peer, agent] }] });
   const commit = async fields => {
@@ -39,6 +39,16 @@ async function seed({ actor, agent }, topic) {
     ownCard: await reply(actor, '- Check the lanes\n- Clear the drain'),
     ownBubble: await reply(actor, 'I’ll be there by nine.'),
   };
+  if (folded) {
+    ids.text = await reply(peer, '- Bring the geraniums inside before dusk.');
+    await reply(actor, 'How do they look?');
+    ids.photo = await commit({ method: 'agent_message', sender: peer, topic_id: topic, reply_to: root,
+      read: true, body: '', attachments: [{ name: 'garden.png', png: [32, 24] }] });
+    for (const message_id of [ids.text, ids.photo]) {
+      await commit({ method: 'agent_thumb', sender: agent, message_id });
+      await commit({ method: 'stack_act', sender: actor, message_id, kind: 'message.fold', args: { folded: true } });
+    }
+  }
   const act = (kind, args) => commit({ method: 'stack_act', sender: actor, message_id: root, kind, args });
   await act('stack.name', { name: 'Overnight summary' });
   await act('stack.level', { view: 'chat', level: 'open' });
@@ -200,15 +210,74 @@ async function check(facts, width, look, scheme) {
   } finally { await context.close(); }
 }
 
+// A folded photo with an inline reply time can spill out of its card
+// without changing the width of the page. Measure the actual children.
+async function checkFolds(facts, width) {
+  const name = [engine, width, 'folds'].join('-');
+  const result = { name, errors: [] };
+  report.folds.push(result);
+  const { ids } = await seed(facts, name, true);
+  const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: true,
+    isMobile: true, colorScheme: 'light', reducedMotion: 'reduce' });
+  page.setDefaultTimeout(6500);
+  page.on('pageerror', e => result.errors.push(e.message));
+  const card = id => page.locator('#messages .message-card[data-id="' + id + '"]');
+  try {
+    await page.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
+    await page.goto(facts.origin + '/?topic=' + name);
+    await page.locator('body[data-ready=true]').waitFor();
+    result.served = await verifyPencilBuild(page, build);
+    await page.evaluate(() => document.fonts.ready);
+    const photo = card(ids.photo), thumb = photo.locator('.folded-thumb');
+    await thumb.waitFor();
+    await photo.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    for (const key of ['photo', 'text']) {
+      result[key] = await card(ids[key]).evaluate(el => {
+        const box = selector => el.querySelector('.message-folded ' + selector)?.getBoundingClientRect().toJSON();
+        const range = new Range();
+        range.selectNodeContents(el.querySelector('.message-folded .folded-words').lastChild);
+        return { card: el.getBoundingClientRect().toJSON(), sender: box('.folded-author'), words: box('.folded-words'),
+          image: box('.fold-picture'), thumb: box('.folded-thumb'), start: range.getBoundingClientRect().left,
+          face: el.dataset.chatFace };
+      });
+    }
+    await page.screenshot({ path: join(out, name + '.png') });
+    if (!before) {
+      for (const row of [result.photo, result.text]) {
+        assert.ok(row.face && row.card.right <= width);
+        assert.ok(row.thumb.width >= 44 && row.thumb.height >= 44);
+        for (const part of [row.sender, row.words, row.thumb, ...(row.image ? [row.image] : [])]) {
+          assert.ok(part.left >= row.card.left && part.right <= row.card.right && part.width > 0);
+        }
+      }
+      assert.ok(result.photo.image.width >= 22 && result.photo.image.height >= 22);
+      assert.ok(result.text.words.right - result.text.start >= 36, 'room for preview words after the time');
+      const [response] = await Promise.all([page.waitForResponse(r => new URL(r.url()).pathname === '/api/command'
+        && r.request().postDataJSON()?.kind === 'message.thumb'), thumb.tap()]);
+      assert.equal(response.request().postDataJSON().target.message_id, ids.photo);
+      result.reaction = (await response.json()).status;
+      assert.equal(result.reaction, 'committed');
+      assert.equal(await photo.getAttribute('data-folded'), 'true');
+    }
+    assert.deepEqual(result.errors, []);
+    result.passed = true;
+  } catch (e) {
+    result.error = e.stack;
+    console.error(name, e.message.slice(0, 350));
+  } finally { await page.close(); }
+}
+
 try {
   const facts = await control({ method: 'ready' });
   browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.version = browser.version();
+  for (const width of [320, 375, 390]) await checkFolds(facts, width);
   for (const width of [390, 1280]) for (const look of ['paper', 'black']) for (const scheme of ['light', 'dark']) {
     await check(facts, width, look, scheme);
   }
-  console.log(engine, report.version, report.cases.filter(c => c.passed).length, 'of', report.cases.length, 'passed');
-  if (report.cases.some(c => !c.passed)) process.exitCode = 1;
+  const all = [...report.cases, ...report.folds];
+  console.log(engine, report.version, all.filter(c => c.passed).length, 'of', all.length, 'passed');
+  if (all.some(c => !c.passed)) process.exitCode = 1;
 } finally {
   await writeFile(join(out, engine + '.json'), JSON.stringify(report, null, 2));
   await browser?.close();

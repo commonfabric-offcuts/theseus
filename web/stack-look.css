@@ -3998,6 +3998,17 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   min-width:0;
   margin-inline:var(--chat-gutter) auto;
   &[data-chat-card=own] { margin-inline:auto 0; }
+  /* A folded row can't wrap. Use the full column allowance and shorten
+     the name and preview before the picture or the reaction target. */
+  &[data-folded=true] {
+    width:min(var(--chat-width),100% - var(--chat-gutter));
+    padding-inline:.8rem;
+    & > .message-folded {
+      gap:.25rem;
+      & > :is(.folded-author,.folded-words) { flex-shrink:1; }
+      & > .fold-picture { margin-inline:0; }
+    }
+  }
   /* Give writing tools the available row, keeping the sender's edge. */
   &:is([data-card-edit],[data-card-reply]) {
     width:calc(100% - var(--chat-gutter));
