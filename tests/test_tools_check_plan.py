@@ -75,8 +75,8 @@ class Plan(unittest.TestCase):
         result = check_plan.plan(self.root, 'pull_request', self.event, self.head, 15)
         self.assertIsNone(result['scoped'])
         for mode in ('native-reading', 'native-webkit-reading'):
-            halves = [part for job in result['shards'] if (part := job.get('browser_parts', {}).get(mode))]
-            self.assertCountEqual(halves, [1, 2])
+            indices = [part['index'] for job in result['shards'] if (part := job.get('browser_parts', {}).get(mode))]
+            self.assertCountEqual(indices, [1, 2, 3, 4])
 
     def test_unknown_or_undeclared_changes_fall_back_to_full(self):
         for files in ({'unknown.txt': 'unknown'}, {'tests/only.test.mjs': 'readFileSync(dynamic);'}):

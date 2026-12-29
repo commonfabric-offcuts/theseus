@@ -606,7 +606,7 @@ class SplitBrowserSource(BaseMoveFixture):
 
     def test_original_browser_half_with_an_extra_case_is_refused(self):
         self.split_rail(wrong_case=True)
-        self.refuse('incomplete or unreviewed browser half')
+        self.refuse('incomplete or unreviewed browser part')
 
 
 class ResolvedBaseMove(BaseMoveFixture):

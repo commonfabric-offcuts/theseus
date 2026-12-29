@@ -1,6 +1,109 @@
 {
  "source": "Mode durations from the retained browser shard summaries for Checks attempt 1.",
  "runs": {
+  "52260272218": {
+   "tested_commit": "060a275217c40b5617738da710482b68dafc8a0d",
+   "mode_seconds": {
+    "native-asks": 49.988,
+    "native-card-marks": 212.205,
+    "native-cleanup": 14.354,
+    "native-colors": 429.706,
+    "native-compose": 81.19,
+    "native-connected": 30.529,
+    "native-conversation": 354.111,
+    "native-correction": 135.141,
+    "native-duties": 13.548,
+    "native-fence-copy": 1603.197,
+    "native-forms": 54.803,
+    "native-freshness": 238.631,
+    "native-header": 463.264,
+    "native-health": 100.924,
+    "native-images": 288.75,
+    "native-inline": 124.564,
+    "native-journal": 8.196,
+    "native-light": 21.323,
+    "native-list": 75.085,
+    "native-live": 438.946,
+    "native-navigation": 245.137,
+    "native-notebook": 1666.88,
+    "native-openings": 38.01,
+    "native-pipeline": 85.883,
+    "native-rail": 2368.831,
+    "native-reader": 7.32,
+    "native-reader-anchor-control": 6.609,
+    "native-reader-finished": 14.157,
+    "native-reader-keyboard": 4.03,
+    "native-reader-mutations": 6.932,
+    "native-reader-review-gaps": 11.007,
+    "native-reading": 5797.643,
+    "native-sources": 30.982,
+    "native-targets": 93.65,
+    "native-wakes": 33.005,
+    "native-webkit-colors": 237.076,
+    "native-webkit-device": 12.877,
+    "native-webkit-health": 111.504,
+    "native-webkit-invite": 32.593,
+    "native-webkit-new-line": 58.05,
+    "native-webkit-notebook": 1742.573,
+    "native-webkit-pipeline": 92.208,
+    "native-webkit-rail": 2246.148,
+    "native-webkit-reading": 6718.055,
+    "native-webkit-targets": 57.02,
+    "native-webkit-whispers": 99.13,
+    "native-whispers": 78.996,
+    "native-work": 31.899
+   },
+   "parts": {
+    "native-notebook/1": {
+     "cases": 207,
+     "seconds": 821.323
+    },
+    "native-notebook/2": {
+     "cases": 116,
+     "seconds": 845.557
+    },
+    "native-rail/1": {
+     "cases": 125,
+     "seconds": 740.616
+    },
+    "native-rail/2": {
+     "cases": 133,
+     "seconds": 1628.215
+    },
+    "native-reading/1": {
+     "cases": 498,
+     "seconds": 2715.117
+    },
+    "native-reading/2": {
+     "cases": 325,
+     "seconds": 3082.526
+    },
+    "native-webkit-notebook/1": {
+     "cases": 211,
+     "seconds": 911.726
+    },
+    "native-webkit-notebook/2": {
+     "cases": 116,
+     "seconds": 830.847
+    },
+    "native-webkit-rail/1": {
+     "cases": 125,
+     "seconds": 728.284
+    },
+    "native-webkit-rail/2": {
+     "cases": 123,
+     "seconds": 1517.864
+    },
+    "native-webkit-reading/1": {
+     "cases": 494,
+     "seconds": 3628.563
+    },
+    "native-webkit-reading/2": {
+     "cases": 313,
+     "seconds": 3089.492
+    }
+   }
+  },
   "48848138927": {
    "tested_commit": "e4dc4320ec3f087edb15353b0f4eed385b4da3b3",
    "mode_seconds": {},

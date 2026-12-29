@@ -420,6 +420,29 @@ def scope_record(base, changed, chosen, notes):
             'notes': notes[:20], 'why': check.scoped_words(base, chosen)}
 
 
+def balanced_parts(groups, count):
+    """Minimize the longest contiguous part without breaking a fixture group."""
+    if (type(count) is not int or not 2 <= count <= len(groups) or groups[0]['start'] != ''
+            or any(type(g['seconds']) not in (int, float) or not math.isfinite(g['seconds'])
+                   or g['seconds'] <= 0 for g in groups)):
+        raise ValueError('invalid measured browser groups or part count')
+    # For each prefix retain the best peak milliseconds and the cut positions
+    # that produced it. Comparing positions breaks equal-time ties reproducibly.
+    times = [0]
+    for group in groups:
+        times.append(times[-1] + round(group['seconds'] * 1000))
+    best = {end: (times[end], ()) for end in range(1, len(times))}
+    for n in range(2, count + 1):
+        best = {end: min((max(best[start][0], times[end] - times[start]), best[start][1] + (start,))
+                         for start in range(n - 1, end))
+                for end in range(n, len(times))}
+    positions = best[len(groups)][1]
+    cuts = [groups[start]['start'] for start in positions]
+    # As for legacy halves, round up to tenths of a minute, then add setup once.
+    return [({'index': i, 'cuts': cuts}, math.ceil((times[end] - times[start]) / 6000) / 10 + 0.5)
+            for i, (start, end) in enumerate(zip((0, *positions), (*positions, len(groups))), 1)]
+
+
 def plan(root, event_name, event, head, browser_shards=4, measured=None, weights=None):
     """{shards, scoped, why}: PR scope when provable; otherwise every required step."""
     if browser_shards < 1:
@@ -444,16 +467,36 @@ def plan(root, event_name, event, head, browser_shards=4, measured=None, weights
         except (check.Refused, ci_input_reads.Refused, OSError, ValueError, KeyError, TypeError, AttributeError, SyntaxError) as error:
             why = 'full run: scope unavailable: %s' % error
     native = scoped['steps'] if scoped is not None else ['native-' + step.name for step in check.NATIVE_STEPS]
-    measured = measured or {}
+    if weights is None:
+        weights = select_python_weights(root, json.loads((root / '.github/check-weights.json').read_text()))
+    if measured is None:
+        measured = weights.get('minutes', {})
     known = sorted(minutes for name, minutes in measured.items() if '/' not in name)
     median = known[len(known) // 2] if known else 1.0
-    # Scoped train admission uses the original whole-mode receipts. A full
-    # Checks run can divide the long modes and still prove every case.
-    split = browser_parts.MODES & set(native) if browser_shards >= 12 and scoped is None else set()
-    assignments = [
-        (name, part, measured.get(f'{name}/{part}', measured.get(name, median) / 2))
-        for name in native if name in split for part in (1, 2)
-    ] + [(name, None, measured.get(name, median)) for name in native if name not in split]
+    # Scoped train admission still needs whole modes. A full run can divide
+    # a mode across distinct jobs using measured, independently runnable groups.
+    configs = weights.get('browser_groups', {})
+    unreviewed = set(configs) - browser_parts.GROUP_STARTS.keys()
+    if unreviewed:
+        raise ValueError('unreviewed browser groups for ' + ', '.join(sorted(unreviewed)))
+    eligible = browser_parts.MODES | set(configs)
+    split = eligible & set(native) if browser_shards >= 12 and scoped is None else set()
+    assignments = []
+    for name in native:
+        if name not in split:
+            assignments.append((name, None, measured.get(name, median)))
+            continue
+        if name in configs:
+            config = configs[name]
+            groups = config['groups']
+            if tuple(g['start'] for g in groups) != ('', *browser_parts.GROUP_STARTS[name]):
+                raise ValueError(name + ': unreviewed browser groups')
+            parts = balanced_parts(groups, config['parts'])
+            if len(parts) > browser_shards:
+                raise ValueError(name + ': more browser parts than jobs')
+        else:
+            parts = [(i, measured.get(f'{name}/{i}', measured.get(name, median) / 2)) for i in (1, 2)]
+        assignments.extend((name, part, minutes) for part, minutes in parts)
     loads = [[0.0, [], {}] for _ in range(browser_shards)]
     for name, part, minutes in sorted(assignments, key=lambda job: -job[2]):
         lightest = min((load for load in loads if name not in load[1]), key=lambda load: load[0])
@@ -470,15 +513,14 @@ def plan(root, event_name, event, head, browser_shards=4, measured=None, weights
                **({'browser_parts': parts} if parts else {})}
               for i, (load, names, parts) in enumerate(loads) if names]
     assert browser_parts.planned_parts(shards) == split
-    if weights is None:
-        weights = select_python_weights(root, json.loads((root / '.github/check-weights.json').read_text()))
     for job in jobs(root, weights):
         job['timeout_minutes'] = job.pop('timeout')
         shards.append(job)
     shards.append({'name': 'wake replay', 'steps': check.WAKE_REPLAY, 'timeout_minutes': 45})
     expected = set(check.REQUIRED) - set(scoped['not_run'] if scoped else [])
     ordinary = [s for shard in shards if not shard.get('python_shard') for s in shard['steps'].split(',')]
-    assert sorted(ordinary + ['python-units']) == sorted([*expected, *split])
+    assert set(ordinary + ['python-units']) == expected
+    assert all(ordinary.count(name) == 1 for name in set(ordinary) - split)
     return {'shards': shards, 'scoped': scoped, 'why': why}
 
 

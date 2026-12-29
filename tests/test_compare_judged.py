@@ -20,7 +20,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from aim_next import judgment
-from tools import ci_input_reads, known_reds
+from tools import browser_parts, ci_input_reads, known_reds
 from tools.landing import compare_judged
 
 
@@ -437,6 +437,27 @@ class NormalizationTest(unittest.TestCase):
 
 
 class MultiShardComparisonAndPollingTest(unittest.TestCase):
+    def test_multi_part_browser_comparison_needs_all_consistent_parts(self):
+        name = 'native-reading'
+        cuts = list(browser_parts.GROUP_STARTS[name][:3])
+        parts = [(f'check-{i - 1}', {'browser_part': {'index': i, 'cuts': cuts}}) for i in range(1, 5)]
+        run = compare_judged.RunEvidence(label='candidate')
+
+        def problems(entries):
+            run.step_entries[name] = entries
+            return compare_judged._completeness_problems(run, run.merged_steps(), 'candidate')
+
+        self.assertEqual(problems(parts[::-1]), [])
+        for bad in (parts[:-1], parts[:2], parts + parts[-1:], parts + [('whole', {})],
+                    parts[:3] + [('wrong', {'browser_part': {'index': 4, 'cuts': cuts[::-1]}})]):
+            self.assertTrue(any('incomplete browser_parts' in problem for problem in problems(bad)))
+
+        run.planned_shards = [{'browser_parts': {name: step['browser_part']}} for _, step in parts]
+        run.processed_shards = [shard for shard, _ in parts]
+        self.assertEqual(problems(parts), [])
+        run.planned_shards.reverse()
+        self.assertTrue(any('differ from plan' in problem for problem in problems(parts)))
+
     def _build_synthetic_run(
         self,
         root: Path,
