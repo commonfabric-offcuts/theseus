@@ -1,6 +1,6 @@
 import { isPictureAttachment } from './api.mjs';
 import { coverOf, coverSheet } from './dossier-cover.mjs';
-import { coverUpdateMenuItem, mayAskForUpdate, messageUpdateActivity, updateMenuItem } from './cover-refresh.mjs';
+import { coverUpdateMenuItem, mayAskForUpdate, messageUpdateActivity, pinUpdateButton, updateMenuItem } from './cover-refresh.mjs';
 import { checkedView, readFailure } from './freshness.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { linkNode, messageLink, pageLink, placeLink } from './links.mjs';
@@ -102,7 +102,11 @@ export class TopicPins {
     }
     // A separate picture tab can add the first private pin or remove the last
     // without emitting a change key. Coalesce tab, window and history returns.
-    const onReturn = () => { if (this.doc.visibilityState === 'visible') this.schedule(true); };
+    const onReturn = () => {
+      if (this.doc.visibilityState !== 'visible') return;
+      this.railChanged?.();
+      this.schedule(true);
+    };
     const options = { signal: this.abort.signal };
     win?.addEventListener?.('pageshow', event => { if (event.persisted) onReturn(); }, options);
     win?.addEventListener?.('focus', onReturn, options);
@@ -177,6 +181,11 @@ export class TopicPins {
 
   // No item means the changes cursor expired. Recheck every open panel.
   changed(item) {
+    const kind = item?.resource_kind;
+    // Check the cross-topic rail before filtering this feed's own strip.
+    const lost = !item || lostContent.has(kind) || kind === 'workspace' || kind === 'participation';
+    if (lost || summaryChanges.has(kind) || panelChanges.has(kind) || kind === 'waiting')
+      this.railChanged?.(lost, kind);
     // Core projects a workspace page change onto the actor cursor as
     // linked_knowledge, identifying the outcome instead of the page.
     if (item?.resource_kind === 'knowledge_page' || item?.resource_kind === 'linked_knowledge') {
@@ -221,6 +230,7 @@ export class TopicPins {
         // the tile is hidden. Remove all unverified content and actions.
         this.hold(() => {
           const focused = row.panel.contains(this.doc.activeElement);
+          row.update?.remove();
           for (const part of row.details) part.remove();
           this.panelBody(row);
           if (focused) this.focusPin(row);
@@ -389,6 +399,7 @@ export class TopicPins {
       // row can also disappear before the write is confirmed.
       if (!pinned) this.remember(pin, false);
       if (!this.current() || this.abort.signal.aborted) return;
+      if (pin.kind === 'dossier' || pin.kind === 'message') this.railChanged?.();
       await this.loading;
       if (pin.kind === 'page' && !pinned) this.workspacePages.delete(pin.id);
       if (pin.kind === 'wiki_page' && !this.abort.signal.aborted) {
@@ -479,7 +490,7 @@ export class TopicPins {
     const { panel } = Object.assign(row, pinPanel(this, symbol));
     const launch = this.control('topic-pin-launch', wiki ? 'Open page' : 'Open in window',
       wiki ? 'openpage' : 'copy', anchor => this.launch(row, anchor));
-    const more = this.control('topic-pin-menu', 'Pin actions', null, menu);
+    const more = row.menu = this.control('topic-pin-menu', 'Pin actions', null, menu);
     more.setAttribute('aria-haspopup', 'menu');
     row.fold = this.control('topic-pin-fold', 'Fold', 'chevdown', () => this.toggle(row));
     row.details = [row.headIcon, row.heading, launch, more];
@@ -579,7 +590,10 @@ export class TopicPins {
       else row.button.setAttribute('aria-expanded', String(Boolean(row.open)));
       if (this.list.children[index] !== row.host) this.list.insertBefore(row.host, this.list.children[index] ?? null);
       if (row.thumb) this.paintThumbnail(row, show);
-      if (row.open && pin.kind === 'picture' && row.panel.contains(row.heading)) this.pictureActivity(row);
+      if (row.open && row.panel.contains(row.heading)) {
+        if (pin.kind === 'picture') this.pictureActivity(row);
+        else this.paintUpdate(row);
+      }
       if (row.panel && show && !pin.moved && !row.open) this.restore(row);
     }
   }
@@ -623,7 +637,8 @@ export class TopicPins {
     row.line.hidden = row.line.inert = false;
     row.open = null;
     row.refreshPanel = false;
-    row.cover = row.more = row.footer = row.activity = null;
+    row.update?.remove();
+    row.cover = row.more = row.footer = row.activity = row.update = null;
     row.items.clear();
     this.replaceCards(row);
     row.seen.clear();
@@ -700,6 +715,30 @@ export class TopicPins {
     // A person can open a dossier whose cover is written by an agent.
     const cover = coverOf(item);
     return pin.agent_writer && pin.agent_writer !== this.bootstrap.actor && cover?.writer === pin.agent_writer ? cover : null;
+  }
+
+  // Outcome and topic permissions can arrive after the open pins.
+  updatePermissions() {
+    if (!this.current() || this.abort.signal.aborted) return;
+    if (this.menuState && !this.menuState.current()) this.closeMenu();
+    for (const row of this.rows.values()) {
+      if (row.open && row.panel.contains(row.heading)) this.paintUpdate(row);
+    }
+  }
+
+  paintUpdate(row) {
+    const target = this.updateTarget(row);
+    const current = button => {
+      const latest = this.available(row) && row.panel.contains(button) && this.updateTarget(row);
+      return latest && latest.revision === target.revision;
+    };
+    const button = target && pinUpdateButton(this.doc, target, row.pin.kind === 'cover', row.update, current);
+    if (row.update !== button) {
+      if (row.update && this.doc.activeElement === row.update) this.focusPin(row);
+      row.update?.remove();
+      row.update = button;
+    }
+    if (button && !row.head.contains(button)) row.head.insertBefore(button, row.menu);
   }
 
   doneTarget(row) {
@@ -864,6 +903,7 @@ export class TopicPins {
   }
 
   pictureActivity(row) {
+    this.paintUpdate(row);
     const status = row.pin.update_message && messageUpdateActivity(this.doc, row.pin.update_message, this.updateContext(), row.activity);
     if (row.activity !== status) row.activity?.remove();
     row.activity = status;
@@ -997,6 +1037,7 @@ export class TopicPins {
     const nodes = [row.head], keptCards = new Map();
     const focused = this.doc.activeElement;
     const restoreFocus = row.panel.contains(focused);
+    this.paintUpdate(row);
     if (cover) {
       const card = row.cover ??= this.node('article', 'message-card topic-pin-cover');
       const sheet = coverSheet(this.doc, cover, {

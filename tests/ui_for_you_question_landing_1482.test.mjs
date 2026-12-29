@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { rememberEarlier } from '../web/dossier-fill.mjs';
+import { stackState } from '../web/reply-stacks.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
 import { parseRoute, routeHref, topicTarget } from '../web/topic-navigation.mjs';
 
 // Exercise the app's real handlers. Native tests cover focus and geometry.
@@ -133,19 +136,22 @@ test('1482 refreshing layout preserves the next Earlier cursor, even after reach
   const read = between('async function loadDossierMembers(', 'async function dossierRootForMessage(');
   for (const [prior, expected] of [[10, 10], [null, null], [45, 30], [undefined, 30]]) {
     const replies = new Map(prior === undefined ? [] : [['root', prior]]);
-    const queries = [];
+    const earlierCounts = new Map(prior ? [['root', prior - 1]] : []);
+    const list = miniDocument().createElement('section'), queries = [];
     const load = run(read + '\nreturn loadDossierMembers;', {
-      views: { dossierPaging: { topicId: 'topic', replies }, messages: new Map([['root', {}]]), messagesPage: () => true },
+      rememberEarlier, stackState, $: () => list,
+      views: { dossierPaging: { topicId: 'topic', replies, earlierCounts }, messages: new Map([['root', {}]]), messagesPage: () => true },
       registry: { cleanup: { foreground: () => ({ release() {}, read: fn => fn() }) } },
       listAccessEpoch: 1, openDossierPage: () => true, windowTargets: new Set(), bootstrap: {},
       pressHold: { over() {} }, paintViews() {}, checkedView: value => value,
       api: { view: (name, args) => {
         queries.push(args);
-        return { items: [{ topic_id: 'topic', stack_position: { root_id: 'root' } }], next_cursor: 30 };
+        return { items: [{ topic_id: 'topic', stack_position: { root_id: 'root' } }], next_cursor: 30, earlier_count: 29 };
       } },
     });
     assert.ok(await load('root', null, null, () => true, { keepEarlier: true }));
     assert.equal(replies.get('root'), expected);
+    assert.equal(earlierCounts.get('root'), expected === null ? undefined : expected - 1);
     if (expected !== null) {
       await load('root', replies.get('root'));
       assert.equal(queries[1].cursor, expected);
