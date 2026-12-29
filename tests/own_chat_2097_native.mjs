@@ -220,8 +220,12 @@ async function checkWriter({ page, stack, rows, ids, writerName, result, phone, 
   if (!phone) await card(ids[3]).locator('.message-preview').hover();
   await shot('credit');
   const changeView = async view => {
-    if (phone) await stack.locator('.stack-who').first().tap();
-    await press(stack.locator(':scope > .stack-tools [data-tool=menu]'));
+    const more = stack.locator(':scope > .stack-tools [data-tool=menu]');
+    // Expanding the card can already expose More and squeeze out the author.
+    if (phone && await more.evaluate(el => getComputedStyle(el).opacity === '0')) {
+      await stack.locator('.stack-who:visible').first().tap();
+    }
+    await press(more);
     await press(page.locator('[data-dossier-view="' + view + '"]:visible'));
     await stack.and(page.locator('[data-view="' + view + '"]')).waitFor();
   };
