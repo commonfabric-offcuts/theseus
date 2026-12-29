@@ -59,6 +59,44 @@ def get_local(port, path, limit):
         connection.close()
 
 
+# cleanup_released_work already imported the kit's aim_next. A fresh interpreter
+# must resolve both web_build and its dependencies from the released checkout.
+_BUILD_MANIFEST = """
+import hashlib, json, sys
+from pathlib import Path
+
+live = Path(sys.argv[1])
+source_path = live / 'aim_next' / 'web_build.py'
+if source_path.resolve(strict=True) != source_path:
+    raise SystemExit('The web build loader must be in the released checkout')
+sys.path.insert(0, str(live))
+from aim_next import web_build
+
+loader = Path(web_build.__file__).resolve(strict=True)
+if loader != source_path:
+    raise SystemExit('Unexpected web build loader: %s' % loader)
+build = web_build.load(live / 'web')
+assets = {}
+for name in sorted(build.files.keys() | build.startup_modules.keys()):
+    source = build.asset('/b/%s/%s' % (build.stamp, name))
+    if source is not None:
+        assets[name] = (len(source), hashlib.sha256(source).hexdigest())
+print(json.dumps(dict(loader=str(loader), stamp=build.stamp,
+                      startup_modules=len(build.startup_modules), assets=assets)))
+"""
+
+
+def released_build(live):
+    # Ignore site packages, ambient import paths and bytecode left by another
+    # checkout. Do not write caches into the release being verified.
+    with tempfile.TemporaryDirectory(prefix='release-loader-') as cache:
+        result = subprocess.run([sys.executable, '-I', '-S', '-B', '-X', 'pycache_prefix=' + cache,
+                                 '-c', _BUILD_MANIFEST, str(live)], capture_output=True, timeout=30)
+    require(result.returncode == 0, 'Cannot load the released web build: ' +
+            result.stderr[-1024:].decode(errors='replace').strip())
+    return json.loads(result.stdout)
+
+
 def current_service(settings, recorder, record, live):
     settings_file = Path(settings['coordinator']) / 'deploy-trains.json'
     deployment = read_json(settings_file)
@@ -68,27 +106,18 @@ def current_service(settings, recorder, record, live):
             and Path(deployment['instance']).resolve() == Path(settings['instance']).resolve(),
             'The local service must come from the selected landing instance')
     require(not git(live, 'status', '--porcelain'), 'The live checkout is dirty')
-    # Use the released checkout's build rules, including its startup module graph.
-    sys.path.insert(0, str(live))
-    try:
-        from aim_next.web_build import load
-        expected = load(live / 'web')
-    finally:
-        sys.path.pop(0)
+    expected = released_build(live)
     build = json.loads(get_local(port, '/api/build', 4096))['build']
-    require(build == expected.stamp, 'The local server build stamp differs from the released checkout')
+    require(build == expected['stamp'], 'The local server build stamp differs from the released checkout')
     page = get_local(port, '/', 2 * 1024 * 1024)
     entry = '/b/%s/app.mjs' % build
     require(entry.encode() in page, 'The activated page does not use the served build')
     assets = {}
-    for name in sorted(expected.files.keys() | expected.startup_modules.keys()):
+    for name, (size, digest) in expected['assets'].items():
         path = '/b/%s/%s' % (build, name)
-        source = expected.asset(path)
-        if source is None:
-            continue
-        body = get_local(port, quote(path), len(source))
-        require(body == source, 'Served %s differs from the released asset' % name)
+        body = get_local(port, quote(path), size)
         assets[name] = hashlib.sha256(body).hexdigest()
+        require(len(body) == size and assets[name] == digest, 'Served %s differs from the released asset' % name)
     health = recorder.view('health', {})
     observed = health.get('release') or {}
     runner = health.get('runner') or {}
@@ -102,7 +131,7 @@ def current_service(settings, recorder, record, live):
     require(remote.split() == [record['commit'], remote_ref] and not git(live, 'status', '--porcelain'),
             'The release ref or checkout changed during verification')
     return {'observed': 'live', 'build': {'stamp': build, 'entry': entry,
-                                          'startup_modules': len(expected.startup_modules)},
+                                          'startup_modules': expected['startup_modules']},
             'served_assets': assets, 'runner': {'live': True, 'state': runner.get('state')},
             'read_ms': health.get('read_ms')}
 
