@@ -101,8 +101,8 @@ try {
       if (wideUnread) {
         const words = await name.locator('.ol-outcome-unread .sr-only').textContent();
         assert.ok(Number(/^, (\d+) unread\b/.exec(words)?.[1]) >= 100, words);
-        const [unreadBox, penBox] = await Promise.all([badge.boundingBox(), wide.locator('.ol-new-topic').boundingBox()]);
-        summary.unreadPencilGap = unreadBox.x - penBox.x - penBox.width;
+        const [badgeBox, penBox] = await Promise.all([badge.boundingBox(), wide.locator('.ol-new-topic').boundingBox()]);
+        summary.unreadPencilGap = penBox.x - (badgeBox.x + badgeBox.width);
         assert.ok(summary.unreadPencilGap >= 0, `the outlined count clears the create control by ${summary.unreadPencilGap}px`);
       }
       assert.equal(await unread.evaluate(node => {
