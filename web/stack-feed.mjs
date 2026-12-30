@@ -3008,8 +3008,8 @@ export class StackFeed {
     const control = byline && target.closest('a,button,input,textarea,select,[contenteditable],[role=button]');
     const chrome = !entry || target.closest('.stack-head,.stack-toggle,.dossier-cover') ||
       byline?.contains(target) && !byline.matches('.fold-line') && !byline.contains(control);
-    return { found, item: entry && this.messages().get(entry.dataset.id), whole: Boolean(found.section && chrome),
-      bubble: Boolean(cardIn(entry)?.dataset.chatBubble) };
+    return { found, item: entry && this.messages().get(entry.dataset.id),
+      bubble: Boolean(cardIn(entry)?.dataset.chatBubble), whole: Boolean(found.section && chrome) };
   }
   starredDossierSwipe(gesture) {
     // In the full feed a star normally makes the card a dossier handle.
