@@ -792,6 +792,25 @@ zero. Missing marks and an unavailable TLS start give null. Older records and
 in-place switches omit these fields. The same release ships the browser
 reporter and Core validation so older servers keep receiving the original keys.
 
+A cold opening on the same confirmed, stamped build can also include
+`startup`. Its `build` must match the opening. The `app` and `startup_app`
+entries describe the first Resource Timing entry for `app.mjs` and
+`startup-app.mjs` respectively. Each reports `transfer_bytes`, `encoded_bytes`
+and `response_end_ms` from navigation start. A cache hit can have a transfer
+size of zero. Missing values stay null. `dependencies_end_ms` is the latest
+response end among the page's entry modules and their module preloads on
+that build. It stays null if any of those timings is missing. This excludes
+later imports, assets of other builds and in-place runs.
+
+The optional observation carries a `prefetch` value from the departing tab.
+It can be `completed` when both chunks loaded, `pending` when navigation
+started during warming, `timed-out` at the 15-second limit, `skipped` when
+the tab was ineligible, or `failed` when warming stopped short. A missing,
+expired or unmatched observation gives null. The navigation entry ID and
+resource URLs stay in the browser. The complete opening, including these
+measurements, must fit the existing 48 KiB limit. Core checks the whole
+batch before it writes any action or opening.
+
 Newer reports include the time to acquire the journal lock, open or upgrade
 IndexedDB, initialize the topic editor and start finding recoverable drafts in
 `waits_ms`. A missing phase never started or did not finish before the page was
