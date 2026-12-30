@@ -4014,7 +4014,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 
 /* A reply keeps the same card, selection, star and reaction controls in
    both views. Only the replies take sides in Chat. */
-.message-author > .chat-for-you { display:none; }
+.message-author > .chat-for-you, .chat-star, .chat-pin { display:none; }
 #messages .reply-stack[data-chat-reply-isolated] { z-index:70; }
 #messages .reply-stack[data-chat-reply-isolated] .message-card[data-chat-reply-focus] {
   z-index:71;
@@ -4358,6 +4358,51 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     }
   }
   & > .message-author .message-time { color:inherit; }
+  &[data-chat-pinned] > .message-author {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+  }
+  & .chat-pin {
+    display:inline-block;
+    order:-2;
+    white-space:nowrap;
+    color:var(--stack-meta-ink);
+    font-weight:600;
+    & > .glyph { vertical-align:-2px; margin-inline-end:.15rem; }
+  }
+  /* A pin gets its own byline even inside a run. Keep its time and
+     original star control without repeating the speaker's name. */
+  &:is([data-chat-run=middle],[data-chat-run=last])[data-chat-pinned] > .message-author {
+    display:flex;
+    & > :not(.chat-pin,.message-header-tail,.message-time,.card-star),
+    & > .message-header-tail > :not(.message-time,.card-star),
+    & .message-time-separator { display:none; }
+  }
+  &[data-chat-bubble=own][data-chat-pinned] > .message-author { justify-content:flex-end; }
+  /* The badge is a mark. Only the byline star toggles the saved state. */
+  & > .chat-star {
+    position:absolute;
+    grid-column:2 / 5;
+    grid-row:bubble / tools;
+    top:-.55rem;
+    right:-.45rem;
+    display:grid;
+    place-items:center;
+    box-sizing:border-box;
+    width:1.15rem;
+    height:1.15rem;
+    font-size:.72rem;
+    line-height:1;
+    color:var(--stack-star);
+    border:1.5px solid currentColor;
+    border-radius:50%;
+    background:var(--panel);
+    pointer-events:none;
+    user-select:none;
+    z-index:1;
+  }
+  &[data-chat-bubble=own] > .chat-star { left:-.45rem; right:auto; }
   & > .message-reply-to {
     grid-row:context;
     margin:0 0 .2rem;

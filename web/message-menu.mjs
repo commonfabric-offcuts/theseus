@@ -1041,6 +1041,24 @@ export class MessageMenu {
         this.bar.style.top = (box.bottom + 4) + 'px';
         return;
       }
+      // Keep desktop tools clear of the corner mark and byline controls.
+      if (card.dataset.starred === 'true' || 'chatPinned' in card.dataset) {
+        const badge = card.querySelector(':scope > .chat-star')?.getBoundingClientRect();
+        let left = (own || !badge ? box.right : badge.left - 3) - width;
+        for (const mark of card.querySelectorAll(':scope > .message-author :is(.card-star,.chat-pin)')) {
+          const rect = mark.getBoundingClientRect();
+          if (rect.width && left < rect.right && left + width > rect.left)
+            left = own ? rect.left - width - 3 : (badge?.right ?? box.right) + 3;
+        }
+        const above = box.top - height + 4;
+        const fits = above >= feedTop + 4 && left >= BAR_MARGIN && left + width <= view - BAR_MARGIN &&
+          (!own || !badge || left >= badge.right + 3);
+        const below = Math.min(box.bottom - 4, this.doc.documentElement.clientHeight - height - 4);
+        card.style.removeProperty('--chat-bar-space');
+        this.bar.style.left = (fits ? left : Math.max(BAR_MARGIN, Math.min(box.right - width, view - width - BAR_MARGIN))) + 'px';
+        this.bar.style.top = (fits ? above : below) + 'px';
+        return;
+      }
       card.style.removeProperty('--chat-bar-space');
       // Keep four pixels of overlap in the bubble padding for the pointer.
       // If the pinned header blocks the top edge, meet the bottom edge

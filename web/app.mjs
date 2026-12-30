@@ -207,6 +207,7 @@ import { cardDetails } from './card-details.mjs';
 import { PressHold } from './press-hold.mjs';
 import { archiveReaderSteps, readerSteps, messagePinned } from './stack-order.mjs';
 import { headerClick, refreshFoldCue, dossierHandle, preparedDossierOf, wholeFoldedReplies, setMessagePins } from './reply-stacks.mjs';
+import { chatPinTarget } from './dossier-chat.mjs';
 import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
@@ -14784,6 +14785,7 @@ async function initialize() {
       openTopic: (destination, message, opener) => openDestination({ ...topicTarget(destination.id, message), land: 'dossier' },
         destination.title, opener),
       openMessage: (id, opener, current) => landOnMessage(id, { exact: true, highlight: true, current }),
+      isChatBubble: item => chatPinTarget(item, messageEntries.get(item?.id), stackState($('messages')).savedLevels, bootstrap.actor),
       openPreview: (id, opener, still) => openSource({ kind: 'message', id }, opener, null, 'reply', null, { still }),
       focusFeed: () => { const feed = $('messages'); feed.tabIndex = -1; feed.focus({ preventScroll: true }); },
       hold: paint => holdFeedPanel($('topic-pins'), paint),
