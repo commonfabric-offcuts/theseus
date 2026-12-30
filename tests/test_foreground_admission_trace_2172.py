@@ -111,10 +111,10 @@ class ForegroundTrace(reader_fixture.ReaderCase):
     def queued(self, count):
         eventually(lambda: self.admission.snapshot()["foreground"]["waiting"] == count)
 
-    def joined(self):
+    def joined(self, count=1):
         def waiting():
             with self.http.shared_reads.lock:
-                return any(s.joined for s in self.http.shared_reads.waiting.values())
+                return any(len(s.joined) >= count for s in self.http.shared_reads.waiting.values())
         eventually(waiting)
 
     def test_own_write_and_per_caller_overlap_across_two_holders(self):
@@ -396,7 +396,11 @@ class ForegroundTrace(reader_fixture.ReaderCase):
                 expected = self.row("actors", "source", 625, 500) if granting else self.row("actors")
                 self.assertEqual(rows, [expected])
 
-    def test_shared_callers_count_to_the_same_grant_even_when_the_slot_is_idle(self):
+    def delayed_idle_grant(self, expiries):
+        # With a 93.75 ms window, callers arriving at 125 and 156.25 ms
+        # expire by the grant at 250 ms. The last arrival still has time.
+        if expiries:
+            self.admission.lanes["foreground"]["queue_timeout_ms"] = 93.75
         arrived, resume = threading.Event(), threading.Event()
         acquire = self.admission.acquire
 
@@ -408,20 +412,41 @@ class ForegroundTrace(reader_fixture.ReaderCase):
         rows = []
         with patch.object(self.admission, "acquire", delayed), \
                 patch.object(request_trace, "_append", lambda _, row: rows.append(row)), \
-                ThreadPoolExecutor(max_workers=2) as pool:
+                ThreadPoolExecutor(max_workers=3) as pool:
             self.now = 0.125
-            runner = pool.submit(self.request, "actors")
+            runner = pool.submit(self.request, "actors", status=503 if expiries else 200)
             try:
                 self.assertTrue(arrived.wait(3))
+                if expiries == 2:
+                    self.now = 0.15625
+                    middle = pool.submit(self.request, "actors", status=503)
+                    self.joined()
                 self.now = 0.1875
                 joined = pool.submit(self.request, "actors")
-                self.joined()
+                self.joined(2 if expiries == 2 else 1)
                 self.now = 0.25
             finally:
                 resume.set()
-            self.assertEqual(runner.result(), joined.result())
-        self.assertCountEqual([r for r in rows if r["operation"] == "foreground_admission"],
+            result = joined.result()
+            if expiries:
+                self.assertEqual(runner.result()["error"]["code"], "SERVER_BUSY")
+                if expiries == 2:
+                    self.assertEqual(middle.result()["error"]["code"], "SERVER_BUSY")
+            else:
+                self.assertEqual(runner.result(), result)
+        return [r for r in rows if r["operation"] == "foreground_admission"]
+
+    def test_shared_callers_count_to_the_same_grant_even_when_the_slot_is_idle(self):
+        self.assertCountEqual(self.delayed_idle_grant(0),
                               [self.row("actors", queued=125), self.row("actors", queued=62.5)])
+
+    def test_sole_successor_keeps_its_wait_after_runner_expiry(self):
+        self.assertCountEqual(self.delayed_idle_grant(1),
+                              [self.row("actors", queued=93.75), self.row("actors", queued=62.5)])
+
+    def test_sole_successor_keeps_its_wait_after_two_expiries(self):
+        self.assertCountEqual(self.delayed_idle_grant(2), [
+            self.row("actors", queued=93.75), self.row("actors", queued=93.75), self.row("actors", queued=62.5)])
 
     def test_joiner_reset_stops_its_clock_while_the_runner_stays_connected(self):
         self.assertTrue(hasattr(request_trace, "ForegroundRead"))

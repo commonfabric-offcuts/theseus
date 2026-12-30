@@ -291,6 +291,7 @@ class SharedReads:
                 # A read asked for later than this request may wait past its
                 # window; later requests join this one instead.
                 shared = self.waiting[key] = SharedRead(request, disconnected, arrived)
+        was_joiner = shared.runner is not request
         while shared.runner is not request:
             # Admission stops checking at the first connected caller. A
             # traced joiner can observe its own reset while waiting without
@@ -317,9 +318,9 @@ class SharedReads:
             with self.lock:
                 shared.began = True
                 shared.granted_at = granted_at
-                if observation is not None and shared.joined:
-                    # Even an idle slot may have several callers waiting
-                    # for one grant. Measure each from its own arrival.
+                if observation is not None and (was_joiner or shared.joined):
+                    # A promoted caller already waited for a previous runner,
+                    # even if it now gets an idle slot with no other joiners.
                     observation.immediate = False
                 if self.waiting.get(key) is shared:
                     del self.waiting[key]
