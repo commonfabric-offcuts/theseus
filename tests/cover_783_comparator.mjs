@@ -5,9 +5,11 @@ export function assertFailure783(error, phase, at) {
   const wanted = {
     original: ['783.first-child', false, true],
     'wrong-order': ['783.first-child', false, true],
-    flat: ['783.inset-pair', 1, 2],
-    'outer-shadow': ['783.inset-pair', 1, 2],
-    'wrong-background': ['783.folder-background', at.background, at.folderBackground],
+    // The archived flat Build painted the folder color without a shadow.
+    flat: ['783.panel', at.folderBackground, 'rgb(9, 11, 11)'],
+    'wrong-background': ['783.panel', 'rgb(255, 255, 255)', 'rgb(9, 11, 11)'],
+    'wrong-border': ['783.border-top', '2px solid rgb(37, 45, 44)', '1px solid rgb(37, 45, 44)'],
+    'outer-shadow': ['783.shadow', at.shadow, 'none'],
   }[phase];
   assert.ok(wanted, '783 known negative Build phase');
   assert.ok(error instanceof assert.AssertionError, '783 intended AssertionError required');
@@ -17,6 +19,11 @@ export function assertFailure783(error, phase, at) {
   assert.deepEqual(error.actual, wanted[1], '783 assertion actual');
   assert.deepEqual(error.expected, wanted[2], '783 assertion expected');
   assert.notDeepEqual(error.actual, error.expected, '783 an actual mismatch');
+  if (phase === 'flat') assert.ok(at.folderBackground, '783 archived folder color measured');
+  if (phase === 'outer-shadow') {
+    assert.match(error.actual, /(?:^|\s)0(?:px)? 8px 12px(?:\s|$)/);
+    assert.doesNotMatch(error.actual, /inset/);
+  }
   return { oracle783: error.oracle783, code: error.code, actual: error.actual, expected: error.expected, operator: error.operator };
 }
 

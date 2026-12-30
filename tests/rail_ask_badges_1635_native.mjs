@@ -32,7 +32,7 @@ async function check(browser, { origin, actor, agent }, filed, archive) {
     committed(await control({ method: 'folder', kind: 'folder.place', operation_id: id + '-file',
       target: { workspace_id }, args: { topic_ids: [id], dest: folder, mode: 'move' } }));
   }
-  const question = { actor_id: actor, text: 'Is Tuesday good?', options: [], default: null, reason: 'Confirm the date.' };
+  const question = { actor_id: actor, text: 'Is Tuesday good?', options: ['Yes', 'No'], default: 'Yes', reason: null };
   const { message_id } = committed(await control({ method: 'agent_message', operation_id: id + '-question', topic_id: id,
     sender: agent, join: true, whole_topic: true, body: question.text, read: true,
     post_args: { addressees: [actor], intent: 'ask', divergence_reason: 'Separate travel plans',
@@ -49,7 +49,7 @@ async function check(browser, { origin, actor, agent }, filed, archive) {
     wait: el.hasAttribute('data-cover-waiting'), href: el.dataset.href, current: el.getAttribute('aria-current') }));
   const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   const shot = name => page.screenshot({ path: join(out, engine + '-' + key + '-' + name + '.png') });
-  const cleared = { badge: null, wait: false, href: '?topic=' + id, current: 'page' };
+  const cleared = { badge: null, wait: false, href: '?topic=' + id + '&at=latest', current: 'page' };
   const rowResponse = () => page.waitForResponse(async response => {
     if (view(response.request())?.name !== 'workspace_topics') return false;
     const item = (await response.json()).items?.find(item => item.id === id);
@@ -83,7 +83,8 @@ async function check(browser, { origin, actor, agent }, filed, archive) {
     await link.locator('.rail-need').waitFor();
     await frames();
     rec.initial = await state();
-    assert.equal(rec.initial.badge, '1');
+    assert.equal(rec.initial.badge, before ? '1' : 'Ask');
+    if (!before) assert.equal(await link.locator('.rail-need').getAttribute('title'), '1 Ask waiting on you');
     assert.equal(rec.initial.wait, true);
     await shot('initial');
     phase = 'change';

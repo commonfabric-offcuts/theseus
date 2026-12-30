@@ -24,7 +24,9 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       --paper:#000;--panel:#0b0f10;--ink:#e3eae7;--muted:#97a6a3;--line:#252c2e;--soft:#18241f;--accent:#5fae96;--focus:#b1b7b4;
       --row-hover:#1a1d1e;--row-current:#262a2a;--select-fill:#202324;--select-edge:#6e7372;--text-select:#3e4242;
       --rail-ink-2:#c3ccc9;--rail-hair:#1e2426;--rail-hover:#111617;
-      color:var(--ink);background:#000}
+      color:var(--ink);background:#000;
+      /* Black shares these surfaces but keeps its neutral warning palette. */
+      &:not([data-look=black] *){--warn:#e8c67f;--warn-bg:#3d3420;--alert:#ff8a80;--stack-star:#e8c67f}}
     .rail{border-right-color:transparent}
     #things{border-left-color:transparent}
     /* The bench. */
@@ -54,7 +56,8 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     .rail,#things{--paper:var(--look-deep);--focus:#b1b8b6;--rail-hover:#171b1c;--row-hover:#171b1c;--row-current:#232828;background:transparent;border-right-color:transparent}
     /* Keep dimmed titles legible without changing the outcome heading. */
     #outline :is(.ol-topics,.ol-adopted){--dim-ink:color-mix(in srgb,var(--ink) 56%,var(--paper))}
-    .things-sec[data-key=notebook]{--focus:#56534d;--row-hover:#ece9e2;--tile-hover-ring:#7a7468}
+    .things-sec[data-key=notebook]{--row-hover:#ece9e2;--tile-hover-ring:#7a7468}
+    .things-sec[data-key=notebook]>.things-body{--focus:#56534d}
     main#main{background:var(--look-floor);border-radius:1.1rem;margin-block:var(--main-block-margin);min-height:calc(100dvh - 1rem)}
     &{--stack-ring-gap:var(--look-floor);}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor){--paper:#f2eee5;--panel:#f2eee5;--ink:#27241f;--muted:#7a7468;--line:#e0dacd;--soft:#e8e2d4;
@@ -527,6 +530,15 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   box-shadow: none !important;
 }
 
+/* A transparent Record row sits on the folder, even for the reader's own
+   black cards. Mix in folder ink so muted text also clears vivid tints. */
+:root[data-type=terminal] .message-card.own-message > .stack-record-row {
+  --ink: var(--stack-folder-ink);
+  --muted: color-mix(in srgb, var(--stack-meta-ink) 75%, var(--stack-folder-ink));
+  --stack-folded-ink: var(--muted);
+  & .delegated-for { border-color: var(--muted); }
+}
+
 /* The prompt is decoration. It disappears when the field has writing. */
 :root[data-type=terminal] :is(#reader-composer, .card-reply-composer) .field-box:has(> textarea:placeholder-shown:not(.noting))::before {
   content: "❯";
@@ -759,6 +771,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     :has(> .inline-code-copy:focus-visible)) {
     --reading-code-fill: color-mix(in srgb, var(--ink) 12%, transparent);
     background: var(--reading-code-fill);
+    color: var(--talk-copy-ink, var(--reading-code));
     box-shadow: 0 0 0 .22em var(--reading-code-fill);
     outline: none;
   }

@@ -51,7 +51,7 @@ async function exercise(browser, engine, one, facts) {
     page.setDefaultTimeout(10000);
     page.on('pageerror', error => result.errors.push(error.message));
     await page.addInitScript(({ instance, actor, one }) => {
-      localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
+      sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
       if (one) localStorage.setItem('theseus-one-outcome', 'on');
       window.presses = [];
       for (const type of ['pointerdown', 'contextmenu', 'click']) window.addEventListener(type, event => {

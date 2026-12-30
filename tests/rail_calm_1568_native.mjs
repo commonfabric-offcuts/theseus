@@ -36,7 +36,7 @@ function measure() {
   const token = name => {
     const probe = document.createElement('span');
     probe.style.color = 'var(--' + name + ')';
-    rail.append(probe);
+    document.getElementById('outline').append(probe);
     const value = getComputedStyle(probe).color;
     probe.remove();
     return value;
@@ -80,13 +80,13 @@ function measure() {
     };
   }
   return { rows, outcomes, tiles, guide, edge, ink: token('ink'), muted: token('muted'), gold: token('highlight'),
-    black: token('highlight-ink'), paper: token('paper'), look: document.documentElement.dataset.look,
+    askGold: token('ask-gold'), black: token('highlight-ink'), paper: token('paper'), look: document.documentElement.dataset.look,
     header: Array.from(document.querySelectorAll('#outline .ol-sums .n'), el => el.textContent) };
 }
 
 function check(data, single, look) {
   const { rows, outcomes, tiles, ink, muted, gold, black, paper, header } = data;
-  assert.deepEqual(header, ['25', '3']);
+  assert.deepEqual(header, ['25', before ? '3' : '23']);
   assert.equal(data.look, look);
   if (before) {
     assert.ok(rows.mixed.old.includes('topic-state mine'));
@@ -101,7 +101,7 @@ function check(data, single, look) {
     assert.deepEqual(actual, [0, actual[1], 4, 8, ink, '0px 4px 4px 0px', 'visible'], name + ' pip');
   }
   const right = rows.ask.count?.[3];
-  for (const [id, n] of Object.entries({ ask: 1, read: 1, mixed: 2, nine: 9, ten: 10, folder: 1, bulletin: 0 })) {
+  for (const [id, n] of Object.entries({ ask: 1, read: 1, mixed: 1, nine: 9, ten: 10, folder: 0, bulletin: 0 })) {
     const value = rows[id];
     pip(value.pip, id);
     assert.deepEqual(value.old, [], id);
@@ -109,18 +109,20 @@ function check(data, single, look) {
     if (!n) assert.equal(value.count, null);
     else {
       const width = value.count?.[1];
-      assert.deepEqual(value.count, [String(n), n < 10 ? 22 : width, 22, right, gold, black, 'tabular-nums'], id);
-      if (n >= 10) assert.ok(width > 22, id);
+      assert.deepEqual(value.count, [n === 1 ? 'Ask' : n + ' Asks', width, 22, right, 'rgba(0, 0, 0, 0)',
+        data.askGold, 'tabular-nums'], id);
+      assert.ok(width > 22, id);
     }
   }
   assert.deepEqual([rows.yesterday.color, rows.yesterday.pip, rows.yesterday.count], [muted, null, null]);
-  assert.equal(outcomes.w1.balloon, '24');
+  assert.equal(outcomes.w1.balloon, '', 'all 22 Asks are on visible topic rows');
   assert.deepEqual(outcomes.w1.old, []);
   if (single) assert.equal(outcomes.w1.pip, null);
   else pip(outcomes.w1.pip, 'open outcome');
   if (!single) {
     pip(outcomes.garden.pip, 'garden');
-    assert.equal(outcomes.garden.balloon, '1');
+    assert.equal(outcomes.garden.balloon, '');
+    assert.equal(outcomes.garden.count[0], 'Ask');
     pip(outcomes.park.pip, 'park');
     assert.equal(outcomes.park.balloon, '');
     return;
@@ -131,7 +133,7 @@ function check(data, single, look) {
   }
   const tile = tiles.garden;
   assert.equal(tile.text.length, 3);
-  assert.deepEqual(tile.badge.slice(0, 7), ['1', '14px', '-4px', '-4px', '9px', '700', gold]);
+  assert.deepEqual(tile.badge.slice(0, 7), ['1', '14px', '-4px', '-4px', '9px', '700', paper]);
   assert.ok(tile.badge[7].includes(paper) && tile.badge[7].includes('0px 0px 0px 2px'));
   assert.ok(tile.clearance >= 0, 'tile badge and ring clear all three letters');
   assert.equal(tiles.park.badge, null);
@@ -159,7 +161,7 @@ try {
     const ask_wait = { root_id: null, cover_revision: 0, questions: [
       { actor_id: actor, text: 'Which day?', options: ['Monday', 'Tuesday'], default: 'Monday', reason: null },
     ] };
-    await commit({ method: 'agent_message', topic_id: id, whole_topic: true, join: true,
+    return commit({ method: 'agent_message', topic_id: id, whole_topic: true, join: true,
       sender: agent, read, body: intent === 'ask' ? 'Which day?' : 'Trip update ' + serial,
       post_args: { divergence_reason: 'New fixture message.', ...(intent && { addressees: [actor], intent }),
         ...(intent === 'ask' && { ask_wait }) } });
@@ -170,11 +172,11 @@ try {
   await post('mixed', 'ask', true);
   await post('mixed', 'tell');
   await post('filed', 'tell');
-  await post('garden', 'tell');
+  await post('garden', before ? 'tell' : 'ask');
   await post('park');
   for (let i = 0; i < 10; ++i) {
-    await post('ten', 'tell');
-    if (i < 9) await post('nine', 'tell');
+    await post('ten', before ? 'tell' : 'ask');
+    if (i < 9) await post('nine', before ? 'tell' : 'ask');
   }
   browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.version = browser.version();
@@ -190,7 +192,7 @@ try {
         localStorage.setItem('theseus-look', look);
         localStorage.setItem('theseus-highlight', '2');
         localStorage.setItem('theseus-one-outcome', single ? 'on' : '');
-        localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), '{"w1":true}');
+        sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), '{"w1":true}');
       }, { instance, actor, look, single });
       // The URL can change before the new page has finished closing the drawer.
       const openOutline = async () => {
@@ -206,7 +208,7 @@ try {
       const topic = outcome.locator('a[data-topic-id="mixed"]');
       await topic.waitFor();
       const folderRow = outcome.locator(`.ol-folder[data-folder-id="${folder.id}"] > .ol-folder-name`);
-      await folderRow.locator('.unread-count,.rail-need').waitFor();
+      await folderRow.locator('.unread-count,.rail-pip').waitFor();
       const more = outcome.locator('.ol-topic-more[aria-expanded=false]');
       if (await more.isVisible()) await more.click();
       await outcome.locator('a[data-topic-id="yesterday"]').waitFor();
@@ -217,20 +219,21 @@ try {
       cases.push(data);
       check(data, single, look);
       if (!before) {
-        // The fixture supplies 1, 2, 9 and 10. Probe the same pill with
+        // The fixture supplies 1, 9 and 10. Probe the same pill with
         // every single digit independently of the server count checks.
         data.digits = await topic.locator('.rail-need').evaluate(el => {
           const probe = el.cloneNode(false);
           el.after(probe);
           try {
             return Array.from('123456789', digit => {
-              probe.textContent = digit;
+              probe.textContent = digit === '1' ? 'Ask' : digit + ' Asks';
               const { width, height, right } = probe.getBoundingClientRect();
               return [width, height, right];
             });
           } finally { probe.remove(); }
         });
-        for (const size of data.digits) assert.deepEqual(size, [22, 22, data.rows.ask.count[3]]);
+        for (const [i, size] of data.digits.entries())
+          assert.deepEqual(size, [data.rows[i ? 'nine' : 'ask'].count[1], 22, data.rows.ask.count[3]]);
         if (look === 'black') {
           for (const spacing of ['compact', 'roomy', 'regular']) {
             await page.evaluate(value => {
@@ -273,9 +276,9 @@ try {
             const dim = getComputedStyle(probe).color;
             probe.remove();
             return [style('.ol-folder-title').color === dim, style('.rail-pip').visibility,
-              style('.rail-need').visibility];
+              button.querySelector('.rail-need') === null];
           });
-          assert.deepEqual(state, [true, 'hidden', 'hidden'], 'dimmed folder');
+          assert.deepEqual(state, [true, 'hidden', true], 'dimmed Tell-only folder');
           return state;
         };
         if (!phone) {
@@ -291,7 +294,7 @@ try {
         await page.locator('#outline[data-only=waiting]').waitFor();
         data.waiting = await quiet();
         await waiting.click();
-        await folderRow.locator('.rail-need').waitFor();
+        await folderRow.locator('.rail-pip').waitFor();
 
         if (single && phone && look === 'paper') {
           // Update the open page twice via real Core commits. Reading clears
@@ -305,15 +308,15 @@ try {
             await topic.locator('.rail-pip[data-lands]').waitFor();
             data.transitions.push(await topic.locator('.rail-need').textContent());
           }
-          assert.deepEqual(data.transitions, ['1', '2', '1', '2']);
+          assert.deepEqual(data.transitions, ['Ask', 'Ask', 'Ask', 'Ask']);
           await topic.locator('.rail-need').tap();
           await page.waitForURL(url => url.searchParams.get('topic') === 'mixed');
           await page.locator('#messages').waitFor();
           data.destination = new URL(page.url()).search;
           await openOutline();
         }
-        // Keep the selected child separate from the Tell so opening the
-        // child does not clear the folder's only count.
+        // Give the folder an Ask for the selected-row check, then withdraw it
+        // so the next layout starts with the same Tell-only folder.
         const checkCurrent = async (id, name, current) => {
           if (id === 'map') await folderRow.click();
           const title = outcome.locator(`a[data-topic-id="${id}"] .topic-rail-title`);
@@ -329,15 +332,22 @@ try {
           const active = await page.evaluate(measure);
           const row = active.rows[name];
           assert.equal(await current.evaluate(el => getComputedStyle(el).backgroundColor), active.gold);
-          assert.deepEqual(row.count, ['1', 22, 22, active.rows.ask.count[3], active.black,
-            active.gold, 'tabular-nums'], name + ' inverted count');
+          const right = active.rows.ask.count[3];
+          const offset = name === 'folder' && !phone ? await current.evaluate(button =>
+            button.nextElementSibling.querySelector('.ol-folder-create-buttons').getBoundingClientRect().width) : 0;
+          assert.deepEqual(row.count, ['Ask', active.rows.ask.count[1], 22, right - offset,
+            'rgba(0, 0, 0, 0)', active.black, 'tabular-nums'], name + ' outlined count');
           assert.deepEqual(row.pip, data.rows[name].pip);
           assert.equal(await current.locator('.rail-need').evaluate(el => getComputedStyle(el).opacity), '1');
           await page.screenshot({ path: join(output, label + '-current-' + name + '.png'), animations: 'disabled' });
           return row.count;
         };
         data.currentTopic = await checkCurrent('read', 'read', outcome.locator('a[data-topic-id=read][aria-current=page]'));
+        const filedAsk = await post('filed', 'ask');
+        await folderRow.locator('.rail-need').waitFor();
         data.currentFolder = await checkCurrent('map', 'folder', outcome.locator('.ol-folder-name[data-current-topic]'));
+        await commit({ method: 'stack_act', kind: 'message.withdraw', sender: agent, message_id: filedAsk.message_id, args: {} });
+        await folderRow.locator('.rail-need').waitFor({ state: 'detached' });
       }
       console.log(label, 'pass');
     } catch (error) {

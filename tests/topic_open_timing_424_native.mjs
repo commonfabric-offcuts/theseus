@@ -50,7 +50,7 @@ try {
   });
   const busy = topics['Busy fixture topic'], other = topics['Fixture topic'];
   await page.addInitScript(({ otherId, viewer }) => {
-    localStorage.setItem('aim-next.outline-open.' + JSON.stringify(['passkeys-fixture', viewer]),
+    sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify(['passkeys-fixture', viewer]),
       JSON.stringify({ every: true, marks: {} }));
     globalThis.openingReady = [];
     document.addEventListener('click', event => {

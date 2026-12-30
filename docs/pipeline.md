@@ -228,6 +228,21 @@ not in a piece. Those keep their placed order after the pieces, as
 Next, Later and Candidates keep theirs; the order of Now's pieces is read, never
 stored, so an older store reads the same way.
 
+### Current lane occupancy
+
+On every Now page, each entry in `pieces` and the corresponding
+`items[].piece` summary show the same two fields. `lane` is the actor ID
+most recently bound on the piece clock, or null when unbound.
+`occupies_lane` is true only for the piece that would make `--take-next`
+refuse that lane as busy in this outcome. The release has no lane.
+
+The newest eligible open Build entry wins, even when a different piece
+appears first on the page. A question that waits only on the builder
+keeps the lane occupied. A wait on someone else, an unmet prerequisite,
+a freeze handoff for this entry and lane, or a closed or archived topic
+lets another piece use it. Review retains the assignment and frees the
+lane. These fields describe the current read, independent of past refusals.
+
 ## Who changes what
 
 Anyone on the outcome (its owner or a member) adds an item, adds a source to

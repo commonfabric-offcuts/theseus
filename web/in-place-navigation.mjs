@@ -33,7 +33,7 @@ import { unavailableTopicLink } from './topic-link-route.mjs';
 import { TopicPanelSpace, TopicPreview } from './topic-preview.mjs';
 import { TopicOpeningTiming } from './action-timing.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
-import { prefetchNewBuild } from './new-build-prefetch.mjs';
+import { prefetchNewBuild, takePrefetch, watchPrefetchDeparture } from './new-build-prefetch.mjs';
 import { hasPendingQuickCreate, pendingRailNameWrites } from './quick-create.mjs';
 
 const sameFileReader = (left, right) => Boolean(left && right &&
@@ -220,6 +220,7 @@ export class Shell {
     this.topicPreview = new TopicPreview(doc, listen);
     this.topicPanels = new TopicPanelSpace(doc);
     this.prefetchBuild = prefetchNewBuild(doc, win);
+    this.startupPrefetch = takePrefetch(win, build);
     // The run's guards on leaving (guard), and whether the page holds its
     // reads for a load it asked for (leave) until it goes or stays.
     this.guards = []; this.backgroundReloadGuards = []; this.leaving = false; this.peopleMoveEpoch = 0;
@@ -284,6 +285,11 @@ export class Shell {
     };
     railLinkGestures(doc, listen);
     this.places = new Places(this.win.history);
+    // The shell's listeners don't run on a synthetic in-place pagehide.
+    watchPrefetchDeparture(this.win, listen, () => {
+      const build = this.confirmedBuild;
+      return build && build !== this.build ? { build, status: this.prefetchBuild.status?.(build) } : null;
+    });
     listen(this.win, 'popstate', event => this.popstate(event));
     listen(this.win, 'storage', event => {
       if (isPeopleSessionChange(event)) this.peopleSessionChanged('marker');
@@ -964,7 +970,10 @@ export class Shell {
     if (!this.win?.performance || page !== this.page || !['topic', 'conversation'].includes(this.begun?.kind)) return null;
     const timing = this.enteringTiming;
     this.enteringTiming = null;
-    return timing ?? (this.inPlaceRun ? null : new TopicOpeningTiming('cold'));
+    if (timing || this.inPlaceRun) return timing ?? null;
+    const prefetch = this.startupPrefetch;
+    this.startupPrefetch = null;
+    return new TopicOpeningTiming('cold', { prefetch, doc: this.doc });
   }
   claimOpening(page, route, token) {
     const opening = this.opening;
@@ -1361,6 +1370,12 @@ export class Shell {
     // Between runs nothing is the page: a listener a stray piece of the old
     // run adds now is its own and goes at once.
     this.scope = { add: (target, type, listener, options) => queueMicrotask(() => nativeRemove.call(target, type, listener, options)) };
+    // The outgoing dossier feed stayed connected through pagehide. Detach
+    // its main as a unit before restore mutates the rail beside it. Retired
+    // IDs still point into the intact old tree. Restore and preview transfer
+    // below stay in this same turn, before the next paint.
+    const main = ids.get('main'), feed = ids.get('messages');
+    if (feed?.hidden && main?.contains(feed)) main.remove();
     const body = this.doc.body;
     for (const name of Object.keys(body.dataset)) if (!(name in this.pristine.dataset)) delete body.dataset[name];
     body.className = this.pristine.className;

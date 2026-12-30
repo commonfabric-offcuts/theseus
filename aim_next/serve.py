@@ -85,12 +85,14 @@ def serve_pair(local, announce):
         for server in (local, people, local.outside_listener):
             if server is None:
                 continue
-            worker = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.2}, daemon=True)
+            worker = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.2, 'warm_index': False}, daemon=True)
             worker.start()
             running.append((server, worker))
         if people is not None:
             check_listener_fences(local, people)
         announce()
+        # Keep CPU-heavy module parsing out of the listener checks that gate readiness.
+        local.start_index_warmup()
         while all(worker.is_alive() for _, worker in running):
             running[0][1].join(0.2)
         raise ValueError('A listener stopped serving')
@@ -136,7 +138,7 @@ def main(argv=None):
     try:
         if server.people_listener is None and server.outside_listener is None:
             announce()
-            server.serve_forever(poll_interval=0.2)
+            server.serve_forever(poll_interval=0.2, warm_index=True)
         else:
             serve_pair(server, announce)
     except KeyboardInterrupt:

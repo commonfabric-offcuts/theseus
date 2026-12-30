@@ -15,6 +15,15 @@ import { pngPixels } from './png-bands.mjs';
 import { dossierNew781Checks } from './dossier_new_781_native.mjs';
 import { ROWS, misdrawn, misglyphed, misplaced } from './menu_glyphs.mjs';
 
+// Page.navigate can return while the new document is still being parsed.
+// The app removes the message from the address bar when it consumes the link,
+// so check the original navigation URL alongside the open Reader.
+export function linkedReaderText(p, url) {
+  return p.evaluate(`performance.getEntriesByType('navigation')[0]?.name === ${JSON.stringify(url)}
+    && document.querySelector('#reader')?.open
+    ? document.querySelector('#source-body')?.textContent : null`);
+}
+
 // Screenshot qualification, independent of how quickly an engine opens a dialog.
 export function qualifyDialogCapture655(state) {
   const opacityTolerance655 = 0.001;
@@ -1057,9 +1066,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       return false;
     })(document.querySelector(${JSON.stringify(selector)}))`), `${selector} is on screen and receives the press`);
   };
-  // Archive and Bring back belong to the dossier, even when the visible reply is a child.
-  // Both are on the first menu on phones. Close and Mark done have different effects.
-  const chooseDossierPosition = async (p, device, root, label = 'Archive') => {
+  const openDossierMenu = async (p, device, root) => {
     const folder = `#messages > .reply-stack[data-stack="${root}"][data-dossier="${root}"]`;
     const who = folder + ' .stack-head .stack-who';
     const more = folder + ' > .stack-tools > [data-tool=menu]';
@@ -1083,6 +1090,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await until(shown, 'the dossier More button is visible and receives the press');
     if (device === 'phone') await tap(p, more, 'centre');
     else await p.point(more);
+    return more;
+  };
+  // Archive and Bring back belong to the dossier, even when the visible reply is a child.
+  // Both are on the first menu on phones. Close and Mark done have different effects.
+  const chooseDossierPosition = async (p, device, root, label = 'Archive') => {
+    await openDossierMenu(p, device, root);
     const choice = '.message-menu-list[role=menu][aria-label="This dossier"] button[data-menu-key=aside]';
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(choice)}))`), 'the dossier menu offers a position action');
     assert.deepEqual(await p.evaluate(`[...document.querySelectorAll(${JSON.stringify(choice)})].map(b=>b.dataset.menuLabel)`),
@@ -3956,7 +3969,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await becomes(order, [ids.b, ids.a, ids.c], 'reopening reads the saved order of both replies');
         const url = facts.origin + '/?' + new URLSearchParams({ topic, message: ids.b4 });
         await p.send('Page.navigate', { url });
-        await until(async () => (await readerOn(p))?.includes('Item 731 b4'), 'the latest reply opens through its Reader link');
+        await until(async () => (await linkedReaderText(p, url))?.includes('Item 731 b4'), 'the latest reply opens through its Reader link');
         await until(() => p.evaluate("document.querySelector('#reader-star').getClientRects().length > 0"),
           'the Reader finishes loading the star control');
         await centre(p, '#reader-star'); await press(p, input, '#reader-star');
@@ -7825,17 +7838,38 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       observations.push({name:'item1101 initially revealed head',engine,device,theme,acts:initialActs,shape:await shape()});
       await capture(`item-1101-${device}-${theme}-revealed`);
       await until(async () => (await shape()).whole, '1101 first message shows whole after earlier messages open');
-      await light(p, device, ids.root);
+      const showPreview = async () => {
+        const preview = card(ids.root) + ' > .message-preview';
+        await centre(p, preview);
+        await until(() => p.evaluate(`(e => {
+          const r = e?.getBoundingClientRect();
+          return Boolean(r?.width && r.height && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)));
+        })(document.querySelector(${JSON.stringify(preview)}))`), '1101 the revealed first message is visible at its centre');
+      };
+      await showPreview();
       const expected = on => ({ level:'open',head:'true',folded:on,earlier:false,whole:!on,row:on,sideways:false });
       await becomes(shape, expected(false), '1101 drawn head shows its whole message');
       const before = (await actsOf(topic, ids.root))?.fold_revision ?? 0;
       await capture(`item-1101-${device}-${theme}-whole`);
-      await press(p, device, '.message-bar [data-act=more]');
-      await until(() => p.evaluate(`Boolean(document.querySelector('.message-menu-list [data-menu-label="Fold"]'))`),
-        '1101 the menu offers Fold while the head is shown');
-      await press(p, device, '.message-menu-list [data-menu-key=fold]');
+      // The message toolbar only offers message actions. Fold belongs to the dossier title.
+      const more = await openDossierMenu(p, device, ids.root);
+      const fold = '.message-menu-list[role=menu][aria-label="This dossier"] button[data-menu-key=fold]';
+      await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(fold)}))`), '1101 the dossier menu offers a fold action');
+      await aimAtCorner(p, fold);
+      const menu = await p.evaluate(`({
+        owner: document.querySelector(${JSON.stringify(more + '[aria-expanded=true]')})?.closest('.reply-stack')?.dataset.dossier,
+        actions: [...document.querySelectorAll(${JSON.stringify(fold)})].map(b => ({
+          label: b.dataset.menuLabel, enabled: !b.disabled && b.getAttribute('aria-disabled') !== 'true'
+        }))
+      })`);
+      assert.deepEqual(menu, { owner: ids.root, actions: [{ label: 'Fold', enabled: true }] },
+        '1101 the root dossier offers exactly one enabled Fold');
+      await press(p, device, fold);
       await until(async () => (await actsOf(topic, ids.root))?.folded === true, '1101 native Fold is kept in Core');
+      const folded = await actsOf(topic, ids.root);
+      assert.equal(folded.fold_revision, before + 1, '1101 Fold adds one revision on the first message');
       await becomes(shape, expected(true), '1101 saved fold is a row without the message bar');
+      observations.push({name:'item1101 dossier Fold',engine,device,theme,root:ids.root,menu,before,folded,shape:await shape()});
       await capture(`item-1101-${device}-${theme}-folded`);
       const row = card(ids.root) + ' > .message-folded > .folded-words';
       await centre(p, row);
@@ -7854,8 +7888,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const kept = await actsOf(topic, ids.root), origin = await p.evaluate('performance.timeOrigin');
       await p.send('Page.reload');
       await until(() => p.evaluate(`performance.timeOrigin!==${origin}&&document.body?.dataset.ready==='true'&&Boolean(document.querySelector(${JSON.stringify(card(ids.root))}))`).catch(() => false), '1101 reload is a new ready document');
-      await showHead(); await light(p, device, ids.root);
+      await showHead();
       await becomes(shape, expected(false), '1101 fresh document reads the saved unfold without a temporary head row');
+      await showPreview();
       assert.equal((await actsOf(topic, ids.root)).fold_revision, kept.fold_revision, 'reload/open/read adds no personal fold');
       assert.equal(await readerOn(p), null, 'no fold action opens the Reader');
       await capture(`item-1101-${device}-${theme}-reloaded`);

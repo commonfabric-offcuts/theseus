@@ -68,6 +68,15 @@ dialog::backdrop{background:#17252666;backdrop-filter:blur(2px)}
 /* A message with a private note shows it on the note's tile: the soft yellow --note fill, light and dark. */
 #toggle-note[data-has-note]{background:var(--note);border-color:color-mix(in srgb,var(--note),var(--ink) 18%)}#toggle-note[data-has-note]:hover{background:color-mix(in srgb,var(--note),var(--ink) 7%)}
 
+/* Space activates the card. Pointer presses open its words or excerpt cue.
+   A docked Reader changes the role to group. DM bubbles use their own Reply
+   button. Keep these rules weaker than the folded, earlier and drag styles. */
+.message-card:where([role=button]:not(.own-message,.dm-bubble)){cursor:default}
+:where(.message-card:is([role=button],[data-card-reply]):not(.own-message,.dm-bubble)){
+  > :is(.message-preview,.message-preview-cue,.message-fold-header),
+  > .designed-card [data-designed-words],
+  > .message-author:not(:has(.delegated-for)) > .author-name{cursor:pointer}
+}
 .message-preview-cue{display:block;margin-top:.5rem;font-size:.8rem;color:var(--accent)}
 /* Topic links use the same targets and focus treatment on every screen. */
 #topics a.nav-item,.topic-list a.nav-item{min-height:44px;padding:.55rem .65rem;border:1px solid transparent;border-radius:.5rem;text-decoration:none;overflow-wrap:anywhere;font-size:.9rem}
@@ -247,6 +256,8 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
   border-color: #000;
 }
 .message-card.own-message:hover { --message-card-surface: #000; border-color: var(--ink); }
+/* The delegated credit uses the card's ink, so keep its fill on the same surface. */
+.message-card.own-message:not([data-chat-bubble]) .delegated-for { background: var(--message-card-surface); }
 /* Any other card under a pointer that can hover: a neutral ring, the quiet text color, on all four sides, as your own card's border changes; never a colored edge. */
 @media (hover:hover){.message-card:not(.own-message):hover{border-color:var(--muted)}}
 /* On a wide screen the rail scrolls on its own, so nothing it shows can move the conversation, and the conversation cannot move it. Scrolling past its end moves the page, which brings the rail's last rows below the header into view. */
@@ -861,9 +872,9 @@ button:is(.reaction-count:not(.reaction-stale),.reaction-first):hover{background
 .message-fold[data-talk=agents]>.fold-line,.message-card[data-talk=agents]{opacity:.62;transition:opacity .15s ease}
 .message-fold[data-talk=agents] .fold-author{font-weight:500}
 /* Woken by the pointer, the focus or a press (a tap on a phone); a press keeps it woken for the visit. */
-.message-fold[data-talk=agents]>.fold-line:hover,.message-fold[data-talk=agents]>.fold-line:focus-visible,.message-card[data-talk=agents]:hover,.message-card[data-talk=agents]:focus-visible,.message-fold[data-talk=agents]:is([data-woken],:focus-within,.lit)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:is([data-woken],:focus-within,.lit){opacity:1}
+.message-fold[data-talk=agents]>.fold-line:hover,.message-fold[data-talk=agents]>.fold-line:focus-visible,.message-card[data-talk=agents]:hover,.message-card[data-talk=agents]:focus-visible,.message-fold[data-talk=agents]:is([data-woken],:focus-within,.lit)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:is([data-woken],:focus-within,.lit){opacity:1;--talk-frame-opacity:1}
 /* Marked unread, agent talk reads at full strength at once, so its Unread pill is never faint, even while the mark arrives. */
-.message-fold[data-talk=agents]:has(.unread-mark)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:has(.unread-mark){opacity:1;transition:none}
+.message-fold[data-talk=agents]:has(.unread-mark)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:has(.unread-mark){opacity:1;transition:none;--talk-frame-opacity:1}
 .replied-mark{position:relative;display:inline-flex;align-items:center;justify-content:center;width:1.75rem;height:1.75rem;margin:-.4rem 0 -.4rem .2rem;vertical-align:middle;border-radius:.5rem;color:var(--muted);font-weight:400;cursor:pointer}
 @media(hover:hover){.replied-mark:hover{color:var(--ink);background:color-mix(in srgb,currentColor 12%,transparent)}}
 .replied-mark[data-shown]{color:var(--ink);background:color-mix(in srgb,currentColor 12%,transparent)}
@@ -1717,7 +1728,7 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .deck-title{margin:0;font-size:1rem;font-weight:700;line-height:1.35}.deck-words{margin-top:.3rem;font-size:.92rem;line-height:1.55;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}.deck-words:empty{display:none}
 .deck-card:not(.deck-asking)>.deck-words:not(.deck-expanded){-webkit-line-clamp:8}
 .deck-words.deck-expanded{display:block;-webkit-line-clamp:unset;overflow:visible}
-.deck-disclosure{display:inline-flex;align-items:center;min-height:2rem;margin-top:.4rem;padding:.15rem .65rem;border-radius:999px;font-size:.78rem;font-weight:500}.deck-disclosure[hidden]{display:none}
+.deck-disclosure{display:inline-flex;justify-self:start;align-items:center;min-height:2rem;margin-top:.4rem;padding:.15rem .65rem;border-radius:999px;font-size:.78rem;font-weight:500}.deck-disclosure[hidden]{display:none}
 @media(pointer:coarse){.deck-disclosure{min-height:44px}}
 .deck-writing{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:color-mix(in srgb,var(--soft) 45%,var(--panel))}.deck-editor{overflow:hidden}
 .deck-fold{min-height:0}.deck-editor{min-height:var(--kept,0px);padding:0;border:0;border-radius:0;background:none;font-size:.92rem;line-height:1.55;scrollbar-gutter:auto}.deck-editor:focus-visible{outline:none}.deck-parent>.deck-editor{text-indent:1.3rem}.deck-writing:not(.deck-worded)>.deck-editor{margin:calc((1.35rem - .92rem * 1.55) / 2) 0}.deck-worded>.deck-editor{padding-top:calc(var(--body-start,1.65rem) - .92rem * 1.55)}
@@ -1959,6 +1970,12 @@ textarea.message-edit-field:focus-visible{outline:none}
   --soft:color-mix(in srgb,var(--ink) 12%,var(--panel));--on-accent:var(--message-card-surface)
 }
 .message-edit-body{position:relative;min-width:0;margin-block:.55rem}
+.message-edit[data-showing-save] > :not(.message-edit-saving-words,.message-edit-bar,.message-edit-attachments,.reader-pictures){display:none}
+.message-edit[data-showing-save] > .message-edit-bar{
+  position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
+}
+.message-edit-saving-words{white-space:pre-wrap;overflow-wrap:anywhere;user-select:none}
+.message-edit-saving-words[hidden]{display:none}
 .message-edit-body>.message-edit-field{
   background:transparent;outline:2px solid var(--accent);outline-offset:4px;border-radius:.45rem;
   white-space:normal;caret-color:var(--accent);cursor:text;-webkit-user-select:text;user-select:text

@@ -182,7 +182,8 @@ test('1248 actual App messageEdited retains open Reader words until its offered 
     const events = [];
     const registry = { current: p, isSourceCurrent: value => value === p, cancelOpen: () => events.push('cancelled') };
     const edited = runInNewContext(app.slice(start, end) + '\nmessageEdited', {
-      refreshDossierHeads() {}, shell: { messageEdited() {} }, views: { refresh: async () => true, messages: new Map([[id, next]]) },
+      receiptReaderEdits: new WeakSet(), pendingEditDraws: new Map(), refreshDossierHeads() {}, shell: { messageEdited() {} },
+      views: { refresh: async () => true, messages: new Map([[id, next]]) },
       status: words => events.push(words), attention: null, registry, reader, messageEdit: null,
       revisionOf: value => value.revision, deferReleaseCard, deferFencePaint });
     await edited('edit:' + id, 2, async () => next, () => true);
@@ -200,13 +201,17 @@ test('1248 actual App messageEdited retains open Reader words until its offered 
 
 test('a held Reader Copy keeps reaction controls and source words on the same revision', () => {
   const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
-  const begin = app.indexOf('  const apply = () => {', app.indexOf('async function messageEdited('));
+  const guards = app.indexOf('  const needsProjection =', app.indexOf('async function messageEdited('));
+  const check = app.indexOf('  if (messageEdit?.id === id', guards);
+  const begin = app.indexOf('  const apply = () => {', check);
   const end = app.indexOf('  if (deferReleaseCard(reader.sourceBody', begin);
+  assert.ok(guards >= 0 && check > guards && begin > check && end > begin);
   const first = item(), next = { ...item(2), edited_ms: 200 }, p = { source: first };
   let held = true, deferred;
   const redrawn = [], reader = { source: first, sourceBody: {}, dialog: { open: true },
     redrawSource: () => redrawn.push([first.revision, first.body, first.edited_ms]) };
-  const apply = runInNewContext(app.slice(begin, end) + '\napply', {
+  const apply = runInNewContext(app.slice(guards, check) + app.slice(begin, end) + '\napply', {
+    receiptReaderEdits: new WeakSet(),
     id, p, latest: next, reader, current: () => true, registry: { isSourceCurrent: () => true },
     messageEdit: null, revisionOf: value => value.revision,
     deferFencePaint: (host, paint) => {

@@ -1267,11 +1267,16 @@ for (const path of ['Show', 'Show more', 'Show then live refresh']) {
       fy.paint();
       assert.equal(fy.rows.size, 6);
       if (path === 'Show more') await fy.load(fy.cursor);
-      else await fy.list.querySelector('.for-you-group-show').onclick();
+      else {
+        const show = fy.list.querySelector('.for-you-group-show');
+        show.focus();
+        await show.onclick();
+      }
       assert.equal(fy.rows.size, 7);
       const row = fy.rows.get('r1');
       const link = row.element.querySelector('.for-you-dossier');
-      link.focus();
+      if (path === 'Show more') link.focus();
+      else assert.ok(doc.activeElement === link, 'Show skips the date heading and focuses the loaded wait');
       const retained = () => {
         assert.equal(fy.rows.get('r1')?.element === row.element, true, 'replaced the opened topic row');
         assert.equal(doc.activeElement === link && link.isConnected, true, 'lost row focus');
@@ -1514,4 +1519,29 @@ test('a real change during a read keeps the first deadline and fetches the newes
     await timers.get(fy.refreshTimer).fn();
     assert.equal(reads, 3);
   } finally { fy.dispose(); }
+});
+
+test('2042 painting the window twice never opens another page to fill a day', async () => {
+  for (const shown of [1, 6]) for (const total of [20, 400]) {
+    const { fy, setRead } = makeEnv([]);
+    const calls = [], source = sampleItems()[1];
+    const items = Array.from({ length: shown }, (_, i) => ({
+      ...source, root_id: 'wait-' + i, wait: { ...source.wait, message_id: 'm-' + i, sent_ms: 1000 - i },
+    }));
+    setRead(async args => {
+      calls.push(args);
+      assert.equal(args.cursor, undefined, 'must not fetch older waits');
+      return { items, count: total, next_cursor: [-100, 0, -1] };
+    });
+    try {
+      for (let pass = 1; pass <= 2; pass++) {
+        await fy.load();
+        fy.frame.state.folded = false;
+        fy.paint();
+        assert.equal(calls.length, pass);
+        assert.equal(fy.list.querySelectorAll('.for-you-list-row').length, shown);
+        assert.equal(fy.list.querySelector('.dossier-calendar-count')?.textContent, String(shown));
+      }
+    } finally { fy.dispose(); }
+  }
 });

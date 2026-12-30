@@ -8,7 +8,12 @@ const body785 = label => `${label}. The real words at this reading place stay ex
 
 export async function reading785Checks({check,until,control,view,facts,shot,observations,engine}, {seed,open,tap}) {
  const history = (event,data) => observations.push({name:'reading item 785',event,engine,hostEpoch:Date.now(),...data});
- const tracedOpen = async(name,device,topic,first,init='') => open(name,device,topic,first,traceInit785+';'+init,'/?topic='+topic,async p=>history('trace source bindings',{topic,...await installTrace785(p)}));
+ const chromiumTraces = new WeakMap();
+ const tracedOpen = async(name,device,topic,first,init='') => open(name,device,topic,first,traceInit785+';'+init,'/?topic='+topic,async p=>{
+  const trace=await installTrace785(p,facts.origin);
+  if(engine==='chrome')chromiumTraces.set(p,trace);
+  history('trace source bindings',{topic,...trace});
+ });
  const failureImage = async(p,label) => {try{await shot(p,label);history('failure image captured',{label});}catch(error){history('failure image failed',{label,error:String(error)});throw error;}};
  const rejected = (oracle,expected,phase) => {let failure;assert.throws(oracle,error=>{failure=error;return expected.test(String(error));});history('native oracle rejected applied source',{phase,error:failure.stack});};
  const settle = async p => {await p.evaluate(frames785);await p.evaluate(frames785);};
@@ -63,6 +68,12 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
  };
  const bind = async (p,receipt=null) => {
   const state=await p.evaluate(E.binding);
+  // The first module may be look.mjs. Check the actual app entry as well
+  // in case the fixture switched builds between probe setup and navigation.
+  if(chromiumTraces.has(p)){
+   state.appUrl=await p.evaluate(`document.querySelector('script[type="module"][src$="/app.mjs"]')?.src`);
+   assert.equal(state.appUrl,chromiumTraces.get(p).appUrl,'page loaded the exact module selected for the debugger probes');
+  }
   history('served source binding',{state,receipt});
   if(receipt) assert.ok(state.module.includes('/b/'+receipt.stamp+'/'),'page loads selected immutable Build');
   return state;
@@ -78,9 +89,14 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
    await until(()=>p.evaluate(E.ready),'document top initial reads settle');await p.evaluate(traceBegin785('document top native scroll'));await wheel(p,-100000,true);const wheelY=await p.evaluate(E.y);history('document top wheel precondition',{topic,wheelY,trace:await p.evaluate(traceRead785)});assert.ok(Math.abs(wheelY)<=T785.anchorDriftPx,'document top within anchorDriftPx=1');
    await bind(p,await control({method:'reading_785_runtime',phase:'restored'}));const before=await p.evaluate(capture785),id=await arrival(p,topic,topic+'-new');
    await settle(p);const after=await p.evaluate(read785),frames=await p.evaluate(settlement785(id));
-   const rect=await p.evaluate(rect785(card785(id))),pill=await p.evaluate(pill785);history('document top arrival',{device,theme,before,after,rect,pill,frames,trace:await p.evaluate(traceRead785)});await shot(p,topic+'-arrival');
+   const rect=await p.evaluate(rect785(card785(id))),pill=await p.evaluate(pill785),trace=await p.evaluate(traceRead785);
+   history('document top arrival',{device,theme,before,after,rect,pill,frames,trace});await shot(p,topic+'-arrival');
    held785(before,after);
    assert.ok(rect.bottom<=T785.arrivalSightPx,'document-top arrival is above sight, arrivalSightPx=1');solid785(pill);await activate(p,device,id);assert.deepEqual(p.errors,[]);
+   if(engine==='chrome'){
+    for(const {event} of chromiumTraces.get(p).bindings)assert.ok(trace.events.some(e=>e.event===event),`served module probe fired: ${event}`);
+    assert.ok(trace.events.some(e=>e.event==='restore after scroll'&&e.saved),'the restore probe observed saved state in the served module');
+   }
   } catch(error){throw await withDiagnostics785(error,async()=>{if(p){history('document top failure trace',{topic,trace:await p.evaluate(traceRead785)});await failureImage(p,topic+'-failure');}history('matrix failure',{topic,error:error.stack});});} finally {if(p){await p.close();history('page closed',{topic});}}
  });
  for(const device of ['laptop','phone'])for(const theme of ['light','dark'])await check(`reading item 785 holds arrivals edits resize and native intent ${device} ${theme}`,async()=>{
@@ -300,11 +316,6 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
   // Every mutant runs on an immutable copied Build, each page closes before restoration.
   // One opening page holds the topic opener and these seven roots, so
   // m3 is drawn between the reading card and the deliberately wrong tail.
-  const runtimePill=async p=>{
-   const pill=await p.evaluate(pill785);
-   assert.ok(pill,'New above is offered');
-   return {...pill,headerBottom:await p.evaluate(E.headerBottom)};
-  };
   // A resize after the arrival is a separate paint. Change the space
   // below the reading card in the arrival paint itself, on both pages.
   const growOnArrival=async(p,ids)=>{
@@ -352,10 +363,10 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
      await growth();history('wrong anchor geometry',{before,wrong:after});
      assert.ok(Math.abs(after.top-before.top)>40,'wrong-anchor source moves actual geometry by >40px');rejected(()=>held785(before,after),/reading anchor drift/,phase);
     } else {
-     held785(before,after);const pill=await runtimePill(p);history('mutated pill geometry',{phase,pill});await shot(p,'reading785-'+phase);
+     held785(before,after);const pill=await p.evaluate(pill785);history('mutated pill geometry',{phase,pill});await shot(p,'reading785-'+phase);
      if(phase==='fallback') {
       history('source-controlled fallback layout',{actualEngineSupports:pill.supports});
-      runtimeSolid785(pill,{fallback:true});
+      solid785(pill,{fallback:true});
       // Start keyboard traversal at the rail following the feed.
       // Tabbing back through the Wheelhouse scrolls the offer away.
       if(device==='laptop'){
@@ -370,7 +381,7 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
       }
       await activate(p,device,id);
      }else if(phase==='pill-centre'&&!pill.supports)history('centre mutant unrun',{reason:'engine does not support anchor syntax; actual fallback measured separately'});
-     else rejected(()=>runtimeSolid785(pill),phase==='pill-top'?/pill top/:phase==='pill-centre'?/pill centred/:phase==='pill-shadow'?/pill has shadow/:/pill surface is opaque/,phase);
+     else rejected(()=>solid785(pill),phase==='pill-top'?/pill top/:phase==='pill-centre'?/pill centred/:phase==='pill-shadow'?/pill has shadow/:/pill surface is opaque/,phase);
     }
     history('runtime mutant caught or fallback verified',{phase,before,after});assert.deepEqual(p.errors,[]);
    } catch(error){throw await withDiagnostics785(error,async()=>{if(p)await failureImage(p,'reading785-mutant-'+phase+'-failure');history('runtime failure',{phase,error:error.stack});});} finally {
@@ -387,9 +398,9 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
      await arrival(restoredPage,key,key+'-new');
      await snapshot(restoredPage,'restored native control '+phase,before);
      if(growth)await growth();
-     const pill=await runtimePill(restoredPage);
+     const pill=await restoredPage.evaluate(pill785);
      history('restored native pill control',{phase,pill});
-     runtimeSolid785(pill);
+     solid785(pill);
      assert.deepEqual(restoredPage.errors,[]);
     }
     catch(error){throw await withDiagnostics785(error,async()=>{if(restoredPage)await failureImage(restoredPage,'reading785-restored-'+phase+'-failure');history('restored control failure',{phase,error:error.stack});});}
@@ -406,13 +417,6 @@ export async function withRestored785(mutant, restored) {
  try {await restored();} catch(error){errors.push(error);}
  if(errors.length===1)throw errors[0];
  if(errors.length>1)throw new AggregateError(errors,'item 785 mutant and restored control failed');
-}
-
-// The fixed topic header owns the top of the viewport while pinned.
-// Keep the 12px gap and the same 1px limit from its actual drawn edge.
-export function runtimeSolid785(pill,options) {
- assert.ok(pill&&Number.isFinite(pill.top)&&Number.isFinite(pill.headerBottom),'drawn New above and viewport edge');
- solid785({...pill,top:pill.top-pill.headerBottom},options);
 }
 
 // A dossier opening pages by a tuple, independently of the numeric

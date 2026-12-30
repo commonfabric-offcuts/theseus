@@ -327,7 +327,14 @@ export class TeamAgentDay {
     const root = card.closest('.agent-day-own-opening')?.dataset.dossier;
     const row = this.with_you.cards.get(root)?.replies.rows.get(card.dataset.id);
     if (row?.card !== card) return null;
-    return { card, current: row.current, get item() { return row.item; }, hold: paint => this.holdOpeningPlace(paint) };
+    return { card, current: row.current, get item() { return row.item; },
+      acceptEdit: fields => {
+        if (row.current() && (row.item.revision ?? 1) < fields.revision) {
+          Object.assign(row.item, fields);
+          row.paint();
+        }
+      },
+      hold: paint => this.holdOpeningPlace(paint) };
   }
 
   sent(topic, receipt, body) {

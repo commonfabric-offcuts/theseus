@@ -53,8 +53,8 @@ export function windowDrag(handle, allowed, { start, move, end }) {
 
 export class FloatingWindow {
   constructor({ layer, label, saved, onClose, onMore, onResize, changed, wholeHeader = false, escape = true,
-    moveable = true, margin = 8, minimumWidth = 288, minimumHeight = () => 0 }) {
-    Object.assign(this, { layer, changed, onClose, margin, minimumWidth, minimumHeight });
+    moveable = true, margin = 8, topMargin = margin, minimumWidth = 288, minimumHeight = () => 0 }) {
+    Object.assign(this, { layer, changed, onClose, margin, topMargin, minimumWidth, minimumHeight });
     const doc = layer.ownerDocument;
     this.win = doc.defaultView;
     this.state = { x: 0, y: 0, width: 0, height: 0, folded: false, ...saved };
@@ -163,13 +163,18 @@ export class FloatingWindow {
 
   chromeHeight() {
     this.footerHeight = this.footer.hidden ? 0 : this.footer.offsetHeight || this.footerHeight || 0;
-    return this.header.offsetHeight + this.footerHeight + 2;
+    return (this.topGrip?.offsetHeight || 0) + this.header.offsetHeight + this.footerHeight + 2;
   }
 
   place({ width = this.state.width, height = this.state.height, resize = false } = {}) {
     const { state, win, margin, minimumWidth } = this;
     const availableWidth = Math.max(0, win.innerWidth - 2 * margin);
-    const availableHeight = Math.max(0, win.innerHeight - 2 * margin);
+    const availableHeight = Math.max(0, win.innerHeight - this.topMargin - margin);
+    // Repositioning from a document mutation observer must settle without writing the same attributes again.
+    const folded = String(state.folded);
+    if (this.panel.dataset.folded !== folded) this.panel.dataset.folded = folded;
+    const expanded = String(!state.folded);
+    if (this.title.getAttribute('aria-expanded') !== expanded) this.title.setAttribute('aria-expanded', expanded);
     const chrome = this.chromeHeight();
     const maxWidth = resize ? availableWidth - state.x : availableWidth;
     const maxHeight = resize ? availableHeight - state.y : availableHeight;
@@ -179,11 +184,6 @@ export class FloatingWindow {
     height = this.maximized ? availableHeight : clamp(height, minHeight, maxHeight);
     state.width = width;
     state.height = height;
-    // Repositioning from a document mutation observer must settle without writing the same attributes again.
-    const folded = String(state.folded);
-    if (this.panel.dataset.folded !== folded) this.panel.dataset.folded = folded;
-    const expanded = String(!state.folded);
-    if (this.title.getAttribute('aria-expanded') !== expanded) this.title.setAttribute('aria-expanded', expanded);
     this.setPlacementStyle('width', width + 'px');
     this.setPlacementStyle('height', state.folded ? '' : height + 'px');
     const shownHeight = state.folded ? this.panel.offsetHeight : height;
@@ -193,7 +193,7 @@ export class FloatingWindow {
     const top = clamp(dock?.y ?? state.y + foldOffset, 0, availableHeight - shownHeight);
     // Store the expanded top so a drag on the bar also moves the full frame.
     state.y = top - foldOffset;
-    this.setPlacementStyle('transform', `translate(${state.x + margin}px, ${top + margin}px)`);
+    this.setPlacementStyle('transform', `translate(${state.x + margin}px, ${top + this.topMargin}px)`);
     this.layout?.();
   }
 }
