@@ -1379,6 +1379,24 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       await watchRestart(p);
       // The bundled page may not have loaded the API module's test import yet.
       assert.ok(await contactOf(p), 'the connection observer loads before the server stops');
+      // The packed app shares its implementation with the facades, but the
+      // facades themselves may still be cold. Use openReader's exact URL and
+      // the guards' exact import now, before the old stamp becomes unavailable.
+      const stamp = await pageBuild(p);
+      assert.ok(stamp, 'the original document names its build');
+      const kept = await p.evaluate(`(async () => {
+        const entry = document.querySelector('script[type="module"][src$="/app.mjs"]');
+        const base = '/b/' + ${JSON.stringify(stamp)} + '/';
+        const { imports } = JSON.parse(document.querySelector('script[type="importmap"]').textContent);
+        if (entry?.src !== location.origin + base + 'app.mjs' || imports['/'] !== base || imports['/b/'] !== '/b/')
+          throw Error('The restart helpers must resolve to the original document build');
+        const [{ linkNode, writtenLink }, { shell }] = await Promise.all([
+          import(new URL('links.mjs', entry.src)), import('/in-place-navigation.mjs')
+        ]);
+        return { links: typeof linkNode === 'function' && typeof writtenLink === 'function',
+          build: shell.build, guarded: shell.guards.length > 0 };
+      })()`);
+      assert.deepEqual(kept, { links: true, build: stamp, guarded: true }, 'the original links and live navigation guards are loaded');
     }
     await control({ method: 'server_stop' });
     try {
@@ -1967,7 +1985,8 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   // afresh on the build the server serves, or says it could not open the page, with Reload; it never stays blank.
   // Each document this page loads counts itself (sessionStorage.loads), so a load the boot asked for is counted, and
   // counts its reads of the build (window.buildReads), answered or not: a read that got no answer leaves no resource entry in WebKit.
-  const LOADS = `(()=>{try{sessionStorage.loads=String(Number(sessionStorage.loads||0)+1)}catch(e){}
+  // The fallback graph alone can exceed the browser's default resource buffer.
+  const LOADS = `(()=>{performance.setResourceTimingBufferSize(4096);try{sessionStorage.loads=String(Number(sessionStorage.loads||0)+1)}catch(e){}
     window.buildReads=0;const f=window.fetch;window.fetch=function(input,init){if(new URL(String(input instanceof Request?input.url:input),location.href).pathname==='/api/build')window.buildReads++;return f.call(this,input,init)}})()`;
   const loads = p => p.evaluate('Number(sessionStorage.loads)');
   // What the document loaded: its modules' addresses, whether it read the build, and what its status line says.
@@ -1975,9 +1994,15 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     const notice = document.querySelector('#topic-reconnecting');
     return notice && !notice.hidden && notice.textContent.trim();
   })()`).catch(() => false);
-  const loaded = p => p.evaluate(`({ modules: performance.getEntriesByType('resource').map(e => new URL(e.name)).filter(u => /\\.m?js$/.test(u.pathname)).map(u => u.pathname),
-    readBuild: window.buildReads > 0,
-    status: document.querySelector('#app-status').hidden ? '' : document.querySelector('#app-status').textContent, ready: document.body?.dataset.ready ?? null })`).catch(() => null);
+  const loaded = p => p.evaluate(`(() => {
+    const urls = performance.getEntriesByType('resource').map(e => new URL(e.name)).filter(u => /\\.m?js$/.test(u.pathname));
+    return { modules: urls.map(u => u.pathname), requests: urls.map(u => u.href),
+      entries: [...document.head.querySelectorAll('script[type="module"][src]')].map(s => s.src),
+      imports: [...document.head.querySelectorAll('link[rel="modulepreload"][href]')].map(link => link.href),
+      readBuild: window.buildReads > 0,
+      status: document.querySelector('#app-status').hidden ? '' : document.querySelector('#app-status').textContent,
+      ready: document.body?.dataset.ready ?? null };
+  })()`).catch(() => null);
   // Every module the page asks for under a build is held unsent, as a slow connection holds it: step() sends on those
   // asked so far and holds the next, let(lose) sends on every one held, or loses it (a dropped connection), and holds no more.
   const holdModules = async p => {
@@ -2018,7 +2043,19 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     && Boolean(document.querySelector(${JSON.stringify(card(first))}))`).catch(() => false), what, 15000)
     .catch(async error => { throw Object.assign(error, { message: error.message + ' ' + JSON.stringify({ loads: await loads(p).catch(() => null), loaded: await loaded(p) }) }); });
   const onOneBuild = (seen, build, what) => {
-    assert.ok(seen.modules.length > 10, `${what}: the page's modules are listed (${seen.modules.length})`);
+    // web_build.modulepreloads walks the complete static graph of both entries.
+    // The same stamped document can describe a packaged app or a source tree.
+    // Check independent roots as well so an empty or truncated list cannot pass.
+    const base = facts.origin + `/b/${build}/`;
+    assert.equal(seen.ready, 'true', `${what}: the graph started the page`);
+    assert.deepEqual(seen.entries, [base + 'look.mjs', base + 'app.mjs'], `${what}: both startup scripts name this build`);
+    const packaged = seen.imports.includes(base + 'startup-app.mjs');
+    const roots = packaged ? ['startup-app.mjs'] : ['api.mjs', 'in-place-navigation.mjs', 'journal.mjs', 'links.mjs', 'lines.mjs', 'reader.mjs'];
+    for (const name of roots) assert.ok(seen.imports.includes(base + name), `${what}: missing startup dependency ${name}`);
+    const fetched = new Set(seen.requests);
+    assert.deepEqual([...seen.entries, ...seen.imports].filter(url => !fetched.has(url)), [],
+      `${what}: both entries and every declared ${packaged ? 'packaged' : 'source'} dependency loaded`);
+    assert.deepEqual(seen.requests.filter(url => !url.startsWith(base)), [], `${what}: every module came from the same origin and build`);
     assert.deepEqual(seen.modules.filter(at => !at.startsWith(`/b/${build}/`)), [], `${what}: every module is of build ${build}, none of another`);
   };
 
