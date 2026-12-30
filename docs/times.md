@@ -9,6 +9,10 @@ their own time zone:
 | yesterday | `Yesterday 9:12 PM` |
 | any other day, a later one included | `7:41 AM Thu Nov 5` |
 
+Chat time breaks keep the time of day on every label. They show
+`Today 9:41 AM`, `Yesterday 4:10 PM` or a date such as `Dec 27, 4:10 PM`.
+A date outside the current year includes its year.
+
 Closed cover sections include the date on every earlier day, including
 yesterday, so the last-written time stays clear beside the fold's preview.
 

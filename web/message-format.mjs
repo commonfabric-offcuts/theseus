@@ -1,4 +1,5 @@
 import { pairFeedFence } from './feed-fence-copy.mjs';
+import { refreshChatWords } from './chat-disclosure.mjs';
 import { onLayout } from './after-paint.mjs';
 import { detailParts, detailRanges, stripDetails } from './card-details.mjs';
 import { applyTextDisplayRules } from './text-display-rules.mjs';
@@ -1724,7 +1725,10 @@ export function formatWords(host, text, options = {}) {
   }
   const chat = host.parentElement?.dataset?.chatBubble && host.classList.contains('message-preview');
   host.replaceChildren(...(plainFlow && !chat ? [literalTextAt(doc, text, 0)] : nodes));
-  if (chat) spaceChatParagraphs(host, true);
+  if (chat) {
+    spaceChatParagraphs(host, true);
+    refreshChatWords(host);
+  }
   if (options.copyFences) wireCodeWords(host, { doc, editable: options.editableCode ?? options.editablePlain, external: options.copyFences === 'feed' });
   if (options.broadcastWords) paintBroadcastWords(host, text, doc);
   if (marker) placeInlineReplyMarker(host, marker);
