@@ -17,6 +17,35 @@ export function mergeSidebarDirty(pending, dirty) {
   }
   return pending;
 }
+
+// Requests arriving during a read share the next pass, never the result of
+// the pass in flight. Only the pass that read a row can confirm its state.
+export function sidebarReloader(load) {
+  let running = false, queued = null;
+  async function drain() {
+    running = true;
+    while (queued) {
+      const batch = queued;
+      queued = null;
+      try { batch.resolve(await load(batch.dirty)); }
+      catch (error) { batch.reject(error); }
+    }
+    running = false;
+  }
+  return (dirty = null) => {
+    if (!queued) {
+      const batch = { dirty: new Set() };
+      batch.done = new Promise((resolve, reject) => { batch.resolve = resolve; batch.reject = reject; });
+      queued = batch;
+    }
+    const batch = queued;
+    if (!dirty) batch.dirty = null;
+    else if (batch.dirty) mergeSidebarDirty(batch.dirty, dirty);
+    if (!running) drain();
+    return batch.done;
+  };
+}
+
 export function sidebarInvalidation(windows, context) {
   const dirty = new Set(); dirty.sidebar = true;
   // People counts concern human authors. A lone agent arrival can change a

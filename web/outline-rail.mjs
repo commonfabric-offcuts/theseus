@@ -68,7 +68,7 @@ import { OutcomeFollowing } from './outcome-following.mjs';
 import { handoverSheet, questionHandover } from './question-handover.mjs';
 import { RailTopicFold } from './rail-topic-fold.mjs';
 import { OutlineReturn } from './outline-return.mjs';
-import { SidebarChanges, mergeSidebarDirty } from './sidebar-refresh.mjs';
+import { SidebarChanges, mergeSidebarDirty, sidebarReloader } from './sidebar-refresh.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 import { clearOutlineSnapshot, outlineSnapshotKey, readOutlineSnapshot, snapshotPage, writeOutlineSnapshot } from './outline-snapshot.mjs';
 import { waitingFavicon } from './waiting-favicon.mjs';
@@ -301,16 +301,14 @@ export class OutlineRail {
     Object.assign(this, { host, open, read, storage, tabStorage, sessionMarker, sessionFenced, doc });
     this.handles = null; this.filter = null; this.outcomes = new Map(); this.unlisten = null; this.started = false;
     this.pages = null; this.opened = new Opened(); this.failed = false; this.listRead = false; this.run = 0; this.badgeChoice = 0; this.watch = null; this.watched = null;
-    let pending = new Set(), full = false, result = true;
-    const reload = reloader(async () => { const dirty = full ? null : pending; full = false; pending = new Set(); result = await this.load(dirty); });
+    const reload = sidebarReloader(dirty => this.load(dirty));
     this.reload = (dirty = null) => {
       // A real star can arrive alongside draft saves or counts. Start its own
       // authorized read now. The normal refresh still owns the change cursor.
       const id = this.handles?.topic?.id;
       if (id && dirty?.has('stars') && (!dirty.starTopics || dirty.starTopics.has(id)))
         this.dossiers.refreshCurrent(id);
-      if (dirty) mergeSidebarDirty(pending, dirty); else full = true;
-      return reload().then(() => result);
+      return reload(dirty);
     };
     this.paintWaitingFavicon = waitingFavicon(doc);
     this.build();

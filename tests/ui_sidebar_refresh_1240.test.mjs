@@ -100,6 +100,34 @@ test('2047 a successful full refresh confirms stars after a deferred read withou
   }
 });
 
+test('2047 leaving New cannot confirm a failed star refresh or advance its change window', async () => {
+  for (const deferred of [true, false]) {
+    const f = railFixture();
+    await flush();
+    const rail = f.subject, sidebar = rail.sidebarChanges, before = sidebar.snapshot().cursors;
+    rail.reload = owner.sidebarReloader(rail.reload);
+    rail.filter = 'new';
+    rail.following = { ids: new Set(['w2']) };
+    f.loads.length = 0;
+    if (deferred) f.failNextRead(Object.assign(Error('Background reading is deferred'), { code: 'CLEANUP_DEFERRED' }));
+    const finish = f.holdNextLoad();
+    f.set([{ scope: 'actor', ...key('acts') }]);
+    f.emit({ kind: 'commit', seq: 1 });
+    await flush();
+    assert.equal(f.loads.length, 1);
+    if (deferred) assert.equal(f.loads[0], null);
+    else assert.ok(f.loads[0].has('stars'));
+    rail.setFilter(null);
+    finish(false);
+    await flush();
+    assert.equal(f.loads.length, 2);
+    assert.deepEqual([...f.loads[1]], ['topics']);
+    assert.deepEqual([...f.loads[1].topicWorkspaces], ['w2']);
+    assert.ok(sidebar.pendingChange, 'the filter read did not cover the star');
+    assert.deepEqual(sidebar.snapshot().cursors, before);
+  }
+});
+
 test('2047 retained stars wait for the new sidebar to accept its own change window', async () => {
   const open = () => new owner.SidebarChanges({ bootstrap, current: () => true, context,
     read: async (name, args) => page(args.scope, args.cursor) });
