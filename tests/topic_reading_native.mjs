@@ -3871,18 +3871,33 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         return [...l.querySelectorAll('.image-option')].map(o=>{const t=o.querySelector('img.image-thumb'),r=t?.getBoundingClientRect();
           return [o.querySelector('.image-option-name').textContent,o.getAttribute('aria-selected')==='true',Boolean(t&&!t.hidden&&t.complete&&t.naturalWidth>0&&r.width>0&&r.height>0)]})})()`);
       const both = [['photo.png', true, true], ['chart.png', false, true]];
-      const chart = await view('source', { source_ref: { kind: 'message', id: ids.chart } });
-      const chartId = chart.attachments.find(attachment => attachment.name === 'chart.png')?.id;
-      assert.ok(chartId, 'Core holds the exact chart attachment');
+      // #img copies the verified bytes into a new upload in each editor
+      // (docs/images.md). Tie the ID sent by this field to its exact Core draft.
+      const chartRef = { kind: 'message', id: ids.chart };
+      const chart = (await view('source', { source_ref: chartRef })).attachments.find(a => a.name === 'chart.png');
+      assert.ok(chart?.id, 'Core holds the source chart');
+      const original = await view('media', { source_ref: chartRef, media_id: chart.id });
+      assert.match(original.sha256, /^[a-f0-9]{64}$/);
       const ready = 'chart.png · Ready';
+      const copies = new Set();
+      const uploads = () => p.calls.filter(call => call.payload?.kind === 'media.begin');
       const checkChart = async (host, source_ref) => {
-        await becomes(() => imageRows(p, host), [ready], device + ': the retained image is ready');
+        const field = device + ' ' + source_ref.kind;
+        await becomes(() => imageRows(p, host), [ready], field + ': the copied chart is ready');
         await until(() => p.evaluate(`(() => {
           const thumb = document.querySelector(${JSON.stringify(host + ' .image-choice > img.image-thumb')});
-          return thumb && !thumb.hidden && thumb.complete && thumb.naturalWidth > 0 && thumb.getClientRects().length > 0;
-        })()`), device + ': the selected image has a loaded thumbnail');
+          const box = thumb?.getBoundingClientRect();
+          return thumb && !thumb.hidden && thumb.complete && thumb.naturalWidth > 0 && box.width > 0 && box.height > 0;
+        })()`), field + ': the selected image has a loaded thumbnail');
+        assert.equal(uploads().length, copies.size + 1, field + ': one new upload for the pick');
+        const id = uploads().at(-1).payload.target.media_id;
+        assert.ok(id && id !== chart.id && !copies.has(id), field + ': the copy has its own media ID');
+        copies.add(id);
         await becomes(async () => (await view('editor_state', { source_ref, topic_id: topic })).draft?.attachments.map(a => a.id),
-          [chartId], device + ': Core holds the existing chart ID on the ' + source_ref.kind + ' draft');
+          [id], field + ': Core saved the exact new ID on this draft');
+        const copy = await view('media', { media_id: id });
+        assert.deepEqual([copy.state, copy.name, copy.size_bytes, copy.sha256],
+          ['ready', original.name, original.size_bytes, original.sha256], field + ': the copy has the chart’s exact bytes');
       };
       // The topic's composer: the newest image first, each with its thumbnail; ↓ and Return pick, or a tap.
       await into(p, device, '#inline-writing-body');
@@ -3898,9 +3913,6 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       assert.equal(await list('#inline-writing-body'), null, device + ' composer: the list closes');
       assert.equal(await valueOf(p, '#inline-writing-body'), 'Here it is: ', device + ' composer: the #img words come out of the writing');
       assert.equal(await p.evaluate(`document.activeElement?.id`), 'inline-writing-body', device + ' composer: the writing keeps the cursor');
-      // The strip over the writing shows the image's thumbnail, on a phone as on a laptop (docs/reader.md).
-      const thumb = () => p.evaluate(`(()=>{const t=document.querySelector('#inline-attachments .image-choice>img.image-thumb'),r=t?.getBoundingClientRect();return Boolean(t&&!t.hidden&&t.complete&&t.naturalWidth>0&&r.width>0&&r.height>0)})()`);
-      await until(thumb, device + ' composer: the strip shows the image\'s thumbnail');
       if (device === 'laptop') {
         // The #img words came out as one edit Undo takes back; the image stays.
         await undoes(p, '#inline-writing-body', 'Here it is: #img', 'laptop composer: ⌘Z puts the #img words back');
@@ -3921,7 +3933,26 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       if (device === 'laptop') await p.key('Enter'); else { await centre(p, '#writing-body-images-0'); await tap(p, '#writing-body-images-0', 'centre'); }
       await checkChart('#writing-attachments', { kind: 'message', id: ids.photo });
       assert.deepEqual([await list('#writing-body'), await valueOf(p, '#writing-body')], [null, ''], device + ' Reader: the list closes and the #img words are gone');
-      await closeReader(p, device);
+      if (engine === 'webkit' && device === 'laptop') {
+        // The journal stores ArrayBuffers, so a raw Blob probe does not test
+        // capture. Refuse the next image byte write itself, leaving text alone.
+        await p.evaluate(`(() => {
+          const put = IDBObjectStore.prototype.put;
+          IDBObjectStore.prototype.put = function (row, ...rest) {
+            if (row?.kind === 'upload-bytes-v1') {
+              IDBObjectStore.prototype.put = put;
+              throw new DOMException('Image bytes refused', 'QuotaExceededError');
+            }
+            return put.call(this, row, ...rest);
+          };
+        })()`);
+        await p.send('Input.insertText', { text: '#imgphoto' });
+        await until(async () => (await list('#writing-body'))?.[0]?.[0] === 'photo.png', 'the second pick offers the photo');
+        await p.key('Enter');
+        await becomes(() => imageRows(p, '#writing-attachments'), [ready, 'photo.png · Bytes not saved on this device'],
+          'WebKit: a refused byte write leaves only the new photo unsaved');
+        assert.equal(uploads().length, 2, 'the refused photo never uploads');
+      } else await closeReader(p, device);
       assert.deepEqual(p.errors, []);
       await p.close();
     }
