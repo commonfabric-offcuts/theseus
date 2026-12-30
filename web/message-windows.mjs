@@ -3,6 +3,7 @@ import { revealCoverDetails } from './cover-sections.mjs';
 import { DossierWindowRecord } from './dossier-window-record.mjs';
 import { cardIn, opened } from './fold.mjs';
 import { paintAwaiting } from './card-reading.mjs';
+import { clearChatReply } from './dossier-chat.mjs';
 import { raiseWindow } from './floating-window.mjs';
 import { glyph } from './glyphs.mjs';
 import { holdInteraction, interactionTarget, observeFlowChildren, trackInteractionLayout, watchReadingIntent } from './interaction-anchor.mjs';
@@ -1073,6 +1074,7 @@ export class MessageWindows {
       delete card.dataset.chatAsk;
       paintAwaiting(card, item);
     }
+    if (card.dataset.chatBubble) clearChatReply(entry);
     if (previous) this.detachCard(item.id);
     else entry.replaceWith(line);
     entry.hidden = false;

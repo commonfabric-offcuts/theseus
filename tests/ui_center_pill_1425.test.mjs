@@ -11,26 +11,32 @@ function fixture() {
   const card = doc.createElement('article');
   card.dataset.id = 'sent';
   section.append(card);
-  const calls = [], item = { id: 'sent', author_id: 'me' };
+  const calls = [], openers = [], item = { id: 'sent', author_id: 'me' };
+  const reply = doc.createElement('button');
   const menu = Object.assign(Object.create(MessageMenu.prototype), {
-    doc, lit: card, host: section, item: () => item, acted() {},
+    doc, lit: card, host: section, item: () => item, acted() {}, buttons: { reply },
     editChoice: () => ({ act: () => calls.push('edit') }),
-    inlineReply: (id, anchor) => { assert.equal(anchor, card); calls.push('reply ' + id); },
+    inlineReply: (id, anchor, opener) => {
+      assert.equal(anchor, card);
+      openers.push(opener);
+      calls.push('reply ' + id);
+    },
   });
-  return { menu, calls, card, section, doc };
+  return { menu, calls, openers, reply, card, section, doc };
 }
 
 test('1425 Edit on the sent card rechecks the shared choice. R and a stale pencil reply', () => {
-  const { menu, calls } = fixture();
+  const { menu, calls, openers, reply } = fixture();
   menu.act('edit-pill');
   menu.act('reply');
   menu.editChoice = () => null;
   menu.act('edit-pill');
   assert.deepEqual(calls, ['edit', 'reply sent', 'reply sent']);
+  assert.deepEqual(openers, [reply, undefined]);
 });
 
 test('1425 a centered opening can still reach its reply during a refresh gap, never a detached or different card', () => {
-  const { menu, calls, card, section } = fixture();
+  const { menu, calls, openers, card, section } = fixture();
   menu.item = () => null;
   menu.act('edit-pill');
   menu.act('reply');
@@ -40,6 +46,7 @@ test('1425 a centered opening can still reach its reply during a refresh gap, ne
   card.remove();
   menu.act('edit-pill');
   assert.deepEqual(calls, ['reply sent', 'reply sent']);
+  assert.deepEqual(openers, [undefined, undefined]);
 });
 
 test('1425 the pill holds its action under the pointer and restores the draft and R semantics on leave', () => {

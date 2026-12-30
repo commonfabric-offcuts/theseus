@@ -14,9 +14,9 @@ function section(first, next) {
 }
 
 test('the page runs all 41 retirement steps plus cleanup of the outgoing feed pictures', () => {
-  const calls = [], ports = { messageEdit: {} };
+  const reply = {}, calls = [], ports = { desktopChatReply: reply, messageEdit: {} };
   const expected = [
-    'personPage.dispose', 'document.body.removeAttribute', 'topicPins.dispose', 'stopForYouActivation',
+    'finishDesktopChatReply', 'personPage.dispose', 'document.body.removeAttribute', 'topicPins.dispose', 'stopForYouActivation',
     'forYouWindow.dispose', 'closeTopicKnowledge', 'wikiFiling.close', 'dossierLift.close', 'desktopTopicBar.dispose',
     'participantsPanel.clearTopicUndo', 'stopImageUpdates', 'imageWindows.dispose', 'closeWindowAgentCard',
     'closeTopicAgents', 'teamRefresh.dispose', 'stopPeopleAdminSessionCheck', 'peopleAdminPage.leave',
@@ -45,7 +45,7 @@ test('the page runs all 41 retirement steps plus cleanup of the outgoing feed pi
   };
   const state = run(...Object.values(ports))(ids);
   assert.deepEqual(calls.map(call => call.name), expected);
-  assert.equal(calls.length, 43); // Both the Dossiers rail and Reading controls dispose their listeners.
+  assert.deepEqual(calls[0].args, [reply, false], 'retirement cannot restore an outgoing reading position');
   assert.equal(calls.find(call => call.name === 'retireFeedPictures').args[0], ids);
   assert.equal(state.retired, ids);
   assert.equal(state.roomy, null);
