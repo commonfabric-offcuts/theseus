@@ -1,12 +1,81 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bubbleReply, chatParentQuote, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
-import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from '../web/dossier-fill.mjs';
+import { bubbleReply, chatItem, chatParentQuote, chatPinTarget, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
+import { CHECK_UNREAD, DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier,
+  rememberUnreadPreviews, resolveUnreadFloor, unreadGap } from '../web/dossier-fill.mjs';
 import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault, readingSettings, receiveDefault, settingsRequest } from '../web/dossier-settings.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
 import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { laterActs } from '../web/stack-order.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+
+test('2118 only live message pins label Chat bubbles, including the middle of a run', () => {
+  const doc = miniDocument(), create = doc.createElement;
+  doc.createElement = tag => Object.defineProperty(create(tag), 'parentElement', { get() { return this.parent; } });
+  const items = ['one', 'two', 'three'].map(id => ({ id, author_id: 'me', body: id, stack_position: { root_id: 'root' } }));
+  const cards = items.map(({ id }) => {
+    const card = doc.createElement('article');
+    card.ownerDocument = doc;
+    card.dataset.id = id;
+    card.append(Object.assign(doc.createElement('header'), { className: 'message-author' }));
+    return card;
+  });
+  const state = { viewer: 'me', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set(),
+    messagePins: new Map([['one', 'old-root'], ['two', 'root']]) };
+  const draw = (active = true) => paintChatReplies(cards, { state, messages: new Map(items.map(m => [m.id, m])) }, active, 'root');
+  const pin = () => cards[1].querySelector('.chat-pin');
+  const badge = () => cards[1].querySelector('.chat-star');
+  items[1].acts = { starred: true };
+  draw();
+  assert.equal(cards[1].dataset.chatRun, 'middle');
+  assert.equal(cards[0].querySelector('.chat-pin'), null);
+  assert.equal(cards[2].querySelector('.chat-pin'), null);
+  const label = pin();
+  const star = badge();
+  assert.equal(star.getAttribute('aria-hidden'), 'true');
+  assert.equal(star.textContent, '★');
+  assert.equal(cards[0].querySelector('.chat-star'), null);
+  assert.ok(label);
+  assert.match(label.text, /Pinned\s*·/);
+  assert.equal(label.querySelector('svg').getAttribute('data-glyph'), 'pin');
+  draw();
+  assert.equal(pin(), label);
+  assert.equal(badge(), star);
+  items[1].acts.starred = false;
+  draw();
+  assert.equal(badge(), null);
+  assert.equal(pin(), label);
+  items[1].acts.starred = true;
+  state.messagePins.clear();
+  draw();
+  assert.equal(pin(), null);
+  assert.equal(badge().getAttribute('aria-hidden'), 'false');
+  assert.equal(badge().getAttribute('role'), 'img');
+  assert.equal(badge().getAttribute('aria-label'), 'Starred');
+  state.messagePins.set('two', 'root');
+  draw();
+  assert.ok(pin());
+  assert.equal(badge().getAttribute('aria-hidden'), 'true');
+  draw(false);
+  assert.equal(pin(), null);
+  assert.equal(badge(), null);
+});
+
+test('2118 an unloaded pinned reply follows the latest Chat view, excluding roots and full cards', () => {
+  const position = { root_id: 'root', view: 'chat', level_revision: 2 };
+  const item = { id: 'one', body: 'Overnight', stack_position: position };
+  const saved = new Map();
+  assert.equal(chatPinTarget(item, undefined, saved), true);
+  assert.equal(chatPinTarget({ ...item, body: '# Heading' }, null, saved, 'reader'), true);
+  assert.equal(chatPinTarget({ ...item, author_id: 'reader', question: {} }, null, saved, 'reader'), true);
+  assert.equal(chatPinTarget({ ...item, id: 'root' }, null, saved), false);
+  assert.equal(chatPinTarget({ ...item, record: {} }, null, saved), false);
+  saved.set('root', { view: 'cards', revision: 3 });
+  assert.equal(chatPinTarget(item, undefined, saved), false);
+  position.level_revision = 4;
+  assert.equal(chatPinTarget(item, undefined, saved), true);
+});
 
 test('1907 classify by the current words and content, never by pixel width', () => {
   const item = { author_id: 'me', body: '🟢'.repeat(600) };
@@ -23,11 +92,36 @@ test('1907 classify by the current words and content, never by pixel width', () 
     assert.equal(bubbleReply({ ...item, body }), false, body);
     assert.equal(bubbleReply({ ...item, body }, 'other'), true, body);
   }
-  for (const extra of [{ attachments: [{}] }, { record: {} }, { record_card: true }, { design: {} },
+  for (const extra of [{ record: {} }, { record_card: true }, { design: {} },
     { release: {} }, { preview: true }, { question: {} }, { options: ['Yes'] }, { withdrawal: {} },
     { removal: {} }, { withheld: true }])
     assert.equal(bubbleReply({ ...item, ...extra }, 'other'), false);
-  assert.equal(bubbleReply(Object.assign(item, { attachments: [{}] })), false);
+  assert.equal(bubbleReply({ ...item, body: '', attachments: [] }, 'other'), false);
+});
+
+test('2114 pictures and files stay with Chat replies, including a reply with no words', () => {
+  const photo = { name: 'map.png', content_type: 'image/png' };
+  const file = { name: 'notes.txt', content_type: 'text/plain' };
+  for (const attachments of [[photo], [file], [photo, file]]) {
+    for (const body of ['Meet here.', '']) {
+      const row = { author_id: 'me', body, attachments };
+      assert.ok(bubbleReply(row, 'me'));
+      assert.ok(bubbleReply(row, 'other'));
+      assert.equal(chatParentQuote(row, { body: 'Meet here.' }), null);
+      for (const extra of [{ design: {} }, { withdrawal: {} }, { options: ['Yes'] }, { record: {} }])
+        assert.equal(bubbleReply({ ...row, ...extra }, 'other'), false);
+    }
+  }
+});
+
+test('2115 a fold never promotes a record, earlier row or unavailable reply into Chat', () => {
+  const item = { id: 'r', body: '# Summary', author_id: 'peer' };
+  const state = { folded: new Set(['r']), recordRows: new Set(), earlierRows: new Set(), writing: new Set(), viewer: 'me' };
+  assert.equal(chatItem(null, item, state), true);
+  for (const extra of [{ record: {} }, { record_card: true }, { removal: {} }, { withdrawal: {} }, { withheld: true }])
+    assert.equal(chatItem(null, { ...item, ...extra }, state), false);
+  for (const key of ['recordRows', 'earlierRows'])
+    assert.equal(chatItem(null, item, { ...state, [key]: new Set(['r']) }), false);
 });
 
 test('2113 rich bubbles do not need a cached quote, and edits recheck the cited words', () => {
@@ -158,7 +252,10 @@ test('2111 structured replies keep their card, take the owner’s side and clear
     assert.equal(Boolean(card.surface), Boolean(expected.chatBubble));
   }
   const peer = { chatCard: 'peer', chatFace: 'ME' };
+  check({ chatBubble: 'peer', chatRun: 'only', chatFace: 'ME' });
+  item.preview = true;
   check(peer);
+  item.preview = false;
   item.attachments = [];
   check({ chatBubble: 'peer', chatRun: 'only', chatFace: 'ME' });
   item.body = 'x'.repeat(601);
@@ -225,12 +322,7 @@ test('1907 six kinds of changes match a fresh walk after every paint and do no r
     if (open) for (const row of rows) {
       const item = messages.get(row.dataset.id);
       if (state.only && !item.fresh) continue;
-      if (state.folded.has(item.id)) {
-        flush();
-        expected.set(item.id, item.author_id === state.viewer ? { chatCard: 'own' } :
-          { chatCard: 'peer', chatFace: item.author_id.slice(0, 2).toUpperCase() });
-        continue;
-      }
+      // Both rich text and personal folds keep their place in the run.
       if (group.length && group[0].author_id !== item.author_id) flush();
       group.push(item);
     }
@@ -248,6 +340,132 @@ test('1907 a named older ask does not shrink the contiguous tail or inflate its 
   assert.equal(missingReplies(rows, 59, 30, 5), 5);
   assert.equal(missingReplies(rows, 59, 30, 13), 13);
   assert.equal(missingReplies(rows, null, 7, 0), 0);
+});
+
+function chatOpening(roots, count, preview) {
+  const paging = { topicId: 'topic', replies: new Map(roots.map(root => [root, 29])) };
+  const page = { counts: { unread_by_author: { agent: count } },
+    dossiers: roots.map(root_id => ({ root_id, message_cursor: 29 })),
+    items: roots.flatMap(root_id => [1, ...preview, 29, 30].map(seq => ({
+      id: root_id + seq, seq, author_id: 'agent', stack_position: { root_id }, unread: preview.includes(seq),
+    }))) };
+  return { paging, page };
+}
+
+test('2119 a sliced opening keeps its unread boundary with zero through six previews and no Asks', async () => {
+  for (let n = 0; n <= 6; n++) {
+    const { paging, page } = chatOpening(['m'], 7, Array.from({ length: n }, (_, i) => i + 2));
+    const first = { id: 'm2', seq: 2 };
+    const gap = cursor => unreadGap(paging, 'm', cursor);
+    rememberUnreadPreviews(paging, page, item => item.unread, async () => new Map([['m', 7]]));
+    assert.equal(gap(29), CHECK_UNREAD);
+    assert.ok(await resolveUnreadFloor(paging, 'm', () => true, async () => first, id => page.items.some(i => i.id === id && i.unread)));
+    assert.deepEqual([gap(29), gap(17), gap(5), gap(2)], [12, 12, 3, 0]);
+  }
+});
+
+test('2119 eight roots share one background list read, including a root displaced by a kept dossier', async () => {
+  const roots = [...'abcdefgh'];
+  const { paging, page } = chatOpening(roots, 56, [2]);
+  page.oldest_unread = { id: 'a2', seq: 2 };
+  page.unread_dossier_id = 'a';
+  let counts = 0, reads = 0;
+  rememberUnreadPreviews(paging, page, item => item.unread, async () => {
+    counts++;
+    return new Map(roots.slice(0, 7).map(root => [root, 7]));
+  });
+  assert.equal(counts, 0);
+  await Promise.all(roots.map(root => resolveUnreadFloor(paging, root, () => true, async (topic, id) => {
+    reads++;
+    return { id: id + 2, seq: 2 };
+  })));
+  assert.equal(counts, 1);
+  assert.equal(reads, 7);
+  for (const root of roots) assert.equal(unreadGap(paging, root, 24), 12);
+});
+
+test('2119 no extra reads for a quiet topic or complete preview, no archive walk for a lone loaded mark', async () => {
+  for (const preview of [[], [2], [2, 3, 4, 5, 6, 7]]) {
+    const { paging, page } = chatOpening(['m'], preview.length, preview);
+    rememberUnreadPreviews(paging, page, item => item.unread, assert.fail);
+    assert.equal(unreadGap(paging, 'm', 29), 0);
+  }
+  const { paging, page } = chatOpening(['m'], 7, [2]);
+  rememberUnreadPreviews(paging, page, () => false, async () => new Map([['m', 1]]));
+  await resolveUnreadFloor(paging, 'm', () => true, async () => ({ id: 'm2', seq: 2 }));
+  assert.equal(unreadGap(paging, 'm', 29), 0);
+});
+
+test('2119 a newer opening supersedes a late count and a waiting Ask cannot end recovery early', async () => {
+  const { paging, page } = chatOpening(['m'], 7, [2, 3, 4, 5, 6]);
+  page.items.push({ id: 'm23', seq: 23, unread: false, stack_position: { root_id: 'm' } });
+  paging.waitingAsks = new Map([['m', [['m23', 1]]]]);
+  const prepare = () => rememberUnreadPreviews(paging, page, item => item.unread, async () => new Map([['m', 7]]));
+  prepare();
+  const pending = resolveUnreadFloor(paging, 'm', () => true, assert.fail);
+  prepare();
+  assert.equal(await pending, false);
+  await resolveUnreadFloor(paging, 'm', () => true, async () => ({ id: 'm2', seq: 2 }));
+  assert.equal(unreadGap(paging, 'm', 17), 12);
+});
+
+test('2119 a receipt during the count read moves the oldest hint to the remaining hidden message', async () => {
+  const { paging, page } = chatOpening(['m'], 2, [2]);
+  page.unread_dossier_id = 'm';
+  page.oldest_unread = { id: 'm2', seq: 2 };
+  rememberUnreadPreviews(paging, page, item => item.unread, async () => new Map([['m', 1]]));
+  let seen = false;
+  const pending = resolveUnreadFloor(paging, 'm', () => true, async () => ({ id: 'm8', seq: 8 }),
+    id => id === 'm2' && !seen);
+  seen = true;
+  assert.equal(await pending, true);
+  assert.equal(unreadGap(paging, 'm', 17), 9);
+});
+
+test('2119 replacing the count lookup at the same cursor gets a fresh attempt', async () => {
+  let probe = {}, release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const jobs = [];
+  const candidates = () => new Map([['m', { cursor: 29, limit: CHECK_UNREAD, probe }]]);
+  const fill = new DossierFill(() => true, candidates, async (root, cursor, limit, valid) => {
+    jobs.push(probe);
+    if (jobs.length === 1) await waiting;
+    return valid();
+  }, assert.fail);
+  await fill.ready();
+  await tick();
+  probe = {};
+  fill.changed();
+  await tick();
+  release();
+  await tick();
+  assert.equal(jobs.length, 2);
+  assert.equal(jobs[1], probe);
+  assert.equal(fill.active.size, 0);
+});
+
+test('2119 six waiting Asks can displace every new preview, including the first new reply', async () => {
+  const asks = [18, 19, 20, 21, 22, 23];
+  const paging = { topicId: 'topic', replies: new Map([['root', 29]]),
+    waitingAsks: new Map([['root', asks.map(n => ['m' + n, 1])]]) };
+  const preview = () => rememberUnreadPreviews(paging, {
+    dossiers: [{ root_id: 'root', message_cursor: 29 }],
+    items: [...asks, 29, 30].map(seq => ({ seq, id: 'm' + seq, stack_position: { root_id: 'root' } })),
+  }, () => false);
+  const gap = cursor => unreadGap(paging, 'root', cursor);
+  preview();
+  assert.equal(gap(29), CHECK_UNREAD);
+  const read = async (topic, root) => {
+    assert.deepEqual([topic, root], ['topic', 'root']);
+    return { id: 'm2', seq: 2 };
+  };
+  assert.equal(await resolveUnreadFloor(paging, 'root', () => false, read), false);
+  assert.equal(gap(29), CHECK_UNREAD);
+  assert.equal(await resolveUnreadFloor(paging, 'root', () => true, read), true);
+  assert.deepEqual([gap(29), gap(17), gap(5), gap(2)], [12, 12, 3, 0]);
+  preview();
+  assert.equal(await resolveUnreadFloor(paging, 'root', () => true, async () => null), true);
+  assert.equal(gap(29), 0);
 });
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -377,6 +595,25 @@ test('1907 eviction reschedules once while genuine failed reads stay manual', as
   await tick();
   assert.deepEqual(runs, ['evicted', 'refused', 'evicted']);
 });
+test('2119 a second eviction releases the count for this window only', async () => {
+  const settled = [];
+  let calls = 0;
+  const jobs = new Map([['r', { cursor: 9, limit: 5 }]]);
+  const queue = new DossierFill(() => true, () => jobs, async () => {
+    assert.equal(queue.pending('r', 9, 5), true);
+    calls++;
+    return EVICTED;
+  }, assert.fail, root => settled.push(root));
+  await queue.ready();
+  await tick();
+  assert.equal(calls, 2);
+  assert.deepEqual(settled, ['r']);
+  assert.equal(queue.pending('r', 9, 5), false);
+  assert.equal(queue.pending('r', 9, 3), true);
+  assert.equal(queue.pending('r', 8, 5), true);
+  assert.equal(queue.pending('r', 9, 0), false);
+});
+
 test('1907 same clock samples in either order, no fill until first card and ready', async t => {
   const key = Symbol.for('theseus.dossierMilestone'), previous = globalThis[key];
   t.after(() => { if (previous) globalThis[key] = previous; else delete globalThis[key]; });

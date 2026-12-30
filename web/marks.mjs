@@ -331,6 +331,9 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
     : [...core.slice(0, at), ...kept(['whisper-label', 'asks-you']), ...core.slice(at), ...kept(['message-retracted', 'whisper-wait'])];
   const historyControl = children.find(child => child.classList.contains('message-edit-history-button'));
   if (historyControl) desired.push(historyControl);
+  // Time and revision updates can repaint a byline between Chat layouts.
+  const chatPin = children.find(child => child.classList.contains('chat-pin'));
+  if (chatPin) desired.push(chatPin);
   const windowNew = children.find(child => child.classList.contains('cover-window-new-label'));
   if (windowNew) desired.push(windowNew);
   const windowControls = children.find(child => child.classList.contains('message-window-controls'));
