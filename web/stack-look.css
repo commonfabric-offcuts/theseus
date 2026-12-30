@@ -4055,6 +4055,18 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   border-radius:0;
   background:rgb(0 0 0 / .38);
   cursor:default;
+  @media (hover:hover) and (pointer:fine) {
+    background:transparent;
+    -webkit-backdrop-filter:blur(7px) brightness(.55);
+    backdrop-filter:blur(7px) brightness(.55);
+    @media (prefers-reduced-motion:no-preference) {
+      animation:chat-reply-fade .18s ease-out;
+    }
+  }
+}
+@keyframes chat-reply-fade {
+  from { opacity:0; }
+  to { opacity:1; }
 }
 
 #messages .reply-stack[data-view=chat] > .stack-replies {

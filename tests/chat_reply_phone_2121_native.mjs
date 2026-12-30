@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { checkIsolatedStyle, checkReplyFocus } from './chat_reply_style_2166.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
@@ -11,8 +13,9 @@ const [out, engine, ...args] = process.argv.slice(2);
 assert.ok(out && ['chromium', 'webkit'].includes(engine));
 if (engine === 'chromium') assert.ok(process.env.AIM_CHROME);
 const before = args.includes('--before');
-const engines = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['compose-bar.mjs', 'card-replies.mjs', 'stack-look.css', 'in-place-navigation.mjs']);
+const engines = process.env.AIM_PLAYWRIGHT_CORE.endsWith('.mjs')
+  ? await import(process.env.AIM_PLAYWRIGHT_CORE) : createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const build = pencilBuild(['compose-bar.mjs', 'card-replies.mjs', 'stack-look.css', 'reader-dense.css', 'in-place-navigation.mjs']);
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--live', '--freshness', '--other-person']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -166,6 +169,19 @@ async function scene(facts, look, scheme, long = false) {
     await words.evaluate(el => el.scrollIntoView({ block: 'center' }));
     await frames();
     await open();
+    if (!before) {
+      await checkIsolatedStyle(target, result, { phone: true, reduced: true });
+      await shot('isolated');
+      if (!long) {
+        for (const method of ['Escape', 'outside']) {
+          if (method === 'Escape') await page.keyboard.press('Escape');
+          else await page.touchscreen.tap(3, 180);
+          await returned();
+          await checkReplyFocus(target);
+          await open();
+        }
+      }
+    }
     const draft = 'I will meet you at the pier.';
     await field.fill(draft);
     await keyboard(390);
