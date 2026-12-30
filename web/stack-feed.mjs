@@ -342,10 +342,10 @@ export class StackFeed {
       }
       if ((gesture?.whole && !positionOf(gesture.found.stack)?.below) || this.starredDossierSwipe(gesture))
         return this.prepareDossierSwipe(gesture);
-      const act = (across, option) => { if (!this.gone) this.swipeAct(target, across > 0, option, gesture); };
+      const act = (across, option) => this.feedSwipe(target, gesture, across > 0, option);
       act.drag = this.starredDragAt(target);
       return act;
-    });
+    }, undefined, { unfold: (target, fold) => this.unfoldSwipe(target, fold) });
     // Two fingers across a laptop's trackpad do the same. Not passive: while a
     // swipe over a message goes across, the page keeps it from the browser,
     // which would otherwise go back or forward a page.
@@ -3070,6 +3070,26 @@ export class StackFeed {
     if (!dismiss) removed();
     return dismiss;
   }
+  feedSwipe(target, gesture, folds, option) {
+    if (this.gone || this.noticePage || this.singleDossierWorkflow?.view.enabled) return;
+    const folding = folds && gesture?.item && !gesture.whole && this.state.folded?.has(gesture.item.id) === false;
+    const acted = this.swipeAct(target, folds, option, gesture);
+    if (acted && folding) return { foldedMessage: gesture.item.id, single: false };
+  }
+  // A short return gets only the original message's unfold action. The
+  // list is shared by Feed, Single Dossier and Notices, even across a redraw.
+  unfoldSwipe(target, fold) {
+    if (this.gone || this.noticePage || Boolean(this.singleDossierWorkflow?.view.enabled) !== fold.single ||
+        target?.closest?.('#reader, #message-windows') || scrollsSideways(target, this.list) ||
+        this.doc.getSelection()?.isCollapsed === false) return null;
+    const gesture = this.gestureTarget(target);
+    if (!gesture || gesture.whole || gesture.item?.id !== fold.foldedMessage ||
+        !this.state.folded.has(fold.foldedMessage)) return null;
+    if (fold.single) return this.singleDossierSwipe(target, false, true);
+    return () => {
+      if (this.state.folded.has(fold.foldedMessage)) this.feedSwipe(target, gesture, false, false);
+    };
+  }
   // through: Option was held, so a swipe right folds the message and every one before it (foldThrough).
   swipeAct(target, folds, through = false, started) {
     const gesture = started === null ? null : this.gestureTarget(target);
@@ -3164,7 +3184,7 @@ export class StackFeed {
     return this.setAside(stack, below, options);
   }
 
-  singleDossierSwipe(target, desktop = false) {
+  singleDossierSwipe(target, desktop = false, unfold = false) {
     const workflow = this.singleDossierWorkflow;
     const view = workflow.view, root = view.root, section = view.section();
     if (!section?.contains(target) || writing(target) || target.closest('[contenteditable]')) return null;
@@ -3187,13 +3207,18 @@ export class StackFeed {
       if (!gesture.whole) {
         if (!gesture.item) return null;
         const { item } = gesture;
+        const row = this.state.folded?.has(item.id);
+        if (unfold && !row) return null;
         return Object.assign((across, option) => {
-          if (!current() || !section.contains(target) || this.gestureTarget(target)?.item?.id !== item.id) return;
-          if (option) this.foldThrough(gesture.found.stack, item);
-          else this.setFold(item, true, { focus: false });
-        }, { horizontal: true });
+          if (!current() || !section.contains(target) || this.doc.documentElement.dataset.foldOnSwipe !== 'on') return;
+          const folds = !unfold && (desktop ? swipeFolds(across) : across > 0);
+          if (!folds && !(row && this.state.folded.has(item.id))) return;
+          const acted = this.swipeAct(target, folds, option, gesture);
+          if (acted && folds && !row) return { foldedMessage: item.id, single: true };
+        }, { horizontal: true, unfold: row, allowMeta: false });
       }
     }
+    if (unfold) return null;
     return oneDossierSwipe(section, {
       current, desktop, prepareTrash: () => this.prepareSingleDossierTrash(root),
       capture: node => {
@@ -3297,8 +3322,13 @@ export class StackFeed {
     if (this.singleDossierWorkflow?.view.enabled) {
       // In the center the gesture commits at its threshold. Wheel momentum
       // remains consumed by wheelSwipe after the next dossier replaces it.
-      wheelSwipe(this.list, event, target => scrollsSideways(target, this.list) ? null : this.singleDossierSwipe(target, true),
-        across => across < 0, { release: true, strictVertical: true, allowMeta: true, commitAtThreshold: true });
+      const unfold = event.deltaX > 0;
+      wheelSwipe(this.list, event, target => {
+        if (scrollsSideways(target, this.list)) return null;
+        const act = this.singleDossierSwipe(target, true, unfold);
+        return event.metaKey && act?.allowMeta === false ? null : act;
+      }, across => unfold ? across > 0 : across < 0, { release: true, strictVertical: true, allowMeta: true, commitAtThreshold: true,
+          unfold: (target, fold) => this.unfoldSwipe(target, fold) });
       return;
     }
     wheelSwipe(this.list, event, target => {
@@ -3313,12 +3343,12 @@ export class StackFeed {
         if (this.gone) return;
         const folds = swipeFolds(across);
         if (folds && dossier) dossier();
-        else this.swipeAct(target, folds, option, gesture);
+        else return this.feedSwipe(target, gesture, folds, option);
       };
       act.allowMeta = Boolean(dossier);
       act.drag = dossier ? dossier.drag : this.starredDragAt(target);
       return act;
-    }, undefined, { allowMeta: true, strictVertical: true });
+    }, undefined, { allowMeta: true, strictVertical: true, unfold: (target, fold) => this.unfoldSwipe(target, fold) });
   }
   // Stack keys on a message or its chevron, never in writing. Left takes the
   // visible outline first; Right opens the stack before it crosses panes.

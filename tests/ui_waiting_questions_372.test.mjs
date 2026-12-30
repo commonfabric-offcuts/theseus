@@ -88,6 +88,20 @@ test('a stale waiting badge rereads the personal wait after its Ask moves into C
     assert.equal(await context.landOnTopicWait('checked'), true);
     assert.deepEqual(opened.splice(0), [['topic_dossier_counts', topic.id], ['dossier', 'preview']]);
   }
+  // An unnamed waiting destination resolves from the header again, even
+  // after the outline skipped a snoozed question.
+  topic.asks = [{ actor_id: 'reader', message_id: 'later', since_ms: 1, until_ms: Date.now() + 60000 }];
+  topic.wait_counts = { questions: 0, to_accept: 1 };
+  attention.waiting_by_author = { agent: { first: 'dossier', first_message_id: 'preview', first_is_question: false } };
+  assert.equal(await context.landOnTopicWait(null), true);
+  assert.deepEqual(opened.splice(0), [['dossier', 'preview']]);
+  attention.waiting_by_author = { agent: { first_message_id: 'later', first_is_question: true } };
+  assert.equal(await context.landOnTopicWait(null), true);
+  assert.deepEqual(opened.splice(0), [['topic_dossier_counts', topic.id], ['dossier', 'preview']]);
+  topic.asks.push({ actor_id: 'reader', message_id: 'active', since_ms: 2 });
+  topic.wait_counts.questions = 1;
+  assert.equal(await context.landOnTopicWait(null), true);
+  assert.deepEqual(opened.splice(0), ['active']);
 });
 
 test('1291 resolving a stale personal wait never falls through to another actor’s Conversation Ask', async () => {
