@@ -1524,6 +1524,28 @@ test('2119 Open targets the first new bubble even when a sighting already reduce
   assert.deepEqual(page.landings, ['m16']);
 });
 
+test('2119 Open skips a bubble read in the Reader while its header receipt is pending', () => {
+  for (const starred of [false, true]) {
+    const fresh = new Set(['m16', 'm18']);
+    const page = closedChat2119(20, { 16: { acts: { starred } } }, fresh, {}, new Set(fresh));
+    fresh.delete('m16');
+    page.draw();
+    assert.deepEqual(page.visible(), ['m16', 'm18']);
+    page.control().onclick();
+    assert.deepEqual(page.landings, ['m18']);
+  }
+});
+
+test('2119 Open makes no jump after the last visible new bubble is read', () => {
+  const fresh = new Set(['m16']);
+  const page = closedChat2119(20, { 16: { acts: { starred: true } } }, fresh);
+  fresh.clear();
+  page.draw();
+  assert.deepEqual(page.visible(), ['m16']);
+  page.control().onclick();
+  assert.deepEqual(page.landings, []);
+});
+
 test('2119 the label follows the open Chat window, including an older own reply and excluding unloaded history', () => {
   const page = closedChat2119(20, { 3: { author_id: reader, author_kind: 'human' }, 4: { acts: { starred: true } },
     18: { yours: { note: true } } }, new Set(['m6', 'm16']), {

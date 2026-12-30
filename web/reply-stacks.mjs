@@ -2583,7 +2583,7 @@ function moreWaitingLine(section, stack, covered, earlier, { state, doc, message
   return button;
 }
 
-function openChatLine(section, stack, retained, count, wholeReply, { state, unread, doc }) {
+function openChatLine(section, stack, visible, count, wholeReply, { state, unread, doc }) {
   const button = line(section, 'chat-more', () => {
     const node = element(doc, 'button', 'stack-earlier stack-chat-more');
     node.type = 'button';
@@ -2592,16 +2592,13 @@ function openChatLine(section, stack, retained, count, wholeReply, { state, unre
   });
   button.textContent = count + ' more in this chat · Open';
   button.onclick = () => {
-    const visible = [stack.head, ...retained];
-    // Scrolling down to Open can settle the header count while the first
-    // bubble still reads as new for this visit. Follow the drawn messages.
-    const held = item => state.unreadKept.has(item.id);
-    const fresh = state.headerUnread ?? unread;
-    const first = visible.find(item => fresh(item) || held(item) && unread(item)) ?? visible.find(held);
+    // A sighting can clear the header before a bubble changes, and opening
+    // the Reader can clear a bubble before its receipt reaches the header.
+    const first = visible.find(unread);
     const peeks = visible.filter(item => state.peeked.has(item.id) ||
       state.landingPeeks.has(item.id) || wholeReply(item) && item.acts?.folded);
     setLevel(state, stack, 'open', { save: true });
-    for (const item of retained) state.kept.add(item.id);
+    for (const item of visible) if (item !== stack.head) state.kept.add(item.id);
     for (const item of peeks) state.peeked.add(item.id);
     if (first) state.peeked.add(first.id);
     state.again();
@@ -2933,7 +2930,7 @@ function paintStack(section, stack, byId, context) {
     if (chatClosed) {
       // Count only cards in the opening window. Older pages have their own
       // control. Keep the rows already on screen across the change of level.
-      const retained = [], reveal = whole ? [] : [stack.head];
+      const retained = whole ? [stack.head] : [], reveal = whole ? [] : [stack.head];
       for (const item of replies) {
         if (retainedReply(item) || !canFold(item) || state.landingPeeks.has(item.id) || byId.get(item.id)?.dataset.windowReference) {
           retained.push(item);
