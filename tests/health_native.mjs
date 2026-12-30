@@ -375,6 +375,11 @@ export async function healthChecks({ check, page, until, control, view, facts, s
           if (metrics.mobile) await q.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
         } });
         await until(async () => (await readPage(p)).bad, `${where}: the failing agent is said`);
+        // During the Settings entrance, fractional translation can make a 44px
+        // summary measure 43.99994px. Check the actual rectangle at rest.
+        if (metrics.mobile) await until(() => p.evaluate(`document.querySelector('#settings-dialog[open]')
+          ?.getAnimations().every(a => a.animationName !== 'appear' || a.playState === 'finished')`),
+          `${where}: Settings has finished opening`);
         const layout = await p.evaluate(`(()=>{const doc=document.documentElement,top=document.querySelector('.health-top'),ts=getComputedStyle(top);
           const lines=[...document.querySelectorAll('.health-line')].map(d=>{const s=getComputedStyle(d),m=d.querySelector('summary'),r=m.getBoundingClientRect();return {left:s.borderLeftWidth,top:s.borderTopWidth,height:r.height,right:r.right}});
           const swatch=document.createElement('span');swatch.style.color='var(--alert)';document.body.append(swatch);const alert=getComputedStyle(swatch).color;swatch.remove();
