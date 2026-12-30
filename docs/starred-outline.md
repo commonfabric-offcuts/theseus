@@ -154,7 +154,7 @@ It starts 7% down the window and is at most 660 pixels wide.
 Message choices use the existing dossier landing route at the selected ID.
 
 With an empty search the sheet shows up to three messages under **You sent**,
-then three under **Sent to you**, followed by today's agents and Starred.
+then three under **Sent to you**, followed by **Agents today** and Starred.
 Return opens the newest sent message when there is one. Typing hides both
 groups and filters agents and stars. Clearing the field brings the groups back.
 The reader’s messages appear in black outlined bubbles on the right.

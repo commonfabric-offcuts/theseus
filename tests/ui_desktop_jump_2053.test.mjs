@@ -332,7 +332,7 @@ test('Cmd-K leads with words and filenames, restores groups on clear and shows n
   await painted();
   const sections = () => h.find('.jump-results').querySelectorAll('.jump-section').map(el => el.text);
   const selected = () => h.find('[aria-selected="true"]');
-  assert.deepEqual(sections(),['You sent','Sent to you','Today','Starred']);
+  assert.deepEqual(sections(),['You sent','Sent to you','Agents today','Starred']);
   assert.equal(selected().querySelector('.jump-words').text,'market.png');
   const byline = () => selected().querySelector('.jump-byline');
   const parts = () => byline().children.map(part => part.className);
@@ -350,14 +350,14 @@ test('Cmd-K leads with words and filenames, restores groups on clear and shows n
   assert.equal(byline().querySelector('strong').text,'Bet');
   assert.match(selected().getAttribute('aria-label'),/^From Bet, .+, Planning, Delivery tonight$/);
   h.type('Annie');
-  assert.deepEqual(sections(),['Today']);
+  assert.deepEqual(sections(),['Agents today']);
   h.key('Enter');
   assert.equal(selected().querySelector('.jump-words').text,'Agreed');
   assert.equal(byline().querySelector('strong').text,'Annie');
   assert.equal(selected().querySelector('.jump-bubble').text,'Agreed');
   h.key('Escape');
   h.type('');
-  assert.deepEqual(sections(),['You sent','Sent to you','Today','Starred']);
+  assert.deepEqual(sections(),['You sent','Sent to you','Agents today','Starred']);
   h.key('Enter');
   assert.deepEqual(h.landed,['file']);
 });

@@ -183,7 +183,7 @@ try {
         await measure('today-' + round);
         assert.ok(Math.abs(rect.y + rect.height - hints.y - hints.height) <= 2, 'no empty panel below the hints');
         const sections = () => sheet.locator('.jump-section').allTextContents();
-        assert.deepEqual(await sections(),['You sent','Sent to you','Today','Starred']);
+        assert.deepEqual(await sections(),['You sent','Sent to you','Agents today','Starred']);
         const name = await rows.nth(6).locator('.jump-main').textContent();
         assert.match(await rows.nth(6).innerText(),/3 sent · 3 received/);
         assert.match(await selected.locator('.jump-words').innerText(),/south entrance/);
@@ -209,6 +209,7 @@ try {
             const byline = row.querySelector('.jump-byline');
             const meta = [...byline.children];
             return {
+              regular:css.fontSize === getComputedStyle(document.documentElement).fontSize && css.fontWeight === '400',
               inView:list.scrollTop === 0 && target.bottom <= list.getBoundingClientRect().bottom + 1,
               lines:words.getBoundingClientRect().height / parseFloat(css.lineHeight),
               textFits:meta.filter(n => !n.matches('.jump-dossier')).every(n => n.scrollWidth <= n.clientWidth + 1),
@@ -223,7 +224,7 @@ try {
         });
         result.layout = layout;
         for (const [i,row] of layout.entries()) {
-          assert.ok(row.lines <= 2.05 && row.contrast.every(n => n >= 4.5),JSON.stringify(row));
+          assert.ok(row.regular && row.lines <= 2.05 && row.contrast.every(n => n >= 4.5),JSON.stringify(row));
           assert.ok(row.width <= .841 && row.side <= 11 && row.above && row.textFits,JSON.stringify(row));
           assert.equal(row.row,'rgba(0, 0, 0, 0)');
           assert.equal(row.fill,i < 3 ? 'rgb(0, 0, 0)' : 'rgb(38, 38, 40)');
@@ -244,9 +245,9 @@ try {
         if (round === 1) await shot('today');
         await input.fill('canvas bag');
         assert.equal(await rows.count(),1);
-        assert.deepEqual(await sections(),['Today']);
+        assert.deepEqual(await sections(),['Agents today']);
         await input.fill('');
-        assert.deepEqual(await sections(),['You sent','Sent to you','Today','Starred']);
+        assert.deepEqual(await sections(),['You sent','Sent to you','Agents today','Starred']);
         assert.match(await selected.locator('.jump-words').innerText(),/south entrance/);
         await input.fill('canvas bag');
         await measure('mid-filter-' + round);

@@ -333,7 +333,7 @@ function jumpSheet(win, read, open, current, release) {
     const fragment = doc.createDocumentFragment();
     let section;
     for (let i = 0; i < Math.min(rows.length, shown); ++i) {
-      const row = rows[i], heading = agent ? agent.name + ' · Today' : row.heading ?? (row.star ? 'Starred' : 'Today');
+      const row = rows[i], heading = agent ? agent.name + ' · Today' : row.heading ?? (row.star ? 'Starred' : 'Agents today');
       if (heading !== section) fragment.append(element('div', 'jump-section', section = heading));
       fragment.append(option(row, i));
     }
