@@ -1494,7 +1494,12 @@ Crossing a gap in the replies, a collapsing fold or the dossier header
 cannot turn a message swipe into a dossier swipe. After a wheel or finger
 swipe acts, the page waits for 400 ms of quiet after the last event before
 another swipe can act, even if the pointer crosses the Dock or Reader or
-a modifier key changes. A finger that lands on a Dock folder during that
+a modifier key changes. There is one exception. After lifting your fingers,
+swipe back over the same folded message in the same view to unfold it
+immediately. A fresh touch begins at contact. For a trackpad, a gap of at
+least 50 ms since the page's last wheel or touch event marks the lift.
+Reversing during a continuous swipe leaves the message folded.
+A finger that lands on a Dock folder during that
 pause cannot start a drag by drifting down before moving sideways. A fresh
 swipe that restores a folder starts the same pause.
 With macOS's natural scrolling, the default,
