@@ -394,8 +394,61 @@
 }
 /* An unresolved schedule has a hidden section. An empty or failed one
    removes it, so a smaller summary can immediately take its real size. */
-#feed-wheelhouse > .wheelhouse:has(> .wh-upcoming[hidden]) {
+#feed-wheelhouse > .wheelhouse:has(.wh-upcoming[hidden]) {
   min-block-size: var(--restored-summary-height, auto);
+}
+#feed-wheelhouse[data-fixed-feed-summary] {
+  --feed-summary-line: 1.5rem;
+  --feed-summary-action: 44px;
+  --feed-summary-padding: .5rem;
+  --feed-summary-height: calc(var(--feed-summary-padding) + var(--feed-summary-line) + var(--feed-summary-action));
+  display: grid;
+  position: relative;
+  overflow-anchor: none;
+}
+#feed-wheelhouse[data-fixed-feed-summary] > .feed-summary-space {
+  grid-area: 1 / 1;
+  block-size: var(--feed-summary-height);
+  margin-block-end: 0;
+}
+#feed-wheelhouse[data-fixed-feed-summary]:not(:has(> .wheelhouse, > button)) > .feed-summary-space::before {
+  content: "";
+  display: block;
+  margin-block-start: var(--feed-summary-padding);
+  block-size: var(--feed-summary-line);
+  background: linear-gradient(var(--line), var(--line)) 0 center / 9rem .5rem no-repeat;
+}
+#feed-wheelhouse[data-fixed-feed-summary] > .wheelhouse {
+  position: relative;
+  grid-area: 1 / 1;
+  min-block-size: 0;
+  margin: 0;
+}
+#feed-wheelhouse[data-fixed-feed-summary] > .wheelhouse:has(> .wh-summary-body) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--feed-summary-line) var(--feed-summary-action) auto;
+  box-sizing: border-box;
+  padding-block: var(--feed-summary-padding) 0;
+}
+#feed-wheelhouse[data-fixed-feed-summary] .wh-summary-body:not([data-summary-expanded]) {
+  display: none;
+}
+#feed-wheelhouse[data-fixed-feed-summary] > .wheelhouse > .wh-status {
+  margin: 0;
+  line-height: var(--feed-summary-line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#feed-wheelhouse[data-fixed-feed-summary] .wh-summary-body:has(.wh-heartbeat-menu) {
+  position: relative;
+  z-index: 1;
+}
+#feed-wheelhouse[data-fixed-feed-summary] > button {
+  position: absolute;
+  inset: 1rem auto auto 0;
+  max-inline-size: 100%;
 }
 #feed-wheelhouse:empty,
 body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden], [data-notices-page], [data-single-dossier-view]))) #feed-wheelhouse { display: none; }
@@ -667,6 +720,19 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
   font-weight: 650;
 }
 .wh-moving :is(.wh-show-all, .wh-more):hover { text-decoration: underline; }
+.wh-moving-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .25rem;
+}
+.wh-moving-actions .wh-show-all { grid-column: 1; color: var(--accent); font-weight: 650; }
+.wh-moving-actions .wh-more { grid-column: 2; }
+.wh-topic .wh-moving-actions :is(.wh-show-all, .wh-more) {
+  grid-row: 1;
+  min-block-size: 44px;
+  padding-inline: .375rem;
+}
+.wh-moving-actions :is(.wh-show-all, .wh-more):hover { text-decoration: underline; }
 @container (max-width: 450px) {
   .wh-summary { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
   .wh-summary .wh-headline { font-size: 1rem; }

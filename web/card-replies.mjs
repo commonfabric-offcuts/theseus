@@ -119,16 +119,24 @@ export class CardReplies {
     if (!row) {
       let load = this.loads.get(id);
       if (!load) {
-        load = this.registry.initializeCard({ kind: 'message', id }, destination ?? this.topic(), timing).then(async p => {
+        load = { pending: 0, state: this.registry.initializeCard({ kind: 'message', id }, destination ?? this.topic(), timing) };
+        this.loads.set(id, load);
+      }
+      load.pending++;
+      const waited = timingCall(timing, 'span', 'session_queue');
+      let p;
+      try {
+        try { p = await load.state; } finally { waited?.(); }
+        // Callers share the source read. The caller still at this card owns
+        // mounting its reply, including when it has returned to a pending read.
+        if (!p || !card.isConnected || this.disposed || this.registry.disposed || this.loads.get(id) !== load || !canOpen() ||
+            (!coverOnly && isDismissOnlyMessage(p.source, this.registry.bootstrap?.actor))) return null;
+        if (destination && (p.source.topic_id !== destination.id || p.topic.id !== destination.id))
+          throw Error('This message changed topics. Open its reply again.');
+        row = this.rows.get(id);
+        if (!row) {
           // A restored draft or a window can reach this path without the feed button.
           // The cover's own question field still uses a private composer for handoff.
-          if (!p || !card.isConnected || this.disposed || this.registry.disposed || this.loads.get(id) !== load || !canOpen() ||
-              (!coverOnly && isDismissOnlyMessage(p.source, this.registry.bootstrap?.actor))) {
-            if (p && this.registry.cards.get(id) === p && this.registry.current !== p) this.registry.cards.delete(id);
-            return null;
-          }
-          if (destination && (p.source.topic_id !== destination.id || p.topic.id !== destination.id))
-            throw Error('This message changed topics. Open its reply again.');
           this.offer(p, recipientScope?.reach);
           const prefix = `reply-${id}-`;
           const root = cloneInlineReply(this.template, prefix);
@@ -196,12 +204,16 @@ export class CardReplies {
             holdReplyImages(ui.field, delta);
           });
           row.observer.observe(ui.$('attachments'));
-          this.discover(p, p.editors.reply); return row;
-        }).finally(() => { if (this.loads.get(id) === load) this.loads.delete(id); });
-        this.loads.set(id, load);
+          this.discover(p, p.editors.reply);
+        }
+      } finally {
+        if (--load.pending === 0) {
+          const current = this.loads.get(id);
+          if (current === load) this.loads.delete(id);
+          if ((!current || current === load) && p && !this.rows.has(id) &&
+              this.registry.cards.get(id) === p && this.registry.current !== p) this.registry.cards.delete(id);
+        }
       }
-      const waited = timingCall(timing, 'span', 'session_queue');
-      try { row = await load; } finally { waited?.(); }
     }
     // A shared load can finish after this particular caller's host left.
     if (!row || !card.isConnected || this.disposed || this.registry.disposed || !canOpen()) return null;
@@ -232,6 +244,7 @@ export class CardReplies {
     if (focus) {
       row.opener = opener;
       for (const [otherId, other] of this.rows) {
+        if (!canOpen()) return null;
         const editor = other.p.editors.reply;
         if (other !== row && other.clickOpened && !other.keepOpen && !other.p.hidden && !keepsReply(editor))
           await this.close(otherId, { focus: false });

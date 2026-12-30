@@ -1714,13 +1714,17 @@ export function formatWords(host, text, options = {}) {
   const keepParagraphBreaks = options.preservePlainBreaks === true;
   if (keepParagraphBreaks) {
     // The two block lines already provide the first newline. Give the
-    // remaining blank rows their written height without flattening paragraphs.
+    // remaining blank rows actual line boxes, like the editable blank rows.
     for (let index = 1; index < nodes.length; index++) {
       const previous = nodes[index - 1], next = nodes[index];
       if (!previous.classList?.contains('md-p') || !next.classList?.contains('md-p')) continue;
       const between = text.slice(SOURCE.get(previous).end, SOURCE.get(next).start);
       const blankRows = between.split('\n').length - 2;
-      if (blankRows > 0 && !between.trim()) next.style.setProperty('margin-block-start', `${blankRows}lh`);
+      if (blankRows > 0 && !between.trim()) {
+        const blankLines = ' ' + '\\A  '.repeat(blankRows - 1);
+        next.style.setProperty('--deck-blank-lines', '"' + blankLines + '"');
+        next.style.setProperty('--deck-blank-margin', blankRows + 'lh');
+      }
     }
   }
   const chat = host.parentElement?.dataset?.chatBubble && host.classList.contains('message-preview');
