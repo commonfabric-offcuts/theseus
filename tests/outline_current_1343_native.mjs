@@ -115,7 +115,7 @@ try {
         await page.addInitScript(({ instance, actor, look }) => {
           localStorage.setItem('theseus-look', look);
           localStorage.setItem('theseus-highlight', '2');
-          localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
+          sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
         }, { instance, actor, look });
         const scope = page.locator('#outline .ol-outcome[data-workspace-id="w1"]');
         const name = id => scope.locator('.ol-folder[data-folder-id="' + id + '"] > .ol-folder-name');
@@ -211,7 +211,7 @@ try {
   let delayed = 0, reached = false;
   try {
     await page.addInitScript(({ instance, actor }) =>
-      localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true })),
+      sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true })),
       { instance, actor });
     await page.goto(origin + '/?topic=filed');
     await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();

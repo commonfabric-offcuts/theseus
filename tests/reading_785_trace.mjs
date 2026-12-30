@@ -50,11 +50,11 @@ export function sourceProbes785(source) {
   return {event,target,lineNumber,condition:`(()=>{if(window.__trace785)window.__trace785.record(${JSON.stringify(event)},${project});return false})()`};
  });
 }
-export async function installTrace785(p) {
- const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
+export async function installTrace785(p,origin) {
  // Only the existing WebKit adapter exposes its Playwright page as p.pw.
  // Its send() supports init scripts, evaluation and native input, not Debugger.
  if(p.pw) {
+  const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
   assert.equal(typeof p.pw.addInitScript,'function','existing WebKit page adapter supports init scripts');
   const chromiumOnlyFacts={
    capture:'lexical anchor, tops and point at captureListAnchor return',
@@ -74,13 +74,24 @@ export async function installTrace785(p) {
   return {appSha256:createHash('sha256').update(source).digest('hex'),bindings:[],...capabilities,
    qualification:'Existing page-adapter DOM/read observations only; every behavioral oracle is unchanged. CDP-only lexical facts are explicitly unavailable; observer timing may be perturbed. No native selection or physical iOS claim.'};
  }
+ // Before navigation, resolve the same immutable module the page will run.
+ // The unstamped /app.mjs can have different bytes and line numbers.
+ const stamp=await fetch(new URL('/api/build',origin),{redirect:'error'});
+ assert.ok(stamp.ok,`Reading trace build returned HTTP ${stamp.status}`);
+ const {build}=await stamp.json();
+ assert.match(build,/^[a-f0-9]+$/,'Reading trace requires a build stamp');
+ const appUrl=new URL(`/b/${build}/app.mjs`,origin).href;
+ const response=await fetch(appUrl,{redirect:'error'});
+ assert.ok(response.ok,`Reading trace module returned HTTP ${response.status}`);
+ const source=await response.text();
+ const probes=sourceProbes785(source);
  await p.send('Debugger.enable');
  const bindings=[];
- for(const probe of sourceProbes785(source)) {
-  const answer=await p.send('Debugger.setBreakpointByUrl',{urlRegex:'/app\\.mjs$',lineNumber:probe.lineNumber,condition:probe.condition});
+ for(const probe of probes) {
+  const answer=await p.send('Debugger.setBreakpointByUrl',{url:appUrl,lineNumber:probe.lineNumber,condition:probe.condition});
   bindings.push({event:probe.event,lineNumber:probe.lineNumber,target:probe.target,breakpointId:answer.breakpointId});
  }
- return {appSha256:createHash('sha256').update(source).digest('hex'),bindings,qualification:'Conditional CDP probes and DOM observers may perturb timing; no source replacement or native selection claim.'};
+ return {appUrl,appSha256:createHash('sha256').update(source).digest('hex'),bindings,qualification:'Conditional CDP probes and DOM observers may perturb timing; no source replacement or native selection claim.'};
 }
 export const traceBegin785=label=>`window.__trace785.begin(${JSON.stringify(label)})`;
 export const traceMark785=(event,data={})=>`window.__trace785?.record(${JSON.stringify(event)},${JSON.stringify(data)})`;

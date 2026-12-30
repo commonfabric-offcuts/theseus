@@ -186,10 +186,11 @@ them, not its author and not the author of what it answers, is dimmed until
 the pointer or focus is on it (`agentTalk`), unless the person marked it
 unread, so its Unread pill reads at full strength. A tap or click on its line or card
 lifts the dim for the rest of the visit (`wakeOnPress`), so a phone needs only a
-tap. Such a message is also between
-others, so on a person's page it is already folded into one quiet line
-(docs/attention.md); the line and its opened card are both dimmed. A name the
-page cannot place is never taken for an agent.
+tap. Such a message is also between others, so on a person's page it is
+already folded into one quiet line (docs/attention.md). An open card keeps
+the words, author and time at full opacity. At rest its edge, author chip and
+tint use 62% strength over a solid surface. Chat bubbles quiet their outline
+and face instead. A name the page cannot place is never taken for an agent.
 
 ## Opening the Reader on a phone (2034)
 

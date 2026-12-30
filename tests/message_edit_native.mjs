@@ -61,7 +61,26 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   await messageChanges1169({ check, until, control, shot }, helpers);
   const FIELD = '#message-edit-field', EDIT = '#message-edit';
   const button = act => `${EDIT} button[data-act=${act}]`;
-  // The ⋯ of a message from its bar, and its items' words.
+  // The glyph replaces the Edit button's text. Check its label and enabled
+  // state in the menu just opened, even in the other-author denial cases.
+  const menuLabels = async (p, reader) => {
+    const anchor = reader ? '#reader-menu' : '.message-bar [data-act=more]';
+    const scope = reader ? '#reader[open] > .message-menu-list.reader-palette' : 'body > .message-menu-list.menu-palette';
+    const menu = await until(() => p.evaluate(`(()=>{
+      const owner=document.querySelector(${JSON.stringify(anchor)}),m=document.querySelector(${JSON.stringify(scope)});
+      if(owner?.getAttribute('aria-expanded')!=='true'||!m?.getClientRects().length||!m.matches('[role=menu]'))return null;
+      const buttons=[...m.querySelectorAll('button')];
+      if(!buttons.length)return null;
+      const edits=buttons.filter(b=>b.matches('[data-menu-label="Edit"],[data-menu-key="Edit"],[aria-label="Edit"]')
+        ||b.firstChild?.textContent==='Edit'||b.textContent.trim()==='Edit');
+      return {labels:buttons.map(b=>b.dataset.menuLabel),edits:edits.map(b=>
+        b.dataset.menuLabel==='Edit'&&b.getAttribute('aria-label')==='Edit'&&!b.matches(':disabled,[aria-disabled=true]')
+        &&!b.closest('[inert],[aria-hidden=true]')&&b.checkVisibility({visibilityProperty:true,opacityProperty:true})
+        &&[...b.getClientRects()].some(r=>r.width>0&&r.height>0))};
+    })()`), reader ? 'the Reader opens its own menu' : 'the message bar opens its own menu');
+    assert.deepEqual(menu.edits, menu.labels.includes('Edit') ? [true] : [], 'any Edit is uniquely labelled, drawn and enabled');
+    return menu.labels;
+  };
   const menuOf = async (p, device, id) => {
     // A message already lit with its bar (the Reader closing lights the message it showed) is not tapped again:
     // on a phone a tap on a lit message opens the Reader. The person presses its ⋯ as it stands.
@@ -69,8 +88,9 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       && Boolean(document.querySelector('.message-bar:not([hidden]) [data-act=more]')?.getClientRects().length)`);
     if (!ready) await light(p, device, id);
     await press(p, device, '.message-bar [data-act=more]');
-    await until(() => p.evaluate(`Boolean(document.querySelector('.message-menu-list'))`), `${device}: ⋯ opens the menu`);
-    return p.evaluate(`[...document.querySelector('.message-menu-list').querySelectorAll('button')].map(b=>b.firstChild.textContent)`);
+    const labels = await menuLabels(p, false);
+    assert.ok((await lit(p)).includes(id), `${device}: More belongs to the selected message`);
+    return labels;
   };
   const choose = async (p, device, label) => {
     const selector = await p.evaluate(`(() => {
@@ -125,10 +145,14 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     assert.equal(await valueOf(p, FIELD), text);
   };
   // What Core holds of a message, read as the person.
-  const coreItem = async (topic, id) => {
+  const coreRecord = async (topic, id) => {
     const page = await view('topic_messages', { topic_id: topic, message_ids: [id] });
     const item = (page.items ?? page.messages ?? []).find(m => m.id === id);
     assert.ok(item, `Core gives ${id} by its id`);
+    return item;
+  };
+  const coreItem = async (topic, id) => {
+    const item = await coreRecord(topic, id);
     return { revision: item.revision, body: item.body, edited: Number.isSafeInteger(item.edited_ms) };
   };
   // A command of the person's from somewhere else (another device), through Core.
@@ -190,8 +214,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   // The Reader's ⋯, and Edit in it.
   const readerMenu = async p => {
     await p.point('#reader-menu');
-    await until(() => p.evaluate(`Boolean(document.querySelector('.message-menu-list'))`), 'the Reader\'s ⋯ opens');
-    return p.evaluate(`[...document.querySelectorAll('.message-menu-list button')].map(b=>b.firstChild.textContent)`);
+    return menuLabels(p, true);
   };
 
   // The same-topic message link opens the Reader without using the feed's edit
@@ -338,6 +361,13 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   await check('reading edit mode in the Reader at a phone\'s width by touch: Edit and Cancel, each control a finger\'s size', async () => {
     const topic = 'edit-card-phone', ids = await edited(topic);
     const p = await open(topic, 'phone', topic, ids.mine, EDIT_FAULTS);
+    // Tapping our own words starts inline Edit. Light the card on its timestamp
+    // and measure the reading position after bringing the card into view.
+    await until(() => p.evaluate('window.fetchesOut === 0'), 'phone: the opening reads have finished');
+    await centre(p, card(ids.mine));
+    await tap(p, card(ids.mine) + ' > .message-author .message-time time', 'centre');
+    await until(async () => (await lit(p)).includes(ids.mine), 'phone: the timestamp lights the person’s own card');
+    assert.deepEqual(await kindsOf(p), [], 'phone: the timestamp starts no edit session');
     const before = await top(p, ids.mine);
     assert.ok((await menuOf(p, 'phone', ids.mine)).includes('Edit'), 'phone: the person\'s own message offers Edit');
     await closeMenu(p);
@@ -381,9 +411,17 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     await replaceWords(p, 'My words, corrected.');
     await p.key('Enter', 4);
     await leaveReaderEdit(p, 'laptop', true);
-    assert.deepEqual(await coreItem(topic, ids.mine), { revision: 2, body: 'My words, corrected.', edited: true });
-    await until(() => p.evaluate(`document.querySelector(${JSON.stringify(words(ids.mine))}).textContent === 'My words, corrected.'
-      && document.querySelector(${JSON.stringify(card(ids.mine) + ' .message-edited')})?.textContent.includes('Edited')`), 'the card shows the new words, and Edited');
+    const revised = await coreRecord(topic, ids.mine);
+    assert.equal(revised.revision, 2);
+    assert.equal(revised.body, 'My words, corrected.');
+    assert.ok(Number.isSafeInteger(revised.edited_ms));
+    await until(() => p.evaluate(`(()=>{
+      const time=document.querySelector(${JSON.stringify(card(ids.mine) + ' .message-author .message-edited time')});
+      return document.querySelector(${JSON.stringify(words(ids.mine))})?.textContent==='My words, corrected.'
+        &&time?.getClientRects().length>0&&time.textContent.trim().length>0
+        &&time.previousSibling?.textContent.replace('·','').trim()==='revised'
+        &&time.dateTime===${JSON.stringify(new Date(revised.edited_ms).toISOString())};
+    })()`), 'the corrected card shows revised with its exact Core edit time');
     // Save by its button, from the Reader's ⋯: the Reader stays open, with the new words and Edited beside its author.
     await openReader(p, 'laptop', ids.mine, 'My words, corrected.');
     await readerMenu(p);
@@ -769,7 +807,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   // A card or the Reader as the person sees it: its words (the Reader's without its end line), each struck run's words,
   // and how a struck run is drawn.
   const strikeOf = (p, host) => p.evaluate(`(h=>h&&{text:[...h.childNodes].filter(n=>!n.classList?.contains('reader-end')).map(n=>{const c=n.cloneNode(true);c.querySelectorAll?.('.sr-only').forEach(s=>s.remove());return c.textContent}).join(''),struck:[...h.querySelectorAll('del.struck-words')].map(d=>{const c=d.cloneNode(true);c.querySelectorAll('.sr-only').forEach(s=>s.remove());return c.textContent}),
-    look:[...h.querySelectorAll('del.struck-words')].map(d=>{const s=getComputedStyle(d);return {through:s.textDecorationLine.includes('line-through'),title:d.title,
+    look:[...h.querySelectorAll('del.struck-words')].map(d=>{const s=getComputedStyle(d);return {through:s.textDecorationLine.includes('line-through'),description:d.getAttribute('aria-description'),
       quiet:s.color!==getComputedStyle(h).color}})})(document.querySelector(${JSON.stringify(host)}))`);
   const agentCards = p => p.evaluate(`[...document.querySelectorAll('#messages .message-card[data-id]')].filter(c=>c.textContent.includes('Built on release')).length`);
   await check('reading edit agent correction: one card; the person who had read it sees the old words struck through beside the new ones, on the card and in the Reader, and it is unread again; a topic not yet read shows only the new words; at 320, 375 and 390 wide by touch, and on a laptop, light and dark', async () => {
@@ -796,7 +834,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       await becomes(() => strikeOf(p, words(a.line)).then(seen => seen && { text: seen.text, struck: seen.struck }), { text: STRUCK, struck: ['85'] },
         `${width}: the card shows "85" struck through before "86"`);
       const { look } = await strikeOf(p, words(a.line));
-      assert.deepEqual(look, [{ through: true, title: 'Words you read before the author changed them', quiet: true }], `${width}: drawn struck through, quieter, with a title`);
+      assert.deepEqual(look, [{ through: true, description: 'Words you read before the author changed them', quiet: true }], `${width}: drawn struck through, quieter, with an accessible description`);
       assert.equal(await agentCards(p), 1, `${width}: one card, not a second message`);
       assert.equal(await unreadIn(read, a.line), true, `${width}: Core holds it unread again`);
       await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(card(a.line))}).hasAttribute('data-read')`), `${width}: the card reads as new again`);
@@ -1277,7 +1315,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     await until(async () => (await kindsOf(p)).includes('edit_draft'), 'the key at 30 s renews the hold');
     assert.deepEqual(await kindsOf(p), ['edit_open', 'edit_draft'], 'one renewal: the key at 29.999 s sent none');
     assert.equal((await sessionOf(p))[1][2], (await sessionOf(p))[0][2]);
-    await until(async () => await status(p) === '', 'the words are as sent, so nothing to say');
+    await until(async () => await status(p) === 'Editing · kept as a draft', 'the unchanged Reader edit remains a draft');
     await p.key('ArrowLeft');
     await p.point(button('cancel'));
     await leaveReaderEdit(p, 'laptop');

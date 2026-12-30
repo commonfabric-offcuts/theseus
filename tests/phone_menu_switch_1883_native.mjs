@@ -57,7 +57,7 @@ async function check({ origin, instance_id, actor }, topics, width, look, colorS
   page.setDefaultTimeout(15000);
   page.on('pageerror', error => faults.push(error.message));
   await page.addInitScript(({ instance_id, actor, look }) => {
-    localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance_id, actor]), JSON.stringify({ w1: true }));
+    sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance_id, actor]), JSON.stringify({ w1: true }));
     localStorage.setItem('theseus-look', look);
   }, { instance_id, actor, look });
   const ready = topic => page.locator('body[data-ready=true] #topic-title').filter({ hasText: topic.title }).waitFor();

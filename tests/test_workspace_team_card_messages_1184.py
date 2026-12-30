@@ -214,9 +214,17 @@ class TeamCardMessagesCase(ReaderCase):
             self.assertNotIn("error", page, page)
             return page, len(ticks)
 
+        scopes = ({}, {"topic_id": "t1"})
+        # With only a few members SQLite can prefer a table scan to two indexed lookups.
+        self.sql(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<100) "
+            "INSERT INTO actors(id,kind,name) SELECT 'bystander-'||i,'agent','Bystander '||i FROM n")
+        self.sql(
+            "INSERT INTO workspace_members(workspace_id,actor_id) "
+            "SELECT 'w1',id FROM actors WHERE id LIKE 'bystander-%'")
         self.sql("ANALYZE")
         with closing(connect(self.path)[0]) as db:
-            for scope in ({}, {"topic_id": "t1"}):
+            for scope in scopes:
                 with self.subTest(scope=scope):
                     measure(**scope)
                     queries = [sql for sql in statements if sql.lstrip().startswith(("SELECT", "WITH"))
@@ -229,8 +237,21 @@ class TeamCardMessagesCase(ReaderCase):
                                     basis)
                     self.assertTrue(any("SEARCH m USING INDEX public_actor_writing" in step for step in reads[0]),
                                     reads)
+                    # StackRoots.prefetch may scan its JSON input. Both message lookups must seek by ID.
+                    prefetch = [sql for sql in queries
+                                if sql.startswith("SELECT m.id AS child, p.id,") and "FROM json_each(" in sql
+                                and ") wanted CROSS JOIN messages m " in sql and "LEFT JOIN messages p " in sql]
+                    self.assertEqual(len(prefetch), 1, plans)
+                    plan = plans[prefetch[0]]
+                    for alias in ("m", "p"):
+                        seek = f"SEARCH {alias} USING INDEX sqlite_autoindex_messages_1 (id=?)"
+                        self.assertTrue(any(step.startswith(seek) for step in plan), (seek, plan))
                     bad = [(sql, step) for sql, steps in plans.items() for step in steps
-                           if step.startswith("SCAN ") and not any(
+                           if step.startswith("SCAN ")
+                           and not (sql == prefetch[0] and step.startswith("SCAN wanted VIRTUAL TABLE INDEX "))
+                           and not ("json_each(a.value, '$.waiting') wait" in sql
+                                    and step.startswith("SCAN wait EXISTS VIRTUAL TABLE INDEX "))
+                           and not any(
                                step.startswith("SCAN " + alias) for alias in
                                ("requested", "found", "t VIRTUAL", "wait VIRTUAL", "newest", "(subquery-", "json_each",
                                 "readable_topics", "CONSTANT ROW")
@@ -240,10 +261,14 @@ class TeamCardMessagesCase(ReaderCase):
         # Saturate the longer preview before adding older history.
         for i in range(10):
             self.post(f"Recent {i}")
-        measure()
-        default_reads = len(statements)
-        before, cost = measure(limit=10)
-        self.assertEqual(len(statements), default_reads)
+        baselines = []
+        for scope in scopes:
+            with self.subTest(scope=scope):
+                measure(**scope)
+                default_reads = len(statements)
+                before, cost = measure(limit=10, **scope)
+                self.assertEqual(len(statements), default_reads)
+                baselines.append((scope, before, cost))
         outside = self.conversation("w2")
         # Add retained history older than the latest ten and unrelated work newer than them.
         self.sql(
@@ -260,6 +285,8 @@ class TeamCardMessagesCase(ReaderCase):
         self.sql(
             "INSERT INTO topic_waiting(topic_id,actor_id,state_ms,archived,said,ask_message_id) "
             "SELECT id,'owner',0,0,0,'outside-1' FROM topics WHERE id LIKE 'outside-topic-%'")
-        after, expanded = measure(limit=10)
-        self.assertEqual(after, before)
-        self.assertLessEqual(expanded, cost + 20, (cost, expanded))
+        for scope, before, cost in baselines:
+            with self.subTest(scope=scope):
+                after, expanded = measure(limit=10, **scope)
+                self.assertEqual(after, before)
+                self.assertLessEqual(expanded, cost + 20, (cost, expanded))

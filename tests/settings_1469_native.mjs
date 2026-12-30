@@ -40,7 +40,7 @@ async function exercise(page, origin, run) {
   };
   await page.addInitScript(({ look, operator }) => {
     localStorage.setItem('theseus-look', look);
-    if (!operator) localStorage.setItem('theseus-settings-section', 'People');
+    if (!operator) sessionStorage.setItem('theseus-settings-section', 'People');
   }, { look, operator });
   page.on('request', req => {
     if (req.url().endsWith('/api/view')) run.reads.push(req.postDataJSON().name);

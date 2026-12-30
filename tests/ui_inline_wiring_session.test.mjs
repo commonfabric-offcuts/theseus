@@ -78,6 +78,10 @@ test('the inline fixture reveals an offscreen card through real window and scrol
   const geometryTolerance = .5;
   for (const scroller of [false, true]) {
     const f = fixture(), host = f.get('messages'), card = f.document.createElement('article');
+    const panes = f.runObservation("__pageModules['pane-keys.mjs']");
+    assert.equal(typeof panes.visibleInViewport, 'function');
+    assert.equal(f.runObservation('visibleInViewport'), panes.visibleInViewport);
+    assert.equal(Object.hasOwn(panes, 'returnShown'), false);
     host.append(card); card.box = { top: 950, bottom: 990, height: 40 };
     host.box = { top: 0, bottom: 600, height: 600 };
     const area = scroller ? host : f.document.documentElement;

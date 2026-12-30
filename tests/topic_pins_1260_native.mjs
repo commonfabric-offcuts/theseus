@@ -52,7 +52,7 @@ try {
         colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce' });
       await context.addInitScript(({ look, instance, actor }) => {
         localStorage.setItem('theseus-look', look);
-        localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
+        sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
         window.pinReadChecks = [];
         window.pinRequests = new Set();
         const fetchRead = window.fetch;

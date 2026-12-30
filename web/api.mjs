@@ -230,7 +230,7 @@ export function readSubject(name) {
 // These labels do not opt a view into displayRead's automatic retries.
 const refreshLabels = {
   people: 'People', person: 'this person’s page', person_shared: 'shared items',
-  topic_pins: 'pinned messages', rail_pins: 'pinned rows', wakes: 'agent wakes', topic_pulse: 'this topic’s activity',
+  topic_pins: 'pinned messages', wakes: 'agent wakes', topic_pulse: 'this topic’s activity',
   outcome_pulse: 'this outcome’s activity', pipeline_item: 'this item', pipeline_row: 'the pipeline',
   outline_star_pages: 'your stars', conversation: 'the conversation', topic_dossier_counts: 'the feed',
   topic_membership: 'this topic', topic_author_history: 'the message history', source_topics: 'the topics',
@@ -482,7 +482,7 @@ const openingBackgroundViews = new Set([
   'outcome_light', 'workspace_members', 'pipeline', 'topic_open_dossiers', 'topic_open_dossiers_by_tag',
   'workspace_counts', 'workspace_topics', 'outline_star_pages', 'topic_dossier_counts', 'dossier_topic_tags',
   'people', 'capabilities', 'coming_up', 'for_you', 'colors', 'topic_pulse', 'topic_links',
-  'topic_pins', 'rail_pins', 'topic_unread', 'wakes', 'stars', 'dossier_moves', 'message_acts',
+  'topic_pins', 'topic_unread', 'wakes', 'stars', 'dossier_moves', 'message_acts',
 ]);
 
 export class Api {
@@ -771,9 +771,15 @@ export class Api {
     const repeatDraft = saved.kind === 'draft.save' && saved.args?.source_ref?.kind === 'message' &&
       saved.expected?.draft_revision > 0 && typeof saved.args.body === 'string' && saved.args.body.trim() &&
       !saved.args.attachments?.length && !('for_actor' in saved);
-    const send = () => this.retryBusy(() => repeatDraft && this.live
-      ? this.saveDraft(saved, options) : this.request('/api/command', saved, options), options?.signal, options?.timing,
-      { current: options?.whileBusy, bounded: options?.boundedBusy });
+    const dispatch = () => repeatDraft && this.live
+      ? this.saveDraft(saved, options) : this.request('/api/command', saved, options);
+    // The Notebook journal has already spent its one automatic retry.
+    // Let CommandChecks look up a lost reply, but suppress both the busy
+    // loop and the transport's own replay after a reconnect.
+    const send = saved.kind === 'memory.revise' && options?.notebookSave === 'reload'
+      ? () => this.request('/api/command', saved, { ...options, journaledSend: true })
+      : () => this.retryBusy(dispatch, options?.signal, options?.timing,
+        { current: options?.whileBusy, bounded: options?.boundedBusy });
     const result = changesContent && !options?.journaledSend && this.commandChecks ? this.commandChecks.run(saved, send, options) : send();
     return result.finally(() => { if (changesContent) this.invalidateViews(); });
   }
