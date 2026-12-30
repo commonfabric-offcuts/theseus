@@ -6,10 +6,11 @@ Moving between topics, Conversations, outcomes and Outcomes home does not load
 the page again: the outline stays the same element, and the page's main content
 changes. Outcomes keep their visible side rail. Outcomes home keeps its current
 full-main list and hidden rail, retaining that outline for the next move.
-Pipeline and Health still load as before. The Outcomes home lists the outcomes with no
-heading of its own above them; a press on one, or Return on its row, opens its
-Conversation, and one with no Conversation yet opens its page (`outcome_rail_native.mjs`,
-"rail on the Outcomes home a press on an outcome opens its Conversation …").
+Pipeline and Health still load as before. Outcomes home lists the outcomes
+without a separate heading. Press an outcome’s name to open its page, even
+when it has a Conversation. Return does the same on a quiet row. If a row
+has an unread badge, pressing the badge or using Return on the row takes
+you to the oldest unread message.
 
 The code: `web/in-place-navigation.mjs` (the shell that keeps the rails across
 moves), `web/outline-rail.mjs` (left), `web/things-rail.mjs` (right),
@@ -712,11 +713,13 @@ with new messages in Build topics), "Pipeline & pages" goes to a line of its
 own, inside the screen. At 320, 375 and 390px, with a count of one or two
 digits on either, nothing in the header runs past the page's edge, in Chrome's
 engine and Safari's. While it is open the page and the outline
-under it take no keys, focus or presses, as under the outline's drawer. Its
-arrows open and fold as the outline's do, without ⌘: → opens a folded
-section or goes to its first row, ← folds an open one or goes from a row to
-its section, and ← on a folded section goes back to the messages, closing
-the rail first where it is open over the page.
+under it take no keys, focus or presses, as under the outline's drawer.
+Press a heading’s chevron to fold or open a section, or use Return when
+the chevron has the keyboard focus ring. → opens a folded section or
+moves through the heading’s controls to its first row. Plain ← from the
+heading goes straight to the messages, even when the section is open.
+It closes the rail first when the rail overlays the page. With nothing
+outlined, Return opens New message on the same page.
 
 Archiving a dossier from the feed uses a short flight into its replica in
 the visible right rail. A swipe starts that flight from the released tab.
