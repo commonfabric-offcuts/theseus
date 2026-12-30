@@ -78,7 +78,7 @@ function observeSend(button, { text, sourceId }) {
       const details = [...card.querySelectorAll('.pending-send-state,.pending-send-reason,.pending-send-check')]
         .filter(node => node.getClientRects().length && node.textContent);
       frames.push({
-        count: cards.length, side: card.dataset.chatBubble, surfaces: surfaces.length,
+        atMs: performance.now(), count: cards.length, side: card.dataset.chatBubble, surfaces: surfaces.length,
         same: card === first.card && surface === first.surface && words && words === first.words,
         pending: card.hasAttribute('data-pending-send'), id: card.dataset.id,
         run: card.dataset.chatRun, byline: Boolean(author?.getClientRects().length),
@@ -320,7 +320,9 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
       }), 'pending bubble above the kept composer');
       await settle();
       await shot(refused ? 'before-refusal' : 'pending');
-      if (keyboard && await local.evaluate(el => el.previousElementSibling?.matches('.reply-echo'))) {
+      if (keyboard) {
+        assert.ok(await local.evaluate(el => el.previousElementSibling?.matches('.reply-echo')),
+          'the pending parent link exists before keyboard navigation');
         await local.focus();
         // WebKit includes buttons in keyboard navigation with Option-Tab.
         report.reverseKey = engine === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab';
@@ -337,10 +339,14 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
         await page.locator('#messages .stack-replies > .message-card[data-id] > .message-preview').filter({ hasText: words }).waitFor();
         await local.waitFor({ state: 'detached' });
       }
+      // Keep recording past the receipt paint and any late source fold.
+      const observedAt = await page.evaluate(() => performance.now());
+      await page.waitForFunction(start => performance.now() - start >= 400, observedAt);
       await settle();
       await shot(refused ? 'refused' : 'sent');
       const frames = await page.evaluate(() => window.finishPendingTrace());
-      report.attempts.push({ refused, frames });
+      report.attempts.push({ refused, observedAt, frames });
+      assert.ok(frames.at(-3)?.atMs >= observedAt + 400, 'recorded two further frames after 400 ms');
       checkTrace(frames, refused, prior, phone);
       if (keyboard) {
         report.focusAfter = await page.evaluate(() => document.activeElement?.className);
