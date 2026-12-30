@@ -262,7 +262,8 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
         document.querySelector('#reader-title').textContent === 'Image Notebook' &&
         document.querySelector('#source-body').textContent.includes('Notebook passage to quote.')`), 'the seeded Notebook revision is open');
       expect((await style('.reading-pane')).background===neutral[theme],theme+': a Notebook page is read on the neutral page');
-      assert.match(await p.evaluate(`document.querySelector('#reader-origin').textContent`),/Notebook · revision/,'Notebook provenance intact');
+      assert.match(await p.evaluate("document.querySelector('#reader-origin').textContent"),
+        new RegExp(`Notebook · revision ${notebook.source_ref.revision}(?!\\d)`), 'the requested Notebook revision is shown');
       await p.point('#reader-close');
       await until(()=>p.evaluate('!document.querySelector("#reader").open'),'Notebook Reader closed');
       await p.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
