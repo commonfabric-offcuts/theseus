@@ -5,14 +5,15 @@ Knowledge tab. On the outcome page, look beside Topics on wide screens or
 open the Notebook tab on narrower screens. An ordinary topic's Knowledge
 tab shows only that topic's Notebook pages.
 
-A page icon shows Cards or Text according to the last view used for that
-page in this browser, per instance and person. New and never-opened pages
-default to Text. A link that specifies a view or a particular card takes
-precedence.
-This preference changes no page revision or Draft mark. A page someone has read
-and that has been revised since is marked changed for them, the way a topic
-with unread messages carries a count, until they open it again, and opening
-it then shows what changed since the revision they last read.
+In the outcome's Notebook list, each page icon shows **Cards** or **Text**
+according to the last view you used for that page in this browser. The
+preference is specific to your account and instance. Pages you have never opened
+default to Text. A link to a specific view or card takes precedence. Changing views
+leaves the page revision and Draft mark alone.
+
+When you open a page revised since you last read it, you can see what
+changed. The outcome's Notebook list shows the number of new revisions.
+Knowledge tiles show a page excerpt without a revision count.
 
 ## Core
 
@@ -125,10 +126,10 @@ offers a revision made since (Open revision N).
 
 ## The changed light
 
-A page the reader read before and that was revised since wears the number
-of its new revisions on the right rail and on the outcome's page, in the same badge a topic's unread
-count wears, and screen readers hear ", changed since you read it, N new
-revisions". A page never read, or read as it stands, wears nothing.
+On the outcome page, a badge beside a Notebook title counts the revisions
+since you last read the page. The accessible name includes that count.
+Pages you have never read and pages you have read at their current revision
+have no badge.
 
 Showing a page, in the composer over the feed or in the Reader, reads it once
 the person can see it, as a message counts as read only then: the page sends
@@ -146,18 +147,15 @@ page keeps its light until it is opened again.
 
 ## A topic's own Notebook
 
-A topic's own Notebook, in the topic beside its messages, wears the same
-light on each page's card, with the same words for screen readers. A
-revision reaches the card through the topic's own changes. A read is the
-reader's own change, not the topic's, so after every commit the live feed
-names the page reads the reader's read state of the loaded pages again
-(`memory_items` from the start of the Notebook through the last page
-loaded, never past it); a page read here or on another device loses its
-light. An answer older than the one shown, at the same revision, never
-relights a page read since. As with the person's marks, a topic they can
-no longer read is not read again, so its refusal never fills the page's
-status at each commit, and while the runtime has changed the read waits,
-owed, until the saved writing is reviewed.
+In a topic's Knowledge tab, opening a Notebook page uses the same read
+history. Its tile shows the page title and an excerpt. Open the page to
+see changes since your last read.
+
+The live feed refreshes read state for loaded pages with `memory_items`
+after a commit. A read belongs to the reader, so the refresh also picks
+up reads on another device. An older response cannot undo a newer read
+at the same revision. Refreshes stop if the reader loses access to the
+topic and pause for review of saved writing after a runtime change.
 
 ## What changed
 

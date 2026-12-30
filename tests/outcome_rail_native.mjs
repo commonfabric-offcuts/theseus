@@ -437,7 +437,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
           await until(async () => (await drawer(p)).open, at + ': "☰ Topics" opens the rail over the pipeline');
         }
         const seen = await top(p);
-        assert.ok(seen.rail.includes('outcomes-home'), at + ': back to Outcomes');
+        assert.deepEqual(seen.rail.slice(0, 4), ['brand', 'outcomes-home', 'pipeline-navigation', 'topic-navigation'],
+          at + ': the logo, Outcomes, current Pipeline and topic list are visible in order');
         const row = await until(() => p.evaluate(`(() => {
           const matches = document.querySelectorAll('${selector}'), a = matches[0];
           if (!a?.checkVisibility()) return false;
@@ -996,10 +997,16 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await p.evaluate(`document.querySelector('${byKind}').scrollIntoView({ block: 'center', behavior: 'instant' })`);
     await p.point(byKind);
     const addresses = page => page.evaluate(`[...document.querySelectorAll('${railShelf} #knowledge-grid a[data-outcome-link]')]
-      .map(a => ({ url: a.dataset.outcomeLink, href: a.getAttribute('href'), name: a.getAttribute('aria-label'),
-        source: a.linkRecord?.shared, shown: a.checkVisibility() }))`);
+      .map(a => {
+        const title = a.querySelector('.topic-pin-title');
+        return { url: a.dataset.outcomeLink, href: a.getAttribute('href'), label: a.getAttribute('aria-label'),
+          title: title?.checkVisibility({ visibilityProperty: true }) && title.textContent,
+          source: a.linkRecord?.shared, shown: a.checkVisibility() };
+      })`);
     await until(() => p.evaluate(`document.querySelector('${byKind}').getAttribute('aria-pressed') === 'true'`),
       'links grouped by kind');
+    await until(() => p.evaluate(`document.querySelector('${railShelf} #knowledge-grid')
+      .getAnimations({ subtree: true }).length === 0`), 'the grouped tiles have settled');
     const rows = await until(async () => {
       const all = await addresses(p);
       return [pr, preview].every(url => all.some(a => a.url === url && a.shown)) && all;
@@ -1007,9 +1014,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     for (const [kind, url, name] of [['PR', pr, 'Sort species by common name'], ['PREVIEW', preview, 'bench.example.ts.net:5192/preview/species']]) {
       const matching = rows.filter(a => a.url === url);
       assert.equal(matching.length, 1, url);
-      const [{ href, name: label, source }] = matching;
-      assert.deepEqual([href, label, source.kind, source.url, source.message_id, source.topic_first],
-        [url, name, kind, url, message, true], 'original URL, visible label and source for ' + kind);
+      const [{ href, label, title, source }] = matching;
+      assert.deepEqual([href, label, title, source.kind, source.url, source.message_id, source.topic_first],
+        [url, name, name, kind, url, message, true], 'original URL, visible label and source for ' + kind);
     }
     await shot(p, 'rail-things-topic');
     assert.deepEqual(p.errors, []); await p.close();
