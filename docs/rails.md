@@ -713,10 +713,12 @@ with new messages in Build topics), "Pipeline & pages" goes to a line of its
 own, inside the screen. At 320, 375 and 390px, with a count of one or two
 digits on either, nothing in the header runs past the page's edge, in Chrome's
 engine and Safari's. While it is open the page and the outline
-under it take no keys, focus or presses, as under the outline's drawer. Press a heading’s chevron
-or use Return there to fold or open a section. → opens a folded section or
-moves to its first row. Plain ← goes straight to the messages, even from an
-open section. It closes the rail first when the rail overlays the page.
+under it take no keys, focus or presses, as under the outline's drawer.
+Press a heading’s chevron to fold or open a section, or use Return when
+the chevron has the keyboard focus ring. → opens a folded section or
+moves through the heading’s controls to its first row. Plain ← from the
+heading goes straight to the messages, even when the section is open.
+It closes the rail first when the rail overlays the page.
 
 Archiving a dossier from the feed uses a short flight into its replica in
 the visible right rail. A swipe starts that flight from the released tab.

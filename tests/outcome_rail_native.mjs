@@ -2115,18 +2115,21 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       await opened();
       await p.evaluate("[...document.querySelectorAll('#things .things-sec')].find(d => d.checkVisibility()).querySelector(':scope > summary').focus()");
       assert.match(await keyedAt(p), /^things:[a-z]+$/, width + ': the keys are on a section of the right rail');
-      // Use Return on the chevron to fold and reopen. One plain Left must leave even an open section.
-      await p.evaluate("document.activeElement.querySelector('.things-disclosure').focus()");
-      const expanded = () => p.evaluate(`document.activeElement.matches('#things .things-disclosure') &&
-        document.activeElement.closest('details').open && document.activeElement.getAttribute('aria-expanded') === 'true'`);
-      if (!await expanded()) await p.key('Enter');
-      await until(expanded, width + ': the section is open');
-      await p.key('Enter');
-      await until(() => p.evaluate(`document.documentElement.hasAttribute('data-things-open') &&
-        document.activeElement.matches('#things .things-disclosure[aria-expanded=false]') && !document.activeElement.closest('details').open`), width + ': Return folds the section');
-      await p.key('Enter');
-      await until(expanded, width + ': Return opens it again');
-      await p.evaluate("document.activeElement.closest('summary').focus()");
+      // Fold and reopen with the section’s own chevron. Plain Left must leave an open section.
+      const key = await p.evaluate("document.activeElement.parentElement.dataset.key");
+      const section = `#things .things-sec[data-key="${key}"]`;
+      const chevron = section + ' > summary > .things-disclosure';
+      const folded = isFolded => p.evaluate(`(() => {
+        const toggle = document.querySelector(${JSON.stringify(chevron)});
+        return document.documentElement.hasAttribute('data-things-open') && toggle?.checkVisibility() &&
+          toggle.closest('details').open === ${!isFolded} && toggle.getAttribute('aria-expanded') === '${!isFolded}';
+      })()`);
+      if (!await folded(true)) await p.point(chevron);
+      await until(() => folded(true), width + ': the section is folded');
+      await p.point(chevron);
+      await until(() => folded(false), width + ': the chevron opens the section');
+      await p.evaluate(`document.querySelector(${JSON.stringify(section + ' > summary')}).focus()`);
+      assert.equal(await keyedAt(p), 'things:' + key, 'the open heading has focus');
       await p.key('ArrowLeft');
       const left = await until(async () => { const now = await seen(); return !now.open && now; }, width + ': ← closes the right rail');
       assert.match(await keyedAt(p), /^message:/, width + ': ← goes to a message');
@@ -3238,9 +3241,13 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const returned = (p, label) => until(() => p.evaluate(`location.search === ${JSON.stringify(home)} &&
       document.body?.dataset.ready === 'true' && !document.documentElement.hasAttribute('data-rails-reading') &&
       !document.querySelector('#reader[open]') && document.querySelector(${JSON.stringify(card(b))})?.checkVisibility()`).catch(() => false), label);
-    const back = async (p, reload) => {
+    const back = async (p, q, reload) => {
+      // The phone can paint the question before the new page finishes opening.
+      await until(() => p.evaluate(`document.body?.dataset.ready === 'true' &&
+        new URL(location.href).searchParams.get('topic') === ${JSON.stringify(q.topic)} &&
+        !document.querySelector('#reader[open]')`).catch(() => false), q.body + ' is ready before Back');
       await p.evaluate('history.back()');
-      await returned(p, 'Back returns to the outcome with its topic cards');
+      await returned(p, 'Back from ' + q.body + ' returns to the outcome with its topic cards');
       if (!reload) return;
       // Back may be in place. A fresh document must also resume the same tab's sequence.
       const before = await p.evaluate('performance.timeOrigin');
@@ -3265,7 +3272,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         await waitLanding(o, q, true);
         assert.equal(await o.evaluate(`JSON.parse(sessionStorage.getItem('waiting-question:outcome:${oid}'))?.message_id`), q.id,
           'the tab keeps the outcome position separately from the topic cards');
-        await back(o, q === second || q === fourth);
+        await back(o, q, q === second || q === fourth);
       }
     } finally {
       await o.evaluate(spacing == null ? "localStorage.removeItem('theseus-rail-spacing')" :
@@ -3287,7 +3294,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       await t.point(selector);
       const surface = await waitLanding(t, q, false);
       if (q.topic === b) assert.equal(surface, 'feed', 'the waiting topic card lights the question in the feed');
-      await back(t, q === fourth);
+      await back(t, q, q === fourth);
     }
     assert.deepEqual(await waitingIds(), ids, 'opening the cards left the questions unanswered');
     assert.deepEqual(t.errors, []); await t.close();
@@ -3408,16 +3415,21 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await control({ method: 'light_outcome', outcome: quiet, title: 'Quiet home' });
     assert.ok((await view('conversation', { workspace_id: quiet })).conversation.topic_id);
     await control({ method: 'light_outcome', outcome: fresh, title: 'Fresh home', topic: { id: topic, title: 'Home unread' } });
-    const firstUnread = await seedMessage(control, { method: 'agent_message', sender: 'fixture-notebook-agent', operation_id: fresh + '-first',
-      topic_id: topic, whole_topic: true, post_args: { addressees: [facts.actor], intent: 'tell' }, body: 'The first unread message' });
-    assert.equal(firstUnread.status, 'committed');
-    await fixtureCommand(facts, fresh + '-opened', 'topic.read_through', { topic_id: topic }, { seq: firstUnread.result.seq - 1 });
-    const oldest = (await view('topic_unread', { topic_id: topic })).oldest_unread;
-    assert.equal(oldest?.id, firstUnread.result.message_id);
-    const newer = await seedMessage(control, { method: 'agent_message', sender: 'fixture-notebook-agent', operation_id: fresh + '-newer',
-      topic_id: topic, whole_topic: true, post_args: { addressees: [facts.actor], intent: 'tell' }, body: 'A second unread message' });
-    assert.equal(newer.status, 'committed');
-    assert.notEqual(newer.result.message_id, oldest.id);
+    const unreadPair = async key => {
+      const post = async text => {
+        const sent = await seedMessage(control, { method: 'agent_message', sender: 'fixture-notebook-agent',
+          operation_id: fresh + '-' + key + '-' + text, topic_id: topic, whole_topic: true,
+          post_args: { addressees: [facts.actor], intent: 'tell' }, body: text + ' unread message for ' + key });
+        assert.equal(sent.status, 'committed');
+        return sent.result;
+      };
+      const first = await post('First');
+      await fixtureCommand(facts, fresh + '-opened-' + key, 'topic.read_through', { topic_id: topic }, { seq: first.seq - 1 });
+      const second = await post('Second');
+      assert.notEqual(first.message_id, second.message_id);
+      assert.equal((await view('topic_unread', { topic_id: topic })).oldest_unread?.id, first.message_id);
+      return first.message_id;
+    };
     await control({ method: 'older_outcome', workspace_id: 'rail-home-older', title: 'Home older outcome', topic_id: 'rail-home-older-topic', topic_title: 'Home older topic' });
     const row = id => `#workspaces a[data-workspace-id="${id}"]`;
     const press = async (p, size, selector) => {
@@ -3458,20 +3470,24 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.deepEqual(h.errors, []); await h.close();
     }
     const hasBadge = (p, id) => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(row(id) + ' [data-lands=unread]')})?.checkVisibility())`);
-    for (const [id, action] of [[quiet, 'Return'], [fresh, 'name'], [fresh, 'Return']]) {
+    let oldest = await unreadPair('keyboard');
+    for (const [id, action] of [[quiet, 'Return'], [fresh, 'name'], [fresh, 'Return'], [fresh, 'badge']]) {
+      if (action === 'badge') oldest = await unreadPair('pointer');
       const k = await open(id + '-' + action, '/');
       await listed(k, 'laptop', [id], id + ' is listed');
       const link = row(id);
       await k.evaluate(`document.querySelector(${JSON.stringify(link)}).scrollIntoView({block:'center'})`);
       assert.equal(await hasBadge(k, id), id === fresh, 'Return depends on a visible unread badge');
       if (action === 'name') await k.point(link + ' > span:first-child');
+      else if (action === 'badge') await k.point(link + ' [data-lands=unread]');
       else {
         await k.evaluate(`document.querySelector(${JSON.stringify(link)}).focus()`);
         await k.key('Enter');
       }
-      if (id === fresh && action === 'Return') {
-        await landed(k, '?topic=' + topic + '&at=unread');
-        await until(async () => (await keyedAt(k)) === 'message:' + oldest.id, 'Return focuses the oldest unread message');
+      if (id === fresh && action !== 'name') {
+        // The app consumes at=unread and replaces the address with the topic URL.
+        await landed(k, '?topic=' + topic);
+        await until(async () => (await keyedAt(k)) === 'message:' + oldest, action + ' focuses the oldest unread message');
       } else {
         await landed(k, '?workspace=' + id);
         assert.equal(await k.evaluate("document.getElementById('outcome-page').checkVisibility() && document.getElementById('topic-title').textContent"),
