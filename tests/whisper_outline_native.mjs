@@ -360,7 +360,7 @@ async function withMutant(run, old, replacement, restart, expected = /704 frame:
     assert.equal(await readFile(cssFile, 'utf8'), changed, 'mutation actually applied');
     await restart();
     console.log('item 704 MUTANT applied', digest(original), digest(changed), old);
-    await assert.rejects(() => run('mutant-' + digest(changed).slice(0, 8)), expected, 'the native frame assertion kills this mutation');
+    await assert.rejects(() => run('mutant-' + digest(changed).slice(0, 8)), expected);
     console.log('item 704 MUTANT killed');
   } finally {
     await writeFile(cssFile, original);
@@ -422,7 +422,8 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
     const run = async (phase, devices = widths, schemes = themes) => {
       const errors = [];
       for (const device of devices) for (const theme of schemes) {
-        const topic = `outline704-${engine}-${state}-${device}-${theme}-${phase}`;
+        // Leave room for operation suffixes on the fresh mutant and restored fixtures.
+        const topic = 'outline704-' + digest([engine, state, device, theme, phase].join('/')).slice(0, 20);
         const ids = await h.seed(topic, [
           ['public', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Public words keep their normal frame.' }],
           ['alone', { sender: 'person', whisper: true, addressees: ['aim-core'], body: 'Private standalone words.' }],
@@ -457,10 +458,14 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
           const target = state.includes('header') ? card(id) + ' > .stack-head .stack-who'
             : state.includes('folded') ? card(id) + ' > .message-folded > .folded-author' : h.words(id);
           await h.centre(p, target);
-          if (selected) {
-            // Keyboard selection draws the extra dashed focus stroke on a
-            // compact dossier. A pointer leaves only its privacy edge.
-            if (state.includes('folded') || state.includes('header')) {
+          const headerFocus = () => p.evaluate(`document.activeElement.matches(${q(root + ' > .stack-toggle:focus-visible')})`);
+          if (selected && state.includes('header')) {
+            // A closed dossier's keyboard stop is its chevron, not its hidden source card.
+            await p.key('Tab');
+            await p.evaluate(`document.querySelector(${q(root + ' > .stack-toggle')}).focus({preventScroll:true})`);
+            await until(headerFocus, '704 the whisper chevron has keyboard focus');
+          } else if (selected) {
+            if (state.includes('folded')) {
               await p.key('ArrowDown');
               for (let n = 0; n < 12 && !(await h.lit(p)).includes(id); n++) await p.key('ArrowDown');
             } else if (mobile) await h.tap(p, target); else await p.point(target, 'move');
@@ -471,7 +476,10 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
             await p.point(h.words(ids.public), 'move');
             await h.centre(p, target);
           }
-          await p.evaluate(`Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished)).then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))`);
+          // Moving away may cancel the hover transition. Wait for the remaining finite animations.
+          await p.evaluate(`Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity)
+            .map(a => a.finished.catch(error => { if (error.name !== 'AbortError' || a.playState !== 'idle') throw error; })))
+            .then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))`);
           const selector = state.includes('header') ? root : card(id);
           const f = await p.evaluate(frameExpression(selector));
           const header = state.includes('header') ? await p.evaluate(frameExpression(card(id) + ' > .stack-head')) : null;
@@ -483,7 +491,8 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
               assert.ok(noSolidRim(tabShadow), '704 frame: no nested solid tab rectangle');
               holdsFrame(f, selected, false); holdsFrame(header, selected, false);
             } else holdsFrame(f, selected);
-            assert.equal((await h.lit(p)).includes(id), selected, 'the fixture exercises the named selection state');
+            if (header) assert.equal(await headerFocus(), selected, 'the chevron has the named keyboard focus state');
+            assert.equal((await h.lit(p)).includes(id), selected && !header, 'the fixture exercises the named card light state');
             const ordinary = await p.evaluate(frameExpression(card(ids.public)));
             assert.ok(ordinary.border.every(([style]) => style !== 'dashed'), 'public cards do not become whispers');
             assert.ok(!await p.evaluate('document.querySelector("#reader").open'), 'selection opens no composer');

@@ -1864,59 +1864,70 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         ['old', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'An older message, read already.', read: true }],
         ['talk', { sender: 'aim-ux', join: true, addressees: ['aim-core'], body: 'aim-ux to aim-core only: talk between agents.' }],
         ['fresh', { sender: 'aim-core', addressees: [facts.actor], body: 'A new message, not read yet.' }]]);
-      const p = await open('reading-look-' + device, device, topic, ids.fresh);
-      // Use this card's own palette. A stack supplies its own --read-card.
-      const look = id => p.evaluate(`(() => {
-        const c = document.querySelector(${JSON.stringify(card(id))});
-        const probe = document.createElement('span');
-        probe.style.backgroundColor = 'color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card))';
-        c.append(probe);
-        const mixed = getComputedStyle(probe).backgroundColor;
-        probe.style.backgroundColor = 'color-mix(in srgb,var(--agent-card) 0%,var(--read-card))';
-        const plain = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        return { read: c.hasAttribute('data-read'), fill: getComputedStyle(c).backgroundColor, mixed, plain,
-          person: c.classList.contains('person-card'), agent: c.classList.contains('agent-card') };
-      })()`);
-      if (device === 'laptop') await away(p);
-      const said = await look(ids.said), old = await look(ids.old), fresh = await look(ids.fresh);
-      assert.deepEqual([said.person, old.agent, fresh.agent], [true, true, true], device + ': one person and two agent cards');
-      assert.deepEqual([said.read, old.read, fresh.read], [true, true, false], device + ': read, and not read, as the topic opened');
-      assert.notEqual(said.mixed, said.plain, device + ': the person tint is visible over the quiet fill');
-      assert.notEqual(old.mixed, old.plain, device + ': the agent tint is visible over the quiet fill');
-      assert.equal(said.fill, said.mixed, device + ': another person’s read card keeps a share of their tint');
-      assert.equal(old.fill, old.mixed, device + ': a read agent card mixes its tint with the read fill');
-      assert.notEqual(fresh.fill, fresh.mixed, device + ': the unread card keeps its full tint');
-      // The quiet line keeps its text opaque. A press wakes the frame for the visit.
-      const line = entry(ids.talk) + ' > .fold-line';
-      const talk = () => p.evaluate(`(() => {
-        const row = document.querySelector(${JSON.stringify(line)}), fold = row.parentElement;
-        const message = fold.querySelector('.message-card');
-        return { talk: fold.dataset.talk, woken: 'woken' in fold, expanded: row.getAttribute('aria-expanded'),
-          opacity: getComputedStyle(row).opacity, visible: Boolean(message.getClientRects().length),
-          strength: Number(getComputedStyle(message).getPropertyValue('--talk-frame-opacity')) };
-      })()`);
-      await centre(p, line);
-      if (device === 'laptop') await away(p);
-      await becomes(talk, { talk: 'agents', woken: false, expanded: 'false', opacity: '1', visible: false, strength: .62 },
-        device + ': talk between agents starts on one quiet line with full-strength text');
-      await shot(p, 'reading-look-' + device);
-      await press(p, device, line);
-      await until(async () => (await talk()).woken, device + ': pressed, it wakes');
-      await p.evaluate('document.activeElement?.blur()');
-      if (device === 'laptop') await away(p);
-      await becomes(talk, { talk: 'agents', woken: true, expanded: 'true', opacity: '1', visible: true, strength: 1 },
-        device + ': the agent card stays awake after the press');
-      assert.equal((await look(ids.fresh)).read, false, device + ': the new card still reads as unread');
-      await openCardReader(p, device, ids.fresh, 'A new message');
-      await closeReader(p, device);
-      if (device === 'laptop') await away(p);
-      assert.ok(!(await lit(p)).includes(ids.talk), device + ': the agent line is no longer lit');
-      await until(async () => (await talk()).strength === 1, device + ': agent talk remains awake when the light moves');
-      await until(async () => (await look(ids.fresh)).read, device + ': opened, it reads as read');
-      assert.equal((await look(ids.fresh)).fill, fresh.mixed, device + ': on the mixed read fill');
-      assert.deepEqual(p.errors, []);
-      await p.close();
+      // People have no palette class until this reader chooses a color for them.
+      const actor_id = 'fixture-other-person';
+      const prior = (await view('colors', { limit: 100 })).items.find(item => item.actor_id === actor_id);
+      const choose = (name, color, color_revision) => fixtureCommand(facts, topic + name, 'color.set', { actor_id }, { color }, { color_revision });
+      const chosen = await choose('-tint', 'rose', prior?.color_revision ?? 0);
+      let p;
+      try {
+        p = await open('reading-look-' + device, device, topic, ids.fresh);
+        // Use this card's own palette. A stack supplies its own --read-card.
+        const look = id => p.evaluate(`(() => {
+          const c = document.querySelector(${JSON.stringify(card(id))});
+          const probe = document.createElement('span');
+          probe.style.backgroundColor = 'color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card))';
+          c.append(probe);
+          const mixed = getComputedStyle(probe).backgroundColor;
+          probe.style.backgroundColor = 'color-mix(in srgb,var(--agent-card) 0%,var(--read-card))';
+          const plain = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return { read: c.hasAttribute('data-read'), fill: getComputedStyle(c).backgroundColor, mixed, plain,
+            person: c.matches('.person-card.agent-rose'), agent: c.classList.contains('agent-card') };
+        })()`);
+        if (device === 'laptop') await away(p);
+        await until(async () => (await look(ids.said)).person, device + ': the chosen tint loads for the other person');
+        const said = await look(ids.said), old = await look(ids.old), fresh = await look(ids.fresh);
+        assert.deepEqual([said.person, old.agent, fresh.agent], [true, true, true], device + ': one person and two agent cards');
+        assert.deepEqual([said.read, old.read, fresh.read], [true, true, false], device + ': read, and not read, as the topic opened');
+        assert.notEqual(said.mixed, said.plain, device + ': the person tint is visible over the quiet fill');
+        assert.notEqual(old.mixed, old.plain, device + ': the agent tint is visible over the quiet fill');
+        assert.equal(said.fill, said.mixed, device + ': another person’s read card keeps a share of their tint');
+        assert.equal(old.fill, old.mixed, device + ': a read agent card mixes its tint with the read fill');
+        assert.notEqual(fresh.fill, fresh.mixed, device + ': the unread card keeps its full tint');
+        // The quiet line keeps its text opaque. A press wakes the frame for the visit.
+        const line = entry(ids.talk) + ' > .fold-line';
+        const talk = () => p.evaluate(`(() => {
+          const row = document.querySelector(${JSON.stringify(line)}), fold = row.parentElement;
+          const message = fold.querySelector('.message-card');
+          return { talk: fold.dataset.talk, woken: 'woken' in fold, expanded: row.getAttribute('aria-expanded'),
+            opacity: getComputedStyle(row).opacity, visible: Boolean(message.getClientRects().length),
+            strength: Number(getComputedStyle(message).getPropertyValue('--talk-frame-opacity')) };
+        })()`);
+        await centre(p, line);
+        if (device === 'laptop') await away(p);
+        await becomes(talk, { talk: 'agents', woken: false, expanded: 'false', opacity: '1', visible: false, strength: .62 },
+          device + ': talk between agents starts on one quiet line with full-strength text');
+        await shot(p, 'reading-look-' + device);
+        await press(p, device, line);
+        await until(async () => (await talk()).woken, device + ': pressed, it wakes');
+        await p.evaluate('document.activeElement?.blur()');
+        if (device === 'laptop') await away(p);
+        await becomes(talk, { talk: 'agents', woken: true, expanded: 'true', opacity: '1', visible: true, strength: 1 },
+          device + ': the agent card stays awake after the press');
+        assert.equal((await look(ids.fresh)).read, false, device + ': the new card still reads as unread');
+        await openCardReader(p, device, ids.fresh, 'A new message');
+        await closeReader(p, device);
+        if (device === 'laptop') await away(p);
+        assert.ok(!(await lit(p)).includes(ids.talk), device + ': the agent line is no longer lit');
+        await until(async () => (await talk()).strength === 1, device + ': agent talk remains awake when the light moves');
+        await until(async () => (await look(ids.fresh)).read, device + ': opened, it reads as read');
+        assert.equal((await look(ids.fresh)).fill, fresh.mixed, device + ': on the mixed read fill');
+        assert.deepEqual(p.errors, []);
+      } finally {
+        await choose('-restore', prior?.color ?? null, chosen.color_revision);
+        await p?.close();
+      }
     }
   });
 
@@ -2170,7 +2181,9 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           dot: s.dataset.save === 'saved' && a.width > 0 && a.height > 0 && visible(sign) && visible(dot) &&
             !['none', 'normal'].includes(dot.content) && parseFloat(dot.width) > 0 && parseFloat(dot.height) > 0 &&
             !['transparent', 'rgba(0, 0, 0, 0)'].includes(dot.backgroundColor),
-          quiet: sign.overflowX === 'hidden' && s.scrollWidth > s.clientWidth && a.width <= parseFloat(sign.fontSize) * 2,
+          // An inline flex box can clip the text inside its anonymous flex item.
+          quiet: sign.overflowX === 'hidden' && a.width <= parseFloat(sign.fontSize) * 1.4,
+          geometry: [sign.overflowX, a.width, sign.fontSize, s.scrollWidth, s.clientWidth],
           time: t.textContent, ms, expected: day(at) === day(now) ? hours : 'Yesterday ' + hours,
           line: b.width > 0 && b.height > 0 && b.top < a.bottom && a.top < b.bottom && b.left >= a.right - 1,
           shown: visible(getComputedStyle(t))
@@ -2190,7 +2203,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         assert.equal(shown.time, shown.expected, `${device} ${where}: the time reads as the page's times do`);
         assert.match(shown.time, /^(Yesterday )?\d{1,2}:\d{2} [AP]M$/, `${device} ${where}: a readable time`);
         assert.deepEqual([shown.live, shown.dot, shown.quiet, shown.after, shown.shown], ['status', true, true, true, false],
-          `${device} ${where}: a visible saved dot has a live status and a quiet timestamp`);
+          `${device} ${where}: a visible saved dot has a live status and a quiet timestamp ${JSON.stringify(shown)}`);
         if (device === 'laptop') {
           await p.point(status, 'move');
           await until(async () => {
@@ -3863,10 +3876,15 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           .filter(entry => entry.getClientRects().length > 0)
           .map(entry => [replyNames.get(entry.dataset.id), entry.dataset.folded === 'true']);
         const toggle = section.querySelector(':scope > .stack-toggle');
-        return { root: root?.dataset.id, other: independent?.dataset.id, visible, fold: section.dataset.fold,
+        const preview = section.querySelector('.stack-record-preview:not([hidden])');
+        const latest = preview?.getClientRects().length
+          ? [replyNames.get(preview.dataset.messageId), preview.dataset.unread, preview.querySelector('.folded-words').textContent] : null;
+        return { root: root?.dataset.id, other: independent?.dataset.id, visible, latest, fold: section.dataset.fold,
           expanded: toggle?.getAttribute('aria-expanded'), aboveOther: Boolean(section.compareDocumentPosition(singleton) & Node.DOCUMENT_POSITION_FOLLOWING) };
       })()`);
-      const folded = { root: ids.root, other: ids.other, visible: [['two', true], ['three', false], ['four', false]], fold: 'folded', expanded: 'false', aboveOther: true };
+      // The unread reply stays whole. The closed Record previews the newest hidden message.
+      const folded = { root: ids.root, other: ids.other, visible: [['three', false]], latest: ['four', 'false', 'Reply four, the newest.'],
+        fold: 'folded', expanded: 'false', aboveOther: true };
       await becomes(stack, folded, device + ': the saved fold retains the unread and newest replies and stands above the distinct singleton');
       await shot(p, 'reading-stack-' + device);
       await centre(p, line);
@@ -3879,7 +3897,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         await centre(p, earlier);
         await press(p, device, earlier);
       }
-      await becomes(stack, { ...folded, visible: [['one', false], ['two', false], ['three', false], ['four', false]], expanded: 'true', fold: 'open' },
+      await becomes(stack, { ...folded, latest: null, visible: [['one', false], ['two', false], ['three', false], ['four', false]], expanded: 'true', fold: 'open' },
         device + ': every reply shows in order, with the independent message outside the stack');
       await until(async () => (await position()).level === 'open', device + ': Core records the open choice');
       await centre(p, line);

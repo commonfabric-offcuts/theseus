@@ -2424,8 +2424,8 @@
    "break": [
     [
      "web/stack-order.mjs",
-     "          kept(item) || newReply(item) || stack.branches?.has(item.id)));",
-     "          stack.branches?.has(item.id)));"
+     "      ? record || newReply(item) || reading(item) || peeked(item)",
+     "      ? record || reading(item) || peeked(item)"
     ]
    ],
    "check": {
