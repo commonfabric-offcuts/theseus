@@ -8,15 +8,15 @@ test('1163 a dossier count and Return use its oldest unread through the existing
   assert.ok(badge); assert.equal(badge.textContent, '2');
   assert.equal(badge.getAttribute('aria-hidden'), 'true');
   assert.equal(badge.getAttribute('title'), null);
-  assert.match(link.getAttribute('aria-label'), /Return shows the oldest unread message/);
+  assert.match(link.getAttribute('aria-label'), /Return shows the waiting Ask or oldest unread message/);
   assert.equal(link.tabIndex, -1); assert.equal(badge.getAttribute('tabindex'), null);
   assert.match(link.getAttribute('aria-label'), /Starred dossier: Orchard plan, 2 unread/);
   assert.equal(link.dataset.href, '?topic=topic&message=root&land=dossier');
   press1163(link); press1163(link, badge); press1163(link, link, { detail: 0 });
   assert.deepEqual(f.calls.map(c => c.target), [
-    { kind: 'topic', id: 'topic', message: 'root', land: 'dossier' },
-    { kind: 'topic', id: 'topic', message: 'oldest', land: true },
-    { kind: 'topic', id: 'topic', message: 'oldest', land: true },
+    { kind: 'topic', id: 'topic', message: 'oldest', land: true, starRoot: 'root' },
+    { kind: 'topic', id: 'topic', message: 'oldest', land: true, starRoot: 'root' },
+    { kind: 'topic', id: 'topic', message: 'oldest', land: true, starRoot: 'root' },
   ]);
   assert.deepEqual(f.calls.map(c => c.title), ['Orchard plan', 'Orchard plan', 'Orchard plan']);
 });
@@ -41,7 +41,7 @@ test('2085 a pressed dossier keeps its star, title and unchanged count while unr
   assert.equal(badge.dataset.lands, undefined);
   assert.doesNotMatch(link.getAttribute('aria-label'), /Return/);
   press1163(link, link, { detail: 0 });
-  assert.deepEqual(f.calls.map(c => c.target.message), ['after', 'after', 'root', 'root']);
+  assert.deepEqual(f.calls.map(c => c.target.message), ['after', 'after', 'after', 'root']);
   repaint({ addressed: 0 });
   assert.equal(link.querySelector('.unread-count').classList.contains('addressed'), false);
   assert.deepEqual(link.querySelectorAll('.sr-only').map(node => node.textContent), [', 1 unread']);
