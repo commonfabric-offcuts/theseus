@@ -498,6 +498,8 @@ punctuation shows it as written, and before anything else stays.
   with nothing after it, so a line like `` ```js `` inside it stays code; its
   language is kept on the block (`data-lang`). Lines ending in CR LF read as
   lines. Wide lines scroll inside the code block, beside the Copy control.
+  The desktop Copy glyph rests at 60% opacity. Hover, keyboard focus
+  and the copied check mark use full opacity.
   A clipped fence directs the reader to open the message to copy. A click
   on inline code in a reading view copies the displayed code. Where a click
   opens editing, the inline Copy button leaves editing closed. Dragging
