@@ -386,13 +386,16 @@ export class TeamInlineSetup {
   }
 
   async previewRetirement() {
-    if (!this.current() || this.writing) return;
+    if (!this.current() || this.writing || this.editor?.saving || this.warningPaint) return;
     const opener = this.stage.firstElementChild;
     opener.disabled = true;
-    this.notice.textContent = 'Checking what closes with this retirement…';
+    const checking = 'Checking what closes with this retirement…';
+    this.notice.textContent = checking;
+    // A newer status, including a refused switch, supersedes this preview and its focus.
+    const previewCurrent = () => this.current() && this.notice.textContent === checking;
     try {
       const preview = await this.page.read('agent_retirement_preview', { workspace_id: this.page.workspace, actor_id: this.actor });
-      if (!this.current()) return;
+      if (!previewCurrent()) return;
       if (preview.actor_id !== this.actor || preview.workspace_id !== this.page.workspace) throw Error('The retirement preview could not be confirmed.');
       const form = this.el('section', undefined, 'agent-setup-retire');
       const select = this.el('select');
@@ -414,7 +417,7 @@ export class TeamInlineSetup {
             ? `${preview.requests_and_answers} requests and answers close.` : '';
           return;
         }
-        counts.textContent = 'Checking what closes with this retirement…';
+        counts.textContent = checking;
         try {
           const answer = await this.page.read('agent_retirement_preview',
             { workspace_id: this.page.workspace, actor_id: this.actor, handoff_to: successor });
@@ -442,7 +445,7 @@ export class TeamInlineSetup {
       this.notice.textContent = '';
       select.focus();
     } catch (error) {
-      if (this.current()) this.notice.textContent = error.message;
+      if (previewCurrent()) this.notice.textContent = error.message;
     } finally { opener.disabled = false; }
   }
 

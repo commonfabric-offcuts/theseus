@@ -123,3 +123,26 @@ test('2082 a newer failed write supersedes a queued Model confirmation', async (
   paint();
   assert.equal(setup.notice.textContent, 'Seat unavailable.');
 });
+
+test('2082 a late retirement preview cannot clear the refusal or move focus away', async () => {
+  const { setup, saved, paint } = setupForSave();
+  const preview = Promise.withResolvers();
+  setup.page.workspace = 'orchard';
+  setup.page.read = () => preview.promise;
+  const opener = setup.button('Retire…', () => {});
+  setup.stage.append(opener);
+  setup.stage.firstElementChild = opener;
+  const checking = setup.previewRetirement();
+  const writing = setup.colorSection().querySelector('button').onclick();
+  assert.equal(setup.prepareToLeave(), false);
+  preview.resolve({ actor_id: setup.actor, workspace_id: 'orchard', successors: [] });
+  await checking;
+  paint();
+  assert.equal(setup.notice.textContent, warning);
+  assert.equal(setup.stage.querySelector('select'), null);
+  assert.equal(opener.disabled, false);
+  saved.resolve({ status: 'committed' });
+  await writing;
+  paint();
+  assert.equal(setup.notice.textContent, '');
+});
