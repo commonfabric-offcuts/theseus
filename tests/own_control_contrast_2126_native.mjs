@@ -33,11 +33,29 @@ async function seed({ origin, actor, agent }, topic_id, view) {
   return { url: origin + '/?topic=' + topic_id, root, own, other };
 }
 
+// WebKit can leave the last touch target hovered across a layout switch.
+// Hit-test the gutter so the neutral tap cannot press a message or a tool.
+async function clearTouch(page) {
+  const point = await page.evaluate(() => {
+    const y = Math.floor(innerHeight / 2);
+    for (const x of [8, innerWidth - 8, 2, innerWidth - 2]) {
+      if (document.elementFromPoint(x, y)?.matches('html, body, #main, #messages')) return { x, y };
+    }
+  });
+  assert.ok(point, 'no empty gutter for a neutral tap');
+  await page.touchscreen.tap(point.x, point.y);
+  await page.evaluate(() => document.activeElement?.blur());
+}
+
 // The Copy button is outside the card. Paint its actual backing fence and
 // compose its resting opacity separately from the unattenuated stroke.
 function inspect(card) {
   const fence = card.querySelector('.message-preview .md-fence');
   const copy = document.querySelector('.feed-fence-copy.fence-copy[aria-controls="' + fence.id + '"]');
+  const state = { ':hover': copy.matches(':hover'), '[data-hover]': copy.hasAttribute('data-hover'),
+    ':focus-visible': copy.matches(':focus-visible'), 'data-label': copy.getAttribute('data-label') };
+  // Check the same button in the same frame as its paint, before sampling any ink.
+  if (state[':hover'] || state['[data-hover]'] || state[':focus-visible'] || state['data-label'] === 'Copy failed') return { state };
   const label = card.querySelector('.card-documents .sent-file-tile .file-kind');
   const surface = card.querySelector('.chat-surface');
   const style = el => getComputedStyle(el);
@@ -74,7 +92,7 @@ function inspect(card) {
   }
   // The 44px hit target can extend below a one-line desktop fence.
   const icon = copy.querySelector('svg'), box = icon.getBoundingClientRect(), rect = fence.getBoundingClientRect();
-  return { bubble: card.dataset.chatBubble ?? null, cardInk: style(card).getPropertyValue('--ink').trim(),
+  return { state, bubble: card.dataset.chatBubble ?? null, cardInk: style(card).getPropertyValue('--ink').trim(),
     label: label.textContent, onFence: box.left >= rect.left - 1 && box.right <= rect.right + 1 &&
       box.top >= rect.top - 1 && box.bottom <= rect.bottom + 1,
     copy: sample(icon, fence), glyph: sample(label.querySelector('svg'), label), file: sample(label, label) };
@@ -85,7 +103,7 @@ async function scene(facts, view, width, look, colorScheme) {
   const data = await seed(facts, key, view);
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', colorScheme });
-  const report = { key, errors: [] };
+  const report = { key, errors: [], copyStates: [] };
   reports.push(report);
   page.on('pageerror', error => report.errors.push(error.message));
   page.setDefaultTimeout(10000);
@@ -111,7 +129,8 @@ async function scene(facts, view, width, look, colorScheme) {
           if (await line.isVisible()) await press(line);
         }
         await card.locator('.sent-file-tile .file-kind svg').waitFor();
-        if (!phone) await page.mouse.move(1, 1);
+        if (phone) await clearTouch(page);
+        else await page.mouse.move(1, 1);
         await card.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
         const button = page.locator('.fence-copy.feed-fence-copy[data-message="' + data[side] + '"]');
         await button.waitFor();
@@ -131,7 +150,10 @@ async function scene(facts, view, width, look, colorScheme) {
           throw new Error('Copy and file tile did not settle in view');
         });
         assert.equal(await button.getAttribute('data-own-message'), !before && side === 'own' ? '' : null);
-        const row = sample[side] = await card.evaluate(inspect);
+        const { state, ...row } = await card.evaluate(inspect);
+        report.copyStates.push({ layout, side, ...state });
+        assert.ok(row.copy, side + ' Copy must be at rest');
+        sample[side] = row;
         assert.equal(row.label, 'FILE');
         assert.ok(row.onFence && row.copy.visible && row.glyph.visible && row.file.visible, side + ' controls visible');
         if (layout === 'cards') assert.equal(row.bubble, null);
@@ -171,7 +193,7 @@ async function scene(facts, view, width, look, colorScheme) {
     report.passed = true;
   } catch (error) {
     report.error = error.stack;
-    console.error(key, error.message.slice(0, 300));
+    console.error(key, error.message.slice(0, 300), JSON.stringify(report.copyStates));
     await page.screenshot({ path: join(out, key + '-error.png') }).catch(() => {});
   } finally { await page.close(); }
 }
