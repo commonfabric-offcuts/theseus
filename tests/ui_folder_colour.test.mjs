@@ -41,10 +41,14 @@ const themes = {
   dark: { folder: rule(look, folderFace, darkLook), agents: darkAim },
 };
 
+function withoutFunctionArguments(text) {
+  while (/\([^()]*\)/.test(text)) text = text.replace(/\([^()]*\)/g, '@');
+  return text;
+}
+
 function hasInsetEdge(value) {
   // Ignore function arguments such as RGB channels and var() fallbacks.
-  while (/\([^()]*\)/.test(value)) value = value.replace(/\([^()]*\)/g, '@');
-  return value.split(',').some(shadow => {
+  return withoutFunctionArguments(value).split(',').some(shadow => {
     const words = shadow.toLowerCase().trim().split(/\s+/);
     if (!words.includes('inset')) return false;
     const [x, y] = words.filter(word => /^[+-]?(?:\d*\.)?\d+(?:[a-z]+|%)?$/.test(word)
@@ -59,6 +63,8 @@ function folderEdges(css) {
   const edgeScope = /\.(?:reply-stack|stack-head(?:-card)?|stack-rename)(?![\w-])/;
   // Exchange rows and collapsed Chat reply rows have their own surfaces.
   const replyRow = />\s*(?:\[data-dossier-exchange\]|\.reply-echo\[data-chat-side\])$/;
+  const onlyReplyRows = selector => withoutFunctionArguments(selector.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '@'))
+    .split(',').every(part => replyRow.test(part.trim()));
   // Read declarations and nested selectors in order, ignoring delimiters in strings.
   const text = css.replace(/\/\*[\s\S]*?\*\//g, ' ');
   const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{};]/g;
@@ -69,7 +75,7 @@ function folderEdges(css) {
     start = index + 1;
     const parent = scopes.at(-1);
     if (token === '{') {
-      scopes.push({ selector: words, dossier: !replyRow.test(words) && (edgeScope.test(words) || parent?.dossier) });
+      scopes.push({ selector: words, dossier: !onlyReplyRows(words) && (edgeScope.test(words) || parent?.dossier) });
       continue;
     }
     const declaration = words.match(/^([\w-]+)\s*:\s*(.*)$/s);
@@ -116,6 +122,14 @@ test('a late folder or header rule cannot add an inset edge', () => {
   const edge = 'box-shadow:inset 3px 0 var(--stack-star)';
   const appended = look + '\n.reply-stack[data-color=agent] .stack-head{' + edge + '}';
   assert.deepEqual(folderEdges(appended), [edge]);
+
+  const header = '.reply-stack[data-color=agent] .stack-head';
+  const exchange = '.reply-stack .stack-replies>[data-dossier-exchange]';
+  assert.deepEqual(folderEdges(look + '\n' + header + ',' + exchange + '{' + edge + '}'), [edge]);
+  assert.deepEqual(folderEdges(look + '\n' + exchange + ',' + header + '{' + edge + '}'), [edge]);
+  const collapsed = '.reply-stack:not(.only-new *, .plain) .stack-replies>.reply-echo[data-chat-side]';
+  const paper = 'box-shadow:inset 0 1px 3px rgb(0 0 0 / .55)';
+  assert.deepEqual(folderEdges(look + '\n' + exchange + ',' + collapsed + '{' + paper + '}'), []);
 
   const physical = 'box-shadow:#e85 3px 0 inset';
   const nested = '@media (prefers-color-scheme:dark){.reply-stack{& .stack-head{' + physical + '}}}';
