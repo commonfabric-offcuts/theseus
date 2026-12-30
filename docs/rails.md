@@ -154,7 +154,10 @@ thread. Message text and the cards on the outcome page keep ordinary links.
 
 Choose **Open in new tab** from a topic, outcome, Conversation balloon or
 starred dossier in the left rail, or from the topic header. The new tab
-follows the link and the original tab stays in place. The action is absent
+follows the link and the original tab stays in place. A topic opened in
+a fresh tab expands its outcome alone. The desktop rail scrolls to that
+outcome without moving the feed or taking keyboard focus. Scrolling or
+using the rail during loading takes precedence. The action is absent
 when several rows are selected.
 
 The left rail shows activity on topics, folded folders and outcomes.
@@ -1055,6 +1058,14 @@ move to another build is a load.
   The visible page can fetch that build's immutable startup assets at low
   priority while the notice is open. Reload continues to use the ordinary
   browser navigation if the background fetch is unavailable or incomplete.
+  Reload and a cross-build topic click both snapshot the two startup
+  chunks' prefetch status before leaving. On actual departure the tab
+  stores the target build, status, time and departing Navigation API
+  entry ID in session storage. The next document removes this record on
+  read. It uses it only within a minute of navigation start, for the
+  matching build and previous entry. A restored page clears any leftover
+  record on departure and cannot hand off the same build twice. A copied
+  tab, unavailable storage or missing history gives an unknown result. See [opening observations](health.md#topic-opening-observations).
   Reload goes through the browser's own ask while the guard holds, and the
   box reopens with its latest unsaved text on this device, or with the
   saved writing if there is no local edit. An active tab keeps ownership

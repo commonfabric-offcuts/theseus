@@ -202,6 +202,19 @@ print(json.dumps([_sqlite3.__file__, store.sqlite3.connect(':memory:').execute('
         result = self.run_python("import sqlite3")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("imported before", result.stderr)
+
+        # The detached worker starts as a script, before the package initializes.
+        # A refused binding must reach the worker and leave a receipt without sending.
+        job = self.parent / "batch-1"
+        job.mkdir()
+        worker = self.root / "aim_next" / "owner_signal_transport.py"
+        result = subprocess.run([sys.executable, "-I", "-B", str(worker), str(job),
+                                 str(self.parent / "unused-sender"), "https://example.ts.net", "revision",
+                                 str(self.parent / "missing.db"), "test-instance", "{}", "tony"],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((job / "receipt").read_text(), "not_sent\n")
+
         loader.write_text(source.replace(runtime.SOURCE_ID, "unverified"))
         result = self.run_python()
         self.assertNotEqual(result.returncode, 0)

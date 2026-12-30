@@ -78,7 +78,7 @@ from .covers import Covers, COVER_WAIT_SCHEMA
 from .cover_trial import CoverTrial, CheckStopped, stopped as cover_check_stopped
 from .dossier_wakes import DossierWakes
 from . import dossier_defaults
-from .dossier_order import ORDER_SCHEMA as DOSSIER_ORDER_SCHEMA, STEADY_ORDER, set_steady_order, steady_order
+from .dossier_order import ORDER_SCHEMA as DOSSIER_ORDER_SCHEMA, STEADY_ORDER, dossier_rail_view, set_steady_order, steady_order
 from .cover_refresh import CoverRefresh, WRITER_SCHEMA
 from .dossier_move import DossierMove, IMAGE_EDIT_UP, MOVE_SCHEMA
 from .dossier_tags import DossierTags, TAG_SCHEMA, RESOURCE_TAG_SCHEMA, TAG_COUNTS_UP
@@ -882,16 +882,16 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 reading = actor, result["acknowledged"] or bool(affected)
             # A private observation adds no browser content and must not wake the page's refresh readers.
             # If the same transaction publishes a health notice, _health_commit still advances content.
-            opening_sample = completion_sample = False
-            if kind == "performance.record" and receipt["status"] == "committed" and writer is None and identity["kind"] == "human":
-                kinds = {row["kind"] for row in envelope["args"]["records"]}
-                opening_sample = kinds == {"topic_open"}
-                completion_sample = not COMPLETION_SAMPLE_KINDS.isdisjoint(kinds)
+            observation = (kind == "performance.record" and receipt["status"] == "committed"
+                           and writer is None and identity["kind"] == "human")
+            # Existing completion batches only advance Health when something changed.
+            completion_sample = observation and any(row["kind"] in COMPLETION_SAMPLE_KINDS
+                                                     for row in envelope["args"]["records"])
             # Team follows even commits that leave the feed's content version alone.
             for_you_unchanged = (receipt["status"] == "committed" and writer is None and effect is None
                                  and self._for_you_unchanged(db, envelope, identity["kind"], affected, since))
             self._health_commit(db, now, always=not completion_sample, for_you_unchanged=for_you_unchanged,
-                                content_unchanged=opening_sample or completion_sample, read_through=reading)
+                                content_unchanged=observation, read_through=reading)
             # A settlement or another consequence of the same transaction
             # must wake every reader, including the writer. Bound this check
             # to the two expected keys and one possible extra key.
@@ -995,7 +995,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                         "outline_version": outline_version[0] if outline_version else '0',
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,
                         "actor_name": identity["name"],
-                        **({STEADY_ORDER: steady_order(db, actor), "prose": agent_prose.preference(db, actor),
+                        **({"dossier_rail_view": dossier_rail_view(db, actor),
+                            STEADY_ORDER: steady_order(db, actor), "prose": agent_prose.preference(db, actor),
                             "dossier_settings": dossier_defaults.settings(db, actor)}
                            if kind == "human" else {}),
                         **({"delegated_acts": True} if delegation.enabled()
@@ -1404,6 +1405,21 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             raise Refusal("INVALID_ARGUMENT", "Name one topic for these dossier defaults")
         topic = self._topic(db, actor, envelope["target"]["topic_id"])
         return dossier_defaults.save(db, actor, topic["id"], envelope["args"], envelope["expected"]), []
+
+    def _command_dossier_rail_view_set(self, db, actor, envelope):
+        if self._actor_kind(db, actor) != "human" or "for_actor" in envelope:
+            raise Refusal("FORBIDDEN", "Only a person can choose their own Dossiers view")
+        args = envelope["args"]
+        if envelope["target"] or set(args) != {"view"} or args["view"] not in ("automatic", "calendar", "list"):
+            raise Refusal("INVALID_ARGUMENT", "Choose Automatic, Calendar or List for all topics")
+        current = dossier_rail_view(db, actor)
+        _revision(envelope["expected"], "rail_view_revision", current["revision"])
+        if args["view"] == current["view"]:
+            return dict(current, changed=False), []
+        saved = {"revision": current["revision"] + 1, "view": args["view"]}
+        db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                   ("dossier-rail-view:" + actor, _json(saved)))
+        return dict(saved, changed=True), []
 
     def _command_dossier_order_set(self, db, actor, envelope):
         if self._actor(db, actor)["kind"] != "human" or "for_actor" in envelope:

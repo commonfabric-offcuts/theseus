@@ -256,7 +256,7 @@ export class StackFeed {
     earlierReplies = null, chatCount = () => 7, readCoverRevisions = null, readCoverRevision = null, archiveCounts = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, dockShortcuts = false, unsent = () => false, dossierNotice = null, doneFiling = null, archiveFiling = null,
-    focusOpenHeading = null, foldArchive = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
+    focusOpenHeading = null, foldArchive = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, editPreview = null, showPendingCard = null,
     openCover = null, coverSlot = null, floatingEntry = null, readerStar = null, dossierCount = null,
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, previewStar, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, chatCount, archiveCounts, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
@@ -273,6 +273,7 @@ export class StackFeed {
     this.doneFiling = doneFiling;
     this.archiveFiling = archiveFiling;
     this.pendingEdit = pendingEdit;
+    this.editPreview = editPreview;
     this.showPendingCard = showPendingCard;
     this.focusOpenHeading = focusOpenHeading;
     this.foldArchive = foldArchive;
@@ -563,7 +564,7 @@ export class StackFeed {
       readCoverRevisions: this.readCoverRevisions,
       readCoverRevision: this.readCoverRevision,
       focusRecordMessage: id => this.focusOn(id),
-      pendingEdit: this.pendingEdit, writingSource: this.writingSource, heldReply: this.heldReply,
+      pendingEdit: this.pendingEdit, editPreview: this.editPreview, writingSource: this.writingSource, heldReply: this.heldReply,
       showPendingCard: this.showPendingCard,
       coverRevisionsChanged: root => this.hold(() => this.arrange(), null, { recordReading: root }),
       ...(this.readNamed && { readEditEcho: async ref =>
@@ -766,6 +767,7 @@ export class StackFeed {
     let tail = author.querySelector(':scope > .message-header-tail');
     if (!tail) {
       const last = author.querySelector(':scope > .message-edited') ??
+        author.querySelector(':scope > .message-edit-revision-space') ??
         author.querySelector(':scope > .message-time') ?? author.querySelector(':scope > .card-carries');
       if (last) {
         tail = this.doc.createElement('span');
