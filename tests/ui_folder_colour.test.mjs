@@ -62,6 +62,7 @@ test('the coloured folder covers a whole face: it sets the folder\'s own colours
   }
   // Nowhere does the stack look draw a coloured left edge.
   assert.doesNotMatch(look, /border-left(-color)?:[^;}]*(--agent|--accent|--stack-ring)/);
+  assert.doesNotMatch(look, /box-shadow\s*:(?=[^;{}]*\binset\b)[^;{}]*(--agent|--accent|--stack-ring)/);
   for (const from of [0, darkLook]) {
     assert.doesNotMatch(declarations(look, folderFace, from), /(?:^|;)\s*(?:border[\w-]*|box-shadow)\s*:/);
   }
