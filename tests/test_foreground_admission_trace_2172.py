@@ -348,6 +348,47 @@ class ForegroundTrace(reader_fixture.ReaderCase):
                     return instant
 
                 lane.clock = sample
-                arrived, holder = lane.arrival("foreground")
+                arrived, slot = lane.arrival("foreground")
+                holder = slot.holder_at(arrived)
                 self.assertEqual(arrived, instant)
                 self.assertEqual(holder.kind if holder else None, expected)
+
+    def test_arrival_during_unpublished_grant_or_release(self):
+        # The writer holds the admission mutex and has timed its change.
+        # Sample a caller before the corresponding slot link is visible.
+        self.assertTrue(hasattr(request_trace, "ForegroundSlot"))
+        for granting in (True, False):
+            with self.subTest(granting=granting):
+                self.now = 0
+                lane = server.ReadAdmission(clock=lambda: self.now)
+                source = request_trace.ForegroundWork("source", lane.clock)
+                runner = request_trace.ForegroundRead(self.trace, source, None, None, None)
+                if not granting:
+                    active = lane.acquire("foreground", 10, observation=runner)
+                replace = lane.foreground.replace
+                pending = []
+
+                def sample(at, work):
+                    self.now = 0.125
+                    arrived, slot = lane.arrival("foreground")
+                    reader = request_trace.ForegroundWork("actors", lane.clock)
+                    pending.append(request_trace.ForegroundRead(self.trace, reader, slot, arrived, None))
+                    return replace(at, work)
+
+                with patch.object(lane.foreground, "replace", sample):
+                    if granting:
+                        active = lane.acquire("foreground", 10, observation=runner)
+                    else:
+                        lane.release(active)
+                if granting:
+                    self.now = 0.25
+                    with source.waiting_for_write():
+                        self.now = 0.75
+                    lane.release(active)
+                caller, = pending
+                self.now = 0.75
+                rows = []
+                with patch.object(request_trace, "_append", lambda dest, row: rows.append(row)), caller.observe():
+                    lane.release(lane.acquire("foreground", 10, arrived=caller.arrived, observation=caller))
+                expected = self.row("actors", "source", 625, 500) if granting else self.row("actors")
+                self.assertEqual(rows, [expected])

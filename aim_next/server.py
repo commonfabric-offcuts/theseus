@@ -113,10 +113,11 @@ class ReadAdmission:
 
     def arrival(self, read_class):
         # A shared caller must not wait for the mutex or restart its queue
-        # window. Reconcile any turnover across that one clock sample.
+        # window. A grant or release may have its timestamp but still be
+        # publishing its link, so keep the slot until we cross the mutex.
         slot = self.foreground
         arrived = self.clock()
-        return arrived, slot.holder_at(arrived) if read_class == "foreground" else None
+        return arrived, slot if read_class == "foreground" else None
 
     def queue_deadline(self, read_class, request_deadline, arrived):
         return min(request_deadline, arrived + self.lanes[read_class]["queue_timeout_ms"] / 1000.0)
@@ -168,13 +169,14 @@ class ReadAdmission:
         with self.lock:
             lane = self.lanes[read_class]
             if arrived is None:
-                arrived, holder = self.arrival(read_class)
+                arrived, slot = self.arrival(read_class)
                 if observation is not None:
                     # Bootstrap starts its window here, with no shared read.
-                    observation.arrived, observation.holder = arrived, holder
+                    observation.arrived, observation.slot = arrived, slot
             deadline = self.queue_deadline(read_class, request_deadline, arrived)
             if observation is not None:
                 observation.deadline = deadline
+                observation.resolve_holder()
             self.number += 1
             ticket = ReadTicket(self.number, read_class, arrived, deadline,
                                 disconnected, self.event_factory(), observation)
@@ -292,8 +294,10 @@ class SharedReads:
         while shared.runner is not request:
             shared.done.wait()
             if shared.began:
-                # A joiner keeps its own arrival and holder across handoffs.
+                # A joiner never acquires a ticket. The runner released its
+                # permit under the admission lock before signalling done.
                 if observation is not None:
+                    observation.resolve_holder()
                     observation.ended = shared.granted_at
                 if shared.error is not None:
                     raise shared.error
@@ -789,7 +793,7 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return False
 
-    def _read_store(self, view, kind, read_class, *, capabilities, key=None, arrived=None, holder=None):
+    def _read_store(self, view, kind, read_class, *, capabilities, key=None, arrived=None, slot=None):
         admission = self.server.read_admission
         factory = self.server.store_factory
         observation = None
@@ -800,7 +804,7 @@ class Handler(BaseHTTPRequestHandler):
                     kind = "other"
                 work = request_trace.ForegroundWork(kind, admission.clock)
                 deadline = None if arrived is None else admission.queue_deadline(read_class, self.deadline, arrived)
-                observation = request_trace.ForegroundRead(destination, work, holder, arrived, deadline)
+                observation = request_trace.ForegroundRead(destination, work, slot, arrived, deadline)
         if observation is None:
             disconnected = self._read_disconnected
         else:
@@ -969,7 +973,7 @@ class Handler(BaseHTTPRequestHandler):
             key = (self.request_actor, session, read_class, json.dumps(value, sort_keys=True, separators=(",", ":")))
             admission = self.server.read_admission
             # Keep the original pre-sharing timestamp, even when tracing is on.
-            arrived, holder = admission.arrival(read_class) if admission is not None else (None, None)
+            arrived, slot = admission.arrival(read_class) if admission is not None else (None, None)
 
             def view(store):
                 if value["name"] == "topic_opening":
@@ -986,7 +990,7 @@ class Handler(BaseHTTPRequestHandler):
 
             result = self._read_store(view, value["name"], read_class,
                                       capabilities=value["name"] == "capabilities" and not value["args"],
-                                      key=key, arrived=arrived, holder=holder)
+                                      key=key, arrived=arrived, slot=slot)
             if value["name"] == "health" and isinstance(result, dict) and "error" not in result:
                 # The one line Core cannot know: this server, which answered the read.
                 busy, busy_refresh = self.server.busy_answers.snapshot()

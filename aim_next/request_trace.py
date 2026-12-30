@@ -121,11 +121,17 @@ class ForegroundWork:
 class ForegroundRead:
     """One HTTP caller, including callers that only join a shared Store read."""
 
-    def __init__(self, destination, work, holder, arrived, deadline):
-        self.destination, self.work, self.holder = destination, work, holder
+    def __init__(self, destination, work, slot, arrived, deadline):
+        self.destination, self.work, self.slot = destination, work, slot
+        self.holder = None
         self.arrived, self.deadline = arrived, deadline
         self.ended = self.withdrawn = None
         self.immediate = False
+
+    def resolve_holder(self):
+        if self.slot is not None:
+            self.holder = self.slot.holder_at(self.arrived)
+            self.slot = None
 
     @contextmanager
     def observe(self):
