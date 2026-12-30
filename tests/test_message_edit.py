@@ -16,8 +16,9 @@ import json
 import sqlite3
 import types
 import unittest
+from unittest.mock import patch
 
-from aim_next import cli, hosted_notice
+from aim_next import cli, delivery, hosted_notice, message_edit
 from aim_next.profile import load_profile
 from test_posting_fixtures import permission
 import reader_fixture as fixtures
@@ -513,6 +514,69 @@ class RaceCase(EditCase):
 
     def commit_seq(self):
         return int(self.sql("SELECT value FROM metadata WHERE key='commit_seq'")[0][0])
+
+    def test_unchanged_snapshot_only_runs_the_handler_once_and_stamps_the_writer_clock(self):
+        before = self.commit_seq()
+        now = delivery._now_ms() // 1000 * 1000
+
+        def clock():
+            self.assertIsNone(message_edit.reading.get(), "A plain message page consulted the wall clock")
+            return now / 1000
+
+        def advance():
+            nonlocal now
+            now += 1000
+
+        with (patch("time.time", side_effect=clock),
+              patch.object(self.store, "_view_topic_messages", wraps=self.store._view_topic_messages) as handler,
+              patch.object(self.store, "_health_commit", wraps=self.store._health_commit) as health):
+            item = self.read(between=advance)
+        self.assertEqual((item["body"], handler.call_count), ("Opening message", 1))
+        self.assertEqual(self.exposure(), [(1,)])
+        self.assertEqual(self.sql("SELECT at_ms FROM message_first_exposures WHERE message_id=?",
+                                  (self.opening["id"],)), [(now,)])
+        self.assertEqual(health.call_args.args[1], now)
+        self.assertTrue(health.call_args.kwargs["content_unchanged"])
+        self.assertEqual(self.commit_seq(), before + 1)
+
+    def test_repeated_person_source_records_only_the_first_exposure(self):
+        self.member("other-reader", True)
+        message = self.post()
+        before = self.commit_seq()
+        with patch.object(self.store, "_view_source", wraps=self.store._view_source) as handler:
+            for count in (1, 2):
+                source = self.source({"kind": "message", "id": message}, actor="other-reader")
+                self.assertEqual((source["body"], handler.call_count), ("Words", count))
+                self.assertEqual(self.commit_seq(), before + 1)
+        self.assertEqual(self.sql("SELECT by FROM message_first_exposures WHERE message_id=?", (message,)),
+                         [("other-reader",)])
+        self.assertEqual(self.sql("SELECT * FROM message_exposures WHERE actor_id='other-reader'"), [])
+
+    def test_page_using_the_read_clock_is_recomputed_before_exposure(self):
+        read = self.store._view_topic_messages
+        clocks = []
+
+        def timed(db, actor, args):
+            clocks.append(message_edit.reading.get().now)
+            return read(db, actor, args)
+
+        with patch.object(self.store, "_view_topic_messages", timed):
+            self.read()
+        self.assertEqual(len(clocks), 2)
+        self.assertEqual(self.exposure(), [(1,)])
+
+    def test_another_connection_commit_forces_rerun_even_without_a_new_core_stamp(self):
+        before = self.commit_seq()
+
+        def another_connection():
+            self.sql("INSERT INTO metadata(key,value) VALUES ('fixture-data-version','changed')")
+            self.assertEqual(self.commit_seq(), before)
+
+        with patch.object(self.store, "_view_topic_messages", wraps=self.store._view_topic_messages) as handler:
+            item = self.read(between=another_connection)
+        self.assertEqual((item["body"], handler.call_count), ("Opening message", 2))
+        self.assertEqual(self.exposure(), [(1,)])
+        self.assertEqual(self.commit_seq(), before + 1)
 
     def test_a_read_inside_the_saves_write_is_busy_hands_nothing_and_the_save_commits(self):
         seen = []

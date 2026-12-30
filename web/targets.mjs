@@ -121,8 +121,8 @@ export class OutcomeTargets {
   // hosts: target, loop, problems; read(view, args); send(kind, target, args, expected); reader: the actor.
   // changed(): the page reads again after the owner archives, completes or brings the outcome back (item 404), since
   // "Where it stands" says it; it resolves once the page has painted.
-  constructor({ hosts, workspace, reader, read, send, changed = async () => {} }) {
-    Object.assign(this, { hosts, workspace, reader, read, send, changed });
+  constructor({ hosts, workspace, reader, read, send, standing = null, changed = async () => {} }) {
+    Object.assign(this, { hosts, workspace, reader, read, send, standing, changed });
     this.ending = null; // the state an Archive, Complete or Bring back press is sending, while it is in flight
     this.folds = new Folds();
     this.notice = '';
@@ -147,6 +147,7 @@ export class OutcomeTargets {
     } catch (error) {
       for (const host of Object.values(this.hosts)) { host.hidden = true; }
       this.hosts.target.hidden = false;
+      this.releaseStanding();
       repaint(this.hosts.target, el('p', { class: 'notice', text: `The target could not be read: ${error.message}` }));
       return false;
     }
@@ -163,6 +164,13 @@ export class OutcomeTargets {
     this.paintTarget(view);
     this.paintLoop(view);
     this.paintProblems(view);
+  }
+
+  // The light has its own refresh cycle. Keep its one host attached to the
+  // page when the card no longer owns the ended line, including read failures.
+  releaseStanding() {
+    const host = this.hosts.target;
+    if (this.standing && host.contains(this.standing)) host.before(this.standing);
   }
 
   paintTarget(view) {
@@ -200,6 +208,9 @@ export class OutcomeTargets {
       if (sentence) parts.push(el('p', { class: 'tg-standing', text: sentence }));
     }
     parts.push(this.kindLine(view));
+    const showEnd = this.standing && view.you_own && view.end;
+    if (showEnd) parts.push(this.standing);
+    else this.releaseStanding();
     if (this.notice) parts.push(el('p', { class: 'notice', role: 'status', text: this.notice }));
     for (const group of view.groups) {
       const checks = group.checks.map(check => this.folds.details('check:' + check.check_id, check.status === 'failing' || check.status === 'waiting',
@@ -208,7 +219,13 @@ export class OutcomeTargets {
         [el('span', { class: 'tg-group-name', text: group.name }), el('span', { class: 'muted', text: groupCounts(group.counts) })], ...checks));
     }
     if (view.groups.length) parts.push(el('p', { class: 'tg-links' }, el('a', { href: measurementsHref(view.workspace_id), text: 'Open Measurements: every reading by release' })));
-    repaint(host, el('div', { class: 'tg-card' }, parts));
+    if (showEnd) {
+      // Repaint the card in place. Appending the live section to a temporary
+      // card would disconnect its focused button on every background refresh.
+      let card = host.querySelector(':scope > .tg-card');
+      if (!card) { card = el('div', { class: 'tg-card' }); repaint(host, card); }
+      repaint(card, parts);
+    } else repaint(host, el('div', { class: 'tg-card' }, parts));
   }
 
   // D8: "Write the target", for the owner and the coordinator; the box opens in place, and what is typed stays in it

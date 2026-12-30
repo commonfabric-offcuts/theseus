@@ -366,8 +366,9 @@ test('781 actual phone capture listener permits first New tap, ordinary cards st
   const header = doc.createElement('span'); header.className = 'stack-head'; header.append(mark); entry.append(header);
   let stopped = false, lights = 0; const acted = [];
   const menu = { acted: id => acted.push(id), touch: true, before: null, entryOf: () => entry, light: () => { lights++; } };
-  const listener = new Function('onEarlierRow', 'cardIn', 'replyPill', menuSource.slice(begin, end) + 'return cardClick;')
-    .call(menu, () => false, each => each, replyPill);
+  // The extracted listener closes over the last Chat author press. Neither tap starts on an author.
+  const listener = new Function('onEarlierRow', 'cardIn', 'replyPill', 'chatAuthorPress', menuSource.slice(begin, end) + 'return cardClick;')
+    .call(menu, () => false, each => each, replyPill, null);
   const event = target => ({ target, preventDefault() {}, stopPropagation() { stopped = true; } });
   listener(event(mark)); assert.equal(stopped, false, 'first native tap must reach the header action');
   assert.deepEqual(acted, [], 'New keeps its receipt-confirmed clearing path');

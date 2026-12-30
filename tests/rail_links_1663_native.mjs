@@ -288,8 +288,9 @@ async function check(width, look, strip) {
     assert.equal(await tab('messages').getAttribute('aria-selected'), 'true');
     assert.equal((await fixture.control({ method: 'people' })).third.dm_topic_id, null);
     await press(compose);
-    await openSheet();
-    const sheet = page.locator('#new-message-sheet[open]');
+    const sheet = page.locator('#messages .dm-dock #inline-composer');
+    await sheet.locator('#inline-writing-body[placeholder="Message Jordan"]:focus').waitFor();
+    assert.equal(await page.locator('#new-message-sheet[open]').count(), 0);
     await sheet.locator('#inline-writing-body').fill('Garden notes');
     const sent = page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' && r.request().postDataJSON().kind === 'message.send');
     await press(sheet.locator('#inline-send:enabled'));

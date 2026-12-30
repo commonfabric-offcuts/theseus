@@ -1,3 +1,4 @@
+import { askTitle } from './dossier-waits.mjs';
 import { linkHref } from './rail-links.mjs';
 import { finishPaint, finishUnpainted, timingCall } from './action-timing.mjs';
 import { busyCode } from './api.mjs';
@@ -23,6 +24,12 @@ import { starredPictureMenu } from './image-rail-menu.mjs';
 import { menuDoor as railMenuDoor } from './menu-door.mjs';
 
 export const menuDoor = railMenuDoor;
+
+function askHeading(row) {
+  const badge = row.querySelector?.('.rail-need, .ol-conversation-waiting, [data-needs]');
+  if (badge?.dataset.needs) return askTitle(Number(badge.dataset.needs));
+  return badge?.getAttribute('title') || undefined;
+}
 
 export class OutlineMenus {
   constructor(outline, { show = openMessageMenu, copy = copyText } = {}) {
@@ -154,7 +161,7 @@ export class OutlineMenus {
     const { doc } = this.outline;
     this.pending = null;
     this.menu = this.show({ anchor: row, at, items, label, doc, win: doc.defaultView,
-      sheet: true, fit: true, selectRow: false,
+      sheet: true, fit: true, selectRow: false, heading: options.onBack ? undefined : askHeading(row),
       markExpanded: !row.matches('.ol-folder-name'), scrollContainer: at ? row.closest('.rail') : null, ...options });
   }
   selectionMenu(row, at, outcome, current, focusKey) {
@@ -505,7 +512,7 @@ export class OutlineMenus {
     let pageTitle;
     const show = (items, status = null) => {
       const render = pageId && this.show === openMessageMenu ? openNotebookMenu : this.show;
-      const menu = render({ anchor: row, at, items, label, sheet: true,
+      const menu = render({ anchor: row, at, items, label, sheet: true, heading: askHeading(row),
         ...(workspaceId && { fit: true, markExpanded: !row.matches?.('a.ol-name') }),
         ...(row.openResource && { heading: pageTitle || row.title, markExpanded: false }), doc: outline.doc, win: outline.doc.defaultView,
         scrollContainer: at ? row.closest?.('.rail') : null, status });

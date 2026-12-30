@@ -28,6 +28,7 @@ export function installDocument(t) {
     }
     get textContent() { return this.children.map(child => child.textContent).join(''); }
     set textContent(value) { for (const child of this.children) child.parent = null; this.children = []; if (String(value) !== '') this.append(String(value)); }
+    get classList() { return { add: name => { this.className = [this.className, name].filter(Boolean).join(' '); } }; }
     get className() { return this.attributes.class ?? ''; }
     set className(value) { this.attributes.class = String(value); }
     setAttribute(name, value) { this.attributes[name] = String(value); }

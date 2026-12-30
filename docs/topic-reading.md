@@ -186,10 +186,11 @@ them, not its author and not the author of what it answers, is dimmed until
 the pointer or focus is on it (`agentTalk`), unless the person marked it
 unread, so its Unread pill reads at full strength. A tap or click on its line or card
 lifts the dim for the rest of the visit (`wakeOnPress`), so a phone needs only a
-tap. Such a message is also between
-others, so on a person's page it is already folded into one quiet line
-(docs/attention.md); the line and its opened card are both dimmed. A name the
-page cannot place is never taken for an agent.
+tap. Such a message is also between others, so on a person's page it is
+already folded into one quiet line (docs/attention.md). An open card keeps
+the words, author and time at full opacity. At rest its edge, author chip and
+tint use 62% strength over a solid surface. Chat bubbles quiet their outline
+and face instead. A name the page cannot place is never taken for an agent.
 
 ## You replied (102)
 
@@ -223,10 +224,13 @@ feed or the shortcut's attributes. The `reading item 649` native cases in
 `tests/topic_reading_native.mjs` cover these branches at 320, 375, 390 and laptop,
 light and dark, in Chromium and WebKit. Measured bounds use a named 1px tolerance.
 
-The corner takes its own 44px row in the card's normal flow, after the words
-and other card content. The card painter adds it after reading controls, and
-later reaction controls insert before it, so an author repaint cannot put it
-between the author and the message. A dossier root stays static so its tab still belongs
+The corner takes its own 44px row in the card's normal flow, after the message
+and its controls. Later reaction controls insert before it. The inline reply
+opens below the corner, whichever arrives first and even after a repaint.
+The `reading item 1996` checks aim at the corner, let the saved reply load,
+then tap the original point. Both touch and click must still reach the note.
+
+A dossier root stays static so its tab still belongs
 to the folder. A covered reply keeps the card system's ordinary bottom padding
 and overlap allowance below the corner: the next sheet covers no part of its
 target. Root and last-reply notes remain distinct. The B1/B2 cases measure

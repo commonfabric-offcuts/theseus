@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { renderer799 } from './fixtures/renderer799.mjs';
 import { RailDimming } from '../web/rail-dimming.mjs';
 import { DimChoices } from '../web/dim-choices.mjs';
+import { paintRailMarks } from '../web/topic-navigation.mjs';
 import { OutlineMenus } from '../web/outline-menus.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
 function fixture(kind='topic'){
@@ -18,7 +19,7 @@ function fixture(kind='topic'){
  const outline={list,doc,handles,dimming,outcomes:new Map(),message:doc.createElement('p'),open(){assert.fail('Dim must not navigate');}};
  const menus=new OutlineMenus(outline,{show:options=>{shown.push(options);return {close(){}};}});
  const open=async()=>{await menus.open(row);assert.ok(shown.at(-1),'existing rail menu opened');assert.ok(shown.at(-1).items.some(x=>x.key==='copy'),'existing Copy Link is present');return shown.at(-1).items.find(x=>x.key==='dim');};
- return {row,c,dimming,handles,outline,menus,writes,open};
+ return {row,c,dimming,handles,outline,menus,writes,open,shown};
 }
 for(const kind of ['topic','outcome'])test(`1033 ${kind} menu Dim and Undim use existing semantic writer`,async()=>{
  const f=fixture(kind),item=await f.open();assert.ok(item,'missing Dim menu door');assert.equal(item.label,'Dim');assert.ok(GLYPH_NAMES.includes(item.glyph));
@@ -44,4 +45,30 @@ test('1033 one public choice preserves owner target/readiness guards and inverse
  const f=fixture();assert.equal(typeof f.dimming.toggle,'function');const other=f.row.ownerDocument.createElement('a');assert.equal(f.dimming.toggle(other),false);
  f.dimming.enabled=()=>false;assert.equal(f.dimming.toggle(f.row),false);assert.deepEqual(f.writes,[]);f.dimming.enabled=()=>true;
  f.dimming.act({target:f.row,shiftKey:true,preventDefault(){},stopPropagation(){}});assert.equal(f.writes[0].kind,'inverse');assert.deepEqual(f.c.value.sets[0].focus,['w','t']);
+});
+
+for (const kind of ['topic', 'outcome']) test('2052 ' + kind + ' hold menu follows the badge without another read', async () => {
+  const { row, handles, open, shown } = fixture(kind);
+  const view = handles.view, reads = [];
+  handles.view = (...args) => { reads.push(args[0]); return view(...args); };
+  for (let pass = 0; pass < 2; ++pass) {
+    for (const [asks, replies, text, heading] of [
+      [1, 0, 'Ask', '1 Ask waiting on you'],
+      [2, 1, '2 Asks', '2 Asks waiting on you'],
+      [0, 1, undefined, undefined],
+      [0, 0, undefined, undefined],
+    ]) {
+      row.replaceChildren();
+      paintRailMarks(row, { unread: replies, wait_counts: { questions: asks, to_accept: 0 } },
+        { asks, replies, oldest_reply_id: replies ? 'oldest' : null }, kind === 'topic');
+      const badge = row.querySelector('.rail-need');
+      assert.equal(badge?.textContent, text);
+      assert.equal(badge?.getAttribute('title'), heading);
+      if (asks) assert.equal(badge.getAttribute('aria-label'), heading + (replies ? ' · 1 reply to you' : ''));
+      assert.equal(row.querySelector('.rail-reply')?.textContent, replies && !asks ? '1' : undefined);
+      await open();
+      assert.equal(shown.at(-1).heading, heading);
+      assert.deepEqual(reads.splice(0), [kind === 'topic' ? 'topic' : 'workspace']);
+    }
+  }
 });

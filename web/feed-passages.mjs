@@ -116,6 +116,9 @@ export class FeedPassages {
     // writing or turns Light back on.
     this.redrawn = new this.win.MutationObserver(() => {
       const lit = this.lit, text = lit && drawnText(lit.words);
+      // A saved view can switch under a stationary pointer, even when
+      // the row's text and children have not changed.
+      if (lit && !lit.extended && cardIn(lit.entry)?.dataset?.chatBubble) { this.clear(); return; }
       if (lit && text !== lit.text) {
         if (typeof text !== 'string' || !Number.isSafeInteger(lit.revision) || lit.revision < 1 || drawnRevision(lit.words) !== lit.revision ||
             text.length <= lit.text.length || !text.startsWith(lit.text) || lit.end >= lit.text.length ||
@@ -167,6 +170,12 @@ export class FeedPassages {
     if (!pointerLight(this.doc)) { this.clear(); return; }
     if (!this.supported || event.pointerType === 'touch' || event.buttons) return;
     if (!this.lights()) { this.clear(); return; }
+    // Chat lights the whole bubble. Do not leave an invisible passage
+    // for Return or Copy when a Cards row is reused in Chat.
+    if (cardIn(entry)?.dataset?.chatBubble && !event.shiftKey) {
+      if (this.lit) this.clear();
+      return;
+    }
     const now = { x: event.clientX, y: event.clientY };
     if (this.pointer && Math.hypot(now.x - this.pointer.x, now.y - this.pointer.y) < 2) return;
     this.pointer = now;
@@ -191,9 +200,9 @@ export class FeedPassages {
     const anchor = extend && this.lit?.words === words ? this.lit.anchor : span;
     const text = drawnText(words), revision = drawnRevision(words);
     const start = Math.min(anchor.start, span.start), end = Math.max(anchor.end, span.end);
-    if (before?.entry === entry && before.words === words && before.text === text && before.revision === revision &&
+    if (before?.entry === entry && before.words === words && before.text === text && before.revision === revision && before.extended === extend &&
         before.start === start && before.end === end && before.anchor.start === anchor.start && before.anchor.end === anchor.end) return;
-    this.lit = { entry, words, text, revision, anchor, start, end };
+    this.lit = { entry, words, text, revision, anchor, start, end, extended: extend };
     this.paint();
   }
   // Words dragged over in the entry become the light's anchor, the passages
@@ -223,6 +232,10 @@ export class FeedPassages {
     this.field(range);
     this.redrawn.disconnect();
     this.redrawn.observe(lit.words, { childList: true, subtree: true });
+    const card = cardIn(lit.entry);
+    if (!lit.extended && card?.classList?.contains('message-card')) {
+      this.redrawn.observe(card, { attributeFilter: ['data-chat-bubble'] });
+    }
     if (this.sizing !== lit.words) {
       this.sized.disconnect();
       this.sized.observe(lit.words); this.sized.observe(lit.words.parentElement);

@@ -127,6 +127,20 @@ the new pin and repeat the isolated rehearsal before replacing anything.
    holding path while stopped. Recheck the former CLI, runner and server,
    the exact operation, database integrity and media before reopening.
 
+### Clean stop before ownership handoff
+
+Before capturing the source inventory, stop new work and close all readers,
+including CLI and backup processes. Complete a clean shutdown with the
+verified WAL-capable installation so a read-write connection closes last.
+A read-only connection closing last can leave `-wal` and `-shm` behind.
+
+Capture and verification refuse with `HANDOFF_CHANGED` if a `-wal`, `-shm`
+or `-journal` path exists, even when empty. Never remove these files by
+hand. If they remain before capture, keep the original binding, repeat the
+clean stop on the authorized source and check again. If they persist or
+appear after capture, halt the handoff and preserve the files and snapshot
+for review. Do not open the target for writes to clear them.
+
 ## Mutant helper: `tools/mutant.py`
 
 A check is load-bearing only if it fails when the behaviour it covers is broken. The helper breaks it, runs the check, and puts it back:

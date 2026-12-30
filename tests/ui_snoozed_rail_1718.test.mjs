@@ -93,10 +93,12 @@ test('manual archive and wake retire the timer even when a stale read lands late
 });
 
 test('a changed wake deadline repaints an otherwise identical position', () => {
-  const item = { id: 'root', stack_position: { root_id: 'root', aside_until_ms: 123 } };
-  const view = { messages: new Map([[item.id, item]]), visiblePosition: (_, incoming) => incoming };
-  const learn = until => TopicViews.prototype.learnPositions.call(view, [
-    { message_id: item.id, stack_position: { root_id: item.id, aside_until_ms: until } },
+  const position = { root_id: 'root', at: { messages: 1, acts: 1 } };
+  const item = { id: 'root', stack_position: { ...position, aside_until_ms: 123 } };
+  const view = new TopicViews({ instanceId: 'instance', topicId: 'topic' });
+  view.messages.set(item.id, item);
+  const learn = until => view.learnPositions([
+    { message_id: item.id, stack_position: { ...position, aside_until_ms: until } },
   ]);
   assert.equal(learn(123), false);
   assert.equal(learn(456), true);

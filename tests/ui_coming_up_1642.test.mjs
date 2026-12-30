@@ -54,7 +54,10 @@ test('1642 only the rail names kinds and never mistakes a waiting action for a s
 });
 
 test('1642 refresh, removal and reappearance change only the clock on the same rail link with zero reads', t => {
-  const row = { ...topic, unread: 1, needs_you: 2, coming_up: [ask, action] };
+  const row = {
+    ...topic, unread: 1, needs_you: 2, wait_counts: { questions: 2, to_accept: 0 },
+    coming_up: [ask, action],
+  };
   // Set the outline mode before the row first enters the link cache.
   const f = foldFixture({ workspaceId: 'w', rows: [] });
   t.after(f.close);

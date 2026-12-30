@@ -12,7 +12,7 @@ export function openingTopic(route, confirmedTopicId = null) {
   if (route?.kind !== 'topic' || topicLinkNeedsLookup(route, confirmedTopicId)) return null;
   const keys = Object.keys(route);
   if (keys.includes('message')) return typeof route.message === 'string' && route.message &&
-    [undefined, true, 'dossier'].includes(route.land) &&
+    [undefined, true, 'dossier', 'ask', 'waiting', 'preview', 'question', 'cover'].includes(route.land) &&
     keys.every(key => ['kind', 'id', 'message', 'land'].includes(key)) ? route.id : null;
   // These two actions run after admission on the ordinary topic page.
   // Neither can be combined with a page, landing address, or menu choice.

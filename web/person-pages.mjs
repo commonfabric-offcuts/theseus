@@ -245,18 +245,23 @@ export class PeopleRail {
       }
       this.buttons.set(key, el);
     }
+    // A sibling row can repaint the outline without changing this person's
+    // directory entry. Keep its text, badge and focus intact in that case.
+    const current = this.outline.handles?.personPage?.id === person.id;
+    const { pip, count } = personBadge(person);
+    const dimmed = String(this.outline.filter === 'waiting' && !count);
+    if (el.person === person && el.dataset.dimmed === dimmed && el.hasAttribute('aria-current') === current) return el;
     el.person = person;
     railLink(el, routeHref(personTarget(person)));
-    const { pip, count } = personBadge(person);
     el.firstChild.textContent = personInitials(person);
     el.firstChild.className = 'person-face' + (AGENT_PALETTE.includes(person.color) ? ' agent-' + person.color : '');
     if (!strip) el.children[1].textContent = person.name;
     el.lastChild.hidden = !count;
     el.lastChild.textContent = String(count);
     el.dataset.tip = person.name;
-    el.dataset.dimmed = String(this.outline.filter === 'waiting' && !count);
+    el.dataset.dimmed = dimmed;
     el.setAttribute('aria-label', [person.name, ...(pip ? [person.new + ' new'] : []), ...(count ? [count + ' waiting on you'] : [])].join(', '));
-    if (this.outline.handles?.personPage?.id === person.id) el.setAttribute('aria-current', 'page');
+    if (current) el.setAttribute('aria-current', 'page');
     else el.removeAttribute('aria-current');
     el.toggleAttribute('data-person-new', pip);
     return el;

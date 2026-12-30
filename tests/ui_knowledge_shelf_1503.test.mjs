@@ -67,3 +67,24 @@ test('a cleared outcome ignores an old Notebook read and reloads after rail acce
   assert.equal(writable, true);
   assert.deepEqual(shelf.pages, [page(3)]);
 });
+
+test('marking a page read keeps the expanded Knowledge preview, but changed content or access replaces it', () => {
+  const shelf = Object.assign(Object.create(KnowledgeShelf.prototype), {
+    rows: new Map(), owner: {}, phone: { matches: true }, doc: { activeElement: null, body: {} },
+    rail: { dossierSelection: { sync() {} } }, allowed: () => false, controls() {}, selectionRows() {},
+    grid: { replaceChildren() {} }, panels: { replaceChildren() {} }, currentPage() {},
+    count: {}, more: { setAttribute() {} }, older: {}, shelf: {}, tile: tile => ({ ...tile, anchor: {}, panel: {} }),
+  });
+  const item = { ...page(1), revision: 2, read_revision: 1, body: 'Plan', tags: [] };
+  const draw = changes => {
+    shelf.update({ notebook: [{ ...item, ...changes }], images: [] }, []);
+    return shelf.rows.get('page:p1').panel;
+  };
+  const original = draw({});
+  assert.equal(draw({ read_revision: 2 }), original);
+  assert.equal(shelf.pages[0].read_revision, 2);
+  for (const change of [{ revision: 3 }, { body: 'Steps' }, { withheld: true }, { draft: true }, { tags: ['urgent'] }]) {
+    const prior = draw({});
+    assert.notEqual(draw(change), prior);
+  }
+});

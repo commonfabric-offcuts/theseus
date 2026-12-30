@@ -89,9 +89,14 @@ class Changes:
     def _view_changes(self, db, actor, args):
         if "windows" in args:
             return self._page_change_windows(db, actor, args)
-        if set(args) - {"scope", "cursor", "limit", "topic_knowledge"}:
+        if set(args) - {"scope", "cursor", "limit", "topic_knowledge", "pin_topic"}:
             raise Refusal("INVALID_ARGUMENT", "Use one exact scope or a bounded set of windows")
         scope, limit = _scope(args.get("scope")), _page_size(args)
+        pin_topic = None
+        if "pin_topic" in args:
+            if scope["kind"] != "actor":
+                raise Refusal("INVALID_ARGUMENT", "Pin changes belong to the reader")
+            pin_topic = _identifier(args["pin_topic"], "pin topic")
         topic_knowledge = args.get("topic_knowledge", False)
         if type(topic_knowledge) is not bool or (topic_knowledge and scope["kind"] != "topic"):
             raise Refusal("INVALID_ARGUMENT", "Knowledge signals need one exact topic scope")
@@ -138,9 +143,14 @@ class Changes:
             {"scope_kind": source["kind"], "scope_id": source["id"], "after": cursor["after_seq"],
              "upper": upper, "limit": limit + 1, "actor": actor}).fetchall()), key=lambda row: row["seq"])[:limit + 1]
         items, consumed = [], cursor["after_seq"]
+        if pin_topic:
+            from .topic_pins import pin_change_page
+            rows, hits = pin_change_page(self, db, actor, pin_topic, rows, consumed, upper, limit)
         for index, row in enumerate(rows[:limit]):
             if row["resource_id"] is not None:
                 key = dict(row)
+                if pin_topic and key["seq"] in hits:
+                    key["pin_hit"] = hits[key["seq"]]
                 if scope["kind"] == "actor" and key["resource_kind"] == "mark":
                     # The private message key alone cannot tell an open page
                     # about a mark on an older, unloaded message. Reveal its
@@ -165,6 +175,49 @@ class Changes:
             consumed = row["seq"]
         return response(items, consumed if len(rows) > limit else None)
 
+    def _delivery_topics(self, db, actor, items):
+        """Only describe this reader's new deliveries with current topic access."""
+        from .whispers import VISIBLE
+        allowed, roots = {}, set()
+        for item in items:
+            if item['resource_kind'] != 'delivery' or item['version'] != 1:
+                continue
+            row = db.execute(
+                "SELECT d.topic_id, m.id, a.kind='agent' AND m.reply_to IS NULL AND m.private_to IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM message_data_subjects s WHERE s.message_id=m.id) "
+                "FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id AND g.active=1 "
+                "JOIN messages m ON m.id=d.message_id AND m.topic_id=d.topic_id "
+                "JOIN actors a ON a.id=m.author_id WHERE d.recipient_id=:actor AND d.id=:delivery "
+                f"AND d.state='pending' AND {VISIBLE}",
+                dict(actor=actor, delivery=item['resource_id'])).fetchone()
+            if not row:
+                continue
+            topic, message, plain = row
+            if topic not in allowed:
+                try:
+                    self._topic(db, actor, topic)
+                except Refusal:
+                    allowed[topic] = False
+                else:
+                    allowed[topic] = True
+            if allowed[topic]:
+                item['topic_id'] = topic
+                if plain:
+                    item['plain_agent_post'] = True
+                    roots.add((topic, message))
+        # A new root may carry an automatic fold, name or cover. Only skip
+        # discovery of new stars for this precise act, never the entire topic.
+        if roots:
+            for item in items:
+                if item['resource_kind'] != 'acts':
+                    continue
+                act = db.execute(
+                    "SELECT topic_id,message_id FROM message_acts WHERE id=? AND topic_id=? "
+                    "AND owner IN ('',?) AND kind IN ('fold','name','cover') AND revision=1",
+                    (item['version'], item['resource_id'], actor)).fetchone()
+                if act and tuple(act) in roots:
+                    item['new_post_act'] = True
+
     def _page_change_windows(self, db, actor, args):
         """One snapshot of explicitly named canonical scopes, with changed rail rows.
 
@@ -178,16 +231,36 @@ class Changes:
             raise Refusal('INVALID_ARGUMENT', 'Name one bounded set of change windows')
         seen = set()
         for window in windows:
-            if type(window) is not dict or set(window) not in ({'scope'}, {'scope','cursor'}):
+            if type(window) is not dict or set(window) - {'scope', 'cursor', 'topic_knowledge', 'delivery_topics', 'include_wakes', 'pin_topic'}:
                 raise Refusal('INVALID_ARGUMENT', 'Use an exact scope and its original cursor')
-            scope = _scope(window['scope'])
+            scope = _scope(window.get('scope'))
+            for option, kind in (('topic_knowledge', 'topic'), ('delivery_topics', 'actor'), ('include_wakes', 'actor')):
+                if option in window and (scope['kind'] != kind or type(window[option]) is not bool):
+                    raise Refusal('INVALID_ARGUMENT', 'Use a boolean change option on its own scope')
             key = (scope['kind'], scope['id'])
             if key in seen:
                 raise Refusal('INVALID_ARGUMENT', 'Name each change scope once')
             seen.add(key)
         limit = min(_page_size(args), max(1, LIMITS['page_max'] // len(windows)))
-        pages = [self._view_changes(db, actor, dict(window, limit=limit)) for window in windows]
+        pages = []
+        wake_page = None
+        for window in windows:
+            query = dict(window, limit=limit)
+            hints = query.pop('delivery_topics', False)
+            include_wakes = query.pop('include_wakes', False)
+            page = self._view_changes(db, actor, query)
+            if include_wakes:
+                wake_page = page
+            if hints:
+                self._delivery_topics(db, actor, page['items'])
+            pages.append(page)
         answer = dict(instance_id=self.instance_id, windows=pages, topics=[], counts=[], affected_topics=[], attention_changed=False)
+        # A sibling post can be the *first* work waiting for a paused
+        # agent. Only the canonical, reader-filtered view can prove this.
+        if wake_page is not None and not any(page['has_more'] for page in pages) and any(
+                item['resource_kind'] in ('topic', 'delivery', 'waiting', 'whisper', 'agent_execution', 'hosted_seat')
+                for page in pages for item in page['items']):
+            wake_page['wakes'] = self._view_wakes(db, actor, {})
         if args.get('project'):
             personal = [item for page in pages if page['scope']['kind']=='actor' for item in page['items']]
             answer['attention_changed'] = any(item['resource_kind'] in ('waiting','participation','question','withdrawal') for item in personal)

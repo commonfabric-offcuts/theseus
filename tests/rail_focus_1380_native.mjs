@@ -62,7 +62,7 @@ try {
       localStorage.setItem('theseus-highlight', '2');
       // Only Roomy shows the phone's question cycle button.
       localStorage.setItem('theseus-rail-spacing', phone ? 'roomy' : look === 'black' ? 'compact' : 'regular');
-      localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), '{"w1":true}');
+      sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), '{"w1":true}');
     }, { instance, actor, look, phone });
     const outcome = page.locator('#outline .ol-outcome[data-workspace-id="w1"]');
     const name = outcome.locator('.ol-name'), folder = outcome.locator('.ol-folder-name').first();

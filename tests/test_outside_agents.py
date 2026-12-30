@@ -182,6 +182,52 @@ class OutsideAgentCase(test_agent_cli.AgentCLIBase):
         for kind, args in (("message.answer", {"answer": "yes"}), ("message.choose", {"ordinal": 0})):
             self.assertEqual(self.act(listener, key, kind, "outside-decision", {"message_id": message_id}, args)[0], 403)
 
+    def test_http_refuses_hidden_and_missing_message_references_identically(self):
+        _, listener, key = self.external_fixture()
+        topic = {"topic_id": "t1"}
+        hidden = self.committed(self.command("message.post", {
+            "body": "Note for agent A", "whisper": True, "addressees": ["agent-a"],
+        }, topic))["message_id"]
+        unsent = self.committed(self.command("message.post", {"body": "Note to unsend"}, topic))["message_id"]
+        self.committed(self.command("message.unsend", target={"message_id": unsent}))
+        refused = (403, {"refusal": {
+            "code": "FORBIDDEN", "message": "This request is outside the agent's allowed actions for its one topic",
+            "retryable": False,
+        }}, b"")
+        for case, message in (("missing", "m-" + "0" * 32), ("hidden", hidden), ("unsent", unsent)):
+            ref = {"kind": "message", "id": message}
+            target = {"message_id": message}
+            media = {"source_ref": ref, "media_id": "media-notes"}
+            for name, args in (("source", {"source_ref": ref}), ("media", media),
+                               ("dossier_cover", target), ("reactions", target)):
+                with self.subTest(case=case, view=name):
+                    self.assertEqual(self.call(listener, key, "view", name=name, args=args), refused)
+            with self.subTest(case=case, method="open_media"):
+                self.assertEqual(self.call(listener, key, "open_media", args=media), refused)
+            with self.subTest(case=case, command="thumb"):
+                self.assertEqual(self.act(listener, key, "message.thumb", "thumb-" + case, target,
+                                          {"thumbed": True}, {"thumb_revision": 0}), refused)
+            passage = {"source": dict(ref, revision=1), "start": 0, "end": 4}
+            for field, args in (("quote", {"quotes": [dict(passage, excerpt="Note")],
+                                             "divergence_reason": "A new fixture subject"}),
+                                ("passage", {"reply_to": message, "reply_passage": passage})):
+                with self.subTest(case=case, command=field):
+                    self.assertEqual(self.act(listener, key, "message.post", field + "-" + case, topic,
+                                              {"body": "A follow-up", **args}), refused)
+
+    def test_http_preserves_public_reads_and_thumbs_for_the_outside_agent(self):
+        _, listener, key = self.external_fixture()
+        self.rejected(self.command("message.post", {
+            "body": "For Morgan", "whisper": True, "addressees": ["morgan-agent"],
+        }, {"topic_id": "t1"}), "FORBIDDEN")
+        status, result, _ = self.call(listener, key, "view", name="source", args={"source_ref": self.opening})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["result"]["body"], "Opening message")
+        status, result, _ = self.act(listener, key, "message.thumb", "thumb-opening",
+                                     {"message_id": self.opening["id"]}, {"thumbed": True}, {"thumb_revision": 0})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["result"]["status"], "committed", result)
+
     def test_outside_agent_obeys_the_same_length_limit_and_retry_count(self):
         _, listener, key = self.external_fixture()
         target = {"topic_id": "t1"}

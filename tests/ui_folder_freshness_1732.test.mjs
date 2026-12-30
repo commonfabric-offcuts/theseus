@@ -24,7 +24,10 @@ function fixture(t) {
   const item = { id: 'a', title: 'Survey', owner_id: 'u', title_truncated: false, version: 1 };
   const calls = [], state = { unread: 2 };
   const mount = (id, folderId) => {
-    const topic = () => ({ id, workspace_id: 'a', title: id, list_position: 1, home: folderId, aliases: [], unread: state.unread, needs_you: state.unread });
+    const topic = () => ({
+      id, workspace_id: 'a', title: id, list_position: 1, home: folderId, aliases: [],
+      unread: state.unread, needs_you: state.unread, wait_counts: { questions: state.unread, to_accept: 0 },
+    });
     const pages = new TopicPages('fixture', 'a', null, 'active', true, 100, folderId);
     pages.accept(page([topic()]));
     const rail = new TopicRail({ pages, host: doc.byId(id), outline: true, more: doc.byId(id + '-more'),
@@ -62,13 +65,13 @@ function fixture(t) {
 test('a full navigation refresh rereads an already projected open folder and reuses its topic row', async t => {
   const { outline, child, state } = fixture(t);
   const link = child.links.get('filed');
-  assert.equal(link.querySelector('.rail-need').textContent, '2');
+  assert.equal(link.querySelector('.rail-need').textContent, '2 Asks');
   for (state.unread of [1, 0]) {
     ++outline.run;
     assert.equal(await outline.load(null), true);
     await tick();
     assert.equal(child.links.get('filed'), link);
-    assert.equal(link.querySelector('.rail-need')?.textContent, state.unread ? '1' : undefined);
+    assert.equal(link.querySelector('.rail-need')?.textContent, state.unread ? 'Ask' : undefined);
   }
 });
 
@@ -157,7 +160,7 @@ test('a retired folder read cannot paint its old badge while the next navigation
   await tick();
   releaseOld();
   await tick();
-  assert.equal(link.querySelector('.rail-need').textContent, '2');
+  assert.equal(link.querySelector('.rail-need').textContent, '2 Asks');
   releaseNew();
   await tick();
   assert.equal(child.links.get('filed'), link);

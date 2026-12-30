@@ -27,7 +27,7 @@ from .store import Store
 from .contract import LIMITS, Refusal, StoreError
 from .database_contention import ReadWaits, WINDOW_SECONDS, publish_read_refusals, refresh_after_ms
 from .effects_watch import WatchError
-from . import invite, request_trace
+from . import invite, read_connections, request_trace, topic_open_timing
 from .live import LiveFeed, person_snapshot
 from .live_attention import LiveAttention
 from .media import INLINE_TYPES, PDF_TYPE
@@ -362,6 +362,15 @@ class BusyAnswers:
             return sum(self.seconds.values()), refresh_after_ms(now, self.seconds)
 
 
+def _warm_index(build):
+    try:
+        # Build.index serializes the first render with any racing document request.
+        _ = build.index
+    except Exception as error:
+        # A failed render leaves the cache empty for the next request to retry.
+        _stderr({"event": "index_warmup_failed", "error": type(error).__name__})
+
+
 class AIMHTTPServer(ThreadingHTTPServer):
     request_queue_size = 128
     live_feed = None
@@ -369,6 +378,7 @@ class AIMHTTPServer(ThreadingHTTPServer):
     outside_listener = None
     passkey_health = None
     owns_passkey_health = False
+    owns_read_pool = False
     daemon_threads = False
     block_on_close = True
     allow_reuse_address = True
@@ -376,10 +386,22 @@ class AIMHTTPServer(ThreadingHTTPServer):
     last_refusal_buckets = None
     next_refusal_sample = 0
     serving_started_ms = None
+    owns_index = False
 
-    def serve_forever(self, poll_interval=0.5):
+    def start_index_warmup(self):
+        if not self.owns_index:
+            return
+        try:
+            threading.Thread(target=_warm_index, args=(self.build,), name="index-warmup", daemon=True).start()
+        except RuntimeError as error:
+            _stderr({"event": "index_warmup_failed", "error": type(error).__name__})
+
+    def serve_forever(self, poll_interval=0.5, *, warm_index=False):
+        # API-only servers need no page. The launcher opts in after readiness.
         self.serving_started_ms = int(time.time() * 1000)
         try:
+            if warm_index:
+                self.start_index_warmup()
             return super().serve_forever(poll_interval)
         finally:
             self.serving_started_ms = None
@@ -413,7 +435,8 @@ class AIMHTTPServer(ThreadingHTTPServer):
         # Thread-local ownership lets every exit release only what it owns.
         self.connection_owner.held = True
         try:
-            super().process_request_thread(request, client_address)
+            with self.read_pool.serving():
+                super().process_request_thread(request, client_address)
         finally:
             self.release_connection_slot()
             del self.connection_owner.held
@@ -445,6 +468,8 @@ class AIMHTTPServer(ThreadingHTTPServer):
         if self.owns_passkey_health:
             self.passkey_health.stop()
         super().server_close()
+        if self.owns_read_pool:
+            self.read_pool.close()
 
 
 class ProfileStores:
@@ -557,6 +582,8 @@ class Handler(BaseHTTPRequestHandler):
         timing = getattr(self, "_action_timing", {})
         if timing and not static:
             self.send_header("Server-Timing", ", ".join("%s;dur=%.3f" % (name, max(0, min(duration, 3600000))) for name, duration in timing.items()))
+            if status == 200 and getattr(self, "_opening_cache", None):
+                self.send_header("X-AIM-Opening-Cache", self._opening_cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -784,6 +811,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _run(self, action):
         self._action_timing = {}
+        self._opening_cache = None
         try:
             # Scope the label before dispatch, including any fast path for capabilities.
             # Each handler keeps its own context. Only the one running a shared read
@@ -878,6 +906,12 @@ class Handler(BaseHTTPRequestHandler):
             admission = self.server.read_admission
             arrived = None if admission is None else admission.clock()
             def view(store):
+                if value["name"] == "topic_opening":
+                    with topic_open_timing.observe_caches() as passes:
+                        answer = store.view(self.request_actor, value["name"], value["args"])
+                    if 1 <= len(passes) <= 2 and isinstance(answer, dict) and "error" not in answer:
+                        self._opening_cache = " ".join(f"{p.front}/{p.exchange}" for p in passes)
+                    return answer
                 if value["name"] == "health":
                     return store.view(self.request_actor, "health", value["args"], probe_passkey_helper=False)
                 if value["name"] in PEOPLE_VIEWS:
@@ -1116,8 +1150,12 @@ class Handler(BaseHTTPRequestHandler):
                 result["outline_version"] = capabilities["outline_version"]
             if "prose" in capabilities:
                 result["prose"] = capabilities["prose"]
+            if "dossier_settings" in capabilities:
+                result["dossier_settings"] = capabilities["dossier_settings"]
             if "steady_dossier_order" in capabilities:
                 result["steady_dossier_order"] = capabilities["steady_dossier_order"]
+            if "dossier_rail_view" in capabilities:
+                result["dossier_rail_view"] = capabilities["dossier_rail_view"]
             if capabilities["actor_kind"] == "human" and self.request_actor == self.server.operator_actor:
                 result["people_admin"] = True
             if capabilities.get("operator_delegation") is True:
@@ -1171,13 +1209,13 @@ class Handler(BaseHTTPRequestHandler):
         query = urlsplit(self.path).query
         page = name.lstrip("/") in ("", "index.html")
         placeholder = b"__AIM_SESSION_TOKEN__"
-        body = None
-        if page and self.headers.get("X-AIM-Session-Check") in ("active", "passive"):
+        session_check = (page and self.headers.get("X-AIM-Session-Check") in ("active", "passive")
+                         and placeholder in self.server.build.files.get("index.html", b""))
+        if session_check:
             # Open pages need the session, not the cold page's module preloads.
             # Both listeners choose the bearer before calling this method.
-            if placeholder in self.server.build.files.get("index.html", b""):
-                body = b'<!doctype html><meta name="aim-next-session" content="__AIM_SESSION_TOKEN__">'
-        if body is None:
+            body = b'<!doctype html><meta name="aim-next-session" content="__AIM_SESSION_TOKEN__">'
+        else:
             body = self.server.build.asset(name, query)
         if body is None:
             raise RequestError(404, "NOT_FOUND", "No such public asset.")
@@ -1185,11 +1223,15 @@ class Handler(BaseHTTPRequestHandler):
             if page_bearer is None:
                 raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
             body = body.replace(placeholder, html.escape(page_bearer, quote=True).encode())
-            return self._send(200, body, 'text/html; charset=utf-8')
+            # Only the template is shared. Never cache a listener's or person's bearer.
+            encoded = not session_check and web_build.accepts_gzip(self.headers.get_all("Accept-Encoding", []))
+            if encoded:
+                body = gzip.compress(body, compresslevel=5, mtime=0)
+            return self._send(200, body, 'text/html; charset=utf-8', gzip_variant=not session_check, encoded=encoded)
         packed = self.server.build.gzip_asset(name, query)
         encoded = packed is not None and web_build.accepts_gzip(self.headers.get_all("Accept-Encoding", []))
         self._send(200, packed if encoded else body, mimetypes.guess_type(name)[0] or "application/octet-stream",
-                   static=True, immutable=name.startswith(web_build.PREFIX + self.server.build.stamp + '/'),
+                   static=True, immutable=self.server.build.immutable(name),
                    gzip_variant=packed is not None, encoded=encoded)
 
     def _live_handshake(self):
@@ -1454,6 +1496,8 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     if max_reads < 1 or max_json_bytes < 1:
         raise ValueError("Positive request bounds are required")
     server = AIMHTTPServer((host, port), Handler)
+    server.read_pool = read_connections.Pool()
+    server.owns_read_pool = True
     server.started_ms = int(time.time() * 1000)
     server.busy_answers = BusyAnswers()
     server.store_factory = store_factory
@@ -1463,6 +1507,8 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     server.operator_name = next(iter((operator_name or '').split()), '')
     # The page's files, read once: the server serves this build until it stops (aim_next/web_build.py).
     server.build = web_build.load(web_root)
+    # The people listener shares this build. The outside-agent listener has no page.
+    server.owns_index = "index.html" in server.build.files
     script_src = " ".join(["'self'"] + ["'%s'" % digest for digest in server.build.script_hashes])
     server.csp = ("default-src 'self'; script-src %s; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; "
                   "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" % script_src)
@@ -1610,6 +1656,9 @@ class PeopleHandler(Handler):
             return self._public_file(path, page_bearer=bearer(self.server.people_bearer_key, person.session_id))
         if path == '/setup':
             return self._auth_page('passkey-setup')
+        # Unknown content URLs are public asset misses, even without a session.
+        if path.startswith(web_build.CONTENT_PREFIX):
+            return self._public_file(path)
         name = self.server.build.asset_name(path, urlsplit(self.path).query)
         if name is not None and Path(name).suffix in web_build.PUBLIC:
             return self._public_file(path)
@@ -1654,9 +1703,13 @@ def create_people_listener(local, people_port, origin):
     people.people_bearer_key = secrets.token_bytes(32)
     people.ceremony_limits = CeremonyLimits()
     people.ceremony_slot = threading.BoundedSemaphore(1)
-    people.session_read_slots = threading.BoundedSemaphore(4)
+    session_slots = 4
+    people.session_read_slots = threading.BoundedSemaphore(session_slots)
+    # Sign-in checks can overlap both foreground and background views.
+    # Retain their peak together without changing either admission limit.
+    local.read_pool.idle_limit = session_slots + 2
     people.shared_reads = SharedReads()
-    for name in ("started_ms", "busy_answers", "store_factory", "instance_id", "build", "csp", "max_json_bytes",
+    for name in ("started_ms", "busy_answers", "read_pool", "store_factory", "instance_id", "build", "csp", "max_json_bytes",
                  "request_timeout", "read_slots", "read_admission", "command_slots", "read_through_slots",
                  "timing_upload_slots", "upload_slots",
                  "media_read_slots", "connection_slots", "connection_owner", "idle_connection_slots", "keep_alive_timeout"):

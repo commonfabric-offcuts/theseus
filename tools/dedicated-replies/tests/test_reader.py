@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,10 +24,23 @@ DAY = 86_400_000
 HANDLE = "sailor@example.invalid"
 CHAT = "iMessage;-;" + HANDLE
 ANY_CHAT = "any;-;" + HANDLE
-GROUP = dict(alias="crew", chat="iMessage;+;chat123", identifier="chat123",
-             members={"sailor": HANDLE, "mate": "other@example.invalid"})
+MATE = "other@example.invalid"
 ACCOUNT = "synthetic-account"
 SECRET = "private reply content"
+
+
+def member(handle):
+    return "m-" + hashlib.sha256(handle.encode()).hexdigest()[:12]
+
+
+def approval(chat="iMessage;+;chat123", identifier="chat123", since=START, handles=(HANDLE, MATE)):
+    digest = hashlib.sha256("\n".join([chat, *sorted(handles)]).encode()).hexdigest()
+    return dict(alias="g-" + digest[:12], chat=chat, identifier=identifier, digest=digest,
+                since_ms=since, members={member(h): h for h in handles})
+
+
+GROUP = approval()
+OTHER = approval("any;+;second", "second")
 
 
 def encoded(value):
@@ -63,6 +77,7 @@ class Intake(unittest.TestCase):
         share = directory(self.root / "fake-share", 0o750)
         self.queue = directory(share / "replies", 0o2750)
         self.acks = directory(share / "reply-acks", 0o2750)
+        self.candidates = directory(share / "candidates", 0o2750)
         self.policy = dict(enabled=True, generation=1, lapse="catch-up", handle=HANDLE, chat=CHAT,
                            account=ACCOUNT, host_uid=os.getuid(), alias="sailor")
         self.configure()
@@ -177,6 +192,9 @@ class Intake(unittest.TestCase):
         finally:
             db.close()
 
+    def approve(self, *entries):
+        self.configure(groups=sorted(entries, key=lambda item: item["alias"]))
+
     def group_chat(self, members=(1, 2), chat="iMessage;+;chat123", identifier="chat123",
                    service="iMessage", style=43):
         row = self.db.execute("INSERT INTO chat VALUES(?,?,?,?)", (chat, identifier, service, style)).lastrowid
@@ -186,7 +204,7 @@ class Intake(unittest.TestCase):
 
     def test_direct_and_group_share_cursor_and_distinguish_senders(self):
         chat = self.group_chat(members=(2, 1))
-        self.configure(group=GROUP)
+        self.approve(GROUP)
         self.append(chats=chat)
         self.activate()
         sent = self.now + 1
@@ -195,8 +213,8 @@ class Intake(unittest.TestCase):
         second = self.append(chats=chat, handle_id=2)
         self.tick("ready")
         expected = {direct: dict(v=1, guid=direct, alias="sailor", generation=1, sent_ms=sent, text=SECRET)}
-        for key, sender in [(first, "sailor"), (second, "mate")]:
-            expected[key] = dict(v=2, guid=key, alias="crew", generation=1, sent_ms=sent,
+        for key, sender in [(first, member(HANDLE)), (second, member(MATE))]:
+            expected[key] = dict(v=2, guid=key, alias=GROUP["alias"], generation=1, sent_ms=sent,
                                  text=SECRET, **{"from": sender})
         self.assertEqual(self.records(), expected)
         for key, event in expected.items():
@@ -211,7 +229,7 @@ class Intake(unittest.TestCase):
         self.assertFalse(self.records())
 
     def test_group_guid_and_identifier_are_independent_exact_selectors(self):
-        self.configure(group=dict(GROUP, identifier="thread456"))
+        self.approve(dict(GROUP, identifier="thread456"))
         selected = self.group_chat(identifier="thread456")
         self.activate()
         self.append(chats=self.group_chat())
@@ -221,10 +239,10 @@ class Intake(unittest.TestCase):
         key = self.append(chats=selected, handle_id=2)
         self.tick("ready")
         self.assertEqual(set(self.records()), {key})
-        self.assertEqual(self.records()[key]["from"], "mate")
+        self.assertEqual(self.records()[key]["from"], member(MATE))
 
     def test_group_record_requires_sender_on_restart(self):
-        self.configure(group=GROUP)
+        self.approve(GROUP)
         chat = self.group_chat()
         self.activate()
         key = self.append(chats=chat)
@@ -235,7 +253,7 @@ class Intake(unittest.TestCase):
         self.tick("invalidRecord", metadata=True, disabled=True)
 
     def test_group_metadata_rejections_never_read_a_body(self):
-        self.configure(group=GROUP)
+        self.approve(GROUP)
         chat = self.group_chat()
         self.db.executemany("INSERT INTO handle VALUES(?,?)", [
             ("third@example.invalid", "iMessage"), (HANDLE, "iMessage"),
@@ -249,7 +267,7 @@ class Intake(unittest.TestCase):
         for members in [(1, 2, 3), (1, 2, 99), (1,), (1, 1), (1, 4), (1, 99), (1, 3), (1, 5), (1, 6)]:
             self.append(chats=self.group_chat(members))
         for fields in [dict(handle_id=3), dict(handle_id=4), dict(is_from_me=1), dict(service="SMS"),
-                       dict(account_guid=ACCOUNT.upper()), dict(attachment=True), dict(date_edited=1),
+                       dict(account_guid=ACCOUNT.upper()), dict(date_edited=1),
                        dict(date_retracted=1), dict(associated_message_type=1), dict(is_system_message=1)]:
             self.append(chats=chat, **fields)
         self.append(chats=chat + (1,))
@@ -260,22 +278,342 @@ class Intake(unittest.TestCase):
         self.tick("ready", metadata=True)
         self.assertFalse(self.records())
 
-    def test_group_enrollment_requires_new_generation_and_never_backfills(self):
-        chat = self.group_chat(chat="any;+;chat123")
+    def test_group_discovery_is_metadata_only_and_survives_stop(self):
+        self.db.execute("ALTER TABLE chat ADD COLUMN display_name TEXT")
+        self.db.execute("INSERT INTO chat (guid,chat_identifier,service_name,style,display_name) "
+                        "VALUES(?,?,'iMessage',43,?)", (GROUP["chat"], GROUP["identifier"], 'A/⚓ "sailing"'))
+        row = self.db.execute("SELECT last_insert_rowid()").fetchone()[0]
+        self.db.executemany("INSERT INTO chat_handle_join VALUES(?,?)", [(row, 1), (row, 2)])
+        self.db.commit()
         self.activate()
+        self.append(chats=(row,))
+        self.tick("ready", metadata=True)
+        path = self.candidates / (GROUP["digest"] + ".json")
+        self.assertEqual(path.read_bytes(), encoded(dict(v=1, digest=GROUP["digest"], guid=GROUP["chat"],
+                         display_name='A/⚓ "sailing"', first_seen_ms=START + 100,
+                         identifier="chat123", members=sorted([HANDLE, MATE]))))
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
+        original = path.stat().st_ino, path.read_bytes()
+        self.approve(GROUP)
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+        self.approve()
+        self.append(chats=(row,))
+        self.tick("ready", metadata=True)
+        self.assertEqual((path.stat().st_ino, path.read_bytes()), original)
+        self.assertFalse(self.records())
+        self.db.execute("DELETE FROM chat WHERE ROWID=?", (row,))
+        self.db.commit()
+        self.tick("ready", metadata=True)
+        self.assertFalse(list(self.candidates.iterdir()))
+
+    def test_candidate_ahead_of_clock_does_not_override_the_lease(self):
+        self.activate()
+        chat = self.group_chat()
+        # A later pass published metadata, then exited before checkpointing.
+        # The clock is corrected to a time after the last valid lease check.
+        path = self.candidates / (GROUP["digest"] + ".json")
+        contents = encoded(dict(v=1, digest=GROUP["digest"], display_name=None,
+                                first_seen_ms=self.now + 5000, guid=GROUP["chat"],
+                                identifier=GROUP["identifier"], members=sorted([HANDLE, MATE])))
+        write(path, contents)
+        original = path.stat().st_ino
         self.append(chats=chat)
         self.tick("ready", metadata=True)
-        self.configure(group=dict(GROUP, chat="any;+;chat123"))
-        self.tick("changedIdentity", metadata=True, disabled=True)
-        self.append(chats=chat)
-        self.configure(generation=2)
-        self.activate()
-        key = self.append(chats=chat, handle_id=2)
+        direct = self.append()
         self.tick("ready")
-        self.assertEqual(set(self.records()), {key})
-        self.assertEqual(self.records()[key]["from"], "mate")
-        self.configure(group=dict(self.policy["group"], alias="new-crew"))
+        self.assertEqual(set(self.records()), {direct})
+        self.assertEqual((path.stat().st_ino, path.read_bytes()), (original, contents))
+        # Moving before the saved lease check still revokes the generation.
+        self.tick("staleConsent", delta=-1, metadata=True, disabled=True)
+
+    def test_candidate_with_invalid_discovery_time_still_fails_closed(self):
+        self.group_chat()
+        self.activate()
+        path = self.candidates / (GROUP["digest"] + ".json")
+        write(path, encoded(dict(json.loads(path.read_bytes()), first_seen_ms=0)))
+        self.tick("invalidRecord", metadata=True, disabled=True)
+
+    def test_group_candidates_require_exact_direct_member_and_valid_joins(self):
+        self.db.executemany("INSERT INTO handle VALUES(?,?)", [
+            ("+12025550199", "iMessage"), (HANDLE.upper(), "iMessage"), ("no", "iMessage"),
+            (MATE, "SMS"), (MATE + "\x00invalid", "iMessage"), (MATE.upper(), "iMessage")])
+        for index, members in enumerate([(1, 5), (1, 2, 99), (1, 2, 2), (1, 6), (1, 7),
+                                         (1, 2, 8), (4, 2), (2, 3)]):
+            self.group_chat(members, chat="iMessage;+;bad" + str(index))
+        for fields in [dict(chat="any;-;bad"), dict(identifier="bad name"), dict(service="SMS"),
+                       dict(style=45), dict(chat="iMessage;+;bad\x00guid")]:
+            self.group_chat(**fields)
+        chat = self.group_chat()
+        self.activate()
+        path = self.candidates / (GROUP["digest"] + ".json")
+        self.assertEqual(list(self.candidates.iterdir()), [path])
+        self.assertIsNone(json.loads(path.read_bytes())["display_name"])
+        self.approve(GROUP)
+        self.db.execute("INSERT INTO chat_handle_join VALUES(?,3)", chat)
+        self.append(chats=chat)
+        self.tick("ready", metadata=True)
+        bigger = approval(handles=(HANDLE, MATE, "+12025550199"))
+        new = self.candidates / (bigger["digest"] + ".json")
+        self.assertEqual(list(self.candidates.iterdir()), [new])
+        self.assertEqual(json.loads(new.read_bytes())["members"], sorted(bigger["members"].values()))
+        self.configure(enabled=False)
+        self.tick("paused", metadata=True, disabled=True)
+        self.assertFalse(list(self.candidates.iterdir()))
+
+    def test_two_approvals_before_scan_have_independent_time_and_cursor(self):
+        a = self.group_chat()
+        b = self.group_chat(chat=OTHER["chat"], identifier="second")
+        self.activate()
+        self.append(chats=a, date=apple(self.now + 150))
+        self.tick("ready", metadata=True)
+        first, second = self.now + 10, self.now + 40
+        one, two = dict(GROUP, since_ms=first), dict(OTHER, since_ms=second)
+        self.approve(one)
+        self.append(chats=a, date=apple(first - 1))
+        self.append(chats=a, date=apple(first))
+        after = self.append(chats=a, date=apple(first + 1))
+        self.append(chats=b, date=apple(second - 1))
+        self.approve(one, two)
+        self.append(chats=b, date=apple(second))
+        later = self.append(chats=b, date=apple(second + 1))
+        self.tick("ready")
+        expected = {after: (one["alias"], first + 1), later: (two["alias"], second + 1)}
+        self.assertEqual({k: (v["alias"], v["sent_ms"]) for k, v in self.records().items()}, expected)
+        for group in [one, two]:
+            row = self.checkpoint()["groups"][group["digest"]]
+            self.assertEqual((row["activation"], row["boundary"]), (group["since_ms"], 1))
+        self.approve(one, two)
+        # Late arrivals above the cursor after restart. The SQLite authorizer
+        # denies even preparing a query that selects text or attributedBody.
+        for chat, start in [(a, first), (b, second)]:
+            for date in [apple(start - 1), apple(start), apple(start + 1) - 1]:
+                self.append(chats=chat, date=date)
+        self.tick("ready", metadata=True)
+        self.assertEqual({k: (v["alias"], v["sent_ms"]) for k, v in self.records().items()}, expected)
+        self.assertEqual(self.checkpoint()["groups"][one["digest"]]["boundary"], 1)
+
+    def test_group_cutoff_and_replayed_wake_through_core(self):
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        repo = Path(__file__).resolve().parents[3]
+        if not (repo / "aim_next/imessage_chats.py").is_file():
+            self.skipTest("Needs the group enrollment Core in the combined checkout")
+        with patch.object(sys, "path", [str(repo), str(repo / "tests"), *sys.path]):
+            import test_imessage_chats as fixture
+            from aim_next.imessage_intake import _wake
+            from tools import imessage_reply_spool
+
+        # Use the synthetic Core instance with the Swift fixture's actual files.
+        core = fixture.ChatCase()
+        self.addCleanup(core.doCleanups)
+        with patch.object(fixture, "ADDRESS", HANDLE):
+            core.setUp()
+        core.spool = replace(core.spool, root=self.queue.parent, group=self.queue.stat().st_gid)
+        core.receiver = core.intake(fixture.RELAY)
+
+        def wake(key):
+            return core.receiver._read("relay", lambda db, binding: _wake(db, binding, key))
+
+        self.group_chat()
+        b = self.group_chat(chat=OTHER["chat"], identifier="second")
+        self.activate()
+        with patch.object(fixture.chats, "_now_ms", lambda: self.now), \
+                patch.object(imessage_reply_spool, "_now_ms", lambda: self.now):
+            core.scan()
+            offers = {chat["alias"]: chat for chat in core.chats()}
+            # An active first chat gives the early wake a real, older group epoch.
+            first = core.approve(offers[GROUP["alias"]])
+            one = dict(GROUP, since_ms=first["at_ms"])
+            self.approve(one)
+            core.apply(first)
+            self.tick("ready", metadata=True)
+            second = core.approve(offers[OTHER["alias"]])
+            start = second["at_ms"]
+            self.approve(one, dict(OTHER, since_ms=start))
+            self.append(chats=b, date=apple(start - 1))
+            self.append(chats=b, date=apple(start))
+            self.tick("ready", metadata=True)
+            self.assertEqual(self.records(), {})
+
+            stale = self.append("early wake", chats=b, date=apple(start + 1))
+            self.tick("ready")
+            core.receiver.receive(stale)
+            original = wake(stale)
+            core.read_tool(stale)
+            core.apply(second)
+            fresh = self.append("fresh wake", chats=b, date=apple(start + 1))
+            self.tick("ready")
+            self.assertNotEqual(stale, fresh)
+            events = self.records()
+            self.assertEqual({k: (v["alias"], v["sent_ms"]) for k, v in events.items()},
+                             {k: (OTHER["alias"], start + 1) for k in (stale, fresh)})
+            relay = core.intake(fixture.RELAY)
+            relay.receive(stale)
+            self.assertEqual(wake(stale), original)
+            self.assertEqual(core.spool.payload(stale, original["stamp"])[0], events[stale])
+            core.read_tool(stale)
+            relay.receive(fresh)
+            self.assertLess(original["chat_epoch"], wake(fresh)["chat_epoch"])
+            self.assertEqual(core.read_tool(fresh, ok=True)["event"], events[fresh])
+            self.assertEqual(events[fresh]["text"], "fresh wake")
+
+    def test_group_changes_keep_only_continuous_approval_and_direct_queue_on_restart(self):
+        a = self.group_chat()
+        b = self.group_chat(chat=OTHER["chat"], identifier="second")
+        self.approve(GROUP)
+        self.activate()
+        direct = self.append()
+        original = self.append(chats=a)
+        self.tick("ready")
+        expected = self.records()
+        self.assertEqual(set(expected), {direct, original})
+        second = dict(OTHER, since_ms=self.now + 10)
+        self.append(chats=b)
+        self.approve(second, GROUP)
+        self.tick("ready", metadata=True)
+        added = self.append(chats=b)
+        self.tick(None, stop="after_event")
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {direct, original, added})
+        self.approve(GROUP)
+        self.tick("ready", metadata=True)
+        self.assertEqual(self.records(), expected)
+        self.assertEqual(set(self.checkpoint()["groups"]), {GROUP["digest"]})
+        self.assertEqual({k for k, in self.ledger("SELECT guid FROM events WHERE pending=1")}, set(expected))
+        self.approve(dict(GROUP, since_ms=self.now + 30))
+        self.append(chats=a)
+        self.tick("ready", metadata=True)
+        self.assertEqual(set(self.records()), {direct})
+        self.append(chats=a)
+        self.tick("ready")
+        self.configure(lapse="skip")
         self.tick("changedIdentity", metadata=True, disabled=True)
+        self.assertFalse(self.records())
+        self.assertFalse(list(self.candidates.iterdir()))
+
+    def test_group_pause_generation_and_skip_lapse_clear_every_queue(self):
+        a = self.group_chat()
+        self.configure(lapse="skip", groups=[GROUP])
+        self.activate()
+        for change in ["skip", "generation", "pause"]:
+            self.append(chats=a)
+            self.append()
+            self.tick("ready")
+            self.assertEqual(len(self.records()), 2)
+            self.append(chats=a)
+            if change == "skip":
+                self.tick("lapsed", metadata=True, delta=90_000)
+            elif change == "generation":
+                self.configure(generation=2)
+                self.activate()
+            else:
+                self.configure(enabled=False)
+                self.tick("paused", metadata=True, disabled=True)
+            self.assertFalse(self.records())
+
+    def test_groups_are_sorted_unique_exact_and_policy_is_bounded(self):
+        many = sorted([approval("any;+;c" + str(n)) for n in range(20)], key=lambda g: g["alias"])
+        self.approve(*many)
+        self.assertGreater(len(encoded(self.policy)), 4096)
+        self.activate()
+        for bad in [many[::-1], [GROUP, GROUP], [dict(GROUP, since_ms=0)], [dict(GROUP, digest="a"*64)],
+                    [approval(handles=(MATE, "+12025550123"))], [dict(GROUP, members={"a": HANDLE, "b": MATE})]]:
+            self.configure(groups=bad)
+            self.tick("invalidPolicy", metadata=True, disabled=True)
+        self.approve(*(approval("any;+;c" + str(n)) for n in range(100)))
+        self.assertGreater(len(encoded(self.policy)), 16384)
+        self.tick("unsafePath", metadata=True, disabled=True)
+
+    def test_stop_clears_interrupted_reservation_without_opening_text(self):
+        chat = self.group_chat()
+        self.approve(GROUP)
+        self.activate()
+        direct = self.append()
+        self.tick("ready")
+        group = self.append(chats=chat)
+        self.tick(None, stop="after_reservation")
+        self.assertEqual(set(self.records()), {direct})
+        self.assertEqual({k for k, in self.ledger("SELECT guid FROM events WHERE pending=1")}, {direct, group})
+        self.approve()
+        self.tick("ready", metadata=True)
+        self.assertEqual(self.ledger("SELECT guid FROM events WHERE pending=1"), [(direct,)])
+        self.assertEqual(set(self.records()), {direct})
+        self.assertEqual(self.checkpoint()["groups"], {})
+
+    def test_candidate_directory_and_files_fail_closed_without_following_links(self):
+        self.group_chat()
+        self.activate()
+        path = self.candidates / (GROUP["digest"] + ".json")
+        target = self.root / "private"
+        path.rename(target)
+        path.symlink_to(target)
+        self.tick("unsafePath", metadata=True, disabled=True)
+        self.assertTrue(path.is_symlink() and target.is_file())
+        path.unlink()
+        self.candidates.chmod(0o2770)
+        self.configure(generation=2)
+        self.tick("unsafePath", metadata=True, disabled=True)
+        self.assertFalse(list(self.candidates.iterdir()))
+
+    def test_group_metadata_only_when_alias_or_time_is_unapproved(self):
+        chat = self.group_chat()
+        self.activate()
+        since = self.now + 80
+        self.append(chats=chat, date=apple(since - 1))
+        self.approve(dict(GROUP, since_ms=since))
+        self.tick("ready", metadata=True)
+        accepted = self.append(chats=chat)
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {accepted})
+        self.approve()
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+        self.assertTrue((self.candidates / (GROUP["digest"] + ".json")).is_file())
+        self.approve(dict(GROUP, since_ms=self.now + 2))
+        self.append(chats=chat)
+        self.tick("ready", metadata=True)
+        fresh = self.append(chats=chat)
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {fresh})
+
+    def test_direct_only_upgrade_retains_lease_and_reservation(self):
+        self.candidates.rmdir()
+        self.activate()
+        direct = self.append()
+        self.tick("ready")
+        # Recreate the old direct-only private ledger schema.
+        db = sqlite3.connect(self.private / "state.sqlite3")
+        try:
+            state = self.checkpoint()
+            db.execute("ALTER TABLE events DROP COLUMN group_alias")
+            del state["groups"]
+            db.execute("UPDATE state SET value=?", (encoded(state).decode(),))
+            db.commit()
+        finally:
+            db.close()
+        self.tick("ready", metadata=True)
+        directory(self.candidates, 0o2750)
+        self.approve()
+        self.tick("ready", metadata=True)
+        self.assertEqual(set(self.records()), {direct})
+        self.assertEqual(self.ledger("SELECT guid FROM events WHERE pending=1"), [(direct,)])
+
+    def test_dedicated_account_is_excluded_from_candidates_and_cannot_send(self):
+        account = "reader@example.invalid"
+        self.configure(account=account)
+        self.db.execute("INSERT INTO handle VALUES(?, 'iMessage')", (account,))
+        chat = self.group_chat((1, 3, 2))
+        self.approve(GROUP)
+        self.activate()
+        candidate = self.candidates / (GROUP["digest"] + ".json")
+        self.assertEqual(json.loads(candidate.read_bytes())["members"], sorted([HANDLE, MATE]))
+        self.append(chats=chat, handle_id=3, account_guid=account)
+        self.tick("ready", metadata=True)
+        other = self.append(chats=chat, handle_id=2, account_guid=account)
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {other})
 
     def test_bad_group_enrollment_fails_closed(self):
         for change in [dict(alias="sailor"), dict(alias="mate"), dict(alias="Bad alias"),
@@ -287,17 +625,17 @@ class Intake(unittest.TestCase):
                        dict(members={"a": HANDLE, "b": ""}), dict(members={"a": HANDLE, "b!": "+12025550100"}),
                        dict(members=dict(GROUP["members"], third="+12025550100"))]:
             with self.subTest(change=change):
-                self.configure(group=dict(GROUP, **change))
+                self.approve(dict(GROUP, **change))
                 self.tick("invalidPolicy", metadata=True, disabled=True)
                 self.assertFalse(self.records())
 
     def test_group_event_limit_includes_attribution(self):
-        self.configure(group=GROUP)
+        self.approve(GROUP)
         chat = self.group_chat()
         self.activate()
         key = guid()
-        stub = dict(v=2, guid=key, alias="crew", generation=1, sent_ms=self.now + 1,
-                    text="", **{"from": "sailor"})
+        stub = dict(v=2, guid=key, alias=GROUP["alias"], generation=1, sent_ms=self.now + 1,
+                    text="", **{"from": member(HANDLE)})
         size = 16384 - len(encoded(stub))
         self.append("x" * size, guid=key, chats=chat)
         self.append("x" * (size + 1), chats=chat)
@@ -384,7 +722,7 @@ class Intake(unittest.TestCase):
             dict(chats=(5,), handle_id=2), dict(chats=(5,)), dict(handle_id=2), dict(is_from_me=1),
             dict(account_guid=ACCOUNT.upper()), dict(service="SMS"), dict(associated_message_type=2001),
             dict(associated_message_guid=guid()), dict(date_edited=1), dict(date_retracted=1),
-            dict(cache_has_attachments=1), dict(attachment=True), dict(item_type=1), dict(is_system_message=1),
+            dict(cache_has_attachments=None), dict(item_type=1), dict(is_system_message=1),
             dict(is_audio_message=1), dict(balloon_bundle_id="ext"), dict(guid="../unsafe"),
             dict(guid=guid().lower()), dict(guid=guid() + "\0hidden"), dict(date=None),
         ]:
@@ -450,21 +788,103 @@ class Intake(unittest.TestCase):
         self.tick("ready")
         self.assertEqual({key: event["text"] for key, event in self.records().items()}, keys)
 
+    def test_attachment_text_and_placeholder_in_approved_chats(self):
+        self.approve(GROUP)
+        chat = self.group_chat()
+        self.activate()
+        placeholder = "[Attachment not shown]"
+        expected = {}
+        self.assertEqual(len(STREAMS[27:33]), 6)
+        for chats, sender in [((1,), 1), (chat, 2)]:
+            cases = [
+                ("Photo", dict(attachment=True), "Photo"),
+                ("A\ufffcB\ufffc!", dict(cache_has_attachments=1), "AB!"),
+                ("image\ufffc", {}, "image"),
+                ("\ufffcWords\n", dict(attachment=True, attributedBody=STREAMS[6]), "Words\n"),
+                (None, dict(cache_has_attachments=1), placeholder),
+                ("", dict(attachment=True), placeholder),
+                ("\ufffc\ufffc", {}, placeholder),
+            ]
+            for stream in STREAMS[27:29]:
+                cases.append((None, dict(attachment=True, attributedBody=stream), "Look 🐶 here"))
+            for stream in STREAMS[29:31]:
+                cases.append((None, dict(attributedBody=stream), placeholder))
+            for body, fields, text in cases:
+                key = self.append(body, chats=chats, handle_id=sender, **fields)
+                event = dict(v=1, guid=key, alias="sailor", generation=1, sent_ms=self.now + 1, text=text)
+                if chats == chat:
+                    event.update(v=2, alias=GROUP["alias"], **{"from": member(MATE)})
+                expected[key] = event
+        self.tick("ready")
+        self.assertEqual(self.records(), expected)
+        self.tick("ready", metadata=True)
+        self.assertEqual(self.records(), expected)
+
+    def test_attachment_fallback_checks_the_attributed_caption_first(self):
+        self.approve(GROUP)
+        chat = self.group_chat()
+        self.activate()
+        expected = {}
+        for chats in [(1,), chat]:
+            for plain in ["", "\ufffc"]:
+                for bad in [STREAMS[27][:-1], b"", STREAMS[31]]:
+                    self.append(plain, chats=chats, attachment=True, attributedBody=bad)
+                for stream, answer in [(STREAMS[27], "Look 🐶 here"), (STREAMS[30], "[Attachment not shown]")]:
+                    key = self.append(plain, chats=chats, attachment=True, attributedBody=stream)
+                    expected[key] = answer
+            self.append("", chats=chats, attributedBody=STREAMS[0])
+        self.tick("ready")
+        self.assertEqual({k: v["text"] for k, v in self.records().items()}, expected)
+
+    def test_attachment_flags_never_rescue_unsafe_or_malformed_bodies(self):
+        self.approve(GROUP)
+        chat = self.group_chat()
+        self.activate()
+        for chats in [(1,), chat]:
+            for text in ["fi\ufffcle:///tmp/x", "\ufffc/secret", "~\ufffc/file", "IMG.\ufffcJPG",
+                         "x\0\ufffc", "x" * 16384 + "\ufffc", b"binary"]:
+                self.append(text, chats=chats, cache_has_attachments=1, attributedBody=STREAMS[0])
+            for archive in [b"", b"unsupported", STREAMS[27][:-1], STREAMS[29] + b"!", b"x" * 16385,
+                            *STREAMS[31:33]]:
+                self.append(None, chats=chats, attachment=True, attributedBody=archive)
+            self.append("caption", chats=chats, attachment=True, attributedBody=b"x" * 16385)
+            self.append(None, chats=chats)
+            key = self.append("bad utf8", chats=chats, attachment=True)
+            self.db.execute("UPDATE message SET text=CAST(x'ff' AS TEXT) WHERE guid=?", (key,))
+            self.db.commit()
+        self.tick("ready")
+        self.assertFalse(self.records())
+
+    def test_attachments_do_not_bypass_eligibility(self):
+        self.approve(GROUP)
+        chat = self.group_chat()
+        self.activate()
+        for chats in [(1,), chat]:
+            for fields in [dict(is_from_me=1), dict(date_edited=1), dict(date_retracted=1),
+                           dict(associated_message_type=2001), dict(is_system_message=1),
+                           dict(cache_has_attachments="invalid"), dict(is_audio_message=1)]:
+                self.append(chats=chats, attachment=True, **fields)
+        self.append(chats=(3,), attachment=True)
+        self.append(chats=self.group_chat((1, 2, 99)), cache_has_attachments=1)
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+
     def test_summary_and_attributed_reply(self):
         self.activate()
         one = self.append("Plain reply", message_summary_info=b"opaque")
         two = self.append(None, attributedBody=STREAMS[4], message_summary_info=b"inline")
         three = self.append(None, attributedBody=STREAMS[5])
-        self.append(None, attributedBody=STREAMS[6])
-        self.append("unflagged transfer", attributedBody=STREAMS[6])
+        four = self.append(None, attributedBody=STREAMS[6])
+        five = self.append("unflagged transfer", attributedBody=STREAMS[6])
         self.append(None, attributedBody=STREAMS[5].replace(b"NSString", b"BadClass"))
         self.append(None, attributedBody=STREAMS[4][:-1])
         for fields in [dict(date_edited=1), dict(date_retracted=1), dict(associated_message_type=1),
-                       dict(payload_data=b"payload"), dict(cache_has_attachments=1), dict(attachment=True)]:
+                       dict(payload_data=b"payload")]:
             self.append(message_summary_info=b"opaque", **fields)
         self.tick("ready")
         self.assertEqual({k: v["text"] for k, v in self.records().items()},
-                         {one: "Plain reply", two: "Read the link", three: "Read the link"})
+                         {one: "Plain reply", two: "Read the link", three: "Read the link",
+                          four: "Read the link", five: "unflagged transfer"})
 
     def test_small_clock_skew_defers_the_row(self):
         self.activate()
@@ -483,7 +903,7 @@ class Intake(unittest.TestCase):
             expected[self.append(None, attributedBody=stream)] = text
         self.assertEqual(len(expected), 4)
         for stream in STREAMS[11:13]:
-            self.append(None, attributedBody=stream)  # File transfer in the second run.
+            expected[self.append(None, attributedBody=stream)] = "Remind me tomorrow at 5pm"
         for stream in STREAMS[7:9]:
             self.assertEqual(stream[-3:], b"\x01\x05\x86")
             for tail in [b"\x01\x04\x86", b"\x01\x06\x86", b"\x03\x05\x86", b"\x01\x00\x86", b""]:
@@ -583,7 +1003,7 @@ class Intake(unittest.TestCase):
                     stream.replace(b"NSObject", b"BadClass"), stream.replace(b"Eau", b"\xffau"),
                     stream.replace(b"NSDictionary", b"OtherPayload"), b"x" * 20000]:
             self.append(None, attributedBody=bad)
-        for bad in ["", " \t\n", "a\0b", "image\ufffc", "IMG 0001.JPG", "/fake/file",
+        for bad in ["", " \t\n", "a\0b", "im\ufffcage.jpg", "IMG 0001.JPG", "/fake/file",
                     "file:///foo.txt", "~/file", "x" * 16385, b"binary"]:
             self.append(bad, attributedBody=stream)
         self.tick("ready")

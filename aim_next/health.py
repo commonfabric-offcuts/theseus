@@ -60,7 +60,8 @@ from .removal import unsent
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS, release_workspace_id
-from . import codex_quota, health_watchers, hosted_connector_health, machine_health, mail_watcher_health, owner_signal, owner_wait_notices, runner_faults
+from . import codex_quota, health_watchers, hosted_connector_health, hosted_wake_alerts
+from . import machine_health, mail_watcher_health, owner_signal, owner_wait_notices, runner_faults
 from .agent_roles import ROLE_MASK_SQL, audit_holders, role_holders, roles_in_mask
 
 
@@ -274,6 +275,7 @@ WHY = {
     "recovery_home_busy": "its new thread waits until the other seats sharing its Codex process are idle",
     "refresh_turn_open": "its requested fresh thread waits for the current turn to finish",
     "recovery_cancelled": "replacing its thread was called off",
+    "recovery_native_unconfirmed": "Codex could not confirm the old thread’s current turn",
     "recovery_creation_unconfirmed": "Codex did not confirm the new thread made for it",
     "recovery_ownership_lost": "another runner took over while its thread was being replaced",
     "recovery_settings_not_applied": "Codex did not apply its settings to its new thread",
@@ -288,6 +290,10 @@ WHY = {
     "resume_failed": "Codex would not open its thread again",
     "settings_not_applied": "Codex opened its thread with settings other than the ones Theseus sent, so it was not used",
     "mcp_settings_not_applied": "Codex could not confirm the connectors configured for this thread",
+    "mcp_status_rpc_error": "Codex refused the connector status request",
+    "mcp_status_invalid": "Codex gave an invalid reply to the connector status request",
+    "mcp_origin_mismatch": "the connector did not match its configured transport or origin",
+    "mcp_runtime_unavailable": "a configured connector is unavailable in its Codex thread",
     "mcp_settings_restart_required": "the connector settings changed and the hosted runner needs to restart",
     "broker_unavailable": "the local command link for its sandbox could not be started",
     "route_configuration_changed": "its route changed while Codex was opening its thread, so this wake was not sent",
@@ -595,6 +601,8 @@ class Health:
         db.execute("INSERT OR IGNORE INTO wake_facts(recipient_id) VALUES (?)", (recipient,))
         row = db.execute("SELECT %s FROM wake_facts WHERE recipient_id=?" % ",".join(NO_FACTS), (recipient,)).fetchone()
         facts = settled(dict(zip(NO_FACTS, row)), attempt)
+        if attempt.outcome in THROUGH:
+            hosted_wake_alerts.reached(db, recipient, attempt.ended_ms)
         db.execute("UPDATE wake_facts SET %s WHERE recipient_id=?" % ",".join(key + "=?" for key in NO_FACTS),
                    [facts[key] for key in NO_FACTS] + [recipient])
 
@@ -612,6 +620,8 @@ class Health:
             return
         at = min(lease_end, now) if outcome == "expired" else now
         self._attempt_settled(db, recipient, claim_attempt(outcome, reason, began, at, work))
+        if work and outcome in ("unavailable", "error"):
+            hosted_wake_alerts.refused(self, db, recipient, WHY.get(reason), at)
 
     def _turn_handed(self, db, attempt, turn, now, carried):
         """A hand Core recorded while its turn runs: the turn's attempt began with its first claim,
@@ -834,16 +844,20 @@ class Health:
             owner_wait_notices.schedule(db, now + owner_wait_notices.DAY_MS)
         routes = self._health_routes(db)
         release_workspace = release_workspace_id(db)
+        wake_changed, wake_due = hosted_wake_alerts.settle(self, db, now, release_workspace)
         notice_started, initialized = health_watchers.notice_start(db, now)
         asks = health_watchers.owner_asks(db, release_workspace)
         watcher_posted = self._health_watch_notices(db, now, asks, notice_started)
         if watcher_posted:
             asks = health_watchers.owner_asks(db, release_workspace)
         every = self._health_reds(db, now, routes, asks)
-        posted = self._health_tell(db, now, routes, every) or clock_posted or stale_changed or snooze_changed or watcher_posted or notice_posted
+        posted = (self._health_tell(db, now, routes, every) or clock_posted or stale_changed or snooze_changed
+                  or watcher_posted or notice_posted or wake_changed)
         if posted:
             every = self._health_reds(db, now, routes, asks)
         red, due = sorted(every), self._health_due(db, now, every, asks, notice_started)
+        if wake_due is not None:
+            due = wake_due if due is None else min(due, wake_due)
         kept = dict(db.execute("SELECT key,value FROM metadata WHERE key IN (?,?)", (LIGHT_KEY, DUE_KEY)))
         previous = {}
         try:
@@ -1267,6 +1281,7 @@ class Health:
     def _view_health(self, db, actor, args):
         """The runner, each agent's waiting work and wakes, the Mac's load and the latest release, read together."""
         from .delivery import _now_ms
+        from .piece_clock import busy_lane_prefix
         from .team_activity import READABLE_ACK
         from . import wake_diagnostics
         from . import action_performance, agent_prose, agent_tldr, ask_guidance, topic_open_timing
@@ -1304,17 +1319,20 @@ class Health:
             prior_fault = runner_faults.read(db, state['guard_generation'], runner_faults.PRIOR)
             if prior_fault is not None:
                 runner['prior']['fault'] = prior_fault
+        workspace_id = self._health_pipeline(db, actor)
         agents = []
         rows = db.execute("SELECT a.id,a.name,s.recipient_id IS NOT NULL AS scheduled,s.next_due_ms,f.reached_ms,f.failed_ms,s.claim_until_ms, "
                           f"coalesce((SELECT {ROLE_MASK_SQL} FROM agent_role_versions WHERE actor_id=a.id "
                           "ORDER BY version DESC LIMIT 1),0) AS role_mask, "
                           "coalesce(json_extract(tell.value,'$.count'),0) AS question_in_tell, "
-                          "coalesce(json_extract(ask.value,'$.count'),0) AS choices_needed "
+                          "coalesce(json_extract(ask.value,'$.count'),0) AS choices_needed, busy.value AS lane_busy "
                           "FROM actors a LEFT JOIN recipient_schedule s ON s.recipient_id=a.id LEFT JOIN wake_facts f ON f.recipient_id=a.id "
                           "LEFT JOIN metadata tell ON tell.key=?||a.id LEFT JOIN metadata ask ON ask.key=?||a.id "
+                          "LEFT JOIN metadata busy ON busy.key=?||a.id "
                           "WHERE a.kind='agent' AND a.enabled=1 AND NOT " + ACTOR_SEAT_ENDED + " ORDER BY a.id LIMIT ?",
                           (ask_guidance.REFUSAL_PREFIX + ask_guidance.QUESTION_IN_TELL + ":",
-                           ask_guidance.REFUSAL_PREFIX + ask_guidance.CHOICES_NEEDED + ":", AGENT_LIMIT)).fetchall()
+                           ask_guidance.REFUSAL_PREFIX + ask_guidance.CHOICES_NEEDED + ":",
+                           busy_lane_prefix(workspace_id) if workspace_id is not None else None, AGENT_LIMIT)).fetchall()
         for row in rows:
             route = routes.get(row["id"])
             # What waits, as the reader may see it: an agent's whispers count for that agent itself, and each for the
@@ -1330,6 +1348,8 @@ class Health:
                     "waiting_since_ms": oldest, "roles": roles_in_mask(row["role_mask"])}
             if row["question_in_tell"] or row["choices_needed"]:
                 item["ask_refusals"] = {reason: row[reason] for reason in ("question_in_tell", "choices_needed")}
+            if row["lane_busy"] is not None:
+                item["lane_busy"] = json.loads(row["lane_busy"])
             observation = wake_diagnostics.health(db, row['id'], now)
             if observation is not None:
                 item['wake_read'] = observation
@@ -1362,7 +1382,6 @@ class Health:
                 if last is not None and now - last["recorded_ms"] > EXTERNAL_DELIVERY_GRACE_MS:
                     item["external_delivery_overdue"] = True
             agents.append(item)
-        workspace_id = self._health_pipeline(db, actor)
         latest = db.execute(_RELEASE_RECORDS + DEPLOYMENT_ORDER + " LIMIT 1").fetchone()
         release = None
         release_gap = None

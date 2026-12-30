@@ -7,7 +7,10 @@ export async function viewport991(options,run){
  const frames=new Map(),vvEvents=new Map(),docEvents=new Map(),moves=[],css=new Map();let frame=0;
  const state={boxTop:600,boxBottom:750,sendBottom:794,width:390,visible:true,connected:true,scrollY:0,composerScroll:0,...options};
  const rect=(top,bottom)=>({top,bottom,height:bottom-top}),shown=()=>state.visible?[rect(state.boxTop,state.boxBottom)]:[];
- const doc={activeElement:null,documentElement:{style:{setProperty:(k,v)=>css.set(k,v)}},body:{},addEventListener:(k,v)=>docEvents.set(k,v),removeEventListener:k=>docEvents.delete(k)};
+ const attributes=new Set();
+ const doc={activeElement:null,documentElement:{style:{setProperty:(k,v)=>css.set(k,v)},
+  toggleAttribute(k,on){if(on)attributes.add(k);else attributes.delete(k);return on;},hasAttribute:k=>attributes.has(k)},
+  body:{},addEventListener:(k,v)=>docEvents.set(k,v),removeEventListener:k=>docEvents.delete(k)};
  const composer={parentElement:doc.body,ownerDocument:doc,clientTop:0,clientHeight:300,scrollHeight:900,
   get scrollTop(){return state.composerScroll;},set scrollTop(n){const d=n-state.composerScroll;scroll('composer',d);},
   getBoundingClientRect:()=>rect(100,400),getClientRects:shown,
