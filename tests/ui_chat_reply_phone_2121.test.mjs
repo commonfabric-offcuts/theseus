@@ -87,3 +87,41 @@ test('2121 only the current phone Send follows the posted card through a late re
     assert.equal(f.runObservation('listActAnchor'), null);
   }
 });
+
+test('2155 a visible desktop reply to an older bubble holds its place through a late fold until the next gesture', () => {
+  for (const mode of ['older', 'adjacent', 'offscreen', 'Cards', 'not isolated', 'new gesture', 'new editor', 'stale']) {
+    const f = fixture(), posted = f.get('posted');
+    f.get('messages').append(posted);
+    if (mode !== 'Cards') posted.dataset.chatBubble = 'own';
+    if (mode !== 'adjacent') posted.dataset.replyEcho = '';
+    if (mode === 'offscreen') posted.box = { top: 750, bottom: 800, height: 50 };
+    const capture = f.runObservation(`
+      const source = $('source');
+      isolatedChatReply = ${mode === 'not isolated' ? 'null' : '{ card: source }'};
+      messageEntries.set('posted', $('posted'));
+      globalThis.cardIn = node => node;
+      captureWritingPlace = () => {
+        const gesture = readingGesture;
+        return { room: $('messages'), current: () => gesture === readingGesture };
+      };
+      takeWritingPlace = settleWritingPlace = rememberListAnchor = () => {};
+      revealLanding = () => { throw Error('desktop must not scroll to reveal a send'); };
+      captureDossierSend(source, null)
+    `);
+    const item = {};
+    capture(item);
+    f.runObservation('isolatedChatReply = null');
+    if (mode === 'new gesture') f.runObservation('readingGesture++');
+    if (mode === 'new editor') f.runObservation('registry.pendingOpen = {}');
+    f.runObservation('dossierSends').get(item)('posted', () => mode !== 'stale');
+    const mark = f.runObservation('listActAnchor');
+    if (mode !== 'older') { assert.equal(mark, null, mode); continue; }
+    assert.ok(mark, 'the visible older reply becomes the reading anchor');
+    assert.equal(mark.id, 'posted');
+    assert.equal(mark.top, posted.getBoundingClientRect().top);
+    assert.equal(mark.sent, false, 'desktop uses the same temporary room as a focused card');
+    const wheel = f.events.find(([kind, type]) => kind === 'document-handler' && type === 'wheel');
+    wheel[2]({ deltaX: 0, deltaY: 5 });
+    assert.equal(f.runObservation('listActAnchor'), null);
+  }
+});

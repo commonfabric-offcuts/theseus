@@ -483,3 +483,54 @@ test('1475 a saved reading line waits for real scroll range and yields to a new 
     assert.deepEqual(f.writes, []);
   }
 });
+
+test('2155 independent scrolling releases a visible desktop reply even before the scroll event', () => {
+  // The source folds after the receipt. At the page top this needs temporary
+  // room, further down a scroll adjustment alone can absorb the fold.
+  for (const y of [0, 12, 180]) for (const path of ['event', 'paint', 'arrivals']) {
+    const f = fixture({ y, height: 1460, cardTop: 786 });
+    delete f.card.dataset.pendingSend;
+    f.outside.focus();
+    const initial = f.top(), source = {}, item = {};
+    Object.assign(f.card.dataset, { chatBubble: 'own', replyEcho: '' });
+    Object.assign(f.c, {
+      bootstrap: { actor_kind: 'human' }, isolatedChatReply: { card: source },
+      stackFeed: null, FOLD_DOSSIER_AFTER_SEND: true, cardIn: node => node,
+      captureWritingPlace: () => ({ current: () => true, room: f.list }), takeWritingPlace() {},
+      settledPageSends: new WeakSet(), dossierSends: new WeakMap(), releasedWritingRooms: new Map(),
+      messageEntries: new Map([['canonical', f.card]]), stackState: () => ({ stacks: [] }),
+      listAccessEpoch: 0, savedDossierHold: null, messageWindows: null, heldReadingCard: null,
+      feedInteraction: () => null, recordListArrivals() {}, keepPendingSendPlace, writingPlace: null,
+    });
+    for (const name of ['inView', 'actedListCard', 'captureDossierSend', 'keepListAnchor'])
+      vm.runInContext(actual(name), f.c);
+    f.call('captureDossierSend', source, null)(item);
+    f.c.isolatedChatReply = null;
+    f.c.dossierSends.get(item)('canonical', () => true);
+    const repaint = (delta = 0) => f.call('keepListAnchor', () => f.move(delta));
+    repaint(-27.234375);
+    f.call('clearScrolledRoom'); // The delayed event from our own adjustment.
+    assert.ok(f.c.listActAnchor);
+    repaint();
+    assert.ok(Math.abs(f.top() - initial) <= 1);
+    f.win.scrollBy({ top: 80 });
+    const read = f.top();
+    if (path === 'event') f.call('clearScrolledRoom');
+    if (path === 'arrivals') {
+      // The delayed release can capture directly before the scroll event.
+      const waiting = new Set(['new']);
+      Object.assign(f.c, {
+        stackState: () => ({ stacks: [], waiting }), authorityReviewPending: () => false,
+        releaseReplyPlaces: () => false, deferredRecordRoots: () => [], applyDeferredRecordFolds() {},
+        feedOf: () => ({ arrange() {} }), moveReleasedArrivalsBelow() {}, paintNewBelow() {},
+      });
+      vm.runInContext(actual('releaseTopArrivals'), f.c);
+      f.call('releaseTopArrivals', true, true);
+      assert.equal(waiting.size, 0);
+    } else repaint();
+    assert.ok(Math.abs(f.top() - read) <= .5, path + ' pulled the reader back at y=' + y);
+    assert.equal(f.c.listActAnchor, null);
+    assert.equal(f.c.roomy, null);
+    assert.equal(f.style.getPropertyValue('padding-top'), '');
+  }
+});

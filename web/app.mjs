@@ -1129,7 +1129,8 @@ function captureCenterPost(topicId, current = () => true) {
 
 function captureDossierSend(card, field) {
   if (bootstrap.actor_kind !== 'human') return;
-  const phoneReply = isolatedChatReply?.releasePhone && isolatedChatReply.card === card;
+  const isolated = card && isolatedChatReply?.card === card;
+  const phoneReply = isolated && isolatedChatReply.releasePhone;
   const place = captureWritingPlace(field?.closest('.field-box') ?? field);
   const feed = stackFeed, root = FOLD_DOSSIER_AFTER_SEND && card && feed?.dossierToFoldAfterSend(card);
   return item => {
@@ -1156,12 +1157,17 @@ function captureDossierSend(card, field) {
       else if (releasedWritingRooms.get(place.room)?.item === item) trimWritingRooms();
       // A late read can fold the long source above a reply. Keep the sent
       // card in place through those paints, until the next reading gesture.
-      if (!phoneReply || !current() || !place.current() || registry.current || registry.pendingOpen) return;
+      if (!isolated || !current() || !place.current() || registry.current || registry.pendingOpen) return;
       const entry = messageEntries.get(id);
       if (!entry || !place.room.contains(entry)) return;
       const posted = cardIn(entry);
-      revealLanding(posted);
-      listActAnchor = { list: place.room, views, id, top: posted.getBoundingClientRect().top, sent: true };
+      // Phones follow the reply within the natural scroll range. On desktop,
+      // hold only an already visible reply to an older bubble. Like keyboard
+      // focus, this hold can absorb a late fold even at the top of the page.
+      if (phoneReply) revealLanding(posted);
+      else if (posted.dataset.chatBubble !== 'own' || posted.dataset.replyEcho === undefined || !inView(posted)) return;
+      listActAnchor = { list: place.room, views, id, top: posted.getBoundingClientRect().top, sent: Boolean(phoneReply) };
+      if (!phoneReply) listActAnchor.desktopReplyY = window.scrollY;
       rememberListAnchor(true);
     });
   };
@@ -2549,6 +2555,8 @@ function feedInteraction(list) {
 }
 
 function captureListAnchor({ closingWriting = false, reading = null, coverChange = false, recordReading = null, interaction = null } = {}) {
+  // Deferred arrivals can capture directly, outside keepListAnchor.
+  if (listActAnchor?.desktopReplyY !== undefined) clearScrolledRoom();
   const at = document.activeElement, list = $('messages');
   const writing = !closingWriting && inline?.root.contains(at) && !$('new-message-sheet').open &&
     registry.isCurrent(registry.inline) && inView(inline.field);
@@ -2752,6 +2760,7 @@ function restoreListAnchor(saved, { painted = false } = {}) {
     // A fold from above or a sent reply may reach the natural end of
     // the page. Keep the landing that fits without adding padding.
     if (atNaturalLimit) afterAct.mark.top = hold.getBoundingClientRect().top;
+    if (afterAct?.mark.desktopReplyY !== undefined) afterAct.mark.desktopReplyY = window.scrollY;
     if (section) landing.y = window.scrollY;
     retainArrivalAnchor(saved, section || anchor);
   } else if (anchorHold === saved) anchorHold = null;
@@ -2882,6 +2891,10 @@ function noteReaderScroll(event) {
       type === 'keydown' && /^(?:PageUp|PageDown|Home|End|ArrowUp|ArrowDown| )$/.test(key)) scrollIntent = { reader: true };
 }
 function clearScrolledRoom() {
+  // A desktop reply can be held without extra room. A scroll without a
+  // preceding gesture also releases it, even if a paint beats the event.
+  if (listActAnchor?.desktopReplyY !== undefined && listActAnchor.desktopReplyY !== window.scrollY)
+    listActAnchor = null;
   // The event from a compensation still belongs to its hold. Later scrolls
   // give back that room, even if a live paint runs before the scroll event.
   if (!roomy || roomy.scrollY === window.scrollY) return;
