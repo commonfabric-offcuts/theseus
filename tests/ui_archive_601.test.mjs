@@ -332,8 +332,9 @@ test('1966 a mounted reply can disprove a smaller total but cannot supply one', 
 
 test('601 only Bring back can show a count and the control drops an unproved count', () => {
   const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
-  const body = app.match(/function currentDossierActionCount\(position\) \{([\s\S]*?)\n\}/)[1];
-  const getCount = new Function('position', 'authorityReviewPending', 'freshness', 'views', body);
+  const functions = app.match(/function dossierContentPending\(\)[\s\S]*?function currentDossierActionCount\(position\)[\s\S]*?\n\}/)[0];
+  const getCount = new Function('position', 'authorityReviewPending', 'freshness', 'views',
+    functions + '\nreturn currentDossierActionCount(position);');
   const views = { confirmedArchiveCount: position => position.member_count ?? null };
   const freshness = { dirty: new Map(), hasUnclassifiedContent: () => false };
   const position = { root_id: 'a', at: { acts: 2 } };
