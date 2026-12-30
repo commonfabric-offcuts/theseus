@@ -10775,7 +10775,7 @@ function paintSingleDossier({ modeChanged = false } = {}) {
   stackFeed.singleDossierRoot = root;
   if (modeChanged) keepListAnchor(stackMessages);
   else {
-    stackFeed.arrange(null, null, null, { keepAnchor: false });
+    stackFeed.arrange(null, null, { keepAnchor: false });
     paintDossierSourceStatus();
     if (hasPendingSendCards(list)) paintSubmittedWriting();
   }
@@ -11108,7 +11108,7 @@ function leaveDockNotices() {
   // retry reachable until the operation settles, even outside Notices.
   if (feed.archivingNotice === page) noticeRetry(page, false, $('page-notices'));
   openDossiers?.setNoticesOpen(false);
-  feed.arrange(null, null, null, { keepAnchor: false });
+  feed.arrange(null, null, { keepAnchor: false });
   singleDossier?.notify();
   return page;
 }

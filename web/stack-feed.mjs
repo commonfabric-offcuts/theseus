@@ -446,9 +446,10 @@ export class StackFeed {
       return { message_id: id, placed: acts.placed ?? null, place_revision: acts.place_revision ?? 0, at_ms: latest + making.length - index };
     }), ...listed];
   }
-  arrange(reading, quietMotion, detachedEntries, { keepAnchor = true } = {}) {
-    const arrivals = this.arrivalIds;
-    this.arrivalIds = null;
+  arrange(reading, quietMotion, { keepAnchor = true } = {}) {
+    // Consume the batch once, before a nested paint can reuse the detached cards.
+    const { arrivals, detachedEntries } = this.arrivalBatch ?? {};
+    this.arrivalBatch = null;
     const before = this.arrangeMessages;
     this.arrangeMessages = this.messages();
     try {
@@ -1519,7 +1520,6 @@ export class StackFeed {
   // change of the stack's state or coming back lets go of it.
   arrived(items, reading, detachedEntries, arrivals) {
     const newest = items.reduce((most, item) => Math.max(most, item.seq), 0);
-    this.arrivalIds = arrivals;
     // An addressed archive can contain the viewer’s earlier answer, newer
     // than any loaded neighbor. Reading it is not a new reply to deal with.
     const view = this.singleDossierWorkflow?.view;
@@ -1528,8 +1528,9 @@ export class StackFeed {
         (arrivals?.has(item.id) || item.seq > this.newestSeen &&
           !(view?.pendingJump && view.placement(item.stack_position?.root_id) === 'closed')) &&
         (item.reply_to || this.actsOf(item.id).joined));
+    this.arrivalBatch = { arrivals, detachedEntries };
     for (const item of mine) this.state.kept.add(item.id);
-    this.arrange(reading, null, detachedEntries);
+    this.arrange(reading);
     this.newestSeen = Math.max(this.newestSeen ?? newest, newest);
     for (const item of mine) this.deal(item);
   }

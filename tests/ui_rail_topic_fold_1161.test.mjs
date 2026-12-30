@@ -183,6 +183,41 @@ test('828 pressing button opens all topics in order, keeps focus, and remembers 
   assert.equal(storage.getItem(topicFoldStorageKey('w-alpha')), null);
 });
 
+test('2057 repaint keeps empty star lists until their topic leaves the rail', t => {
+  const f = fixture(t);
+  f.flush();
+  const parent = f.host.querySelector('a[data-topic-id="t1"]');
+  const stars = ['', ' ol-pages', ' ol-pictures'].map(kind => {
+    const row = f.doc.createElement('div');
+    row.className = 'ol-dossiers' + kind;
+    row.dataset.parentTopicId = 't1';
+    return row;
+  });
+  const next = parent.nextElementSibling;
+  for (const row of stars) f.host.insertBefore(row, next);
+  // The fixture retains focus on detach, so also check for actual removals.
+  for (const row of stars) row.remove = () => assert.fail('a settled star list was detached');
+  const focused = f.doc.createElement('button');
+  stars[1].append(focused);
+  focused.focus();
+  for (let pass = 0; pass < 2; pass++) {
+    f.rail.paint(true);
+    f.flush();
+    let previous = parent;
+    for (const row of stars) {
+      assert.equal(previous.nextElementSibling, row);
+      previous = row;
+    }
+    assert.equal(f.doc.activeElement, focused);
+  }
+  for (const row of stars) delete row.remove;
+  f.button.focus();
+  f.rail.pages.loaded.delete('t1');
+  f.rail.paint(true);
+  f.flush();
+  for (const row of [parent, ...stars]) assert.equal(row.parentElement, null);
+});
+
 test('828 starred dossier rows under a topic fold and unfold with their parent topic', t => {
   const f = fixture(t, { count: 10 });
   const visibleStar = f.doc.createElement('div');

@@ -1129,8 +1129,12 @@ test('2057 detached replies and a local send share one arrangement without treat
   }
   const feed = {
     viewer: 'reader', newestSeen: null, state: f.state,
-    arrange(reading, quiet, detachedEntries) {
-      Object.assign(options, { reading, detachedEntries, arrivals: this.arrivalIds });
+    arrange: StackFeed.prototype.arrange,
+    messages: () => f.messages,
+    quietDossierChanges: () => null,
+    paintArrangement(reading, detachedEntries, arrivals) {
+      if (arrivals?.has(local.id)) assert.ok(this.state.kept.has(local.id));
+      Object.assign(options, { reading, detachedEntries, arrivals });
       f.draw();
     },
     deal(item) {
@@ -1149,6 +1153,9 @@ test('2057 detached replies and a local send share one arrangement without treat
   const section = f.state.sections.get('m1');
   assert.ok(section.contains(f.cards.get(remote.id)));
   assert.ok(section.contains(f.cards.get(local.id)));
+  feed.arrange();
+  assert.equal(options.detachedEntries, undefined);
+  assert.equal(options.arrivals, undefined);
   draw(null, null);
   assert.deepEqual(deals, [local.id]);
   assert.ok(section.contains(f.cards.get(remote.id)));

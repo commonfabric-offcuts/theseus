@@ -294,7 +294,7 @@ try {
     const icons = await menu.getByRole('menuitem').evaluateAll(rows =>
       rows.map(row => row.querySelector('[data-glyph]').dataset.glyph));
     // Both “Open message” and “Next picture” use the forward chevron.
-    assert.deepEqual(icons, ['refresh', 'copy', 'link', 'down', 'star', 'openpage', 'chevron',
+    assert.deepEqual(icons, ['pin', 'refresh', 'copy', 'link', 'down', 'star', 'openpage', 'chevron',
       'back', 'chevron', 'full', 'layout', 'image', 'unfold', 'fold', 'up', 'close']);
     const rights = await menu.locator('.menu-keys').evaluateAll(nodes =>
       nodes.map(el => Math.round(el.getBoundingClientRect().right)));
