@@ -3,7 +3,7 @@ from __future__ import annotations
 """Read the reader's dossier order, counts and bounded list metadata."""
 
 import json
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from heapq import nsmallest
 from itertools import islice, zip_longest
 from threading import Lock
@@ -592,6 +592,62 @@ _SENT_ELIGIBLE = (
     "AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)"
 )
 _MEMBER_COLUMNS = "m.id,m.seq,CASE WHEN m.author_id=:actor THEN " + _SENT_ELIGIBLE + " END AS own_reply"
+
+
+class OpeningReplies:
+    """Bound sparse cards and count what did not survive the final editor cut."""
+
+    def __init__(self):
+        self.optional = {}
+        self.totals = Counter()
+        self.addressed = {}
+
+    def extend(self, db, actor, topic_id, members, preview_ids):
+        # Keep the contiguous history cursor, attention and complete exchanges.
+        # Walk only the visible dossiers with a tail. Project no extra words
+        # beyond the card cap, even in a dossier with years of addressed mail.
+        # Even a two-reply tail may be clipped by the byte limit.
+        roots = [root for root, replies in members.items() if replies]
+        if not roots:
+            return []
+        # Match _fold_choice: the retired automatic fold did not express the
+        # reader's choice. A later personal Unfold restores the message.
+        rows = db.execute(
+            NOTICE_MEMBERS + """
+            SELECT p.root, m.id FROM members p CROSS JOIN messages m ON m.id=p.id
+            CROSS JOIN message_addressees a ON a.topic_id=m.topic_id AND a.actor_id=:actor AND a.seq=m.seq
+            WHERE m.topic_id=:topic AND m.id<>p.root AND m.author_id<>:actor
+              AND NOT coalesce((SELECT actor_id=owner AND json_extract(value,'$.folded')
+                                FROM message_acts WHERE message_id=m.id AND owner=:actor AND kind='fold'
+                                ORDER BY revision DESC LIMIT 1), 0)
+              AND """ + _SENT_ELIGIBLE + " ORDER BY m.seq DESC",
+            {"roots": json.dumps(roots), "topic": topic_id, "actor": actor})
+        known = set(preview_ids)
+        extras = []
+        for root, mid in rows:
+            self.totals[root] += 1
+            if mid not in known:
+                if len(preview_ids) + len(extras) >= OPENING_CARDS:
+                    continue
+                extras.append(mid)
+            self.addressed[mid] = root
+        return extras
+
+    def finish(self, feed):
+        # The full count was reserved before sizing the editor. The residual
+        # can only be smaller. Count each handed card once, including an Ask
+        # or sparse unread reply that already occupied a preview slot.
+        for item in feed["items"]:
+            root = self.addressed.get(item["id"])
+            if root is not None:
+                self.totals[root] -= 1
+        for row in feed["dossiers"]:
+            if "earlier_to_you" in row:
+                left = self.totals[row["root_id"]]
+                if left:
+                    row["earlier_to_you"] = left
+                else:
+                    del row["earlier_to_you"]
 
 
 def recent_members(db, actor, topic_id, roots, *, sent=None):

@@ -2272,6 +2272,10 @@ function splitOpenRuns(rows, view) {
   });
 }
 
+function earlierLabel(label, earlier) {
+  return earlier?.toYou > 0 ? label + ' · ' + earlier.toYou + ' to you' : label;
+}
+
 function paintOpenRun(section, stack, row, view, first, earlier, byId, desired, context) {
   const { state, nameOf, doc } = context;
   const items = row.items, loaded = items.length;
@@ -2296,7 +2300,7 @@ function paintOpenRun(section, stack, row, view, first, earlier, byId, desired, 
   const start = times.length ? Math.min(...times) : end;
   const byline = [...new Set(items.map(item => nameOf(item.author_id)))].join(', ');
   detailText(count, expanded ? loaded ? `Fold these ${loaded}` : 'Fold earlier replies'
-    : unknown ? '··· earlier replies' : `··· ${loaded} ${replies(loaded)}`);
+    : unknown ? earlierLabel('··· earlier replies', earlier) : `··· ${loaded} ${replies(loaded)}`);
   detailText(authors, byline && Number.isSafeInteger(end) ? `${byline} · ` : byline);
   detailText(until, Number.isSafeInteger(end) && unknown ? 'until ' : '');
   time.hidden = !Number.isSafeInteger(end);
@@ -2332,6 +2336,7 @@ function paintOpenRun(section, stack, row, view, first, earlier, byId, desired, 
       node.type = 'button';
       return node;
     });
+    detailText(more, earlierLabel('Load earlier replies', earlier));
     more.onclick = loadEarlier;
     desired.push(more);
   }
@@ -2616,7 +2621,7 @@ function paintStack(section, stack, byId, context) {
   const { state, keep, unread, nameOf, colorOf, doc, moved, prepareCenter } = context;
   const p = parts.get(section), head = exchangeEntryOf(byId, stack.head, true, context), single = !stack.replies.length;
   const center = stack.dossier === (prepareCenter ?? state.singleDossierRoot);
-  let earlierReplies = state.on?.earlierReplies?.(stack.dossier);
+  let earlierReplies = state.on?.earlierReplies?.(stack.dossier, stack);
   const view = state.savedLevels?.get(stack.id)?.view ?? 'cards';
   const chat = view === 'chat';
   const previouslyChat = section.dataset.view === 'chat';
@@ -3030,7 +3035,8 @@ function paintStack(section, stack, byId, context) {
   if (arrival && p.earlierRun && drawnOpen && (staying.size || arrival.pinned) && record === null) {
     p.earlierRun.prefixOpen = false;
     paintOpenRun(section, stack, { kind: 'fold', items: [] }, p.earlierRun, true, earlierReplies, byId, desired, context);
-  } else if (earlierReplies && !centerClosed && !runView && (arrival ? arrivalOpen : drawnOpen || single || record)) {
+  } else if (earlierReplies && !centerClosed && !runView &&
+      (arrival ? arrivalOpen || drawnOpen && earlierReplies.toYou > 0 : drawnOpen || single || record)) {
     const button = line(section, 'earlier-replies', () => {
       const node = element(doc, 'button', 'stack-earlier', 'Show earlier replies');
       node.type = 'button'; return node;
@@ -3039,7 +3045,7 @@ function paintStack(section, stack, byId, context) {
     const n = earlierReplies.remaining;
     const label = !chatOpen ? 'Show earlier replies' : n > 0 ?
       '··· ' + n + (n === 1 ? ' earlier reply' : ' earlier replies') : '··· Earlier replies';
-    if (button.textContent !== label) button.textContent = label;
+    detailText(button, earlierLabel(label, earlierReplies));
     desired.push(button);
   }
   if (sentHead && moreNewButton) desired.push(moreNewButton);

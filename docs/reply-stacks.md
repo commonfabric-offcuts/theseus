@@ -562,6 +562,14 @@ marking read, reacting and replying leave them whole. Your own opening
 message, other people’s messages to everyone or to someone else, and
 withdrawn, removed or withheld messages keep their usual treatment.
 
+When you reload a topic, the opening includes as many of those addressed
+replies as fit, newest first. The earlier replies row shows how many more
+are addressed to you, for example “··· earlier replies · 9 to you”.
+One press skips any pages already showing in full and loads the next
+page in order. A reply already on the page never counts twice. The opening
+leaves read and fold choices alone, and Return still answers the newest
+loaded message in the dossier.
+
 The feed checks the author, addressees and personal folds on each draw.
 In Cards it keeps these messages out of folded runs and shows them even
 under a settled exchange. Chat also shows your own replies before its

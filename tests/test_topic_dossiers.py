@@ -375,6 +375,107 @@ class TopicDossiersCase(StackCase):
         self.assertNotIn(sent, {row["id"] for row in other["items"]})
         self.assertNotIn(public, {row["id"] for row in other["items"]})
 
+    def read_all(self):
+        through = self.sql("SELECT max(seq) FROM messages WHERE topic_id='t1'")[0][0]
+        self.committed(self.command("topic.read_through", {"seq": through}, {"topic_id": "t1"}))
+
+    def reload_feed(self):
+        answer = self.store.view("owner", "topic_opening", {"topic_id": "t1"})
+        self.assertNotIn("error", answer, answer.get("error"))
+        self.assertLessEqual(len(_json(answer).encode()), LIMITS["summary_utf8_bytes"])
+        self.assertLessEqual(len(answer["feed"]["items"]), 32)
+        return answer["feed"]
+
+    def test_reload_keeps_only_visible_unfolded_incoming_addresses_in_their_current_dossier(self):
+        self.archive(self.opening["id"])
+        root = self.post("One open dossier", actor="owner")
+        other = self.post("Joined into the first")
+        kept = self.post("Read but still whole", reply_to=other, addressees=["owner"], intent="tell")
+        self.committed(self.join(other, root))
+        folded = self.post("Folded by me", reply_to=root, addressees=["owner"], intent="tell")
+        self.committed(self.fold(folded))
+        self.post("Unaddressed", reply_to=root)
+        gone = self.post("Withdrawn", reply_to=root, addressees=["owner"], intent="ask")
+        self.committed(self.command("message.withdraw", target={"message_id": gone}, actor="agent-a"))
+        self.participation("other-reader", True)
+        self.post("Private", actor="other-reader", reply_to=root, addressees=["agent-a"], whisper=True)
+        tail = [self.post("Recent %d" % n, actor="owner", reply_to=root) for n in range(2)]
+        self.read_all()
+        for feed in (self.reload_feed(), self.reload_feed(), self.store.view("owner", "topic_dossiers", {"topic_id": "t1"})):
+            self.assertEqual([item["id"] for item in feed["items"]], [root, kept, *tail])
+            self.assertNotIn("earlier_to_you", feed["dossiers"][0])
+            self.assertEqual(feed["dossiers"][0]["message_cursor"], feed["items"][-2]["seq"])
+        self.committed(self.fold(kept))
+        self.assertNotIn(kept, {item["id"] for item in self.reload_feed()["items"]})
+        self.committed(self.fold(kept, False, revision=1))
+        self.assertIn(kept, {item["id"] for item in self.reload_feed()["items"]})
+
+    def test_reload_keeps_a_read_address_when_the_rest_of_its_exchange_is_clipped(self):
+        self.archive(self.opening["id"])
+        root = self.post("Two discussions", actor="owner")
+        addressed = self.post("To the reader", reply_to=root, addressees=["owner"], intent="tell", exchange="Signage")
+        for n in range(12):
+            self.post("Receipt %d " % n + "é" * 600, reply_to=root, exchange="Receipts")
+        self.read_all()
+        complete = self.reload_feed()
+        self.assertIsNone(complete["dossiers"][0]["message_cursor"])
+        with patch.dict(LIMITS, summary_utf8_bytes=24000):
+            feed = self.reload_feed()
+        cards = {item["id"]: item for item in feed["items"]}
+        self.assertNotIn("dossier_layout_extra", cards[addressed])
+        self.assertNotIn("earlier_to_you", feed["dossiers"][0])
+        self.assertIsNotNone(feed["dossiers"][0]["message_cursor"])
+
+    def test_reload_budgets_newest_first_across_dossiers_and_preserves_history(self):
+        self.archive(self.opening["id"])
+        roots = [self.post("Dossier %d" % n, actor="owner") for n in range(2)]
+        older = [self.post("Older %d" % n, reply_to=roots[n % 2], addressees=["owner"], intent="tell")
+                 for n in range(33)]
+        for root in roots:
+            for n in range(2):
+                self.post("Recent %d" % n, reply_to=root, actor="owner")
+        self.read_all()
+        for _ in range(2):
+            feed = self.reload_feed()
+            ids = [item["id"] for item in feed["items"]]
+            self.assertEqual(len(set(ids)), 32)
+            self.assertEqual([mid for mid in ids if mid in older], older[-26:])
+            for group in feed["dossiers"]:
+                root = group["root_id"]
+                behind = set(older[roots.index(root)::2]) - set(ids)
+                self.assertEqual(group["earlier_to_you"], len(behind))
+                cursor, history = group["message_cursor"], []
+                while cursor is not None:
+                    page = self.store.view("owner", "topic_messages", {
+                        "topic_id": "t1", "dossier_id": root, "cursor": cursor, "exchange_layout": True, "limit": 5})
+                    history.extend(item["id"] for item in page["items"])
+                    cursor = page["next_cursor"]
+                self.assertCountEqual(history, older[roots.index(root)::2])
+                self.assertEqual(set(history) - set(ids), behind)
+
+    def test_reload_counts_only_missing_addresses_after_the_editor_and_byte_cut(self):
+        self.archive(self.opening["id"])
+        root = self.post("Heavy replies", actor="owner")
+        older = [self.post("Older %d " % n + "é" * 1000, reply_to=root, addressees=["owner"], intent="tell",
+                           long_reason="Exercise the size of multibyte replies in a bounded opening.") for n in range(10)]
+        tail = [self.post("Tail %d" % n, actor="owner", reply_to=root) for n in range(2)]
+        self.read_all()
+        with patch.dict(LIMITS, summary_utf8_bytes=30000):
+            feed = self.reload_feed()
+            delivered = [item["id"] for item in feed["items"] if item["id"] in older]
+            self.assertTrue(0 < len(delivered) < len(older))
+            self.assertEqual(delivered, older[-len(delivered):])
+            self.assertEqual(feed["dossiers"][0]["earlier_to_you"], len(older) - len(delivered))
+        draft = "x" * 117000
+        self.committed(self.save_draft("reload-draft", {"kind": "topic", "id": "t1"}, "t1", draft))
+        answer = self.store.view("owner", "topic_opening", {"topic_id": "t1"})
+        self.assertEqual(answer["editor"]["draft"]["body"], draft)
+        self.assertLessEqual(len(_json(answer).encode()), LIMITS["summary_utf8_bytes"])
+        feed = answer["feed"]
+        ids = [item["id"] for item in feed["items"]]
+        self.assertEqual(ids[-2:], tail)
+        self.assertEqual(feed["dossiers"][0]["earlier_to_you"], len(set(older) - set(ids)))
+
     def test_opening_projects_unread_and_read_waiting_replies_without_skipping_pages(self):
         self.archive(self.opening["id"])
         root = self.post("Folded dossier", actor="owner")
@@ -463,7 +564,7 @@ class TopicDossiersCase(StackCase):
         self.assertLess(len(ids), len(page["items"]))
         self.assertEqual(ids[0], root)
         self.assertEqual(ids[-2:], recent)
-        self.assertEqual(trimmed["dossiers"], page["dossiers"])
+        self.assertEqual(trimmed["dossiers"], [dict(page["dossiers"][0], earlier_to_you=len(set(unread) - set(ids)))])
 
     def test_large_saved_draft_gets_space_before_sparse_reply_previews(self):
         self.archive(self.opening["id"])
@@ -563,6 +664,10 @@ class TopicDossiersCase(StackCase):
         cards = {row["id"] for row in opening["feed"]["items"]}
         self.assertEqual(len(cards), 32)
         self.assertTrue(set(roots + asks).issubset(cards))
+        self.assertEqual([row["earlier_to_you"] for row in opening["feed"]["dossiers"]], [1] * 8)
+        fallback = self.store.view("owner", "topic_dossiers", {"topic_id": "t1"})
+        self.assertEqual({row["id"] for row in fallback["items"]}, cards)
+        self.assertEqual(fallback["dossiers"], opening["feed"]["dossiers"])
         self.assertEqual(len(self.page(limit=8)["items"]), 40)
 
     def test_waiting_preview_survives_a_truncated_exchange_layout(self):

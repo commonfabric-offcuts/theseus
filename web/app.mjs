@@ -197,7 +197,7 @@ import { PencilResearch } from './pencil-research.mjs';
 import { newestNew, rowFolded, stackCover, stackName } from './stack-order.mjs';
 import { StackFeed, stackActEnvelope } from './stack-feed.mjs';
 import { CHECK_UNREAD, DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier,
-  rememberUnreadPreviews, resolveUnreadFloor, unreadGap } from './dossier-fill.mjs';
+  readPastOverlap, rememberAddressed, remainingAddressed, rememberUnreadPreviews, resolveUnreadFloor, unreadGap } from './dossier-fill.mjs';
 import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault,
   readingSettings, receiveDefault } from './dossier-settings.mjs';
 import { noticeChange, noticeDisabled, noticeRetry, updateNoticeControls } from './notice-actions.mjs';
@@ -5127,6 +5127,7 @@ function releaseWindowReferences() {
     if (!views.messages.has(id)) {
       views.dossierPaging?.replies.delete(id);
       views.dossierPaging?.earlierCounts.delete(id);
+      views.dossierPaging?.addressed?.delete(id);
       views.dossierPaging?.newAfterSent?.delete(id);
       views.dossierPaging?.unreadFloors?.delete(id);
     }
@@ -5949,16 +5950,18 @@ function feedOf() {
     readCoverRevisions: args => readRecordCover('dossier_cover_revisions', args),
     readCoverRevision: args => readRecordCover('dossier_cover_revision', args),
     chatCount: () => views?.dossierPaging?.preferences?.reply_count ?? 7,
-    earlierReplies: root => {
+    earlierReplies: (root, stack) => {
       const paging = views?.dossierPaging, cursor = paging?.replies.get(root);
       if (cursor) return {
+        toYou: remainingAddressed(paging, stack, bootstrap.actor),
         remaining: paging.earlierCounts.get(root), newAfterSent: paging.newAfterSent?.get(root),
         cursor, waiting: paging.waitingAsks?.get(root),
         chatPending: stack => stack.id === root && paging.chatFill.pending(root, cursor,
           chatLimitFor(paging, stack, cursor, true), paging.unreadFloors?.get(root)),
         load: () => run(() => paging.chatFill.earlier(root, () => {
           const before = paging.replies.get(root);
-          if (before) return loadDossierMembers(root, before, null, () => paging.replies.get(root) === before);
+          if (before) return loadDossierMembers(root, before, null, () => paging.replies.get(root) === before,
+            { overlap: paging.addressed?.get(root)?.seen });
         })),
         loadWaiting: (ids, current) => run(() => loadDossierMembers(root, null, ids, current)),
       };
@@ -10433,6 +10436,7 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
   paintDossierCounts(page, paging, initial);
   const limit = dossiers.length, access = listAccessEpoch;
   const current = () => openDossierPage(paging, access);
+  rememberAddressed(paging, page);
   rememberUnreadPreviews(paging, page, item => item.unread || dossierForYou(item), async () => {
     const answer = await readOpenDossiers({ limit, ...(before && { cursor: before }) }, current);
     return new Map(answer.items.map(row => [row.root_id, row.unread]));
@@ -10478,7 +10482,8 @@ async function loadEarlierDossiers(focus = false, gap = null) {
   }
 }
 async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true,
-  { background = false, pin = null, stopAt = null, keepPage = false, batch = null, keepEarlier = false, keptCard = null, chatLimit = null } = {}) {
+  { background = false, pin = null, stopAt = null, keepPage = false, batch = null, keepEarlier = false, keptCard = null, chatLimit = null,
+    overlap = null } = {}) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
   const returning = keepPage && !background && singleDossier?.returning?.place?.root === root;
@@ -10515,9 +10520,11 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
     const topic_id = paging.topicId;
     const wantedIds = Array.isArray(wanted) ? wanted : wanted ? [wanted] : [];
     const ids = root && !views.messages.has(root) ? [...new Set([root, ...wantedIds])] : wantedIds;
+    const history = before => readPage({ topic_id, dossier_id: root, exchange_layout: true,
+      limit: chatLimit ?? (background ? 30 : 12), ...(before === null ? {} : { cursor: before }) });
     const pages = wanted ? await readNamedMessagePages(ids, batch => readPage({ topic_id, message_ids: batch }), readCurrent)
-      : [{ page: await readPage({ topic_id, dossier_id: root, exchange_layout: true, limit: chatLimit ?? (background ? 30 : 12),
-        ...(cursor === null ? {} : { cursor }) }) }];
+      : overlap ? await readPastOverlap(cursor, overlap, history, readCurrent, id => views.messages.has(id))
+      : [{ page: await history(cursor) }];
     if (chatLimit != null) await paging.chatFill.group();
     if (background && stackFeed?.singleDossierWorkflow?.flight) await stackFeed.singleDossierWorkflow.flight;
     await pressHold.over();
@@ -10543,7 +10550,7 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
         // over pages already read. A null cursor means we reached the start.
         if (!wanted) {
           if (!cursor && !keepEarlier) paging.replies.delete(root);
-          rememberEarlier(paging, root, page.next_cursor, page === pages[0].page ? page.earlier_count : null);
+          rememberEarlier(paging, root, page.next_cursor, page === pages.at(-1).page ? page.earlier_count : null);
         }
       }
       if (chatLimit != null)

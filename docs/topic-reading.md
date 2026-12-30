@@ -685,6 +685,16 @@ message rows. The complete projection has one 128 KiB JSON limit. Sparse replies
 use space left after the ordinary feed and editor. If the required views cannot fit, Core refuses the combined
 read and the browser uses the separate reads.
 
+A person's opening also includes older visible replies addressed to them
+that they have left unfolded, even after reading. After the usual previews,
+Core adds them newest first across the admitted dossiers. It stops at the
+first reply that would exceed the card or byte limit. The separate first
+`topic_dossiers` read uses the same selection when no page bounds are given.
+A dossier with replies still missing carries their count in `earlier_to_you`.
+The count excludes every card the reader received, including older Asks and
+unread previews. A saved draft can displace optional replies, so Core counts
+again after fitting the editor.
+
 With a message address, Core checks access to both the message and its topic
 in the same snapshot. The required `landing` field contains only the instance,
 topic, message source reference, sequence and reader-visible dossier root.

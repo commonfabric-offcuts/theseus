@@ -1,3 +1,5 @@
+import { staysForReader } from './stack-order.mjs';
+
 // The opening cursor bounds the contiguous tail. Attention rows before that
 // boundary (including a pending ask) cannot substitute for recent replies.
 export function missingReplies(replies, cursor, count, earlier) {
@@ -72,12 +74,57 @@ export async function resolveUnreadFloor(paging, root, current, read, stillNew) 
   return true;
 }
 
+// The opening counts only missing replies. Its sparse cards can turn up
+// again in a named read, a Chat fill and the ordinary history walk.
+export function rememberAddressed(paging, page) {
+  for (const { root_id: root, earlier_to_you: count, message_cursor: before } of page.dossiers) {
+    if (!before || !Number.isSafeInteger(count) || count <= 0 || !paging.replies.get(root)) continue;
+    const seen = new Set(page.items.filter(item => item.stack_position.root_id === root).map(item => item.id));
+    (paging.addressed ??= new Map()).set(root, { count, before, seen });
+  }
+}
+
+export function remainingAddressed(paging, stack, viewer) {
+  // A withdrawn question can promote a reply without changing the dossier.
+  const hint = paging.addressed?.get(stack?.dossier);
+  if (!hint) return 0;
+  for (const item of [stack.head, ...stack.replies]) {
+    if (item.seq >= hint.before || hint.seen.has(item.id) || item.author_id === viewer ||
+        !staysForReader(item, viewer)) continue;
+    hint.seen.add(item.id);
+    if (--hint.count === 0) {
+      paging.addressed.delete(stack.dossier);
+      break;
+    }
+  }
+  return hint.count;
+}
+
+// An opening can already show two entire pages of older addressed
+// replies. Walk past those duplicates on a single press, stopping at the
+// first page with new material. Apply all the pages together as usual.
+export async function readPastOverlap(cursor, seen, read, current, resident) {
+  const pending = new Set(seen), pages = [];
+  while (current()) {
+    const page = await read(cursor);
+    if (!current()) return null;
+    pages.push({ page });
+    const next = page.next_cursor;
+    if (!Number.isSafeInteger(next) || next <= 0 || next >= cursor ||
+        !Array.isArray(page.items) || !page.items.length ||
+        !page.items.every(({ id }) => pending.delete(id) && resident(id))) break;
+    cursor = next;
+  }
+  return pages;
+}
+
 // A count belongs to the cursor in the same snapshot. Arrivals after that
 // cursor do not change the number of older replies on the server.
 export function rememberEarlier(paging, root, cursor, remaining) {
   const previous = paging.replies.get(root);
   if (previous === null || previous !== undefined && cursor !== null && cursor >= previous) return;
   paging.replies.set(root, cursor);
+  if (!cursor) paging.addressed?.delete(root);
   if (cursor && Number.isSafeInteger(remaining)) paging.earlierCounts.set(root, remaining);
   else paging.earlierCounts.delete(root);
 }

@@ -1685,3 +1685,86 @@ test('2119 wait for the opening window before offering a count and use current u
   assert.deepEqual(page.landings, ['m5']);
   assert.equal(page.visible().length, 8);
 });
+
+test('2036 the first run and its expanded paging button report only the addresses still to load', () => {
+  let count = 9, loads = 0;
+  const page = dossier(12, 'open', { 5: toReader }, { on: {
+    unfold() {}, earlierReplies: () => ({ toYou: count, load() { loads++; } }),
+  } });
+  const labels = () => page.rows('.stack-earlier').map(row => row.text);
+  assert.match(labels()[0], /earlier replies · 9 to you/);
+  assert.equal(labels().filter(label => label.includes('to you')).length, 1);
+  page.rows('.stack-run')[0].onclick({});
+  assert.equal(loads, 1);
+  count = 2;
+  page.draw();
+  const more = page.rows('.stack-run-more')[0];
+  assert.equal(more.textContent, 'Load earlier replies · 2 to you');
+  more.onclick();
+  assert.equal(loads, 2);
+  count = 0;
+  page.draw();
+  assert.equal(more.textContent, 'Load earlier replies');
+  assert.equal(page.shown('m5'), true);
+});
+
+test('2036 overlapping history, Chat fill and a named read spend each missing address once', async () => {
+  const { rememberEarlier, rememberAddressed, remainingAddressed } = await import('../web/dossier-fill.mjs');
+  const paging = { replies: new Map([['m1', 30]]), earlierCounts: new Map() };
+  const at = (seq, extra = {}) => message(seq, { ...toReader, stack_position: { root_id: 'm1' }, ...extra });
+  const snapshot = { dossiers: [{ root_id: 'm1', message_cursor: 30, earlier_to_you: 3 }], items: [at(4), at(30)] };
+  rememberAddressed(paging, snapshot);
+  const stack = { id: 'm1', dossier: 'm1', head: message(1), replies: [...snapshot.items, at(31), at(2, { author_id: reader }),
+    at(3, { acts: { folded: true } }), at(5, { withdrawal: true }), at(6, { addressees: [] })] };
+  assert.equal(remainingAddressed(paging, stack, reader), 3);
+  stack.replies.push(at(29), at(12), at(12));
+  for (let pass = 0; pass < 2; pass++) {
+    rememberEarlier(paging, 'm1', 12, 10);
+    assert.equal(remainingAddressed(paging, stack, reader), 1);
+  }
+  stack.replies.push(at(10));
+  assert.equal(remainingAddressed(paging, stack, reader), 0);
+  assert.equal(paging.addressed.size, 0);
+  rememberAddressed(paging, snapshot);
+  rememberEarlier(paging, 'm1', null, 0);
+  assert.equal(paging.addressed.size, 0);
+});
+
+test('2036 a promoted reply keeps the dossier count and spends its own address once', async () => {
+  const { rememberAddressed, remainingAddressed } = await import('../web/dossier-fill.mjs');
+  const { visibleStacks } = await import('../web/stack-order.mjs');
+  const paging = { replies: new Map([['m1', 30]]) };
+  const head = message(1, { intent: 'ask', withdrawal: { by: reader }, stack_position: { root_id: 'm1' } });
+  const recent = message(30, { ...toReader, stack_position: { root_id: 'm1' } });
+  rememberAddressed(paging, { dossiers: [{ root_id: 'm1', message_cursor: 30, earlier_to_you: 2 }],
+    items: [head, recent] });
+  const stack = { id: 'm1', dossier: 'm1', head, replies: [recent] };
+  const visible = () => visibleStacks([stack], reader)[0];
+  assert.equal(visible().id, 'm30');
+  assert.equal(remainingAddressed(paging, visible(), reader), 2);
+  stack.replies.unshift(message(20, toReader));
+  assert.equal(visible().id, 'm20');
+  assert.equal(remainingAddressed(paging, visible(), reader), 1);
+  assert.equal(remainingAddressed(paging, visible(), reader), 1);
+  stack.replies.unshift(message(10, toReader));
+  assert.equal(remainingAddressed(paging, visible(), reader), 0);
+  assert.equal(paging.addressed.size, 0);
+});
+
+test('2036 one press skips only complete duplicate pages and stops on a stale read', async () => {
+  const { readPastOverlap } = await import('../web/dossier-fill.mjs');
+  const seen = new Set(['m2', 'm3', 'm4', 'm5']);
+  const read = async n => ({ items: [message(n - 2), message(n - 1)], next_cursor: n - 2 });
+  const all = () => true;
+  const cursors = pages => pages.map(({ page }) => page.next_cursor);
+  assert.deepEqual(cursors(await readPastOverlap(6, seen, read, all, all)), [4, 2, 0]);
+  assert.equal(seen.size, 4);
+  assert.deepEqual(cursors(await readPastOverlap(6, seen, read, all, id => id !== 'm3')), [4, 2]);
+  assert.deepEqual(cursors(await readPastOverlap(6, seen, async n => ({ ...await read(n), next_cursor: n }),
+    all, all)), [6]);
+  let current = true;
+  assert.equal(await readPastOverlap(6, seen, async n => {
+    current = false;
+    return read(n);
+  }, () => current, all), null);
+});

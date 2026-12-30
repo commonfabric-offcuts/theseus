@@ -1470,8 +1470,10 @@ class Conversation:
                 "dossier": {"root_id": StackRoots(db, actor).root(landing)},
             }
         feed_budget = LIMITS["summary_utf8_bytes"] - _json_bytes(plain(answer)) + len("null")
-        attention_bytes = {}
-        feed = self._view_topic_dossiers(db, actor, args, opening_budget=feed_budget, opening_attention=attention_bytes)
+        from .dossier_feed import OpeningReplies
+        opening = OpeningReplies()
+        feed = self._view_topic_dossiers(db, actor, args, opening_budget=feed_budget, opening=opening)
+        attention_bytes = opening.optional
         answer["feed"] = feed
         counts = feed["counts"]
         # Pack the existing cards and editor before the optional waiting-root projection.
@@ -1501,6 +1503,7 @@ class Conversation:
                     if over <= 0:
                         break
                 feed["items"] = [item for item in feed["items"] if item["id"] not in drop]
+        opening.finish(feed)
         counts["waiting_roots"] = waiting_roots
         # Reuse the standalone projections in this snapshot. A participant can
         # read the topic without being a member of the pipeline's workspace.
@@ -1532,12 +1535,20 @@ class Conversation:
             result["gaps"] = gaps
         return result
 
-    def _view_topic_dossiers(self, db, actor, args, *, opening_budget=None, opening_attention=None):
+    def _view_topic_dossiers(self, db, actor, args, *, opening_budget=None, opening=None):
+        from .dossier_feed import OpeningReplies
+        # The browser can fall back to a separate first read. Explicit
+        # history pages and bounded probes retain their own preview limits.
+        standalone = opening is None and not {"cursor", "through", "limit"}.intersection(args)
+        if standalone:
+            opening = OpeningReplies()
         with record_asks_read(db):
-            return self._topic_dossiers(db, actor, args, opening_budget=opening_budget,
-                                        opening_attention=opening_attention)
+            feed = self._topic_dossiers(db, actor, args, opening_budget=opening_budget, opening=opening)
+        if standalone:
+            opening.finish(feed)
+        return feed
 
-    def _topic_dossiers(self, db, actor, args, *, opening_budget, opening_attention):
+    def _topic_dossiers(self, db, actor, args, *, opening_budget, opening):
         from .dossier_feed import (
             ATTENTION_PREVIEW_BYTES, ATTENTION_REPLIES, OPENING_CARDS, PAGE_SIZE, REPLIES,
             attention_preview_ids, collect_unread_preview,
@@ -1579,7 +1590,9 @@ class Conversation:
         # Admit a dossier together with its sent row, landing target and
         # newest new replies before optional attention or exchange cards.
         # Stop at a root boundary so the next page can take the whole group.
-        row_limit = min(OPENING_CARDS, LIMITS["page_max"]) if opening_budget is not None else LIMITS["page_max"]
+        personal_opening = opening is not None and self._actor_kind(db, actor) == "human"
+        bounded = opening_budget is not None or personal_opening
+        row_limit = min(OPENING_CARDS, LIMITS["page_max"]) if bounded else LIMITS["page_max"]
         preview_ids = []
         admitted = {}
         for root, group in required.items():
@@ -1608,13 +1621,18 @@ class Conversation:
                 dossier_defaults.preferences(db, actor, topic["id"], context), sequences[root])
             return view == "cards"
 
+        # Give each addressed reply its own slot before spending spare
+        # rows on a complete exchange. A clipped layout can then fall back
+        # to the same sparse cards without dropping a message to the reader.
+        expanded_ids = preview_ids + list(attention_ids)
+        extras_to_reader = opening.extend(db, actor, topic["id"], members, expanded_ids) if personal_opening else []
+        expanded_ids.extend(extras_to_reader)
+        sparse = set(attention_ids).union(extras_to_reader)
         layouts = (dossier_exchanges.feed_layouts(
-            self, db, actor, topic, members, preview_ids, attention_ids, row_limit,
+            self, db, actor, topic, members, preview_ids, sparse, row_limit,
             cache_pass=cache_pass, include=use_exchange_layout)
                    if self._actor_kind(db, actor) == "human" else {})
-        expanded_ids = preview_ids + list(attention_ids) + [
-            mid for extras, _ in layouts.values() for mid in extras if mid not in attention_ids
-        ]
+        expanded_ids.extend(mid for extras, _ in layouts.values() for mid in extras if mid not in sparse)
         answer = self._view_topic_messages(db, actor, {"topic_id": topic["id"]}, dossier_preview_ids=expanded_ids,
                                            dossier_context=context, dossier_layouts=layouts, opening_budget=opening_budget)
         handed = {item["id"]: item for item in answer["items"]}
@@ -1623,7 +1641,7 @@ class Conversation:
             if all(mid in handed for mid in extras):
                 complete_extras.update(extras)
             else:
-                partial.update(mid for mid in extras if mid not in attention_ids)
+                partial.update(mid for mid in extras if mid not in sparse)
         attention_bytes = Counter()
         for mid in attention_ids:
             item = handed.get(mid)
@@ -1635,8 +1653,12 @@ class Conversation:
                     partial.add(mid)
                 else:
                     attention_bytes[root] += size
-                    if opening_attention is not None:
-                        opening_attention[mid] = size
+                    if opening is not None:
+                        opening.optional[mid] = size
+        for mid in extras_to_reader:
+            if mid in handed and mid not in complete_extras:
+                handed[mid].pop("dossier_layout_extra", None)
+                opening.optional[mid] = _json_bytes(plain(handed[mid])) + 1
         if partial:
             answer["items"] = [item for item in answer["items"] if item["id"] not in partial]
         dossiers = []
@@ -1659,6 +1681,8 @@ class Conversation:
                 earlier = min(shown) if shown else replies[0]["seq"] + 1
             dossiers.append({"root_id": root, "message_cursor": earlier,
                              "view": handed[root]["stack_position"]["view"]})
+            if earlier and opening is not None and opening.totals[root]:
+                dossiers[-1]["earlier_to_you"] = opening.totals[root]
             # The bounded preview can omit the middle of a long unread run.
             # Give the page its size and landing target, never the omitted text.
             if earlier and root in followups and followups[root][0] > 3 and sent[root]["id"] in handed:
