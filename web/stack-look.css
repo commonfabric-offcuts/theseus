@@ -4539,6 +4539,27 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     color:var(--stack-meta-ink);
   }
   &[data-chat-bubble=own] > .reply-wait { justify-self:end; margin-inline-end:0; }
+  /* Reserve the sent byline's time and star without announcing a receipt.
+     The local status and recovery controls must never size the bubble. */
+  &.pending-send > .message-author[data-pending-time]::after {
+    content:attr(data-pending-time);
+    visibility:hidden;
+    font-weight:400;
+    padding-inline-start:1.3em;
+  }
+  &.pending-send > :is(.pending-send-state,.pending-send-reason,.pending-send-check) {
+    grid-column:1 / -1;
+    justify-self:end;
+    max-width:100%;
+    margin:.2rem 0 0;
+    text-align:end;
+    color:var(--stack-folder-ink);
+    font-size:.78rem;
+    opacity:1;
+  }
+  &.pending-send > .pending-send-state { grid-row:waiting; }
+  &.pending-send > .pending-send-reason { grid-row:editor; }
+  &.pending-send > .pending-send-check { grid-row:composer; }
   & > .reply-wait[data-ask-to] {
     justify-content:flex-end;
     text-align:end;

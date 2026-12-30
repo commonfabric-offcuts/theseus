@@ -7,6 +7,7 @@ import { messageWriter } from './message-attribution.mjs';
 import { glyph } from './glyphs.mjs';
 import { messagePinned } from './stack-order.mjs';
 import { watchChatWords } from './chat-disclosure.mjs';
+import { shownTime } from './times.mjs';
 
 const parsed = new WeakMap();
 const surfaces = new WeakMap();
@@ -196,6 +197,63 @@ function redrawPlain(words) {
   selection.setBaseAndExtent(...(backward ? b : a), ...(backward ? a : b));
 }
 
+function paintSurface(card, side) {
+  const switchView = Boolean(side) !== Boolean(card.dataset.chatBubble);
+  paintLayer(card, surfaces, side, 'chat-surface');
+  mark(card, 'chatBubble', side);
+  if (switchView) {
+    const words = card.querySelector?.(':scope > .message-preview');
+    if (words?.classList?.contains('edit-plain-flow')) redrawPlain(words);
+    else if (words?.childNodes?.length > 1) spaceChatParagraphs(words, Boolean(side));
+  }
+}
+
+// Local replies have no message id. Keep just the frozen parent and time
+// needed to repaint the same node when the dossier changes view.
+const pending = new WeakMap();
+export function rememberPendingReply(card, parent, attempted) {
+  if (!pending.has(card)) pending.set(card, { parent, attempted: attempted ?? Date.now() });
+}
+
+export function releasePendingReply(card) {
+  if (!pending.delete(card)) return;
+  const heading = card.querySelector(':scope > .message-author');
+  if (heading) delete heading.dataset.pendingTime;
+}
+
+export function refreshPendingChat(container, cards) {
+  if (!cards) {
+    // A view switch can precede the next submission update. Local replies
+    // occupy the tail of the list, outside the canonical message set.
+    let node = container.lastElementChild;
+    if (!node?.dataset?.pendingSend) return;
+    cards = [];
+    for (; node?.dataset?.pendingSend; node = node.previousElementSibling) cards.push(node);
+  }
+  const section = container.classList.contains('stack-replies') ? container.parentElement : null;
+  const chat = section?.dataset?.view === 'chat' &&
+    !section.querySelector(':scope > .stack-record-toggle[aria-expanded="true"]');
+  for (const card of cards) {
+    const local = pending.get(card);
+    const active = chat && local;
+    if (!active && !card.dataset.chatBubble) continue;
+    const heading = card.querySelector(':scope > .message-author');
+    const status = card.querySelector('.pending-send-state');
+    const owner = active ? card : heading;
+    if (status && status.parentElement !== owner) owner.append(status);
+    const before = card.previousElementSibling;
+    const followsOwn = pending.has(before) || (before?.dataset.chatBubble === 'own' &&
+      !before.querySelector(':scope > .message-author[data-delegated]'));
+    const more = pending.has(card.nextElementSibling);
+    const run = followsOwn ? (more ? 'middle' : 'last') : (more ? 'first' : 'only');
+    mark(card, 'chatRun', active ? run : null);
+    mark(card, 'chatOpening', active && local.parent === section.dataset.stack ? 'plain' : null);
+    mark(card, 'replyParentVisible', active && local.parent === before?.dataset.id ? '' : null);
+    mark(heading, 'pendingTime', active ? shownTime(local.attempted) : null);
+    paintSurface(card, active ? 'own' : null);
+  }
+}
+
 // A pop-out takes the original node out of the stack and uses Cards.
 export function clearChatReply(entry) {
   decorate(entry, null, null, {});
@@ -215,10 +273,9 @@ function askLabel(item, nameOf) {
 function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide) {
   const card = cardIn(entry);
   if (!run && !cardSide && !card.dataset.chatBubble && !card.dataset.chatCard) return;
-  const switchView = Boolean(run) !== Boolean(card.dataset.chatBubble);
   const pinned = run && messagePinned(item, state.messagePins);
   paintPin(card, pinned);
-  paintLayer(card, surfaces, run, 'chat-surface');
+  paintSurface(card, run?.side);
   const badge = paintLayer(card, stars, run && item.acts?.starred, 'chat-star');
   // Announce the mark when the repeated byline and its toggle are hidden.
   if (badge) {
@@ -232,7 +289,6 @@ function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide)
   const ownWords = opening && (basis?.reason || basis?.excerpt) && replyWords(item.body, basis, true);
   const hidePrefix = ownWords && ownWords !== item.body;
   mark(card, 'chatOpening', opening ? (hidePrefix ? 'prefix' : 'plain') : null);
-  mark(card, 'chatBubble', run?.side);
   // The reading pass can run before a view switch. Reconcile the same wait
   // row here too, including when this card goes back to Cards or folds.
   const ask = run?.side === 'own' && !state.folded.has(item.id) ? askLabel(item, nameOf) : null;
@@ -241,11 +297,6 @@ function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide)
     state.on?.paintAwaiting?.(card, item ?? messages.get(entry.dataset.id) ?? {});
   }
   mark(card, 'chatCard', cardSide);
-  if (switchView) {
-    const words = card.querySelector?.(':scope > .message-preview');
-    if (words?.classList?.contains('edit-plain-flow')) redrawPlain(words);
-    else if (words?.childNodes?.length > 1) spaceChatParagraphs(words, Boolean(run));
-  }
   watchChatWords(card, run && run.side !== 'own' && !state.folded.has(item.id) ? item : null);
   mark(card, 'chatRun', run && (run.start ? run.end ? 'only' : 'first' : run.end ? 'last' : 'middle'));
   const face = cardSide === 'peer' || (run?.end && run.side !== 'own');
