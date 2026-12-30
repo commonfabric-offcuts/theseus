@@ -1,4 +1,5 @@
 import { messageChanges1169 } from './message_changes_1169_native.mjs';
+import { withPageCleanup } from './native-page-cleanup.mjs';
 // Edit a message (item 228, docs/message-edit.md), in the browser as the person
 // uses it: Edit is offered on their own cards and dossier rows. These cases
 // use the Reader's edit mode to test its Save (⌘Return), Cancel and session
@@ -1873,18 +1874,50 @@ export async function editChecks({ check, until, view, control, facts, shot = as
 
   await check('reading edit build on one build, a reload with the words kept on this device only, before Theseus has them, brings them back as the page offers them', async () => {
     const { away, there } = await twoTopics('edit-build-device-same');
-    const p = await open('edit-build-device-same', 'laptop', away, there.note, EDIT_FAULTS);
-    const words = 'Written on one build, kept on this device only.';
-    await holdDrafts(p);
-    await into(p, 'laptop', '#inline-writing-body'); await p.send('Input.insertText', { text: words });
-    await until(() => p.evaluate(`document.querySelector('#inline-save-state').textContent.startsWith('Saved on this device')`), 'the page says the words are on this device');
-    await until(() => p.evaluate(`import('/in-place-navigation.mjs').then(({ shell }) => !shell.guards.some(holds => holds()))`), 'the device keeps the words');
-    await p.evaluate('(window.sameDocument = true, location.reload(), true)');
-    await replaced(p, 'the page reloads');
-    await arrived(p, away, there.note);
-    await recovered(p, words);
-    assert.deepEqual(p.errors, []);
-    await p.close();
+    // API captures fetch at startup. Hold this topic's saves in both documents,
+    // including any retry as the new document opens the local autosave.
+    const hold = `(() => {
+      if (window !== top) return;
+      const key = 'edit-device-documents';
+      sessionStorage.setItem(key, String(Number(sessionStorage.getItem(key)) + 1));
+      window.heldDrafts = [];
+      const send = window.fetch;
+      window.fetch = function (input, init) {
+        let body;
+        try { body = JSON.parse(init?.body ?? 'null'); } catch {}
+        if (body?.kind === 'draft.save' && body.args.topic_id === ${JSON.stringify(away)}) {
+          window.heldDrafts.push(body.args.body);
+          return new Promise(() => {});
+        }
+        return send.call(this, input, init);
+      };
+    })()`;
+    const p = await open('edit-build-device-same', 'laptop', away, there.note, hold);
+    await withPageCleanup(p, async () => {
+      const words = 'Written on one build, kept on this device only.';
+      const build = await servedBuild();
+      assert.ok(build, 'the server names the build');
+      const checkDeviceOnly = async documents => {
+        const state = await view('editor_state', { source_ref: { kind: 'topic', id: away }, topic_id: away });
+        assert.equal(state.draft, null, 'Theseus has no draft for this topic');
+        assert.deepEqual(await p.evaluate(`window.sent.filter(k => k === 'submission.prepare' || k === 'message.send')`), []);
+        assert.equal(await pageBuild(p), build, 'the page uses the original build');
+        assert.equal(await p.evaluate("sessionStorage.getItem('edit-device-documents')"), String(documents));
+      };
+      await into(p, 'laptop', '#inline-writing-body');
+      await p.send('Input.insertText', { text: words });
+      await until(() => p.evaluate(`window.heldDrafts.includes(${JSON.stringify(words)})`), 'the exact save is held before it reaches Theseus');
+      await until(() => p.evaluate(`document.querySelector('#inline-save-state').textContent.startsWith('Saved on this device')`), 'the page says the words are on this device');
+      await until(() => p.evaluate(`import('/in-place-navigation.mjs').then(({ shell }) => !shell.guards.some(holds => holds()))`), 'the device keeps the words');
+      await checkDeviceOnly(1);
+      await p.evaluate('(window.sameDocument = true, location.reload(), true)');
+      await replaced(p, 'the page reloads');
+      await arrived(p, away, there.note);
+      // Ordinary writing reopens in the box. Interrupted sends keep explicit recovery.
+      await until(() => valueOf(p, '#inline-writing-body'), 'the box reopens with the device copy');
+      assert.equal(await valueOf(p, '#inline-writing-body'), words, 'every character survives the reload');
+      await checkDeviceOnly(2);
+    });
   });
 
   // Edit on the person's own message as they reach it: from its bar. Once a reply heads it into a stack shown as its
