@@ -975,8 +975,10 @@ move to another build is a load.
   builds. A verified tab outline snapshot
   keeps the desktop rail's scroll offset with its rows, so the restored rail
   can draw at the same position before it reads again.
-- Once the server finishes its listener checks and announces readiness, a
-  background thread prepares the index from the startup snapshot. A page
+- The launcher prepares the index in the background from the startup
+  snapshot after listener checks and the readiness announcement. Servers
+  started directly with `serve_forever()` prepare it on the first page
+  request unless the caller opts in with `warm_index=True`. A page
   request during preparation waits for that same document. Short session
   checks can proceed. The local and people listeners insert the current session
   token before applying gzip for clients that accept it. The response varies

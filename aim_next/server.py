@@ -396,7 +396,8 @@ class AIMHTTPServer(ThreadingHTTPServer):
         except RuntimeError as error:
             _stderr({"event": "index_warmup_failed", "error": type(error).__name__})
 
-    def serve_forever(self, poll_interval=0.5, *, warm_index=True):
+    def serve_forever(self, poll_interval=0.5, *, warm_index=False):
+        # API-only servers need no page. The launcher opts in after readiness.
         self.serving_started_ms = int(time.time() * 1000)
         try:
             if warm_index:

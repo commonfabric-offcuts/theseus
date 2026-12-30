@@ -8,7 +8,8 @@ import { join } from 'node:path';
 const sourceRoot=process.env.POINTER_LIGHT_SOURCE??fileURLToPath(new URL('..',import.meta.url));
 const { FeedPassages } = await import(pathToFileURL(join(sourceRoot,'web/feed-passages.mjs')));
 const { Reader } = await import(pathToFileURL(join(sourceRoot,'web/reader.mjs')));
-const { formatWords } = await import(pathToFileURL(join(sourceRoot,'web/message-format.mjs')));
+const { formatWords, sourcePosition, drawnText } = await import(pathToFileURL(join(sourceRoot,'web/message-format.mjs')));
+const { paintChatReplies } = await import(pathToFileURL(join(sourceRoot,'web/dossier-chat.mjs')));
 import { doc as textDoc } from './text_display_768_fixtures.mjs';
 
 function switches(saved = new Map(), blocked = false) {
@@ -144,4 +145,57 @@ test('1505 One outcome at a time is an opt-in device choice, including with a re
   choose(blocked, 'On').click();
   assert.equal(blocked.root.dataset.oneOutcome, 'on');
   assert.equal(switches(saved).root.dataset.oneOutcome, undefined);
+});
+
+test('2106 hovering a Chat bubble cannot leave an invisible passage for Return or Copy', () => {
+  const { p, entry, words } = passages();
+  words.contains = node => node === words;
+  const move = (x, shiftKey = false) => p.point({ pointerType: 'mouse', buttons: 0, shiftKey, target: words, clientX: x, clientY: 10 }, entry);
+  move(5);
+  assert.equal(p.chosen(entry).text, 'Alpha sentence.');
+  for (const chatBubble of ['own', 'peer', 'outline']) {
+    entry.dataset = { chatBubble };
+    p.redrawn.fn();
+    assert.equal(p.chosen(entry), null, 'stationary pointer after a saved view change');
+    assert.equal(p.copied(entry), null);
+    move(10);
+    assert.equal(p.chosen(entry), null);
+    assert.equal(p.copied(entry), null);
+    move(15);
+    assert.equal(p.lit, null);
+    move(18, true);
+    p.redrawn.fn();
+    assert.equal(p.chosen(entry).text, 'Alpha sentence.');
+    delete entry.dataset.chatBubble;
+    move(20);
+    assert.equal(p.chosen(entry).text, 'Alpha sentence.');
+  }
+});
+
+test('2106 switching and repainting Chat maps one selectable space to the original paragraph break', () => {
+  const { entry, words } = passages();
+  const item = { id: 'r', body: 'First.\r\n\r\nThe **second**.\n\n> A quote.\n\nLast.', author_id: 'peer' };
+  const state = { viewer: 'me', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set() };
+  const context = { state, messages: new Map([[item.id, item]]), nameOf: id => id };
+  Object.assign(entry, { dataset: { id: item.id }, querySelector: () => words,
+    ownerDocument: { createElement: () => ({ setAttribute() {}, remove() {} }) },
+    append(child) { child.parentElement = this; } });
+  words.parentElement = entry;
+  words.classList.add('message-preview');
+  formatWords(words, item.body);
+  for (let cycle = 0; cycle < 2; cycle++) {
+    paintChatReplies([entry], context, true);
+    if (cycle) formatWords(words, item.body);
+    paintChatReplies([entry], context, true);
+    const gap = words.childNodes[1];
+    assert.equal(gap.data, ' ');
+    assert.equal(sourcePosition(gap, 0), item.body.indexOf('\r'));
+    assert.equal(sourcePosition(gap, 1, true), item.body.indexOf('The'));
+    assert.equal(drawnText(words), item.body);
+    assert.equal(words.childNodes.length, 5, 'no gap around a block quote');
+    gap.remove = () => words.childNodes.splice(words.childNodes.indexOf(gap), 1);
+    const paragraphs = words.childNodes.filter(node => node !== gap);
+    paintChatReplies([entry], context, false);
+    assert.deepEqual(words.childNodes, paragraphs);
+  }
 });
