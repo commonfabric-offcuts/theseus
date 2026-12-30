@@ -76,6 +76,13 @@ function dossier(count, level, over = {}, options = {}) {
     return ids;
   };
   const arrive = (author = 'agent-b', extra = {}) => arriveMany([{ author, extra }])[0];
+  const receiveOwnReply = () => {
+    // A local send receipt redraws the stack without an incoming arrival.
+    const sent = message(++next, { author_id: reader, author_kind: 'human' });
+    add(sent);
+    draw();
+    return sent.id;
+  };
   const stack = (id = 'm1') => state.stacks.find(each => each.id === id);
   const setTo = to => { setLevel(state, stack(), to); draw(); };
   // Each message as W (whole), f (its one-line row) or - (not shown).
@@ -110,11 +117,91 @@ function dossier(count, level, over = {}, options = {}) {
   // it, null to leave it open (web/stack-feed.mjs).
   const afterSend = (id = 'm3') => StackFeed.prototype.dossierToFoldAfterSend.call(
     { list, state, stackFor: () => stack(), openedThisVisit: null }, cards.get(id).children[0]);
-  return { state, messages, cards, list, draw, arrive, arriveMany, setTo, stack, look, shown, rows, recordRow, earlierOffered, hidden, archive, lines, afterSend };
+  return { state, messages, cards, list, draw, arrive, arriveMany, receiveOwnReply, setTo, stack, look, shown, rows, recordRow, earlierOffered, hidden, archive, lines, afterSend };
 }
 const tells = { 3: toReader, 4: toReader, 5: toReader, 6: toReader, 7: toReader, 8: toReader };
 const plainClosed = 'm1:W m2:- m3:- m4:- m5:- m6:- m7:- m8:- m9:- m10:- m11:- m12:W m13:W';
 const openWithTells = 'm1:W m2:- m3:W m4:W m5:W m6:W m7:W m8:W m9:- m10:- m11:- m12:W';
+
+test('the first own receipt cancels the pending Cards fold and a closed dossier stays closed', () => {
+  const open = dossier(12, 'open');
+  assert.equal(open.afterSend(), 'm1', 'a fold is possible before the first receipt');
+  for (let pass = 0; pass < 2; pass++) {
+    const id = open.receiveOwnReply();
+    assert.equal(open.afterSend(id), null, 'foldAfterSend rechecks the sent entry');
+    assert.equal(open.shown(id), true);
+    assert.notEqual(open.cards.get(id).dataset.folded, 'true');
+    assert.equal(open.state.arrivalFolds.has('m1'), false);
+  }
+  const closed = dossier(12, 'folded', { 3: { author_id: reader, author_kind: 'human' } });
+  for (let pass = 0; pass < 2; pass++) {
+    const id = closed.receiveOwnReply();
+    assert.equal(closed.afterSend(id), null);
+    assert.equal(closed.state.levels.get('m1'), 'folded');
+    assert.equal(closed.shown('m3'), false);
+    assert.equal(closed.shown(id), true);
+  }
+});
+
+test('Fold through releases earlier own replies but leaves a later one whole in Cards and Chat', () => {
+  const own = { author_id: reader, author_kind: 'human' };
+  for (const view of ['cards', 'chat']) {
+    const page = dossier(20, 'open', { 2: own, 4: own, 6: own });
+    page.state.savedLevels.set('m1', { view, level: 'open' });
+    page.draw();
+    const feed = {
+      list: page.list, state: page.state, messages: () => page.messages, undos: [],
+      actsOf: id => page.messages.get(id).acts, remember() {}, settled() {}, say() {},
+      act(kind, item, args, shown, { committed }) {
+        assert.equal(kind, 'message.fold_through');
+        const folds = shown.map(([id, acts]) => {
+          Object.assign(page.messages.get(id).acts, acts);
+          return { message_id: id };
+        });
+        committed({ folds });
+      },
+      cardAct: () => page.draw(),
+    };
+    for (const id of ['m2', 'm4', 'm6']) assert.ok(drawn(page.list, id));
+    StackFeed.prototype.foldThrough.call(feed, page.stack(), page.messages.get('m4'));
+    for (const id of ['m2', 'm4']) {
+      assert.equal(page.messages.get(id).acts.folded, true);
+      assert.ok(!drawn(page.list, id) || page.cards.get(id).dataset.folded === 'true');
+    }
+    assert.ok(drawn(page.list, 'm6'));
+    assert.notEqual(page.cards.get('m6').dataset.folded, 'true');
+  }
+});
+
+test('16 own replies stay whole across arrivals and Cards/Chat switches without taking over the recent tail', () => {
+  const ids = Array.from({ length: 16 }, (_, i) => 2 + i * 2);
+  const own = Object.fromEntries(ids.map(n => [n, { author_id: reader, author_kind: 'human' }]));
+  const page = dossier(40, 'open', own);
+  const latest = Array.from({ length: 7 }, (_, i) => 'm' + (34 + i));
+  const visible = () => [...page.messages.keys()].slice(1).filter(id => drawn(page.list, id));
+  const check = () => {
+    for (const n of ids) {
+      const id = 'm' + n;
+      assert.ok(drawn(page.list, id), id);
+      assert.notEqual(page.cards.get(id).dataset.folded, 'true', id);
+    }
+    assert.equal(page.afterSend('m2'), null);
+  };
+  check();
+  for (let pass = 0; pass < 2; pass++) {
+    page.state.savedLevels.set('m1', { view: 'chat', level: 'open' });
+    page.draw();
+    check();
+    assert.deepEqual(visible(), [...ids.map(n => 'm' + n), ...latest]);
+    const incoming = page.arrive();
+    latest.push(incoming);
+    check();
+    page.state.savedLevels.set('m1', { view: 'cards', level: 'open' });
+    page.draw();
+    check();
+    latest.shift();
+  }
+});
 
 test('switching between Chat and Cards preserves the Chat tail and the addressed replies in the arrival Record', () => {
   const page = dossier(12, 'open', tells);
@@ -184,10 +271,19 @@ test('open: the reader\'s own fold files a message that names them, at an arriva
   assert.equal(page.shown('m5'), true);
 });
 test('open: a message that names the reader and was withdrawn, or the reader\'s own, is filed as before', () => {
-  const page = dossier(12, 'open', { ...tells, 4: { ...toReader, withdrawal: { note: 'Question withdrawn' } }, 6: { ...toReader, author_id: reader, author_kind: 'human' } });
+  // The reader has folded their own reply. Arrival must still file it.
+  const page = dossier(12, 'open', { ...tells, 4: { ...toReader, withdrawal: { note: 'Question withdrawn' } }, 6: { ...toReader, author_id: reader, author_kind: 'human', acts: { folded: true } } });
   page.arrive();
   assert.equal(page.shown('m4'), false);
   assert.equal(page.shown('m6'), false);
+  assert.equal(page.shown('m5'), true);
+});
+test('open: a withdrawn message is filed while the reader’s own reply stays whole', () => {
+  const page = dossier(12, 'open', { ...tells, 4: { ...toReader, withdrawal: { note: 'Question withdrawn' } }, 6: { ...toReader, author_id: reader, author_kind: 'human' } });
+  page.arrive();
+  assert.equal(page.shown('m4'), false);
+  assert.equal(page.shown('m6'), true);
+  assert.equal(page.cards.get('m6').dataset.folded === 'true', false);
   assert.equal(page.shown('m5'), true);
 });
 test('open, by its runs: the rule is asked at each draw, and the dossier\'s stored kept set is the release\'s', () => {
@@ -359,7 +455,10 @@ test('a reply sent from a dossier in which no message stays is handled as in the
   assert.equal(page.state.arrivalFolds.has('m1'), true);
   assert.equal(page.afterSend(), null);
   const other = dossier(12, 'open', { 5: { addressees: ['agent-z'] }, 6: { ...toReader, acts: { folded: true } }, 7: { ...toReader, author_id: reader, author_kind: 'human' } });
-  assert.equal(other.afterSend(), 'm1', 'to others, folded by the reader, the reader\'s own: none stays');
+  assert.equal(other.afterSend(), null, 'the reader’s own reply keeps the dossier open');
+  other.messages.get('m7').acts.folded = true;
+  other.draw();
+  assert.equal(other.afterSend(), 'm1', 'all protected replies are now personally folded');
 });
 test('a reply sent from an open dossier that holds a message that names the reader never folds it', () => {
   const page = small(smallTells);
@@ -1374,4 +1473,215 @@ test('2045 unpinning preserves independent reasons to show the message', () => {
     assert.equal(page.shown('m4'), true);
     assert.equal(drawn(page.list, 'm4'), true);
   }
+});
+
+function agentChat2119(view, level = null, covered = true) {
+  const acts = covered ? { cover: { stands: 'Ready for review.', waiting: [] }, cover_revision: 1 } : {};
+  const page = dossier(2, null, {
+    1: { author_id: 'agent-b', author_kind: 'agent', addressees: ['agent-a'], acts },
+    2: { addressees: ['agent-b'] },
+  }, { quiet: item => item.author_kind === 'agent' });
+  page.state.showCoordination = true;
+  page.state.savedLevels.set('m1', { view, level });
+  page.draw();
+  const section = page.state.sections.get('m1');
+  assert.equal(section.dataset.coordination, 'agents');
+  return { page, section, toggle: section.querySelector('.stack-toggle') };
+}
+
+for (const view of ['chat', 'cards']) for (const level of [null, 'folded']) {
+  test(`2119 covered agent ${view} keeps its cover at ${level ?? 'default'}`, () => {
+    const { page, section, toggle } = agentChat2119(view, level);
+    assert.equal(toggle.dataset.state, level ?? 'head');
+    assert.equal(section.dataset.compact, 'false');
+    assert.equal(page.rows('.dossier-cover').length, 1);
+    assert.equal(Boolean(page.recordRow()), view === 'cards');
+  });
+
+  test(`2119 covered agent ${view} opens directly from ${level ?? 'default'} twice`, () => {
+    const { page, toggle } = agentChat2119(view, level);
+    for (let pass = 0; pass < 2; pass++) {
+      assert.equal(toggle.dataset.state, level ?? 'head');
+      toggle.onclick();
+      assert.equal(toggle.dataset.state, 'open');
+      assert.equal(page.shown('m2'), true);
+      page.setTo(level ?? 'head');
+    }
+  });
+}
+
+test('2119 uncovered read agent exchanges keep their quiet title', () => {
+  for (const view of ['chat', 'cards']) {
+    const { section, toggle } = agentChat2119(view, null, false);
+    assert.equal(section.dataset.compact, 'true');
+    toggle.onclick();
+    assert.equal(toggle.dataset.state, 'folded');
+  }
+});
+
+function closedChat2119(count, extra, fresh, hooks = {}, header = fresh) {
+  const landings = [], saved = [];
+  const unread = item => fresh.has(item.id);
+  const page = dossier(count, 'folded', extra, { unread, headerUnread: item => header.has(item.id),
+    on: { level: (_, level) => saved.push(level), landReply: id => landings.push(id), ...hooks } });
+  page.state.savedLevels.set('m1', { view: 'chat', level: 'folded' });
+  page.draw();
+  const visible = () => [...page.messages.keys()].filter(id => id === 'm1'
+    ? page.state.sections.get('m1').dataset.headOpen === 'true' : page.shown(id));
+  const control = () => page.rows('.stack-chat-more')[0];
+  return { ...page, control, visible, landings, saved };
+}
+
+test('2119 a redraw leaves the Open label alone until the hidden count changes', () => {
+  const fresh = new Set();
+  const page = closedChat2119(4, {}, fresh);
+  const button = page.control();
+  let label = button.textContent;
+  assert.equal(label, '4 more in this chat · Open');
+  // This DOM stores text as a string. Even an identical write would replace
+  // the real text node while WebKit is tracking a press.
+  const writes = [];
+  Object.defineProperty(button, 'textContent', {
+    get() { return label; },
+    set(value) { writes.push(value); label = value; },
+  });
+  page.draw();
+  page.draw();
+  assert.equal(page.control(), button);
+  assert.deepEqual(writes, []);
+  fresh.add('m4');
+  page.draw();
+  page.draw();
+  assert.equal(page.control(), button);
+  assert.deepEqual(writes, ['3 more in this chat · Open']);
+  button.onclick();
+  assert.deepEqual(page.landings, ['m4']);
+  assert.equal(page.control(), undefined);
+});
+
+test('2119 closed Chat keeps all new and starred replies whole and opens at the first new one', () => {
+  const fresh = new Set(['m7', 'm4', 'm5', 'm6']);
+  const page = closedChat2119(10, { 2: { acts: { starred: true } }, 4: { acts: { folded: true } },
+    6: { acts: { starred: true } }, 9: { author_id: reader, author_kind: 'human' } }, fresh);
+  for (let pass = 0; pass < 2; pass++) {
+    const before = page.visible();
+    assert.deepEqual(before, ['m2', 'm4', 'm5', 'm6', 'm7']);
+    for (const id of before) {
+      assert.ok(drawn(page.list, id));
+      assert.notEqual(page.cards.get(id).dataset.folded, 'true');
+      assert.ok(page.cards.get(id).dataset.chatBubble);
+    }
+    assert.equal(page.recordRow(), null);
+    assert.equal(page.control().textContent, '4 more in this chat · Open');
+    page.control().onclick();
+    assert.deepEqual(page.visible().filter(id => !before.includes(id)), ['m1', 'm8', 'm9', 'm10']);
+    assert.equal(page.control(), undefined);
+    assert.equal(page.landings[pass], 'm4');
+    assert.equal(page.saved[pass], 'open');
+    page.setTo('folded');
+  }
+});
+
+test('2119 Open targets the first new bubble even when a sighting already reduced the header count', () => {
+  const fresh = new Set(['m16', 'm18', 'm19']);
+  const header = new Set(fresh);
+  const page = closedChat2119(38, { 4: { acts: { starred: true } } }, fresh, {}, header);
+  // Scrolling to the bottom can settle a receipt for the first visible
+  // bubble. Its new styling stays on the page for this visit.
+  header.delete('m16');
+  page.draw();
+  assert.deepEqual(page.visible(), ['m4', 'm16', 'm18', 'm19']);
+  page.control().onclick();
+  assert.deepEqual(page.landings, ['m16']);
+});
+
+test('2119 Open skips a bubble read in the Reader while its header receipt is pending', () => {
+  for (const starred of [false, true]) {
+    const fresh = new Set(['m16', 'm18']);
+    const page = closedChat2119(20, { 16: { acts: { starred } } }, fresh, {}, new Set(fresh));
+    fresh.delete('m16');
+    page.draw();
+    assert.deepEqual(page.visible(), ['m16', 'm18']);
+    page.control().onclick();
+    assert.deepEqual(page.landings, ['m18']);
+  }
+});
+
+test('2119 Open makes no jump after the last visible new bubble is read', () => {
+  const fresh = new Set(['m16']);
+  const page = closedChat2119(20, { 16: { acts: { starred: true } } }, fresh);
+  fresh.clear();
+  page.draw();
+  assert.deepEqual(page.visible(), ['m16']);
+  page.control().onclick();
+  assert.deepEqual(page.landings, []);
+});
+
+test('2119 the label follows the open Chat window, including an older own reply and excluding unloaded history', () => {
+  const page = closedChat2119(20, { 3: { author_id: reader, author_kind: 'human' }, 4: { acts: { starred: true } },
+    18: { yours: { note: true } } }, new Set(['m6', 'm16']), {
+    earlierReplies: () => ({ remaining: 52, cursor: 2 }), chatCount: () => 5 });
+  const before = page.visible();
+  assert.deepEqual(before, ['m4', 'm6', 'm16', 'm18']);
+  assert.equal(page.control().textContent, '5 more in this chat · Open');
+  page.control().onclick();
+  assert.deepEqual(page.visible().filter(id => !before.includes(id)), ['m1', 'm3', 'm17', 'm19', 'm20']);
+  assert.deepEqual(page.landings, ['m6']);
+});
+
+test('2119 closed Chat has no empty disclosure and no effect on switching back to Cards', () => {
+  const fresh = new Set(['m1', 'm2', 'm3']);
+  const page = closedChat2119(3, {}, fresh);
+  assert.deepEqual(page.visible(), ['m1', 'm2', 'm3']);
+  assert.equal(page.control(), undefined);
+  fresh.clear();
+  page.setTo('open');
+  page.setTo('folded');
+  assert.deepEqual(page.visible(), []);
+  assert.equal(page.control().textContent, '3 more in this chat · Open');
+  page.state.savedLevels.set('m1', { view: 'cards', level: 'folded' });
+  page.draw();
+  assert.equal(page.control(), undefined);
+  assert.equal(page.look(), dossier(3, 'folded').look());
+});
+
+test('2119 unstar and an addressed personal fold keep their place across Open', () => {
+  const page = closedChat2119(12, { 2: { acts: { starred: true } }, 3: { acts: { folded: true } } },
+    new Set(), { chatCount: () => 5 });
+  page.messages.get('m2').acts.starred = false;
+  page.state.peeked.add('m3');
+  page.state.landingPeeks.add('m3');
+  page.draw();
+  assert.deepEqual(page.visible(), ['m2', 'm3']);
+  assert.equal(page.control().textContent, '6 more in this chat · Open');
+  page.control().onclick();
+  assert.deepEqual(page.visible(), ['m1', 'm2', 'm3', 'm8', 'm9', 'm10', 'm11', 'm12']);
+  assert.notEqual(page.cards.get('m3').dataset.folded, 'true');
+  assert.deepEqual(page.landings, []);
+});
+
+test('2119 a read opening message and reply are released together off screen', () => {
+  const fresh = new Set(['m1', 'm2']);
+  const page = closedChat2119(4, { 1: { author_id: 'agent-a', author_kind: 'agent' } }, fresh);
+  fresh.clear();
+  StackFeed.prototype.cameBack.call(page, () => true);
+  assert.deepEqual(page.visible(), ['m1', 'm2']);
+  StackFeed.prototype.cameBack.call(page, () => false);
+  assert.deepEqual(page.visible(), []);
+  assert.equal(page.control().textContent, '4 more in this chat · Open');
+});
+
+test('2119 wait for the opening window before offering a count and use current unread state on tap', () => {
+  let loading = true;
+  const fresh = new Set(['m4', 'm5']);
+  const page = closedChat2119(8, {}, fresh, { earlierReplies: () => ({ cursor: 2, remaining: 10, chatPending: () => loading }) });
+  assert.equal(page.control(), undefined);
+  assert.deepEqual(page.visible(), ['m4', 'm5']);
+  loading = false;
+  page.draw();
+  assert.equal(page.control().textContent, '6 more in this chat · Open');
+  fresh.delete('m4');
+  page.control().onclick();
+  assert.deepEqual(page.landings, ['m5']);
+  assert.equal(page.visible().length, 8);
 });

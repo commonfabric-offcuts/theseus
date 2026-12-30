@@ -21757,48 +21757,48 @@
    }
   },
   {
-   "item": 548,
-   "act": "Each reply in doubt in the Review list offers a named Set aside",
+   "item": 1932,
+   "act": "The pending card shows the words frozen at Send even as a separate draft opens",
    "break": [
     [
-     "web/app.mjs",
-     "    if (!['confirmed', 'committed'].includes(statusKey)) {\n      card.append(asideButton('Set aside'",
-     "    if (false) {\n      card.append(asideButton('Set aside'"
+     "web/pending-sends.mjs",
+     "body: snapshot.body, attachments,",
+     "body: editor.draft.body, attachments,"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail set aside composer"
+    "case": "rail interrupted reply keeps newer writing and one frozen send at all four widths"
    }
   },
   {
-   "item": 548,
-   "act": "A reply set aside puts its words back into the empty writing as its draft",
+   "item": 1932,
+   "act": "After checking that a send never reached Core the empty composer regains the original words",
    "break": [
     [
-     "web/app-session.mjs",
-     "        editor.receive(writingOf(words));",
-     "        editor.receive({});"
+     "web/editor.mjs",
+     "if (Object.hasOwn(item.snapshot, field)) this.draft[field] = copy(item.snapshot[field]);",
+     "if (field !== 'body' && Object.hasOwn(item.snapshot, field)) this.draft[field] = copy(item.snapshot[field]);"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail set aside composer"
+    "case": "rail interrupted reply composer verifies a never-received send before one retry"
    }
   },
   {
-   "item": 548,
-   "act": "A reply set aside puts its images back into the draft by id, as Theseus keeps a draft, so the copy kept on this device is retired and after a reload the writing is ready to send",
+   "item": 1932,
+   "act": "A pending image-only reply in Reader keeps its exact image on the card",
    "break": [
     [
-     "web/app-session.mjs",
-     "  attachments: (words.attachments ?? []).map(({ id }) => ({ id })) });",
-     "  attachments: copy(words.attachments ?? []) });"
+     "web/pending-sends.mjs",
+     "const attachments = (snapshot.attachments ?? []).map(ref => {",
+     "const attachments = [].map(ref => {"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail set aside attachment"
+    "case": "rail interrupted reply to a message keeps its attachment-only submission distinct"
    }
   },
   {
@@ -21816,53 +21816,48 @@
    }
   },
   {
-   "item": 548,
-   "act": "Undo of a set-aside puts the reply back in doubt and empties the writing it filled",
+   "item": 1932,
+   "act": "A missing send is settled against its own reservation after reload before retry",
    "break": [
     [
-     "web/app-session.mjs",
-     "          editor.edit(emptyWriting()); this.edited(editor);",
-     "          this.edited(editor);"
+     "web/session.mjs",
+     "if (await this.settleMissingSend(entry, item)) receipt = await lookup();",
+     "if (false) receipt = await lookup();"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail set aside composer"
+    "case": "rail interrupted reply seals a never-received send after reload before enabling one retry"
    }
   },
   {
-   "item": 548,
-   "act": "A reply set aside is in doubt no more, so no Review button shows and the guard lets a press on another topic go",
+   "item": 1932,
+   "act": "The incoming message offers Open in Reader for replying to that exact message",
    "break": [
     [
-     "web/app-session.mjs",
-     "      !local.has(local.get(id)?.correctedBy) && session.underWay(id) !== true && !this.asides?.has(id)), ids",
-     "      !local.has(local.get(id)?.correctedBy) && session.underWay(id) !== true), ids"
-    ],
-    [
-     "web/app-session.mjs",
-     "    } finally { await this.readPending(editor); }",
-     "    } finally { }"
+     "web/app.mjs",
+     "key: messageOnly ? 'open-reader' : undefined, label: 'Open in Reader', glyph: 'full', act: () => run(() => openMessageReader(item.id, card()))",
+     "key: messageOnly ? 'open-reader' : undefined, label: 'Open in Reader', glyph: 'full', act: () => run(() => openMessageReader(item.topic_id, card()))"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail set aside composer"
+    "case": "rail interrupted reply opens its exact message in Reader and recovers a committed send"
    }
   },
   {
-   "item": 548,
-   "act": "An image-only reply set aside, put back and set aside again, keeps its image as the writing's draft",
+   "item": 1932,
+   "act": "The sent image stays on the pending card and out of the next draft",
    "break": [
     [
-     "web/app-session.mjs",
-     "!holdsWriting(editor.draft) && !currentImages(editor).length && !editor.uploadOpaque",
-     "!holdsWriting(editor.draft) && !uploadWork(editor) && !editor.uploadOpaque"
+     "web/editor.mjs",
+     "this.draft = { ...emptyWriting(), id: this.draft.id, revision: null, generation: null };",
+     "this.draft = { ...emptyWriting(), attachments: this.draft.attachments, id: this.draft.id, revision: null, generation: null };"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail set aside attachment"
+    "case": "rail interrupted reply keeps its frozen image out of the newer draft"
    }
   },
   {
@@ -21894,33 +21889,33 @@
    }
   },
   {
-   "item": 548,
-   "act": "A reply set aside with its words kept stays on its line after the Review list closes and after a reload, drawn from Core's list",
+   "item": 1932,
+   "act": "The device recovers newer words from the journal after reloading with an unresolved reply",
    "break": [
     [
-     "web/app.mjs",
-     "    const asides = new Map(registry.asidesOf(editor).map(item => [item.id, item]));",
-     "    const asides = new Map();"
+     "web/editor.mjs",
+     "editor[field] = copy(journal[field]);",
+     "editor[field] = copy(journal[field]);\n    if (unsettled) editor.draft.body = '';"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail set aside kept words"
+    "case": "rail interrupted reply preserves newer text through an uncertain reload"
    }
   },
   {
-   "item": 548,
-   "act": "A writing with a reply set aside whose words are kept only on its line has a Set aside chip that opens the list",
+   "item": 1932,
+   "act": "Confirmation of the original send leaves newer writing in the composer",
    "break": [
     [
-     "web/app.mjs",
-     "...(registry?.keptAside ?? []).filter(",
-     "...[].filter("
+     "web/editor.mjs",
+     "item.status = receipt.status === 'committed' ? 'confirmed' : 'refused';",
+     "item.status = receipt.status === 'committed' ? 'confirmed' : 'refused';\n    this.draft.body = '';"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail set aside kept words"
+    "case": "rail interrupted reply preserves newer text through an uncertain reload"
    }
   },
   {
@@ -21938,78 +21933,78 @@
    }
   },
   {
-   "item": 548,
-   "act": "Copy on a reply set aside hands over exactly its words",
+   "item": 1932,
+   "act": "A lost answer triggers a receipt check without resending the published reply",
    "break": [
     [
-     "web/app.mjs",
-     "await navigator.clipboard.writeText(aside.body);",
-     "await navigator.clipboard.writeText('');"
+     "web/session.mjs",
+     "let receipt = await lookup();",
+     "let receipt = await lookup();\n        if (receipt.status === 'committed' && entry.envelope.kind === 'message.send') await this.api.command(entry.envelope, { journaledSend: true });"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail set aside kept words"
+    "case": "rail interrupted reply opens its exact message in Reader and recovers a committed send"
    }
   },
   {
-   "item": 548,
-   "act": "A reply set aside with its images kept on its line opens each image there",
+   "item": 1932,
+   "act": "A pending card shows the words as well as the image across phone and laptop widths",
    "break": [
     [
-     "web/app.mjs",
-     "        for (const attachment of aside.attachments) card.append(attachmentControl(",
-     "        for (const attachment of []) card.append(attachmentControl("
+     "web/pending-sends.mjs",
+     "body: snapshot.body, attachments,",
+     "body: attachments.length ? '' : snapshot.body, attachments,"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail set aside kept image"
+    "case": "rail interrupted reply retains text and image together across reload at all four widths"
    }
   },
   {
-   "item": 548,
-   "act": "A reply whose words went back into the writing is recorded so, so no Set aside chip follows it",
+   "item": 1932,
+   "act": "After a checked failure the composer tells the writer they can send again",
    "break": [
     [
      "web/app-session.mjs",
-     "        await record(true);",
-     "        await record(false);"
+     "return sign('attention', \"Didn't send. Send again.\");",
+     "return sign('attention', \"Sending…\");"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail set aside composer"
+    "case": "rail interrupted reply composer verifies a never-received send before one retry"
    }
   },
   {
-   "item": 548,
-   "act": "A whisper or an ask set aside into the empty writing comes back to the same people the same way",
+   "item": 1932,
+   "act": "An interrupted Ask reaches its recipient as an Ask",
    "break": [
     [
-     "web/app-session.mjs",
-     "const writingOf = words => ({ ...Object.fromEntries(Object.entries(emptyWriting()).map(([field, empty]) => [field, copy(words[field] ?? empty)])),",
-     "const writingOf = words => ({ ...emptyWriting(), body: words.body ?? '', quotes: words.quotes ?? [],"
+     "web/session.mjs",
+     "args.visible_reply = this.replyWriting(item.snapshot, item.sourceRef);",
+     "args.visible_reply = this.replyWriting(item.snapshot, item.sourceRef);\n      if (args.visible_reply.intent === 'ask') args.visible_reply.intent = 'tell';"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail set aside whisper"
+    "case": "rail interrupted reply keeps the exact Ask and private Whisper audience after reconnect"
    }
   },
   {
-   "item": 548,
-   "act": "A reply set aside into a writing that offers someone it does not name gains no name",
+   "item": 1932,
+   "act": "A whisper whose answer was lost stays private to its recipient",
    "break": [
     [
-     "web/app-session.mjs",
-     "        editor.receive(writingOf(words));",
-     "        editor.edit(writingOf(words));"
+     "web/session.mjs",
+     "args.visible_reply = this.replyWriting(item.snapshot, item.sourceRef);",
+     "args.visible_reply = this.replyWriting(item.snapshot, item.sourceRef);\n      if (args.visible_reply.whisper) Object.assign(args.visible_reply, { whisper: false, intent: 'tell' });"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail set aside whisper"
+    "case": "rail interrupted reply keeps the exact Ask and private Whisper audience after reconnect"
    }
   },
   {
@@ -32757,8 +32752,8 @@
    "break": [
     [
      "web/cover-refresh.mjs",
-     "control.className = 'cover-refresh-glyph';",
-     "control.tabIndex=-1; control.className = 'cover-refresh-glyph';"
+     "if (!header) control.className = isCover ? 'cover-refresh-glyph'",
+     "if (legacy && isCover) control.tabIndex = -1; if (!header) control.className = isCover ? 'cover-refresh-glyph'"
     ]
    ],
    "check": {

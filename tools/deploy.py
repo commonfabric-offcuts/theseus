@@ -266,7 +266,9 @@ def now():
 
 def record(evidence, name, data):
     (evidence / (name + ".json")).write_text(json.dumps(data, indent=1, default=str) + "\n")
-    print(name, json.dumps(data, default=str)[:400])
+    # Landing reads the complete migration receipt from this line, even with long diagnostics.
+    line = json.dumps(data, default=str)
+    print(name, line if name == "06-migrate" else line[:400])
 
 
 def run(argv, **kw):
@@ -1192,6 +1194,56 @@ def settle_mail_watcher(config, watcher):
     return result
 
 
+def migration_busy(answer):
+    if not isinstance(answer, dict) or set(answer) != {"ok", "error"} or answer["ok"] is not False:
+        return False
+    error = answer["error"]
+    return (isinstance(error, dict) and set(error) == {"code", "message", "retryable"}
+            and error["code"] == "AUTHORITY_BUSY" and error["retryable"] is True
+            and isinstance(error["message"], str) and bool(error["message"]))
+
+
+def migration_confirmed(answer):
+    if not isinstance(answer, dict) or answer.get("ok") is not True or "error" in answer:
+        return False
+    old, new = answer.get("from_version"), answer.get("schema_version")
+    if not all(isinstance(v, str) and re.fullmatch(r"[0-9]+", v) for v in (old, new)):
+        return False
+    if answer.get("migrated") is False:
+        return old == new
+    old, new = old.lstrip("0"), new.lstrip("0")
+    return answer.get("migrated") is True and (len(new), new) > (len(old), old)
+
+
+def migrate_stopped(argv, evidence):
+    # Bound new starts, never interrupt a migration that may already be committing.
+    deadline = time.monotonic() + 30
+    while True:
+        result = run(argv, errors="surrogateescape")
+        receipt = {"exit": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+        # A reader can still hold the shared guard. Keep each attempt before
+        # waiting, but print just one 06-migrate line for the landing reader.
+        with (evidence / "06-migration-attempts.jsonl").open("a", encoding="utf-8") as attempts:
+            attempts.write(json.dumps(receipt) + "\n")
+        try:
+            # Preserve undecodable bytes in evidence but refuse them, and reject duplicate keys.
+            result.stdout.encode("utf-8", errors="strict")
+            answer = train_check.loads(result.stdout)
+        except (ValueError, TypeError, RecursionError, train_check.ScopedRefused):
+            answer = None
+        if result.returncode != 75 or not migration_busy(answer):
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(0.5, remaining))
+        if time.monotonic() >= deadline:
+            break
+
+    record(evidence, "06-migrate", receipt)
+    require(result.returncode == 0 and migration_confirmed(answer), "the migration failed")
+
+
 def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, live_since=None, known_reds=None,
            train=None, github=None, revert=()):
     seed_directory = None if dry else getattr(config, "speed_seed_dir", None)
@@ -1473,10 +1525,8 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
         kept_runner(config, host_policy, held_owner, runner_pids)
         record(evidence, '06-migrate', {'skipped': True, 'schema': host_policy['source']['schema'], 'why': 'compatible hosted source'})
     else:
-        mig = run([config.python, "-I", "-B", str(config.live / "bin/aim-next-admin"), "migrate", "--db", db,
-                   "--instance", binding, "--binding", str(config.server_profile)])
-        record(evidence, "06-migrate", {"exit": mig.returncode, "stdout": mig.stdout, "stderr": mig.stderr})
-        require(mig.returncode == 0, "the migration failed")
+        migrate_stopped([config.python, "-I", "-B", str(config.live / "bin/aim-next-admin"), "migrate", "--db", db,
+                         "--instance", binding, "--binding", str(config.server_profile)], evidence)
 
     # 6. Restart the server, wait for its ready line, then the runner.
     numbers = [int(p.name.rsplit("-", 1)[1]) for p in run_dirs(config, "server")]

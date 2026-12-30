@@ -94,6 +94,8 @@ export const readingSeed = control => async (topic, said, before = null) => {
 // grant(names): Chrome's own grant of permissions (clipboard-read, ...) to the page's
 // origin, as a person's earlier "Allow" leaves it; Safari's engine has none. engine: 'chrome' or 'webkit'.
 // windows: the browser's own windows, as it opens them: list() gives each page's id and address, close(id) closes one.
+export const ITEM_800_REPLY_REASON = 'Exercise the actual private-note corner on this reply.';
+
 export async function readingChecks({ check, page, until, view, control, shot, facts, observations, grant = null, windows, engine = 'chrome' }) {
   // A topic of the person's own, with aim-core and aim-ux in it, and messages
   // said in order: each [name, {sender, body, ...}] as the fixture's agent_message takes it.
@@ -340,14 +342,13 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         }
         assert.fail('native Shift-Tab did not reach '+selector);
       };
+      const hasReplyReason = key => key === 'covered' || key === 'quietReply';
       const openNote=async(key,byKey=false,want=noteFor(key))=>{
         const selector=card(ids[key])+' > .note-corner';await whole(ids[key]);assertGeometry(await geometry(ids[key]));
         if(byKey){await nativeFocus(selector);await p.key('Enter');}else await press(p,device,selector);
         await until(()=>p.evaluate(`document.querySelector('#reader').open&&document.querySelector('#writing-label').textContent==='Private note'&&document.querySelector('#writing-body').value===${JSON.stringify(want)}`),'native input opens the exact own note');
-        const shownBody = ['covered','quietReply'].includes(key)
-          ? bodies[key].replace('\n\n> Exercise the actual private-note corner on this reply.\n\n','\nExercise the actual private-note corner on this reply.')
-          : bodies[key]; // Reader textContent renders the already-asserted Markdown quote.
-        assert.equal(await readerOn(p),shownBody);
+        const shownBody = hasReplyReason(key) ? ITEM_800_REPLY_REASON + bodies[key] : bodies[key];
+        assert.equal(await readerOn(p), shownBody);
         assert.equal(await p.evaluate("document.querySelector('#destination-label').hidden"),true);
         await readback(key,want);
       };
@@ -360,7 +361,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           ['quietRoot',{sender:'aim-core',addressees:['aim-ux'],body:bodies.quietRoot}],
           ['quietReply',{sender:'aim-core',reply_to:'quietRoot',addressees:['aim-ux'],body:bodies.quietReply,read:true}],
           ['plain',{sender:'aim-core',addressees:[facts.actor],body:bodies.plain,read:true}]
-        ].map(([key,args])=>[key,{...args,...(args.reply_to ? {reply_without_quote:'Exercise the actual private-note corner on this reply.'} : {divergence_reason:'Independent private-note fold route: '+key})}]), async()=>{
+        ].map(([key,args])=>[key,{...args,...(args.reply_to ? {reply_without_quote:ITEM_800_REPLY_REASON} : {divergence_reason:'Independent private-note fold route: '+key})}]), async()=>{
           // Real public setup, before the first addressed send. join admits its
           // sender only; aim-core joining cannot make aim-ux reachable.
           const operation=topic+'-admit-ux';
@@ -406,7 +407,15 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           sources:[...sourceIds].map(id=>({id,root:byId.get(id).stack_position.root_id,reply_to:byId.get(id).reply_to})),
           mainReplies:main.replies.map(m=>m.id),quietReplies:quiet.replies.map(m=>m.id)});
         for(const key of ['auto','root','covered','quietRoot','quietReply']){
-          const m=feed.items.find(m=>m.id===ids[key]);assert.equal(m.yours.note,true);assert.equal(m.acts.folded,true);assert.equal(m.body,['covered','quietReply'].includes(key)?'Reply without a quote:\n\n> Exercise the actual private-note corner on this reply.\n\n'+bodies[key]:bodies[key]);bodies[key]=m.body;assert.equal(m.author_id,'aim-core');
+          const m = feed.items.find(item => item.id === ids[key]);
+          assert.equal(m.yours.note, true);
+          assert.equal(m.acts.folded, true);
+          assert.equal(m.body, hasReplyReason(key) ? `> ${ITEM_800_REPLY_REASON}\n\n${bodies[key]}` : bodies[key]);
+          if (hasReplyReason(key)) {
+            assert.equal(m.reply_basis.reason, ITEM_800_REPLY_REASON);
+            assert.equal(m.reply_basis.reason_format, 2);
+          }
+          assert.equal(m.author_id, 'aim-core');
           assert.equal(JSON.stringify(m).includes('Own private words'),false,'feed carries no private body');
         }
         phase('real-Core-setup-and-committed-readback');
@@ -570,6 +579,18 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         if(window.noteFault==='unavailable'&&b.name==='editor_state'){const r=await fetch_.call(this,input,init),j=await r.json();
           j.source_available=false;return new Response(JSON.stringify(j),{status:r.status,headers:r.headers})}}
       return fetch_.call(this,input,init)}})()`;
+  // Give the phone rail a real count even when this test runs on its own.
+  let seededElsewhere = false;
+  const lateTotals = `(() => {
+    const original = window.fetch, gate = new Promise(go => window.showTotals = go);
+    window.fetch = async (input, init) => {
+      let body;
+      try { body = JSON.parse(init?.body); } catch {}
+      const response = await original(input, init);
+      if (body?.name === 'workspaces') { window.totalsReady = true; await gate; }
+      return response;
+    };
+  })()`;
   for (const size of ['phone-320', 'phone-375', 'phone', 'laptop']) for (const theme of ['light', 'dark']) {
     // Named tolerance for all measured bounds in these cases, including the 44px target.
     const layoutTolerancePx = 1;
@@ -615,40 +636,85 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await shot(p, 'reading-' + name.replaceAll(' ', '-') + '-existing-note');
       assert.deepEqual(p.errors, []); await p.close();
     });
-    if (size !== 'laptop') await check(`reading item 1996 ${size} ${theme} tap stays on the note as the saved reply appears`, async () => {
-      const state = await setupNote('settling', "window.waitView = 'editor_state'");
+    const restoreAtTap = async look => {
+      if (look && !seededElsewhere) {
+        const body = 'Should we open the trail?';
+        await control({method:'light_outcome', outcome:'other-2092', title:'Trip', topic:{id:'trip-2092', title:'Trail'}});
+        const ask = await control({method:'agent_message', operation_id:'ask-2092', topic_id:'trip-2092', whole_topic:true, body,
+          post_args:{intent:'ask', addressees:[facts.actor], go_ahead:false, divergence_reason:'A separate trip question',
+            ask_wait:{root_id:null, cover_revision:0, questions:[{actor_id:facts.actor, text:body, options:['Open','Wait'], default:'Wait', reason:null}]}}});
+        assert.equal(ask.status, 'committed');
+        seededElsewhere = true;
+      }
+      const label = look ? `2092 ${size} ${theme} ${look}` : `1996 ${size} ${theme}`;
+      const state = await setupNote(look || 'settling', "window.waitView = 'editor_state';" +
+        (look ? `localStorage.setItem('theseus-look', '${look}');` + lateTotals : ''));
       const {p, ids, topic, corner, reply, note} = state;
       const composer = card(ids.note) + ' > .card-reply-composer';
       const close = composer + ' > .card-reply-close';
       const saved = () => view('editor_state', {source_ref:{kind:'message',id:ids.note}, topic_id:topic});
       await until(() => p.evaluate('window.waitingViews.length > 0'), 'saved writing is in flight');
+      if (look) await until(() => p.evaluate('window.totalsReady && document.querySelector("#outline-elsewhere")?.hidden'),
+        'workspace totals held before the phone row appears');
       await centre(p, corner);
-      const trace = {name:'reading item 1996 ' + size + ' ' + theme};
-      await p.evaluate(`(() => {
-        const target = document.querySelector(${JSON.stringify(corner)});
+      const trace = {name:'reading item ' + label};
+      const watchHits = selector => p.evaluate(`(() => {
+        const target = document.querySelector(${JSON.stringify(selector)});
         window.noteHits = [];
         for (const type of ['touchstart','click']) addEventListener(type, event => {
-          window.noteHits.push({type, trusted:event.isTrusted, note:target.contains(event.target),
-            close:Boolean(event.target.closest('.card-reply-close'))});
+          const {x,y,width,height} = target.getBoundingClientRect();
+          window.noteHits.push({type, trusted:event.isTrusted, hit:target.contains(event.target),
+            close:Boolean(event.target.closest('.card-reply-close')), box:{x,y,width,height}});
         }, {capture:true, passive:true, once:true});
       })()`);
+      const hits = () => until(() => p.evaluate('window.noteHits.length === 2 && window.noteHits'), 'native touch and click');
+      const checkHits = (events, aim, close) => {
+        assert.deepEqual(events.map(({box, ...hit}) => hit),
+          ['touchstart','click'].map(type => ({type, trusted:true, hit:true, close})));
+        for (const {box, type} of events) for (const key of ['x','y','width','height'])
+          assert.ok(Math.abs(aim.b[key] - box[key]) <= layoutTolerancePx, `${type} moved ${close ? 'close' : 'note'} ${key}`);
+      };
+      if (look) await shot(p, 'reading-item-' + label.replaceAll(' ', '-') + '-note');
+      await watchHits(corner);
       await tap(p, corner, 'corner', null, async aim => {
         trace.aim = aim;
         assert.equal(await p.box(close), null, 'no reply close at aim');
+        if (look) {
+          assert.equal(await p.evaluate('document.documentElement.dataset.look'), look);
+          const layout = () => p.evaluate(`(() => {
+            const row = document.querySelector('#outline-elsewhere'), style = getComputedStyle(row);
+            return {scrollY, hidden:row.hidden, height:row.getBoundingClientRect().height,
+              waiting:Boolean(row.querySelector('[data-light=waiting]:not([hidden])')?.getClientRects().length),
+              words:row.children[1]?.textContent,
+              margins:parseFloat(style.marginTop)+parseFloat(style.marginBottom),
+              feed:document.querySelector('#messages').getBoundingClientRect().top};
+          })()`);
+          trace.start = await layout();
+          assert.equal(trace.start.hidden, true);
+          await p.evaluate('window.showTotals()');
+          await until(() => p.evaluate('document.querySelector("#outline-elsewhere").getClientRects().length > 0'),
+            'the other-outcomes row appears above the feed');
+          trace.end = await layout();
+          assert.ok(trace.end.waiting, 'a real question is waiting in another outcome');
+          assert.ok(trace.end.height >= 44 - layoutTolerancePx);
+        }
         await p.evaluate('window.letViews()');
         await until(() => p.evaluate(`document.querySelector(${JSON.stringify(composer + ' textarea')})?.value === ${JSON.stringify(reply)}`),
           'the actual reply has arrived before contact');
         trace.after = await p.box(corner);
         trace.close = await p.box(close);
+        trace.scrollY = await p.evaluate('scrollY');
       });
-      trace.hits = await until(() => p.evaluate('window.noteHits.length === 2 && window.noteHits'), 'native touch and click');
+      trace.hits = await hits();
       observations.push(trace);
       const {aim:{b:before}, after} = trace;
       for (const key of ['x', 'y', 'width', 'height']) {
         assert.ok(Math.abs(before[key] - after[key]) <= layoutTolerancePx,
           `restoring the reply moved the note's ${key} from ${before[key]} to ${after[key]}`);
       }
-      assert.deepEqual(trace.hits, ['touchstart','click'].map(type => ({type, trusted:true, note:true, close:false})));
+      checkHits(trace.hits, trace.aim, false);
+      if (look) assert.ok(Math.abs(trace.start.feed - trace.end.feed) <= layoutTolerancePx,
+        'the late phone row must keep the feed in place before reply recovery');
       await noteShown(state);
       await closeReader(p, 'phone');
       const writing = await saved();
@@ -656,15 +722,23 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       assert.equal(writing.draft.body, reply);
       assert.equal(writing.destination.topic_id, topic);
       assert.deepEqual(writing.source_ref, {kind:'message', id:ids.note});
-      await shot(p, 'reading-item-1996-' + size + '-' + theme + '-reply');
+      await shot(p, 'reading-item-' + label.replaceAll(' ', '-') + '-reply');
       await centre(p, close);
-      await tap(p, close, 'centre');
+      await watchHits(close);
+      await tap(p, close, 'centre', null, aim => { trace.closeAim = aim; });
+      trace.closeHits = await hits();
+      checkHits(trace.closeHits, trace.closeAim, true);
       await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(composer)})?.getClientRects().length`),
         'a deliberate tap on Close still closes the inline reply');
       assert.equal((await saved()).note.body, note);
       assert.deepEqual(p.errors, []);
       await p.close();
-    });
+    };
+    if (size !== 'laptop') {
+      await check(`reading item 1996 ${size} ${theme} tap stays on the note as the saved reply appears`, () => restoreAtTap());
+      for (const look of ['black', 'paper']) await check(`reading item 2092 ${size} ${theme} ${look} late workspace totals during restore`,
+        () => restoreAtTap(look));
+    }
     await check(`reading ${name} normal corner opens the exact private note by pointer or touch and keyboard`, async () => {
       const state = await setupNote('normal'), {p,corner,note,reply,topic,ids} = state;
       await pressCorner(state);
@@ -2917,7 +2991,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       for (const [id, where, color] of [[ids.alone, 'topic card', dark ? DARK_FIELD : FIELD], [ids.reply, 'dossier card', dark ? DARK_FIELD : FIELD], [ids.mine, 'own card', OWN_FIELD]]) {
         await centre(p, card(id)); await away(p);
         const before = await layoutOf(p, id);
-        assert.ok(Math.abs(before.lineHeight - 1.5 * before.size) < 0.6, `${tone} ${where}: a line of its words is 1.5 times their size (${before.lineHeight}px at ${before.size}px), as before`);
+        assert.ok(Math.abs(before.lineHeight - 1.7 * before.size) < 0.6, `${tone} ${where}: a line of its words is 1.7 times their size (${before.lineHeight}px at ${before.size}px), as before`);
         for (const [name, text, said] of passages) {
           await moveTo(p, id, text);
           await until(async () => await shiningOn(p) !== null && (await shiningOn(p)).trim() === said, `${tone} ${where}: the ${name} passage lights under the pointer`);
