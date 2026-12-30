@@ -119,6 +119,9 @@ export class SidebarChanges {
     // knows it needs a reload. Keep it pending through the projection read.
     if (this.enabled && (refreshesContent(event) || refreshesReading(event))) this.pendingChange = Symbol();
   }
+  confirmRows(pendingChange) {
+    if (this.pendingChange === pendingChange) this.pendingChange = null;
+  }
   hasNewScopes() { return this.enabled && this.context().scopes.some(scope => !this.cursors.has(JSON.stringify(scope))); }
   async next() {
     if (!this.enabled) return { dirty: null, accept() {} };
@@ -179,7 +182,7 @@ export class SidebarChanges {
     if (dirty && outcomesKey !== this.readOutcomesKey) dirty.add('outcomes');
     return { dirty, accept: () => {
       if (this.current()) {
-        if (this.pendingChange === pendingChange) this.pendingChange = null;
+        this.confirmRows(pendingChange);
         this.cursors = checkpoints; this.readOutcomesKey = outcomesKey; this.actorCheckpoint = this.workspaceCheckpoint = null;
       }
     } };

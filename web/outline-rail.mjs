@@ -589,9 +589,11 @@ export class OutlineRail {
         if (!current()) return true;
         accepted = false;
         try {
+          const pendingChange = this.sidebarChanges.pendingChange;
           accepted = await this.reload() !== false;
           // The full read covers the last number we heard. The failed window
           // supplies no checkpoint for the next scoped read to accept.
+          if (accepted && current()) this.sidebarChanges.confirmRows(pendingChange);
           if (accepted && returns) returns.read = seq;
           return accepted;
         } finally {
@@ -648,10 +650,11 @@ export class OutlineRail {
         if (refreshed && returnRead) {
           // A reconnect can arrive before the full return read settles.
           // Consult that read before deciding whether the outline still owes work.
-          const returning = returnRead;
+          const returning = returnRead, pendingChange = this.sidebarChanges.pendingChange;
           const reconnected = () => {
-            if (returnRead === returning && current() && this.doc.visibilityState === 'visible' &&
-                (full || returns.sequence() !== returns.read)) changed();
+            if (returnRead !== returning || !current() || this.doc.visibilityState !== 'visible') return;
+            if (full || returns.sequence() !== returns.read) changed();
+            else if (accepted && returns.read != null) this.sidebarChanges.confirmRows(pendingChange);
           };
           returning.then(reconnected, reconnected);
         } else {

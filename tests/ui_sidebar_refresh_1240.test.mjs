@@ -69,6 +69,37 @@ test('2047 a star cannot trust the sidebar until it accepts the latest live chan
   assert.ok(!sidebar.pendingChange);
 });
 
+test('2047 a successful full refresh confirms stars after a deferred read without advancing its cursor', async () => {
+  for (const outcome of ['failed', 'superseded', 'confirmed']) {
+    const f = railFixture();
+    await flush();
+    const sidebar = f.subject.sidebarChanges, before = sidebar.snapshot().cursors;
+    f.loads.length = 0;
+    f.failNextRead(Object.assign(Error('Background reading is deferred'), { code: 'CLEANUP_DEFERRED' }));
+    const finish = f.holdNextLoad();
+    f.set([{ scope: 'actor', ...key('acts', 't', 1) }]);
+    f.emit({ kind: 'commit', seq: 1 });
+    await flush();
+    assert.deepEqual(f.loads, [undefined], 'the fallback reads the whole sidebar');
+    assert.ok(sidebar.pendingChange);
+    let next;
+    if (outcome === 'superseded') {
+      next = f.holdNextLoad();
+      f.set([{ scope: 'actor', ...key('mark', 't', 2) }], 2);
+      f.emit({ kind: 'commit', seq: 2, contentChanged: false, readingChanged: true });
+    }
+    finish(outcome !== 'failed');
+    await flush();
+    assert.deepEqual(sidebar.snapshot().cursors, before, 'only scoped changes publish a checkpoint');
+    assert.equal(Boolean(sidebar.pendingChange), outcome !== 'confirmed', outcome);
+    if (next) {
+      next(true);
+      await flush();
+      assert.ok(!sidebar.pendingChange);
+    }
+  }
+});
+
 test('2047 retained stars wait for the new sidebar to accept its own change window', async () => {
   const open = () => new owner.SidebarChanges({ bootstrap, current: () => true, context,
     read: async (name, args) => page(args.scope, args.cursor) });
@@ -108,6 +139,7 @@ for (const fallbackSucceeded of [true, false]) {
     finish(fallbackSucceeded);
     await flush();
     assert.deepEqual(f.loads, fallbackSucceeded ? [undefined] : [undefined, null]);
+    assert.ok(!f.subject.sidebarChanges.pendingChange, 'the completed refresh covers the same reconnect sequence');
   });
 }
 
@@ -149,6 +181,7 @@ test('a feed lost while hidden triggers one full sidebar reread on return', asyn
   f.emit({ kind:'state', state:'live', seq:0 });
   await flush();
   assert.deepEqual(f.loads, [null]);
+  assert.ok(!f.subject.sidebarChanges.pendingChange, 'the full read covered the reconnect');
 });
 
 for (const fallbackSucceeded of [true, false]) {
@@ -167,6 +200,7 @@ for (const fallbackSucceeded of [true, false]) {
     f.emit({ kind: 'state', state: 'live', seq: 0 });
     await flush();
     assert.deepEqual(f.loads, fallbackSucceeded ? [undefined] : [undefined, null]);
+    assert.ok(!f.subject.sidebarChanges.pendingChange, 'reconnecting at the refreshed sequence keeps rows current');
     f.set([{ ...key('memory', 'n'), scope: 'workspace' }]);
     f.emit({ kind: 'commit', seq: 1 });
     await flush();
