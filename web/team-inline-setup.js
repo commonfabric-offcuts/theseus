@@ -128,7 +128,7 @@ export class TeamInlineSetup {
   }
 
   clearSaveWarning() {
-    if (!this.writing && !this.editor?.saving && this.notice.textContent === SAVE_WARNING)
+    if (!this.warningPaint && !this.writing && !this.editor?.saving && this.notice.textContent === SAVE_WARNING)
       this.notice.textContent = '';
   }
 
@@ -137,6 +137,15 @@ export class TeamInlineSetup {
     if (this.writing || this.editor?.saving) {
       this.notice.textContent = SAVE_WARNING;
       this.notice.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      // A receipt may arrive before the refused press paints. Never hold up a retry.
+      const win = this.doc.defaultView;
+      const afterPaint = () => {
+        if (this.warningPaint !== afterPaint) return;
+        this.warningPaint = null;
+        this.clearSaveWarning();
+      };
+      this.warningPaint = afterPaint;
+      win.requestAnimationFrame(() => win.requestAnimationFrame(afterPaint));
       return false;
     }
     if (this.holdsRetirement()) {
