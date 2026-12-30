@@ -1397,6 +1397,9 @@ MESSAGE_READS = {
                               "supply visible batch IDs. Waits and acknowledgements revisit public Asks. Answer checks "
                               "count only the addressee's public replies or whispers to the asker, returning no "
                               "private IDs. Legacy answers and suggestions are public.", 12),
+    "aim_next/scheduled_asks.py": ("For you and covers supply the reader's open waits. Only public Asks pass the join. "
+                                   "Withheld IDs are skipped before decoding receipts. Actions match the root, pending Ask "
+                                   "and setter. Wikis must be current, readable and in the same topic.", 1),
     "aim_next/snoozes.py": ("reader timer IDs for topic cleanup, public Ask metadata checked against readable waits at wake, "
                             "and Snoozed previews under READABLE, VISIBLE and ACTIVE", 3),
     "aim_next/blocking.py": ("Only Asks can hold work. The write rejects any other intent and timer checks revisit "
