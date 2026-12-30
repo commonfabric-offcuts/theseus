@@ -1,4 +1,5 @@
 import { feedFence } from './feed-fence-copy.mjs';
+import { expandChatWords } from './chat-disclosure.mjs';
 // A message cut off on the topic page reads on in place (docs/interaction.md).
 //
 // A card shows at most the first 1,024 bytes of a message (item.preview). When
@@ -315,6 +316,7 @@ export class CardScroll {
   // A menu choice belongs to this card for this page's life. Feed repaints
   // reuse its node; nothing is saved to Core or browser storage.
   clipped(card, item) {
+    if (card?.dataset.chatCap) return card.dataset.chatCap === 'closed';
     const preview = card?.querySelector(':scope > .message-preview');
     if (card?.dataset.dossierEnd === 'true') {
       return Boolean(item?.preview && preview?.getBoundingClientRect().height && card.dataset.whole !== 'shown');
@@ -324,6 +326,11 @@ export class CardScroll {
   }
   async showFull(card, item, current = () => true) {
     if (!card || !item) return false;
+    if (card.dataset.chatCap && !item.preview) {
+      if (!card.isConnected || !current()) return false;
+      expandChatWords(card);
+      return true;
+    }
     // An end card can read whole without losing the cap it needs as a middle card.
     if (item.preview && this.ends.has(card) && card.dataset.whole !== 'shown') {
       await this.loading.get(card);

@@ -126,6 +126,21 @@ class InstanceLauncherTests(unittest.TestCase):
                 server_for_profile(self.profile_path, 0, self.web, tailnet_origin=origin)
         load.assert_not_called()
 
+    def test_standalone_cli_warms_the_index_after_ready(self):
+        server = server_for_profile(self.profile_path, 0, self.web)
+        output = io.StringIO()
+        announcements = []
+
+        def warm():
+            announcements.append(json.loads(output.getvalue())["status"])
+
+        with patch("aim_next.serve.server_for_profile", return_value=server), \
+                patch("aim_next.serve.signal.signal"), patch("sys.stdout", output), \
+                patch.object(server, "start_index_warmup", side_effect=warm), \
+                patch("aim_next.server.ThreadingHTTPServer.serve_forever", side_effect=KeyboardInterrupt):
+            self.assertEqual(main(["--profile", str(self.profile_path), "--port", "0"]), 0)
+        self.assertEqual(announcements, ["ready"])
+
     def test_listener_checks_and_ready_announcement_precede_index_warmup(self):
         with patch('aim_next.serve.verify_tailnet_route'):
             server = server_for_profile(self.profile_path, 0, self.web, people_port=free_port(),

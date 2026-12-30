@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
 import { withReaderArchive } from './fixtures/reader_archive.mjs';
-import { arrangeStacks, stackState } from '../web/reply-stacks.mjs';
+import { arrangeStacks, foldedClick, stackState } from '../web/reply-stacks.mjs';
 import { CardReplies } from '../web/card-replies.mjs';
 import { paintNoteCorner } from '../web/marks.mjs';
 import { Editor } from '../web/editor.mjs';
@@ -14,6 +14,44 @@ import { gather, shown, rowsOf, rowFolded } from '../web/stack-order.mjs';
 
 Object.defineProperty(Element.prototype,'ownerDocument',{get(){return this.document;}});
 const item = (seq, extra = {}) => ({id:'m'+seq,seq,author_id:'agent',body:'Exact words '+seq,addressees:['other'],...extra});
+test('2115 a folded Chat byline keeps its own action and only the line changes the fold', () => {
+  const doc = miniDocument(), card = doc.createElement('article'), list = doc.createElement('div');
+  const state = stackState(list), writes = [];
+  Object.assign(card.dataset, { id: 'm1', folded: 'true', chatBubble: 'outline' });
+  state.folded.add('m1');
+  state.on = { unfold: id => writes.push(id) };
+  const byline = doc.createElement('span'), line = doc.createElement('span');
+  byline.className = 'message-author';
+  line.className = 'message-folded';
+  card.append(byline, line);
+  for (const style of ['author-name', 'delegated-for']) {
+    const name = doc.createElement('span'), label = doc.createElement('span');
+    name.className = style;
+    name.append(label);
+    byline.append(name);
+    assert.equal(foldedClick(list, card, { target: label }), false);
+  }
+  assert.deepEqual(writes, []);
+  assert.ok(foldedClick(list, card, { target: line }));
+  assert.deepEqual(writes, ['m1']);
+});
+test('2115 opening a folded Chat note reveals the full card beneath its automatic fold', () => {
+  const doc = miniDocument(), card = doc.createElement('article'), list = doc.createElement('div');
+  doc.createTextNode = text => text;
+  const note = item(1, { body: '# Departures\n\nTake the ferry.' });
+  const entry = foldCard(card, note, doc), state = stackState(list);
+  state.folded.add(note.id);
+  card.dataset.folded = 'true';
+  card.dataset.chatBubble = 'outline';
+  foldModule.chatFold(entry, true);
+  foldModule.chatFold(entry, false);
+  assert.equal(card.hidden, true, 'a view change alone does not open it');
+  foldModule.chatFold(entry, true);
+  state.on = { unfold(id) { state.folded.delete(id); foldModule.chatFold(entry, false); } };
+  assert.ok(foldedClick(list, entry, { target: card }));
+  assert.equal(state.folded.has(note.id), false);
+  assert.equal(card.hidden, false, 'one press reveals the reply even when it no longer fits a bubble');
+});
 test('item 800 automatic wrapper keeps own note whole through retained close and delayed metadata removal', () => {
   const doc=miniDocument();doc.createTextNode=text=>text;const card=doc.createElement('article'),m=item(1,{yours:{note:true}}),fold=foldCard(card,m,doc);
   assert.equal(card.hidden,false,'own note overrides initial automatic fold');
