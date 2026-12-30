@@ -1,4 +1,5 @@
 import { railLink } from './rail-links.mjs';
+import { paintWork } from './topic-state.mjs';
 import { keepOnEscape } from './keep-on-escape.mjs';
 import { literalLinkNodes } from './message-format.mjs';
 // The pipeline page, an item's record, the steer menu, the one-line add at the top
@@ -1377,9 +1378,7 @@ export class PipelineRow {
     const link = el('a', { class: 'nav-item', 'aria-current': this.current ? 'page' : null }, row.title);
     railLink(link, pipelineHref(this.workspace));
     if (row.asks) link.append(el('span', { class: 'topic-state mine', 'data-state': 'waiting', text: 'Waiting on you' }));
-    if (row.work?.observed) {
-      link.append(el('span', { class: 'topic-work', 'aria-hidden': 'true' }), el('span', { class: 'sr-only', text: ` · ${link.title}` }));
-    }
+    if (row.work?.observed) paintWork(link, row, this.reader);
     this.host.replaceChildren(link);
     return true;
   }

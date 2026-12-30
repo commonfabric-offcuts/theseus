@@ -13,6 +13,7 @@ import {
   checkPipeline, duration, eventRuns, eventWords, factBoxes, firstLine, heldWords, historyLine, listWords, placedWords, releaseOptionWords, sourceRuns, typicalCell, typicalWords, waitsWords,
 } from '../web/pipeline-words.mjs';
 import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine } from '../web/pipeline.mjs';
+import { spokenTime } from '../web/times.mjs';
 import { parseRoute, routeHref } from '../web/topic-navigation.mjs';
 
 const at = (h, m = 0) => new Date(2026, 10, 6, h, m).getTime();
@@ -214,6 +215,41 @@ test('the rail’s Pipeline row shows while the pipeline is on, with Waiting on 
   answer = { error: { message: 'busy' } };
   assert.equal(await row.load(), false);
   assert.equal(host.children[0], link, 'a failed read keeps what was shown');
+});
+
+test('2083 the Pipeline link announces observed work on opening and again after going idle', async () => {
+  globalThis.document = dom();
+  const section = document.createElement('section'), host = document.createElement('div');
+  const title = 'Release pipeline';
+  const answer = work => ({ pipeline: { title, asks: 0, work } });
+  const first = { observed: true, by: 'fable', seen_ms: NOW };
+  const second = { observed: true, by: 'warp', seen_ms: NOW + 60000 };
+  const reads = [null, second, null];
+  const row = new PipelineRow({ section, host, workspace: 'w1', current: true, reader: 'tony',
+    opening: answer(first), read: async () => answer(reads.shift()) });
+  for (const observed of [first, second]) {
+    assert.equal(await row.load(), true);
+    const [link] = host.children;
+    const [, dot, words] = link.children;
+    assert.deepEqual([link.dataset.href, link['aria-current']], ['?pipeline=w1', 'page']);
+    assert.deepEqual([dot.className, dot['aria-hidden'], words.className], ['topic-work', 'true', 'sr-only']);
+    assert.equal(link.text, `${title} · ${observed.by} · ${spokenTime(observed.seen_ms, 'short')}`);
+    assert.equal(await row.load(), true);
+    assert.equal(host.children[0].text, title);
+    assert.equal(host.children[0].children.length, 1, 'no lingering work ring or hidden description');
+  }
+});
+
+test('2083 the Pipeline waiting pill and observed work describe separate facts', async () => {
+  globalThis.document = dom();
+  const section = document.createElement('section'), host = document.createElement('div');
+  const pipeline = { title: 'Build', asks: 1, work: { observed: true, waits: true, seen_ms: null } };
+  const row = new PipelineRow({ section, host, workspace: 'w1', reader: 'tony', read: async () => ({ pipeline }) });
+  await row.load();
+  assert.equal(host.children[0].text, 'BuildWaiting on you · Waiting on someone');
+  pipeline.work = { observed: false, seen_ms: NOW };
+  await row.load();
+  assert.equal(host.children[0].text, 'BuildWaiting on you');
 });
 
 test('the outcome page’s line links the pipeline, or offers Turn on to whoever steers it while it is off', async () => {
