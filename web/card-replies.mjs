@@ -135,7 +135,8 @@ export class CardReplies {
           const ui = new InlineComposer({ ...this.callbacks, ...recipientScope,
             captureSend: (p, field) => {
               const current = this.rows.get(id);
-              if (current?.p === p && !current.coverOnly && !current.inlineHost && this.shown(id))
+              const chat = current?.keepOpen && field.closest('.chat-dossier-reply');
+              if (current?.p === p && !current.coverOnly && (!current.inlineHost || chat) && this.shown(id))
                 return this.callbacks.captureDossierSend?.(current.card, field);
               return null;
             },

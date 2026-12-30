@@ -892,6 +892,22 @@ function settleWritingPlace() {
   if (released && pageSendPlaced(released)) trimWritingRooms();
   const place = activeWritingPlace();
   if (!place) return;
+  if (place.chat) {
+    // The editor stays below the list. Reveal only the overflow from this
+    // send, without inserting scroll room or following the sent card.
+    // A receipt can arrive before the browser dispatches the scroll event.
+    writingPlaceScrolled();
+    if (place !== writingPlace) return;
+    if (!place.room.contains(place.chat) || !place.chat.getClientRects().length) return clearWritingPlace();
+    const viewport = window.visualViewport;
+    const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+    const overflow = place.chat.getBoundingClientRect().bottom + 8 - bottom;
+    if (overflow > 0) place.port.scrollBy({ top: Math.ceil(overflow), behavior: 'instant' });
+    place.scrollTop = place.port.scrollTop;
+    place.scrollEnd = place.port.scrollHeight - place.port.clientHeight;
+    if (pageSendPlaced(place)) clearWritingPlace(true);
+    return;
+  }
   if (pageSendPlaced(place)) {
     clearWritingPlace(true);
     return;
@@ -1127,6 +1143,30 @@ function captureDossierSend(card, field) {
   if (bootstrap.actor_kind !== 'human') return;
   const phoneReply = isolatedChatReply?.releasePhone && isolatedChatReply.card === card;
   const place = captureWritingPlace(field?.closest('.field-box') ?? field);
+  const chat = field?.closest('.chat-dossier-reply');
+  if (chat) {
+    const viewport = window.visualViewport, top = viewport?.offsetTop ?? 0;
+    const focus = document.activeElement;
+    let scrollTop = place?.port.scrollTop;
+    const box = (field === focus ? chat : field).getBoundingClientRect();
+    const visible = box.bottom > top && box.top < top + (viewport?.height ?? window.innerHeight);
+    const current = () => visible && place?.current() && chat.isConnected && chat.contains(field) &&
+      (document.activeElement === field || document.activeElement === focus);
+    const capture = item => {
+      if (!capture.canFocus()) return;
+      takeWritingPlace(place, { item, chat, current });
+      settleWritingPlace();
+    };
+    // A cold destination lookup can outlive the reader's place. Check it
+    // before refocusing, then accept the normal Send-to-field transfer.
+    capture.canFocus = () => current() && Math.abs(place.port.scrollTop - scrollTop) <= 1;
+    // The focusin handler reveals the field box synchronously, even with
+    // preventScroll. Continue from that offset to reveal its enclosing row.
+    capture.focused = () => {
+      if (current() && document.activeElement === field) scrollTop = place.port.scrollTop;
+    };
+    return capture;
+  }
   const feed = stackFeed, root = FOLD_DOSSIER_AFTER_SEND && card && feed?.dossierToFoldAfterSend(card);
   return item => {
     if (!place?.current()) return;
@@ -1245,6 +1285,7 @@ function placeSubmittedWriting(editor, item, placed) {
   task.then(placed => {
     if (submittedPlacements.get(item.id) === task) submittedPlacements.delete(item.id);
     registry.placingSubmissions.delete(item);
+    if (writingPlace?.item === item && writingPlace.chat) settleWritingPlace();
     if (!placed && current() && (pendingSendCard(item.id) || dossierSends.has(item))) paintSubmittedWriting();
   });
   return task;

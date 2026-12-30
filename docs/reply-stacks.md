@@ -115,8 +115,9 @@ navigation restores the desktop tools even on the same bubble.
 
 In Single Dossier view, Chat keeps a reply box below the bubbles on both
 desktop and phone. It addresses the people in the dossier. Pending and
-sent messages appear above it. The conversation stays bright while you
-write. Escape leaves the field open and Return with nothing outlined
+sent messages appear above it. When you send from the visible field,
+the page keeps it in view until you scroll away. The conversation stays
+bright while you write. Escape leaves the field open and Return with nothing outlined
 focuses it again. The draft stays with the dossier when you fold it,
 visit the Reader or reload. The pencil button still opens New dossier,
 Note and Search. With several dossiers on the page, the pencil sheet
