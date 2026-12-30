@@ -704,3 +704,24 @@ test('1557 the visible outcome link keeps Return following a pointer press', () 
   assert.equal(f.native(), 1);
   assert.deepEqual(f.calls, []);
 });
+
+test('2116 Return activates the selected Chat bubble once while Cards keep passage replies', () => {
+  const { a, b, menu, calls, press } = fixture();
+  const passage = { start: 0, end: 3, text: 'Yes' };
+  menu.passages.chosen = () => passage;
+  a.click = () => calls.push(['open', a.dataset.id]);
+  for (const side of ['own', 'peer', 'outline']) {
+    a.dataset.chatBubble = side;
+    a.focus();
+    menu.light(a);
+    assert.equal(menu.returns(), false, 'the pointer must not promise a passage quote');
+    assert.ok(press().defaultPrevented);
+    press({ repeat: true });
+    assert.deepEqual(calls.splice(0), [['open', 'A']]);
+  }
+  b.focus();
+  menu.light(b);
+  assert.equal(menu.returns(), true);
+  press();
+  assert.deepEqual(calls, [['quote', 'B', 'B', passage]]);
+});

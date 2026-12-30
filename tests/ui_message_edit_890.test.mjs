@@ -83,27 +83,24 @@ test('1907 touch reserves the measured bar below either bubble, including at the
   assert.equal(card.style['--chat-bar-space'], undefined);
   assert.equal(menu.bar.style.top, '676px');
 
-  // Hover alone keeps the floating desktop position. The first click
-  // pins the bar below, including on a card already lit by the pointer.
+  // Keyboard focus and hover do not change the desktop click. A touch
+  // may already have focused this card by the time the click arrives.
   menu.passages = { follow() {} };
   menu.sizes = { observe() {}, disconnect() {} };
-  assert.equal(menu.pressOwnBubble(card), false);
-  MessageMenu.prototype.place.call(menu);
-  assert.equal(menu.bar.style.top, '776px');
-  assert.equal(card.style['--chat-bar-space'], '60px');
-  assert.equal(menu.pressOwnBubble(card, false), false);
-  assert.equal(menu.pressOwnBubble(card), true);
-  assert.equal(menu.lit, null);
-  assert.equal(menu.bar.hidden, true);
-  assert.equal(menu.pressOwnBubble(card), false);
-  menu.light(null);
-  menu.light(card);
-  assert.equal(menu.pressOwnBubble(card), false);
+  for (const side of ['peer', 'own', 'outline']) {
+    card.dataset.chatBubble = side;
+    menu.touch = false;
+    menu.before = null;
+    assert.equal(menu.pressBubble(card), true);
+    menu.touch = true;
+    assert.equal(menu.pressBubble(card), false);
+    assert.equal(menu.lit, card);
+    menu.before = card;
+    assert.equal(menu.pressBubble(card), true);
+  }
   card.dataset.cardEdit = '';
   menu.paintBar();
   assert.equal(menu.bar.hidden, true);
-  delete card.dataset.cardEdit;
-  assert.equal(menu.pressOwnBubble(card), false);
 });
 
 test('1907 the shared bar offers Reply and emoji only on bubbles with those actions', () => {

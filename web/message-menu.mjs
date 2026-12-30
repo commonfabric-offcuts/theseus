@@ -418,17 +418,6 @@ export class MessageMenu {
         return;
       }
       const card = cardIn(entry), pill = replyPill(card);
-      // The transparent hit area around the text belongs to the bubble.
-      // A press on padding can show the bar, but only words open Reader.
-      if (card.dataset.chatBubble === 'own' && event.target === card && event.detail > 0 &&
-          event.button === 0 && !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
-        const box = card.querySelector(':scope > .chat-surface')?.getBoundingClientRect();
-        if (box && event.clientX >= box.left && event.clientX <= box.right &&
-            event.clientY >= box.top && event.clientY <= box.bottom) {
-          this.pressOwnBubble(entry, false);
-          return;
-        }
-      }
       // Bubble buttons already own their action, including the excerpt link.
       if (card.classList.contains('dm-bubble') && event.target.closest?.('button')) return;
       // The Edit strip is still active. Reply requires the button itself.
@@ -810,20 +799,15 @@ export class MessageMenu {
     if (event.buttons || open || this.host.closest('[inert]') || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
     this.claim(event.target, false);
   }
-  // Hover and focus can light a card before its first click. Only a
-  // completed press on its own words counts toward opening the Reader.
-  pressOwnBubble(entry, words = true) {
-    if (words && this.pressedBubble === entry && this.lit === entry) {
-      this.light(null);
-      return true;
-    }
-    this.pressedBubble = entry;
+  // Focus can light the card before its click. Only a touch that began
+  // on an already selected bubble should fold it on release.
+  pressBubble(entry) {
+    const fold = !this.touch || this.before === entry;
     this.light(entry);
-    return false;
+    return fold;
   }
   light(entry, intent = true) {
     if (preparedDossierOf(entry)) entry = null;
-    if (entry !== this.pressedBubble) this.pressedBubble = null;
     // With no lit card there is nothing to place. In particular a late wakes
     // notice can resize the page during WebKit's first rail layout in Agents.
     if (entry && !this.lit) {
@@ -876,7 +860,6 @@ export class MessageMenu {
     // viewport to measure until the original card becomes visible.
     const card = cardIn(this.lit);
     if (card.dataset.cardEdit !== undefined) {
-      this.pressedBubble = null;
       if (card.closest?.('[data-center-dossier]')) paintReplyPill(card, false);
       // The touch toolbar lights the whole card. The open editor already has focus.
       if (open?.anchor === this.buttons.pin) open.close(false);
@@ -1001,7 +984,7 @@ export class MessageMenu {
     const width = this.fitBar(view, limit), height = this.bar.offsetHeight;
     if (bubble && !panel) {
       const own = bubble === 'own';
-      if (this.touch || (own && this.pressedBubble === this.lit)) {
+      if (this.touch) {
         // Grow only the track below the tapped words. Clamping the bar to
         // the bottom of the screen would put it back over a long message.
         card.style.setProperty('--chat-bar-space', (height + 8) + 'px');
@@ -1368,7 +1351,12 @@ export class MessageMenu {
     else if (intent.dossier) intent.dossier.querySelector('.stack-tools [data-tool="reply"]')?.click();
     else if (item && !isDismissOnlyMessage(item, this.viewer)) {
       this.acted(item.id);
-      const card = cardIn(entry), chosen = this.passages.chosen(entry);
+      const card = cardIn(entry);
+      if (card.dataset.chatBubble) {
+        if (!event.repeat) card.click();
+        return true;
+      }
+      const chosen = this.passages.chosen(entry);
       if (chosen) this.quote(item.id, card, chosen);
       else {
         const edit = this.editChoice?.(item, card);
@@ -1515,7 +1503,7 @@ export class MessageMenu {
   }
   // Passage lighting follows the same visible promise as captured Return.
   returns(at = this.doc.activeElement) {
-    if (open) return false;
+    if (open || (this.lit && cardIn(this.lit).dataset.chatBubble)) return false;
     const intent = returnIntent({ key: 'Enter', target: at }, this.doc, this.returnHost(at), shownSelected, pressOf(this.doc).keyboard !== false);
     return Boolean(intent?.entry && intent.entry === this.lit);
   }
