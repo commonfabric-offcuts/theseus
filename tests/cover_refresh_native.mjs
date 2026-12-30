@@ -684,6 +684,21 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
     const keyboard = async (p, phase, mutant, name) => {
       const entry = phase === 'reader-source-entry', where = scope('reader', legacy.ids.root);
       const selector = where + ' ' + CONTROL;
+      // Keep the Ask attachment button present on blur. Otherwise the empty
+      // field removes the next native Tab stop while WebKit is entering it.
+      const note = !entry && engine === 'webkit' ? 'Unsent cover note' : null;
+      const field = scope('sheet', legacy.ids.root) + ' .cover-ask-field';
+      const readNote = () => p.evaluate(`document.querySelector(${JSON.stringify(field)})?.value`);
+      if (note) {
+        await until(() => painted(p, field + ':enabled'), 'the cover Ask field is ready');
+        if (await readNote() === '') {
+          await centre(p, field);
+          await tap(p, field, 'centre');
+          assert.ok(await p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(field)})`));
+          await p.send('Input.insertText', { text: note });
+        }
+        assert.equal(await readNote(), note, 'unsent cover note');
+      }
       await showAnswer(p, legacy.ids);
       const focused = id => p.evaluate(`document.activeElement.id===${JSON.stringify(id)}`);
       if (entry) {
@@ -703,7 +718,6 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
       geometry(state, 'phone');
       assert.equal(state.href, legacy.href);
       const tabIndex = await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).tabIndex`);
-      assert.equal(tabIndex, mutant === 'keyboard-target' ? -1 : 0);
       let held;
       if (entry) {
         held = await keepWriting(p, 'phone', 'reader');
@@ -721,6 +735,9 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
       assert.equal(first?.trusted, true);
       assert.equal(first.shift, entry);
       assert.equal(first.target, entry ? 'ARTICLE#source-body' : 'SUMMARY#reader-cover-line');
+      // The outer ledger fault must exercise real Tab before checking the attribute.
+      assert.equal(tabIndex, mutant === 'keyboard-target' ? -1 : 0);
+      if (note) assert.equal(await readNote(), note, 'native Tab keeps the unsent cover note');
       if (mutant === 'reader-tab-boundary') {
         assert.equal(first.prevented, false);
         assert.equal(seen.trace[0].after.id, 'reader-cover-line');
