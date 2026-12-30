@@ -1,0 +1,302 @@
+// From the checkout under test, run with OUT chromium|webkit [--before] [--smoke].
+// Real pointer input and Core receipts in a disposable Chat dossier.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine, ...flags] = process.argv.slice(2);
+const before = flags.includes('--before');
+const engines = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const build = pencilBuild(['message-menu.mjs', 'reply-stacks.mjs', 'dossier-chat.mjs', 'stack-feed.mjs', 'stack-look.css']);
+await mkdir(out, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person', '--agent-colors']);
+const { control, exit, errors } = fixtureControl(fixture);
+const reports = [];
+let browser;
+
+async function seed({ origin, actor, agent }, topic_id) {
+  const helper = 'fixture-planning-agent', peer = 'fixture-other-person';
+  await control({ method: 'navigation_topics', topics: [
+    { id: topic_id, title: 'Morning report', participants: [peer, agent, helper] },
+  ] });
+  const commit = async args => {
+    const r = await control({ operation_id: crypto.randomUUID(), ...args });
+    assert.equal(r.status, 'committed', JSON.stringify(r.error));
+    return r.result.message_id;
+  };
+  const post = (sender, body, post_args) => commit({ method: 'agent_message', topic_id, sender, body,
+    read: true, whole_topic: true, post_args });
+  const root = await post(agent, 'What changed overnight?', { divergence_reason: 'Morning report.' });
+  const parent = await post(peer, 'Can you share the timetable?', { reply_to: root });
+  const own = await post(actor, 'I checked the train times.\nI will check again at noon.', { reply_to: root });
+  const other = await post(peer, 'Our tickets arrived.\nWe leave on Saturday.', { reply_to: root });
+  const linked = await post(actor, 'Here is the [timetable](https://example.org/times).', { reply_to: parent });
+  const starred = await post(peer, 'Remember to pack a lunch.\nThe cafe is closed.', { reply_to: root });
+  const note = await post(helper, 'The bridge is open.\nThe buses are running.', {
+    reply_to: root, reply_without_quote: 'About the journey.', intent: 'tell', addressees: [agent] });
+  await commit({ method: 'stack_act', sender: actor, kind: 'message.star', message_id: starred, args: { starred: true } });
+  await commit({ method: 'stack_act', sender: actor, kind: 'stack.level', message_id: root, args: { level: 'open', view: 'chat' } });
+  return { url: origin + '/?topic=' + topic_id, root, parent, own, other, linked, starred, note };
+}
+
+async function scene(facts, width, look, colorScheme) {
+  const key = [engine, width, look, colorScheme].join('-'), phone = width === 390;
+  const data = await seed(facts, key);
+  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
+    isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', colorScheme });
+  const report = { key, errors: [], writes: [], pins: [], paddingHits: [], steps: [] };
+  reports.push(report);
+  const { writes, steps } = report;
+  page.on('pageerror', e => report.errors.push(e.message));
+  let phase = 'loading';
+  page.on('request', request => {
+    if (!request.url().endsWith('/api/command')) return;
+    const cmd = request.postDataJSON();
+    if (cmd.kind === 'topic_pin.set') report.pins.push({ phase, id: cmd.target.message_id });
+    if (['message.fold', 'message.star', 'message.fold_through'].includes(cmd.kind))
+      writes.push([cmd.kind, cmd.target.message_id]);
+  });
+  page.setDefaultTimeout(5000);
+  const press = target => phone ? target.tap() : target.click();
+  const shot = name => page.screenshot({ path: join(out, key + '-' + name + '.png'), animations: 'disabled' });
+  const center = target => target.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  const stack = page.locator('.reply-stack[data-view=chat][data-stack="' + data.root + '"]');
+  const card = id => stack.locator('.message-card[data-id="' + id + '"][data-chat-bubble]');
+  const words = id => card(id).locator(':scope > .message-preview');
+  const line = id => card(id).locator('.message-folded');
+  const reader = page.locator('#reader[open]');
+  async function receipt(kind, id, action) {
+    const count = writes.length;
+    const [response] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/command') &&
+      r.request().postDataJSON()?.kind === kind), action()]);
+    const r = await response.json();
+    assert.equal(r.status, 'committed');
+    assert.equal(r.result.message_id, id);
+    assert.deepEqual(writes.slice(count), [[kind, id]]);
+    return r.result;
+  }
+  async function select(id, action) {
+    const count = writes.length;
+    assert.equal(await card(id).evaluate(c => c.classList.contains('lit')), false, 'start unselected');
+    await action();
+    await card(id).and(page.locator('.lit')).waitFor();
+    assert.equal(await words(id).isVisible(), true);
+    assert.equal(await reader.count(), 0);
+    assert.equal(await card(id).locator('.card-reply-composer:visible, .message-edit-in-card:visible').count(), 0);
+    assert.equal(writes.length, count);
+    steps.push('select');
+  }
+  try {
+    await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+    await page.addInitScript(() => {
+      window.actions = [];
+      for (const kind of ['pointerdown', 'mousedown', 'mouseup', 'click']) document.addEventListener(kind, e => {
+        const c = e.target.closest('.message-card');
+        const b = c?.querySelector('.chat-surface')?.getBoundingClientRect();
+        window.actions.push([kind, e.target.className, c?.dataset.id, e.clientX, e.clientY, b?.y, b?.bottom, document.elementFromPoint(e.clientX,e.clientY)?.className, e.target.closest('[data-act]')?.dataset.act]);
+      }, true);
+    });
+    await page.goto(data.url);
+    await page.locator('body[data-ready=true]').waitFor();
+    report.served = await verifyPencilBuild(page, build);
+    await page.evaluate(() => document.fonts.ready);
+    assert.equal(await page.locator('html').getAttribute('data-look'), look);
+    assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), colorScheme === 'dark');
+    await stack.waitFor();
+    if (await page.locator('#agent-coordination-show button[aria-pressed=false]').isVisible())
+      await press(page.locator('#agent-coordination-show button'));
+    const { own, other, note, linked, starred } = data;
+    await center(words(own));
+    await shot('open');
+    const open = async (id, action) => {
+      await center(card(id));
+      if (phone) await card(id).focus();
+      else await words(id).hover();
+      await card(id).and(page.locator('.lit')).waitFor();
+      phase = action + ' open';
+      if (action === 'More') {
+        await press(page.locator('.message-bar [data-act=more]:visible'));
+        await press(page.locator('.message-menu-list button[data-menu-key=open-reader]:visible'));
+      } else await page.keyboard.press(action);
+      await reader.waitFor();
+      const text = await words(id).textContent();
+      assert.ok((await reader.locator('#source-body').innerText()).includes(text.split('.')[0]));
+      assert.deepEqual(report.pins, []);
+      phase = action + ' close';
+      await press(reader.locator('#reader-close'));
+      await reader.waitFor({ state: 'hidden' });
+      assert.deepEqual(report.pins, []);
+      steps.push(action + ' opened Reader');
+    };
+    // Padding is part of the painted bubble, unlike the empty opposite gutter.
+    const padding = async id => {
+      // After Reader closes the previous toolbar may still cover this
+      // point. Check the hit and let Playwright follow the moving card.
+      phase = 'padding';
+      const target = card(id);
+      // Chrome 159 blocks waitForFunction's eval under the page CSP.
+      const { position, start } = await target.evaluate(async el => {
+        const until = performance.now() + 5000;
+        do {
+          const box = el.querySelector('.chat-surface').getBoundingClientRect();
+          const x = box.left + 6, y = box.top + box.height / 2;
+          if (document.elementFromPoint(x, y) === el) {
+            const row = el.getBoundingClientRect();
+            return { position: { x: x - row.left - el.clientLeft, y: y - row.top - el.clientTop },
+              start: window.actions.length };
+          }
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        } while (performance.now() < until);
+        throw new Error('Bubble padding remained covered');
+      });
+      if (phone) await target.tap({ position });
+      else await target.click({ position });
+      const clicks = await page.evaluate(index => window.actions.slice(index).filter(event => event[0] === 'click'), start);
+      assert.equal(clicks.length, 1, 'one new click per padding press');
+      const [hit] = clicks;
+      report.paddingHits.push(hit);
+      assert.equal(hit[2], id, 'padding press reached the intended reply');
+      assert.match(hit[1], /\bmessage-card\b/, 'padding press hit the card itself');
+      assert.deepEqual(report.pins, []);
+      steps.push('padding hit ' + id);
+    };
+    if (before) {
+      await select(own, () => press(words(own)));
+      await press(words(own));
+      await reader.waitFor();
+      assert.equal(writes.length, 0);
+      steps.push('old second press opens Reader');
+      await press(reader.locator('#reader-close'));
+      await reader.waitFor({ state: 'hidden' });
+      // Repeat the same transition on the old build, where padding
+      // selected the bubble without writing a fold.
+      await open(other, 'More');
+      await center(card(own));
+      if (phone) await select(own, () => padding(own));
+      await padding(own);
+      assert.ok(await words(own).isVisible());
+      assert.equal(writes.length, 0);
+      assert.equal(await reader.count(), 0);
+    } else {
+      for (const [id, side] of [[own, 'own'], [other, 'peer'], [note, 'outline']]) {
+        await center(words(id));
+        assert.equal(await card(id).getAttribute('data-chat-bubble'), side);
+        if (phone) await select(id, () => press(words(id)));
+        assert.equal((await receipt('message.fold', id, () => press(words(id)))).folded, true);
+        await line(id).waitFor();
+        assert.equal(await card(id).evaluate(c => c.classList.contains('lit')), true);
+        assert.equal(await reader.count(), 0);
+        assert.ok(await card(id).evaluate(el => {
+          const bubble = el.querySelector('.chat-surface').getBoundingClientRect();
+          return el.getBoundingClientRect().bottom - bubble.bottom < 2;
+        }), 'a one-line bubble leaves no empty toolbar space');
+        if (id === own) await shot('folded');
+        assert.equal((await receipt('message.fold', id, () => press(line(id)))).folded, false);
+        await words(id).waitFor();
+        steps.push(side + ' folded and opened');
+      }
+      const initial = writes.length;
+      // Native drag selection, including a release back at the start after
+      // the selection has collapsed. A following click may dismiss a selection.
+      const drag = async (id, back) => {
+        await center(words(id));
+        const { x, y } = await words(id).evaluate(el => {
+          const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          const { x, y, height } = range.getClientRects()[0];
+          return { x: x + 3, y: y + height / 2 };
+        });
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + 77, y, { steps: 8 });
+        if (back) await page.mouse.move(x, y, { steps: 8 });
+        await page.mouse.up();
+        if (!back) {
+          const selection = await page.evaluate(() => getSelection().toString());
+          assert.ok(selection.trim().length >= 3, 'drag selected words');
+          await shot('selection');
+          await page.mouse.click(x, y);
+        }
+        await page.evaluate(() => getSelection().removeAllRanges());
+        assert.ok(await words(id).isVisible());
+        assert.equal(await reader.count(), 0);
+      };
+      for (const id of [own, other]) {
+        await drag(id, false);
+        await drag(id, true);
+      }
+      steps.push('drag and return');
+      // Keep navigation isolated while letting the browser follow the link.
+      await page.context().route('https://example.org/**', route => route.fulfill({ body: 'Train timetable' }));
+      await center(words(linked));
+      const [popup] = await Promise.all([page.waitForEvent('popup'), press(words(linked).locator('a'))]);
+      await popup.waitForLoadState();
+      assert.equal(popup.url(), 'https://example.org/times');
+      await popup.close();
+      const pointer = stack.locator('.reply-echo[data-chat-side]').filter({ has: page.locator('[data-words="Can you share the timetable?"]') });
+      await press(pointer);
+      await card(data.parent).and(page.locator('.lit')).waitFor();
+      steps.push('link and parent');
+      assert.equal(writes.length, initial);
+      for (const id of [own, other]) for (const action of ['Space', 'Enter', 'More']) await open(id, action);
+      assert.equal(writes.length, initial);
+      await center(card(own));
+      if (phone) await select(own, () => padding(own));
+      assert.equal((await receipt('message.fold', own, () => padding(own))).folded, true);
+      await line(own).waitFor();
+      assert.equal((await receipt('message.fold', own, () => press(line(own)))).folded, false);
+      await words(own).waitFor();
+      steps.push('padding folded and opened');
+      const afterPadding = writes.length;
+      await center(words(starred));
+      if (phone) await select(starred, () => press(words(starred)));
+      await press(words(starred));
+      const feedback = card(starred).locator('.starred-fold-feedback');
+      await feedback.waitFor();
+      await page.locator('#stack-said').filter({ hasText: 'Starred messages stay in view; unstar it to fold.' }).waitFor({ state: 'attached' });
+      await shot('star');
+      assert.ok(await feedback.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.width >= el.scrollWidth - 1 && rect.left >= 0 && rect.right <= innerWidth + 1 &&
+          rect.top >= el.parentElement.querySelector('.chat-surface').getBoundingClientRect().bottom;
+      }), 'the star explanation fits below the bubble');
+      assert.equal(writes.length, afterPadding);
+      assert.ok(await words(starred).isVisible());
+      assert.equal((await receipt('message.star', starred, () => press(feedback.getByRole('button', { name: 'Unstar' })))).starred, false);
+      await feedback.waitFor({ state: 'detached' });
+      assert.equal((await receipt('message.fold', starred, () => press(words(starred)))).folded, true);
+      await line(starred).waitFor();
+      steps.push('star refused, unstar and fold');
+    }
+    assert.deepEqual(report.pins, []);
+    assert.equal(await page.locator('#topic-pins .topic-pin').count(), 0);
+    assert.deepEqual(report.errors, []);
+    report.passed = true;
+  } catch (error) {
+    report.error = error.stack;
+    report.trace = await page.evaluate(() => window.actions);
+    await shot('failure').catch(() => {});
+    console.error(key, error.stack.slice(0, 585));
+  } finally { await page.close(); }
+}
+
+try {
+  const facts = await control({ method: 'ready' });
+  browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const width of [390, 1280]) for (const look of ['paper', 'black'])
+    for (const scheme of ['light', 'dark']) {
+      if (flags.includes('--smoke') && (look !== 'paper' || scheme !== 'light')) continue;
+      await scene(facts, width, look, scheme);
+    }
+  console.log(engine, browser.version(), reports.filter(r => r.passed).length, 'of', reports.length, 'passed');
+  if (!reports.length || reports.some(r => !r.passed)) process.exitCode = 1;
+} finally {
+  await writeFile(join(out, 'reports.json'), JSON.stringify(reports, null, 2));
+  await browser?.close();
+  fixture.stdin.end();
+  assert.equal((await exit).code, 0, errors());
+}

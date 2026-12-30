@@ -115,7 +115,7 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
   }
   function mouseDown(target) {
     let prevented = false;
-    host.listeners.mousedown?.({ target, preventDefault() { prevented = true; } });
+    host.listeners.mousedown?.({ target, button: 0, preventDefault() { prevented = true; } });
     return prevented;
   }
   function captureClick(target, detail = 1, pointerId, pointerType, timeStamp = 0) {
@@ -128,6 +128,25 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
   }
   return { doc, focusIn, clickCapture, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, pointerCancel, mouseDown, captureClick, make, move, native: () => native };
 }
+
+test('2117 the first touch activates Unstar on an unselected Chat bubble but still selects ordinary card space', () => {
+  for (const side of ['own', 'peer']) {
+    const { a, b, make, pointerDown, mouseDown, captureClick } = fixture();
+    a.dataset.chatBubble = b.dataset.chatBubble = side;
+    const feedback = make('div', 'starred-fold-feedback', a);
+    const unstar = make('button', '', feedback);
+    let actions = 0;
+    unstar.onclick = () => actions++;
+    pointerDown(unstar, 'mouse');
+    assert.equal(mouseDown(unstar), false);
+    pointerDown(unstar, 'touch');
+    assert.equal(mouseDown(unstar), true, 'defer focus so the toolbar cannot move Unstar before release');
+    assert.deepEqual(captureClick(unstar), [false, false]);
+    assert.equal(actions, 1);
+    pointerDown(b, 'touch');
+    assert.deepEqual(captureClick(b), [true, true]);
+  }
+});
 
 test('2107 a tap keeps its tools through the first move, then hover or a key refreshes even the same Chat bubble', () => {
   const { a, b, menu, pointerDown, move, press, doc } = fixture();
@@ -743,4 +762,25 @@ test('1557 the visible outcome link keeps Return following a pointer press', () 
   assert.equal(f.press().defaultPrevented, false);
   assert.equal(f.native(), 1);
   assert.deepEqual(f.calls, []);
+});
+
+test('2116 Return activates the selected Chat bubble once while Cards keep passage replies', () => {
+  const { a, b, menu, calls, press } = fixture();
+  const passage = { start: 0, end: 3, text: 'Yes' };
+  menu.passages.chosen = () => passage;
+  a.click = () => calls.push(['open', a.dataset.id]);
+  for (const side of ['own', 'peer', 'outline']) {
+    a.dataset.chatBubble = side;
+    a.focus();
+    menu.light(a);
+    assert.equal(menu.returns(), false, 'the pointer must not promise a passage quote');
+    assert.ok(press().defaultPrevented);
+    press({ repeat: true });
+    assert.deepEqual(calls.splice(0), [['open', 'A']]);
+  }
+  b.focus();
+  menu.light(b);
+  assert.equal(menu.returns(), true);
+  press();
+  assert.deepEqual(calls, [['quote', 'B', 'B', passage]]);
 });

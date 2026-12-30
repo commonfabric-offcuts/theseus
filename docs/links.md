@@ -236,6 +236,11 @@ bootstrap's `links.origin`), so a link copied on the Mac opens on a phone. A
 link naming either that origin or the page's own is one of this Theseus's
 places.
 
+The left outline can carry a starred dossier's identity along with a
+selected message using `?topic=T&message=M&land=only&star=R`. The page
+checks that M still belongs to root R before selecting the card, including
+in a closed dossier. Copying the dossier link still names the root.
+
 ## Waiting on you
 
 A Wheelhouse Ask and its Open action link to `?topic=T&message=M&land=ask`.
@@ -250,11 +255,11 @@ these links still go to the dossier without opening the Reader.
 ## A topic's oldest unread message
 
 `?topic=T&at=unread` opens topic T at the oldest message still unread for the
-reader (item 613): a press on a topic row's unread count goes there, in place
-(docs/attention.md, "In the browser"). It names nothing beside the topic and
-`at`: with `message` or `page` too, or any `at` but `unread`, the address is
-refused as incomplete or ambiguous. A topic with nothing unread opens as it
-always does.
+reader (item 613). The left outline uses this destination when no Ask is
+waiting on the reader. A named Ask uses `?topic=T&message=M&land=waiting`.
+When the row has only the count, `?topic=T&at=waiting` resolves the wait on
+arrival. A clear row uses `?topic=T&at=latest` to reach the newest message.
+An `at` destination cannot also name a message or Notebook page.
 
 ## A Notebook page's link
 
