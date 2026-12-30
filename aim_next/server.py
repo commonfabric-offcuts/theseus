@@ -362,6 +362,15 @@ class BusyAnswers:
             return sum(self.seconds.values()), refresh_after_ms(now, self.seconds)
 
 
+def _warm_index(build):
+    try:
+        # Build.index serializes the first render with any racing document request.
+        _ = build.index
+    except Exception as error:
+        # A failed render leaves the cache empty for the next request to retry.
+        _stderr({"event": "index_warmup_failed", "error": type(error).__name__})
+
+
 class AIMHTTPServer(ThreadingHTTPServer):
     request_queue_size = 128
     live_feed = None
@@ -377,10 +386,21 @@ class AIMHTTPServer(ThreadingHTTPServer):
     last_refusal_buckets = None
     next_refusal_sample = 0
     serving_started_ms = None
+    owns_index = False
 
-    def serve_forever(self, poll_interval=0.5):
+    def start_index_warmup(self):
+        if not self.owns_index:
+            return
+        try:
+            threading.Thread(target=_warm_index, args=(self.build,), name="index-warmup", daemon=True).start()
+        except RuntimeError as error:
+            _stderr({"event": "index_warmup_failed", "error": type(error).__name__})
+
+    def serve_forever(self, poll_interval=0.5, *, warm_index=True):
         self.serving_started_ms = int(time.time() * 1000)
         try:
+            if warm_index:
+                self.start_index_warmup()
             return super().serve_forever(poll_interval)
         finally:
             self.serving_started_ms = None
@@ -1188,13 +1208,13 @@ class Handler(BaseHTTPRequestHandler):
         query = urlsplit(self.path).query
         page = name.lstrip("/") in ("", "index.html")
         placeholder = b"__AIM_SESSION_TOKEN__"
-        body = None
-        if page and self.headers.get("X-AIM-Session-Check") in ("active", "passive"):
+        session_check = (page and self.headers.get("X-AIM-Session-Check") in ("active", "passive")
+                         and placeholder in self.server.build.files.get("index.html", b""))
+        if session_check:
             # Open pages need the session, not the cold page's module preloads.
             # Both listeners choose the bearer before calling this method.
-            if placeholder in self.server.build.files.get("index.html", b""):
-                body = b'<!doctype html><meta name="aim-next-session" content="__AIM_SESSION_TOKEN__">'
-        if body is None:
+            body = b'<!doctype html><meta name="aim-next-session" content="__AIM_SESSION_TOKEN__">'
+        else:
             body = self.server.build.asset(name, query)
         if body is None:
             raise RequestError(404, "NOT_FOUND", "No such public asset.")
@@ -1202,7 +1222,11 @@ class Handler(BaseHTTPRequestHandler):
             if page_bearer is None:
                 raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
             body = body.replace(placeholder, html.escape(page_bearer, quote=True).encode())
-            return self._send(200, body, 'text/html; charset=utf-8')
+            # Only the template is shared. Never cache a listener's or person's bearer.
+            encoded = not session_check and web_build.accepts_gzip(self.headers.get_all("Accept-Encoding", []))
+            if encoded:
+                body = gzip.compress(body, compresslevel=5, mtime=0)
+            return self._send(200, body, 'text/html; charset=utf-8', gzip_variant=not session_check, encoded=encoded)
         packed = self.server.build.gzip_asset(name, query)
         encoded = packed is not None and web_build.accepts_gzip(self.headers.get_all("Accept-Encoding", []))
         self._send(200, packed if encoded else body, mimetypes.guess_type(name)[0] or "application/octet-stream",
@@ -1482,6 +1506,8 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     server.operator_name = next(iter((operator_name or '').split()), '')
     # The page's files, read once: the server serves this build until it stops (aim_next/web_build.py).
     server.build = web_build.load(web_root)
+    # The people listener shares this build. The outside-agent listener has no page.
+    server.owns_index = "index.html" in server.build.files
     script_src = " ".join(["'self'"] + ["'%s'" % digest for digest in server.build.script_hashes])
     server.csp = ("default-src 'self'; script-src %s; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; "
                   "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" % script_src)
