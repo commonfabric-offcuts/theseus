@@ -159,7 +159,7 @@ body[data-person-page] #messages > .wh-topic .wh-first { display:none }
 /* A DM has no dossier count or rename pencil to reserve space for. */
 body[data-person-page]:has(#messages[data-direct]) .topic-title-area > #topic-title { max-inline-size:100% }
 
-/* Private transcripts and Chat dossiers use the same bubble palette. */
+/* Chat shares the peer colors. Only direct messages use green for your bubble. */
 #messages {
   --dm-own: #3d7a62;
   --dm-own-text: white;

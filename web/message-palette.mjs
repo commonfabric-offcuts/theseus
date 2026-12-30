@@ -14,6 +14,9 @@ const move = { label: 'Move dossier to', glyph: 'movetopic', choices: new Map([
   ['Move dossier to a new topic', 'New topic…'], ['Move to topic…', 'Another…'],
 ]) };
 
+const view = { label: 'Show as', glyph: 'all', choices: new Map([
+  ['dossier-view-cards', 'Cards'], ['dossier-view-chat', 'Chat'],
+]) };
 const pin = { label: 'Pin to top', glyph: 'pin', choices: new Map([
   ['pin-dossier', 'Whole dossier'], ['pin-cover', 'Cover card'], ['pin-message', 'This card'],
 ]) };
@@ -44,7 +47,7 @@ function groupRows(rows, families) {
 const actionSections = [
   ['mark-done', 'aside', 'keep-dossier', 'Snooze', 'Withdraw question'],
   [...quote.choices.keys(), ...open.choices.keys(), 'open-link-tab', 'Open in Reader'],
-  [...pin.choices.keys(), 'Tags…', 'File to wiki…', ...move.choices.keys(), 'cover-refresh'],
+  [...view.choices.keys(), ...pin.choices.keys(), 'Tags…', 'File to wiki…', ...move.choices.keys(), 'cover-refresh'],
 ];
 const actionOrder = new Map(actionSections.flat().map((key, index) => [key, index]));
 const actionKey = item => keyOf(item) === 'aside' && item.glyph === 'close' ? 'keep-dossier' : keyOf(item);
@@ -88,7 +91,7 @@ function dossierPaletteParts(items, showRename) {
   const byKey = new Map(items.map(item => [keyOf(item), item]));
   const pick = order => order.map(key => byKey.get(key)).filter(Boolean);
   const rows = [
-    ...pick(['floating-window', 'open-tab', 'open-window', 'dossier-view', 'Snooze', 'keep-dossier', 'mark-done', 'aside',
+    ...pick(['floating-window', 'open-tab', 'open-window', ...view.choices.keys(), 'Snooze', 'keep-dossier', 'mark-done', 'aside',
       COVER_REQUEST_KEY, 'File to wiki…', 'Tags…', ...pin.choices.keys(), ...quote.choices.keys(),
       ...move.choices.keys(), 'split-sources', ...(showRename ? ['rename'] : [])]),
     ...items.filter(item => keyItems.has(keyOf(item)) && item.description !== undefined),
@@ -97,7 +100,7 @@ function dossierPaletteParts(items, showRename) {
   return {
     leading: pick(['reply']),
     marks: pick(['star', 'Mark unread', 'Mark read', 'Edit', 'Copy Link', 'Copy text']),
-    sections: orderedSections(rows, [open, pin, quote, move]),
+    sections: orderedSections(rows, [open, view, pin, quote, move]),
     keys: items.filter(item => keyItems.has(keyOf(item)) && item.description === undefined),
     link: null,
     danger: pick(['trash', 'retract-opening']),
@@ -120,7 +123,7 @@ export function messagePaletteParts(items, { showRename = false } = {}) {
     else if (item.toolbarOverflow && !actionOrder.has(actionKey(item))) leading.push(item);
     else rows.push(item);
   }
-  const groups = [quote, open, move];
+  const groups = [quote, open, view, move];
   if (rows.some(item => keyOf(item) === 'pin-dossier')) groups.push(pin);
   return {
     marks: ['star', 'read', 'aside'].flatMap(key => marks.has(key) ? [marks.get(key)] : []),
@@ -199,6 +202,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
         button.replaceChildren(label);
         button.setAttribute('aria-label', keyOf(item) === 'floating-window' || group === layout ? item.label : label);
         if (group === layout) button.setAttribute('aria-pressed', String(item.checked));
+        if (group === view) button.setAttribute('role', 'menuitemradio');
         choices.append(button);rowButtons.push(button);
       }
       pair.append(words,choices);rows.append(pair);

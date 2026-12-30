@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import io
 from pathlib import Path
@@ -124,6 +125,33 @@ class InstanceLauncherTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'tailnet origin requires a separate people port'):
                 server_for_profile(self.profile_path, 0, self.web, tailnet_origin=origin)
         load.assert_not_called()
+
+    def test_listener_checks_and_ready_announcement_precede_index_warmup(self):
+        with patch('aim_next.serve.verify_tailnet_route'):
+            server = server_for_profile(self.profile_path, 0, self.web, people_port=free_port(),
+                                        tailnet_origin='https://fixture.ts.net')
+        events = []
+        ready = threading.Event()
+        started = threading.Event()
+
+        def announce():
+            events.append('ready')
+            ready.set()
+
+        def warm(build):
+            events.append(('warm', build))
+            started.set()
+
+        with server, patch('aim_next.server._warm_index', side_effect=warm), ThreadPoolExecutor(1) as pool:
+            serving = pool.submit(serve_pair, server, announce)
+            try:
+                self.assertTrue(ready.wait(5))
+                self.assertTrue(started.wait(5))
+            finally:
+                server.shutdown()
+            with self.assertRaisesRegex(ValueError, 'A listener stopped serving'):
+                serving.result(timeout=5)
+        self.assertEqual(events, ['ready', ('warm', server.build)])
 
     def test_failed_live_fence_check_prevents_ready(self):
         with patch('aim_next.serve.verify_tailnet_route'):
