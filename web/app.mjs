@@ -5600,6 +5600,7 @@ function registerOneDossierWorkflow(view) {
     if (root === replyRoot && chatHost === (replyOpening?.chatHost ?? null)) return;
     const previous = replyRoot, wasChat = replyOpening?.chatHost;
     const opening = replyOpening = { chatHost };
+    view.resumeChatReply = null;
     replyRoot = root;
     // A just-sent singleton can lose its bare framing after the menu's
     // paint. Give its newly centered card the same foot as a loaded one.
@@ -5624,6 +5625,15 @@ function registerOneDossierWorkflow(view) {
     }
     wasChat?.replaceChildren();
     async function show(host) {
+      // An addressed dossier can paint before the per-tab journal opens.
+      // Only the current host may resume when writing recovery succeeds.
+      if (chatHost && holdCardReplyRestores) {
+        view.resumeChatReply = () => {
+          view.resumeChatReply = null;
+          if (target() && replyOpening === opening && view.root === root && host.isConnected) void show(host);
+        };
+        return;
+      }
       if (!feed.list.hidden && !view.section()) return;
       if (!opening.mount) {
         opening.mount = document.createElement('div');
@@ -13487,6 +13497,7 @@ async function initialize() {
       $('things').inert = false;
       coverAsks.useJournal(journal);
       syncCardReplies();
+      singleDossier?.resumeChatReply?.();
       noteRead();
       finishWritingArrival?.();
     })().finally(() => {

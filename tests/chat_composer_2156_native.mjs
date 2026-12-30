@@ -77,7 +77,9 @@ async function scene(facts, width, look, scheme) {
   };
   const url = facts.origin + '/?topic=' + name;
   try {
-    await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+    await page.addInitScript(({ origin, look }) => {
+      if (location.origin === origin) localStorage.setItem('theseus-look', look);
+    }, { origin: facts.origin, look });
     result.phase = 'multi-dossier feed';
     await setting(facts, 'dossier_order.set', false);
     await page.goto(url);
@@ -105,7 +107,9 @@ async function scene(facts, width, look, scheme) {
     await unisolated();
     const send = box.locator('button.compose-send');
     const draft = 'I will meet you at the pier.';
-    const saved = page.waitForResponse(r => r.url().endsWith('/api/command') &&
+    // Prepare and send can carry an opaque timing query on the same path.
+    const command = url => url.pathname === '/api/command';
+    const saved = page.waitForResponse(r => command(new URL(r.url())) &&
       r.request().postDataJSON().kind === 'draft.save' && r.request().postDataJSON().args.body === draft);
     saved.catch(() => {});
     result.phase = 'focus and save';
@@ -189,12 +193,18 @@ async function scene(facts, width, look, scheme) {
     for (const words of [draft, 'The gangway is open.']) {
       result.phase = 'send ' + (result.sends.length + 1);
       const gate = Promise.withResolvers();
+      let held = false;
       const hold = async route => {
-        if (route.request().postDataJSON().kind === 'message.send') await gate.promise;
+        if (route.request().postDataJSON().kind === 'message.send') {
+          held = true;
+          await gate.promise;
+        }
         await route.continue();
       };
-      await page.route('**/api/command', hold);
-      const receipt = page.waitForResponse(r => r.url().endsWith('/api/command') && r.request().postDataJSON().kind === 'message.send');
+      await page.route(command, hold);
+      const sending = page.waitForRequest(r => command(new URL(r.url())) && r.postDataJSON().kind === 'message.send');
+      sending.catch(() => {});
+      const receipt = page.waitForResponse(r => command(new URL(r.url())) && r.request().postDataJSON().kind === 'message.send');
       receipt.catch(() => {});
       const above = async card => {
         await card.waitFor();
@@ -206,14 +216,16 @@ async function scene(facts, width, look, scheme) {
       try {
         await field.fill(words);
         await press(send);
+        await sending;
         await above(stack.locator('[data-pending-send]').filter({ hasText: words }));
         assert.equal(await field.inputValue(), '');
         await unisolated();
         await shot('pending-' + result.sends.length);
       } finally { gate.resolve(); }
       const response = await (await receipt).json();
+      assert.equal(held, true, 'message.send was intercepted');
       assert.equal(response.status, 'committed', JSON.stringify(response.error));
-      await page.unroute('**/api/command', hold);
+      await page.unroute(command, hold);
       await above(stack.locator('.message-card[data-id="' + response.result.message_id + '"]'));
       await audience.waitFor();
       await unisolated();
@@ -223,10 +235,12 @@ async function scene(facts, width, look, scheme) {
     await shot('sent');
     if (width === 1280 && look === 'paper' && scheme === 'light') {
       result.phase = 'Return after an unavailable editor read';
-      let reads = 0;
-      await page.route('**/api/view', async route => {
+      // Finish unloading the previous document before intercepting reads.
+      await page.goto('about:blank');
+      result.editorReads = 0;
+      await page.route(url => url.pathname === '/api/view', async route => {
         const { name, args } = route.request().postDataJSON();
-        if (name !== 'editor_state' || args.source_ref?.id !== root || ++reads !== 1) return route.continue();
+        if (name !== 'editor_state' || args.source_ref?.id !== root || ++result.editorReads !== 1) return route.continue();
         const response = await route.fetch();
         await route.fulfill({ response, json: { ...await response.json(), source_available: false } });
       });
@@ -235,11 +249,17 @@ async function scene(facts, width, look, scheme) {
       await ready();
       await page.getByText('This message is not available to you.', { exact: true }).first().waitFor();
       assert.equal(await field.count(), 0);
-      await page.evaluate(() => document.activeElement.blur());
+      assert.equal(result.editorReads, 1);
+      // The link outlines the root. Move focus off the message and then off
+      // the dossier handle so neither owns Return when we retry.
+      await toggle.focus();
+      await toggle.blur();
+      assert.equal(await page.locator('#messages [data-id].lit').count(), 0);
+      assert.ok(await page.evaluate(() => document.activeElement === document.body));
       await page.keyboard.press('Enter');
       await field.waitFor();
       assert.ok(await field.evaluate(el => document.activeElement === el));
-      assert.equal(reads, 2);
+      assert.equal(result.editorReads, 2);
       await unisolated();
       assert.deepEqual(result.errors, []);
     }
