@@ -1433,7 +1433,11 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     release76 ??= filesOf(RELEASE_76);
     let stop = null;
     const p = await open('edit-build-76', 'laptop', away, there.note, EDIT_FAULTS, undefined, async q => { stop = await serveFiles(q, release76); });
-    assert.equal(await pageBuild(p), null, 'the page runs release 76, whose modules name no build');
+    // Release 76 predates import maps. Check its raw entry here, then require
+    // the current build's full graph after the move replaces the document.
+    assert.equal(await p.evaluate(`document.querySelector('script[type=module][src]')?.getAttribute('src')`), '/app.mjs');
+    assert.equal(await p.evaluate(`!document.querySelector('script[type=importmap], meta[name=aim-next-build]')`), true,
+      'release 76 names no build');
     // From here the server serves this build, as when release 77 went live under the open tab.
     await stop();
     await p.evaluate('(window.sameDocument = true)');
