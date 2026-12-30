@@ -2151,7 +2151,7 @@ textarea.message-edit-field:focus-visible{outline:none}
 .md-fence:has(>.fence-copy-unavailable)>.md-pre{grid-row:2;padding-inline-end:.7rem}
 :is(.fence-copy,.inline-code-copy){box-sizing:border-box;display:grid;place-items:center;border:0;border-radius:.25rem;padding:0;color:var(--ink);background:transparent;user-select:none;-webkit-user-select:none}
 .fence-copy{position:absolute;inset-inline-end:0;top:0;width:2.1rem;height:2.1rem;opacity:.6;pointer-events:auto}
-.fence-copy[data-label="Copied"]{opacity:1}
+.fence-copy:is(:focus,[data-label="Copied"]){opacity:1}
 .inline-code-copy{position:absolute;inset-inline-end:.12rem;top:50%;transform:translateY(-50%);width:1.35rem;height:1.2rem;opacity:0;pointer-events:none}
 .inline-code-editable>.inline-code-copy{position:static;display:inline-grid;transform:none;margin-inline-start:.18rem;height:1.1rem;vertical-align:middle}
 .linked-code-controls{position:relative;display:inline-block;width:0;height:0}
@@ -2175,7 +2175,7 @@ textarea.message-edit-field:focus-visible{outline:none}
 .feed-fence-controls{position:relative;z-index:2;height:0;pointer-events:none}
 .feed-fence-copy{position:fixed;inset-inline-end:auto;transform:none;z-index:2}
 .feed-fence-copy[hidden]{display:none}
-.feed-fence-copy.fence-copy:is([data-hover],:hover,:focus),.feed-fence-copy[data-label="Copy failed"]{opacity:1;pointer-events:auto;color:var(--tip-ink);background:var(--tip-bg)}
+.feed-fence-copy.fence-copy:is([data-hover],:hover,:focus-visible),.feed-fence-copy[data-label="Copy failed"]{opacity:1;pointer-events:auto;color:var(--tip-ink);background:var(--tip-bg)}
 .feed-fence-copy.inline-code-copy:is([data-editable][data-hover],:focus-visible){opacity:1;pointer-events:auto}
 @media(hover:none),(pointer:coarse){.feed-fence-copy.inline-code-copy[data-editable]{opacity:1;pointer-events:auto}}
 
