@@ -377,7 +377,7 @@ async function withMutant(run, old, replacement, restart, expected = /704 frame:
 // public cards are deliberately kept and asserted separately.
 const frameExpression = selector => `(()=>{const e=document.querySelector(${q(selector)}),s=getComputedStyle(e),b=e.getBoundingClientRect();
   return {border:['Top','Right','Bottom','Left'].map(k=>[s['border'+k+'Style'],s['border'+k+'Color'],parseFloat(s['border'+k+'Width'])]),
-    outline:s.outlineStyle,outlineColor:s.outlineColor,ring:parseFloat(s.outlineWidth),shadow:s.boxShadow,box:{x:b.x,right:b.right,width:b.width,height:b.height},viewport:innerWidth,
+    outline:s.outlineStyle,outlineColor:s.outlineColor,ring:parseFloat(s.outlineWidth),shadow:s.boxShadow,box:{x:b.x,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height},viewport:innerWidth,viewportHeight:innerHeight,
     text:e.textContent,visible:!!e.getClientRects().length}})()`;
 export function noSolidRim(shadows) {
   if (shadows === 'none') return true;
@@ -482,6 +482,16 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
             .map(a => a.finished.catch(error => { if (error.name !== 'AbortError' || a.playState !== 'idle') throw error; })))
             .then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))`);
           const selector = state.includes('header') ? root : card(id);
+          // Focusing the chevron can move the mobile feed after the initial scroll.
+          // Keep both the tab and the folder in the captured viewport.
+          if (state.includes('header')) await until(() => p.evaluate(`(async () => {
+            const folder = document.querySelector(${q(root)}), tab = folder.querySelector('.stack-head-card > .stack-head');
+            folder.scrollIntoView({block:'center', behavior:'instant'});
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const box = tab.getBoundingClientRect();
+            return box.top >= 2 && folder.getBoundingClientRect().bottom <= innerHeight - 2 &&
+              tab.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+          })()`), '704 the complete folder and its unobstructed tab are in view');
           const f = await p.evaluate(frameExpression(selector));
           const header = state.includes('header') ? await p.evaluate(frameExpression(card(id) + ' > .stack-head')) : null;
           await shot(p, `item-704-${state}-${device}-${theme}-${phase}`);

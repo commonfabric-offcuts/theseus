@@ -2209,11 +2209,22 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         assert.deepEqual([shown.live, shown.dot, shown.quiet, shown.after, shown.shown], ['status', true, true, true, false],
           `${device} ${where}: a visible saved dot has a live status and a quiet timestamp ${JSON.stringify(shown)}`);
         if (device === 'laptop') {
+          // The composer gives recipients priority over the hover time in a narrow column.
+          // Keep the first quiet check at 1280, then give the complete timestamp room.
+          if (where === 'composer' && await p.evaluate('innerWidth < 1728')) {
+            await p.point(status, 'move');
+            await until(async () => (await beside(status)).shown, 'the compact composer responds to hover');
+            observations.push({ name: 'composer save hover at 1280', ...await beside(status) });
+            await p.point(field, 'move');
+            await p.send('Emulation.setDeviceMetricsOverride', { ...DEVICES.laptop, width: 1728 });
+            await until(() => p.evaluate('innerWidth === 1728'), 'the wide writing column is ready');
+          }
+          await centre(p, status);
           await p.point(status, 'move');
-          await until(async () => {
+          await becomes(async () => {
             const hover = await beside(status);
-            return hover.shown && hover.line && hover.ms === shown.ms && hover.time === shown.time;
-          }, `${device} ${where}: hover reveals the same timestamp beside the status`);
+            return [hover.shown, hover.line, hover.ms, hover.time];
+          }, [true, true, shown.ms, shown.time], `${device} ${where}: hover reveals the same timestamp beside the status`);
           await p.point(field, 'move');
           await until(async () => !(await beside(status)).shown, `${device} ${where}: leaving hides the time again`);
         } else {
@@ -2227,6 +2238,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       const again = await write('composer', '#inline-writing-body', '#inline-save-state', ' And more.');
       assert.ok(again.ms > first.ms, device + ' composer: a later save moves the time');
       await shot(p, 'reading-saved-composer-' + device);
+      if (device === 'laptop') await p.send('Emulation.setDeviceMetricsOverride', DEVICES.laptop);
       await openCardReader(p, device, ids.m, 'A message to answer.');
       assert.equal((await beside('#save-state')).time, null, device + ' Reader: no time before its reply is saved');
       await write('Reader', '#writing-body', '#save-state', 'A reply, saved.');
