@@ -59,6 +59,16 @@ function observeSend(button, text) {
       const previous = [...list.querySelectorAll(':scope > [data-id][data-chat-bubble]')].filter(el => el !== card).at(-1);
       const neighbor = previous?.querySelector(':scope > .chat-surface');
       const previousAuthor = previous?.querySelector(':scope > .message-author');
+      const arrow = previousAuthor?.querySelector('.replied-mark')?.getBoundingClientRect();
+      const tail = previousAuthor?.querySelector('.message-header-tail')?.getBoundingClientRect();
+      // Measure the refused draft and the touch toolbar independently.
+      // A feedback or waiting row between them must still fail the test.
+      const editor = previous?.querySelector(':scope > .card-reply-composer');
+      const restored = editor?.getClientRects().length &&
+        editor.querySelector('textarea[id$="-writing-body"]')?.value === text;
+      const tools = previous ? parseFloat(getComputedStyle(previous).getPropertyValue('--chat-tools') || '0') : 0;
+      const draft = restored ? editor.getBoundingClientRect().height + parseFloat(getComputedStyle(editor).marginTop)
+        + parseFloat(getComputedStyle(editor).marginBottom) : 0;
       const lit = card.classList.contains('lit');
       first ??= { card, surface, words };
       const details = [...card.querySelectorAll('.pending-send-state,.pending-send-reason,.pending-send-check')]
@@ -70,9 +80,10 @@ function observeSend(button, text) {
         run: card.dataset.chatRun, byline: Boolean(author?.getClientRects().length),
         neighbor: previous?.dataset.chatRun, neighborRadius: neighbor && getComputedStyle(neighbor).borderBottomRightRadius,
         dividers: list.querySelectorAll(':scope > .chat-time-break').length,
-        viewportTop: box?.top, listTop: box?.top - list.getBoundingClientRect().top,
+        draft, tools, viewportTop: box?.top, listTop: box?.top - list.getBoundingClientRect().top,
         previousCredit: previousAuthor?.getBoundingClientRect().height,
-        creditLine: previousAuthor && parseFloat(getComputedStyle(previousAuthor).lineHeight),
+        arrow: arrow && { width: arrow.width, height: arrow.height, gap: arrow.left - tail?.right,
+          room: previous.getBoundingClientRect().right - arrow.right },
         gap: box?.top - previous?.getBoundingClientRect().bottom,
         lit, baseFill: style?.getPropertyValue('--message-card-surface').trim(),
         expectedFill: lit ? highlighted : resting, statusShown: details.includes(status),
@@ -91,29 +102,38 @@ function checkTrace(frames, refused, prior, phone) {
   const last = frames.at(-1);
   if (refused) assert.match(last.status, /^Not sent/);
   else assert.ok(last.id && !last.pending && last.status === undefined, 'the status left on adoption');
-  let creditSettled = false;
+  if (phone && !composer && !refused) assert.ok(last.arrow, 'the saved reply has a source arrow');
+  let reopened = false;
+  const positions = [];
   for (const frame of frames) {
     assert.ok(frame.count === 1 && frame.side === 'own' && frame.surfaces === 1 && frame.same, JSON.stringify(frame));
     assert.ok(frame.below && frame.width > 0 && frame.height > 0 && Math.abs(frame.edge) <= 1, JSON.stringify(frame));
     assert.ok(frame.baseFill && frame.fill && frame.fill !== 'rgba(0, 0, 0, 0)' && frame.radius !== '0px');
     assert.equal(frame.fill, frame.expectedFill, JSON.stringify(frame));
+    if (phone && !composer && frame.arrow) {
+      const { width, height, gap, room } = frame.arrow;
+      assert.ok(width >= 44 && height >= 44 && gap >= 15 && room >= -1, JSON.stringify(frame.arrow));
+    }
     assert.deepEqual([frame.baseFill, frame.radius, frame.run, frame.dividers, frame.byline],
       [last.baseFill, last.radius, prior === 'recent' ? 'last' : 'only', Number(prior === 'hour'), prior !== 'recent']);
     if (prior === 'recent' || prior === 'hour') {
       assert.ok(frame.neighborRadius);
       assert.deepEqual([frame.neighbor, frame.neighborRadius], [prior === 'recent' ? 'first' : 'only', last.neighborRadius]);
     }
-    // On a phone, closing the pencil can unwrap the previous author's
-    // credit once. Reject a bounce back to two lines even if the gap holds.
-    const shift = frame.listTop - last.listTop;
-    const credit = frame.previousCredit - last.previousCredit;
-    if (Math.abs(credit) <= 1) creditSettled = true;
-    else assert.ok(phone && !creditSettled && credit > 0 && Math.abs(credit - frame.creditLine) <= 1,
-      'unexpected preceding byline change ' + JSON.stringify([frame, last]));
-    assert.ok(Math.abs(shift - (creditSettled ? 0 : credit)) <= 1, 'list offset shifted ' + JSON.stringify([frame, last]));
-    for (const key of ['width', 'height', 'right', 'top', 'gap', 'viewportTop']) {
-      assert.ok(Math.abs(frame[key] - last[key]) <= 1, key + ' shifted ' + JSON.stringify([frame, last]));
+    if (frame.draft) {
+      assert.ok(refused && frame.draft > 0 && frame.status?.startsWith('Not sent'), JSON.stringify(frame));
+      reopened = true;
     }
+    if (reopened) assert.ok(frame.draft > 0 && Math.abs(frame.draft - last.draft) <= 1, 'restored editor moved');
+    const restoredSpace = reopened ? frame.draft + frame.tools - frames[0].tools : 0;
+    positions.push({ ...frame, viewportTop: frame.viewportTop - restoredSpace,
+      listTop: frame.listTop - restoredSpace });
+  }
+  // Compare the full range. Two frames within a pixel of the last one
+  // can still be nearly two pixels apart from each other.
+  for (const key of ['width', 'height', 'right', 'top', 'gap', 'previousCredit', 'listTop', 'viewportTop']) {
+    const values = positions.map(frame => frame[key]);
+    assert.ok(Math.max(...values) - Math.min(...values) <= 1, key + ' shifted ' + JSON.stringify(values));
   }
 }
 
@@ -187,8 +207,11 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
     id: name, title: 'Watch notes', participants: [facts.agent, peer],
   }] });
   const root = opening.result.message_id;
+  // Only this predecessor is historical. The fixture clock records the
+  // same time for every live read, including those racing with teardown.
+  const sent = prior === 'hour' ? Date.now() - 61 * 60000 : undefined;
   const reply = await control({ method: 'agent_message', operation_id: name + '-prior', sender: own ? facts.actor : peer, topic_id: name,
-    body: 'Is the gate open?', whole_topic: true, read: true, post_args: { reply_to: root } });
+    body: 'Is the gate open?', whole_topic: true, read: true, at_ms: sent, post_args: { reply_to: root } });
   assert.equal(reply.status, 'committed');
   const view = await control({ method: 'stack_act', operation_id: name + '-chat', sender: facts.actor,
     kind: 'stack.level', message_id: root, args: { view: 'chat', level: 'open' } });
@@ -205,26 +228,10 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
   const field = box.locator('textarea[id$="-writing-body"]:visible');
   const send = box.locator('button.compose-send:visible');
   const words = width === 390 ? 'Yes.' : 'The gate is open. I will lock it tonight.';
-  // Action timing adds ?__aim_timing=… to the same command and view paths.
-  const endpoint = path => url => url.origin === facts.origin && url.pathname === path;
-  const isCommand = endpoint('/api/command');
+  // Action timing adds ?__aim_timing=… to the same command path.
+  const isCommand = url => url.origin === facts.origin && url.pathname === '/api/command';
   let gate, release;
   try {
-    if (prior === 'hour') {
-      // Age only the one displayed predecessor, on every read of the fixture.
-      const sent = Date.now() - 61 * 60000;
-      await page.route(endpoint('/api/view'), async route => {
-        const response = await route.fetch();
-        const json = JSON.parse(await response.text(), (_, value) => {
-          if (value?.id === reply.result.message_id && Number.isSafeInteger(value.sent_ms)) {
-            value.sent_ms = sent;
-            report.aged = true;
-          }
-          return value;
-        });
-        await route.fulfill({ response, json });
-      });
-    }
     await page.route(isCommand, async route => {
       const command = route.request().postDataJSON();
       report.commands.push(command.kind);
@@ -244,7 +251,7 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
     assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), scheme === 'dark');
     assert.equal(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), false);
     await target.locator(':scope > .chat-surface').waitFor();
-    if (prior === 'hour') assert.ok(report.aged);
+    if (sent) assert.equal(await target.locator('.message-author .message-time time').getAttribute('data-ms'), String(sent));
     if (composer) await field.waitFor();
     for (const refused of retry ? [true, false] : [false]) {
       if (!await field.isVisible()) {
@@ -286,6 +293,26 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
       const frames = await page.evaluate(() => window.finishPendingTrace());
       report.attempts.push({ refused, frames });
       checkTrace(frames, refused, prior, phone);
+      if (phone && !composer && !refused) {
+        // Light the source after recording so its star is available for
+        // hit testing without changing the geometry of the real send.
+        report.hits = await target.evaluate(card => {
+          const arrow = card.querySelector(':scope > .message-author > .replied-mark');
+          const star = card.querySelector(':scope > .message-author .card-star');
+          const lit = card.classList.contains('lit');
+          card.classList.add('lit');
+          try {
+            const hit = (node, fraction) => {
+              const { left, top, width, height } = node.getBoundingClientRect();
+              return node.contains(document.elementFromPoint(left + width * fraction, top + height / 2));
+            };
+            return [hit(star, .5), hit(arrow, .05), hit(arrow, .5), hit(arrow, .95)];
+          } finally {
+            if (!lit) card.classList.remove('lit');
+          }
+        });
+        assert.deepEqual(report.hits, [true, true, true, true], 'star and reply arrow remain tappable');
+      }
     }
     assert.equal(report.sends, 1);
     if (retry) {
@@ -300,6 +327,7 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
     console.error(name, error.message);
   } finally {
     release?.(true);
+    await page.unrouteAll({ behavior: 'wait' });
     await page.close();
   }
 }

@@ -913,7 +913,11 @@ function settleWritingPlace() {
   const wanted = port.scrollTop + delta();
   const start = Math.max(0, -wanted);
   const end = Math.max(0, wanted - (port.scrollHeight - port.clientHeight));
-  if (start > 1) setWritingRoom(room, 'start', place.startRoom += Math.ceil(start));
+  // An inline Chat reply replaces its editor with a shorter bubble. Use
+  // the natural top now so removing temporary room at receipt cannot lift
+  // the entire dossier. Window sends and Cards keep their original hold.
+  if (start > 1 && (body || target.dataset?.chatBubble !== 'own'))
+    setWritingRoom(room, 'start', place.startRoom += Math.ceil(start));
   else if (end > 1) setWritingRoom(room, 'end', place.endRoom += Math.ceil(end));
   const moved = delta();
   if (Math.abs(moved) > 1) port.scrollBy({ top: moved, behavior: 'instant' });
