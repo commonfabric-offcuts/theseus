@@ -212,7 +212,20 @@ function askLabel(item, nameOf) {
   return original ? original + ' · asks ' + added + ' (added in an edit)' : 'Asks ' + added + ' (asked in an edit)';
 }
 
-function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide) {
+// The fold changes the wait label and the long-preview disclosure. The
+// painted bubble, sender run and controls keep their existing nodes.
+export function paintChatFoldParts(card, item, side, { nameOf, state, messages }) {
+  const folded = side && state.folded.has(item.id);
+  const ask = side === 'own' && !folded ? askLabel(item, nameOf) : null;
+  if (state && (ask || card.dataset.chatAsk)) {
+    mark(card, 'chatAsk', ask);
+    state.on?.paintAwaiting?.(card, item ?? messages.get(card.dataset.id) ?? {});
+  }
+  watchChatWords(card, side && side !== 'own' && !folded ? item : null);
+}
+
+function decorate(entry, item, run, context, root, cardSide) {
+  const { nameOf, state } = context;
   const card = cardIn(entry);
   if (!run && !cardSide && !card.dataset.chatBubble && !card.dataset.chatCard) return;
   const switchView = Boolean(run) !== Boolean(card.dataset.chatBubble);
@@ -233,20 +246,13 @@ function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide)
   const hidePrefix = ownWords && ownWords !== item.body;
   mark(card, 'chatOpening', opening ? (hidePrefix ? 'prefix' : 'plain') : null);
   mark(card, 'chatBubble', run?.side);
-  // The reading pass can run before a view switch. Reconcile the same wait
-  // row here too, including when this card goes back to Cards or folds.
-  const ask = run?.side === 'own' && !state.folded.has(item.id) ? askLabel(item, nameOf) : null;
-  if (state && (ask || card.dataset.chatAsk)) {
-    mark(card, 'chatAsk', ask);
-    state.on?.paintAwaiting?.(card, item ?? messages.get(entry.dataset.id) ?? {});
-  }
   mark(card, 'chatCard', cardSide);
   if (switchView) {
     const words = card.querySelector?.(':scope > .message-preview');
     if (words?.classList?.contains('edit-plain-flow')) redrawPlain(words);
     else if (words?.childNodes?.length > 1) spaceChatParagraphs(words, Boolean(run));
   }
-  watchChatWords(card, run && run.side !== 'own' && !state.folded.has(item.id) ? item : null);
+  paintChatFoldParts(card, item, run?.side, context);
   mark(card, 'chatRun', run && (run.start ? run.end ? 'only' : 'first' : run.end ? 'last' : 'middle'));
   const face = cardSide === 'peer' || (run?.end && run.side !== 'own');
   mark(card, 'chatFace', face ? initials(nameOf(item.author_id) || item.author_id) : null);

@@ -29,7 +29,7 @@ import { openDossierJoin } from './dossier-join.mjs';
 // stacks are drawn again whenever an answer changes what they show. Explicit
 // dossier levels and individual message folds are separate personal Core acts.
 import { cardIn } from './fold.mjs';
-import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, foldableClosedReply, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji, toggleDossierArchive, dossierHandle, staysOpenAfterSend } from './reply-stacks.mjs';
+import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, foldableClosedReply, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintChatBubbleFold, repaintStackReading, paintRecordEmoji, toggleDossierArchive, dossierHandle, staysOpenAfterSend } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition, compareDossierMembers } from './stack-order.mjs';
 import { archiveDossierKey, keyAction, pageItself, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
@@ -2064,7 +2064,7 @@ export class StackFeed {
   // reader on every device: their own act in Core (message.fold), shown at
   // once. A starred message is not folded. ⌘Z puts it back; focus: the message
   // takes the focus, so ⌘Z is at hand (not on a phone's swipe).
-  setFold(item, on, { focus = true, undoable = true, readerView = null } = {}) {
+  setFold(item, on, { focus = true, undoable = true, readerView = null, chatClick = false } = {}) {
     const acts = item && this.actsOf(item.id, item);
     const closeReply = on && item && this.captureEmptyReply?.(item.id);
     const retained = on && item && !readerView && canRetainFold(this, item.id, Boolean(closeReply));
@@ -2110,9 +2110,20 @@ export class StackFeed {
     });
     if (undoable) this.remember(() => { this.setFold(item, !on, { undoable: false }); });
     undo = undoable ? this.undos.at(-1) : null;
-    if (on) this.paintMessageFold(item.id, focus);
+    const redraw = () => {
+      if (!chatClick) return this.arrange();
+      const entry = this.entryFor(item.id), messages = this.messages();
+      const message = messages.get(item.id);
+      if (!entry || !message) return this.arrange();
+      const current = { ...message, acts: this.actsOf(item.id, message) };
+      if (!repaintChatBubbleFold(this.list, entry, current, messages)) return this.arrange();
+      this.drawn.set(item.id, JSON.stringify(current.acts));
+      this.paintFoldedThumb(cardIn(entry), current);
+    };
+    if (on) this.paintMessageFold(item.id, focus, null, redraw);
     else {
-      foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), () => this.arrange(), false);
+      const change = chatClick ? () => this.hold(redraw, null, { openingActs: [item.id] }) : redraw;
+      foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), change, false);
       if (focus) this.focusOn(item.id);
     }
     this.say(on ? item.yours?.note === true ? NOTE_FOLD : 'Folded to one line, for you only' : 'Unfolded');
@@ -2145,13 +2156,13 @@ export class StackFeed {
     };
   }
   hasOpenCardReply(id) { return cardIn(this.cardEntryFor(id))?.getAttribute('data-card-reply') != null; }
-  paintMessageFold(id, focus, hideReply = null) {
+  paintMessageFold(id, focus, hideReply = null, redraw = () => this.arrange()) {
     const floating = this.floatingEntry?.(id)?.isConnected;
     const entry = () => this.cardEntryFor(id);
     const paint = () => {
       if (!floating) stopFoldTranslation(entry());
       hideReply?.();
-      this.arrange();
+      redraw();
       if (focus) this.focusOn(id);
     };
     // Restore the acted card's top, with temporary scroll room if the feed

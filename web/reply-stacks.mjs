@@ -29,7 +29,7 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 // the earlier ones, which shows them as rows for this visit (item 476): a way
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
-import { chatItem, chatParentQuote, chatWindow, paintChatReplies } from './dossier-chat.mjs';
+import { bubbleReply, chatItem, chatParentQuote, chatWindow, paintChatFoldParts, paintChatReplies } from './dossier-chat.mjs';
 import { revealDossierFrame } from './fold-motion.mjs';
 import { afterPaint, onLayout, swipeLanding } from './after-paint.mjs';
 import { archiveOrder, closedStarOrder, lastSentBeforeReplies, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, arrivalSnapshot, includeLatePins, staysForReader, messagePinned, starredOrPinned } from './stack-order.mjs';
@@ -3473,6 +3473,40 @@ function hasCardWriting(entry) {
 function forgetClosedReplySources(state) {
   for (const id of state.replySources) if (!state.peeked.has(id)) state.replySources.delete(id);
   for (const id of state.pendingPeeks) if (!state.peeked.has(id)) state.pendingPeeks.delete(id);
+}
+
+// An ordinary reply already in an open Chat run keeps its row and neighbors
+// through a personal fold. Draw that row with the same renderers as arrange.
+// The command receipt still reconciles the feed with Core.
+export function repaintChatBubbleFold(list, entry, item, messages) {
+  const state = states.get(list), frame = readingFrames.get(list), id = item.id;
+  const found = state && drawnIndexes.get(state)?.get(id);
+  const section = found && state.sections.get(found.stack.id), card = entry && cardIn(entry);
+  if (!frame || !section || section.parentElement !== list || section.hidden || section.dataset.view !== 'chat' ||
+      section.dataset.fold !== 'open' || found.stack.head.id === id || state.only ||
+      entry?.parentElement !== parts.get(section)?.replies || entry.hidden || !card?.dataset.chatBubble ||
+      state.writing.has(id) || hasCardWriting(entry) || state.contextRows.has(id) ||
+      state.earlierRows.has(id) || state.recordRows.has(id) || !bubbleReply(item, state.viewer)) return false;
+  // A fold can remove the reason an older reply was kept above Chat's
+  // visible tail. Let the full layout choose which older entries to keep.
+  const count = state.on?.chatCount?.() ?? 7;
+  if (found.stack.replies.filter(reply => reply.seq > item.seq).length >= count) return false;
+  // A change to the message or another act belongs to a full reconciliation.
+  const previous = { ...item, acts: { ...item.acts, folded: found.item.acts?.folded } };
+  if (frame.shapes.get(id) !== readingProjection(previous)) return false;
+  const folded = rowFolded(item, { pins: state.messagePins, peeked: each => state.peeked.has(each.id) });
+  if (folded === state.folded.has(id) || folded !== item.acts.folded) return false;
+  if (folded) state.folded.add(id);
+  else state.folded.delete(id);
+  frame.shapes.set(id, readingProjection(item));
+  found.item = item;
+  const { nameOf = value => value, doc = list.ownerDocument } = frame.options;
+  paintChatFoldParts(card, item, card.dataset.chatBubble, { nameOf, state, messages });
+  paintFolded(entry, item, folded, { nameOf, doc });
+  placeReplyMarker(entry);
+  paintFoldHeader(entry, doc);
+  paintFoldedNames(list, messages, state, [section]);
+  return true;
 }
 
 // Repaint existing affected folders without gathering, sorting or reconciling

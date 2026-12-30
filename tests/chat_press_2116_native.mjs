@@ -213,31 +213,51 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
       const trace = () => page.evaluate(() => ({ clicks: window.chatClicks, updates: window.chatUpdates }));
       const point = async (id, surface, line = 0) => {
         const target = surface === 'line' ? card(id).locator('.folded-words') : words(id);
-        return target.evaluate((el, { surface, line }) => {
+        return target.evaluate(async (el, { surface, line }) => {
           const bubble = el.closest('.message-card');
-          if (surface === 'padding') {
-            const box = bubble.querySelector('.chat-surface').getBoundingClientRect();
-            for (const x of [box.left + 6, box.right - 6]) {
+          const hit = (x, y) => document.elementFromPoint(x, y);
+          const find = () => {
+            if (surface === 'padding') {
+              const box = bubble.querySelector('.chat-surface').getBoundingClientRect();
               const y = box.top + box.height / 2;
-              if (document.elementFromPoint(x, y) === bubble) return { x, y };
+              for (const x of [box.left + 6, box.right - 6]) if (hit(x, y) === bubble) return { x, y };
+              return null;
             }
-            throw Error('Bubble padding is covered');
-          }
-          const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-          const tops = [];
-          let current;
-          while ((current = text.nextNode())) {
-            for (const word of current.textContent.matchAll(/[A-Za-z]{3,}/g)) {
-              const range = document.createRange();
-              range.setStart(current, word.index + 1);
-              range.setEnd(current, word.index + 2);
-              const box = range.getBoundingClientRect();
-              if (!box.width || tops.some(top => Math.abs(top - box.top) < 2)) continue;
-              tops.push(box.top);
-              if (tops.length === line + 1) return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+            const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            const tops = [];
+            let current;
+            while ((current = text.nextNode())) {
+              for (const word of current.textContent.matchAll(/[A-Za-z]{3,}/g)) {
+                const range = document.createRange();
+                range.setStart(current, word.index + 1);
+                range.setEnd(current, word.index + 2);
+                const box = range.getBoundingClientRect();
+                if (!box.width || tops.some(top => Math.abs(top - box.top) < 2)) continue;
+                tops.push(box.top);
+                if (tops.length !== line + 1) continue;
+                const x = box.x + box.width / 2, y = box.y + box.height / 2;
+                return el.contains(hit(x, y)) ? { x, y } : null;
+              }
             }
-          }
-          throw Error('Missing word hit in ' + bubble.dataset.id);
+            return null;
+          };
+          // A preceding fold's anchor or motion can still move the row.
+          // Wait for a real hit on the same point across two frames.
+          const until = performance.now() + 2500;
+          let previous;
+          do {
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            const next = find();
+            if (previous && next && Math.hypot(previous.x - next.x, previous.y - next.y) < .25) {
+              const box = bubble.getBoundingClientRect();
+              const surfaceBox = (surface === 'padding' ? bubble.querySelector('.chat-surface') : el).getBoundingClientRect();
+              return { ...next, bubbleTop: box.top, bubbleBottom: box.bottom,
+                surfaceTop: surfaceBox.top, surfaceBottom: surfaceBox.bottom };
+            }
+            previous = next;
+          } while (performance.now() < until);
+          throw Error('No stable ' + surface + ' hit in ' + bubble.dataset.id +
+            ' at ' + JSON.stringify(el.getBoundingClientRect().toJSON()));
         }, { surface, line });
       };
       const close = async () => {
@@ -292,15 +312,18 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
           report.singleClicks ??= [];
           const change = detail.updates.find(update => update.id === id && update.folded === expected);
           assert.ok(change, 'the bubble paints the fold');
-          const elapsed = change.time - detail.clicks[0].time;
-          report.singleClicks.push({ id, surface, elapsed });
-          assert.ok(elapsed >= 0 && elapsed <= 250 + 1000 / 60, 'single click painted within 250 ms plus one frame: ' + elapsed);
+          const { time, heard } = detail.clicks[0];
+          const elapsed = change.time - time;
+          report.singleClicks.push({ id, surface, elapsed, dispatch: heard - time });
         };
         const doubleOpens = async (id, surface, folded, draft, held = false) => {
           await center(card(id));
           await resetTrace();
           const count = writes.length, commands = sends.length, reads = sourceReads.length;
-          const { x, y } = await point(id, surface);
+          const location = await point(id, surface);
+          const { x, y } = location;
+          report.doubleTargets ??= [];
+          report.doubleTargets.push({ id, surface, ...location });
           if (held) {
             await page.mouse.click(x, y);
             await page.mouse.down({ clickCount: 2 });
@@ -523,6 +546,8 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
     assert.deepEqual(report.pins, []);
     assert.equal(await page.locator('#topic-pins .topic-pin').count(), 0);
     assert.deepEqual(report.errors, []);
+    const late = report.singleClicks?.filter(click => click.elapsed < 0 || click.elapsed > 250 + 1000 / 60) ?? [];
+    assert.deepEqual(late.map(click => [click.surface, click.elapsed]), [], 'single click painted within 250 ms plus one frame');
     report.passed = true;
   } catch (error) {
     report.error = error.stack;

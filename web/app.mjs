@@ -2294,10 +2294,10 @@ function chatBubbleClick(id, card, event) {
     const active = document.activeElement;
     const focus = readingGesture === gesture && (active === activeAtPress || card.contains(active)) &&
       (menu.lit === litAtPress || menu.lit === entry);
-    if (folded) foldedClick(list, entry, event, { focus });
+    if (folded) foldedClick(list, entry, event, { focus, chatClick: true });
     else if (window.getSelection()?.isCollapsed !== false) {
       if (focus && menu.lit !== entry) menu.light(entry);
-      feed.foldId(id, { focus });
+      feed.foldId(id, { focus, chatClick: true });
     }
   }, remaining);
   chatClicks.set(card, press);
