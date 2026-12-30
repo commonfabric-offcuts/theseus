@@ -656,11 +656,13 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
       if (await painted(p, folded)) await tapOn(p, folded);
       const preview = card(ids.answer) + ' > .message-preview', editor = '#reply-' + ids.answer + '-writing-body';
       await until(() => painted(p, preview), 'seeded answer visible');
-      if (!await painted(p, editor)) {
+      // A saved reply can make the first tap open Reader immediately.
+      const reading = () => painted(p, '#reader[open]');
+      if (!await reading() && !await painted(p, editor)) {
         await tapOn(p, preview);
-        await until(() => painted(p, editor), 'first tap opens this answer’s reply');
+        await until(async () => await reading() || painted(p, editor), 'first tap opens this answer or its reply');
       }
-      await tapOn(p, preview);
+      if (!await reading()) await tapOn(p, preview);
       await until(async () => (await readerWords(p))?.endsWith('The lake opens in May; the road report is linked.'), 'Reader on the actual answer');
     };
 
