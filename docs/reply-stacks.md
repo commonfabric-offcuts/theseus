@@ -32,6 +32,14 @@ Tapping keeps the usual touch controls below the bubble. After a tap,
 the first mouse move only places the pointer. A further move or keyboard
 navigation restores the desktop tools even on the same bubble.
 
+In Chat, a reply to an earlier message can have a recessed, italic pointer
+above it. Select the pointer to return to the parent. A slim thread joins
+the pointer to the reply inside the bubble column, clear of names and faces.
+When a leading quote still matches the parent, the pointer shows the cited
+passage on one line and the bubble omits the duplicate. Otherwise the pointer
+shows the parent’s first line and the original quote stays in the bubble.
+Other quotes and quote-only replies stay intact. Cards keeps the quote.
+
 The clear space from one dossier's folder edge to the next dossier's tab is
 3.5 rem (56 px at the default text size) in the desktop and phone feed.
 

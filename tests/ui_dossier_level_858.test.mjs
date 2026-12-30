@@ -427,6 +427,80 @@ test('1907 Chat repeats the words for a shared parent and Cards keeps its compac
   }
 });
 
+test('2108 a Chat pointer replaces just its own leading parent quote and resets on every redraw', () => {
+  const { cards, messages, draw } = renderer('open', 1, 4);
+  const parent = messages.get('r1'), reply = messages.get('r3'), card = cards.get('r3');
+  parent.acts = {};
+  const body = '> Reply 1\n\nSee below.\n\n> Other words.';
+  Object.assign(reply, { reply_to: parent.id, reply_to_author: 'writer', body,
+    reply_basis: { source: { kind: 'message', id: parent.id, revision: 1 }, excerpt: 'Reply 1' } });
+  for (const view of ['chat', 'cards', 'chat', 'cards']) {
+    for (const item of messages.values()) item.stack_position.view = view;
+    draw();
+    assert.equal(card.dataset.replyEcho, view === 'chat' ? 'quote' : '');
+    assert.equal(reply.body, body);
+    parent.withdrawal = {};
+    draw();
+    assert.equal(card.dataset.replyEcho, '', 'a withdrawal label has no excerpt');
+    delete parent.withdrawal;
+  }
+  for (const item of messages.values()) item.stack_position.view = 'chat';
+  reply.reply_basis.source.id = 'r2';
+  draw();
+  assert.equal(card.dataset.replyEcho, '', 'a different source is not the parent');
+  reply.reply_basis.source.id = parent.id;
+  reply.body = '> Other words.\n\nSee below.';
+  draw();
+  assert.equal(card.dataset.replyEcho, '', 'a nonmatching leading quote stays');
+  reply.body = body;
+  reply.reply_to = 'r2';
+  draw();
+  assert.equal(card.dataset.replyEcho, undefined, 'an adjacent parent has no pointer');
+});
+
+test('2108 an authored parent quotation needs a matching pointer and a reply after it', () => {
+  const { cards, messages, draw } = renderer('open', 1, 4);
+  for (const item of messages.values()) item.stack_position.view = 'chat';
+  messages.get('r1').acts = {};
+  const reply = messages.get('r4');
+  Object.assign(reply, { reply_to: 'r1', reply_to_author: 'writer', author_id: 'reader' });
+  for (const [body, expected] of [
+    ['> Reply 1\n\nYes.', 'quote'], ['> Reply 1', ''], ['> Other words.\n\nYes.', ''],
+    ['An answer.\n\n> Reply 1', ''], ['> Reply 1 extra\n\nOkay.', ''],
+  ]) {
+    reply.body = body;
+    draw();
+    assert.equal(cards.get('r4').dataset.replyEcho, expected, body);
+  }
+});
+
+test('2108 the pointer follows a cited passage, but never conceals a superseded quotation', () => {
+  const { cards, messages, draw, list } = renderer('open', 1, 4);
+  for (const item of messages.values()) item.stack_position.view = 'chat';
+  const parent = messages.get('r1'), reply = messages.get('r3');
+  Object.assign(parent, { acts: {}, body: 'Which path?\n\nTake **red**.', revision: 1 });
+  Object.assign(reply, { reply_to: parent.id, reply_to_author: 'writer',
+    body: '> Take **red**.\n\nOn my way.', reply_basis: {
+      source: { kind: 'message', id: parent.id, revision: 1 }, excerpt: 'Take **red**.' } });
+  const check = (words, marker) => {
+    draw();
+    assert.equal(cards.get('r3').dataset.replyEcho, marker);
+    assert.equal(list.querySelector('.reply-echo-excerpt').dataset.words, words);
+  };
+  check('Take red.', 'quote');
+  Object.assign(parent, { body: 'Take blue.', revision: 2 });
+  check('Take blue.', '');
+  Object.assign(parent, { body: 'New plan.\n\nTake **red**.', revision: 3 });
+  check('Take red.', 'quote');
+  delete reply.reply_basis;
+  reply.body = '> Take **red**.\nOn my way.';
+  check('Take red.', 'quote');
+  reply.body = '> Take **red**.\n\nOn my way.';
+  reply.reply_basis = { source: { kind: 'message', id: parent.id, revision: 3 },
+    reason: 'Take **red**.', reason_format: 2 };
+  check('New plan.', '');
+});
+
 test('1907 a complete Cards layout respects the selected Chat tail and local Earlier pages', () => {
   const page = renderer('open', 1, 20);
   let count = 7;
