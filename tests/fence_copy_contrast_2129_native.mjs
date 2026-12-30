@@ -79,7 +79,7 @@ function sample(button) {
   fill(stroke);
   return { bg, fg, contrast: ratio(luminance(fg), luminance(bg)), fullInkContrast: ratio(luminance(rgb()), luminance(backing)),
     opacity: Number(opacity), label: button.dataset.label, hover: button.hasAttribute('data-hover') || button.matches(':hover'),
-    focused: button.matches(':focus-visible') };
+    focused: button === document.activeElement, focusVisible: button.matches(':focus-visible') };
 }
 
 async function scene(facts, view, look, scheme) {

@@ -2175,7 +2175,7 @@ textarea.message-edit-field:focus-visible{outline:none}
 .feed-fence-controls{position:relative;z-index:2;height:0;pointer-events:none}
 .feed-fence-copy{position:fixed;inset-inline-end:auto;transform:none;z-index:2}
 .feed-fence-copy[hidden]{display:none}
-.feed-fence-copy.fence-copy:is([data-hover],:hover,:focus-visible),.feed-fence-copy[data-label="Copy failed"]{opacity:1;pointer-events:auto;color:var(--tip-ink);background:var(--tip-bg)}
+.feed-fence-copy.fence-copy:is([data-hover],:hover,:focus),.feed-fence-copy[data-label="Copy failed"]{opacity:1;pointer-events:auto;color:var(--tip-ink);background:var(--tip-bg)}
 .feed-fence-copy.inline-code-copy:is([data-editable][data-hover],:focus-visible){opacity:1;pointer-events:auto}
 @media(hover:none),(pointer:coarse){.feed-fence-copy.inline-code-copy[data-editable]{opacity:1;pointer-events:auto}}
 
