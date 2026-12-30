@@ -29,6 +29,9 @@ async function seed({ actor, agent }, count) {
     return receipt.result.message_id;
   }
   const root = created.result.message_id;
+  const plain = count === 25 ? await post(0, 'First note to everyone.', {
+    sender: agent, post_args: { reply_to: root, reply_without_quote: 'This concerns the whole plan.' },
+  }) : null;
   const ids = [];
   for (let i = 1; i <= count + 2; i++) {
     ids.push(await post(i, i <= count ? 'Note for you ' + i : 'Orchard update ' + i,
@@ -36,10 +39,10 @@ async function seed({ actor, agent }, count) {
         post_args: { reply_to: root, reply_without_quote: 'This note concerns the whole plan.',
           ...(i <= count ? { addressees: [actor], intent: 'tell' } : {}) } }));
   }
-  return { root, topic, addressed: ids.slice(0, count), newest: ids.at(-1) };
+  return { root, topic, plain, addressed: ids.slice(0, count), newest: ids.at(-1) };
 }
 
-async function check(origin, { root, topic, addressed, newest }, width) {
+async function check(origin, { root, topic, plain, addressed, newest }, width) {
   const phone = width === 390;
   const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: phone,
     isMobile: phone && engine === 'chromium', reducedMotion: 'reduce' });
@@ -111,6 +114,15 @@ async function check(origin, { root, topic, addressed, newest }, width) {
     }
     const shoot = label => page.screenshot({ path: join(out, topic + '-' + width + '-' + label + '.png') });
     await shoot('reload');
+    if (side === 'head' && plain) {
+      const earlier = section.locator('button.stack-earlier:visible').first();
+      if (phone) await earlier.tap();
+      else await earlier.click();
+      await section.locator('.message-card[data-id="' + plain + '"]:visible').waitFor();
+      assert.equal(record.reads.length, 3, 'one press crossed two pages without a count');
+      assert.equal(await inspect('plain-reply'), 0);
+      await shoot('plain');
+    }
     if (side === 'head' && expected) {
       let missing = expected;
       for (let i = 0; missing && i < 5; i++) {
@@ -153,7 +165,7 @@ try {
   assert.equal(new URL(setup.origin).hostname, '127.0.0.1');
   browser = await pw[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.version = browser.version();
-  for (const count of [4, 43]) {
+  for (const count of [4, 43, 25]) {
     const scene = await seed(setup, count);
     for (const width of [390, 1280]) await check(setup.origin, scene, width);
   }

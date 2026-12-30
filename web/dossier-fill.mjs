@@ -100,6 +100,16 @@ export function remainingAddressed(paging, stack, viewer) {
   return hint.count;
 }
 
+// The count can be zero while a full page of sparse addresses still
+// precedes the contiguous tail. Take the overlap from the displayed
+// dossier on press, independently of the lifetime of the count.
+export function addressedOverlap(stack, cursor, viewer) {
+  if (!stack) return null;
+  const sparse = [stack.head, ...stack.replies].filter(item => item.seq < cursor && item.id !== stack.dossier);
+  return sparse.some(item => item.author_id !== viewer && staysForReader(item, viewer))
+    ? sparse.map(item => item.id) : null;
+}
+
 // An opening can already show two entire pages of older addressed
 // replies. Walk past those duplicates on a single press, stopping at the
 // first page with new material. Apply all the pages together as usual.

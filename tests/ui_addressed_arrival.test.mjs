@@ -1768,3 +1768,20 @@ test('2036 one press skips only complete duplicate pages and stops on a stale re
     return read(n);
   }, () => current, all), null);
 });
+
+test('2036 even without a remaining count one press can reach the older unaddressed reply', async () => {
+  const { addressedOverlap, readPastOverlap } = await import('../web/dossier-fill.mjs');
+  const replies = Array.from({ length: 25 }, (_, i) => message(i + 3, toReader));
+  const stack = { dossier: 'm1', head: message(1), replies: [...replies, message(28), message(29)] };
+  const overlap = addressedOverlap(stack, 28, reader);
+  assert.deepEqual(overlap, replies.map(item => item.id));
+  const history = [message(2), ...replies];
+  const pages = await readPastOverlap(28, overlap, async cursor => {
+    const items = history.filter(item => item.seq < cursor).slice(-12);
+    return { items, next_cursor: items[0].seq === 2 ? null : items[0].seq };
+  }, () => true, () => true);
+  assert.deepEqual(pages.map(({ page }) => page.next_cursor), [16, 4, null]);
+  assert.equal(pages.at(-1).page.items[0].id, 'm2');
+  assert.equal(addressedOverlap(stack, 3, reader), null);
+  assert.equal(addressedOverlap(stack, 28, 'other'), null);
+});

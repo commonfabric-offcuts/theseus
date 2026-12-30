@@ -197,7 +197,8 @@ import { PencilResearch } from './pencil-research.mjs';
 import { newestNew, rowFolded, stackCover, stackName } from './stack-order.mjs';
 import { StackFeed, stackActEnvelope } from './stack-feed.mjs';
 import { CHECK_UNREAD, DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier,
-  readPastOverlap, rememberAddressed, remainingAddressed, rememberUnreadPreviews, resolveUnreadFloor, unreadGap } from './dossier-fill.mjs';
+  addressedOverlap, readPastOverlap, rememberAddressed, remainingAddressed, rememberUnreadPreviews,
+  resolveUnreadFloor, unreadGap } from './dossier-fill.mjs';
 import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault,
   readingSettings, receiveDefault } from './dossier-settings.mjs';
 import { noticeChange, noticeDisabled, noticeRetry, updateNoticeControls } from './notice-actions.mjs';
@@ -5961,7 +5962,7 @@ function feedOf() {
         load: () => run(() => paging.chatFill.earlier(root, () => {
           const before = paging.replies.get(root);
           if (before) return loadDossierMembers(root, before, null, () => paging.replies.get(root) === before,
-            { overlap: paging.addressed?.get(root)?.seen });
+            { overlap: addressedOverlap(stack, before, bootstrap.actor) });
         })),
         loadWaiting: (ids, current) => run(() => loadDossierMembers(root, null, ids, current)),
       };
