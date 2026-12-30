@@ -4937,7 +4937,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       if (size === 'laptop') {
         if (!await inDeck(p)) {
           // In the docked sheet the view menu returns focus to This page. Blur would send ↓ to the outcome behind it.
-          if (!sheet) await p.evaluate("document.activeElement?.blur()");
+          if (sheet) assert.equal(await p.evaluate(`document.activeElement.matches('${notebookDialog} button.notebook-menu')`), true, where + ': This page keeps the keys');
+          else await p.evaluate("document.activeElement?.blur()");
           await p.key('ArrowDown');
         }
         assert.equal(await inDeck(p), true, where + ': the keys are on a card');
@@ -4959,9 +4960,14 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         await p.evaluate(`document.querySelector(${JSON.stringify(picked)}).focus()`);
         await outOfDeck(p);
       };
-      // Left from the docked title enters another pane. Only the sheet's controls belong to this traversal.
-      const skip = sheet ? '.deck-cards, #main, #rail, #things' : '.deck-cards';
-      const { missing, lost, dead, count } = await arrowClosure(p, scope, first, skip, picked);
+      // A docked Notebook is a separate pane and Left can cross to the outcome.
+      // Exercise the sheet's own traversal in the modal, with the page behind it inert.
+      if (sheet) {
+        if (await p.evaluate(`document.querySelector('${notebookDialog}').classList.contains('notebook-docked')`))
+          await p.point(notebookDialog + ' .notebook-sheet-dock');
+        await until(() => p.evaluate(`document.querySelector('${notebookDialog}').matches(':modal')`), where + ': the sheet is modal');
+      }
+      const { missing, lost, dead, count } = await arrowClosure(p, scope, first, '.deck-cards', picked);
       assert.ok(count > 2, `${where}: the page has its controls (${count})`);
       assert.deepEqual(missing, [], `${where}: the arrows reach every control from the cards`);
       assert.deepEqual(lost, [], `${where}: and none loses the focus to the page`);
