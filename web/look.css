@@ -652,10 +652,9 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       --dock-highlight: rgb(255 255 255 / .9);
     }
   }
-  body:has(> .workspace-layout > #things:not([hidden])) { --things-present: yes; }
-  @container workspace style(--things-present: yes) and (not style(--notebook-split: yes)) {
   :root[data-rails]:is([data-look=black], [data-look=paper])
-  body:not([data-topic-knowledge], [data-topic-wiki], [data-people-session="other-person"])
+  body[data-things-present]:not([data-topic-knowledge], [data-topic-wiki], [data-people-session="other-person"],
+                                .notebook-docked, [data-notebook-draft-docked])
   .workspace-layout {
     &::before, &::after {
       content: "";
@@ -711,7 +710,6 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       --things-quiet: var(--dock-heading);
       --ink: var(--dock-ink);
     }
-  }
   }
 }
 

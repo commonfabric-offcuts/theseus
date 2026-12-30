@@ -19,12 +19,10 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
    the drawer available beside the reload notice. */
 @media (max-width: 760px), (pointer: coarse) {
   body:not([data-ready]) #rail > #outcomes-home,
-  .topic-header:not([data-topic-header-layout]) :where(#rail-open, #things-open, #topic-team-link, #new-message) { visibility: hidden; }
-  .topic-header:has(#topic-people[hidden]) :where(#rail-open, #new-message) { visibility:visible; }
-  .workspace-layout:has(#start-reload) { --start-failed: yes; }
-  @container style(--start-failed: yes) {
-    .workspace-layout #rail-open { visibility: visible; }
-  }
+  .topic-header:not([data-topic-header-layout]) :where(#things-open, #topic-team-link, #new-message) { visibility: hidden; }
+  .workspace-layout:has(#start-reload) { --rail-open-visibility: visible; }
+  .topic-header:not([data-topic-header-layout]) :where(#rail-open) { visibility: var(--rail-open-visibility, hidden); }
+  .topic-header:has(#topic-people[hidden]) :where(#rail-open, #new-message) { visibility: visible; }
 }
 /* The rail keeps its scroll from page to page, so the page's notices (a start that failed, with
    Reload this page; an act not settled; why a move stayed) stay pinned at the top of it rather than

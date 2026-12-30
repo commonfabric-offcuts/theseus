@@ -50,6 +50,29 @@ async function traceDossiers(page, act) {
   }
 }
 
+// Exercise the other owner of the Feed's right edge after the trace has
+// stopped. A draft is opened on Knowledge and stays open back on the Feed.
+async function checkDraftSplit(page) {
+  const rail = page.locator('#things');
+  await rail.waitFor();
+  await page.getByRole('tab', { name: /^Knowledge/ }).click();
+  await page.locator('#topic-knowledge .knowledge-add').click();
+  await page.getByRole('menuitem', { name: 'New page', exact: true }).click();
+  const draft = page.locator('.notebook-draft-sheet[open]');
+  await draft.getByRole('textbox', { name: 'Page title' }).waitFor();
+  await page.getByRole('tab', { name: /^Feed/ }).click();
+  await page.locator('body:not([data-topic-knowledge])').waitFor({ state: 'attached' });
+  for (const width of [1280, 1279, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const docked = width === 1280;
+    await page.locator('.notebook-draft-sheet[open]' + (docked ? '.notebook-docked' : ':modal')).waitFor();
+    assert.equal(await rail.isVisible(), !docked, 'the draft replaces the rail only while docked');
+  }
+  await draft.getByRole('button', { name: 'Close, keeping your writing' }).click();
+  await draft.waitFor({ state: 'detached' });
+  await rail.waitFor();
+}
+
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const results = [], pageErrors = [];
@@ -135,6 +158,7 @@ try {
     assert.ok(Math.abs(start.top - finish.top) <= 1, 'the focused card keeps its place');
     assert.deepEqual(after, [target, ...before.filter(id => id !== target)]);
     assert.ok(visited.includes(target), 'the trace records a restyle on the changing dossier');
+    if (width === 1280) await checkDraftSplit(page);
     await page.close();
   }
   assert.deepEqual(pageErrors, []);

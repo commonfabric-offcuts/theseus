@@ -1895,16 +1895,12 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
 .notebook-sheet-title{flex:0 1 auto;min-width:0;margin:0;font-size:1.05rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* The same sheet becomes nonmodal; the existing topic feed keeps scrolling.
    The outline stays at left and the Notebook takes the things rail's space. */
-/* Track the sheet on its owner. A descendant selector after body:has()
-   can make the browser revisit every dossier on unrelated insertions. */
-body{container-name:workspace}
-body:is(.notebook-docked,:has(>.notebook-draft-sheet.notebook-docked[open])){--notebook-split:yes}
+/* Saved pages and new drafts have separate owners. Check their dock state
+   directly, so inserting a reply need not invalidate the whole workspace. */
 @media(min-width:1280px){
   :is(body.notebook-docked>.workspace-layout,body>.workspace-layout:has(~.notebook-draft-sheet.notebook-docked[open])){grid-template-columns:18rem minmax(0,1fr) minmax(0,1fr)}
-  @container workspace style(--notebook-split: yes) {
-    body > .workspace-layout > #things{display:none}
-    body > .workspace-layout > main{--main-inline-padding:1rem;min-width:0;padding-inline:var(--main-inline-padding)}
-  }
+  body:is(.notebook-docked,[data-notebook-draft-docked])>.workspace-layout>#things{display:none}
+  body:is(.notebook-docked,[data-notebook-draft-docked])>.workspace-layout>main{--main-inline-padding:1rem;min-width:0;padding-inline:var(--main-inline-padding)}
   dialog.notebook-sheet-dialog.notebook-docked[open]{border:0;position:fixed;inset:1rem 1rem 1rem auto;margin:0;width:calc((100vw - 18rem)/2 - 1.5rem);max-width:none;height:calc(100dvh - 2rem);max-height:calc(100dvh - 2rem);z-index:21;animation:none}
 }
 .notebook-dossier-picker{flex:none;max-height:35vh;overflow:auto;padding:.5rem 1rem;border-bottom:1px solid var(--line);overscroll-behavior:contain}

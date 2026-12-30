@@ -126,6 +126,18 @@ function railFixture(t) {
   return { ...f, rail, shell, row, begin, ready, counts: () => [loads, subscriptions, unsubscriptions] };
 }
 
+test('2057 the joined panel follows the right rail across in-place moves and an unresolved conversation', t => {
+  const f = railFixture(t);
+  const check = present => {
+    assert.equal(f.rail.host.hidden, !present);
+    assert.equal(f.doc.body.hasAttribute('data-things-present'), present);
+  };
+  f.begin('topic'); f.ready(); check(true);
+  f.begin('workspace'); f.ready(); check(false);
+  f.begin('conversation'); check(true);
+  f.ready(); check(false);
+});
+
 for (const wide of [true, false]) test('879 outcome home never shows or starts its right rail; topics and conversations keep theirs (' + (wide ? 'wide' : 'narrow') + ')', async t => {
   const f = railFixture(t); f.rail.wide.matches = wide;
   f.begin('workspace'); f.ready();
