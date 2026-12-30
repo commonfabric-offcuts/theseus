@@ -50,7 +50,12 @@ def read_pr():
     ]))
 
 def read_merge(merge):
-    return github_commands.read_merge(WT, LIVE, REMOTE, merge)
+    observed = github_commands.read_merge(WT, LIVE, REMOTE, merge)
+    if CAPTURE_PREMERGE:
+        proof = git('show', '-s', '--format=%(trailers:key=Theseus-Premerge,separator=%x1d)', merge)
+        if proof not in {'Theseus-Premerge: ' + digest for digest in prepared_digests}:
+            raise RuntimeError('The merged commit does not bind the saved GitHub records')
+    return observed
 
 def remote_base():
     return github_git(WT, 'ls-remote', REMOTE, 'refs/heads/'+BRANCH).split()[0]
@@ -90,6 +95,27 @@ def require_deploy_resources(receipt):
         reading['chrome'] = deployment.release_check.chrome_path()
     finally:
         save(receipt, reading)
+
+CAPTURE_PREMERGE = KIND == 'judged-first' and SPEC.get('lookahead') is None
+MERGE_BODY = OUT / ('JUDGED-MERGE-BODY.txt' if CAPTURE_PREMERGE else 'MERGE-BODY.txt')
+prepared_digests = set()
+
+
+def save_premerge(records):
+    from landing_path_reading import _atomic_write
+    return github_commands.save_premerge(OUT, original_body, records, _atomic_write)
+
+
+def capture_premerge():
+    # The rehearsal can take minutes. Authenticate again on every merge attempt,
+    # before the existing final resource and board authority checks.
+    records = {}
+    try:
+        deployment.admit(deploy_config, pre, capture=records, **admission_options)
+    except deployment.Refused as error:
+        raise github_commands.CaptureRefused(str(error)) from error
+    prepared_digests.add(save_premerge(records))
+
 
 def before_merge(attempt):
     global pair_offer_message, group_offer
@@ -218,7 +244,13 @@ try:
                 f'Install a release guard supporting {len(ITEMS)}-item ordinary groups '
                 f'(installed guard supports at most {guard_max}) before merging'
             )
+    if 'lookahead' in SPEC and SPEC['lookahead'] is None:
+        raise RuntimeError('A lookahead landing needs its protected archive')
     admission_options = decisions.admission_options(KIND, deployment.admit, JUDGMENT, PR, SPEC.get('lookahead'))
+    if CAPTURE_PREMERGE:
+        import inspect
+        if 'capture' not in inspect.signature(deployment.admit).parameters:
+            raise RuntimeError('Install a deploy guard supporting pre-merge GitHub records before judged preflight')
     # LANDED ON READS (Tony, Nov 23 6:42), item 1182: the installed guard predates live's file classification, under which
     # live's PLANNING_PATHS (aim_next/judgment.py at BASE) are planning inputs, not deploy-tool files, and Core freezes a
     # piece that changes only them as ordinary. The installed guard's guarded list is read through live's rule for this
@@ -286,7 +318,8 @@ try:
     # The pre-merge admission reads the candidate's own commits for their Pipeline trailers; the carry's commits carry
     # none and the merge commit carries them, so the candidate admitted here is the exact merge this landing makes:
     # the carry's tree on live and the carry, with the merge subject and body, built locally and never pushed.
-    (OUT/'PRE-MERGE-MESSAGE.txt').write_text(TITLE+'\n\n'+(OUT/'MERGE-BODY.txt').read_text())
+    original_body = (OUT/'MERGE-BODY.txt').read_text()
+    (OUT/'PRE-MERGE-MESSAGE.txt').write_text(TITLE+'\n\n'+original_body)
     pre=group_resume_merge or git('commit-tree',TREE,'-p',BASE,'-p',SOURCE,'-F',str(OUT/'PRE-MERGE-MESSAGE.txt')).strip()
     save('PRE-MERGE.json',{'candidate':pre,'tree':TREE,'parents':[BASE,SOURCE],'message':str(OUT/'PRE-MERGE-MESSAGE.txt')})
     run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','fetch','--no-tags',str(WT),pre])
@@ -312,7 +345,11 @@ try:
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
         judgment = train.on_commit(github, REPO, JUDGMENT, SOURCE, 'the audited pull request head')
         admission_options['github'] = github
-    admission = deployment.admit(deploy_config, pre, **admission_options)
+    preview = {'capture': {}} if CAPTURE_PREMERGE else {}
+    admission = deployment.admit(deploy_config, pre, **admission_options, **preview)
+    if CAPTURE_PREMERGE and PREFLIGHT:
+        # A standalone preflight also retains its records. Only an actual merge attempt can authorize a digest.
+        save_premerge(preview['capture'])
     if KIND == 'judged-first':
         save('JUDGED-PREFLIGHT.json', {'candidate': pre, 'judgment': judgment,
                                       'admission': admission})
@@ -389,9 +426,9 @@ try:
         try:
             pr=github_commands.merge_pull(
                 ['gh', 'pr', 'merge', str(PR), '--repo', REPO, '--merge', '--match-head-commit', SOURCE,
-                 '--subject', TITLE, '--body-file', str(OUT/'MERGE-BODY.txt')],
+                 '--subject', TITLE, '--body-file', str(MERGE_BODY)],
                 read_pr, number=PR, branch=BRANCH, base=BASE, head=SOURCE, tree=TREE, read_merge=read_merge,
-                before_merge=before_merge,
+                before_merge=before_merge, capture=capture_premerge if CAPTURE_PREMERGE else None,
                 on_retry_refusal=clear_failed_group_merge if GROUP_ORDINARY else None,
             )
         except github_commands.CommandFailed:
