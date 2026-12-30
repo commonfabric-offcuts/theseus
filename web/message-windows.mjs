@@ -2,6 +2,7 @@ import { isDismissOnlyMessage } from './question-state.mjs';
 import { revealCoverDetails } from './cover-sections.mjs';
 import { DossierWindowRecord } from './dossier-window-record.mjs';
 import { cardIn, opened } from './fold.mjs';
+import { paintAwaiting } from './card-reading.mjs';
 import { clearChatReply } from './dossier-chat.mjs';
 import { raiseWindow } from './floating-window.mjs';
 import { glyph } from './glyphs.mjs';
@@ -1067,6 +1068,12 @@ export class MessageWindows {
     const feedHeight = previous?.feedHeight ?? card.getBoundingClientRect().height;
     const feedScroll = previous?.feedScroll ?? card.scrollTop, feedRevision = previous?.feedRevision ?? revisionOf(item);
     this.moving(entry);
+    // A pop-out takes the live node. Restore the Cards waiting row until
+    // the returning node is decorated in its Chat stack again.
+    if (card.dataset.chatAsk) {
+      delete card.dataset.chatAsk;
+      paintAwaiting(card, item);
+    }
     if (card.dataset.chatBubble) clearChatReply(entry);
     if (previous) this.detachCard(item.id);
     else entry.replaceWith(line);

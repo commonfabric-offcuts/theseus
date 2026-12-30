@@ -106,13 +106,13 @@ test('item 674 clipping guard mutant fails before its exact restored control',()
 const quoteMethod=readerSource.match(/^  quoteInto\([^\n]*\) \{\n[\s\S]*?^  \}\n/m)[0];
 for(const state of ['normal','read only','adopting','recovery'])test('item 674 existing Reader '+state+' keeps exact quote destination writing images To whisper and private owner',()=>{
   const draft={body:'Existing writing',quotes:[{source:{kind:'message',id:'older',revision:1},excerpt:'Earlier'}],attachments:[{media_id:'isolated-image'}],addressees:['aim-ux'],whisper:true};
-  const before=structuredClone(draft),editor={draft,adopting:state==='adopting',edit:p=>Object.assign(draft,p)};
+  const before=structuredClone(draft),editor={draft,adopting:state==='adopting',recoveryDiscovery:state==='recovery',edit:p=>Object.assign(draft,p)};
   const reader={mode:'reply',sessions:{reply:editor,note:{body:'Private note'}},writes:()=>state!=='read only',narrow:{matches:true},layout:{mode:'stacked'},
     field:{value:draft.body,scrollHeight:100,focus(){},setSelectionRange(){}},insertText(text){this.field.value+=text;},compose:{fit(){}},disarm(){},keepAbove(){},notice:s=>reader.noticeText=s};
-  const quote=vm.runInNewContext('({'+quoteMethod+'}).quoteInto',{window:{getSelection:()=>({removeAllRanges(){}})},recoveryReadOnly:()=>state==='recovery',quoteSource:(_,revision)=>({kind:'message',id:'selected-reply',revision})});
+  const quote=vm.runInNewContext('({'+quoteMethod+'}).quoteInto',{window:{getSelection:()=>({removeAllRanges(){}})},quoteSource:(_,revision)=>({kind:'message',id:'selected-reply',revision})});
   quote.call(reader,'Amber birds',null,7);
   assert.deepEqual(draft.attachments,before.attachments);assert.deepEqual(draft.addressees,before.addressees);assert.equal(draft.whisper,true);assert.equal(reader.sessions.note.body,'Private note');assert.equal(reader.layout.mode,'stacked');
-  if(state==='normal'){
+  if(state==='normal'||state==='recovery'){
     assert.equal(reader.field.value,'Existing writing\n\n> Amber birds\n\n');
     assert.deepEqual(JSON.parse(JSON.stringify(draft.quotes)),[...before.quotes,{source:{kind:'message',id:'selected-reply',revision:7},excerpt:'Amber birds'}]);
   }else{assert.equal(reader.field.value,before.body);assert.deepEqual(draft,before);}
@@ -137,8 +137,10 @@ test('item 674 original repaint quarantine fails reselect then final source rest
 const swipeSource = readFileSync(new URL('../web/message-fold-swipe.mjs', import.meta.url), 'utf8');
 const swipeMethod = swipeSource.match(/^export function touchSwipe\([^\n]*\) \{\n[\s\S]*?^\}\n/m)[0].replace(/^export /, '');
 function swipeCheck(method) {
-  const bind = vm.runInNewContext(method + '\ntouchSwipe', { ACROSS: 80, VERTICAL: 40, endDrag() {},
-    consumeTail: () => false, commitTouchSwipe() {} });
+  // Keep the real document guard and commit path around both versions of
+  // touchSwipe. This fixture dispatches only to the surface listeners.
+  const script = swipeSource.replace(swipeMethod, () => method).replace(/^import .*;\n/gm, '').replace(/^export /gm, '');
+  const bind = vm.runInNewContext(script + '\ntouchSwipe', { listen() {} });
   for (const selected of [true, false]) {
     const acts = [], listeners = new Map();
     let isCollapsed = true, prevented = false;

@@ -162,7 +162,9 @@ async function check(facts, direct, width, look, scheme) {
       await record('hover');
     }
     for (let i = 0; i < 2; ++i) {
-      await press(words);
+      // Cancel can leave this bubble selected. A second tap would fold it.
+      if (!phone) await words.hover();
+      else if (!await card.evaluate(el => el.classList.contains('lit'))) await press(words);
       await bar.waitFor();
       await record('pressed' + i);
       if (!i) result.folders = await card.evaluate(measure, AGENT_PALETTE);

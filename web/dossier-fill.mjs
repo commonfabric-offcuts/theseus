@@ -6,6 +6,72 @@ export function missingReplies(replies, cursor, count, earlier) {
   return Math.max(0, Math.min(earlier ?? count, count - recent));
 }
 
+export const CHECK_UNREAD = Symbol('check the closed Chat unread boundary');
+
+// The preview can omit any number of new replies, even all of them.
+// Core shares slots across roots and reserves bytes for saved drafts.
+// If the topic totals are accounted for, no further lookup is needed.
+function missingUnread(page, fresh) {
+  const totals = page.counts?.unread_by_author;
+  if (!totals) return true;
+  const remaining = new Map(Object.entries(totals));
+  for (const item of page.items) {
+    if (fresh(item) && remaining.has(item.author_id))
+      remaining.set(item.author_id, remaining.get(item.author_id) - 1);
+  }
+  return [...remaining.values()].some(count => count > 0);
+}
+
+// Share a lazy count read among the visible, closed Chats on this page.
+// The queue starts it after the first card. Keep only IDs, no card bodies.
+export function rememberUnreadPreviews(paging, page, fresh, readCounts) {
+  const needed = missingUnread(page, fresh);
+  let counts;
+  const check = async root => readCounts && (await (counts ??= readCounts())).get(root);
+  const probes = new Map();
+  for (const { root_id: root, message_cursor: cursor } of page.dossiers) {
+    if (!cursor || !paging.replies.has(root)) continue;
+    if (!needed) {
+      paging.unreadFloors?.delete(root);
+      continue;
+    }
+    const oldest = page.unread_dossier_id === root ? page.oldest_unread : null;
+    const probe = { check, oldest, ids: new Set() };
+    probes.set(root, probe);
+    (paging.unreadFloors ??= new Map()).set(root, probe);
+  }
+  for (const item of page.items) probes.get(item.stack_position.root_id)?.ids.add(item.id);
+}
+
+// Once found, keep the opening boundary across pages, even when a
+// waiting Ask joins the contiguous tail or a visible reply becomes read.
+export function unreadGap(paging, root, cursor) {
+  const floor = paging.unreadFloors?.get(root);
+  if (floor?.check) return CHECK_UNREAD;
+  return floor && cursor > floor ? Math.min(12, cursor - floor) : 0;
+}
+
+export async function resolveUnreadFloor(paging, root, current, read, stillNew) {
+  const probe = paging.unreadFloors?.get(root);
+  const valid = () => current() && paging.unreadFloors?.get(root) === probe;
+  if (!probe?.check || !valid()) return false;
+  const count = await probe.check(root);
+  if (!valid()) return false;
+  // A kept dossier may push this root off the list page. Missing is
+  // unknown, never zero. A lone old mark already present needs no walk.
+  const shown = stillNew ? [...probe.ids].filter(stillNew).length : 0;
+  // The reader may settle the preview while the shared count is in flight.
+  // A count of one can now refer to an entirely different, omitted reply.
+  const hint = probe.oldest;
+  const settled = hint && probe.ids.has(hint.id) && stillNew && !stillNew(hint.id);
+  const oldest = count != null && count <= shown ? null :
+    hint && !settled ? hint : await read(paging.topicId, root, valid);
+  if (!valid()) return false;
+  if (oldest && !(count === 1 && probe.ids.has(oldest.id))) paging.unreadFloors.set(root, oldest.seq);
+  else paging.unreadFloors.delete(root);
+  return true;
+}
+
 // A count belongs to the cursor in the same snapshot. Arrivals after that
 // cursor do not change the number of older replies on the server.
 export function rememberEarlier(paging, root, cursor, remaining) {
@@ -34,8 +100,8 @@ export function chatPlace(node, current, scroll) {
 // One queue per topic visit. No scroll listener. A redraw replaces the list
 // of eligible roots, including when the reader switches back to Cards.
 export class DossierFill {
-  constructor(current, candidates, read, failed) {
-    Object.assign(this, { current, candidates, read, failed });
+  constructor(current, candidates, read, failed, fallback) {
+    Object.assign(this, { current, candidates, read, failed, fallback });
     this.active = new Map();
     this.attempts = new Map();
     this.manual = new Set();
@@ -95,24 +161,30 @@ export class DossierFill {
       for (const root of this.attempts.keys()) if (!candidates.has(root)) this.attempts.delete(root);
       for (const [root, job] of this.active) {
         const next = candidates.get(root);
-        if (job.cursor !== next?.cursor || job.limit !== next?.limit) job.stale = true;
+        if (job.cursor !== next?.cursor || job.limit !== next?.limit || job.probe !== next?.probe) job.stale = true;
       }
-      for (const [root, { cursor, limit }] of candidates) {
+      for (const [root, { cursor, limit, probe }] of candidates) {
         if (this.active.size >= 3) break;
         const last = this.attempts.get(root);
-        const same = last?.cursor === cursor && last.limit === limit;
+        const same = last?.cursor === cursor && last.limit === limit && last.probe === probe;
         if (this.active.has(root) || this.manual.has(root) || same && !last.retry) continue;
-        const job = { cursor, limit, retried: same };
+        const job = { cursor, limit, probe, retried: same };
         this.active.set(root, job);
         this.attempts.set(root, job);
         job.done = this.fill(root, job);
       }
     });
   }
+  pending(root, cursor, limit, probe) {
+    const last = this.attempts.get(root);
+    return Boolean(limit) && !(last?.exhausted && last.cursor === cursor && last.limit === limit &&
+      (limit !== CHECK_UNREAD || last.probe === probe));
+  }
   async fill(root, job) {
     const valid = () => this.current() && !job.stale;
+    let result;
     try {
-      const result = await this.read(root, job.cursor, job.limit, valid);
+      result = await this.read(root, job.cursor, job.limit, valid);
       if (result === EVICTED && !job.retried && valid()) job.retry = true;
     } catch (error) {
       // A failed automatic read leaves the existing Earlier control usable.
@@ -121,6 +193,12 @@ export class DossierFill {
       this.active.delete(root);
       if (!this.active.size) this.place = null;
       if (job.stale) this.attempts.delete(root);
+      else if (result !== true && !job.retry && valid()) {
+        // A failed read or a second eviction leaves this particular
+        // window available to open manually. A new size gets a fresh try.
+        job.exhausted = true;
+        this.fallback?.(root);
+      }
       this.changed();
     }
   }

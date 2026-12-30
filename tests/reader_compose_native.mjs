@@ -319,6 +319,56 @@ const NAMING = {
 const namedIn = (p, at) => p.evaluate(s => [...document.querySelector(s).querySelectorAll('[data-name]')].map(el => el.dataset.name), at.named);
 
 async function run() {
+  for (const shape of ['stacked', 'phone']) await check(`item 2150 ${shape}: closing New message twice keeps the page within the viewport`, async () => {
+    const p = await page(shape, 'light', '/?topic=t1', facts, undefined, { reducedMotion: 'reduce' });
+    const field = p.locator('#inline-writing-body');
+    const sheet = p.locator('#new-message-sheet[open]');
+    const samples = [];
+    async function sample(stage, selector) {
+      // Allow the composer to return to the feed and its resize observer to run.
+      await p.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const bounds = await p.evaluate(selector => {
+        const dialog = selector && document.querySelector(selector);
+        const box = dialog?.getBoundingClientRect();
+        return {
+          viewport: innerWidth, scroll: document.documentElement.scrollWidth,
+          fits: !selector || (box.width > 0 && box.left >= 0 && box.right <= innerWidth &&
+            box.top >= 0 && box.bottom <= innerHeight && dialog.scrollWidth <= dialog.clientWidth),
+        };
+      }, selector);
+      samples.push({ stage, ...bounds });
+      await picture(p, '2150-' + stage);
+    }
+    await p.evaluate(() => document.fonts.ready);
+    await sample('before');
+    let draft = '';
+    for (const cycle of [1, 2]) {
+      await pressNewDossier(p);
+      await sheet.waitFor();
+      assert.equal(await field.inputValue(), draft, 'reopening restores the interrupted draft');
+      // The sheet keeps the tallest writing seen while open. Extend the restored
+      // draft to require a fresh measurement on both passes.
+      if (cycle === 1) await field.fill('First');
+      const height = await field.evaluate(node => node.clientHeight);
+      draft = cycle === 1 ? 'First\nSecond\nThird' : draft + '\nFourth\nFifth\nSixth\nSeventh\nEighth';
+      await field.fill(draft);
+      await until(p, h => document.querySelector('#inline-writing-body').clientHeight > h, 'the field grows with the draft', height);
+      await sample('open-' + cycle, '#new-message-sheet');
+      await press(p, '#new-message-close');
+      await sheet.waitFor({ state: 'detached' });
+      await sample('closed-' + cycle);
+      assert.equal(await field.inputValue(), draft, 'closing preserves the exact writing');
+    }
+    if (p.touch) await press(p, '#rail-open');
+    await press(p, 'button.connection-dot');
+    await p.locator('.connection-panel').waitFor();
+    await sample('connection', '.connection-panel');
+    await close(p);
+    const { width } = SHAPES[shape].viewport;
+    assert.deepEqual(samples.filter(s => s.viewport !== width || s.scroll > width || !s.fits), [],
+      'New message and Connection keep the document and dialogs within the viewport');
+  });
+
   await check('item 1736 phone Pencil keeps Design and Send clear of the draft warning', async () => {
     const p = await pencilPage('phone', 'light', '/?topic=t1');
     await pencilOpen(p);
