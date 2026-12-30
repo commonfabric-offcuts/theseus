@@ -21,7 +21,7 @@ function recordTitle() {
   const frames = window.titleFrames = [];
   function sample() {
     const title = document.querySelector('#topic-knowledge .wiki-overview-header > .wiki-page-title');
-    if (title?.getClientRects().length) {
+    if (title?.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
       const body = title.closest('.wiki-page-body');
       const rect = title.getBoundingClientRect(), column = body.getBoundingClientRect();
       const style = getComputedStyle(title);
@@ -31,6 +31,8 @@ function recordTitle() {
         x: rect.x, y: rect.y, height: rect.height, left: column.x, width: column.width,
         opening: body.querySelector('.research-home > [role=status]')?.textContent === 'Opening Research Home…',
       });
+    } else if (frames.length) {
+      frames.push({ hidden: true });
     }
     requestAnimationFrame(sample);
   }
@@ -81,6 +83,7 @@ async function openWiki(origin, width, mode) {
     await shot('settled');
     report.frames = await page.evaluate(() => window.titleFrames);
     report.served = await verifyPencilBuild(page, build);
+    assert.equal(report.frames.findIndex(frame => frame.hidden), -1, 'title disappeared after first paint');
     const last = report.frames.at(-1);
     assert.equal(last.text, research ? 'Harbor Field Guide' : name);
     assert.ok(!last.opening);
