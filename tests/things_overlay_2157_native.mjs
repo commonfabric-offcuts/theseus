@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 import { pngPixels } from './png-bands.mjs';
@@ -60,9 +61,20 @@ try {
         const run = { name };
         report.runs.push(run);
         if (floating) {
-          run.line = await page.evaluate(feedLine);
-          assert.ok(run.line, name + ' has a visible feed line');
-          const red = strip(await capture('feed'), run.line).map(rgb => rgb[0]);
+          // The summary above the feed can arrive after the first message.
+          // Only remeasure if the text moved during the uncovered capture.
+          await page.locator('.wh-clear').first().waitFor();
+          let feed;
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            run.line = await page.evaluate(feedLine);
+            assert.ok(run.line, name + ' has a visible feed line');
+            feed = await capture('feed');
+            run.captures = attempt;
+            const after = await page.evaluate(feedLine);
+            if (isDeepStrictEqual(after, run.line)) break;
+            assert.ok(attempt < 3, name + ' feed line did not settle');
+          }
+          const red = strip(feed, run.line).map(rgb => rgb[0]);
           run.contrast = Math.max(...red) - Math.min(...red);
           assert.ok(run.contrast > 60, name + ' has ink under Things');
           await page.locator('#things-open').click();
