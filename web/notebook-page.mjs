@@ -31,8 +31,7 @@ import { ActorStarChanges, supportsAdmission } from './freshness.mjs';
 const expandedImages = new Set();
 
 // The draft mark's words (docs/notebook-pages.md, "A draft page").
-const DRAFT = { off: 'Mark as a draft: agents see its title and that it is a draft, never its words',
-  on: DRAFT_TIP + '. Press to clear it', note: DRAFT_TIP };
+const draftOff = 'Mark as a draft: agents see its title and that it is a draft, never its words';
 
 function refuseUnavailableWriting(page) {
   if (!page.unavailable) return false;
@@ -143,7 +142,7 @@ export class NotebookPage extends DeckPage {
     this.draftButton=this.node('button','notebook-draft-toggle','Draft');this.draftButton.type='button';this.draftButton.hidden=true;
     this.draftButton.onclick=()=>{this.markDraft(!this.drafted());};
     this.draftNote=this.node('span','notebook-draft-note','Draft');this.draftNote.hidden=true;
-    this.draftNote.setAttribute('aria-description', DRAFT.note);
+    this.draftNote.setAttribute('aria-description', DRAFT_TIP);
     this.draft.append(this.draftButton,this.draftNote);
     this.more=this.node('button','notebook-menu quiet','⋯');this.more.type='button';this.more.disabled=true;
     this.more.dataset.notebookPageId=this.item;this.more.draggable=true;
@@ -852,7 +851,7 @@ export class NotebookPage extends DeckPage {
     const on=this.drafted(), writer=Boolean(this.writing?.base)&&!this.readOnly;
     this.draftButton.hidden=!writer; this.draftNote.hidden=writer||!on||!this.writing?.base;
     this.draftButton.setAttribute('aria-pressed',String(on));
-    this.draftButton.setAttribute('aria-description', on ? DRAFT.on : DRAFT.off);
+    this.draftButton.setAttribute('aria-description', on ? DRAFT_TIP + '. Press to clear it' : draftOff);
     this.host.classList.toggle('notebook-drafted',on);
     // The cards' asks come and go with the mark.
     if(this.paintedDraft!==undefined&&this.paintedDraft!==on)this.paint();

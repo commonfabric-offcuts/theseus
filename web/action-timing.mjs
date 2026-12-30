@@ -1,3 +1,5 @@
+import { startupAppChunks } from './startup-chunks.mjs';
+
 // Own-action observations. No ambient "last action", writing, or awaited report.
 const copy = value => structuredClone(value);
 const realTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
@@ -604,7 +606,14 @@ function startupTiming(timing, build, end) {
     return { transfer_bytes: bytes(item?.transferSize), encoded_bytes: bytes(item?.encodedBodySize),
       response_end_ms: finish(item) };
   };
-  const app = chunk('app.mjs'), startup_app = chunk('startup-app.mjs');
+  const app = chunk('app.mjs');
+  const parts = startupAppChunks.map(chunk);
+  // Missing measurements are unknown, even if the other parts hit cache.
+  const total = key => parts.some(part => part[key] === null) ? null :
+    bytes(parts.reduce((sum, part) => sum + part[key], 0));
+  const ends = parts.map(part => part.response_end_ms);
+  const startup_app = { transfer_bytes: total('transfer_bytes'), encoded_bytes: total('encoded_bytes'),
+    response_end_ms: ends.includes(null) ? null : Math.max(...ends) };
   const marks = [app.response_end_ms, startup_app.response_end_ms];
   for (const url of timing.dependencies) {
     if (url.startsWith(dir.href)) marks.push(finish(entry(url)));

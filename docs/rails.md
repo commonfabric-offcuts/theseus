@@ -981,15 +981,18 @@ move to another build is a load.
   checks can proceed. The local and people listeners insert the current session
   token before applying gzip for clients that accept it. The response varies
   by `Accept-Encoding`, stays `no-store` and keeps the same script hashes.
-- The startup archive groups the page's static imports into a shared module
-  and keeps each original module URL available with the same exports. The
-  server checks the source hash and module names against `web/` and limits
+- The startup archive keeps `app.mjs` and `look.mjs` as separate entries.
+  Each original module URL keeps its exports. Twelve frequently edited app
+  dependencies share `startup-app-hot.mjs`. The rest use `startup-app-0.mjs`
+  through `startup-app-7.mjs`, chosen by hashing the path relative to `web/`.
+  Modules that need one another during initialization share a path for this
+  choice. Test each chunk as the first import when adding such dependencies.
+  The server checks the source hash and module names against `web/` and limits
   the expanded archive to 16 MiB. A missing, stale, malformed or oversized
-  archive falls back to the source modules. After
-  changing a module, run `npm ci` and `npm run build` in `tools/web-bundle`
-  to refresh the archive. The landing test checks the digest and uses the
-  Python loader to verify that the server can serve `startup-app.mjs` at
-  the build's stamped address. It reports expanded bytes and the module count.
+  archive falls back to the source modules. After changing a module, run
+  `npm ci` and `npm run build` in `tools/web-bundle` to refresh the archive.
+  The landing test checks the digest, verifies all nine chunks at the build's
+  stamped addresses and reports expanded bytes and the module count.
 - Pencil Search assembles its scope controls and results layout the first
   time Search opens. The Knowledge tab and Pencil Search fact cards load
   their module on demand. Leaving either surface or choosing another fact

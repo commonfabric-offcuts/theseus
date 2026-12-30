@@ -13,9 +13,9 @@ from aim_next import web_build  # noqa: E402
 
 if __name__ == "__main__":
     build = web_build.load(ROOT / "web")
-    entry = "startup-app.mjs"
+    prefix = "/b/%s/" % build.stamp
     print(json.dumps({
         "limit": web_build.STARTUP_ARCHIVE_LIMIT,
         "modules": len(build.startup_modules),
-        "served": entry in build.startup_modules and bool(build.asset("/b/%s/%s" % (build.stamp, entry))),
+        "served": all(build.asset(prefix + name) for name in web_build.STARTUP_APP_CHUNKS),
     }))

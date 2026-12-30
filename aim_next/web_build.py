@@ -52,7 +52,8 @@ PREFIX = "/b/"
 BOOT = "boot.js"
 BOOT_TAG = b'<script src="/boot.js"></script>'
 STARTUP_ARCHIVE = "startup-modules.json.gz"
-STARTUP_CHUNKS = frozenset(("startup-app.mjs", "startup-look.mjs"))
+STARTUP_APP_CHUNKS = frozenset("startup-app-%s.mjs" % key for key in ("hot", *range(8)))
+STARTUP_CHUNKS = STARTUP_APP_CHUNKS | {"startup-look.mjs", "startup-app.mjs"}
 STARTUP_ARCHIVE_LIMIT = 16 * 1024 * 1024  # Expanded JSON bytes, including all module facades.
 
 
@@ -168,7 +169,12 @@ def _startup_modules(root, files):
         return {}
     modules = packed["files"]
     names = set(modules)
-    if source.keys() - names or names - source.keys() - STARTUP_CHUNKS:
+    chunks = names - source.keys()
+    if source.keys() - names or chunks - STARTUP_CHUNKS:
+        return {}
+    # Accept older single-bundle archives, but never serve a partial or mixed split.
+    split = chunks & STARTUP_APP_CHUNKS
+    if split and (split != STARTUP_APP_CHUNKS or "startup-app.mjs" in chunks):
         return {}
     try:
         return {name: code.encode("utf-8") for name, code in modules.items()}

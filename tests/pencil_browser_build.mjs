@@ -11,7 +11,8 @@ import json
 import sys
 from aim_next.web_build import load
 build = load("web")
-names = set(sys.argv[1:]) | {"app.mjs"} | ({"startup-app.mjs"} & build.startup_modules.keys())
+chunks = {name for name in build.startup_modules if name.startswith("startup-app")}
+names = set(sys.argv[1:]) | {"app.mjs"} | chunks
 prefix = "/b/" + build.stamp + "/"
 print(json.dumps({prefix + name: sha256(build.asset(prefix + name)).hexdigest() for name in sorted(names)}))
 `, ...files], { encoding: 'utf8' }));

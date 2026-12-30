@@ -240,12 +240,32 @@ class WebBuildTests(unittest.TestCase):
 
     def test_repository_startup_bundle_matches_its_sources(self):
         build = web_build.load(REPO_WEB)
-        self.assertIn("startup-app.mjs", build.startup_modules,
-                      "The server rejected the repository bundle. Check the expanded size and source digest.")
-        self.assertTrue(build.asset("/b/%s/startup-app.mjs" % build.stamp))
+        chunks = {"startup-app-hot.mjs"} | {"startup-app-%s.mjs" % n for n in range(8)}
+        self.assertEqual({name for name in build.startup_modules if name.startswith("startup-app")}, chunks)
+        prefix = "/b/%s/" % build.stamp
         preloads = re.findall(rb'<link rel="modulepreload" href="([^"]+)">', build.index)
-        self.assertIn(("/b/%s/startup-app.mjs" % build.stamp).encode(), preloads)
-        self.assertLess(len(preloads), 8)
+        for name in chunks:
+            self.assertTrue(build.asset(prefix + name))
+        self.assertCountEqual(preloads, [(prefix + name).encode() for name in chunks])
+
+    def test_partial_or_unknown_split_archive_falls_back_to_sources(self):
+        raw = web_build.load(self.web)
+        source = {name: data for name, data in raw.files.items() if name.endswith(".mjs")}
+        digest = hashlib.sha256()
+        web_build._hash_files(digest, source)
+        files = {name: data.decode() for name, data in source.items()}
+        files.update({"startup-app-%s.mjs" % key: "export {};" for key in [*range(8), "hot"]})
+
+        def load(modules):
+            packed = {"version": 1, "source": digest.hexdigest(), "files": modules}
+            (self.web / web_build.STARTUP_ARCHIVE).write_bytes(gzip.compress(json.dumps(packed).encode()))
+            return web_build.load(self.web).startup_modules
+
+        self.assertTrue(load(files))
+        self.assertFalse(load({**files, "startup-app-8.mjs": ""}))
+        self.assertFalse(load({**files, "startup-app.mjs": ""}))
+        del files["startup-app-4.mjs"]
+        self.assertFalse(load(files))
 
     def test_lazy_index_and_gzip_skip_work_at_load_and_cache_each_result(self):
         (self.web / "large.mjs").write_text("export const text = '" + "Workshop " * 400 + "';\n")
@@ -349,17 +369,17 @@ class WebBuildTests(unittest.TestCase):
             build = web_build.load(REPO_WEB)
             self.assertEqual(preloads.call_count, 0)
             self.assertEqual(compress.call_count, 0)
-            self.assertIn("startup-app.mjs", build.startup_modules)
+            self.assertIn("startup-app-hot.mjs", build.startup_modules)
             first = build.index
             self.assertIsNotNone(first)
             self.assertEqual(build.index, first)
             self.assertEqual(preloads.call_count, 1)
-            self.assertIn(("/b/%s/startup-app.mjs" % build.stamp).encode(), first)
+            self.assertIn(("/b/%s/startup-app-hot.mjs" % build.stamp).encode(), first)
             mine = "/b/%s/" % build.stamp
-            startup_gz = build.gzip_asset(mine + "startup-app.mjs")
+            startup_gz = build.gzip_asset(mine + "startup-app-hot.mjs")
             self.assertIsNotNone(startup_gz)
-            self.assertEqual(gzip.decompress(startup_gz), build.startup_modules["startup-app.mjs"])
-            self.assertEqual(build.gzip_asset(mine + "startup-app.mjs"), startup_gz)
+            self.assertEqual(gzip.decompress(startup_gz), build.startup_modules["startup-app-hot.mjs"])
+            self.assertEqual(build.gzip_asset(mine + "startup-app-hot.mjs"), startup_gz)
             self.assertEqual(compress.call_count, 1)
             raw_gz = build.gzip_asset("/app.mjs")
             self.assertIsNotNone(raw_gz)

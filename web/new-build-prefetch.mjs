@@ -1,3 +1,5 @@
+import { startupAppChunks } from './startup-chunks.mjs';
+
 // Warm only the immutable startup assets of the build named by the server.
 const buildStamp = /^[0-9a-f]{20}$/;
 const startup = 'link[rel="stylesheet"][href], link[rel="modulepreload"][href], script[type="module"][src]';
@@ -64,7 +66,7 @@ export function prefetchNewBuild(doc, win, fetcher = (...args) => globalThis.fet
     if (!buildStamp.test(build) || (outcomes.has(build) && outcomes.get(build) !== 'skipped')) return;
     if (!eligible()) { outcomes.set(build, 'skipped'); return; }
     outcomes.set(build, 'pending');
-    const chunks = new Set(['app.mjs', 'startup-app.mjs'].map(file => '/b/' + build + '/' + file));
+    const chunks = new Set(['app.mjs', ...startupAppChunks].map(file => '/b/' + build + '/' + file));
     const controller = new AbortController();
     const stop = outcome => {
       if (outcomes.get(build) === 'pending') outcomes.set(build, outcome);
