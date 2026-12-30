@@ -578,59 +578,210 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
   }
 
   await check('reading item 738 applied source controls: lost pending, forbidden visible label, undersized target and missing keyboard stop each fail the actual assertion, exact restore', async () => {
-    const topic = 'refresh738-mutants', ids = await setup(topic);
-    const r = await control({ method: 'stack_act', kind: 'stack.cover_refresh', sender: facts.actor, message_id: ids.root, args: {}, operation_id: topic + '-request' });
-    assert.equal(r.status, 'committed');
-    const sourceEntryControl = async (p, where, phase) => {
-      const held = await keepWriting(p, 'phone', 'reader');
-      await writingComparison(p, 'phone', 'reader', topic + '-' + phase);
-      assert.equal(await p.evaluate(`document.activeElement===document.querySelector('#source-body')`), true, 'native source tap owns entry focus');
-      await assertWriting(p, 'reader', held, 'source entry keeps exact writing and To before navigation');
-      await activate(p, 'phone', where + ' ' + CONTROL, true, true);
-      await until(() => p.evaluate(`document.querySelector('#source-body').textContent.includes('Please rewrite this dossier')`), 'source entry activates the actual request link');
-      await closeReader(p, 'phone');
-      await show(p, 'phone', topic, ids, 'reader');
-      await assertWriting(p, 'reader', held, 'source-entry request navigation and return keep exact writing and To');
-    };
-    for (const phase of ['lost-pending', 'visible-text', 'small-target', 'keyboard-target', ...(engine === 'webkit' ? ['reader-tab-boundary', 'reader-source-entry'] : [])]) {
-      await source(phase, topic, async receipt => {
-        let p;
-        try {
-          p = await open(topic + '-' + phase, 'phone', topic, ids.root, GATE);
-          const where = await show(p, 'phone', topic, ids, ['keyboard-target', 'reader-tab-boundary', 'reader-source-entry'].includes(phase) ? 'reader' : 'sheet');
-          assert.equal(await p.evaluate(`document.querySelector('script[type="module"][src]').src.includes('/b/${receipt.stamp}/')`), true);
-          if (phase === 'reader-source-entry') {
-            await assert.rejects(sourceEntryControl(p, where, phase), error => error.code === 'ERR_ASSERTION' && error.actual === false && error.expected === true && error.message.startsWith('native source Shift-Tab enters previous eligible cover control'), 'only the delivered native source-entry assertion kills this mutant; no source expectation or timeout counts');
-            observations.push({ name: 'item 738 killed native keyboard mutant', phase });
-            return;
-          }
-          if (['keyboard-target', 'reader-tab-boundary'].includes(phase)) {
-            await assert.rejects(activate(p, 'phone', where + ' ' + CONTROL, true), /native Tab reaches refresh/, 'source removing the real stop or Reader boundary must fail native key access');
-            observations.push({ name: 'item 738 killed native keyboard mutant', phase });
-            return;
-          }
-          const state = await look(p, where);
-          assert.throws(() => phase === 'small-target' ? geometry(state, 'phone') : pendingShape(state), { name: 'AssertionError' }, 'applied source mutant must fail the real native assertion');
-          await capture(p, topic + '-' + phase);
-          observations.push({ name: 'item 738 killed native mutant', phase, state });
-        } finally { if (p) await p.close(); }
-      });
-      if (phase === 'reader-source-entry') {
-        let restored;
-        try {
-          restored = await open(topic + '-source-entry-restored', 'phone', topic, ids.root, GATE);
-          const where = await show(restored, 'phone', topic, ids, 'reader');
-          await sourceEntryControl(restored, where, 'source-entry-restored');
-          observations.push({ name: 'item 738 restored native source entry', phase });
-        } finally { if (restored) await restored.close(); }
+    // A new request has pending dots but no link. Only an old message-backed
+    // request can exercise native keyboard navigation to the published Ask.
+    const seedRequest = async (topic, legacy) => {
+      const ids = await setup(topic), operation_id = topic + '-request';
+      const r = await control({ method: legacy ? 'item_738_legacy' : 'stack_act', kind: 'stack.cover_refresh',
+        sender: facts.actor, message_id: ids.root, args: {}, operation_id });
+      assert.equal(r.status, 'committed');
+      assert.equal(r.recorded, true);
+      assert.equal(r.result.coalesced, false);
+      const { refresh, cover_revision, root_id } = await read(ids.root);
+      assert.deepEqual(refresh, r.result.refresh);
+      assert.equal(root_id, ids.root);
+      assert.equal(refresh.operation_id, operation_id);
+      assert.equal(refresh.observed_revision, cover_revision);
+      assert.equal(refresh.state, 'pending');
+      assert.equal(refresh.by, facts.actor);
+      assert.equal(refresh.recipient, 'aim-core');
+      observations.push({ name: 'item 738 mutation request', topic, refresh });
+      if (!legacy) {
+        assert.match(refresh.request_id, /^rq-[0-9a-f]{32}$/);
+        assert.equal(refresh.request_message_id, undefined);
+        assert.equal(refresh.root_id, ids.root);
+        return { topic, ids, refresh };
       }
+      assert.equal(refresh.request_id, undefined);
+      const message = refresh.request_message_id;
+      assert.match(message, /^m-[0-9a-f]{32}$/);
+      const source_ref = { kind: 'message', id: message };
+      const request = await view('source', { source_ref });
+      assert.deepEqual(request.source_ref, source_ref);
+      assert.equal(request.topic_id, topic);
+      assert.equal(request.reply_to, ids.root);
+      assert.equal(request.author, facts.actor);
+      assert.equal(request.intent, 'ask');
+      assert.deepEqual(request.addressees, [refresh.recipient]);
+      assert.ok(request.body.startsWith("Please rewrite this dossier's cover") && request.body.includes(ids.root));
+      return { topic, ids, refresh, body: request.body, href: '?' + new URLSearchParams({ topic, message }) };
+    };
+    const current = await seedRequest('refresh738-mutants', false);
+    const legacy = await seedRequest('refresh738-legacy', true);
+
+    const tapOn = async (p, selector) => { await centre(p, selector); await press(p, 'phone', selector); };
+    const painted = (p, selector) => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`);
+    // Open Deep dive on the sheet first. Reader shares that preference, so
+    // its summary can keep native focus when it reveals the same footer.
+    const reveal = async (p, root) => {
+      const where = scope('sheet', root), toggle = where + ' > .cover-deep-row > .cover-deep-toggle';
+      const state = () => p.evaluate(`(()=>{
+        const button=document.querySelector(${JSON.stringify(toggle)}), sheet=button?.closest('.dossier-cover');
+        const body=sheet?.querySelector('.cover-footer .cover-refresh-glyph')?.closest('.cover-deep-body');
+        return body && {id:body.id,hidden:body.hidden,controls:button.getAttribute('aria-controls'),expanded:button.getAttribute('aria-expanded')};
+      })()`);
+      const before = await until(state, 'the refresh footer belongs to this Deep dive');
+      assert.ok(before.id && before.id === before.controls);
+      assert.equal(before.expanded, String(!before.hidden));
+      if (before.hidden) await tapOn(p, toggle);
+      await until(async () => {
+        const now = await state();
+        return now?.expanded === 'true' && !now.hidden && now.controls === now.id && painted(p, where + ' ' + CONTROL);
+      }, 'native Deep dive reveals the actual footer');
+      return where;
+    };
+    const readerWords = p => p.evaluate(`import('/message-format.mjs').then(({drawnText}) => {
+      const host=document.querySelector('#reader[open] #source-body');
+      return host?.querySelector(':scope > [data-start]') ? drawnText(host) : null;
+    })`);
+    const showAnswer = async (p, ids) => {
+      await exposeReply(p, 'phone', ids.root);
+      const folded = card(ids.answer) + ' > .message-folded > .folded-words';
+      if (await painted(p, folded)) await tapOn(p, folded);
+      const preview = card(ids.answer) + ' > .message-preview', editor = '#reply-' + ids.answer + '-writing-body';
+      await until(() => painted(p, preview), 'seeded answer visible');
+      if (!await painted(p, editor)) {
+        await tapOn(p, preview);
+        await until(() => painted(p, editor), 'first tap opens this answer’s reply');
+      }
+      await tapOn(p, preview);
+      await until(async () => (await readerWords(p))?.endsWith('The lake opens in May; the road report is linked.'), 'Reader on the actual answer');
+    };
+
+    const failure = (prefix, actual = false, expected = true) => error =>
+      error.code === 'ERR_ASSERTION' && error.actual === actual && error.expected === expected && error.message.startsWith(prefix);
+    const visual = (state, mutant) => {
+      const shape = () => {
+        assert.equal(state.tag, 'SPAN', 'typed request stays pending');
+        assert.equal(state.pending, 'true');
+        assert.equal(state.dots, 3);
+        assert.deepEqual(state.animation, Array(3).fill(state.reduced ? 'none' : 'item-waiting'));
+      };
+      const label = () => assert.equal(state.status, '', 'no visible pending label');
+      assert.equal(state.href, null);
+      if (mutant === 'lost-pending') {
+        assert.deepEqual([state.pending, state.dots, state.svg], ['false', 0, 'refresh']);
+        assert.throws(shape, failure('typed request stays pending', 'BUTTON', 'SPAN'));
+      } else shape();
+      if (mutant === 'visible-text') assert.throws(label, failure('no visible pending label', 'Awaiting new cover', ''));
+      else label();
+      if (mutant === 'small-target') {
+        assert.deepEqual([state.box.width, state.box.height], [1, 1]);
+        assert.throws(() => geometry(state, 'phone'), failure('target width (targetTolerancePx738=1)'));
+      } else geometry(state, 'phone');
+    };
+
+    const keyboard = async (p, phase, mutant, name) => {
+      const entry = phase === 'reader-source-entry', where = scope('reader', legacy.ids.root);
+      const selector = where + ' ' + CONTROL;
+      await showAnswer(p, legacy.ids);
+      const focused = id => p.evaluate(`document.activeElement.id===${JSON.stringify(id)}`);
+      if (entry) {
+        await tapOn(p, '#reader-cover-line');
+      } else {
+        // With the cover still closed, the preceding stop is its summary.
+        // Establish that exact starting point even on touch WebKit.
+        if (!await focused('source-body')) await tapOn(p, '#source-body > [data-start]:not(.md-quote)');
+        assert.ok(await focused('source-body'));
+        await p.key('Tab', 8);
+        assert.ok(await focused('reader-cover-line'));
+        await p.key('Enter');
+      }
+      await until(() => painted(p, selector), 'expanded Reader shows the same Deep dive footer');
+      const state = await look(p, where);
+      pendingShape(state);
+      geometry(state, 'phone');
+      assert.equal(state.href, legacy.href);
+      const tabIndex = await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).tabIndex`);
+      assert.equal(tabIndex, mutant === 'keyboard-target' ? -1 : 0);
+      let held;
+      if (entry) {
+        held = await keepWriting(p, 'phone', 'reader');
+        await writingComparison(p, 'phone', 'reader', name);
+        await assertWriting(p, 'reader', held, 'source entry keeps exact writing and To before navigation');
+      }
+      assert.ok(await focused(entry ? 'source-body' : 'reader-cover-line'), 'native gesture owns the expected starting focus');
+      const start = observations.length;
+      const navigation = activate(p, 'phone', selector, true, entry);
+      if (mutant) {
+        await assert.rejects(navigation, failure(entry ? 'native source Shift-Tab enters previous eligible cover control' : 'native Tab reaches refresh: '));
+      } else await navigation;
+      const seen = observations.slice(start).find(row => row.name === 'item 738 native keyboard');
+      const first = seen.receipt.keys.find(key => key.key === 'Tab');
+      assert.equal(first?.trusted, true);
+      assert.equal(first.shift, entry);
+      assert.equal(first.target, entry ? 'ARTICLE#source-body' : 'SUMMARY#reader-cover-line');
+      if (mutant === 'reader-tab-boundary') {
+        assert.equal(first.prevented, false);
+        assert.equal(seen.trace[0].after.id, 'reader-cover-line');
+        assert.ok(seen.trace.some(step => step.plainTab), 'also tried native plain Tab on the stalled summary');
+      }
+      if (mutant) return;
+      const pressed = observations.slice(start).find(row => row.name === 'item 738 native key activation');
+      assert.ok(pressed.receipt.keys.some(key => key.key === 'Enter' && key.trusted && key.target === 'A#'));
+      await until(async () => (await readerWords(p)) === legacy.body, 'the actual published request opens in Reader');
+      if (entry) {
+        await closeReader(p, 'phone');
+        await showAnswer(p, legacy.ids);
+        await assertWriting(p, 'reader', held, 'source-entry request navigation and return keep exact writing and To');
+      }
+    };
+
+    const candidate = await control({ method: 'item_738_runtime', phase: 'restored' });
+    assert.equal(candidate.restored, true);
+    assert.deepEqual(candidate.hashes, candidate.candidate_hashes);
+    for (const phase of ['lost-pending', 'visible-text', 'small-target', 'keyboard-target', ...(engine === 'webkit' ? ['reader-tab-boundary', 'reader-source-entry'] : [])]) {
+      const isKey = ['keyboard-target', 'reader-tab-boundary', 'reader-source-entry'].includes(phase);
+      const { topic, ids, refresh } = isKey ? legacy : current;
+      const run = async (receipt, expectedPhase) => {
+        assert.equal(receipt.phase, expectedPhase);
+        assert.equal(receipt.restored, expectedPhase === 'restored');
+        const mutant = expectedPhase === phase ? phase : null;
+        const name = `${topic}-${phase}-${receipt.phase}`;
+        assert.deepEqual(receipt.candidate_hashes, candidate.hashes);
+        const changed = Object.keys(candidate.hashes).filter(path => receipt.hashes[path] !== candidate.hashes[path]);
+        assert.deepEqual(changed, mutant ? [phase.startsWith('reader-') ? 'reader.mjs' : 'cover-refresh.mjs'] : []);
+        assert.deepEqual(Object.keys(receipt.hashes).sort(), Object.keys(candidate.hashes).sort());
+        const p = await open(name, 'phone', topic, ids.root, GATE);
+        try {
+          assert.ok(await p.evaluate(`document.querySelector('script[type="module"][src]').src.includes('/b/${receipt.stamp}/')`));
+          const where = await reveal(p, ids.root);
+          if (isKey) await keyboard(p, phase, mutant, name);
+          else {
+            await centre(p, where + ' ' + CONTROL);
+            // Even the lost-pending mutant must have received this request.
+            const when = await until(() => p.evaluate(`(()=>{
+              const sheet=document.querySelector(${JSON.stringify(where)}), line=sheet?.querySelector('.refresh-request-line');
+              const time=line?.querySelector('time'), target=sheet?.querySelector('.cover-footer .cover-refresh');
+              return time?.getClientRects().length && line.dataset.coverRefresh === target?.dataset.coverRefresh && time.dataset.ms;
+            })()`), 'the actual typed request reached this footer');
+            assert.equal(when, String(refresh.at_ms));
+            const state = await look(p, where);
+            visual(state, mutant);
+            observations.push({ name: 'item 738 visual control', phase, build: receipt.phase, state });
+            if (mutant) await capture(p, name);
+          }
+          assert.deepEqual(await p.evaluate('window.coverSends'), []);
+          assert.deepEqual((await read(ids.root)).refresh, refresh);
+          assert.deepEqual(p.errors, []);
+          observations.push({ name: 'item 738 applied source control', phase, build: receipt.phase, stamp: receipt.stamp });
+        } finally { await p.close(); }
+      };
+      // Compare like with like. Both temporary builds use the public source
+      // graph. Finally repeat on the exact restored candidate, compiled or raw.
+      await source('control', phase, receipt => run(receipt, 'control'));
+      await source(phase, phase, receipt => run(receipt, phase));
+      await run(candidate, 'restored');
     }
-    let p;
-    try {
-      p = await open(topic + '-restored', 'phone', topic, ids.root, GATE);
-      const where = await show(p, 'phone', topic, ids, 'reader'); pendingShape(await look(p, where)); geometry(await look(p, where), 'phone');
-      await activate(p, 'phone', where + ' ' + CONTROL, true);
-      await until(() => p.evaluate(`document.querySelector('#source-body').textContent.includes('Please rewrite this dossier')`), 'exact source restore restores actual keyboard access to request');
-    } finally { if (p) await p.close(); }
   });
 }
