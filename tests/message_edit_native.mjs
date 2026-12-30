@@ -1967,7 +1967,10 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   // afresh on the build the server serves, or says it could not open the page, with Reload; it never stays blank.
   // Each document this page loads counts itself (sessionStorage.loads), so a load the boot asked for is counted, and
   // counts its reads of the build (window.buildReads), answered or not: a read that got no answer leaves no resource entry in WebKit.
-  const LOADS = `(()=>{try{sessionStorage.loads=String(Number(sessionStorage.loads||0)+1)}catch(e){}
+  // A changed module invalidates the startup archive. Keep the whole unbundled
+  // graph in the timing buffer so onOneBuild can check every preload after reload.
+  const LOADS = `(()=>{performance.setResourceTimingBufferSize(4000);
+    try{sessionStorage.loads=String(Number(sessionStorage.loads||0)+1)}catch(e){}
     window.buildReads=0;const f=window.fetch;window.fetch=function(input,init){if(new URL(String(input instanceof Request?input.url:input),location.href).pathname==='/api/build')window.buildReads++;return f.call(this,input,init)}})()`;
   const loads = p => p.evaluate('Number(sessionStorage.loads)');
   // What the document loaded: its modules' addresses, whether it read the build, and what its status line says.
