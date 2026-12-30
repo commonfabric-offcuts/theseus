@@ -562,9 +562,11 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     // Open, Close and Draft use the ordinary command notice instead.
     const writer = kind === 'message.edit';
     const checkLine = text => p.evaluate(`(() => {
-      const host = document.querySelector('#reader:modal') ? '#reader-updates' : '#page-notices';
-      return [...document.querySelectorAll(host+' > .command-check')].some(line =>
-        line.getClientRects().length && line.firstChild.textContent.trim() === ${JSON.stringify('Couldn’t confirm ' + action + '. ' + text)});
+      const host = document.querySelector(document.querySelector('#reader:modal') ? '#reader-updates' : '#page-notices');
+      const prefix = ${JSON.stringify('Couldn’t confirm ' + action + '. ')};
+      const lines = [...document.querySelectorAll('.command-check')].filter(line => line.textContent.startsWith(prefix));
+      return lines.length === 1 && lines[0].parentElement === host && lines[0].getClientRects().length > 0 &&
+        lines[0].firstChild.textContent.trim() === prefix + ${JSON.stringify(text)};
     })()`);
     const held = () => until(() => p.evaluate('typeof window.releaseEditRead === "function"'), kind + ' receipt read held');
     await held();
@@ -1219,8 +1221,8 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     assert.equal(holder, first.sent.args.holder);
     assert.deepEqual(await agentItem(topic, ids.mine), { withheld: false, body: 'My own words, as I sent them.' });
     const row = await deviceRow(p, ids.mine);
-    assert.deepEqual({ holder: row?.holder, closing: row?.closing, value: row?.value }, { holder, closing: operation, value: undefined },
-      'the device keeps only the holder and the close\'s operation');
+    assert.deepEqual(row, { v: 1, binding: await bindingOf(ids.mine), holder, closing: operation },
+      'the device keeps the close identity without cancelled writing or a pending Save');
     // The next Edit sends the kept close first; busy, nothing opens and the row stays.
     let sent = (await sessionOf(p)).length;
     await arm(p, 'message.edit_close', 4);
@@ -1461,7 +1463,11 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     assert.equal(newer.sent.expected.session_revision, first.answer.result.session_revision);
     await committed(newer);
     assert.equal(newer.answer.result.session_revision, first.answer.result.session_revision + 1);
-    await until(async () => (await deviceRow(p, ids.mine))?.kept === newer.sent.args.body, 'Core and device agree on the later words');
+    await until(async () => (await deviceRow(p, ids.mine))?.kept === newer.sent.args.body, 'the later draft reached the device');
+    const saved = await deviceRow(p, ids.mine);
+    assert.deepEqual([saved.value, saved.kept, saved.holder, saved.session_revision],
+      [newer.sent.args.body, newer.sent.args.body, local.holder, newer.answer.result.session_revision],
+      'the device retains the later words and their confirmed revision together');
     // Slow: Save waits only for the draft save out.
     await arm(p, 'message.edit_draft');
     await p.evaluate(`window.faultOf['message.edit_draft'] = 'hold'`);
