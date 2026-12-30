@@ -83,8 +83,10 @@ with a flat or rising remaining page count, starts a wait. A decrease from
 the previous successful step ends the continuous wait. After a restart, time
 spent re-copying pages still counts toward the cumulative limit until fewer
 pages remain than on any previous pass. Each interval counts only once.
-SQLite callbacks enforce these limits. The stream checks its deadline after
-each write and sync. A completed copy needs no further
+SQLite callbacks enforce these limits. The stream counts from before the
+first index clone and checks after staging, capture, each write and sync.
+A running system call must return before its deadline can be checked.
+A completed copy needs no further
 contention retries, but the online deadline still applies on the final step.
 
 For a WAL source, all three paths read the commit identity in one read

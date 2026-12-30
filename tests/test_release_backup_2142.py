@@ -225,3 +225,24 @@ class ReleaseBackup(unittest.TestCase):
         self.assertGreater(observations[0], 0)
         self.assertFalse(self.target.parent.exists())
         self.check_cleanup()
+
+    def test_first_index_clone_counts_toward_the_online_deadline(self):
+        from aim_next import backup_clone
+        index = backup_clone._index
+        elapsed = 0.
+
+        def slow_first(path, dest):
+            nonlocal elapsed
+            result = index(path, dest)
+            if dest.name == 'before':
+                elapsed += backup.SQLITE_COPY_TIMEOUT_SECONDS + 1
+            return result
+
+        with mock.patch.object(backup.time, 'perf_counter', side_effect=lambda: elapsed), \
+                mock.patch.object(backup_clone, '_index', slow_first), \
+                mock.patch.object(backup_clone, 'capture', side_effect=AssertionError('already over budget')):
+            error = self.fx.refused(lambda: self.fx.backup(release_copy=True, bounded_copy=True), 'DATABASE_BUSY')
+        self.assertTrue(error.retryable)
+        self.assertEqual(error.evidence['copy_seconds'], elapsed)
+        self.assertFalse(self.target.parent.exists())
+        self.check_cleanup()

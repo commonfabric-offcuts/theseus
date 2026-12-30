@@ -265,11 +265,14 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
         with authority.shared() as fence, blob_lock(authority):
             with io.connection(path, code='ORIGINAL_UNAVAILABLE', require_delete=False, policy='live') as source:
                 eligible = release_copy and source.execute('PRAGMA main.journal_mode').fetchone() == ('wal',)
-                with backup_clone.staging(path, eligible) as stage, timings.phase('copy'):
+                if eligible:
+                    progress.started = time.perf_counter()
+                with timings.phase('copy'), backup_clone.staging(path, eligible) as stage:
+                    if eligible:
+                        progress.tick()
                     with _pin_wal_snapshot(source) as pinned:
                         private = None
                         if stage and pinned is not None:
-                            progress.started = time.perf_counter()
                             private = backup_clone.capture(path, stage)
                             progress.tick()
                         if private is None:
