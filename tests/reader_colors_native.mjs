@@ -25,13 +25,27 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
         return {background:c.backgroundColor,color:c.color,border:c.borderColor,outline:c.outlineStyle,stacked,shadow:c.boxShadow,
           edge:stacked?(c.boxShadow.match(/rgba?\\([^)]*\\)/)||[c.borderColor])[0]:c.borderColor}})()`);
       const own=`#messages [data-id="${facts.sources[1].id}"]`;
-      const readOwn = async () => {
+      const readOwn = async ({ touch = false } = {}) => {
         const card = `#messages .message-card[data-id="${facts.sources[1].id}"]`;
         await p.unfold(own);
         const press = async selector => {
           await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`), 'visible ' + selector);
           await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);
-          await p.point(selector);
+          if (!touch) {
+            await p.point(selector);
+            return;
+          }
+          // A mouse moving onto the phone cue can move the card under the
+          // pointer. Tap the visible control as a finger does on this page.
+          const point = await until(() => p.evaluate(`(() => {
+            const button = document.querySelector(${JSON.stringify(selector)});
+            const box = button?.getBoundingClientRect();
+            if (!box?.width || !box.height) return null;
+            const x = box.left + box.width / 2, y = box.top + box.height / 2;
+            return button.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+          })()`), 'the phone tap hits ' + selector);
+          await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+          await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         };
         if (await p.evaluate(`document.querySelector(${JSON.stringify(card)})?.dataset.folded === 'true'`)) {
           await press(card + ' > .message-folded > .folded-words');
@@ -304,7 +318,7 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       expect((await style(own)).background==='rgb(0, 0, 0)'&&(await style(other)).background!=='rgb(0, 0, 0)',theme+': phone cards distinguish authors');
       assert.equal(await p.evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'phone cards do not overflow horizontally');
       await shot(p,'reading-colors-'+theme+'-phone-cards');
-      await readOwn();
+      await readOwn({ touch: true });
       expect((await style('.reading-pane')).background===neutral[theme],theme+': phone Reader keeps the neutral page for the person\'s own message');
       // The laptop steps above usually leave an unsent copy of this reply on this
       // device (unless its idle save went through before the page moved on).
