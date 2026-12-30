@@ -30,7 +30,7 @@ function model(s=source) {
  const document={activeElement:null,documentElement:{scrollHeight:5000},body:{},querySelectorAll:()=>nodes.filter(e=>!e.hidden),addEventListener:(k,f)=>listen('document',k,f),removeEventListener:(k,f)=>unlisten('document',k,f),caretPositionFromPoint:()=>null};
  list.ownerDocument=document;document.defaultView=win;
  const Observer=class {constructor(cb){this.cb=cb;this.observed=new Set();this.disconnected=false;observers.push(this)}observe(n){this.observed.add(n)}unobserve(n){this.observed.delete(n)}disconnect(){this.observed.clear();this.disconnected=true}takeRecords(){return []}};
- const context=vm.createContext({windowReadSerial:0,listAccessEpoch:0,singleDossier:null,keepPendingSendPlace,restorePendingSendPlace:()=>assert.fail('canonical reading fixture has no local submission'),window:win,document,innerWidth:600,innerHeight:800,Node:{DOCUMENT_POSITION_FOLLOWING:4,TEXT_NODE:3},inline:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,entries:()=>nodes,drawn:(l,id)=>nodes.some(n=>n.dataset.id===id&&!n.hidden),typingField:()=>false,views:{messages:new Map()},bootstrap:{actor:'viewer'},messageEntries:new Map(),topic:{id:'isolated-topic'},stackState:()=>({stacks:[]}),cardIn:e=>e,reveal:()=>{},button:(text,activate)=>({activate,style:{},setAttribute:()=>{}}),$:id=>({messages:list,main,'new-message-sheet':home})[id],opened:e=>e,ResizeObserver:Observer,MutationObserver:Observer,requestAnimationFrame:f=>{frames.set(++serial,f);return serial},cancelAnimationFrame:id=>frames.delete(id)});
+ const context=vm.createContext({isolatedChatReply:null,windowReadSerial:0,listAccessEpoch:0,singleDossier:null,keepPendingSendPlace,restorePendingSendPlace:()=>assert.fail('canonical reading fixture has no local submission'),window:win,document,innerWidth:600,innerHeight:800,Node:{DOCUMENT_POSITION_FOLLOWING:4,TEXT_NODE:3},inline:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,entries:()=>nodes,drawn:(l,id)=>nodes.some(n=>n.dataset.id===id&&!n.hidden),typingField:()=>false,views:{messages:new Map()},bootstrap:{actor:'viewer'},messageEntries:new Map(),topic:{id:'isolated-topic'},stackState:()=>({stacks:[]}),cardIn:e=>e,reveal:()=>{},button:(text,activate)=>({activate,style:{},setAttribute:()=>{}}),$:id=>({messages:list,main,'new-message-sheet':home})[id],opened:e=>e,ResizeObserver:Observer,MutationObserver:Observer,requestAnimationFrame:f=>{frames.set(++serial,f);return serial},cancelAnimationFrame:id=>frames.delete(id)});
  context.revisionOf=item=>item.revision??1;
  Object.assign(context,{trackInteractionLayout:()=>({rebase(){},settle(){},stop(){}}),observeFlowChildren:()=>()=>{}});
  Object.assign(context,{preparedDossierOf,captureInteraction,interactionTarget,queueMicrotask,menu:null,topicAgents:null,messageWindows:null,stackFeed:null,clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){}});
@@ -402,7 +402,37 @@ test('item 785 timestamped trace captures scroll/read/render and unchanged lexic
  assert.equal(events.find(e=>e.event==='read answer').ids[0],'arrival');
  assert.doesNotMatch(JSON.stringify(trace),/headers|Authorization|token|requestId/);
  for(let i=0;i<TRACE_LIMIT785+10;i++)win.__trace785.record('bounded');assert.equal(win.__trace785.read().events.length,TRACE_LIMIT785);assert.ok(win.__trace785.read().dropped>0);
- const calls=[];await installTrace785({send:async(method,args)=>{calls.push({method,args});return {breakpointId:'owned'}}});assert.equal(calls.filter(c=>c.method==='Debugger.setBreakpointByUrl').length,6);
+});
+test('item 785 binds all Chromium probes to the stamped module even when bundling moves the targets',async t=>{
+ const origin='http://127.0.0.1:7850',build='abc123',appUrl=origin+'/b/'+build+'/app.mjs';
+ const calls=[],page={send:async(method,args)=>{calls.push({method,args});return {breakpointId:'owned'}}};
+ let served='// bundled entry\n\n'+source;
+ t.mock.method(globalThis,'fetch',async url=>{
+  if(String(url)===origin+'/api/build')return Response.json({build});
+  assert.equal(String(url),appUrl);
+  return new Response(served,{status:served===null?404:200});
+ });
+ const trace=await installTrace785(page,origin);
+ assert.equal(trace.appSha256,sha(served));
+ assert.equal(trace.appUrl,appUrl);
+ const breaks=calls.filter(c=>c.method==='Debugger.setBreakpointByUrl');
+ assert.equal(breaks.length,6);
+ const lines=served.split('\n');
+ for(const [i,{args}] of breaks.entries()){
+  assert.equal(args.url,appUrl);
+  assert.equal(lines[args.lineNumber],trace.bindings[i].target);
+  assert.equal(args.lineNumber,trace.bindings[i].lineNumber);
+ }
+ const target=trace.bindings.find(b=>b.event==='restore after scroll').target;
+ calls.length=0;
+ for(const invalid of [source.replace(target,''),source+'\n'+target]){
+  served=invalid;
+  await assert.rejects(installTrace785(page,origin),/unique unchanged source probe restore after scroll/);
+  assert.deepEqual(calls,[],'no breakpoints on missing or ambiguous targets');
+ }
+ served=null;
+ await assert.rejects(installTrace785(page,origin),/module returned HTTP 404/);
+ assert.deepEqual(calls,[],'no raw source fallback on a missing module');
 });
 test('item 785 applied trace projection fault fails exact source diagnostic oracle and restores bytes',()=>{
  const original=sourceProbes785(source).find(p=>p.event==='capture').condition,dir=mkdtempSync(join(tmpdir(),'reading785-trace-')),path=join(dir,'condition.js');

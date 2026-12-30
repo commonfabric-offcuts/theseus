@@ -1,5 +1,6 @@
 import { seedMessage, seedAsk } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { teamBarChecks } from './team_bar_native.mjs';
 
 // Whispers in the real browser against the real server (docs/whispers.md):
@@ -355,12 +356,72 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     assert.deepEqual(p.errors, []);
   });
 
-  // Item 307: a whisper replying to an ask to the reader, sent to the agent that asked, answers it as a reply in the
-  // topic would: the topic's row stops saying "Waiting on you" on the open page. A whisper that replies to no ask
-  // leaves it lit. Each width has its own ask and answer, at a laptop's and a phone's three narrowest widths, and the
-  // row and the writing are shot in light and in dark.
-  const row = '#topics .nav-item[data-topic-id="t1"]';
-  const rowMark = p => quiet(p, `(m=>m?{text:m.textContent,state:m.dataset.state,mine:m.classList.contains('mine')}:null)(document.querySelector(${JSON.stringify(row + ' .topic-state')}))`);
+  // Item 307: the selected topic's Ask badge and unread pip have separate
+  // destinations. An unrelated unread reply can keep a badge after the Ask clears.
+  const row = '#outline .ol-outcome[data-workspace-id="w1"] a.nav-item[data-topic-id="t1"][aria-current="page"]';
+  const drawer = async (p, width, open) => {
+    if (!width) return;
+    const shown = () => visible(p, '#rail.open');
+    if (await shown() !== open) {
+      const button = open ? '#rail-open' : '#rail-close';
+      await until(() => visible(p, button), 'the drawer control is visible');
+      await center(p, button);
+      await p.point(button);
+    }
+    await until(async () => await shown() === open, open ? 'the phone drawer opens' : 'the phone drawer closes');
+  };
+  const railMarks = p => p.evaluate(`(() => {
+    const links = document.querySelectorAll(${JSON.stringify(row)});
+    const shown = e => {
+      const r = e.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+        r.left >= -0.5 && r.right <= innerWidth + 0.5 && r.top >= 0 && r.bottom <= innerHeight;
+    };
+    const link = links[0];
+    if (links.length !== 1 || link.closest('[hidden],[inert]') || !shown(link)) return null;
+    const marks = selector => [...link.querySelectorAll(':scope > ' + selector)];
+    return {
+      waiting: link.hasAttribute('data-cover-waiting'), href: link.dataset.href,
+      badges: marks(':is(.rail-need,.rail-reply)').map(b => ({
+        visible: shown(b), role: b.getAttribute('role'), text: b.textContent, label: b.getAttribute('aria-label'),
+        lands: b.dataset.lands ?? null, ask: b.classList.contains('rail-need')
+      })),
+      pips: marks('.rail-pip').map(b => ({ visible: shown(b), hidden: b.getAttribute('aria-hidden'), lands: b.dataset.lands ?? null })),
+      words: marks('.rail-pip + .sr-only').map(e => e.textContent)
+    };
+  })()`);
+  const checkRail = async (p, width, ask, waiting) => {
+    await drawer(p, width, true);
+    await until(() => visible(p, row), 'the selected t1 row is drawn in w1');
+    await center(p, row);
+    const mine = (await view('topic', { topic_id: 't1' })).topic.asks.filter(a => a.actor_id === facts.actor);
+    assert.deepEqual(mine.map(a => a.message_id), waiting ? [ask] : [], 'the exact Ask waits only until the private answer');
+    // The open page can mark messages read while the outline catches up.
+    let seen, expected;
+    const matches = async () => {
+      const item = (await view('workspace_topics', { workspace_id: 'w1' })).items.find(t => t.id === 't1');
+      const { unread, addressed, wait_counts, rail_badges: { asks, replies } } = item;
+      assert.deepEqual([wait_counts.questions, wait_counts.to_accept, asks], [Number(waiting), 0, Number(waiting)]);
+      assert.ok([unread, addressed, replies].every(n => Number.isSafeInteger(n) && n >= 0));
+      const replyWords = replies && `${replies} ${replies === 1 ? 'reply' : 'replies'} to you`;
+      const label = [asks && '1 Ask waiting on you', replyWords].filter(Boolean).join(' · ');
+      const unreadWords = `, ${unread} unread` + (addressed ? `, ${addressed} sent to you by name` : '');
+      expected = {
+        waiting,
+        badges: asks || replies ? [{ visible: true, role: 'img', text: asks ? 'Ask' : String(replies),
+          label, lands: asks ? 'waiting' : 'reply', ask: waiting }] : [],
+        pips: asks || replies || unread ? [{ visible: true, hidden: 'true', lands: unread ? 'unread' : null }] : [],
+        words: unread ? [unreadWords] : []
+      };
+      seen = await railMarks(p);
+      const destinations = unread ? ['?topic=t1&at=unread'] : waiting ?
+        ['?topic=t1&at=waiting', `?topic=t1&message=${ask}&land=waiting`] : ['?topic=t1'];
+      return seen && destinations.includes(seen.href) && isDeepStrictEqual(seen, { ...expected, href: seen.href });
+    };
+    try { await until(matches, 'the selected row shows the reader’s Ask, reply and unread counts'); }
+    catch (error) { throw new Error(`${error.message}. Expected ${JSON.stringify(expected)}, saw ${JSON.stringify(seen)}`, { cause: error }); }
+    return seen;
+  };
   const schemeShot = async (p, name) => {
     for (const scheme of ['light', 'dark']) {
       await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
@@ -373,19 +434,29 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     const where = width ? `${width}px` : 'laptop';
     await check(`whispers a whisper replying to an ask ends Waiting on you and one replying to nothing does not, at ${where}`, async () => {
       const words = `Can we ship on the fourth (${where})?`;
+      // Keep an independent unread destination through the final answer.
+      if (width === 320) {
+        const reminder = await seedMessage(control, { method: 'agent_message', operation_id: 'whispers-reminder',
+          source: 'topic', body: 'Save this for later.', read: true });
+        await control({ method: 'mark', operation_id: 'whispers-reminder-mark', message_ids: [reminder.result.message_id], marked: true });
+      }
       const asked = await seedAsk(control, { operation_id: `whispers-ask-${where}`, body: words }, facts.actor, ['Yes', 'No']);
       const ask = asked.result.message_id;
       const p = await page(`whispers-ask-${where}`, null, true);
       if (width) await p.send('Emulation.setDeviceMetricsOverride', { width, height: 760, deviceScaleFactor: 2, mobile: true });
-      const lit = await until(async () => { const m = await rowMark(p); return m?.state === 'waiting' && m; }, 'the row waits on the reader');
-      assert.equal(lit.mine, true); assert.match(lit.text, /^Waiting on you/);
+      await checkRail(p, width, ask, true);
+      await drawer(p, width, false);
       // A whisper to the agent that asked, replying to nothing, answers no ask: once its card is drawn the row still waits.
-      const aside = await personWhispers(`whispers-aside-${where}`, `Unrelated: who has the copy (${where})?`);
+      // Without an explicit topic source the fixture replies to the first message.
+      const aside = (await control({ method: 'agent_message', operation_id: `whispers-aside-${where}`, sender: 'person',
+        source: 'topic', body: `Unrelated: who has the copy (${where})?`, addressees: [agent], whisper: true })).result.message_id;
       await until(async () => (await cardShown(p, aside))?.whisper, 'the whisper replying to nothing is drawn');
-      assert.equal((await rowMark(p))?.state, 'waiting', 'a whisper replying to no ask leaves the row waiting');
-      assert.ok((await view('topic', { topic_id: 't1' })).topic.asks.some(a => a.actor_id === facts.actor && a.message_id === ask), 'and the ask waiting');
+      const unrelated = await view('source', { source_ref: { kind: 'message', id: aside } });
+      assert.deepEqual([unrelated.whisper, unrelated.private_to, unrelated.reply_to ?? null], [true, agent, null]);
+      await checkRail(p, width, ask, true);
       await schemeShot(p, `whispers-ask-waiting-${where}`);
       // The reader replies to the ask in the Reader and chooses Whisper.
+      await drawer(p, width, false);
       await openCard(p, ask, words);
       await replace(p, 'The fourth works.');
       if ((await choice(p)).whisper === 'disabled') await addressTo(p, agent);
@@ -393,14 +464,15 @@ export async function whispersChecks({ check, page, until, control, view, facts,
       assert.match(await line(p), new RegExp(`^Only you and ${agent} will see this\\.`));
       if (width) assert.equal(await p.evaluate('document.scrollingElement.scrollWidth <= innerWidth'), true, 'nothing scrolls sideways');
       await schemeShot(p, `whispers-ask-reply-${where}`);
-      const answer = await sent(p, 0);
+      const answer = await sent(p);
       const source = await view('source', { source_ref: { kind: 'message', id: answer } });
       assert.deepEqual([source.whisper, source.private_to, source.reply_to], [true, agent, ask], 'a whisper replying to the ask');
-      await until(async () => (await rowMark(p)) === null, 'the row stops waiting on the reader once the whisper answers');
-      assert.deepEqual((await view('topic', { topic_id: 't1' })).topic.asks.filter(a => a.actor_id === facts.actor), [], 'the ask stops waiting on them');
-      assert.equal((await view('attention', {})).waiting_on_me, 0, 'Waiting on you goes out');
       await closeReader(p);
+      const answered = await checkRail(p, width, ask, false);
+      if (width === 320) assert.equal(answered.pips[0]?.lands, 'unread', 'the unrelated reminder still has its unread pip');
+      assert.equal((await view('attention', {})).waiting_on_me, 0, 'Waiting on you goes out');
       await schemeShot(p, `whispers-ask-answered-${where}`);
+      await drawer(p, width, false);
       assert.deepEqual(p.errors, []);
     });
   }

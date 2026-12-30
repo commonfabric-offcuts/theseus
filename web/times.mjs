@@ -133,6 +133,7 @@ export function watchDays({ doc, win, repaint = () => repaintTimes(doc), timers 
 //   day                     "5:10 AM", "yesterday", "Tuesday", "Nov 3"
 //   dayShort                "5:10 AM", "yesterday", "Tue", "Nov 3"
 //   editDay                 "today", "yesterday", "Tue", "Nov 3", "Nov 3, 2025"
+//   chatBreak               "Today 9:41 AM", "Yesterday 4:10 PM", "Dec 27, 4:10 PM"
 //   part   talk in the hour "this morning", "this afternoon", "this evening", "yesterday", else as day
 //   commaSince, dayAt       as since and day, but today's time with "at"
 // A year other than this one is added ("Nov 3, 2025").
@@ -141,6 +142,10 @@ export function spokenTime(ms, form, now = clock.now()) {
   const days = Math.round((dayStart(now) - dayStart(ms)) / 86400000);
   const sameYear = when.getFullYear() === new Date(now).getFullYear();
   const date = when.toLocaleDateString('en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+  if (form === 'chatBreak') {
+    const day = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : `${date},`;
+    return `${day} ${clockWords}`;
+  }
   const weekday = when.toLocaleDateString('en-US', { weekday: 'long' }), weekdayShort = when.toLocaleDateString('en-US', { weekday: 'short' });
   const kind = days === 0 ? 'today' : days === 1 ? 'yesterday' : days >= 2 && days <= 6 ? 'week' : 'older';
   if (form === 'editDay') {

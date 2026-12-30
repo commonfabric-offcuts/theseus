@@ -98,6 +98,12 @@ async function check(width, look, strip) {
       class: el.className, href: el.getAttribute('href'), stored: el.dataset.href, native: !!el.closest(':any-link'),
       role: el.getAttribute('role'), tabIndex: el.tabIndex, focused: document.activeElement === el
     }));
+    const tabKey = engine === 'webkit' ? 'Alt+Tab' : 'Tab';
+    const focusBefore = row => row.evaluate(el => {
+      const stops = [...document.querySelectorAll('input, button, a, [tabindex], summary')].filter(
+        row => row.tabIndex >= 0 && !row.disabled && row.offsetWidth && !row.closest('[inert]'));
+      stops[stops.indexOf(el) - 1].focus();
+    });
     report.rows = [];
     const preview = async row => {
       // KeyTree measures asynchronously inserted stars after paint, then
@@ -172,12 +178,7 @@ async function check(width, look, strip) {
       assert.equal(await entry.count(), 1);
       await page.bringToFront();
       // Enter from the preceding tab stop, as a keyboard user would.
-      const tabKey = engine === 'webkit' ? 'Alt+Tab' : 'Tab';
-      await entry.evaluate(el => {
-        const stops = [...document.querySelectorAll('input, button, a, [tabindex], summary')].filter(
-          row => row.tabIndex >= 0 && !row.disabled && row.offsetWidth && !row.closest('[inert]'));
-        stops[stops.indexOf(el) - 1].focus();
-      });
+      await focusBefore(entry);
       // The disclosure button has its own Tab stop (902), outside the
       // roving set of treeitems. Enter that set once, then use arrows.
       report.beforeTab = await page.evaluate(() => document.activeElement.className);
@@ -261,9 +262,21 @@ async function check(width, look, strip) {
     await jordan.evaluate(el => { window.jordan = el; });
     if (phone) await press(jordan);
     else {
-      await jordan.focus();
-      assert.ok((await inspect(jordan)).focused);
-      assert.equal((await inspect(jordan)).native, false);
+      // A pointer gesture can leave DOM focus without a ring. Reach this
+      // standalone People link using the keyboard, including WebKit's full Tab.
+      await focusBefore(jordan);
+      assert.equal((await inspect(jordan)).focused, false);
+      await page.keyboard.press(tabKey);
+      report.peopleFocus = await inspect(jordan);
+      assert.ok(report.peopleFocus.focused, 'Tab reaches the People link');
+      report.peopleRing = await jordan.evaluate(el => {
+        const style = getComputedStyle(el);
+        return el === document.activeElement && el.matches(':focus-visible') &&
+          style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+      });
+      assert.ok(report.peopleRing, 'keyboard focus draws the People link ring');
+      assert.equal(report.peopleFocus.native, false);
+      await shot('people-ring');
       await page.keyboard.press('Enter');
     }
     const compose = page.locator('.person-message:enabled').filter({ hasText: 'Jordan' });
@@ -275,8 +288,9 @@ async function check(width, look, strip) {
     assert.equal(await tab('messages').getAttribute('aria-selected'), 'true');
     assert.equal((await fixture.control({ method: 'people' })).third.dm_topic_id, null);
     await press(compose);
-    await openSheet();
-    const sheet = page.locator('#new-message-sheet[open]');
+    const sheet = page.locator('#messages .dm-dock #inline-composer');
+    await sheet.locator('#inline-writing-body[placeholder="Message Jordan"]:focus').waitFor();
+    assert.equal(await page.locator('#new-message-sheet[open]').count(), 0);
     await sheet.locator('#inline-writing-body').fill('Garden notes');
     const sent = page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' && r.request().postDataJSON().kind === 'message.send');
     await press(sheet.locator('#inline-send:enabled'));

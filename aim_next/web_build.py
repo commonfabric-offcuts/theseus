@@ -47,6 +47,7 @@ COMPRESSIBLE = MODULES | {".css", ".svg"}
 ENTRY = b'<script type="module" src="/app.mjs"></script>'
 MODULE_TAG = re.compile(rb'(<script type="module" src=")(/[^"?#]+\.(?:js|mjs))("></script>)')
 PREFIX = "/b/"
+CONTENT_PREFIX = "/c/"
 # The page's boot, which index.html names as a script before its stylesheets, and which is written there inline: an
 # inline script after a stylesheet would hold the page's parsing until that stylesheet came.
 BOOT = "boot.js"
@@ -179,6 +180,17 @@ def _startup_modules(root, files):
 _UNBUILT = object()
 
 
+def _content_modules(files: Dict[str, bytes]) -> Dict[str, str]:
+    """Map only the current snapshot's exact module paths back to their served names."""
+    paths = {}
+    for name, data in files.items():
+        suffix = Path(name).suffix
+        if suffix in MODULES:
+            digest = hashlib.sha256(data).hexdigest()[:12]
+            paths[f"{CONTENT_PREFIX}{name[:-len(suffix)]}.{digest}{suffix}"] = name
+    return paths
+
+
 def _compress_one(name: str, data: bytes) -> Optional[bytes]:
     if Path(name).suffix in COMPRESSIBLE:
         packed = gzip.compress(data, compresslevel=5, mtime=0)
@@ -194,6 +206,7 @@ class Build:
     # The hashes of the page's inline scripts (the boot, the import map) for its Content-Security-Policy; none without an entry.
     script_hashes: Tuple[str, ...] = field(default=())
     startup_modules: Dict[str, bytes] = field(default_factory=dict)
+    content_modules: Dict[str, str] = field(default_factory=dict, repr=False)
     # index.html with its entry under the build and the import map before it; computed lazily from the immutable startup snapshot.
     _index_value: Optional[bytes] = field(default=None, repr=False, compare=False)
     _index_builder: Optional[Callable[[], bytes]] = field(default=None, repr=False, compare=False)
@@ -213,9 +226,12 @@ class Build:
                     self._index_cache.append(self._index_builder())
         return self._index_cache[0]
 
+    def immutable(self, path: str) -> bool:
+        return path.startswith(PREFIX + self.stamp + "/") or path in self.content_modules
+
     def asset(self, path: str, query: str = "") -> Optional[bytes]:
         name = self.asset_name(path, query)
-        if path.startswith(PREFIX) and name in self.startup_modules:
+        if name in self.startup_modules and self.immutable(path):
             return self.startup_modules[name]
         return self.index if name == "index.html" else self.files.get(name)
 
@@ -223,7 +239,7 @@ class Build:
         name = self.asset_name(path, query)
         if name is None:
             return None
-        if path.startswith(PREFIX) and name in self.startup_modules:
+        if name in self.startup_modules and self.immutable(path):
             cache, source = self._gzip_startup_modules, self.startup_modules
         elif name in self.files:
             cache, source = self._gzip_files, self.files
@@ -243,6 +259,7 @@ class Build:
         """The file for a request's path and query, or None for a refused address.
 
         /b/<stamp>/<name> is this build's file when the stamp is this build's.
+        /c/<stem>.<digest>.<ext> names the bytes served under that stamp.
         A path with no build is a file as it stands, for a document that is not
         a page (a check's own document, a person's console); a module asked for
         with a query is a run of a page already open (app.mjs?place=N), and
@@ -250,6 +267,8 @@ class Build:
         builds were stamped loads afresh rather than run this build's code
         beside its own modules.
         """
+        if path.startswith(CONTENT_PREFIX):
+            return self.content_modules.get(path)
         if path.startswith(PREFIX):
             stamp, _, name = path[len(PREFIX):].partition("/")
             if stamp != self.stamp or not name or name == "index.html":
@@ -283,6 +302,9 @@ def load(web_root) -> Build:
         _hash_files(digest, startup)
     stamp = digest.hexdigest()[:20]
     index, script_hashes = files.get("index.html"), ()
+    # The archive can replace a source module or add a chunk. Content URLs
+    # and preload hints must both describe the bytes the stamped path serves.
+    module_sources = {**files, **startup}
     index_builder = None
     if index is not None and ENTRY in index:
         if index.count(ENTRY) != 1:
@@ -303,7 +325,6 @@ def load(web_root) -> Build:
         script_hashes = tuple("sha256-" + base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii") for script in (boot, text))
         raw_index = index
         entries = tuple(tag[2].decode("utf-8") for tag in module_tags)
-        module_sources = {**files, **startup}
 
         def build_index() -> bytes:
             hints = modulepreloads(module_sources, stamp, entries)
@@ -323,4 +344,5 @@ def load(web_root) -> Build:
         index = None
         index_builder = build_index
     return Build(stamp=stamp, files=files, script_hashes=script_hashes, startup_modules=startup,
+                 content_modules=_content_modules(module_sources),
                  _index_value=index, _index_builder=index_builder)
