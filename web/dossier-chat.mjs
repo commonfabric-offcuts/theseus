@@ -4,9 +4,12 @@ import { parseBlocks } from './message-format.mjs';
 import { cardIn, chatFold } from './fold.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { messageWriter } from './message-attribution.mjs';
+import { glyph } from './glyphs.mjs';
+import { messagePinned } from './stack-order.mjs';
 
 const parsed = new WeakMap();
 const surfaces = new WeakMap();
+const pins = new WeakMap();
 const plain = blocks => blocks.every(block => block.kind === 'paragraph' ||
   (block.kind === 'quote' && block.blocks && plain(block.blocks)));
 
@@ -19,6 +22,17 @@ export function bubbleReply(item) {
   const short = Array.from(item.body).length <= 600 && plain(parseBlocks(item.body));
   parsed.set(item, { body: item.body, short });
   return short;
+}
+
+// A pin has its own copy even when the feed hasn't loaded that page.
+// Prefer a newer view choice over the one stored with the copy.
+export function chatPinTarget(item, entry, savedLevels) {
+  const position = item?.stack_position;
+  if (!position?.root_id || item.id === position.root_id) return false;
+  if (cardIn(entry)?.dataset.chatBubble) return true;
+  const saved = savedLevels.get(position.root_id);
+  const view = !saved || position.level_revision > saved.revision ? position.view : saved.view;
+  return view === 'chat' && bubbleReply(item);
 }
 
 // The owner decides the side. A change of owner or credited writer needs
@@ -92,9 +106,32 @@ function eligible(entry, item, state) {
     cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item);
 }
 
-function decorate(entry, item, run, nameOf, root) {
+function paintPin(card, pinned) {
+  let label = pins.get(card);
+  if (!pinned) {
+    if (label) {
+      label.remove();
+      pins.delete(card);
+      delete card.dataset.chatPinned;
+    }
+    return;
+  }
+  const author = card.querySelector(':scope > .message-author');
+  if (!author) return;
+  if (!label) {
+    label = card.ownerDocument.createElement('span');
+    label.className = 'chat-pin';
+    label.append(glyph('pin', card.ownerDocument, 16), 'Pinned ·');
+    pins.set(card, label);
+    card.dataset.chatPinned = '';
+  }
+  if (!author.contains(label)) author.append(label);
+}
+
+function decorate(entry, item, run, nameOf, root, messagePins) {
   const card = cardIn(entry);
   if (!run && !card.dataset.chatBubble) return;
+  paintPin(card, run && messagePinned(item, messagePins));
   // The row and its words stay in place. A grid layer behind the content
   // supplies a tight box for the fill and the toolbar's one geometry read.
   let surface = surfaces.get(card);
@@ -137,5 +174,5 @@ export function paintChatReplies(entries, { state, messages, nameOf }, active, r
     items.push(eligible(entry, shown, state) ? shown : null);
   }
   const runs = chatRuns(items, state.viewer);
-  for (let i = 0; i < rows.length; i++) if (rows[i]) decorate(rows[i], items[i], runs[i], nameOf, root);
+  for (let i = 0; i < rows.length; i++) if (rows[i]) decorate(rows[i], items[i], runs[i], nameOf, root, state.messagePins);
 }

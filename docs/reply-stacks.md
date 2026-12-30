@@ -28,6 +28,13 @@ label without a thumbnail. Notes between agents keep their outline and
 dim initials. Tap or click the folded bubble to open the reply in place.
 The same saved fold appears as an ordinary folded row in Cards.
 
+Your star sits on the corner of its Chat bubble, even in the middle
+of a run. Starred replies stay open. A topic pin puts the board’s pin
+and “Pinned ·” above that reply. Open the pin in the strip and tap its
+message to jump to the bubble. The Open in topic link works by keyboard
+as well. Selecting text or following a link in the copy keeps its usual
+meaning.
+
 The clear space from one dossier's folder edge to the next dossier's tab is
 3.5 rem (56 px at the default text size) in the desktop and phone feed.
 

@@ -1,12 +1,60 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bubbleReply, chatItem, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
+import { bubbleReply, chatItem, chatPinTarget, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
 import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from '../web/dossier-fill.mjs';
 import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault, readingSettings, receiveDefault, settingsRequest } from '../web/dossier-settings.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
 import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { laterActs } from '../web/stack-order.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+
+test('2118 only live message pins label Chat bubbles, including the middle of a run', () => {
+  const doc = miniDocument();
+  const items = ['one', 'two', 'three'].map(id => ({ id, author_id: 'me', body: id, stack_position: { root_id: 'root' } }));
+  const cards = items.map(({ id }) => {
+    const card = doc.createElement('article');
+    card.ownerDocument = doc;
+    card.dataset.id = id;
+    card.append(Object.assign(doc.createElement('header'), { className: 'message-author' }));
+    return card;
+  });
+  const state = { viewer: 'me', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set(),
+    messagePins: new Map([['one', 'old-root'], ['two', 'root']]) };
+  const draw = (active = true) => paintChatReplies(cards, { state, messages: new Map(items.map(m => [m.id, m])) }, active, 'root');
+  const pin = () => cards[1].querySelector('.chat-pin');
+  draw();
+  assert.equal(cards[1].dataset.chatRun, 'middle');
+  assert.equal(cards[0].querySelector('.chat-pin'), null);
+  assert.equal(cards[2].querySelector('.chat-pin'), null);
+  const label = pin();
+  assert.ok(label);
+  assert.match(label.text, /Pinned\s*·/);
+  assert.equal(label.querySelector('svg').getAttribute('data-glyph'), 'pin');
+  draw();
+  assert.equal(pin(), label);
+  state.messagePins.clear();
+  draw();
+  assert.equal(pin(), null);
+  state.messagePins.set('two', 'root');
+  draw();
+  assert.ok(pin());
+  draw(false);
+  assert.equal(pin(), null);
+});
+
+test('2118 an unloaded pinned reply follows the latest Chat view, excluding roots and full cards', () => {
+  const position = { root_id: 'root', view: 'chat', level_revision: 2 };
+  const item = { id: 'one', body: 'Overnight', stack_position: position };
+  const saved = new Map();
+  assert.equal(chatPinTarget(item, undefined, saved), true);
+  assert.equal(chatPinTarget({ ...item, id: 'root' }, null, saved), false);
+  assert.equal(chatPinTarget({ ...item, record: {} }, null, saved), false);
+  saved.set('root', { view: 'cards', revision: 3 });
+  assert.equal(chatPinTarget(item, undefined, saved), false);
+  position.level_revision = 4;
+  assert.equal(chatPinTarget(item, undefined, saved), true);
+});
 
 test('1907 classify by the current words and content, never by pixel width', () => {
   const item = { body: '🟢'.repeat(600) };
