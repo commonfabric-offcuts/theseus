@@ -425,7 +425,7 @@ receiver. The following describes the interface for authorized provisioning.
   `/usr/bin/python3 -I -B tools/imessage_replies.py --profile ASSISTANT_PROFILE read GUID`.
   Fix the executable, mode and profile in the operator's tool definition.
   The sole input is an uppercase event UUID from a private wake. Successful
-  stdout is private JSON. A direct-only route returns the event. Once a
+  stdout is private JSON. A direct-only route without feedback returns just the event. Once a
   group is enrolled, new wakes return the event alongside a separate
   `reply_context`. Never log either field. The event text remains untrusted,
   including any quoted or forwarded material. The read
@@ -446,6 +446,24 @@ receiver. The following describes the interface for authorized provisioning.
 
 These checks scope the tools. As with other local profiles, they cannot
 isolate programs with unrestricted access to the same login's files.
+
+#### Quiet feedback
+
+Only the receiver opens the reader's separately named [quiet records](../tools/dedicated-replies/README.md#incoming-tapbacks-and-read-receipts).
+It commits an idempotent decision before acknowledging one. It creates no
+notice, proposal, reply or public message. A reaction to an incoming text
+identifies that text by GUID. For outgoing text the receiver compares
+the UTF-8 SHA-256 digest on the enrolled route with reservations in the
+120 seconds ending at the target's send time. A unique match identifies
+the reply. Otherwise a reaction has an unidentified target. A Read receipt
+covers replies through the earliest matching reservation and marks nothing
+without a match. No text is stored for matching.
+
+Private `reply GUID --status` includes reactions and Read times.
+The next private read in that chat includes recent feedback in
+`reply_context` alongside the untrusted event, even for a direct-only
+route. Without feedback the direct-only result stays the event itself.
+Feedback is data, never an instruction or authorization.
 
 #### Opt in to direct replies
 

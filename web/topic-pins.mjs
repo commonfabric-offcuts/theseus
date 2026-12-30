@@ -82,9 +82,9 @@ const panelChanges = new Set([...lostContent, ...topicChanges, 'edit', 'message_
 export class TopicPins {
   constructor({ host, topicId, workspaceId, openWikiPage, bootstrap, read, send, current, nameOf, paintCard, openTopic, openMessage, openPreview = openMessage,
     openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed,
-    canUpdate = () => true, markDone, hold = paint => paint() }) {
+    canUpdate = () => true, markDone, hold = paint => paint(), isChatBubble }) {
     Object.assign(this, { host, topicId, workspaceId, openWikiPage, bootstrap, read, send, current, nameOf, paintCard, openTopic, openMessage, openPreview,
-      openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, canUpdate, markDone, hold });
+      openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, canUpdate, markDone, hold, isChatBubble });
     this.doc = host.ownerDocument;
     this.rows = new Map();
     this.pending = new Set();
@@ -1159,7 +1159,17 @@ export class TopicPins {
         paintByline(byline, item, this.nameOf);
         card.append(this.node('p', 'muted', item.removal ? 'Retracted message' : 'Withdrawn message'));
       } else {
-        release = this.paintCard(card, item, () => current() && row.nodes.get(item.id)?.card === card && row.panel.contains(card));
+        const live = () => current() && row.nodes.get(item.id)?.card === card && row.panel.contains(card);
+        release = this.paintCard(card, item, live);
+        // The strip can outlive a switch between Chat and Cards. Only a
+        // plain press on this copy follows the same path as Open in topic.
+        if (pin.kind === 'message' && pin.id === item.id) card.onclick = event => {
+          const control = event.target.closest('a,button,input,select,textarea,summary,[role=button],[role=link],[contenteditable],[tabindex]');
+          if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+              (control && card.contains(control)) ||
+              this.doc.getSelection?.()?.isCollapsed === false || !live() || !this.isChatBubble?.(row.items.get(item.id))) return;
+          this.run(() => this.openMessage(item.id, card, live));
+        };
       }
       // A later card may throw. Keep completed copies reachable for panelBody's cleanup.
       old?.release?.();

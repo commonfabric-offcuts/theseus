@@ -3,7 +3,7 @@ import { dossierPreview } from './message-preview.mjs';
 
 // One explicit page at a time. Core supplies canonical roots and visibility;
 // this list never infers a dossier from a partial reply chain.
-export async function dossierPage(read, topicId, cursor = null, current = () => true) {
+export async function dossierPage(read, topicId, cursor = null, current = () => true, viewer) {
   const page = await read('topic_messages', { topic_id: topicId, direction: 'before', audience: 'all', limit: 30,
     ...(cursor === null ? {} : { cursor }) });
   if (!Array.isArray(page.items) || page.items.some(item => item.topic_id !== topicId || !item.stack_position?.root_id) ||
@@ -25,13 +25,13 @@ export async function dossierPage(read, topicId, cursor = null, current = () => 
   return { next: page.next_cursor, items: roots.map(id => {
     const root = known.get(id), name = root.stack_position?.name;
     if (root.stack_position?.root_id !== id) throw Error('A dossier changed while its name was read. Try again.');
-    return { id, title: name?.text || (typeof name === 'string' ? name : '') || dossierPreview(root) || 'Untitled dossier' };
+    return { id, title: name?.text || (typeof name === 'string' ? name : '') || dossierPreview(root, { viewer }) || 'Untitled dossier' };
   }) };
 }
 
 export class NotebookDossiers {
-  constructor({ doc, host, anchor, read, topicId, choose }) {
-    Object.assign(this, { doc, anchor, read, topicId, choose });
+  constructor({ doc, host, anchor, read, topicId, choose, viewer }) {
+    Object.assign(this, { doc, anchor, read, topicId, choose, viewer });
     const el = (tag, text, cls='') => Object.assign(doc.createElement(tag), { textContent:text, className:cls });
     this.root = el('section', '', 'notebook-dossier-picker'); this.root.hidden = true;
     this.root.setAttribute('aria-label', 'Dossiers in this topic');
@@ -61,7 +61,7 @@ export class NotebookDossiers {
     this.busy = true; this.more.hidden = true; this.retry.hidden = true; this.status.textContent = 'Reading dossiers…';
     try {
       const current = () => serial === this.serial && this.showing;
-      const page = await dossierPage(this.read, this.topicId, this.next, current);
+      const page = await dossierPage(this.read, this.topicId, this.next, current, this.viewer);
       if (!page || !current()) return;
       for (const row of page.items) {
         if (this.seen.has(row.id)) continue;

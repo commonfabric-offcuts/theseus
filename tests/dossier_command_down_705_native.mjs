@@ -68,18 +68,45 @@ export async function dossierCommandDown705Checks(
         if (device === 'phone') await press(p, device, selector); else await hover(selector);
         await selected(ids.child);
       };
-      const closeOrArchive = async (label, starred = false) => {
+      const selectHeader = async () => {
+        await centre(p, toggle());
+        if (device === 'phone' || surface === 'conversation') await press(p, device, toggle());
+        else await hover(toggle());
+      };
+      const selectRestoredReply = async () => {
+        // Hover preserves a focused title and clicking the byline folds a
+        // message. Take the keys back with the chevron, reopening if needed.
+        await selectHeader(); await openDossier();
+        await until(() => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(toggle())})`),
+          'the restored open dossier owns keyboard focus');
+        await p.key('ArrowDown'); await selected(ids.root);
+        await p.key('ArrowDown'); await selected(ids.child);
+      };
+      const conversationLists = async expected => {
+        const dock = await view('topic_open_dossiers', { topic_id: topic });
+        const shelf = await view('dossier_archive', { topic_id: topic, fold: 'archived' });
+        const states = dock.items.filter(item => item.root_id === ids.root).map(item => item.kept ? 'kept' : 'open');
+        assert.deepEqual(states, expected === 'archived' ? [] : [expected], 'the selected dossier has its expected Dock state');
+        assert.equal(shelf.items.filter(item => item.message_id === ids.root).length, expected === 'archived' ? 1 : 0,
+          'only explicit Archive without a star puts the dossier on the archive shelf');
+      };
+      const committed = command => until(() => p.evaluate(`window.receipts705[${JSON.stringify(command.operation_id)}] === 'committed'`),
+        'the browser receives the dossier command receipt');
+      const closeOrArchive = async (label, { starred = false, archive = false } = {}) => {
         const before = (await changes()).length;
-        await key();
+        if (archive) await p.key('ArrowRight', 2 | 4); // Control + Command
+        else await key();
         await until(async () => (await changes()).length > before, 'native shortcut sends an existing dossier command');
         const sent = (await changes()).slice(before);
-        assert.equal(sent[0]?.kind, 'stack.aside', 'Command Right moves the dossier below More');
+        assert.equal(sent[0]?.kind, 'stack.aside', 'the shortcut moves the dossier below More');
         assert.equal(sent[0].target.message_id, ids.root, 'message selection resolves its containing dossier');
         assert.equal(sent.length, 1, 'one key act sends exactly one command');
-        if (surface === 'topic') assert.equal(sent[0].args.keep, true, 'topic feed closes into the Dock');
-        else assert.notEqual(sent[0].args.keep, true, 'conversation retains Archive');
+        if (archive) {
+          assert.equal(sent[0].args.keep, undefined, 'explicit Archive omits keep');
+          assert.equal(sent[0].args.clear_new, true, 'explicit Archive clears New');
+        } else assert.equal(sent[0].args.keep, true, 'Command Right closes into the Dock');
         await until(async () => (await position(ids.root)).below === true, 'Core confirms the dossier below More');
-        if (starred) assert.ok((await position(ids.root)).starred.includes(ids.child), 'archive keeps the reply’s star');
+        if (starred) assert.ok((await position(ids.root)).starred.includes(ids.child), 'the shortcut keeps the reply’s star');
         assert.equal((await position(ids.child)).root_id, ids.root);
         assert.equal((await position(ids.child)).below, true);
         assert.equal((await position(ids.other)).below, false);
@@ -87,22 +114,30 @@ export async function dossierCommandDown705Checks(
         if (surface === 'topic') {
           const open = await view('topic_open_dossiers', { topic_id: topic });
           assert.ok(open.items.some(item => item.root_id === ids.root && item.kept));
-          await until(() => p.evaluate(`document.activeElement?.matches('.stack-toggle, .stack-frame-head .stack-name') &&
-            document.activeElement.closest('.reply-stack')?.dataset.stack === ${JSON.stringify(ids.other)}`),
-            'focus stays on the remaining feed title bar');
         } else {
-          const replica = `.shelf-dossier[data-id="${ids.root}"]`;
-          await until(() => p.evaluate(`(() => {
-            const archived = document.querySelector(${JSON.stringify(replica)});
-            return archived?.getClientRects().length ? document.activeElement === archived
-              : document.activeElement?.matches('.stack-more');
-          })()`), 'focus goes to the archived dossier on the shelf or to More');
+          const saved = await position(ids.root);
+          assert.equal(Boolean(saved.aside_keep), !archive, 'Core records Close separately from Archive');
+          assert.deepEqual(saved.starred, starred ? [ids.child] : [], 'the shortcut leaves stars alone');
+          await conversationLists(archive && !starred ? 'archived' : 'kept');
         }
+        await until(() => p.evaluate(`document.activeElement?.matches('.stack-toggle, .stack-frame-head .stack-name') &&
+          document.activeElement.closest('.reply-stack')?.dataset.stack === ${JSON.stringify(ids.other)}`),
+          'focus stays on the remaining feed title bar');
         phases.push(label);
-        await until(() => p.evaluate(`window.receipts705[${JSON.stringify(sent[0].operation_id)}] === 'committed'`),
-          'the browser receives the Archive receipt before trying Undo');
+        await committed(sent[0]);
         await p.key('z', 4);
         await until(async () => (await position(ids.root)).below === false, 'real Command Z restores the whole dossier');
+        if (surface === 'conversation') {
+          const undone = (await changes()).slice(before + 1);
+          assert.equal(undone.length, 1, 'Undo sends one inverse command');
+          assert.equal(undone[0].kind, 'stack.aside');
+          assert.equal(undone[0].target.message_id, ids.root);
+          assert.equal(undone[0].args.through, null);
+          await committed(undone[0]);
+          await conversationLists('open');
+          await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(toggle())})?.getClientRects().length)`),
+            'Undo returns the dossier header to the feed');
+        }
         phases.push('Undo ' + label);
       };
       try {
@@ -114,13 +149,17 @@ export async function dossierCommandDown705Checks(
         phases.push('no-selection negative');
         await openDossier(); await selectMessage(); await closeOrArchive(device === 'phone' ? 'last native touch selects child' : 'native hover selects child');
 
-        // Arrow selection begins on the actual dossier control, then selects
-        // its next message exactly as Return's owner does.
-        await centre(p, toggle()); await press(p, device, toggle()); await p.key('ArrowDown');
-        await selected(ids.child); await closeOrArchive('native Arrow Down selects child');
+        if (surface === 'conversation') {
+          await selectRestoredReply();
+          await closeOrArchive('explicit Archive of the unstarred dossier', { archive: true });
+          await selectRestoredReply();
+        } else {
+          await centre(p, toggle()); await press(p, device, toggle()); await p.key('ArrowDown');
+          await selected(ids.child);
+        }
+        await closeOrArchive('native Arrow Down selects child');
 
-        await centre(p, toggle());
-        if (device === 'phone') await press(p, device, toggle()); else await hover(toggle());
+        await selectHeader();
         await until(() => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(toggle())})`), 'dossier header owns its Return selection');
         await closeOrArchive('dossier header selection');
 
@@ -129,13 +168,17 @@ export async function dossierCommandDown705Checks(
           operation_id: prefix + '-star', args: { starred: true } });
         assert.equal(star.status, 'committed');
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(`#messages .reply-stack[data-stack="${ids.root}"] .stack-star[data-starred="true"]`)}))`), 'dossier reads the saved reply star');
-        await centre(p, toggle()); if (device === 'phone') await press(p, device, toggle()); else await hover(toggle());
+        await selectHeader();
         await until(() => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(toggle())})`), 'starred dossier header owns the selection');
-        await closeOrArchive(surface === 'topic' ? 'dossier with a starred reply stays in the Dock'
-          : 'dossier with a starred reply moves to Archive', true);
+        await closeOrArchive('dossier with a starred reply stays in the Dock', { starred: true });
+        if (surface === 'conversation') {
+          await selectRestoredReply();
+          await closeOrArchive('explicit Archive preserves the starred reply in the Dock', { starred: true, archive: true });
+        }
         assert.ok((await position(ids.root)).starred.includes(ids.child), 'Undo keeps the reply’s star');
 
-        const writing = 'Unsent writing keeps its words and destination.';
+        // All four Conversation cases write to the same w1 draft.
+        const writing = (surface === 'conversation' ? prefix + ' ' : '') + 'Unsent writing keeps its words and destination.';
         await until(() => p.evaluate("Boolean(document.querySelector('#inline-writing-body')?.getClientRects().length)"), 'new-message writing is present');
         await into(p, device, '#inline-writing-body'); await p.key('a', 4); await p.send('Input.insertText', { text: writing });
         const beforeWriting = (await changes()).length; await key();

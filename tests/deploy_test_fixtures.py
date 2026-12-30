@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 
 from aim_next import supervisor as runner_supervisor
+from aim_next.store import SCHEMA_VERSION
 from tools import deploy, release_check
 
 
@@ -142,6 +143,9 @@ class FakeHost:
             code = self.backup
         elif "migrate" in argv:
             code = self.migrate
+            if code == 0:
+                out = json.dumps(dict(ok=True, instance_id="i-1", migrated=False,
+                                      from_version=SCHEMA_VERSION, schema_version=SCHEMA_VERSION)) + "\n"
         elif "--broker" in argv and argv[-1] == "binding":
             out = json.dumps({"binding": {"instance_id": "i-1"}})
         elif "--broker" in argv and argv[-2:] == ["view", "-"]:

@@ -14,6 +14,9 @@ const move = { label: 'Move dossier to', glyph: 'movetopic', choices: new Map([
   ['Move dossier to a new topic', 'New topic…'], ['Move to topic…', 'Another…'],
 ]) };
 
+const view = { label: 'Show as', glyph: 'all', choices: new Map([
+  ['dossier-view-cards', 'Cards'], ['dossier-view-chat', 'Chat'],
+]) };
 const pin = { label: 'Pin to top', glyph: 'pin', choices: new Map([
   ['pin-dossier', 'Whole dossier'], ['pin-cover', 'Cover card'], ['pin-message', 'This card'],
 ]) };
@@ -44,7 +47,7 @@ function groupRows(rows, families) {
 const actionSections = [
   ['mark-done', 'aside', 'keep-dossier', 'Snooze', 'Withdraw question'],
   [...quote.choices.keys(), ...open.choices.keys(), 'open-link-tab', 'Open in Reader'],
-  [...pin.choices.keys(), 'Tags…', 'File to wiki…', ...move.choices.keys(), 'cover-refresh'],
+  [...view.choices.keys(), ...pin.choices.keys(), 'Tags…', 'File to wiki…', ...move.choices.keys(), 'cover-refresh'],
 ];
 const actionOrder = new Map(actionSections.flat().map((key, index) => [key, index]));
 const actionKey = item => keyOf(item) === 'aside' && item.glyph === 'close' ? 'keep-dossier' : keyOf(item);
@@ -88,7 +91,7 @@ function dossierPaletteParts(items, showRename) {
   const byKey = new Map(items.map(item => [keyOf(item), item]));
   const pick = order => order.map(key => byKey.get(key)).filter(Boolean);
   const rows = [
-    ...pick(['floating-window', 'open-tab', 'open-window', 'dossier-view', 'Snooze', 'keep-dossier', 'mark-done', 'aside',
+    ...pick(['floating-window', 'open-tab', 'open-window', ...view.choices.keys(), 'Snooze', 'keep-dossier', 'mark-done', 'aside',
       COVER_REQUEST_KEY, 'File to wiki…', 'Tags…', ...pin.choices.keys(), ...quote.choices.keys(),
       ...move.choices.keys(), 'split-sources', ...(showRename ? ['rename'] : [])]),
     ...items.filter(item => keyItems.has(keyOf(item)) && item.description !== undefined),
@@ -97,7 +100,7 @@ function dossierPaletteParts(items, showRename) {
   return {
     leading: pick(['reply']),
     marks: pick(['star', 'Mark unread', 'Mark read', 'Edit', 'Copy Link', 'Copy text']),
-    sections: orderedSections(rows, [open, pin, quote, move]),
+    sections: orderedSections(rows, [open, view, pin, quote, move]),
     keys: items.filter(item => keyItems.has(keyOf(item)) && item.description === undefined),
     link: null,
     danger: pick(['trash', 'retract-opening']),
@@ -120,7 +123,7 @@ export function messagePaletteParts(items, { showRename = false } = {}) {
     else if (item.toolbarOverflow && !actionOrder.has(actionKey(item))) leading.push(item);
     else rows.push(item);
   }
-  const groups = [quote, open, move];
+  const groups = [quote, open, view, move];
   if (rows.some(item => keyOf(item) === 'pin-dossier')) groups.push(pin);
   return {
     marks: ['star', 'read', 'aside'].flatMap(key => marks.has(key) ? [marks.get(key)] : []),
@@ -139,10 +142,18 @@ export function orderShelvedDossierItems(items) {
   return [...items].sort((a, b) => rank(a) - rank(b));
 }
 
-export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false,card=false,reader=false}) {
+export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false,card=false,reader=false,touchSheet=false}) {
   const arranged = dossier || card || reader;
   const parts = reader || card ? cardPaletteParts(items, { reader }) :
     dossier ? dossierPaletteParts(items, showRename) : messagePaletteParts(items, { showRename });
+  if (touchSheet) {
+    // Keep the submenu and unique Reader actions as normal rows. Reader's
+    // Reply already leads the menu. Omit shortcut buttons from focus order.
+    const actions = parts.keys.filter(item => reader ? item.key !== 'reader-reply' : item.key === 'moves');
+    if (parts.sections) parts.sections.push(actions);
+    else parts.rows.push(...actions);
+    parts.keys = [];
+  }
   const element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
   const buttonFor=item=>{
     const button=makeButton(item,items.indexOf(item));button.dataset.menuKey=keyOf(item);
@@ -154,7 +165,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   };
   const separator=()=>{const node=element('div','palette-sep');node.setAttribute('role','separator');return node;};
   const marksRow=element('div','palette-marks'),markButtons=parts.marks.map(item=>{
-    const button=buttonFor(item),on=pressed.has(item.label)||keyOf(item)==='aside'&&item.glyph==='back',name=item.label+(item.keys?' '+item.keys:'');
+    const button=buttonFor(item),on=pressed.has(item.label)||keyOf(item)==='aside'&&item.glyph==='back',name=item.label+(item.keys && !touchSheet?' '+item.keys:'');
     button.classList.add('palette-icon');
     if (!arranged || ['star', 'Mark read', 'Mark unread'].includes(keyOf(item))) {
       button.setAttribute('role','menuitemcheckbox');
@@ -199,6 +210,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
         button.replaceChildren(label);
         button.setAttribute('aria-label', keyOf(item) === 'floating-window' || group === layout ? item.label : label);
         if (group === layout) button.setAttribute('aria-pressed', String(item.checked));
+        if (group === view) button.setAttribute('role', 'menuitemradio');
         choices.append(button);rowButtons.push(button);
       }
       pair.append(words,choices);rows.append(pair);

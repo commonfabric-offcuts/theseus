@@ -10,7 +10,7 @@ const menuOrder = [
   'reply', 'star', 'Mark read', 'Mark unread', 'Ask for update', 'Edit', 'Copy Link', 'Copy text',
   'mark-done', 'aside', 'keep-dossier', 'Snooze', 'Withdraw question',
   'Start a new dossier', 'Start a topic from this', 'floating-window', 'open-tab', 'open-window', 'open-reader',
-  'pin-dossier', 'pin-cover', 'pin-message', 'Tags…', 'File to wiki…',
+  'dossier-view-cards', 'dossier-view-chat', 'pin-dossier', 'pin-cover', 'pin-message', 'Tags…', 'File to wiki…',
   'Move dossier to a new topic', 'Move to topic…', 'cover-refresh',
 ];
 async function checkMenuOrder(menu, required, destructive) {
@@ -157,7 +157,7 @@ try {
           const labels = await menu.locator('button').evaluateAll(nodes => nodes.map(node => node.dataset.menuLabel));
           assert.ok(!labels.includes('Split back out…'), 'replies alone do not make a joined dossier');
           await checkMenuOrder(menu, ['reply', 'mark-done', 'aside', 'keep-dossier', 'Start a new dossier',
-            'Start a topic from this', 'open-tab', 'open-window', 'Tags…', 'File to wiki…',
+            'Start a topic from this', 'open-tab', 'open-window', 'dossier-view-cards', 'dossier-view-chat', 'Tags…', 'File to wiki…',
             'Move dossier to a new topic', 'Move to topic…', 'cover-refresh'],
           mine ? ['trash', 'retract-opening'] : ['trash']);
           const keep = menu.locator('[data-menu-key=keep-dossier]');
@@ -169,7 +169,8 @@ try {
             return words.bottom <= choices.top || choices.bottom <= words.top;
           }));
           assert.equal(pinWraps, false, 'the pin choices fit beside their label at this width');
-          assert.equal(await menu.locator('.palette-keys').count(), Number(!single));
+          assert.equal(await menu.locator('.palette-keys').count(), Number(!single && !phone));
+          assert.equal(await menu.locator('.palette-rows button[data-menu-key=moves]').count(), Number(!single && phone));
           assert.equal(await menu.locator('[data-menu-key=aside]').getAttribute('data-menu-keys'), '⌃⌘→');
           assert.equal(await menu.locator('[data-menu-key="File to wiki…"] svg[data-glyph=knowledge]').count(), 1);
           assert.equal(await choice('Open in Reader').count(), 0);

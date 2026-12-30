@@ -31,8 +31,13 @@
   overflow:auto;
   overscroll-behavior:contain;
 }
-.message-menu-list.dossier-palette.menu-sheet {
-  max-block-size:var(--vv-height,100dvh);
+/* Leave a full touch target outside even the tallest bottom sheet.
+   Its bottom already follows the visual viewport, including Safari's bars. */
+.message-menu-list.menu-sheet {
+  max-block-size:calc(var(--vv-height,100dvh) - 48px);
+  scroll-padding-block:4px; /* keep the focus ring inside the sheet */
+  overflow:auto;
+  overscroll-behavior:contain;
 }
 .dossier-palette .palette-reply-row {
   display:flex;
@@ -58,6 +63,13 @@
   .dossier-palette .palette-pin-choices{gap:.2rem}
   .message-menu-list.menu-palette .palette-pin-choices button{padding-inline:.25rem}
 }
+@media(max-width:760px),(pointer:coarse){
+  .message-menu-list.menu-palette .palette-seg button[data-dossier-view] {
+    min-inline-size:44px;
+    min-block-size:max(44px,2.75rem);
+  }
+}
+.message-menu-list.menu-palette .palette-seg button[data-dossier-view][aria-checked=true],
 .message-menu-list.reader-palette .palette-seg button[aria-pressed=true] {
   color:var(--paper);
   background:var(--ink);

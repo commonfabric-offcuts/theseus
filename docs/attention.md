@@ -797,20 +797,23 @@ first, followed by Done and then Build topics in the right rail's order.
 Clicking the rest of the row opens the outcome home. Return on a row with a
 count follows the unread shortcut.
 
-A topic row's count leads to what it counts (item 613). A press on the count,
-in the outline, the outcome page's topic list or the right rail's Build rows,
-opens the topic at the oldest message still unread for the reader
-(`?topic=T&at=unread`, docs/links.md). In the outline and the outcome page's
-topic list, pressing the rest of a row with an unread count makes that same
-landing (item 1174); without a count its opening behavior is unchanged. The
-right rail's pointer row keeps its existing opening behavior. The page reads
+In the left outline, the topic title, unread dot, Ask pill and Return open
+what is waiting on the reader first. Otherwise they open the oldest unread
+message or, if all messages are read, the newest one. Starred rows use the
+same order within the selected dossier. A direct-reply count still takes
+the reader to that reply (item 2047, [rails](rails.md)).
+
+The outcome page's topic list and the right rail's Build rows still open
+the oldest unread message when the reader presses the unread count
+(`?topic=T&at=unread`, docs/links.md). In the outcome page's topic list,
+pressing the rest of a row with unread messages makes that same landing
+(item 1174). The page reads
 older topic pages as needed to reach the message and its dossier. In an open
 dossier the landing expands the earlier row as far as the message. In a closed
 dossier the landing shows just the target among the hidden messages and keeps
 the chevron and saved level closed (item 802, docs/reply-stacks.md, "Earlier
 messages"). The target comes into view whole with the keys on it. On a phone
-the drawer closes first. Return on a topic row with an unread count makes
-the same landing in either rail. The "More new below" button follows the same
+the drawer closes first. The "More new below" button follows the same
 disclosure rules.
 These explicit reading acts capture the message's unread-mark revision before
 loading its older pages and clear only that revision once the card is shown,
@@ -911,6 +914,23 @@ budget are included. The count covers every visible snooze.
 The topic header shows **For you** for waiting items, unread answers,
 Checking, due comment deadlines and completed or failed actions in this
 outcome. Future schedules and snoozes alone leave the header clear.
+
+For you and the phone sheet put hand-written Asks first. **From schedules**
+follows them, before Answers and Coming up. Its count includes waiting
+scheduled Asks. Done and failed action notices follow them inside the fold
+and never contribute to a wait count. Closing the fold remembers the choice
+on this device and shows a short list of sources and a result count.
+
+Both `for_you.items[].wait` and a dossier cover’s `waiting[]` can carry
+`scheduled` with `kind` (action, wiki, research or missed), `source_title`,
+`source_target`, `what_ran` and `changes_target`. Core identifies the Ask
+by its schedule receipt after selecting readable waits. It never infers
+a schedule from the question or its options. The source names the topic
+and either a Wiki or a dossier and action. A completed Wiki run adds its
+Ask ID and run time to the changes link. A missed run links to the Wiki.
+`scheduled_count`, when present, covers the selected waits across pages.
+With an answer topic, `scheduled_topic_count` counts its scheduled waits.
+The usual waiting totals and choice controls still apply.
 
 The Web window and phone sheet share a **Coming up** fold. It keeps the
 reader's saved fold preference and shows the first 50 entries from the

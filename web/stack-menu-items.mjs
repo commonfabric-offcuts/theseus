@@ -35,9 +35,13 @@ export function stackMenuItems(s, act) {
   if (s.cover) items.push({ ...s.cover, key: COVER_REQUEST_KEY });
   if (s.head) items.push(choice('rename', 'Rename', 'pencil'));
   if (s.head && s.view) {
-    const next = s.view === 'chat' ? 'cards' : 'chat';
-    items.push(choice('dossier-view', next === 'chat' ? 'Show as Chat' : 'Show as Cards', 'all', [next],
-      { dossierView: next, showLabel: true }));
+    for (const view of ['cards', 'chat']) {
+      const checked = s.view === view;
+      items.push({ key: 'dossier-view-' + view, label: view === 'cards' ? 'Cards' : 'Chat',
+        glyph: 'all', dossierView: view, checked, act: () => {
+          if (!checked) return act('dossier-view', view);
+        } });
+    }
   }
   const closes = !s.below && Boolean(s.keepOnArchive) && !s.keepDossier;
   const canMarkDone = s.position && !s.trashed && !(s.below && s.asideDone);
@@ -67,5 +71,5 @@ export function stackMenuItems(s, act) {
     choice('join-down', 'Join the stack below…', 'joindown', ['down'], { keys: '⇧⌘↓' }),
     ...(s.placed ? [choice('reset', 'Reset position', 'unpin')] : []),
     ...(s.undo ? [choice('undo', 'Undo', 'undo', [], { keys: '⌘Z' })] : [])];
-  return { first: items, last: s.phone ? [choice('moves', 'Move or join…', 'move', [moves])] : moves };
+  return { first: items, last: s.phone ? [choice('moves', 'Move or join…', 'move', [moves], { submenu: true })] : moves };
 }

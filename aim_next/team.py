@@ -13,7 +13,7 @@ from itertools import islice
 from secrets import token_urlsafe
 from threading import Lock
 
-from . import action_notices, reply_passages, snoozes, stale_asks
+from . import action_notices, reply_passages, scheduled_asks, snoozes, stale_asks
 from .agent_roles import AGENT_ROLES, RESOLVED_ROLES
 from .ask_choice_views import ask_rows
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
@@ -31,6 +31,7 @@ from .for_you_releases import acknowledge_release, release_notice_words, release
 from .for_you_wiki_deadlines import acknowledge_deadline, deadline_notices, deadline_zone
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
 from .message_edit import current_words, edited, mark, plain, revision, withheld, words
+from .withdrawal import OWN_WITHDRAWN_ASK
 from .outcome_asks import record_asks_read
 from .outcome_end import ENDED
 from .removal import ACTIVE, VISIBLE
@@ -627,7 +628,7 @@ class Team(TeamOutputs):
     def _team_agent_titles(self, db, actor, roots):
         found = {row["id"]: dict(row) for row in db.execute(
             "SELECT m.id,m.author_id,m.sent_ms,m.attachments,t.workspace_id,r.kind AS removal," + revision("m") + " AS revision,"
-            + wordless_sql() + " AS wordless,"
+            + OWN_WITHDRAWN_ASK + " AS own_withdrawn," + wordless_sql() + " AS wordless,"
             + words("m", chars=AGENT_DOSSIER_OPENING_CHARS + 1, plain=True) + " AS body,"
             "(SELECT json_extract(a.value,'$.name') FROM message_acts a "
             "WHERE a.message_id=m.id AND a.kind='name' AND a.owner='' ORDER BY a.revision DESC LIMIT 1) AS name "
@@ -635,7 +636,7 @@ class Team(TeamOutputs):
             "JOIN topics t ON t.id=m.topic_id LEFT JOIN message_removals r ON r.message_id=m.id WHERE " + VISIBLE,
             {"actor": actor, "roots": _json(roots)})}
         wordless = {root: json.loads(row["attachments"]) for root, row in found.items()
-                    if row["wordless"] and not (row["name"] or row["removal"] or withheld(root))}
+                    if row["wordless"] and not (row["name"] or row["removal"] or row["own_withdrawn"] or withheld(root))}
         titles = AttachmentTitles(db, wordless.values())
         for root, attachments in wordless.items():
             row = found[root]
@@ -645,6 +646,8 @@ class Team(TeamOutputs):
     def _team_agent_title(self, source):
         if source["name"]:
             return source["name"]
+        if source["own_withdrawn"]:
+            return "Dossier"
         opening_text, _ = card_first_line(source["body"], limit=AGENT_DOSSIER_OPENING_CHARS)
         return mark(source["id"], source["revision"], opening_text) or source.get("attachment_name", "")
 
@@ -937,6 +940,12 @@ class Team(TeamOutputs):
         if answer_cursor is not None:
             return finish(answers())
         wait_count = len(rows)
+        scheduled = scheduled_asks.project(db, actor, {
+            row["source"][1]["ask_id"]: row["root_id"] for row in rows if row["source"][1].get("ask_id")
+        })
+        if scheduled and answer_topic:
+            scheduled_here = sum(row["topic_id"] == answer_topic and row["source"][1].get("ask_id") in scheduled
+                                 for row in rows)
         elsewhere_releases = 0
         elsewhere_deadlines = 0
         deadline_count = 0
@@ -974,6 +983,8 @@ class Team(TeamOutputs):
 
         def describe(item, row, source):
             wait = item["wait"]
+            if wait.get("ask_id") in scheduled:
+                wait["scheduled"] = scheduled[wait["ask_id"]]
             if wait.get("message_id") in woken:
                 wait["snooze"] = woken[wait["message_id"]]
             if row.get("confirmed_ms") is not None:
@@ -1003,6 +1014,10 @@ class Team(TeamOutputs):
                         wait["link"] = payload["link"]
 
         page = self._team_agent_wait_page(db, actor, rows, cursor, describe, for_you=True)
+        if scheduled:
+            page["scheduled_count"] = len(scheduled)
+            if answer_topic:
+                page["scheduled_topic_count"] = scheduled_here
         if releases:
             page["count"] = wait_count
             if deadlines:
@@ -1642,7 +1657,8 @@ class Team(TeamOutputs):
             roots = list(dict.fromkeys(summary["first"]["root_id"] for summary in waiting.values()))
             sources = self._team_agent_titles(db, actor, roots)
             titles = {root: (dossier_title(root, row["revision"], row["name"],
-                                           "" if row["removal"] == "retracted" else row["body"])
+                                           "" if row["removal"] == "retracted" else row["body"],
+                                           own_withdrawn=row["own_withdrawn"])
                               or row.get("attachment_name") or "Untitled dossier")
                       for root, row in sources.items()}
             for summary in waiting.values():
