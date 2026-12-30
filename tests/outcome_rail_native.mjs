@@ -7,6 +7,7 @@ import { withPageCleanup } from './native-page-cleanup.mjs';
 
 import { item715Checks } from './outline_stars_native.mjs';
 import { arrowPartsChecks } from './arrow_parts_564_native.mjs';
+import { showWorkspace as showRailWorkspace } from './notebook_view_native.mjs';
 
 // The side rail inside an outcome and the page without a header bar (pipeline
 // items 101 and 107), in the real browser against the real server, at 1280
@@ -413,14 +414,21 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual(t.errors, []); await t.close();
   });
 
-  await check('rail the pipeline page has a topic page\'s rail: ← Outcomes, the conversation, the Pipeline row, then the topics, at 1280 and 390, light and dark', async () => {
+  await check('rail the pipeline page has the Conversation among its topics, by press and Return at 1280 and 390, light and dark', async () => {
     const pipeline = (operation, enabled) => control({ method: 'pipeline', kind: 'pipeline.configure', operation_id: operation, target: { workspace_id: 'w1' }, args: { enabled } });
     await pipeline('rail-pipeline-on', true);
     try {
-      for (const [size, theme] of COMBOS) {
-        const at = `${size} ${theme}`;
-        const p = await open(`rail-pipeline-${size}-${theme}`, '/?pipeline=w1', size, theme);
-        await until(() => p.evaluate('Boolean(document.querySelector("#topics a[data-topic-id=t1]")) && Boolean(document.querySelector("#pipeline-links a"))'), at + ': the rail is drawn');
+      const id = (await view('conversation', { workspace_id: 'w1' })).conversation.topic_id;
+      const recorded = (await view('topic', { topic_id: id })).topic;
+      assert.equal(recorded.kind, 'conversation');
+      const selector = `#topics a[data-topic-id="${id}"]`;
+      for (const [size, theme] of COMBOS) for (const action of ['press', 'Return']) {
+        const at = `${size} ${theme} ${action}`;
+        const label = `rail-pipeline-${size}-${theme}-${action}`;
+        const p = await open(label, '/?pipeline=w1', size, theme);
+        await until(() => p.evaluate(`document.body.dataset.ready === 'true' &&
+          Boolean(document.querySelector('#topics a[data-topic-id=t1]') && document.querySelector('${selector}') &&
+            document.querySelector('#pipeline-links a[aria-current=page]'))`), at + ': the rail is drawn');
         if (SIZES[size].mobile) {
           // On a phone the pipeline comes first, as a topic does: the rail is folded behind "☰ Topics".
           const folded = await top(p);
@@ -429,12 +437,32 @@ export async function railChecks({ check, page, until, control, view, facts, sho
           await until(async () => (await drawer(p)).open, at + ': "☰ Topics" opens the rail over the pipeline');
         }
         const seen = await top(p);
-        assert.deepEqual(seen.rail.slice(0, 5), ['brand', 'outcomes-home', 'conversation-navigation', 'pipeline-navigation', 'topic-navigation'],
-          at + ': the logo block, ← Outcomes, the outcome\'s conversation, its Pipeline row, then the topics');
-        const row = await p.evaluate(`(()=>{const a=document.querySelector('#conversation-row a.conversation-row');return a&&{name:a.querySelector('.conversation-name').firstChild.textContent,href:a.getAttribute('href'),current:a.getAttribute('aria-current')}})()`);
-        assert.deepEqual(row, { name: 'Isolated wiring', href: '?conversation=w1', current: null }, at + ': the row names the outcome and opens its conversation');
+        assert.ok(seen.rail.includes('outcomes-home'), at + ': back to Outcomes');
+        const row = await until(() => p.evaluate(`(() => {
+          const matches = document.querySelectorAll('${selector}'), a = matches[0];
+          if (!a?.checkVisibility()) return false;
+          a.scrollIntoView({ block: 'center', behavior: 'instant' });
+          const box = a.getBoundingClientRect();
+          if (!a.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) return false;
+          return { count: matches.length, name: (a.querySelector('.topic-rail-title') || a).firstChild.textContent,
+            topic: new URL(a.dataset.href, location.href).searchParams.get('topic'), current: a.getAttribute('aria-current'),
+            pipeline: document.querySelector('#pipeline-links a[aria-current=page]').dataset.href,
+            other: document.querySelector('#topics a[data-topic-id=t1]').checkVisibility(),
+            outline: Boolean(document.getElementById('outline')?.checkVisibility()) };
+        })()`), at + ': the Conversation can be reached');
+        assert.deepEqual(row, { count: 1, name: recorded.title, topic: id, current: null,
+          pipeline: '?pipeline=w1', other: true, outline: false }, at + ': a regular topic alongside the current Pipeline');
         assert.ok(seen.scroll <= seen.width, at + `: no sideways scroll on the pipeline page (${seen.scroll} of ${seen.width})`);
-        await shot(p, `rail-pipeline-${size}-${theme}`);
+        await shot(p, label);
+        if (action === 'Return') {
+          await p.evaluate(`document.querySelector('${selector}').focus()`);
+          await p.key('Enter');
+        } else if (SIZES[size].mobile) await tap(p, selector);
+        else await p.point(selector);
+        await until(() => p.evaluate(`document.body?.dataset.ready === 'true' &&
+          new URLSearchParams(location.search).get('topic') === ${JSON.stringify(id)} &&
+          document.getElementById('topic-title')?.textContent === ${JSON.stringify(recorded.outcome_title ?? recorded.title)}`)
+          .catch(() => false), at + ': the recorded Conversation opens');
         assert.deepEqual(p.errors, []); await p.close();
       }
     } finally {
@@ -925,36 +953,88 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual(p.errors, []); await p.close();
   });
 
-  await check('rail the right rail shows the topic\'s things on a topic, the whole outcome one tap away, and the outcome\'s on its Conversation; an empty section says so or hides', async () => {
-    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-things-links', sender: 'fixture-notebook-agent', topic_id: 't1',
+  const railShelf = '#topic-knowledge .knowledge-shelf';
+  const openRailKnowledge = async (p, id, phone = false) => {
+    const tab = '[role=tab][aria-controls=topic-knowledge]';
+    await until(() => p.evaluate(`document.body?.dataset.ready === 'true' &&
+      new URLSearchParams(location.search).get('topic') === ${JSON.stringify(id)} &&
+      document.querySelector('${tab}')?.checkVisibility()`), id + ': Knowledge available on the right topic');
+    if (await p.evaluate(`document.querySelector('${tab}').getAttribute('aria-selected') !== 'true'`)) {
+      await p.evaluate(`document.querySelector('${tab}').scrollIntoView({ block: 'nearest', behavior: 'instant' })`);
+      if (phone) await tap(p, tab); else await p.point(tab);
+    }
+    await until(() => p.evaluate(`(() => {
+      const params = new URLSearchParams(location.search);
+      return params.get('topic') === ${JSON.stringify(id)} && params.get('view') === 'knowledge' &&
+        document.querySelector('${tab}').getAttribute('aria-selected') === 'true' &&
+        document.querySelector('${railShelf}')?.checkVisibility() &&
+        document.querySelector('#topic-knowledge .knowledge-materials-head .knowledge-resource-count')?.textContent.startsWith('· ');
+    })()`), id + ': the selected Knowledge shelf has read its resources');
+    assert.equal(await p.evaluate("document.querySelector('#topic-knowledge .knowledge-resource-status button:not([hidden])') === null"),
+      true, id + ': no failed resource read');
+    assert.equal(await p.evaluate("document.querySelectorAll('#things .things-scope, #topic-knowledge .things-scope').length"),
+      0, id + ': Knowledge has no scope switch');
+  };
+
+  await check('rail the right rail shows the topic Dock and Knowledge keeps the topic’s links separate from the Conversation', async () => {
+    const sent = await seedMessage(control, { method: 'agent_message', operation_id: 'rail-things-links', sender: 'fixture-notebook-agent', topic_id: 't1',
       body: 'The fix is [Sort species by common name](https://github.com/acme/field/pull/12); try it at http://bench.example.ts.net:5192/preview/species.' });
+    const pr = 'https://github.com/acme/field/pull/12', preview = 'http://bench.example.ts.net:5192/preview/species';
+    const message = sent.result.message_id;
+    const links = await view('topic_links', { topic_id: 't1' });
+    assert.equal(links.topic_id, 't1');
+    assert.deepEqual(links.items.filter(row => row.message_id === message).map(row => [row.kind, row.url]),
+      [['PR', pr], ['PREVIEW', preview]], 'the two original addresses are on this message');
     const p = await open('rail-things', '/?topic=t1');
-    const things = () => p.evaluate(`(()=>{const t=document.getElementById('things'),shown=e=>Boolean(e)&&e.getClientRects().length>0;
-      return {shown:shown(t),heading:t.querySelector('h2').textContent,chips:shown(t.querySelector('.things-scope'))?[...t.querySelectorAll('.things-scope .chip')].map(c=>c.textContent+':'+c.getAttribute('aria-pressed')):[],
-        name:t.querySelector('.things-name').textContent,sections:[...t.querySelectorAll('.things-sec')].filter(shown).map(d=>d.dataset.key),
-        prs:[...t.querySelectorAll('[data-key=prs] a.row')].map(a=>a.firstChild.textContent+' '+a.getAttribute('href')),
-        previews:[...t.querySelectorAll('[data-key=previews] a.row')].map(a=>a.getAttribute('href')),
-        tools:t.querySelector('[data-key=tools] .things-body')?.textContent??'',busy:t.querySelector('.things-sections').getAttribute('aria-busy')==='true'}})()`);
-    const topic = await until(async () => { const seen = await things(); return seen.prs.length && seen; }, 'the right rail lists the pull request posted in the topic');
-    assert.equal(topic.shown, true, 'beside the page at 1280');
-    assert.deepEqual([topic.heading, topic.chips], ['In this topic', ['Just this topic:true', 'All of this outcome:false']], 'a topic shows its own things, the whole outcome one tap away');
-    assert.deepEqual(topic.prs, ['Sort species by common name https://github.com/acme/field/pull/12'], 'the pull request by the words it was posted with');
-    assert.deepEqual(topic.previews, ['http://bench.example.ts.net:5192/preview/species'], 'the preview by its address');
-    assert.ok(!topic.sections.includes('tools'), 'a topic about no skill or tool shows no Skills and tools (docs/skills-and-tools.md)');
-    assert.ok(!topic.sections.includes('pipeline'), 'a topic with nothing in the pipeline shows no Pipeline section');
+    await until(() => p.evaluate("document.body.dataset.ready === 'true' && document.querySelector('#things[data-topic-dock]')?.checkVisibility()"),
+      'the topic Dock is visible beside the feed at 1280');
+    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#things [data-key=tools], #things [data-key=pipeline]')]
+      .filter(el => el.checkVisibility()).map(el => el.dataset.key)`), [], 'no irrelevant tools or Pipeline');
+    await openRailKnowledge(p, 't1');
+    const byKind = '#topic-knowledge .knowledge-materials-head .shelf-view:last-child';
+    await until(() => p.evaluate(`document.querySelector('${byKind}')?.textContent === 'By kind'`), 'group by kind');
+    await p.evaluate(`document.querySelector('${byKind}').scrollIntoView({ block: 'center', behavior: 'instant' })`);
+    await p.point(byKind);
+    const addresses = page => page.evaluate(`[...document.querySelectorAll('${railShelf} #knowledge-grid a[data-outcome-link]')]
+      .map(a => ({ url: a.dataset.outcomeLink, href: a.getAttribute('href'), name: a.getAttribute('aria-label'),
+        source: a.linkRecord?.shared, shown: a.checkVisibility() }))`);
+    await until(() => p.evaluate(`document.querySelector('${byKind}').getAttribute('aria-pressed') === 'true'`),
+      'links grouped by kind');
+    const rows = await until(async () => {
+      const all = await addresses(p);
+      return [pr, preview].every(url => all.some(a => a.url === url && a.shown)) && all;
+    }, 'both links are drawn');
+    for (const [kind, url, name] of [['PR', pr, 'Sort species by common name'], ['PREVIEW', preview, 'bench.example.ts.net:5192/preview/species']]) {
+      const matching = rows.filter(a => a.url === url);
+      assert.equal(matching.length, 1, url);
+      const [{ href, name: label, source }] = matching;
+      assert.deepEqual([href, label, source.kind, source.url, source.message_id, source.topic_first],
+        [url, name, kind, url, message, true], 'original URL, visible label and source for ' + kind);
+    }
     await shot(p, 'rail-things-topic');
-    await p.point('#things .things-scope .chip:nth-child(2)');
-    const whole = await until(async () => { const seen = await things(); return seen.heading === 'This outcome' && !seen.busy && seen; }, 'All of this outcome shows the outcome\'s things');
-    assert.match(whole.name, /›$/, 'with the outcome\'s name, a link to its page');
-    assert.ok(whole.sections.includes('pipeline'), 'the outcome says whether it has a pipeline');
-    // On the Conversation the rail shows the outcome's, with no chips.
-    await p.point('.ol-outcome[data-workspace-id="w1"] .ol-name');
-    await arrived(p, '?conversation=w1', null, 'the Conversation opens in place');
-    // Its own things, once they are read: until then the rail shows nothing of the topic it left.
-    const conversation = await until(async () => { const seen = await things(); return seen.heading === 'This outcome' && seen.chips.length === 0 && !seen.busy && seen; }, 'the Conversation shows the outcome\'s things');
-    assert.ok(conversation.prs.length >= 1, 'the outcome\'s pull requests, from its topics too');
-    await shot(p, 'rail-things-conversation');
     assert.deepEqual(p.errors, []); await p.close();
+
+    const id = (await view('conversation', { workspace_id: 'w1' })).conversation.topic_id;
+    const ownURL = 'https://github.com/acme/field/pull/9950';
+    const own = await control({ method: 'agent_message', operation_id: 'rail-conversation-link',
+      sender: 'person', topic_id: id, whole_topic: true, body: `Only in this Conversation: ${ownURL}` });
+    const conversation = await open('rail-things-conversation', '/?conversation=w1');
+    await openRailKnowledge(conversation, id);
+    const local = await until(async () => {
+      const rows = await addresses(conversation);
+      return rows.some(a => a.shown && a.href === ownURL && a.source?.message_id === own.result.message_id) && rows;
+    }, 'the Conversation has read its own shared links');
+    assert.deepEqual(local.filter(a => [pr, preview].includes(a.url) ||
+      a.source?.message_id === message), [], 'the Conversation does not inherit links shared only on the topic');
+    await shot(conversation, 'rail-things-conversation');
+    assert.deepEqual(conversation.errors, []); await conversation.close();
+
+    const outcome = await open('rail-things-outcome', '/?workspace=w1');
+    await until(() => outcome.evaluate(`document.body.dataset.ready === 'true' &&
+      document.querySelector('#outcome-page')?.checkVisibility() &&
+      document.querySelector('#pipeline-line a[href="?pipeline=w1"]')?.checkVisibility()`),
+      'the outcome itself reports its Pipeline');
+    assert.deepEqual(outcome.errors, []); await outcome.close();
   });
 
   await check('rail a send under way keeps the page where it is, in place; unsent writing is saved as the page moves and is there on coming back', async () => {
@@ -1524,16 +1604,20 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual(p.errors, []); await p.close();
   });
 
-  await check('rail at 390 a picture link in the outcome\'s things opens its message with Return and closes the sheet; "Just this topic" shows the topic\'s own things again', async () => {
+  await check('rail at 390 a picture link in the outcome\'s things opens its message with Return from topic Knowledge after the Dock sheet closes', async () => {
     await pictured();
-    const p = await open('rail-sheet-row', '/?conversation=rail-pics-o', 'phone');
-    // On a phone the right rail reads only once its sheet is open.
-    const up = what => until(() => p.evaluate("document.body?.dataset.ready==='true' && Boolean(document.getElementById('things-open'))").catch(() => false), what);
-    await up('the Conversation is up');
+    const id = 'rail-pics-t';
+    const messages = await view('topic_messages', { topic_id: id, direction: 'before', limit: 20 });
+    const sources = messages.items.filter(m => m.body === 'Five pictures');
+    assert.equal(sources.length, 1, 'one source for the five pictures on this topic');
+    const source = sources[0].id;
+    const names = PICTURES.map((image, n) => `picture-${n}${image.slice(image.lastIndexOf('.'))}`);
+    const p = await open('rail-sheet-row', '/?topic=' + id, 'phone');
+    await until(() => p.evaluate("document.body?.dataset.ready === 'true' && document.querySelector('#things-open')?.checkVisibility()"),
+      'the pictures topic offers its Dock');
     const start = await placeOf(p);
+    assert.equal(start.title, 'Pictures topic');
     const sheet = () => p.evaluate("document.documentElement.hasAttribute('data-things-open')");
-    const scope = () => p.evaluate(`(()=>{const t=document.getElementById('things');return {heading:t.querySelector('h2').textContent,name:t.querySelector('.things-name').textContent,
-      chips:[...t.querySelectorAll('.things-scope .chip')].map(c=>c.getAttribute('aria-pressed')),busy:t.querySelector('.things-sections').getAttribute('aria-busy')==='true'}})()`);
     // A finger on what the selector names, brought into view and once it holds its place (the sheet slides in, the header fills).
     const STABLE_PX = 1.25; // Both engines may settle at neighboring subpixels.
     const reach = async (selector, key = false) => {
@@ -1543,30 +1627,41 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       if (key) { await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`); await p.key('Enter'); }
       else await tap(p, selector);
     };
+    // The Dock is a sheet. Knowledge replaces it with a tab, so exercise each surface directly.
     await reach('#things-open');
-    await until(sheet, 'the sheet opens');
-    await allShown(p, 'the outcome\'s pictures show in it');
-    await reach('#things [data-key=images] a.thumb', true);
-    await arrived(p, '?topic=rail-pics-t', 'Pictures topic', 'the picture opens its topic');
-    await until(() => readerOpen(p), 'with its message in the Reader');
-    assert.equal(await sheet(), false, 'the sheet has closed');
-    assert.equal((await placeOf(p)).origin, start.origin, 'in place, with no load');
+    await until(async () => await sheet() && await p.evaluate(`document.querySelector('#things-close')?.checkVisibility() &&
+      document.getElementById('main').inert && document.getElementById('things-open').getAttribute('aria-expanded') === 'true'`),
+      'the sheet opens and covers the feed');
+    await reach('#things-close');
+    await until(async () => !(await sheet()) && await p.evaluate(`!document.getElementById('main').inert &&
+      document.getElementById('things-open').getAttribute('aria-expanded') === 'false'`), 'the sheet releases the feed');
+    await openRailKnowledge(p, id, true);
+    const pictures = `${railShelf} #knowledge-grid a[data-rail-image]`;
+    const decoded = await until(() => p.evaluate(`(() => {
+      const tiles = [...document.querySelectorAll('${pictures}')];
+      return tiles.length === 5 && tiles.every(a => {
+        const img = a.querySelector('.topic-pin-thumbnail img');
+        return a.checkVisibility() && img?.checkVisibility() && img.hasAttribute('data-pin-picture-ready') &&
+          img.complete && img.naturalWidth && img.naturalHeight;
+      }) && tiles.map(a => ({ name: a.railImage.attachment.name, topic: a.railImage.topic_id,
+        id: a.dataset.railImage, source: a.railImage.source_ref.id, label: a.getAttribute('aria-label') }));
+    })()`), 'five decoded thumbnails on the pictures topic');
+    assert.deepEqual(decoded.map(tile => tile.name).sort(), names.sort(), 'the five seeded files');
+    assert.equal(new Set(decoded.map(tile => tile.id)).size, 5, 'distinct attachments');
+    for (const tile of decoded) assert.deepEqual([tile.topic, tile.source, tile.label], [id, source, tile.name]);
+    await shot(p, 'rail-sheet-row-pictures');
+    await reach(pictures);
+    const link = `${railShelf} .topic-pin-panel:not([hidden]) a.topic-pin-source`;
+    await until(() => p.evaluate(`document.querySelector('${link}')?.checkVisibility()`), 'the preview offers Open in topic');
+    assert.equal(await p.evaluate(`document.querySelector('${link}').getAttribute('href')`),
+      '?' + new URLSearchParams({ topic: id, message: source }), 'the original message address');
+    await reach(link, true);
+    await until(() => p.evaluate(`document.querySelector('#reader[open] #source-body')?.textContent.includes('Five pictures')`),
+      'Return opens the source message in the Reader');
+    assert.deepEqual([await sheet(), (await placeOf(p)).origin], [false, start.origin], 'no sheet and no reload');
     await reach('#reader-close');
     await until(async () => !(await readerOpen(p)), 'the Reader closes');
-    await up('the topic is up');
-    await reach('#things-open');
-    await until(sheet, 'the sheet opens on the topic');
-    await until(async () => { const seen = await scope(); return seen.heading === 'In this topic' && !seen.busy; }, 'it shows the topic\'s things');
-    await reach('#things .things-scope .chip:nth-child(2)');
-    await until(async () => { const seen = await scope(); return seen.heading === 'This outcome' && !seen.busy && JSON.stringify(seen.chips) === '["false","true"]'; }, '"All of this outcome" shows the outcome\'s');
-    await reach('#things .things-scope .chip:nth-child(1)');
-    const topic = await until(async () => { const seen = await scope(); return seen.heading === 'In this topic' && !seen.busy && seen; }, '"Just this topic" shows the topic\'s own things again');
-    assert.deepEqual([topic.name, topic.chips], ['Pictures topic', ['true', 'false']], 'named for the topic, with "Just this topic" pressed');
-    // The containing link keeps Return's original message-navigation act.
-    await allShown(p, 'the topic\'s pictures show');
-    await reach('#things [data-key=images] a.thumb', true);
-    await until(() => readerOpen(p), 'the picture\'s message opens in the Reader');
-    assert.deepEqual([await sheet(), (await placeOf(p)).origin], [false, start.origin], 'the sheet has closed, on the same page');
+    assert.equal(new URLSearchParams((await placeOf(p)).search).get('topic'), id, 'still on the pictures topic');
     assert.deepEqual(p.errors, []); await p.close();
   });
 
@@ -3655,17 +3750,25 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   await check('rail the side rail shows no Outcome Notebook on a topic, a Conversation, a pipeline page or the outcome\'s page, with pages or none, at 320 375 390 and a laptop, light and dark', async () => {
     await notebookOutcomes();
     await control({ method: 'pipeline', kind: 'pipeline.configure', operation_id: 'rail-nb-pipeline', target: { workspace_id: 'rail-nb-o' }, workspace_id: 'rail-nb-o', args: { enabled: true } });
+    const page = await control({ method: 'agent_page', operation_id: 'rail-nb-local', item_id: 'rail-nb-local',
+      topic_id: 'rail-nb-t', title: 'Local notes', body: 'Only on the Notebook topic.' });
+    assert.equal(page.status, 'committed', JSON.stringify(page));
+    const conversationId = (await view('conversation', { workspace_id: 'rail-nb-o' })).conversation.topic_id;
     const places = [['topic', '/?topic=rail-nb-t'], ['conversation', '/?conversation=rail-nb-o'], ['empty', '/?topic=rail-nb-none-t'], ['pipeline', '/?pipeline=rail-nb-o'], ['outcome', '/?workspace=rail-nb-o']];
     for (const size of ['laptop', 390, 375, 320]) for (const theme of ['light', 'dark']) for (const [kind, url] of places) {
       // The pipeline page and the outcome's page, which keep the side rail they had, at the widest and narrowest.
       if (['pipeline', 'outcome'].includes(kind) && ![ 'laptop', 320].includes(size)) continue;
       const at = `${kind} ${size} ${theme}`, phone = SIZE_464[size].mobile;
       const p = await openAt(`rail-nb-${kind}-${size}-${theme}`, url, size, theme);
-      // Drawn as far as it goes: a feed page's outline holds its topics; the pipeline page's rail its topics; the
-      // outcome's page lists its pages after its topics in the page itself.
-      await until(() => p.evaluate(kind === 'outcome' ? `document.body?.dataset.ready==='true' && Boolean(document.querySelector('#outcome-page #outcome-references-list .reference'))`
-        : kind === 'pipeline' ? `document.body?.dataset.ready==='true' && Boolean(document.querySelector('#rail #topics a[data-topic-id=rail-nb-t]'))`
-        : `document.body?.dataset.ready==='true' && Boolean(document.querySelector('#topic-navigation a[data-topic-id]')) && (!matchMedia('(min-width: 1181px)').matches || document.querySelector('#things .things-sections')?.getAttribute('aria-busy')!=='true')`).catch(() => false), at + ': the page is drawn');
+      const workspace = kind === 'empty' ? 'rail-nb-none' : 'rail-nb-o';
+      const topic = kind === 'conversation' ? conversationId : kind === 'empty' ? 'rail-nb-none-t' : 'rail-nb-t';
+      const ready = kind === 'outcome' ? `document.querySelector('#outcome-page')?.checkVisibility()`
+        : kind === 'pipeline' ? `Boolean(document.querySelector('#rail #topics a[data-topic-id=rail-nb-t]') &&
+            document.querySelector('#pipeline-links a[aria-current=page][data-href="?pipeline=rail-nb-o"]'))`
+        : `new URLSearchParams(location.search).get('topic') === ${JSON.stringify(topic)} &&
+            Boolean(document.querySelector('#outline .ol-outcome[data-workspace-id="${workspace}"]'))`;
+      await until(() => p.evaluate(`document.body?.dataset.ready === 'true' && (${ready})`).catch(() => false),
+        at + ': the intended page is drawn');
       if (phone && kind !== 'outcome') {
         await tap(p, '#rail-open');
         await until(async () => (await drawer(p)).open, at + ': the side rail opens over the page');
@@ -3673,31 +3776,49 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.deepEqual(await sideNotebook(p), { parts: 0, words: 0 }, at + ': the side rail holds nothing of the outcome\'s Notebook');
       const width = await p.evaluate('[document.documentElement.scrollWidth, innerWidth]');
       assert.ok(width[0] <= width[1], `${at}: no sideways scroll (${width})`);
-      if (['topic', 'conversation'].includes(kind)) {
-        // The outcome's page is on the right rail instead: on the Conversation from the start, on a topic one tap away.
+      if (['topic', 'conversation', 'empty'].includes(kind)) {
         if (phone) {
           await tap(p, '#rail-close');
           await until(async () => !(await drawer(p)).open, at + ': the side rail closes');
           await settledMotion(p);
         }
-        if (!await p.evaluate("matchMedia('(min-width: 1181px)').matches")) {
-          await (phone ? tap(p, '#things-open') : p.point('#things-open'));
-          await until(() => p.evaluate("document.documentElement.hasAttribute('data-things-open')"), at + ': the right rail opens');
-          // The sheet slides up from the bottom: a finger aims once it has come to rest.
-          await settledMotion(p);
+        await openRailKnowledge(p, topic, phone);
+        const grid = railShelf + ' #knowledge-grid';
+        // The Conversation reads outcome_knowledge_pages separately. The shelf can
+        // already show its files and links while the Notebook read is pending.
+        const expected = kind === 'conversation'
+          ? ['button.outcome-knowledge-page-row', 'rail-nb-page', 'Rail plan']
+          : kind === 'topic' ? ['a', 'rail-nb-local', 'Local notes'] : null;
+        if (expected) {
+          const [element, id, title] = expected;
+          const selector = `${grid} ${element}[data-page-id="${id}"]`;
+          await until(() => p.evaluate(`(() => {
+            const tile = document.querySelector('${selector}');
+            return tile?.checkVisibility() && tile.querySelector('.topic-pin-title')?.textContent === ${JSON.stringify(title)};
+          })()`), at + ': the correct Notebook page has appeared');
         }
-        if (kind === 'topic') {
-          const chip = '#things .things-scope .chip:last-child';
-          await until(() => p.evaluate("!document.querySelector('#things .things-scope').hidden && document.querySelector('#things .things-sections')?.getAttribute('aria-busy')!=='true'"), at + ': the right rail has read');
-          await (phone ? tap(p, chip) : p.point(chip));
-          await until(() => p.evaluate(`document.querySelector(${JSON.stringify(chip)}).getAttribute('aria-pressed')==='true'`), at + ': All of this outcome');
-        }
-        await until(() => p.evaluate(`Boolean(document.querySelector('#things .things-sec[data-key="notebook"] a.row[href$="page=rail-nb-page"]')?.checkVisibility())`), at + ': the right rail lists the page');
+        const pages = await p.evaluate(`[...document.querySelectorAll('${grid} [data-page-id]')]
+          .map(tile => [tile.dataset.pageId, tile.getAttribute('aria-label'), tile.checkVisibility()])`);
+        assert.deepEqual(pages, expected ? [[expected[1], expected[2], true]] : [],
+          at + ': ordinary topics have local pages and the Conversation has outcome pages');
+        const excluded = kind === 'conversation' ? ['rail-nb-local', 'Local notes'] : ['rail-nb-page', 'Rail plan'];
+        assert.equal(await p.evaluate(`document.querySelector('#topic-knowledge').textContent.includes(${JSON.stringify(excluded[1])}) ||
+          Boolean(document.querySelector('#topic-knowledge [data-page-id="${excluded[0]}"]'))`), false,
+          at + ': no page from the other Notebook');
         await shot(p, `rail-nb-${kind}-${size}-${theme}-things`);
-      } else if (kind === 'outcome') {
-        assert.equal(await p.evaluate(`document.querySelector('#topic-navigation').compareDocumentPosition(document.querySelector('#outcome-references'))===Node.DOCUMENT_POSITION_FOLLOWING && !document.querySelector('#rail').contains(document.querySelector('#outcome-references'))`),
-          true, at + ': the outcome\'s own page lists its pages after its topics, outside any rail');
+      } else if (kind === 'pipeline') {
+        assert.equal(await p.evaluate(`document.querySelector('#rail #topics a[data-topic-id=rail-nb-t]').checkVisibility() &&
+          document.querySelector('#pipeline-links a[aria-current=page]').checkVisibility()`), true,
+          at + ': the Pipeline rail displays the topic and current Pipeline');
+      } else {
+        await showRailWorkspace(p, until);
+        await until(() => p.evaluate(`(() => {
+          const row = document.querySelector('#outcome-page #outcome-references-list .reference[data-id=rail-nb-page]');
+          return row?.checkVisibility() && row.textContent.includes('Rail plan') && !row.closest('#rail');
+        })()`), at + ': the outcome lists its own page outside the side rail');
       }
+      const fit = await p.evaluate('[document.documentElement.scrollWidth, innerWidth]');
+      assert.ok(fit[0] <= fit[1], `${at}: no sideways scroll after navigation (${fit})`);
       await shot(p, `rail-nb-${kind}-${size}-${theme}`);
       assert.deepEqual(p.errors, []); await p.close();
     }
