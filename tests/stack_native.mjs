@@ -7067,13 +7067,51 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await until(async () => !(await positionIn(topic, ids.root)).below, 'Command-Z restores its dossier');
         assert.equal(await foldOf(topic, ids.target), true, 'the shortcut round trip preserves the personal fold');
         const lone = card(ids.lone) + ' > .message-folded > .folded-words';
-        await centre(p, lone);
         await away(p);
+        await aimAtCorner(p, lone);
         await p.point(lone, 'move');
         await until(async () => (await lit(p)).includes(ids.lone) && Boolean(await bar(p)), 'a folded message on its own still has a message bar');
+        const loneState = async () => {
+          const saved = await actsOf(topic, ids.lone), shown = await folded(p, ids.lone);
+          return [saved?.folded, saved?.fold_revision, shown.row, shown.whole];
+        };
+        const writes = await foldsSent(p), initial = await loneState();
+        const [, revision] = initial;
+        assert.ok(Number.isSafeInteger(revision) && revision > 0);
+        assert.deepEqual(initial, [true, revision, true, false], 'the standalone message is folded in Core and on the page');
+
+        // The card offers the Reader. Only the Reader menu offers Unfold.
         await press(p, device, '.message-bar [data-act=more]');
-        await until(() => p.evaluate(`Boolean(document.querySelector('.message-menu-list [data-menu-label="Unfold"]'))`),
-          'the folded message offers Unfold');
+        const openLone = '.message-menu-list button[data-menu-key="open-reader"][data-menu-label="Open in Reader"]:enabled:not([aria-disabled="true"])';
+        await atRest(p, openLone);
+        assert.equal(await p.evaluate(`Boolean(document.querySelector('.message-menu-list :is([data-menu-key="fold"],[data-menu-label="Fold"],[data-menu-label="Unfold"])'))`),
+          false, 'the card menu offers neither Fold nor Unfold');
+        await press(p, device, openLone);
+        await until(async () => (await readerOn(p))?.startsWith('A message on its own.'), 'the Reader opens the standalone message');
+        await atRest(p, '#reader-menu');
+        assert.deepEqual(await loneState(), initial, 'opening the Reader leaves the folded row and its saved revision alone');
+        await press(p, device, '#reader-menu');
+        const unfold = '#reader[open] .message-menu-list button[data-menu-key="fold"][aria-label="Unfold"]:enabled:not([aria-disabled="true"])';
+        await atRest(p, unfold);
+        await aimAtCorner(p, unfold);
+        assert.equal(await foldsSent(p), writes, 'opening the Reader and its menu sends no fold command');
+        await press(p, device, unfold);
+        await until(async () => (await actsOf(topic, ids.lone))?.folded === false, 'Reader Unfold reaches Core');
+        await closeReader(p, device);
+        await becomes(loneState, [false, revision + 1, false, true], 'the card is whole after Reader Unfold');
+        assert.equal(await foldsSent(p), writes + 1, 'Reader Unfold sent one fold command');
+
+        // Use a fresh operation so this fold cannot replay the original seed.
+        const refold = await control({ method: 'stack_act', sender: facts.actor, kind: 'message.fold', message_id: ids.lone,
+          operation_id: topic + '-refold-lone', args: { folded: true } });
+        assert.equal(refold.status, 'committed', JSON.stringify(refold.error));
+        await becomes(loneState, [true, revision + 2, true, false], 'the standalone row is folded again');
+        await aimAtCorner(p, lone);
+        await press(p, device, lone);
+        await becomes(loneState, [false, revision + 3, false, true], 'one row press unfolds the standalone message in Core and on the page');
+        await atRest(p, card(ids.lone));
+        assert.equal(await readerOn(p), null, 'the folded row opens in place');
+        assert.equal(await foldsSent(p), writes + 2, 'the row press sent one more fold command');
         assert.deepEqual(p.errors, []);
       } finally { await p.close(); }
     });
