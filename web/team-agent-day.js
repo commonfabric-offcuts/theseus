@@ -198,6 +198,7 @@ export class TeamAgentDay {
     this.setupPanel.replaceChildren(host);
     const opened = this.inlineSetup = this.side.setup(this.row, host, () => {
       this.setupOpen = false;
+      this.side.setupChanged?.(false);
       this.inlineSetup = null;
       this.retirementPending = false;
       this.gear.setAttribute('aria-expanded', 'false');
@@ -207,6 +208,7 @@ export class TeamAgentDay {
       host.remove();
       this.gear.focus({ preventScroll: true });
     });
+    this.side.setupChanged?.(true);
     void opened.loading.then(() => {
       if (this.inlineSetup !== opened || !this.current() || !host.contains(this.doc.activeElement)) return;
       const { top, bottom } = opened.done.getBoundingClientRect();
@@ -624,6 +626,7 @@ export class TeamAgentDay {
   }
 
   unavailable() {
+    if (this.setupOpen) this.side.setupChanged?.(false);
     this.row = null;
     this.composer.unmount(this.composerHost);
     this.recentTopic = null;

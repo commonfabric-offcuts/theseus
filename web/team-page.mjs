@@ -242,6 +242,73 @@ const el = (doc, tag, cls, words) => {
 };
 
 const topicAgent = row => row.kind !== 'person' && !row.retired && row.seat_state !== 'ended';
+
+// Setup belongs to the existing Agents entry. Never copy a row, a draft or
+// editor state into history. The saved settings are read again on return.
+export class AgentSetupHistory {
+  constructor(shell, bootstrap, topicId, current) {
+    Object.assign(this, { shell, topicId, current, viewer: bootstrap.actor, instance: bootstrap.instance_id });
+    this.roster = new Set();
+  }
+
+  entry() {
+    const { shell, topicId } = this;
+    if (!this.current() || !shell.places || shell.restoringHistory) return;
+    const route = shell.route(), state = shell.win.history?.state;
+    if (route?.kind === 'topic' && route.id === topicId && route.view === 'agents' &&
+        state?.aimPlace === shell.places.index) return state;
+  }
+
+  remember(actor, day) {
+    this.changed = true;
+    const state = this.entry();
+    if (!state || (!actor && !state.aimSetup)) return;
+    const next = { ...state };
+    if (actor) next.aimSetup = { actor, day, topic: this.topicId, viewer: this.viewer, instance: this.instance };
+    else delete next.aimSetup;
+    try { this.shell.win.history.replaceState(next, ''); }
+    catch { /* A browser can throttle repeated replacements. Keep Setup usable. */ }
+  }
+
+  card(actor, open) {
+    if (open) this.roster.add(actor);
+    else if (!this.roster.delete(actor)) return;
+    if (!this.inDay) this.showRoster();
+  }
+
+  showRoster() {
+    this.inDay = false;
+    this.remember([...this.roster].at(-1), false);
+  }
+
+  showDay(actor) {
+    this.inDay = true;
+    this.remember(actor, true);
+  }
+
+  async restore(page, openDay, untouched) {
+    const state = this.entry(), saved = state?.aimSetup;
+    if (!saved || this.changed || !untouched() || !page.answer || page.draft) return;
+    const { actor, day } = saved;
+    const row = () => page.buttons.get(actor)?.get('more')?.isConnected &&
+      page.answer?.items.find(item => item.actor_id === actor && topicAgent(item) &&
+        item.enabled && item.seat_state !== 'ending' && ['mac', 'hosted'].includes(item.kind));
+    if (saved.topic !== this.topicId || saved.viewer !== this.viewer || saved.instance !== this.instance ||
+        typeof day !== 'boolean' || typeof actor !== 'string' || !row()) return this.showRoster();
+    const still = () => !this.changed && !page.draft && this.entry()?.aimPlace === state.aimPlace;
+    // An agent can remain on the roster after Setup access has gone away.
+    const access = await page.read('workspace_team_agent_setup', {
+      workspace_id: page.workspace, actor_id: actor, limit: 1,
+    }).catch(() => null);
+    if (!still() || !untouched()) return;
+    const member = row();
+    if (!member || access?.workspace_id !== page.workspace || access.actor_id !== actor ||
+        access.can_edit_setup !== true) return this.showRoster();
+    if (day) return openDay(member, () => still() && Boolean(row()));
+    if (!page.focusAgent(actor, true)) this.showRoster();
+  }
+}
+
 const activityRank = row => row.now?.state === 'working' ? 0 : ['pending', 'preparing'].includes(row.seat_state) ? 2 : 1;
 
 function holdHref(category, row) {

@@ -234,6 +234,7 @@ export class TeamCardViews {
     const mode = JSON.stringify([page.workspace, page.topicAgents?.topicId, row.kind, row.seat_state === 'ended',
       Boolean(row.retired), Boolean(page.send)]);
     if (!entry || entry.mode !== mode) {
+      if (entry?.setup) page.topicAgents?.setupHistory?.card(actor, false);
       entry = this.mount(page, row, name);
       entry.mode = mode;
       this.mounts.set(actor, entry);
@@ -321,6 +322,7 @@ export class TeamCardViews {
         const host = element(doc, 'section', 'team-inline-setup');
         host.id = `agent-card-setup-${row.actor_id}`;
         const finish = () => {
+          page.topicAgents?.setupHistory?.card(actor, false);
           this.retiring.delete(row.actor_id);
           card.removeAttribute('data-inline-agent-setup');
           card.removeAttribute('data-retiring-agent');
@@ -341,6 +343,7 @@ export class TeamCardViews {
             else this.retiring.delete(row.actor_id);
           },
         });
+        page.topicAgents?.setupHistory?.card(actor, true);
       }, 'agent-card-gear');
       gear.setAttribute('aria-label', `Setup for ${name}`);
       gear.setAttribute('aria-expanded', 'false');
@@ -468,6 +471,7 @@ export class TeamCardViews {
       else {
         // An open editor cannot outlive its editing permissions.
         setup.closed = true;
+        page.topicAgents?.setupHistory?.card(actor, false);
         setup.host.remove();
         card.removeAttribute('data-inline-agent-setup');
         buttons.get('more').setAttribute('aria-expanded', 'false');
@@ -709,6 +713,7 @@ export class TeamCardViews {
     }
     for (const [actor, mount] of this.mounts) {
       if (!grid.contains(mount.card)) {
+        mount.setup?.page.topicAgents?.setupHistory?.card(actor, false);
         this.mounts.delete(actor);
         this.retiring.delete(actor);
       }

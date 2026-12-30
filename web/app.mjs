@@ -152,7 +152,7 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine } from './pipeline.mjs';
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
-import { followTeamCommits, HealthTeamLink, loadTeamAgentDay, loadTeamCardViews, showTeamLoadFailure, TeamPage } from './team-page.mjs';
+import { AgentSetupHistory, followTeamCommits, HealthTeamLink, loadTeamAgentDay, loadTeamCardViews, showTeamLoadFailure, TeamPage } from './team-page.mjs';
 import { topicHasNoDossiers, topicWorker } from './topic-agent-roster.mjs';
 import { glyph } from './glyphs.mjs';
 import { PeopleAdminPage } from './people-admin-page.mjs';
@@ -14735,7 +14735,7 @@ async function initialize() {
   const pickTopicAgents = !partner && !isKnowledgeRoute(route) && !anchored && !pageAnchor && !atUnread && !atLatest && emptyTopicForFirstMessage() &&
     managesTopic(topic, bootstrap.actor) && !views.participants.some(topicWorker);
   const initialAgents = !partner && (!newTopicArrival || !shell.owed) && restoreTopicAgents(
-    teamLanding ?? teamAgentArrival ?? (route.view === 'agents' || pickTopicAgents ? {} : null), stillArriving);
+    teamLanding ?? teamAgentArrival ?? (route.view === 'agents' ? { restoreSetup: true } : pickTopicAgents ? {} : null), stillArriving);
   if (newTopicArrival) {
     await shell.waitForTopicCreationView?.(initialAgents);
     if (retired) return;
@@ -16507,7 +16507,7 @@ function openAgentsTab(opener, explicit = true) {
     if ((topicAgents.day || topicAgents.directMember) && !closeTopicAgents(false, { switchingTabs: true })) return false;
   }
   participantsPanel.toggle(false, false);
-  const opening = run(() => showTopicAgents({ opener }));
+  const opening = run(() => showTopicAgents({ opener, restoreSetup: !explicit }));
   // The pane is mounted before the roster loads. A late response cannot
   // write a history entry after the reader has chosen another tab.
   if (topicAgents) rememberTopicView(topicAgentsTarget(topic.id), explicit);
@@ -17245,7 +17245,7 @@ function emptyTopicForFirstMessage() {
   return topic?.kind === 'topic' && !topic.archived && topicHasNoDossiers(views);
 }
 
-async function showTopicAgents({ member = null, gridMember = null, opener = null, setup = false, sourceName = null, outside = false,
+async function showTopicAgents({ member = null, gridMember = null, opener = null, setup = false, restoreSetup = false, sourceName = null, outside = false,
   creation = false, returnToAgents = false, returnToTeam = false, waiting = null, focusComposer = false } = {}) {
   if (!topic || retired || topicUnavailable || authorityReviewPending()) return;
   if (closeTopicKnowledge() === false) return false;
@@ -17310,7 +17310,7 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
   window.scrollTo({ top: 0, behavior: 'instant' });
   paintNewAbove();
   paintNewBelow();
-  const options = { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting, focusComposer };
+  const options = { member, setup, restoreSetup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting, focusComposer };
   showing.loading = loadTopicAgents(showing, options, current, undoCurrent);
   return showing.loading;
 }
@@ -17319,6 +17319,8 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   if (!current()) return;
   let openingTiming = beginTiming('agents_open');
   const { host } = showing, topicId = topic.id, workspace = topic.workspace_id;
+  const setupHistory = new AgentSetupHistory(shell, bootstrap, topicId, current);
+  if (!options.restoreSetup) setupHistory.showRoster();
   const { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting, focusComposer } = options;
   const reopenTeam = () => openDestination({ kind: 'team', id: workspace, member }, 'Team');
   const agentTab = () => desktopTopicBar?.visible ? $('topic-team-link') : null;
@@ -17389,7 +17391,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     reload: () => showing.refresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
       { actor_id, present: true }, { workspace_revision }, operation),
-    topicAgents: { topicId: topic.id, setup, sourceName, outside, startCreation: startAction,
+    topicAgents: { topicId: topic.id, setup, setupHistory, sourceName, outside, startCreation: startAction,
       roster: topic.kind === 'conversation' ? null : {
         instanceId: bootstrap.instance_id,
         empty: () => topicHasNoDossiers(views),
@@ -17480,7 +17482,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   // The shared Team dialog remains available when the gallery is hidden.
   host.append(page.sheet);
   showing.openAgent = async (row, { setup: editing = false, waiting = null, opener: fromList = null,
-    focusComposer: focusWriting = false } = {}) => {
+    focusComposer: focusWriting = false, stillRestoring = null } = {}) => {
     const mayLeave = () => mayLeaveTopicAgents(showing);
     if (!mayLeave()) return;
     const requested = startAction();
@@ -17502,8 +17504,9 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       }
       return;
     }
-    if (!requested() || !mayLeave()) return;
+    if (!requested() || (stillRestoring && !stillRestoring()) || !mayLeave()) return;
     showing.day?.dispose();
+    setupHistory.showDay();
     page.closeSheet();
     page.management?.pinUndoBefore(list);
     list.hidden = true;
@@ -17521,6 +17524,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       day.dispose();
       showing.day = null;
       list.hidden = false;
+      setupHistory.showRoster();
       delete document.body.dataset.agentDay;
       page.topicRoster?.paintFirst();
       const focus = fromList.isConnected && fromList.getClientRects().length ? fromList : page.backTarget();
@@ -17639,6 +17643,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       side: {
         mount: (column, item) => dayCards.mountDaySide(page, column, item),
         dispose: () => dayCards.dispose(),
+        setupChanged: open => { if (still()) setupHistory.showDay(open ? id : null); },
         canSetup: item => item.kind === 'mac' || item.kind === 'hosted',
         setup: (item, setupHost, close) => openSetup(setupHost, page, item, {
           close: () => { page.management?.pinUndoBefore(list); close(); },
@@ -17692,6 +17697,9 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     void page.topicRoster?.showOther(true);
   }
   if (creation && current()) await page.openCreation();
+  if (options.restoreSetup) await setupHistory.restore(page, (row, stillRestoring) => showing.openAgent(row, {
+    setup: true, stillRestoring, opener: page.buttons.get(row.actor_id)?.get('agent') ?? page.backTarget(),
+  }), () => !showing.action && !showing.memberRequest && !showing.gridMember && !showing.day);
 }
 async function scopedReplyRecipients(opened, read, owns) {
   const destination = opened.topic;
