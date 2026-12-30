@@ -524,39 +524,43 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const before = await loaded(p);
     // An agent on its team asks the reader there, through its CLI.
     const deckAsk = await seedAsk(control, { operation_id: 'rail-ask', body: 'Which deck do we send?', topic_id: 'rail-ask-t' }, facts.actor, ['Short deck', 'Full deck']);
-    const lit = await until(async () => {
-      const seen = await outline(p), row = seen.outcomes['rail-ask-o'];
-      return row?.lit && row.ask?.shown && parseInt(seen.waiting.text, 10) === waitingBefore + 1 && seen;
-    }, 'the ask lights that outcome\'s row, live');
-    assert.deepEqual(lit.outcomes['rail-ask-o'].ask, { text: 'Ask', title: '1 Ask waiting on you', shown: true });
-    assert.match(lit.outcomes['rail-ask-o'].standing, /Waiting on you/, 'its standing line says it waits on the reader');
-    assert.equal(parseInt(lit.waiting.text, 10), waitingBefore + 1, 'and the waiting total counts it: ' + lit.waiting.text);
-    assert.equal(lit.outcomes['rail-ask-o'].open, false, 'the outline did not open it by itself');
-    assert.equal(await loaded(p), before, 'with no reload');
-    await shot(p, 'rail-light-topic');
-    // The other Ask counts towards total attention, but only the team outcome can be named in this outline.
-    const asked = await control({ method: 'elsewhere_ask', operation_id: 'rail-ask-elsewhere', body: 'And the cover?' });
-    // Read the opening Ask from the new topic returned by elsewhere_ask.
-    const coverAsk = (await view('topic', { topic_id: asked.topic_id })).topic.asks.find(ask => ask.actor_id === facts.actor);
-    assert.ok(coverAsk?.message_id, 'the other outcome has an Ask for this reader');
-    const o = await open('rail-light-outcome', '/?workspace=w1');
-    const outcomeBefore = await loaded(o);
-    const there = await until(async () => {
-      const h = await home(o), { outcomes } = await outline(o);
-      return h.lit && h.words && h.named.length && outcomes['rail-ask-o']?.ask?.shown && h;
-    }, 'the outcome page counts both waits and shows the named Ask');
-    assert.deepEqual(there, { lit: true, words: '2 other outcomes are waiting on you', label: 'Outcomes. 2 other outcomes are waiting on you.',
-      named: [['rail-ask-o', '1 in Asking outcome ›']] });
-    const out = await outline(o);
-    assert.equal(out.outcomes[asked.workspace_id], undefined, 'the private outcome is not listed');
-    assert.deepEqual(out.outcomes['rail-ask-o'].ask, lit.outcomes['rail-ask-o'].ask);
-    assert.equal(parseInt(out.waiting.text, 10), waitingBefore + 1, 'the visible total excludes the private outcome');
-    await shot(o, 'rail-light-outcome');
-    // The reader answers both: the lights go, live.
-    await control({ method: 'agent_message', operation_id: 'rail-answer', sender: 'person', topic_id: 'rail-ask-t', whole_topic: true,
-      post_args: { reply_to: deckAsk.result.message_id }, body: 'The short one.' });
-    await control({ method: 'agent_message', operation_id: 'rail-answer-elsewhere', sender: 'person', topic_id: asked.topic_id, whole_topic: true,
-      post_args: { reply_to: coverAsk.message_id }, body: 'The blue one.' });
+    let asked, coverAsk, o, outcomeBefore;
+    try {
+      const lit = await until(async () => {
+        const seen = await outline(p), row = seen.outcomes['rail-ask-o'];
+        return row?.lit && row.ask?.shown && parseInt(seen.waiting.text, 10) === waitingBefore + 1 && seen;
+      }, 'the ask lights that outcome\'s row, live');
+      assert.deepEqual(lit.outcomes['rail-ask-o'].ask, { text: 'Ask', title: '1 Ask waiting on you', shown: true });
+      assert.match(lit.outcomes['rail-ask-o'].standing, /Waiting on you/, 'its standing line says it waits on the reader');
+      assert.equal(parseInt(lit.waiting.text, 10), waitingBefore + 1, 'and the waiting total counts it: ' + lit.waiting.text);
+      assert.equal(lit.outcomes['rail-ask-o'].open, false, 'the outline did not open it by itself');
+      assert.equal(await loaded(p), before, 'with no reload');
+      await shot(p, 'rail-light-topic');
+      // The other Ask counts towards total attention, but only the team outcome can be named in this outline.
+      asked = await control({ method: 'elsewhere_ask', operation_id: 'rail-ask-elsewhere', body: 'And the cover?' });
+      // Read the opening Ask from the new topic returned by elsewhere_ask.
+      coverAsk = (await view('topic', { topic_id: asked.topic_id })).topic.asks.find(ask => ask.actor_id === facts.actor);
+      assert.ok(coverAsk?.message_id, 'the other outcome has an Ask for this reader');
+      o = await open('rail-light-outcome', '/?workspace=w1');
+      outcomeBefore = await loaded(o);
+      const there = await until(async () => {
+        const h = await home(o), { outcomes } = await outline(o);
+        return h.lit && h.words && h.named.length && outcomes['rail-ask-o']?.ask?.shown && h;
+      }, 'the outcome page counts both waits and shows the named Ask');
+      assert.deepEqual(there, { lit: true, words: '2 other outcomes are waiting on you', label: 'Outcomes. 2 other outcomes are waiting on you.',
+        named: [['rail-ask-o', '1 in Asking outcome ›']] });
+      const out = await outline(o);
+      assert.equal(out.outcomes[asked.workspace_id], undefined, 'the private outcome is not listed');
+      assert.deepEqual(out.outcomes['rail-ask-o'].ask, lit.outcomes['rail-ask-o'].ask);
+      assert.equal(parseInt(out.waiting.text, 10), waitingBefore + 1, 'the visible total excludes the private outcome');
+      await shot(o, 'rail-light-outcome');
+    } finally {
+      // A failed desktop assertion must not leave a question waiting in the phone case.
+      await control({ method: 'agent_message', operation_id: 'rail-answer', sender: 'person', topic_id: 'rail-ask-t', whole_topic: true,
+        post_args: { reply_to: deckAsk.result.message_id }, body: 'The short one.' });
+      if (coverAsk?.message_id) await control({ method: 'agent_message', operation_id: 'rail-answer-elsewhere', sender: 'person', topic_id: asked.topic_id, whole_topic: true,
+        post_args: { reply_to: coverAsk.message_id }, body: 'The blue one.' });
+    }
     await until(async () => {
       const h = await home(o), { outcomes } = await outline(o);
       return h.lit === false && !h.words && !h.label && !h.named.length && clearAsk(outcomes['rail-ask-o']);
@@ -579,44 +583,54 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const watch = `(()=>{window.lineSeen=[];const seen=()=>{const l=document.getElementById('outline-elsewhere');
       const now=l?{shown:!l.hidden,words:l.textContent}:null,last=lineSeen.at(-1);
       if(now&&JSON.stringify(now)!==JSON.stringify(last))lineSeen.push(now)};new MutationObserver(seen).observe(document,{subtree:true,childList:true,attributes:true,characterData:true})})()`;
-    const p = await page('rail-here', null, true, { url: facts.origin + '/?topic=t1', beforeNavigate: async q => {
-      await q.send('Emulation.setDeviceMetricsOverride', SIZES.phone);
-      await q.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-      await q.send('Page.addScriptToEvaluateOnNewDocument', { source: watch });
-    } });
-    // The drawer is still closed. Check the phone control's own state without opening it during the no-flash watch.
-    const phoneAsk = row => row?.lit && /Waiting on you/.test(row.question);
-    await until(async () => phoneAsk((await outline(p)).outcomes.w1), 'the outline has read that this outcome waits');
-    const before = await loaded(p);
-    await control({ method: 'light_outcome', outcome: 'rail-here-o', title: 'Waiting elsewhere', topic: { id: 'rail-here-t', title: 'Elsewhere topic' } });
-    const loading = await p.evaluate('lineSeen.length');
-    const elsewhereAsk = await seedAsk(control, { operation_id: 'rail-here-elsewhere', body: 'And the cover?', topic_id: 'rail-here-t' }, facts.actor, ['Yes', 'No']);
-    const line = await until(async () => { const seen = await p.evaluate('lineSeen.at(-1)'); return seen?.shown && /waiting on you/.test(seen.words) && seen; }, 'the wait elsewhere shows under the header, live');
-    const others = (await view('workspaces', { limit: 100 })).items.filter(item => item.id !== 'w1');
-    const fresh = others.filter(item => item.unread > 0);
-    assert.ok(fresh.some(item => item.id === 'rail-here-o'), 'the new question is unread in its own outcome');
-    const total = fresh.reduce((n, item) => n + item.unread, 0);
-    assert.deepEqual(others.filter(item => item.wait_counts.questions > 0).map(item => item.id), ['rail-here-o']);
-    assert.equal(line.words, `${total} new in ${fresh.length} other outcome${fresh.length === 1 ? '' : 's'} · 1 waiting on you›`,
-      'the line counts new messages separately and only the other outcome’s question');
-    const seen = await p.evaluate('lineSeen');
+    let p, before, elsewhereAsk;
+    try {
+      p = await page('rail-here', null, true, { url: facts.origin + '/?topic=t1', beforeNavigate: async q => {
+        await q.send('Emulation.setDeviceMetricsOverride', SIZES.phone);
+        await q.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+        await q.send('Page.addScriptToEvaluateOnNewDocument', { source: watch });
+      } });
+      // The drawer is still closed. Check the phone control's own state without opening it during the no-flash watch.
+      const phoneAsk = row => row?.lit && /Waiting on you/.test(row.question);
+      await until(async () => phoneAsk((await outline(p)).outcomes.w1), 'the outline has read that this outcome waits');
+      before = await loaded(p);
+      await control({ method: 'light_outcome', outcome: 'rail-here-o', title: 'Waiting elsewhere', topic: { id: 'rail-here-t', title: 'Elsewhere topic' } });
+      // A Tell makes the unread and question totals different even in a fresh fixture.
+      const news = await seedMessage(control, { method: 'agent_message', operation_id: 'rail-here-news', topic_id: 'rail-here-t',
+        whole_topic: true, post_args: { intent: 'tell', addressees: [facts.actor] }, body: 'The new cover is ready.' });
+      assert.equal(news.status, 'committed');
+      await until(() => p.evaluate('lineSeen.at(-1)?.shown && /new in/.test(lineSeen.at(-1).words)'), 'the Tell shows as new elsewhere');
+      const loading = await p.evaluate('lineSeen.length');
+      elsewhereAsk = await seedAsk(control, { operation_id: 'rail-here-elsewhere', body: 'And the cover?', topic_id: 'rail-here-t' }, facts.actor, ['Yes', 'No']);
+      const line = await until(async () => { const seen = await p.evaluate('lineSeen.at(-1)'); return seen?.shown && /waiting on you/.test(seen.words) && seen; }, 'the wait elsewhere shows under the header, live');
+      const others = (await view('workspaces', { limit: 100 })).items.filter(item => item.id !== 'w1');
+      const fresh = others.filter(item => item.unread > 0);
+      assert.equal(fresh.find(item => item.id === 'rail-here-o')?.unread, 2, 'the Tell and the Ask are both unread');
+      const total = fresh.reduce((n, item) => n + item.unread, 0);
+      assert.deepEqual(others.filter(item => item.wait_counts.questions > 0).map(item => item.id), ['rail-here-o']);
+      assert.equal(line.words, `${total} new in ${fresh.length} other outcome${fresh.length === 1 ? '' : 's'} · 1 waiting on you›`,
+        'the line counts new messages separately and only the other outcome’s question');
+      const seen = await p.evaluate('lineSeen');
+      await until(async () => {
+        const { outcomes } = await outline(p);
+        return phoneAsk(outcomes.w1) && phoneAsk(outcomes['rail-here-o']);
+      }, 'the two phone controls name their own waiting questions');
+      assert.deepEqual(seen.slice(0, loading).filter(state => /waiting on you/.test(state.words)), [], 'while only this outcome waits, the line never says so: ' + JSON.stringify(seen));
+      // The line opens the outline.
+      await p.evaluate("document.getElementById('outline-elsewhere').scrollIntoView({block:'center', behavior:'instant'})");
+      await tap(p, '#outline-elsewhere');
+      await until(async () => (await drawer(p)).open, 'the line opens the outline over the topic');
+    } finally {
+      // Answer the exact seeded questions even if a tap or a badge check failed.
+      await control({ method: 'agent_message', operation_id: 'rail-here-answer', sender: 'person', topic_id: 't1', whole_topic: true,
+        post_args: { reply_to: hereAsk.result.message_id }, body: 'Yes.' });
+      if (elsewhereAsk) await control({ method: 'agent_message', operation_id: 'rail-here-elsewhere-answer', sender: 'person', topic_id: 'rail-here-t', whole_topic: true,
+        post_args: { reply_to: elsewhereAsk.result.message_id }, body: 'The blue one.' });
+    }
     await until(async () => {
       const { outcomes } = await outline(p);
-      return phoneAsk(outcomes.w1) && phoneAsk(outcomes['rail-here-o']);
-    }, 'the two phone controls name their own waiting questions');
-    assert.deepEqual(seen.slice(0, loading).filter(state => /waiting on you/.test(state.words)), [], 'while only this outcome waits, the line never says so: ' + JSON.stringify(seen));
-    // The line opens the outline.
-    await p.evaluate("document.getElementById('outline-elsewhere').scrollIntoView({block:'center', behavior:'instant'})");
-    await tap(p, '#outline-elsewhere');
-    await until(async () => (await drawer(p)).open, 'the line opens the outline over the topic');
-    // Both answered, so the checks after this one start with nothing waiting.
-    await control({ method: 'agent_message', operation_id: 'rail-here-answer', sender: 'person', topic_id: 't1', whole_topic: true,
-      post_args: { reply_to: hereAsk.result.message_id }, body: 'Yes.' });
-    await control({ method: 'agent_message', operation_id: 'rail-here-elsewhere-answer', sender: 'person', topic_id: 'rail-here-t', whole_topic: true,
-      post_args: { reply_to: elsewhereAsk.result.message_id }, body: 'The blue one.' });
-    await until(async () => {
-      const { outcomes } = await outline(p);
-      return [outcomes['rail-here-o'], outcomes.w1].every(row => row && !row.lit && !row.ask && row.question === null);
+      return [outcomes['rail-here-o'], outcomes.w1].every(row => row && !row.lit && !row.ask && row.question === null)
+        && await p.evaluate('!lineSeen.at(-1).shown || !/waiting on you/.test(lineSeen.at(-1).words)');
     }, 'answered, the lights go');
     assert.equal(await loaded(p), before, 'both phone updates arrived without reloading');
     assert.deepEqual(p.errors, []); await p.close();
@@ -635,63 +649,67 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     }
     const askId = drawerAsk.result.message_id;
     assert.ok(askId, 'the drawer Ask committed');
-    const waitingTopic = (await view('topic', { topic_id: ids[2] })).topic;
-    assert.deepEqual(waitingTopic.asks.filter(ask => ask.actor_id === facts.actor).map(ask => ask.message_id), [askId]);
-    const { counts } = await view('topic_dossier_counts', { topic_id: ids[2] });
-    assert.deepEqual([counts.wait_counts.questions, counts.wait_counts.to_accept], [1, 0], 'exactly one question waits on the reader in Drawer topic 2');
-    for (const theme of ['light', 'dark']) {
-      const p = await open('rail-drawer-' + theme, '/?topic=' + ids[3], 'phone', theme);
-      // A short phone leaves a scrollable drawer even with compact rows and only these twelve topics.
-      await p.send('Emulation.setDeviceMetricsOverride', { ...SIZES.phone, height: 640 });
-      // Every topic, in the outline under its outcome (shown once the outline has drawn the outcomes above it).
-      const rowsInW1 = JSON.stringify(outlineTopics('w1'));
-      await until(() => p.evaluate(`(() => {
-        const rows = [...document.querySelectorAll(${rowsInW1})];
-        return ${JSON.stringify(ids)}.every(id => rows.filter(a => a.dataset.topicId === id).length === 1)
-          && rows.some(a => a.dataset.topicId === ${JSON.stringify(ids[3])} && a.matches('[aria-current=page]'));
-      })()`), theme + ': the rail holds every topic');
-      const { focus: _unused, ...folded } = await drawer(p);
-      assert.deepEqual(folded, { open: false, backdrop: false, inert: false, expanded: 'false' }, theme + ': folded as the page opens');
-      await tap(p, '#rail-open');
-      await until(async () => (await drawer(p)).open, theme + ': "☰ Outcomes" opens it');
-      const seen = await p.evaluate(`(()=>{const r=document.getElementById('rail'),b=r.getBoundingClientRect(),rows=[...document.querySelectorAll(${rowsInW1})];
-        const open=rows.find(a=>a.getAttribute('aria-current')==='page'),lit=rows[rows.indexOf(open)+1],box=e=>{const x=e.getBoundingClientRect();return [x.top,x.bottom]};
-        const mark=lit?.querySelector('.rail-need[data-lands=waiting]');
-        return {index:rows.indexOf(open),litId:lit?.dataset.topicId,lit:Boolean(mark?.checkVisibility({visibilityProperty:true,opacityProperty:true})&&mark.textContent==='Ask'&&mark.title==='1 Ask waiting on you'),drawer:[b.left,b.right,b.top,b.bottom],row:box(open),neighbour:box(lit),
-          scrolled:r.scrollTop,room:r.scrollHeight-r.clientHeight,cover:document.elementFromPoint(innerWidth-12,innerHeight/2)?.closest('#rail')?.id,
-          flash:['rail-open','rail-close'].map(id=>getComputedStyle(document.getElementById(id)).webkitTapHighlightColor),
-          width:innerWidth,height:innerHeight,pageX:scrollX,pageY:scrollY,scroll:document.documentElement.scrollWidth}})()`);
-      assert.equal(seen.index, 8, theme + ': the open topic is the ninth');
-      assert.deepEqual([seen.litId, seen.lit], [ids[2], true], theme + ': the topic after it waits on the reader');
-      assert.deepEqual(await drawer(p), { open: true, backdrop: false, inert: true, expanded: 'true', focus: ids[3] }, theme + ': open over the topic, the focus on the open topic');
-      assert.ok(seen.drawer[0] === 0 && seen.drawer[1] === seen.width && seen.drawer[2] === 0 && seen.drawer[3] === seen.height, theme + ': the drawer fills the screen, ' + JSON.stringify(seen.drawer));
-      assert.equal(seen.cover, 'rail', theme + ': the drawer covers the right edge');
-      assert.deepEqual(seen.flash, ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'], theme + ': a tap on "☰ Outcomes" or Close leaves no highlight over the drawer');
-      const whole = ([top, bottom]) => top >= seen.drawer[2] - 0.5 && bottom <= seen.drawer[3] + 0.5;
-      assert.ok(whole(seen.row) && whole(seen.neighbour), theme + ': the open topic and its lit neighbour show whole: ' + JSON.stringify(seen));
-      assert.ok(seen.room > 0 && seen.scrolled > 0, theme + `: the drawer scrolled itself to the open topic (${seen.scrolled} of ${seen.room})`);
-      assert.ok(seen.pageX === 0 && seen.pageY === 0 && seen.scroll <= seen.width, theme + `: the page itself did not scroll (${seen.pageX}, ${seen.pageY}; ${seen.scroll} of ${seen.width})`);
-      await shot(p, 'rail-drawer-' + theme);
-      await tap(p, '#rail-close');
-      await until(async () => !(await drawer(p)).open, theme + ': Close dismisses the drawer');
-      assert.deepEqual(await drawer(p), { open: false, backdrop: false, inert: false, expanded: 'false', focus: 'control' }, theme + ': closed, the focus back on "☰ Outcomes"');
-      // Escape closes it too.
-      await tap(p, '#rail-open'); await until(async () => (await drawer(p)).open, theme + ': open again');
-      await p.key('Escape');
-      await until(async () => !(await drawer(p)).open, theme + ': Escape closes it');
-      assert.equal((await drawer(p)).focus, 'control', theme + ': the focus back on "☰ Outcomes"');
-      // A topic in it opens that topic, at the top of the screen, and the drawer is closed.
-      await tap(p, '#rail-open'); await until(async () => (await drawer(p)).open, theme + ': open once more');
-      await tap(p, outlineTopic('w1', ids[2]));
-      await until(() => p.evaluate(`document.body.dataset.ready==="true" && new URL(location.href).searchParams.get("topic")===${JSON.stringify(ids[2])} && document.querySelector("#topic-title").textContent==="Drawer topic 2"`).catch(() => false), theme + ': the topic tapped opens');
-      const after = await top(p);
-      assert.deepEqual([(await drawer(p)).open, after.rail, after.main[0]], [false, [], 'topic-header'], theme + ': with the rail folded again and the topic first');
-      assert.ok(after.title < after.height / 4, theme + `: its title near the top of the screen (${after.title} of ${after.height})`);
-      await shot(p, 'rail-drawer-chosen-' + theme);
-      assert.deepEqual(p.errors, []); await p.close();
+    try {
+      const waitingTopic = (await view('topic', { topic_id: ids[2] })).topic;
+      assert.deepEqual(waitingTopic.asks.filter(ask => ask.actor_id === facts.actor).map(ask => ask.message_id), [askId]);
+      const { counts } = await view('topic_dossier_counts', { topic_id: ids[2] });
+      assert.deepEqual([counts.wait_counts.questions, counts.wait_counts.to_accept], [1, 0], 'exactly one question waits on the reader in Drawer topic 2');
+      for (const theme of ['light', 'dark']) {
+        const p = await open('rail-drawer-' + theme, '/?topic=' + ids[3], 'phone', theme);
+        // A short phone leaves a scrollable drawer even with compact rows and only these twelve topics.
+        await p.send('Emulation.setDeviceMetricsOverride', { ...SIZES.phone, height: 640 });
+        // Every topic, in the outline under its outcome (shown once the outline has drawn the outcomes above it).
+        const rowsInW1 = JSON.stringify(outlineTopics('w1'));
+        await until(() => p.evaluate(`(() => {
+          const rows = [...document.querySelectorAll(${rowsInW1})];
+          return ${JSON.stringify(ids)}.every(id => rows.filter(a => a.dataset.topicId === id).length === 1)
+            && rows.some(a => a.dataset.topicId === ${JSON.stringify(ids[3])} && a.matches('[aria-current=page]'));
+        })()`), theme + ': the rail holds every topic');
+        const { focus: _unused, ...folded } = await drawer(p);
+        assert.deepEqual(folded, { open: false, backdrop: false, inert: false, expanded: 'false' }, theme + ': folded as the page opens');
+        await tap(p, '#rail-open');
+        await until(async () => (await drawer(p)).open, theme + ': "☰ Outcomes" opens it');
+        const seen = await p.evaluate(`(()=>{const r=document.getElementById('rail'),b=r.getBoundingClientRect(),rows=[...document.querySelectorAll(${rowsInW1})];
+          const open=rows.find(a=>a.getAttribute('aria-current')==='page'),lit=rows[rows.indexOf(open)+1],box=e=>{const x=e.getBoundingClientRect();return [x.top,x.bottom]};
+          const mark=lit?.querySelector('.rail-need[data-lands=waiting]');
+          return {index:rows.indexOf(open),litId:lit?.dataset.topicId,lit:Boolean(mark?.checkVisibility({visibilityProperty:true,opacityProperty:true})&&mark.textContent==='Ask'&&mark.title==='1 Ask waiting on you'),drawer:[b.left,b.right,b.top,b.bottom],row:box(open),neighbour:box(lit),
+            scrolled:r.scrollTop,room:r.scrollHeight-r.clientHeight,cover:document.elementFromPoint(innerWidth-12,innerHeight/2)?.closest('#rail')?.id,
+            flash:['rail-open','rail-close'].map(id=>getComputedStyle(document.getElementById(id)).webkitTapHighlightColor),
+            width:innerWidth,height:innerHeight,pageX:scrollX,pageY:scrollY,scroll:document.documentElement.scrollWidth}})()`);
+        assert.equal(seen.index, 8, theme + ': the open topic is the ninth');
+        assert.deepEqual([seen.litId, seen.lit], [ids[2], true], theme + ': the topic after it waits on the reader');
+        assert.deepEqual(await drawer(p), { open: true, backdrop: false, inert: true, expanded: 'true', focus: ids[3] }, theme + ': open over the topic, the focus on the open topic');
+        assert.ok(seen.drawer[0] === 0 && seen.drawer[1] === seen.width && seen.drawer[2] === 0 && seen.drawer[3] === seen.height, theme + ': the drawer fills the screen, ' + JSON.stringify(seen.drawer));
+        assert.equal(seen.cover, 'rail', theme + ': the drawer covers the right edge');
+        assert.deepEqual(seen.flash, ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'], theme + ': a tap on "☰ Outcomes" or Close leaves no highlight over the drawer');
+        const whole = ([top, bottom]) => top >= seen.drawer[2] - 0.5 && bottom <= seen.drawer[3] + 0.5;
+        assert.ok(whole(seen.row) && whole(seen.neighbour), theme + ': the open topic and its lit neighbour show whole: ' + JSON.stringify(seen));
+        assert.ok(seen.room > 0 && seen.scrolled > 0, theme + `: the drawer scrolled itself to the open topic (${seen.scrolled} of ${seen.room})`);
+        assert.ok(seen.pageX === 0 && seen.pageY === 0 && seen.scroll <= seen.width, theme + `: the page itself did not scroll (${seen.pageX}, ${seen.pageY}; ${seen.scroll} of ${seen.width})`);
+        await shot(p, 'rail-drawer-' + theme);
+        await tap(p, '#rail-close');
+        await until(async () => !(await drawer(p)).open, theme + ': Close dismisses the drawer');
+        assert.deepEqual(await drawer(p), { open: false, backdrop: false, inert: false, expanded: 'false', focus: 'control' }, theme + ': closed, the focus back on "☰ Outcomes"');
+        // Escape closes it too.
+        await tap(p, '#rail-open'); await until(async () => (await drawer(p)).open, theme + ': open again');
+        await p.key('Escape');
+        await until(async () => !(await drawer(p)).open, theme + ': Escape closes it');
+        assert.equal((await drawer(p)).focus, 'control', theme + ': the focus back on "☰ Outcomes"');
+        // A topic in it opens that topic, at the top of the screen, and the drawer is closed.
+        await tap(p, '#rail-open'); await until(async () => (await drawer(p)).open, theme + ': open once more');
+        await tap(p, outlineTopic('w1', ids[2]));
+        await until(() => p.evaluate(`document.body.dataset.ready==="true" && new URL(location.href).searchParams.get("topic")===${JSON.stringify(ids[2])} && document.querySelector("#topic-title").textContent==="Drawer topic 2"`).catch(() => false), theme + ': the topic tapped opens');
+        const after = await top(p);
+        assert.deepEqual([(await drawer(p)).open, after.rail, after.main[0]], [false, [], 'topic-header'], theme + ': with the rail folded again and the topic first');
+        assert.ok(after.title < after.height / 4, theme + `: its title near the top of the screen (${after.title} of ${after.height})`);
+        await shot(p, 'rail-drawer-chosen-' + theme);
+        assert.deepEqual(p.errors, []); await p.close();
+      }
+    } finally {
+      // Keep the next check independent of the drawer result.
+      await control({ method: 'agent_message', operation_id: 'rail-drawer-answer', sender: 'person', topic_id: ids[2],
+        whole_topic: true, post_args: { reply_to: askId }, body: 'Yes.' });
     }
-    await control({ method: 'agent_message', operation_id: 'rail-drawer-answer', sender: 'person', topic_id: ids[2],
-      whole_topic: true, post_args: { reply_to: askId }, body: 'Yes.' });
   });
 
   // The pencils of the outline as drawn (item 305): the Outcomes heading's, and each outcome's shown, with
@@ -942,13 +960,18 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.ok(room > 0, 'the rail scrolls at this height, with the topic in view');
     assert.equal(await p.evaluate("(r=>r.scrollHeight-r.clientHeight-r.scrollTop)(document.getElementById('rail'))"), 12, 'and stands 12px from its end');
     const before = await loaded(p);
-    // The account button stays last and points to the Settings dialog with Help throughout the move.
+    // Folder selection can remount its hidden bar after the footer. Only that
+    // zero-height bar may follow Settings, which must stay visible throughout.
     await p.evaluate(`(()=>{const rail=document.getElementById('rail'),seen=window.footSeen=[];
       const look=()=>{const button=rail.querySelector(':scope > .rail-foot > #settings-open');
         const panel=document.getElementById(button?.getAttribute('aria-controls'));
+        const tail=rail.lastElementChild;
+        const last=tail.matches('.ol-selection-bar[hidden]')&&!tail.getClientRects().length?tail.previousElementSibling:tail;
         seen.push({name:button?.getAttribute('aria-label'),initial:button?.querySelector('#instance-label')?.textContent,
-          guide:Boolean(panel?.querySelector('nav [data-section=Help]')),last:button?.parentElement===rail.lastElementChild})};
-      look();new MutationObserver(look).observe(rail,{childList:true,subtree:true,characterData:true});return true})()`);
+          guide:Boolean(panel?.querySelector('nav [data-section=Help]')),last:button?.parentElement===last,
+          visible:button?.checkVisibility({visibilityProperty:true,opacityProperty:true}),tail:tail.className})};
+      look();new MutationObserver(look).observe(rail,{childList:true,subtree:true,characterData:true,attributes:true,
+        attributeFilter:['hidden','aria-label','aria-controls']});return true})()`);
     await p.point(link);
     await until(() => p.evaluate(`location.search==='?topic=rail-move-t' && document.querySelector(${JSON.stringify(link)})?.matches('[aria-current=page]')`), 'the topic opens in place, its own list under its outcome');
     await settled(p, 'the selected topic and both rails are ready');
@@ -956,7 +979,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.equal(await p.evaluate("document.getElementById('rail').scrollTop"), room, 'the outline\'s scroll is where it was');
     const states = await p.evaluate('window.footSeen');
     assert.ok(states.length > 1, 'the move changed the rail while it was watched: ' + states.length);
-    assert.deepEqual(states.filter(at => at.name !== facts.actor + ', Settings' || at.initial !== facts.actor[0].toUpperCase() || !at.guide || !at.last), [],
+    assert.deepEqual(states.filter(at => at.name !== facts.actor + ', Settings' || at.initial !== facts.actor[0].toUpperCase() || !at.guide || !at.last || !at.visible), [],
       'the account, Help destination and footer position stay intact throughout the move');
     assert.equal(await p.evaluate("document.querySelectorAll('#rail #settings-open').length"), 1, 'one Settings control');
     await p.point('#rail #settings-open');
