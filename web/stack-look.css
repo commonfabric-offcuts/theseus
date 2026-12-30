@@ -2588,6 +2588,10 @@ body:has(#new-message-sheet[open]) #messages .message-card[data-tall-dossier-end
   >:is([data-thumb-chip],.reaction-pending,.message-emoji),
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)
   >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-reply-slot,.message-emoji))){display:none}
+/* Reaction names use the card ink, so tint their hover fill from that ink too. */
+.message-window:is([data-window-cover],[data-window-dossier]) .cover-window-message-footer button.reaction-count:is([data-thumb-chip],.emoji-chip):hover{
+  background:color-mix(in srgb,currentColor 10%,transparent)
+}
 .cover-window-popped-out{border:1px dashed var(--line);border-radius:.35rem}
 .message-window-jump.cover-window-popped-out{
   padding:.15rem .4rem;border-color:#5f6e72;
