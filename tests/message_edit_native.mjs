@@ -742,7 +742,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
           ||document.querySelector('${tab}')?.getAttribute('aria-selected')!=='true'
           ||document.querySelector('${byKind}')?.getAttribute('aria-pressed')!=='true')return false;
         const grid=document.querySelector('${shelf}');
-        if(!grid)return false;
+        if(!grid||grid.getAnimations({subtree:true}).length)return false;
         const groups=[...grid.querySelectorAll('.knowledge-resource-group')].filter(g=>g.querySelector('h3')?.textContent==='Links');
         if(groups.length!==1||!groups[0].getClientRects().length)return false;
         const anchors=[...groups[0].querySelectorAll('a')];
@@ -755,6 +755,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     };
     await expectLinks('https://github.com/acme/field/pull/1', 'http://bench.example.ts.net:5192/preview/one',
       'Knowledge lists the original pull request and preview from the person’s message');
+    await centre(p, `${shelf} a[data-outcome-link]`);
     await shot(p, 'edit-knowledge-links-before');
     await editElsewhere(ids.mine, 1, 'The fix is [Second try](https://github.com/acme/field/pull/2); see http://bench.example.ts.net:5192/preview/two.', `${topic}-elsewhere`);
     await expectLinks('https://github.com/acme/field/pull/2', 'http://bench.example.ts.net:5192/preview/two',
