@@ -49,6 +49,8 @@ function observeSend(button, text) {
       const box = surface?.getBoundingClientRect(), row = card.getBoundingClientRect();
       const style = surface && getComputedStyle(surface);
       const list = card.parentElement, author = card.querySelector(':scope > .message-author');
+      const previous = [...list.querySelectorAll(':scope > [data-id][data-chat-bubble]')].filter(el => el !== card).at(-1);
+      const neighbor = previous?.querySelector(':scope > .chat-surface');
       first ??= { card, surface, words };
       const details = [...card.querySelectorAll('.pending-send-state,.pending-send-reason,.pending-send-check')]
         .filter(node => node.getClientRects().length && node.textContent);
@@ -57,6 +59,7 @@ function observeSend(button, text) {
         same: card === first.card && surface === first.surface && words && words === first.words,
         pending: card.hasAttribute('data-pending-send'), id: card.dataset.id,
         run: card.dataset.chatRun, byline: Boolean(author?.getClientRects().length),
+        neighbor: previous?.dataset.chatRun, neighborRadius: neighbor && getComputedStyle(neighbor).borderBottomRightRadius,
         dividers: list.querySelectorAll(':scope > .chat-time-break').length,
         listTop: box?.top - list.getBoundingClientRect().top, statusShown: details.includes(status),
         status: status?.textContent, below: details.every(node => node.getBoundingClientRect().top >= box?.bottom - 0.5),
@@ -80,6 +83,10 @@ function checkTrace(frames, refused, prior) {
     assert.ok(frame.fill && frame.fill !== 'rgba(0, 0, 0, 0)' && frame.radius !== '0px');
     assert.deepEqual([frame.fill, frame.radius, frame.run, frame.dividers, frame.byline],
       [last.fill, last.radius, prior === 'recent' ? 'last' : 'only', Number(prior === 'hour'), prior !== 'recent']);
+    if (prior === 'recent' || prior === 'hour') {
+      assert.ok(frame.neighborRadius);
+      assert.deepEqual([frame.neighbor, frame.neighborRadius], [prior === 'recent' ? 'first' : 'only', last.neighborRadius]);
+    }
     for (const key of ['width', 'height', 'right', 'top', 'listTop']) {
       assert.ok(Math.abs(frame[key] - last[key]) <= 1, key + ' shifted ' + JSON.stringify([frame, last]));
     }

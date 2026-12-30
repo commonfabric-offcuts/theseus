@@ -195,8 +195,10 @@ for (const minutes of [1, 60, 61]) test(`2155 pending and saved Chat runs agree 
   chatView.paintChatReplies([previous, hidden], context, true, 'root', replies, earlier.sent_ms);
   draw();
   const card = f.card(), run = card.dataset.chatRun;
+  const neighbor = previous.dataset.chatRun;
   const divider = replies.querySelector('.chat-time-break');
   assert.equal(run, minutes < 60 ? 'last' : 'only');
+  assert.equal(neighbor, minutes < 60 ? 'first' : 'only');
   assert.equal(Boolean(divider), minutes >= 60);
   if (divider) assert.equal(divider.nextElementSibling, card);
   const sent = { ...confirm(f), sent_ms: now, reply_to: 'root' };
@@ -210,6 +212,35 @@ for (const minutes of [1, 60, 61]) test(`2155 pending and saved Chat runs agree 
   if (chatView.chatBreak(earlier.sent_ms, sent.sent_ms)) rows.push(chatView.chatDivider(now, f.doc));
   chatView.paintChatReplies([...rows, card], context, true, 'root', replies, now);
   assert.equal(card.dataset.chatRun, run);
+  assert.equal(previous.dataset.chatRun, neighbor);
+});
+
+test('2155 moving a pending reply restores only its own saved neighbor', t => {
+  const f = fixture(t), { replies, draw } = pendingDossier(f);
+  const items = ['a', 'b', 'c'].map(id => ({ id, author_id: 'person', body: id, sent_ms: Date.now() }));
+  const cards = items.map(item => {
+    const card = f.doc.createElement('div');
+    card.dataset.id = item.id;
+    return card;
+  });
+  const context = { messages: new Map(items.map(item => [item.id, item])),
+    state: { viewer: 'person', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set() } };
+  const runs = () => cards.map(card => card.dataset.chatRun);
+  replies.append(cards[0], cards[1]);
+  chatView.paintChatReplies(cards.slice(0, 2), context, true, 'root', replies, items[1].sent_ms);
+  draw();
+  assert.equal(cards[1].dataset.chatRun, 'middle');
+  const floating = f.doc.createElement('div');
+  f.doc.body.append(floating);
+  draw({ windowTarget: () => floating });
+  assert.equal(cards[1].dataset.chatRun, 'last');
+  draw();
+  replies.insertBefore(cards[2], f.card());
+  chatView.paintChatReplies(cards, context, true, 'root', replies, items[2].sent_ms);
+  chatView.refreshPendingChat(replies);
+  assert.deepEqual(runs(), ['first', 'middle', 'middle']);
+  pending.clearPendingSends(f.host);
+  assert.deepEqual(runs(), ['first', 'middle', 'last']);
 });
 
 test('2155 local time dividers leave with cleared or detached sends', t => {

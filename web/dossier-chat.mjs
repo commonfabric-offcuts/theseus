@@ -224,9 +224,26 @@ export function rememberPendingReply(card, parent, attempted) {
   if (!pending.has(card)) pending.set(card, { parent, attempted: attempted ?? Date.now() });
 }
 
+// Join both corners immediately. A new canonical pass owns its own run,
+// so a late detach must never restore a now-obsolete corner.
+function extendRun(local, tail) {
+  const old = local.tail;
+  if (old === tail) return;
+  if (old && old.follower === local && tails.get(old.container) === old && old.container.contains(old.card)) {
+    mark(old.card, 'chatRun', old.run);
+    old.follower = null;
+  }
+  local.tail = tail;
+  if (tail) {
+    tail.follower = local;
+    mark(tail.card, 'chatRun', tail.run === 'only' ? 'first' : 'middle');
+  }
+}
+
 export function releasePendingReply(card) {
   const local = pending.get(card);
   if (!local) return;
+  extendRun(local, null);
   local.divider?.remove();
   pending.delete(card);
   const heading = card.querySelector(':scope > .message-author');
@@ -259,26 +276,26 @@ export function refreshPendingChat(container, cards) {
   const tail = tails.get(container);
   for (const [index, card] of cards.entries()) {
     const local = pending.get(card);
-    const active = chat && local;
-    if (!active && !card.dataset.chatBubble) continue;
+    if (!local || (!chat && !card.dataset.chatBubble)) continue;
     const heading = card.querySelector(':scope > .message-author');
     const status = card.querySelector('.pending-send-state');
-    const owner = active ? card : heading;
+    const owner = chat ? card : heading;
     if (status && status.parentElement !== owner) owner.append(status);
     const before = pending.get(cards[index - 1]), after = pending.get(cards[index + 1]);
-    const gap = active && chatBreak(before?.attempted ?? tail?.sent, local.attempted);
+    const gap = chat && chatBreak(before?.attempted ?? tail?.sent, local.attempted);
     if (gap) {
       const divider = local.divider ??= chatDivider(local.attempted, card.ownerDocument);
       if (divider.nextElementSibling !== card) container.insertBefore(divider, card);
-    } else local?.divider?.remove();
-    const followsOwn = !gap && (before || tail?.own);
+    } else local.divider?.remove();
+    const followsOwn = !gap && (before || tail?.card);
+    extendRun(local, chat && !before && followsOwn ? tail : null);
     const more = after && !chatBreak(local.attempted, after.attempted);
     const run = followsOwn ? (more ? 'middle' : 'last') : (more ? 'first' : 'only');
-    mark(card, 'chatRun', active ? run : null);
-    mark(card, 'chatOpening', active && local.parent === section.dataset.stack ? 'plain' : null);
-    mark(card, 'replyParentVisible', active && !before && local.parent === tail?.id ? '' : null);
-    mark(heading, 'pendingTime', active ? shownTime(local.attempted) : null);
-    paintSurface(card, active ? 'own' : null);
+    mark(card, 'chatRun', chat ? run : null);
+    mark(card, 'chatOpening', chat && local.parent === section.dataset.stack ? 'plain' : null);
+    mark(card, 'replyParentVisible', chat && !before && local.parent === tail?.id ? '' : null);
+    mark(heading, 'pendingTime', chat ? shownTime(local.attempted) : null);
+    paintSurface(card, chat ? 'own' : null);
   }
 }
 
@@ -352,12 +369,12 @@ export function paintChatReplies(entries, context, active, root, container, last
     if (id) decorate(entry, item || null, null, context, root, side);
     if (item || (active && entry && !entry.hidden && !id)) { rows.push(null); items.push(null); }
   }
-  if (container) {
-    const last = items.at(-1);
-    if (active) tails.set(container, { sent: lastSent, id: last?.id,
-      own: sameSpeaker({ author_id: state.viewer }, last) });
-    else tails.delete(container);
-  }
   const runs = chatRuns(items, state.viewer);
   for (let i = 0; i < rows.length; i++) if (rows[i]) decorate(rows[i], items[i], runs[i], context, root);
+  if (container) {
+    const last = items.at(-1);
+    const card = sameSpeaker({ author_id: state.viewer }, last) ? cardIn(rows.at(-1)) : null;
+    if (active) tails.set(container, { container, sent: lastSent, id: last?.id, card, run: card?.dataset.chatRun });
+    else tails.delete(container);
+  }
 }
