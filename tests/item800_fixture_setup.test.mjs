@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readingChecks } from './topic_reading_native.mjs';
+import { ITEM_800_REPLY_REASON, readingChecks } from './topic_reading_native.mjs';
 import { betweenOthers } from '../web/fold.mjs';
 import { foldCard, paintOwnNoteFold } from '../web/fold.mjs';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
@@ -66,13 +66,30 @@ test('item800 actual public fixture refusal and eight actual scenario setups/ren
         const shape=observations.slice(first).find(o=>o.name===name&&o.phase==='fixture-shape-readback');
         assert.equal(shape.addressed.status,'committed');console.log(JSON.stringify(shape));
         const feed=await view('topic_messages',{topic_id:currentTopic});
-        const byBody=body=>{const m=feed.items.find(m=>(m.body===body||m.body==='Reply without a quote:\n\n> Exercise the actual private-note corner on this reply.\n\n'+body));assert.ok(m,body);return m;};
-        const auto=byBody('Between other readers, keep these exact words.'),root=byBody('Dossier original, keep this author and body.'),covered=byBody('Earlier covered reply, keep its own corner.'),quietRoot=byBody('Quiet dossier original keeps its actual note corner.'),quietReply=byBody('Quiet dossier reply keeps its actual note corner.');
+        const replyBody = body => `> ${ITEM_800_REPLY_REASON}\n\n${body}`;
+        const byBody = body => {
+          const message = feed.items.find(item => item.body === body);
+          assert.ok(message, body);
+          return message;
+        };
+        const auto = byBody('Between other readers, keep these exact words.');
+        const root = byBody('Dossier original, keep this author and body.');
+        const covered = byBody(replyBody('Earlier covered reply, keep its own corner.'));
+        const quietRoot = byBody('Quiet dossier original keeps its actual note corner.');
+        const quietReply = byBody(replyBody('Quiet dossier reply keeps its actual note corner.'));
         assert.equal(betweenOthers(auto,'fixture-person','human'),true,'automatic wrapper must actually be between other readers');
         assert.equal(auto.reply_to,null,'automatic message is a standalone root');
         const stacks=gather(feed.items,{viewer:'fixture-person'}),main=stacks.find(s=>s.id===root.id),quiet=stacks.find(s=>s.id===quietRoot.id);
-        assert.equal(main.replies.length,9);assert.deepEqual(main.replies.map(m=>m.body),['Earlier covered reply, keep its own corner.',...Array.from({length:8},(_,i)=>'Later ordinary reply '+i)].map(body=>'Reply without a quote:\n\n> Exercise the actual private-note corner on this reply.\n\n'+body));
-        assert.deepEqual(quiet.replies.map(m=>m.id),[quietReply.id]);
+        assert.equal(main.replies.length, 9);
+        assert.deepEqual(main.replies.map(message => message.body), [
+          'Earlier covered reply, keep its own corner.',
+          ...Array.from({ length: 8 }, (_, index) => 'Later ordinary reply ' + index),
+        ].map(replyBody));
+        assert.deepEqual(quiet.replies.map(message => message.id), [quietReply.id]);
+        for (const message of [...main.replies, quietReply]) {
+          assert.equal(message.reply_basis.reason, ITEM_800_REPLY_REASON);
+          assert.equal(message.reply_basis.reason_format, 2);
+        }
         const kinds=new Map((await view('topic',{topic_id:currentTopic})).participants.map(p=>[p.actor_id,p.kind]));
         const isQuiet=m=>agentTalk(m,'fixture-person','human',id=>kinds.get(id));
         assert.equal(coordinationStack(main,isQuiet),false);assert.equal(coordinationStack(quiet,isQuiet),true);
