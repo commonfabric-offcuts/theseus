@@ -173,9 +173,10 @@ The left rail shows activity on topics, folded folders and outcomes.
   small monogram tile uses an outlined number with the same tooltip wording.
   The Ask takes precedence over a gray count. Screen readers announce both.
 
-Press a topic to open its oldest unread message when there is one. Press
-its Ask pill to reach the oldest waiting question. Reading an Ask leaves
-the pill in place. Answering, snoozing or withdrawing the last Ask clears
+Press a topic title, its pip or its Ask pill to reach a question waiting
+on you. With no wait, the row opens the oldest unread message, then the
+newest message if everything has been read. Return follows the same rule.
+Reading an Ask leaves the pill in place. Answering, snoozing or withdrawing the last Ask clears
 the pill. A remaining direct reply then shows its gray count. The rail
 uses the existing page counts and applies live attention updates to the
 current row, including inside folders. The two header chips still count
@@ -518,8 +519,9 @@ every state of the rail in the move.
 The outline tucks the reader's starred dossier titles under each loaded topic,
 with a star and the theme's distinct readable warning-text color. Equal names
 keep their real dossier identities. The empty name uses the feed's first-message
-preview. A title opens that dossier in its parent topic through the writing
-guard; arrow Down visits these children and Left returns to their topic. Folded
+preview. The title and unread badge both open a waiting Ask, the oldest
+unread message or the newest message within that dossier, in that order.
+The writing guard still applies. Down visits these children and Left returns to their topic. Folded
 or unloaded parents have no orphan titles. See [starred-outline.md](starred-outline.md)
 for scoped paging, updates, access failures and the native checks (item 715).
 
@@ -1005,6 +1007,12 @@ move to another build is a load.
   whole, below: an inline script after a stylesheet would hold the page's
   parsing until the stylesheet came. The page's Content-Security-Policy allows
   those two inline scripts by their hashes.
+- The server also accepts `/c/<stem>.<hash>.mjs` and `.js` paths, preserving
+  subdirectories. The hash is the first 12 hex digits of SHA-256 over the
+  current build’s uncompressed module bytes, including any startup archive
+  replacements and chunks. Both listeners serve the same immutable bytes
+  and gzip variants as the stamped path. Unknown or unhashed paths under
+  `/c/` return 404. The page still uses stamped URLs.
 - An address under another build is refused (404), and so is a module asked
   for with a query outside a build: the run of a page opened before builds
   were stamped. A module asked for plainly outside a build is still the file

@@ -74,6 +74,32 @@ class WebBuildTests(unittest.TestCase):
         self.assertEqual(build.asset("/"), build.index)
         self.assertEqual(build.asset("/index.html"), build.index)
 
+    def test_content_names_follow_module_bytes_across_builds(self):
+        directory = self.web / "nested"
+        directory.mkdir()
+        data = b"export const stable = 1;"
+        (directory / "entry.min.js").write_bytes(data)
+        path = "/c/nested/entry.min.%s.js" % hashlib.sha256(data).hexdigest()[:12]
+        (self.web / "c").mkdir()
+        (self.web / "c/app.mjs").write_text("export const decoy = true;")
+        first = web_build.load(self.web)
+        old = "/c/lines.%s.mjs" % hashlib.sha256(first.files["lines.mjs"]).hexdigest()[:12]
+        (self.web / "lines.mjs").write_text("export const ready = false;")
+        second = web_build.load(self.web)
+        self.assertNotEqual(first.stamp, second.stamp)
+        for build in (first, second):
+            self.assertEqual(build.asset(path), data)
+            self.assertIsNone(build.asset("/c/app.mjs"), "a plain file must not shadow the content namespace")
+            self.assertNotIn(b"/c/", build.index)
+            self.assertIn(("/b/%s/app.mjs" % build.stamp).encode(), build.index)
+            for name, body in build.files.items():
+                stem, ext = name.rsplit(".", 1)
+                url = f"/c/{stem}.{hashlib.sha256(body).hexdigest()[:12]}.{ext}"
+                self.assertEqual(build.asset(url), body if ext in ("js", "mjs") else None, name)
+        self.assertEqual(first.asset(old), first.files["lines.mjs"])
+        self.assertIsNone(second.asset(old))
+        self.assertIsNone(second.gzip_asset(old))
+
     def test_modulepreloads_cover_static_imports_and_reexports_once(self):
         (self.web / "app.mjs").write_text(
             "import { ready,\n marker as m } from './lines.mjs';\n"
@@ -129,6 +155,12 @@ class WebBuildTests(unittest.TestCase):
         self.assertEqual(bundled.asset("/app.mjs"), raw.files["app.mjs"])
         self.assertIsNone(bundled.asset("/startup-app.mjs"))
         self.assertIsNone(bundled.asset("/" + web_build.STARTUP_ARCHIVE))
+        for name, data in bundled.startup_modules.items():
+            url = "/c/%s.%s.mjs" % (name[:-4], hashlib.sha256(data).hexdigest()[:12])
+            self.assertEqual(bundled.asset(url), data)
+            self.assertIs(bundled.gzip_asset(url), bundled.gzip_asset(stamped + name))
+        source_url = "/c/app.%s.mjs" % hashlib.sha256(raw.files["app.mjs"]).hexdigest()[:12]
+        self.assertIsNone(bundled.asset(source_url))
         self.assertEqual(gzip.decompress(bundled.gzip_asset(stamped + "startup-app.mjs")), chunk.encode())
         self.assertIn(('rel="modulepreload" href="%sstartup-app.mjs"' % stamped).encode(), bundled.index)
         self.assertNotIn(('rel="modulepreload" href="%slines.mjs"' % stamped).encode(), bundled.index)
@@ -136,6 +168,7 @@ class WebBuildTests(unittest.TestCase):
         (self.web / "lines.mjs").write_text("export const ready = false;\n")
         changed = web_build.load(self.web)
         self.assertFalse(changed.startup_modules)
+        self.assertEqual(changed.asset(source_url), raw.files["app.mjs"])
         self.assertIsNone(changed.asset(stamped + "app.mjs"))
         self.assertEqual(changed.asset("/b/%s/app.mjs" % changed.stamp), raw.files["app.mjs"])
 
@@ -501,6 +534,27 @@ class ServedBuildTests(_ServedBuildCase):
             asset.assert_not_called()
         self.assertIn(b"app.mjs", self.get("/")[2])
         self.assertTrue(self.server.build._index_cache)
+
+    def test_content_url_serves_the_same_plain_and_gzip_responses_as_the_stamped_module(self):
+        digest = hashlib.sha256(self.compressible).hexdigest()[:12]
+        url = f"/c/large.{digest}.mjs"
+        stamped = "/b/%s/large.mjs" % self.server.build.stamp
+        for accept in ("identity", "gzip", "gzip;q=0"):
+            with self.subTest(accept=accept):
+                headers = {"Accept-Encoding": accept}
+                status, fields, body = self.get(url, headers)
+                self.assertEqual(status, 200)
+                self.assertEqual(fields["Cache-Control"], "public, max-age=31536000, immutable")
+                self.assertEqual(fields["Vary"], "Accept-Encoding")
+                self.assertIn("javascript", fields["Content-Type"])
+                self.assertEqual(fields.get("Content-Encoding"), "gzip" if accept == "gzip" else None)
+                self.assertEqual(gzip.decompress(body) if accept == "gzip" else body, self.compressible)
+                self.assertEqual(body, self.get(stamped, headers)[2])
+        for path in ("/c/large.mjs", "/c/large.000000000000.mjs", f"/c/app.{digest}.mjs", "/c/index.html"):
+            with self.subTest(path=path):
+                status, fields, _ = self.get(path, {"Accept-Encoding": "gzip"})
+                self.assertEqual(status, 404)
+                self.assertEqual(fields["Cache-Control"], "no-store")
 
     def test_static_gzip_negotiates_without_changing_immutable_assets(self):
         path = "/b/%s/large.mjs" % self.server.build.stamp

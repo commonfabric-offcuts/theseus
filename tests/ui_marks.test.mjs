@@ -402,6 +402,10 @@ test('a marked card keeps the whole name together and puts Unread beside the tim
   paintAuthor(author, 'Guide', sent, false);
   assert.ok(!('delegated' in author.dataset));
   assert.deepEqual(author.children.map(child => child.className), ['author-name', 'message-time']);
+  const pin = Object.assign(new Node('span'), { className: 'chat-pin' });
+  author.append(pin);
+  paintAuthor(author, 'Guide', sent, true);
+  assert.equal(author.children.at(-1), pin, 'a mark repaint keeps the Chat pin');
 });
 
 test('a superseded open cannot discard the current reading open deferred until focus', async t => {
