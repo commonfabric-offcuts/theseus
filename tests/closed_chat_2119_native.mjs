@@ -69,13 +69,23 @@ async function seed({ actor, agent }, topic_id, view) {
   return ids;
 }
 
-function inspect(section, ids) {
-  const cards = [...section.querySelectorAll('.message-card[data-id]')].filter(card =>
+function inspect(section, { ids, watchPress }) {
+  const displayed = () => [...section.querySelectorAll('.message-card[data-id]')].filter(card =>
     ids.includes(card.dataset.id) && card.getClientRects().length &&
     (card.dataset.id !== ids[0] || section.dataset.headOpen === 'true'));
   const index = card => ids.indexOf(card.dataset.id);
   const shown = card => card.dataset.folded !== 'true' && card.querySelector('.message-preview')?.getClientRects().length;
   const more = section.querySelector('.stack-chat-more');
+  // A sighting can repaint a reply as read before the press. Capture
+  // the visible marks before Open expands the stack. The header and
+  // receipts can change separately from the cards.
+  if (watchPress) section.addEventListener('click', event => {
+    if (!event.target.closest('.stack-chat-more')) return;
+    const cards = displayed();
+    const isNew = card => !card.hasAttribute('data-read') || card.querySelector('.message-visit-new');
+    window.chatPress = { rows: cards.map(index), newRows: cards.filter(isNew).map(index) };
+  }, { capture: true });
+  const cards = displayed();
   return { rows: cards.map(index), whole: cards.filter(shown).map(index),
     label: more?.textContent ?? null, focused: ids.indexOf(document.activeElement?.closest('.message-card')?.dataset.id),
     record: Boolean(section.querySelector('.stack-record-toggle')), earlier: section.querySelector('.stack-earlier:not(.stack-chat-more)')?.textContent,
@@ -91,7 +101,7 @@ async function scene(facts, width, look, colorScheme, view) {
   page.on('pageerror', e => result.errors.push(e.message));
   page.setDefaultTimeout(12000);
   const stack = page.locator('.reply-stack[data-stack="' + ids[0] + '"]');
-  const inspectNow = () => stack.evaluate(inspect, ids);
+  const inspectNow = (watchPress = false) => stack.evaluate(inspect, { ids, watchPress });
   const shot = name => page.screenshot({ path: join(out, key + '-' + name + '.png'), animations: 'disabled' });
   try {
     await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
@@ -129,13 +139,12 @@ async function scene(facts, width, look, colorScheme, view) {
     report.served ??= await verifyPencilBuild(page, build);
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
     assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), colorScheme === 'dark');
-    const firstNew = markedRun ? 1 : 16;
     if (!quietRun) await stack.locator('.message-card[data-id="' + ids[markedRun ? 7 : 4] + '"]').waitFor();
     if (!before && view === 'chat') {
       await stack.locator('.stack-chat-more').waitFor();
       if (longRun) await stack.locator('.message-card[data-id="' + ids[23] + '"]').waitFor();
     }
-    result.closed = await inspectNow();
+    result.closed = await inspectNow(view === 'chat' && !before);
     await shot('closed');
     if (emptyRun || quietRun) assert.deepEqual(result.preview, []);
     else if (markedRun) assert.ok(result.preview.length > 0 && result.preview.length < 7);
@@ -150,6 +159,17 @@ async function scene(facts, width, look, colorScheme, view) {
       if (phone) await button.tap();
       else await button.click();
       await page.locator('.reply-stack[data-fold=open][data-stack="' + ids[0] + '"]').waitFor();
+      result.press = await page.evaluate(() => window.chatPress);
+      assert.deepEqual(result.press.rows, result.closed.rows);
+      const [firstNew] = result.press.newRows;
+      if (quietRun) assert.deepEqual(result.press.newRows, []);
+      else if (markedRun) assert.deepEqual(result.press.newRows, [1, 2, 3, 4, 5, 6, 7]);
+      else {
+        // The Ask and the following reply stay new. In the long run the
+        // earlier reply also stays new, even after its header receipt.
+        const tail = ids.slice(18).map((_, i) => i + 18);
+        assert.deepEqual(result.press.newRows, longRun || phone || firstNew === 16 ? [16, ...tail] : tail);
+      }
       // Poll from the driver. The page's CSP disallows the dynamic
       // function evaluation used by some versions of waitForFunction.
       const until = Date.now() + 8000;
@@ -170,7 +190,7 @@ async function scene(facts, width, look, colorScheme, view) {
       assert.equal(result.closed.label, added.length + ' more in this chat · Open');
       assert.deepEqual(await page.evaluate(() => window.chatLabels), [result.closed.label]);
       assert.equal(result.open.label, null);
-      if (!quietRun) assert.equal(result.open.focused, firstNew);
+      assert.equal(result.open.focused, firstNew ?? -1);
       assert.ok(result.closed.rows.every(i => result.open.rows.includes(i)));
     } else assert.equal(result.closed.label, null);
     assert.deepEqual(result.errors, []);
