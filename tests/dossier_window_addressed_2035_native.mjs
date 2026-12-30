@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { watchWindowReloads } from './dossier_window_reload.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
@@ -21,7 +22,7 @@ try {
   for (const look of smoke ? ['paper'] : ['paper', 'black']) for (const colorScheme of smoke ? ['light'] : ['light', 'dark']) {
     for (const cover of [false, true]) {
       const key = [look, colorScheme, cover ? 'cover' : 'dossier'].join('-'), topic_id = 'workshop-' + key;
-      const report = { key, errors: [], steps: [] };
+      const report = { key, errors: [], interrupted: [], trace: [], steps: [] };
       cases.push(report);
       await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Workshop plans', participants: [agent] }] });
       async function commit(fields) {
@@ -41,7 +42,7 @@ try {
       const other = await post('The workshop begins at ten.', reply);
       const page = await browser.newPage({ viewport: { width: 1280, height: 940 }, colorScheme, reducedMotion: 'reduce' });
       page.setDefaultTimeout(11000);
-      page.on('pageerror', e => report.errors.push(e.message));
+      const reload = watchWindowReloads(page, { engine, origin, report });
       try {
         await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
         await page.goto(origin + '/?topic=' + topic_id);
@@ -77,8 +78,7 @@ try {
           await panel.screenshot({ path: join(out, key + '-' + phase + '.png') });
         };
         await check('open');
-        await page.reload();
-        await ready.waitFor();
+        await reload('restore', ready);
         await check('restored');
         if (!before) {
           for (let i = 0; i < 2; i++) {
@@ -144,8 +144,7 @@ try {
           };
           requestAnimationFrame(draw);
         }, { topic: topic_id, ids: [tell, live] });
-        await page.reload();
-        await ready.waitFor();
+        await reload('after arrivals', ready);
         await panel.waitFor();
         const last = stream.locator(row(latest.at(-1)));
         await last.waitFor();
