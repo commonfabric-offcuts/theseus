@@ -2819,11 +2819,11 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       assert.deepEqual(p.errors, []);
       await p.close();
     } finally {
-      if (!released) {
-        if (!await held()) await control({ method: 'read_cancel', hold_id: hold });
-        await control({ method: 'read_release', hold_id: hold });
-      }
+      // Release any callback and clear the fault even if the test failed
+      // before a request used its hold. Only an unused hold needs cancelling.
+      if (!released) await control({ method: 'read_release', hold_id: hold });
       await control({ method: 'read_fault_clear' });
+      if (!released && !await held()) await control({ method: 'read_cancel', hold_id: hold });
     }
   });
 
