@@ -34,6 +34,7 @@ function tab(items, storage, read = () => [tell, live]) {
     entry: id => cards.get(id), materialize: msg => cards.get(msg.id),
     unread: msg => msg.unread, writing: () => false, nameOf: id => id,
     paintThumb() {}, scheduleReading() {}, findCover: () => sheet,
+    pendingScrollLines: new Set(), layout() {}, placeReply() {}, returned() {}, windowsChanged() {},
     earlier: () => messages.has(tell.id) ? null : 3,
     async load(args) {
       loads.push(args.namedIds);
@@ -45,6 +46,7 @@ function tab(items, storage, read = () => [tell, live]) {
     },
     openCover(sheet, { saved } = {}) {
       const index = { id: 'root', key: 'cover:root', x: 10, y: 10, width: 500, seen: Date.now(),
+        controls: el(), panel: el(), line: el(),
         cover: { section: feed, sheet }, body: el(), footer: el(), fresh: el(), title: el() };
       doc.body.append(index.body);
       this.setupDossierRecord(index, saved);
@@ -53,7 +55,7 @@ function tab(items, storage, read = () => [tell, live]) {
       return index;
     },
     move(window, msg, entry) {
-      this.moved.set(msg.id, {window, entry, line: el(), jump: {}, newLabel: {}});
+      this.moved.set(msg.id, { window, entry, line: el(), jump: {}, newLabel: el() });
       window.stream.append(entry);
     },
     paint(index) { this.paintWindowReading(index); },
@@ -128,8 +130,8 @@ test('the restored panel is usable before recovery and closing it cancels admiss
   const recovery = next.view.windows.get('cover:root').recovery;
   assert.deepEqual(next.shown(), ['update1', 'update2']);
   assert.equal(next.loads.length, 1);
-  next.view.windows.clear();
-  next.view.save(); // close() saves synchronously, before the read settles.
+  next.view.close('cover:root');
+  assert.equal(next.view.savedWindows().length, 0);
   finish([tell, live]);
   await recovery;
   assert.equal(next.view.messages().has('live'), false);
