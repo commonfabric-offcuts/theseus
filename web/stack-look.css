@@ -4028,6 +4028,10 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden;
 }
 
+/* WebKit preserves a trailing link after the clamp ellipsis, even when the
+   link is just a period. End the preview with an empty inline instead. */
+.wh-question :is(.ask-opening, .ask-excerpt)::after {content:""}
+
 /* A reply keeps the same card, selection, star and reaction controls in
    both views. Only the replies take sides in Chat. */
 .message-author > .chat-for-you, .chat-star, .chat-pin { display:none; }
