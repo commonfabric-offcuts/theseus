@@ -162,7 +162,9 @@ Incoming bubbles sit on the left with the sender’s name in bold. A single
 line above each bubble shows names, time and dossier. An earlier message
 also shows its date. The bubble holds up to two lines of words or the first
 available filename for a wordless post. Drilling into an agent uses the
-same presentation. Agent totals and stars remain plain rows.
+same presentation. Each option’s accessible name starts with the sender
+or recipients, then gives the words or filename, dossier and time.
+Agent totals and stars remain plain rows.
 
 A white outline identifies the selected bubble. The whole row opens it.
 A stationary pointer does not change the selection when the sheet opens

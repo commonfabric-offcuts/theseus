@@ -187,8 +187,13 @@ try {
         const name = await rows.nth(6).locator('.jump-main').textContent();
         assert.match(await rows.nth(6).innerText(),/3 sent · 3 received/);
         assert.match(await selected.locator('.jump-words').innerText(),/south entrance/);
-        assert.match(await selected.getAttribute('aria-label'),/^You, to .+, Saturday market, .+, Meet by the south entrance/);
-        assert.match(await rows.nth(3).getAttribute('aria-label'),/^From .+, Saturday market, The flower stall/);
+        for (const [row, prefix] of [[selected, 'You, to '], [rows.nth(3), 'From ']]) {
+          const words = await row.locator('.jump-words').textContent();
+          const stamp = await row.locator('.jump-meta').textContent();
+          const label = [prefix + name, words, title, stamp].join(', ');
+          assert.equal(await row.getAttribute('aria-label'), label);
+          assert.equal(await sheet.getByRole('option', {name:label, exact:true}).count(), 1);
+        }
         assert.equal(await selected.locator('.jump-dossier').innerText(),title);
         assert.equal(await rows.nth(3).locator('strong.jump-peer').innerText(),name);
         assert.match(await rows.nth(3).locator('.jump-words').innerText(),/Bring a canvas bag/);

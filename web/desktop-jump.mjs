@@ -168,7 +168,7 @@ function jumpSheet(win, read, open, current, release) {
       byline.append(clock, dossier);
     }
     const who = sent ? (peer ? 'You, to ' + peer : 'You') : (peer ? 'From ' + peer : 'Received');
-    node.setAttribute('aria-label', [who, ...(sent ? [title, stamp] : [stamp, title]), words].filter(Boolean).join(', '));
+    node.setAttribute('aria-label', [who, words, title, stamp].filter(Boolean).join(', '));
     node.classList.add('jump-message', sent ? 'jump-sent' : 'jump-received');
     const surface = element('span', 'jump-bubble');
     surface.append(element('span', 'jump-words', words));
