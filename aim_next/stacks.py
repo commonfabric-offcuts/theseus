@@ -19,9 +19,9 @@ change:
   their own order of the topic's stacks, as a number to sort by, or none to let
   new replies move it again. Theirs alone. The page places a dossier on its first
   message, which its position carries to every message in it (item 550).
-- `level` (stack.level): the reader explicitly chose folded or open for the
-  dossier, on its canonical first message; none returns to the applicable
-  default. Personal, independent of message folds, stars, and order.
+- `level` (stack.level): personal fold and view overrides on the canonical
+  first message. Omit a field to keep it or clear it with null. A cleared
+  view uses the reader's topic default at the root's opening sequence.
 - `name` (stack.name): the short name of the dossier this message is the first
   message of; a name typed anywhere in a dossier lands there. The topic's:
   anyone who reads it may rename it, everyone sees it, and it says who typed
@@ -61,9 +61,9 @@ from .delivery import _now_ms
 from .dossier_attachment_titles import AttachmentTitles, wordless_sql
 from .whispers import VISIBLE, visible
 from .message_edit import current_words, words, words_at, withheld
-from .topic_reading import message_key, sent_to_person, unread_delivery, unread_groups
+from .topic_reading import sent_to_person, unread_delivery, unread_groups
 from .marks import MARKED_BY_MESSAGE
-from . import cover_values, dossier_order, media_removal
+from . import cover_values, dossier_defaults, dossier_order, media_removal
 
 
 def _act_table(kinds):
@@ -170,9 +170,9 @@ JOIN_DEPTH = 10000
 MINT_WORDS = (2, 5)
 
 NONE = {"aside": {"through": None}, "star": {"starred": False}, "deal": {"dealt": False}, "fold": {"folded": False}, "place": {"key": None}, "name": {"name": ""}, "join": {"into": None},
-        "cover": cover_values.EMPTY_COVER, "level": {"level": None}, "trash": {"trashed": False}}
+        "cover": cover_values.EMPTY_COVER, "level": {"level": None, "view": None}, "trash": {"trashed": False}}
 EMPTY = {"aside": None, "aside_revision": 0, "starred": False, "star_revision": 0, "dealt": False, "deal_revision": 0, "folded": False, "fold_revision": 0,
-         "placed": None, "place_revision": 0, "level": None, "level_revision": 0,
+         "placed": None, "place_revision": 0, "level": None, "view": None, "level_revision": 0,
          "name": None, "name_revision": 0, "joined": None, "join_revision": 0, "cover": None, "cover_revision": 0, "cover_refresh": None, "cover_refresh_revision": 0, "message_refresh": None, "message_refresh_revision": 0}
 
 
@@ -185,9 +185,11 @@ def _flag(args, name, words):
 def _value(kind, args):
     """The act's stored value, from its command's args, or a refusal saying what it takes."""
     if kind == "level":
-        if set(args) != {"level"} or (args["level"] is not None and args["level"] not in ("folded", "open")):
+        if not args or set(args) - {"level", "view"} or args.get("level") not in (None, "folded", "open"):
             raise Refusal("INVALID_ARGUMENT", "Choose folded or open for this dossier, or none for its default")
-        return {"level": args["level"]}
+        if args.get("view") is not None and args["view"] not in dossier_defaults.VIEWS:
+            raise Refusal("INVALID_ARGUMENT", "Choose cards or chat for this dossier, or none for its default")
+        return dict(args)
     if kind == "aside":
         through = args.get("through", False) if not set(args) - {"through", "key", "clear_new", "keep", "done", "undo_done"} else False
         if through is not None and (isinstance(through, bool) or not isinstance(through, int) or through < 1):
@@ -264,11 +266,29 @@ def _manual_done(prior, through, operation_id):
     return value, undo_request
 
 
+def _fold_choice(row):
+    # Item 955 wrote an agent's automatic fold on behalf of the author.
+    # It still fences writes, but neither Fold nor Unfold is a repeat of it.
+    if row["actor_id"] != row["owner"]:
+        return None
+    return json.loads(row["value"])
+
+
+def _fold_snapshot(db, actor, message_id):
+    row = db.execute("SELECT value,revision,owner,actor_id FROM message_acts "
+                     "WHERE message_id=? AND kind='fold' AND owner=? ORDER BY revision DESC LIMIT 1",
+                     (message_id, actor)).fetchone()
+    return (_fold_choice(row), row["revision"]) if row else (NONE["fold"], 0)
+
+
 def _shown(kind, row):
     """An act's row as a reader reads it, in the item's `acts` fields."""
+    if kind == "fold":
+        value = _fold_choice(row) or NONE["fold"]
+        return {"folded": value["folded"]}
     value = json.loads(row["value"])
     if kind == "level":
-        return {"level": value["level"]}
+        return {"level": value["level"], "view": value.get("view")}
     if kind == "aside":
         by = (value.get("request") or {}).get("agent_id")
         shown = {"aside": value["through"]}
@@ -291,8 +311,6 @@ def _shown(kind, row):
         return {"trashed": value["trashed"]}
     if kind == "deal":
         return {"dealt": value["dealt"]}
-    if kind == "fold":
-        return {"folded": value["folded"]}
     if kind == "place":
         return {"placed": value["key"]}
     if kind == "name":
@@ -1138,8 +1156,9 @@ def stack_positions(db, actor, items, *, context=None):
     for item in items:
         by_topic.setdefault(item["topic_id"], set()).add(root_ids[item["id"]])
     moves = moves_by_root(db, actor, list(dict.fromkeys(root_ids.values())))
-    orders, sources = {}, {}
+    orders, sources, defaults = {}, {}, {}
     for topic, requested in by_topic.items():
+        defaults[topic] = dossier_defaults.preferences(db, actor, topic, context)
         orders.update(dossier_order.ranks(db, actor, topic, requested))
         sources.update(_joined_sources(db, actor, topic, requested, context))
     for item in items:
@@ -1178,6 +1197,7 @@ def stack_positions(db, actor, items, *, context=None):
                                "name": acts["name"], "name_revision": acts["name_revision"], "join_revision": acts["join_revision"],
                                "placed": acts["placed"], "place_revision": acts["place_revision"],
                                "level": acts["level"], "level_revision": acts["level_revision"],
+                               "view": acts["view"] or dossier_defaults.resolve(defaults[topic], order["root_seq"]),
                                "places": [each for each in places.get(root, []) if each["message_id"] != root],
                                "starred": starred,
                                "order_key": order["key"],
@@ -1474,6 +1494,8 @@ class Stacks:
             latest = db.execute("SELECT revision,value FROM message_acts WHERE message_id=? AND kind='trash' "
                                 "AND owner=? ORDER BY revision DESC LIMIT 1", (message["id"], owner)).fetchone()
             current = latest["revision"] if latest else 0
+        elif kind == "fold":
+            prior, current = _fold_snapshot(db, actor, message["id"])
         else:
             current = self._act_revision(db, message["id"], kind, owner)
         if envelope["expected"][expected_name] != current:
@@ -1485,8 +1507,13 @@ class Stacks:
                 raise Refusal(code, words % namer if "%s" in words else words)
         if kind == "trash":
             prior = json.loads(latest["value"]) if latest else NONE[kind]
-        else:
+        elif kind != "fold":
             prior = self._act_value(db, message["id"], kind, owner) or NONE[kind]
+        if kind == "level":
+            # Normalize legacy rows before comparing. Only a revision-checked
+            # write may inherit the other field from the current act.
+            prior = {**NONE[kind], **prior}
+            value = {**prior, **value}
         done_undo_request = None
         if kind == "aside":
             prior = dict(prior)
@@ -1544,6 +1571,9 @@ class Stacks:
         # that act or later knows that only its own act came since (docs/reply-stacks.md, item 426).
         before = _seen_acts(db, actor, message["topic_id"])
         recorded = dict(value, done_undo_request=done_undo_request) if done_undo_request else value
+        if kind == "level" and value["view"] is None:
+            # Retain the historical on-disk shape for level-only choices.
+            recorded = {"level": value["level"]}
         update_order = not (kind == "aside" and "undo_done" in args)
         if kind == "aside" and update_order:
             mid, topic_id = message["id"], message["topic_id"]
@@ -1748,7 +1778,7 @@ class Stacks:
         return StackRoots(db, reader)._parent(message["id"]) is None
 
     def _fold_answered(self, db, actor, message_id):
-        """A person who replies to a message (its reply_to names it) has dealt with it: it
+        """A person replying to someone else has dealt with that message. It
         folds for them, as their own message.fold would, in the same transaction as the reply, so
         every page, device and the CLI agree (item 377). Their fold only. A starred message never folds this way,
         one already folded stays, an agent's reply folds nothing, and a message read only because it was
@@ -1756,7 +1786,7 @@ class Stacks:
         if self._actor(db, actor)["kind"] != "human":
             return []
         message = db.execute("SELECT id,topic_id,seq,author_id,private_to,attachments FROM messages WHERE id=?", (message_id,)).fetchone()
-        if not (message and visible(message, actor)):
+        if not message or message["author_id"] == actor or not visible(message, actor):
             return []
         try:
             self._topic(db, actor, message["topic_id"])
@@ -1770,36 +1800,6 @@ class Stacks:
             return []
         version = self._record_act(db, "fold", message, actor, actor, {"folded": True}, self._act_revision(db, message_id, "fold", actor) + 1)
         return [{"kind": "acts", "id": message["topic_id"], "version": version}]
-
-    def _fold_author_answered(self, db, actor, message_id):
-        """An agent answer folds an eligible person's message for its author (955).
-
-        The agent remains attributed; the personal act is announced only to
-        its owner. Any prior fold choice, including manual Unfold, wins.
-        """
-        if self._actor(db, actor)['kind'] != 'agent':
-            return []
-        message = db.execute("SELECT m.id,m.topic_id,m.seq,m.author_id,m.private_to,m.attachments,a.kind AS author_kind,a.enabled "
-                             "FROM messages m JOIN actors a ON a.id=m.author_id WHERE m.id=?", (message_id,)).fetchone()
-        if not message or message['author_kind'] != 'human' or not message['enabled'] or message['private_to'] is not None:
-            return []
-        owner = message['author_id']
-        try:
-            topic = self._topic(db, owner, message['topic_id'])
-        except Refusal:
-            return []
-        if topic['kind'] != 'topic' or self._act_value(db, message_id, 'fold', owner) is not None:
-            return []
-        if (self._act_value(db, message_id, 'star', owner) or NONE['star'])['starred']:
-            return []
-        note = db.execute("SELECT payload FROM notes WHERE actor_id=? AND source_key=?", (owner, message_key(message_id))).fetchone()
-        if note and json.loads(note['payload']).get('body', '').strip():
-            return []
-        if self._picture_opening(db, message, owner):
-            return []
-        version = self._record_act(db, 'fold', message, owner, actor, {'folded': True}, 1, tell=False)
-        self._change(db, 'actor', owner, 'acts', message['topic_id'], version)
-        return [{'kind': 'acts', 'id': message['topic_id'], 'version': version}]
 
     def _view_message_acts(self, db, actor, args):
         """Read visible acts by message ID, by exact version, or newest first on messages with acts.
@@ -1969,8 +1969,15 @@ class Stacks:
         unread = dossier_unread_for_roots(db, actor, topic["id"], roots, {root})[root]["oldest_unread"]
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "root_id": root, "oldest_unread": unread}
 
+    def _view_jump_today(self, db, actor, args):
+        from .desktop_jump import today
+        return today(self, db, actor, args)
+
     def _view_stars(self, db, actor, args):
         """The reader's starred messages, wherever they can still read them, the newest star first, paged by star."""
+        jump = args.get("jump", False)
+        if type(jump) is not bool or (jump and "topic_id" in args):
+            raise Refusal("INVALID_ARGUMENT", "Use jump on the cross-topic list of stars")
         topic = self._topic(db, actor, args["topic_id"]) if "topic_id" in args else None
         limit = _page_size(args)
         cursor = args.get("cursor", 9223372036854775807)
@@ -1985,7 +1992,10 @@ class Stacks:
             "AND (m.private_to IS NULL OR m.author_id=:actor OR m.private_to=:actor) AND NOT EXISTS (SELECT 1 FROM message_removals removal WHERE removal.message_id=m.id AND removal.kind='unsent') AND " + READABLE +
             " ORDER BY a.id DESC LIMIT :limit", {"actor": actor, "topic": topic["id"] if topic else None, "cursor": cursor, "limit": limit + 1}).fetchall()
         from .removal import value
-        dossiers = {}
+        dossiers, labels = {}, {}
+        if jump:
+            from .desktop_jump import dossier_labels
+            labels = dossier_labels(self, db, actor, [row["id"] for row in rows[:limit] if not withheld(row["id"])])
         if topic:
             roots = StackRoots(db, actor)
             page_roots = {}
@@ -2021,4 +2031,4 @@ class Stacks:
             "sent_ms": row["sent_ms"], "excerpt": row["excerpt"], "withheld": withheld(row["id"]), "topic_title": row["topic_title"],
             "conversation": row["topic_kind"] == "conversation", "workspace_id": row["workspace_id"],
             "starred_ms": row["starred_ms"], "star_revision": row["revision"], "star": row["star"], "removal": value(db, row['id'])},
-            **({"dossier": dossiers[row["id"]]} if topic else {})), "star")
+            **({"dossier": dossiers[row["id"]]} if topic else labels.get(row["id"], {}))), "star")

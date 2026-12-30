@@ -1281,6 +1281,7 @@ class Health:
     def _view_health(self, db, actor, args):
         """The runner, each agent's waiting work and wakes, the Mac's load and the latest release, read together."""
         from .delivery import _now_ms
+        from .piece_clock import busy_lane_prefix
         from .team_activity import READABLE_ACK
         from . import wake_diagnostics
         from . import action_performance, agent_prose, agent_tldr, ask_guidance, topic_open_timing
@@ -1318,17 +1319,20 @@ class Health:
             prior_fault = runner_faults.read(db, state['guard_generation'], runner_faults.PRIOR)
             if prior_fault is not None:
                 runner['prior']['fault'] = prior_fault
+        workspace_id = self._health_pipeline(db, actor)
         agents = []
         rows = db.execute("SELECT a.id,a.name,s.recipient_id IS NOT NULL AS scheduled,s.next_due_ms,f.reached_ms,f.failed_ms,s.claim_until_ms, "
                           f"coalesce((SELECT {ROLE_MASK_SQL} FROM agent_role_versions WHERE actor_id=a.id "
                           "ORDER BY version DESC LIMIT 1),0) AS role_mask, "
                           "coalesce(json_extract(tell.value,'$.count'),0) AS question_in_tell, "
-                          "coalesce(json_extract(ask.value,'$.count'),0) AS choices_needed "
+                          "coalesce(json_extract(ask.value,'$.count'),0) AS choices_needed, busy.value AS lane_busy "
                           "FROM actors a LEFT JOIN recipient_schedule s ON s.recipient_id=a.id LEFT JOIN wake_facts f ON f.recipient_id=a.id "
                           "LEFT JOIN metadata tell ON tell.key=?||a.id LEFT JOIN metadata ask ON ask.key=?||a.id "
+                          "LEFT JOIN metadata busy ON busy.key=?||a.id "
                           "WHERE a.kind='agent' AND a.enabled=1 AND NOT " + ACTOR_SEAT_ENDED + " ORDER BY a.id LIMIT ?",
                           (ask_guidance.REFUSAL_PREFIX + ask_guidance.QUESTION_IN_TELL + ":",
-                           ask_guidance.REFUSAL_PREFIX + ask_guidance.CHOICES_NEEDED + ":", AGENT_LIMIT)).fetchall()
+                           ask_guidance.REFUSAL_PREFIX + ask_guidance.CHOICES_NEEDED + ":",
+                           busy_lane_prefix(workspace_id) if workspace_id is not None else None, AGENT_LIMIT)).fetchall()
         for row in rows:
             route = routes.get(row["id"])
             # What waits, as the reader may see it: an agent's whispers count for that agent itself, and each for the
@@ -1344,6 +1348,8 @@ class Health:
                     "waiting_since_ms": oldest, "roles": roles_in_mask(row["role_mask"])}
             if row["question_in_tell"] or row["choices_needed"]:
                 item["ask_refusals"] = {reason: row[reason] for reason in ("question_in_tell", "choices_needed")}
+            if row["lane_busy"] is not None:
+                item["lane_busy"] = json.loads(row["lane_busy"])
             observation = wake_diagnostics.health(db, row['id'], now)
             if observation is not None:
                 item['wake_read'] = observation
@@ -1376,7 +1382,6 @@ class Health:
                 if last is not None and now - last["recorded_ms"] > EXTERNAL_DELIVERY_GRACE_MS:
                     item["external_delivery_overdue"] = True
             agents.append(item)
-        workspace_id = self._health_pipeline(db, actor)
         latest = db.execute(_RELEASE_RECORDS + DEPLOYMENT_ORDER + " LIMIT 1").fetchone()
         release = None
         release_gap = None

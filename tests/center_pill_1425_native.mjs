@@ -33,11 +33,11 @@ try {
       { id: topic, title: 'Workshop' }, { id: other, title: 'Travel plans', participants: [agent] },
     ] });
     const note = await control({ method: 'agent_message', operation_id: crypto.randomUUID(),
-      topic_id: other, sender: agent, body: 'The ferry leaves at noon. Shall we meet on the pier?', whole_topic: true,
+      topic_id: other, sender: agent, body: 'The ferry leaves at noon. We can meet on the pier.', whole_topic: true,
       post_args: { intent: 'tell', addressees: [actor], divergence_reason: 'Plan the crossing.' } });
     assert.equal(note.status, 'committed');
     const errors = [];
-    let page, center, pill, replyField;
+    let page, center, pill, edit, replyField;
     async function visit(address) {
       page = await browser.newPage({ viewport: { width, height: phone ? 844 : 870 },
         hasTouch: phone, isMobile: phone, colorScheme: 'light', reducedMotion: reduced ? 'reduce' : 'no-preference' });
@@ -66,7 +66,8 @@ try {
         }).observe(document, { subtree: true, childList: true });
       }, look);
       center = page.locator('#messages [data-center-dossier] .message-card:visible').first();
-      pill = center.locator(':scope > .message-reactions [data-reply-pill]');
+      pill = center.locator(':scope > .message-reactions [data-reply-pill]:not([data-edit-pill])');
+      edit = center.locator(':scope > .message-reactions [data-edit-pill]');
       replyField = page.locator('#inline-center-dossier-reply textarea[id$="-writing-body"]:visible');
       await page.goto(origin + '/?topic=' + address);
       await page.locator('body[data-ready=true]').waitFor();
@@ -82,23 +83,24 @@ try {
     };
     const pills = [];
     const measurePill = async action => {
+      const control = action === 'edit' ? edit : pill;
       if (!phone) await center.hover({ position: { x: 8, y: 21 } });
-      await pill.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      await control.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
       for (const hover of phone ? [false] : [false, true]) {
-        if (hover) await pill.hover();
-        const metrics = await pill.evaluate(button => {
+        if (hover) await control.hover();
+        const metrics = await control.evaluate(button => {
           const label = button.querySelector('.message-reply-label');
           const after = getComputedStyle(label, '::after');
           const icon = button.querySelector('[data-glyph]').getBoundingClientRect();
           const box = button.getBoundingClientRect(), text = label.getBoundingClientRect();
-          const shortcut = button.querySelector('kbd').getBoundingClientRect();
+          const shortcut = button.querySelector('kbd')?.getBoundingClientRect();
           return {
             x: box.x, y: box.y, width: box.width, height: box.height,
             hovered: button.matches(':hover'),
             caret: after.content !== 'none' && after.display !== 'none',
             gap: (text.left - icon.right) / parseFloat(getComputedStyle(document.documentElement).fontSize),
             offset: (icon.top + icon.bottom - box.top - box.bottom) / 2,
-            center: (icon.left + (shortcut.width ? shortcut.right : text.right) - box.left - box.right) / 2,
+            center: (icon.left + (shortcut?.width ? shortcut.right : text.right) - box.left - box.right) / 2,
           };
         });
         const name = action + (phone ? '-touch' : hover ? '-hover' : '-rest');
@@ -142,14 +144,21 @@ try {
       await page.locator('#messages [data-center-dossier][data-dossier="' + id + '"]').waitFor();
       await light();
       assert.equal(await center.getAttribute('data-id'), id);
-      assert.equal(await pill.getAttribute('aria-label'), 'Edit');
+      assert.match(await pill.getAttribute('aria-label'), /^Reply to /);
+      assert.equal(await edit.getAttribute('aria-label'), 'Edit');
+      await center.locator('.message-reply-slot').evaluate(slot =>
+        Promise.all(slot.getAnimations({ subtree: true }).filter(animation => animation.animationName === 'reply-pill-enter')
+          .map(animation => animation.finished.catch(() => {}))));
+      const replyBox = await pill.boundingBox(), editBox = await edit.boundingBox();
+      assert.ok(replyBox.x + replyBox.width <= editBox.x && Math.abs(replyBox.y - editBox.y) <= 1);
+      if (phone) assert.ok(editBox.height >= 44 && editBox.width >= 44 && replyBox.height >= 44);
       const editor = center.locator('.message-edit-in-card .message-edit-field');
       for (let i = 0; i < 2; i++) {
         if (i) {
           await light();
           await shot('edit');
         }
-        await press(pill);
+        await press(edit);
         await editor.waitFor();
         assert.equal(await editor.evaluate(n => n.value), words);
         assert.equal(await editor.evaluate(n => n === document.activeElement), true);
@@ -164,11 +173,11 @@ try {
         await editor.waitFor({ state: 'detached' });
       }
       await light();
-      assert.equal(await pill.locator('[data-glyph=pencil]').count(), 1);
-      assert.equal(await pill.locator('kbd').isVisible(), false);
-      assert.equal(await pill.getAttribute('aria-keyshortcuts'), null);
+      assert.equal(await edit.locator('[data-glyph=pencil]').count(), 1);
+      assert.equal(await edit.locator('kbd').isVisible(), false);
+      assert.equal(await edit.getAttribute('aria-keyshortcuts'), null);
       await measurePill('edit');
-      const editWidth = await pill.evaluate(node => node.offsetWidth);
+      const editWidth = await edit.evaluate(node => node.offsetWidth);
       await center.focus();
       await page.keyboard.press('r');
       const own = await checkReply(id, 1);
@@ -182,7 +191,6 @@ try {
       assert.match(await pill.getAttribute('aria-label'), /^Reply to /);
       assert.equal(await pill.getAttribute('aria-keyshortcuts'), 'R');
       assert.equal(await pill.locator('kbd').isVisible(), !phone);
-      assert.equal(await pill.evaluate(node => node.offsetWidth), editWidth);
       await measurePill('reply');
       await shot('reply');
       // Start on the Dossier tab to exercise the hidden-to-visible path.

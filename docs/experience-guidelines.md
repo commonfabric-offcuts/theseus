@@ -207,21 +207,19 @@ press that starts or ends inside the pop-up is not an outside press.
   explicit Close Escape and Topic cancel pending navigation with preserved
   writing".
 
-A reply in doubt that will never go can be set aside without losing its
-words: they go back into the empty writing (to the same people, a whisper
-still a whisper), or stay readable on its line with Copy and its images, in
-reach through a Set aside chip after the list closes and after a reload, and
-Undo puts the reply back in doubt ([replies-in-doubt.md](replies-in-doubt.md)).
+If a send is interrupted, a pending card keeps the words and images you
+sent. When you reconnect or reload, Theseus checks the original send. A
+confirmed reply appears once. If it never arrived, Theseus restores the
+reply to the empty writing box and offers Send again. Newer writing stays
+separate. An Ask keeps its recipient and a whisper stays private.
+See [Recovering an interrupted reply](replies-in-doubt.md).
 
-- `tests/set_aside_native.mjs` (`native-rail`, `native-webkit-rail`): "rail set
-  aside composer", "rail set aside message", "rail set aside attachment",
-  "rail set aside kept words", "rail set aside kept image", "rail set aside
-  whisper", and "rail set aside looks right" and "rail set aside kept looks
-  right" (1280, 320, 375 and 390, light and dark). Each of the composer,
-  message and attachment shapes loads the page again on the topic, opens its
-  writing (a message's in the Reader), closes it and presses another topic,
-  which goes on the first try; then, in a second tab, the writing is ready to
-  send and the press goes.
+- `tests/set_aside_native.mjs` (`native-rail`, `native-webkit-rail`) runs nine
+  “rail interrupted reply” cases. They interrupt the request or its answer,
+  check the original receipt and verify a single publication. Two cases use
+  More → Open in Reader on the incoming message, including one that sends
+  only an attachment. The newer-writing and text-with-image cases cover
+  1280, 320, 375 and 390 px in light and dark.
 - `tests/ui_inline_wiring_session.test.mjs` covers leaving with replies in doubt
   without sending or discarding them.
 - Node units: `tests/ui_topic_navigation.test.mjs`, "an image retained from
@@ -267,6 +265,12 @@ Send lets the pending or sent card receive focus without scrolling to it.
 **Show sent reply** takes the reader to the sent card when it is offered.
 `tests/steady_send_413_native.mjs` checks arrival and Send geometry at
 390 and 1280 pixels in Chromium and WebKit.
+
+When sending several new dossiers in succession, each visible card stays
+in place through confirmation and the next feed refresh. Measure the
+reading position before moving the Dock button into the new summary.
+`tests/rapid_sends_1987_native.mjs` checks three sends with real keystrokes
+from a visible composer, both immediately and with time to settle.
 
 - `tests/reader_compose_native.mjs` (`native-compose`): "quoting keeps your
   place: the quoted passage stays where it was on screen, …" and "quoting from

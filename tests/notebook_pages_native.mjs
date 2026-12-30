@@ -1942,7 +1942,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     await p.close();
   });
   // A page in the composer over the feed (item 396), in a module of its own.
-  await notebookSheetChecks({ check, page, until, control, view, facts, shot });
+  await notebookSheetChecks({ check, page, until, control, view, facts, shot, observations, engine });
   // Items 602 and 601 (tests/menu_glyphs.mjs): the Reader's ⋯ on a Notebook page, as on a message, shows each item's
   // glyph before its words, at a phone's 320, 375 and 390 by touch and on a laptop, light and dark.
   await check('notebook menus the Reader\'s ⋯ on a Notebook page carries a glyph before each item\'s words, 18px and on their middle: Copy Link, Copy Link to Revision 1 and Edit page, at 320, 375, 390 and a laptop, light and dark', async () => {

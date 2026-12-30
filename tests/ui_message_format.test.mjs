@@ -1523,6 +1523,14 @@ test('the reader uses the batch limit supplied by Core', async t => {
   assert.deepEqual(calls, [['m-11111111', 'm-22222222'], ['m-33333333']]);
 });
 
+test('2063 Notebook titles still format code without enabling Ask links', () => {
+  const title = 'Visit `Pier 7` with [notes](https://example.test/)';
+  const words = format.literalWords(new Element('p'), title, 1, { fences: true });
+  assert.equal(words.textContent, 'Visit Pier 7 with [notes](https://example.test/)');
+  assert.equal(byTag(words, 'code')[0].textContent, 'Pier 7');
+  assert.deepEqual(webLinksOf(words), []);
+});
+
 test('1695 Team Ask titles can show inline code while other marks and destinations stay literal', () => {
   const title = '**Keep** `a_b` and [notes](https://example.test/)';
   const words = format.literalWords(new Element('p'), title, 1, { inlineCode: true });

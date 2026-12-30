@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { waitingDots } from '../web/outcome-conversation.mjs';
+import { paintAwaiting } from '../web/card-reading.mjs';
 import { waitingEnded, waitingSilence } from '../web/waiting-silence.mjs';
 import { MessageMenu } from '../web/message-menu.mjs';
 
@@ -39,6 +40,22 @@ test('a repaint keeps silence, but a completed waiting episode clears its choice
   assert.equal(control(doc, 'm1').mark.classList.contains('is-silent'), true);
   waitingEnded(doc, 'm1');
   assert.equal(control(doc, 'm1').mark.classList.contains('is-silent'), false);
+});
+
+test('switching to Cards keeps a silenced Chat question until that question is answered', () => {
+  const doc = miniDocument(), card = doc.createElement('article');
+  const ask = { id: 'm1', awaiting_reply: false, awaiting_ask_reply: true };
+  control(doc, ask.id).open().items[0].act();
+  card.dataset.chatAsk = 'Asks Ann';
+  paintAwaiting(card, ask, doc);
+  delete card.dataset.chatAsk;
+  paintAwaiting(card, ask, doc);
+  assert.equal(card.querySelector('.reply-wait'), null);
+  card.dataset.chatAsk = 'Asks Ann';
+  paintAwaiting(card, ask, doc);
+  assert.equal(card.querySelector('.item-waiting').classList.contains('is-silent'), true);
+  paintAwaiting(card, { ...ask, awaiting_ask_reply: false }, doc);
+  assert.equal(control(doc, ask.id).mark.classList.contains('is-silent'), false);
 });
 
 test('an action from a detached marker cannot silence a later waiting episode', () => {

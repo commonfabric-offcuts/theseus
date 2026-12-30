@@ -484,6 +484,11 @@ the caret at the end, as do the pencil and More → Edit.
 More also offers Reply and Open in Reader on your own editable card.
 Other authors’ cards and cards you can no longer edit keep their body gestures.
 
+In a dossier’s Chat view, hover over your bubble or tap it once to show
+the toolbar. Choose ⋯ → Edit to open the full-width editor below the
+bubble. The bubble stays in place and shows the saved words after Done.
+In Cards view, pressing your editable words still opens Edit directly.
+
 While editing, click or tap the byline or empty padding to resume typing at
 the end of the message. This also works in the Reader. Press in the text to
 place the caret there, or drag to select. Controls and images keep their own

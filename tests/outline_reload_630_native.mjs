@@ -53,7 +53,7 @@ try {
     });
     try {
       await context.addInitScript(({ instance, actor }) => {
-        localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`, JSON.stringify({ w1: true, w630: true }));
+        sessionStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`, JSON.stringify({ w1: true, w630: true }));
         const rows = () => {
           const root = document.querySelector('#outline');
           const visible = root?.getClientRects().length > 0 && getComputedStyle(root).visibility === 'visible';

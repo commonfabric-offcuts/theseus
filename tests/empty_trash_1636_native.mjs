@@ -105,7 +105,7 @@ async function check({ origin, actor }, width, look, focus) {
         } else {
           await trash.waitFor({ state: 'hidden' });
           assert.equal(await shelf.isVisible(), false);
-          assert.equal(await page.evaluate(() => localStorage.getItem('theseus-shelf-trash')), 'closed');
+          assert.equal(await page.evaluate(() => sessionStorage.getItem('theseus-shelf-trash')), 'closed');
           const active = await page.evaluate(() => document.activeElement.getAttribute('aria-label') || document.activeElement.textContent);
           assert.match(active, /Dossiers/i);
         }

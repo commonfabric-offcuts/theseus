@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { held785, solid785, capture785, read785, pill785, rect785, frames785, allExpressions785, expressions785, staleInit785 } from './reading_785_oracle.mjs';
-import { reading785Checks, names785, withRestored785, dossierCursor785, nextDossierRoot785, runtimeSolid785, moreLanding785, dossierOrder785, withDiagnostics785 } from './reading_785_native.mjs';
+import { reading785Checks, names785, withRestored785, dossierCursor785, nextDossierRoot785, moreLanding785, dossierOrder785, withDiagnostics785 } from './reading_785_native.mjs';
 import { seedMessage } from './posting_seed.mjs';
 import { readingChecks } from './topic_reading_native.mjs';
 import { traceInit785, sourceProbes785, installTrace785, traceBegin785, traceMark785, traceReceipt785, traceRead785, frontier785, landing785, settlement785, TRACE_LIMIT785, SETTLEMENT_FRAMES785, wheelSettlement785 } from './reading_785_trace.mjs';
@@ -30,7 +30,7 @@ function model(s=source) {
  const document={activeElement:null,documentElement:{scrollHeight:5000},body:{},querySelectorAll:()=>nodes.filter(e=>!e.hidden),addEventListener:(k,f)=>listen('document',k,f),removeEventListener:(k,f)=>unlisten('document',k,f),caretPositionFromPoint:()=>null};
  list.ownerDocument=document;document.defaultView=win;
  const Observer=class {constructor(cb){this.cb=cb;this.observed=new Set();this.disconnected=false;observers.push(this)}observe(n){this.observed.add(n)}unobserve(n){this.observed.delete(n)}disconnect(){this.observed.clear();this.disconnected=true}takeRecords(){return []}};
- const context=vm.createContext({windowReadSerial:0,listAccessEpoch:0,singleDossier:null,keepPendingSendPlace,restorePendingSendPlace:()=>assert.fail('canonical reading fixture has no local submission'),window:win,document,innerWidth:600,innerHeight:800,Node:{DOCUMENT_POSITION_FOLLOWING:4,TEXT_NODE:3},inline:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,entries:()=>nodes,drawn:(l,id)=>nodes.some(n=>n.dataset.id===id&&!n.hidden),typingField:()=>false,views:{messages:new Map()},bootstrap:{actor:'viewer'},messageEntries:new Map(),topic:{id:'isolated-topic'},stackState:()=>({stacks:[]}),cardIn:e=>e,reveal:()=>{},button:(text,activate)=>({activate,style:{},setAttribute:()=>{}}),$:id=>({messages:list,main,'new-message-sheet':home})[id],opened:e=>e,ResizeObserver:Observer,MutationObserver:Observer,requestAnimationFrame:f=>{frames.set(++serial,f);return serial},cancelAnimationFrame:id=>frames.delete(id)});
+ const context=vm.createContext({isolatedChatReply:null,windowReadSerial:0,listAccessEpoch:0,singleDossier:null,keepPendingSendPlace,restorePendingSendPlace:()=>assert.fail('canonical reading fixture has no local submission'),window:win,document,innerWidth:600,innerHeight:800,Node:{DOCUMENT_POSITION_FOLLOWING:4,TEXT_NODE:3},inline:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,entries:()=>nodes,drawn:(l,id)=>nodes.some(n=>n.dataset.id===id&&!n.hidden),typingField:()=>false,views:{messages:new Map()},bootstrap:{actor:'viewer'},messageEntries:new Map(),topic:{id:'isolated-topic'},stackState:()=>({stacks:[]}),cardIn:e=>e,reveal:()=>{},button:(text,activate)=>({activate,style:{},setAttribute:()=>{}}),$:id=>({messages:list,main,'new-message-sheet':home})[id],opened:e=>e,ResizeObserver:Observer,MutationObserver:Observer,requestAnimationFrame:f=>{frames.set(++serial,f);return serial},cancelAnimationFrame:id=>frames.delete(id)});
  context.revisionOf=item=>item.revision??1;
  Object.assign(context,{trackInteractionLayout:()=>({rebase(){},settle(){},stop(){}}),observeFlowChildren:()=>()=>{}});
  Object.assign(context,{preparedDossierOf,captureInteraction,interactionTarget,queueMicrotask,menu:null,topicAgents:null,messageWindows:null,stackFeed:null,clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){}});
@@ -46,6 +46,23 @@ function model(s=source) {
     for(const f of events.get(target+':'+kind)??[])f(input);
   },flush:()=>{for(const id of [...frames.keys()]){const callback=frames.get(id);frames.delete(id);callback?.();}}};
 }
+test('1907 the first whole reply owns the Chat switch paint and keeps its position', () => {
+  const m = model(), reply = m.nodes[1];
+  m.document.querySelectorAll = () => [];
+  m.context.readingFeedTop = () => 0;
+  m.context.getComputedStyle = () => ({ visibility: 'visible' });
+  const top = reply.getBoundingClientRect().top;
+  const held = () => vm.runInContext('heldReadingCard', m.context);
+  for (let n = 0; n < 2; n++) {
+    m.api.keepListAnchor(() => {
+      assert.equal(held(), reply);
+      reply.y += 35;
+    }, null, { chatChange: true });
+    assert.equal(reply.getBoundingClientRect().top, top);
+    assert.equal(held(), null);
+  }
+});
+
 function holdControl(s) {const m=model(s),held=m.nodes[0],before=held.getBoundingClientRect().top,saved=m.api.captureListAnchor();m.record(saved,135);m.api.restoreListAnchor(saved);assert.equal(held.getBoundingClientRect().top,before,'actual source absorbs 135px displacement');}
 test('item 785 source geometry: repaint height changes hold real identity and successor',()=>{
  holdControl(source);const m=model(),saved=m.api.captureListAnchor(),successor=m.nodes[1],before=successor.getBoundingClientRect().top;m.nodes[0].hidden=true;m.record(saved,70);m.api.restoreListAnchor(saved);assert.equal(successor.getBoundingClientRect().top,before,'1335: first surviving successor retains its own viewport position');
@@ -183,7 +200,7 @@ test('item 785 exact generated expressions compile and execute with escaped iden
  const ctx=vm.createContext({window:{},document:{querySelectorAll:()=>[e],querySelector:()=>e,caretPositionFromPoint:()=>null},innerWidth:600,scrollY:0,requestAnimationFrame:f=>f()});
  const before=vm.runInContext(capture785,ctx);const after=vm.runInContext(read785,ctx);held785(before,after);assert.equal(before.id,e.dataset.id);assert.equal(vm.runInContext(rect785('escaped"\\\n'),ctx).top,40);await vm.runInContext(frames785,ctx);
  const pill={getBoundingClientRect:()=>({top:12,bottom:48,left:160,right:280,width:120,height:36}),hidden:false,style:{left:'20px'},textContent:'New above · 1 ↑',contains:()=>true};
- ctx.document.querySelector=s=>s==='.new-above'?pill:e;ctx.document.elementFromPoint=()=>pill;ctx.getComputedStyle=()=>({backgroundColor:'rgb(4, 5, 6)',opacity:'1',boxShadow:'0px 4px 16px rgba(0, 0, 0, 0.18)',transform:'matrix(1,0,0,1,-60,0)'});ctx.CSS={supports:()=>true};ctx.matchMedia=()=>({matches:false});solid785(vm.runInContext(pill785,ctx));
+ ctx.document.querySelector=s=>s==='.new-above'?pill:s==='#messages'?e:null;ctx.document.elementFromPoint=()=>pill;ctx.getComputedStyle=()=>({backgroundColor:'rgb(4, 5, 6)',opacity:'1',boxShadow:'0px 4px 16px rgba(0, 0, 0, 0.18)',transform:'matrix(1,0,0,1,-60,0)'});ctx.CSS={supports:()=>true};ctx.matchMedia=()=>({matches:false});solid785(vm.runInContext(pill785,ctx));
  // Instrument corruption uses the very same assertion called by native cases.
  for(const change of [{top:48},{id:'wrong real anchor'},{offset:3},{words:'wrong writing'}])assert.throws(()=>held785(before,{...after,...change}),{name:'AssertionError'});
  const good=vm.runInContext(pill785,ctx);for(const change of [{top:0},{centre:good.centre+8},{alpha:0.5},{shadow:'none'},{left:-8}])assert.throws(()=>solid785({...good,...change}),{name:'AssertionError'});
@@ -252,7 +269,7 @@ test('item 785 event label survives a separately named mutant phase',()=>{
 
 function pillContext785(colour) {
  const pill={hidden:false,style:{left:'160px'},textContent:'New above · 1 ↑',contains:()=>true,getBoundingClientRect:()=>({top:12,bottom:48,left:160,right:280,width:120,height:36})};
- return vm.createContext({document:{querySelector:()=>pill,elementFromPoint:()=>pill},getComputedStyle:()=>({backgroundColor:colour,opacity:'1',boxShadow:'0 4px 16px rgba(0,0,0,.18)',transform:'none'}),CSS:{supports:()=>true},matchMedia:()=>({matches:false}),innerWidth:600});
+ return vm.createContext({document:{querySelector:s=>s==='.new-above'||s==='#messages'?pill:null,elementFromPoint:()=>pill},getComputedStyle:()=>({backgroundColor:colour,opacity:'1',boxShadow:'0 4px 16px rgba(0,0,0,.18)',transform:'none'}),CSS:{supports:()=>true},matchMedia:()=>({matches:false}),innerWidth:600});
 }
 test('item 785 exact generated pill expression reads rgba alpha and solid/transparent/translucent surfaces',()=>{
  const cases=[['rgba(4, 5, 6, 0)',0],['rgba(4, 5, 6, 0.5)',0.5],['rgba(4, 5, 6, 1)',1],['transparent',0],['rgb(4, 5, 6)',1]];
@@ -321,8 +338,19 @@ test('item 785 the second press uses the stored dossier cursor and admits a fres
 test('item 785 measures the same 12px New above gap with and without a pinned topic bar',()=>{
  const pill=vm.runInContext(pill785,pillContext785('rgb(4, 5, 6)'));
  for(const headerBottom of [0,48]){
-  runtimeSolid785({...pill,headerBottom,top:headerBottom+12});
-  for(const gap of [0,10,14])assert.throws(()=>runtimeSolid785({...pill,headerBottom,top:headerBottom+gap}),/pill top/);
+  solid785({...pill,headerBottom,top:headerBottom+12});
+  for(const gap of [0,8,10,14])assert.throws(()=>solid785({...pill,headerBottom,top:headerBottom+gap}),/pill top/);
+ }
+});
+
+test('New above clears the phone bar by 8px as it scrolls and pins',()=>{
+ for(const bottom of [48,293.5]){
+  const ctx=pillContext785('rgb(4, 5, 6)'),select=ctx.document.querySelector;
+  const bar={hasAttribute:name=>name==='data-phone',getBoundingClientRect:()=>({bottom})};
+  ctx.document.querySelector=s=>s.startsWith('.topic-header-bar')?bar:select(s);
+  const pill=vm.runInContext(pill785,ctx);
+  solid785({...pill,top:bottom+8});
+  for(const top of [12,bottom,bottom+6,bottom+10,bottom+12])assert.throws(()=>solid785({...pill,top}),/pill top/);
  }
 });
 
@@ -374,7 +402,37 @@ test('item 785 timestamped trace captures scroll/read/render and unchanged lexic
  assert.equal(events.find(e=>e.event==='read answer').ids[0],'arrival');
  assert.doesNotMatch(JSON.stringify(trace),/headers|Authorization|token|requestId/);
  for(let i=0;i<TRACE_LIMIT785+10;i++)win.__trace785.record('bounded');assert.equal(win.__trace785.read().events.length,TRACE_LIMIT785);assert.ok(win.__trace785.read().dropped>0);
- const calls=[];await installTrace785({send:async(method,args)=>{calls.push({method,args});return {breakpointId:'owned'}}});assert.equal(calls.filter(c=>c.method==='Debugger.setBreakpointByUrl').length,6);
+});
+test('item 785 binds all Chromium probes to the stamped module even when bundling moves the targets',async t=>{
+ const origin='http://127.0.0.1:7850',build='abc123',appUrl=origin+'/b/'+build+'/app.mjs';
+ const calls=[],page={send:async(method,args)=>{calls.push({method,args});return {breakpointId:'owned'}}};
+ let served='// bundled entry\n\n'+source;
+ t.mock.method(globalThis,'fetch',async url=>{
+  if(String(url)===origin+'/api/build')return Response.json({build});
+  assert.equal(String(url),appUrl);
+  return new Response(served,{status:served===null?404:200});
+ });
+ const trace=await installTrace785(page,origin);
+ assert.equal(trace.appSha256,sha(served));
+ assert.equal(trace.appUrl,appUrl);
+ const breaks=calls.filter(c=>c.method==='Debugger.setBreakpointByUrl');
+ assert.equal(breaks.length,6);
+ const lines=served.split('\n');
+ for(const [i,{args}] of breaks.entries()){
+  assert.equal(args.url,appUrl);
+  assert.equal(lines[args.lineNumber],trace.bindings[i].target);
+  assert.equal(args.lineNumber,trace.bindings[i].lineNumber);
+ }
+ const target=trace.bindings.find(b=>b.event==='restore after scroll').target;
+ calls.length=0;
+ for(const invalid of [source.replace(target,''),source+'\n'+target]){
+  served=invalid;
+  await assert.rejects(installTrace785(page,origin),/unique unchanged source probe restore after scroll/);
+  assert.deepEqual(calls,[],'no breakpoints on missing or ambiguous targets');
+ }
+ served=null;
+ await assert.rejects(installTrace785(page,origin),/module returned HTTP 404/);
+ assert.deepEqual(calls,[],'no raw source fallback on a missing module');
 });
 test('item 785 applied trace projection fault fails exact source diagnostic oracle and restores bytes',()=>{
  const original=sourceProbes785(source).find(p=>p.event==='capture').condition,dir=mkdtempSync(join(tmpdir(),'reading785-trace-')),path=join(dir,'condition.js');
@@ -540,6 +598,25 @@ test('item 785 fresh wheel touch scrollbar keys and explicit landing release the
  }
  const m=model();m.api.watchListAnchor();m.arrive(80);
  m.win.scrollY+=120;const wanted=m.win.scrollY;m.api.rememberListAnchor(true);m.dispatch('window','scroll');assert.equal(m.win.scrollY,wanted,'explicit landing keeps its destination');m.api.stop();
+});
+test('1869 only the landing’s own scroll can keep the rail Ask hold through a reader action', () => {
+ for (const kind of ['wheel', 'keydown', 'click', 'pointerdown', 'touchstart', 'focusin', 'scroll', 'nested']) {
+  const m = model(), composer = {};
+  m.context.landingSerial = 1;
+  m.context.typingField = target => target === composer;
+  m.win.setTimeout = () => {};
+  m.api.watchListAnchor();
+  m.api.rememberListAnchor(true, m.nodes[1]);
+  const held = () => vm.runInContext('anchorWatch.waitingLanding', m.context);
+  m.dispatch('window', 'scroll');
+  m.dispatch('document', 'focusin', { target: m.nodes[0] });
+  assert.ok(held(), 'same position and non-editing focus keep the hold');
+  if (kind === 'scroll') { m.win.scrollY += 1; m.dispatch('window', 'scroll'); }
+  else if (kind === 'nested') m.dispatch('main', 'scroll', { target: m.nodes[0] });
+  else m.dispatch('document', kind, { target: kind === 'focusin' ? composer : m.nodes[0] });
+  assert.equal(held(), null, kind);
+  m.api.stop();
+ }
 });
 test('item 785 composed acted card survives redraw during the captured personal action frame',()=>{
  const m=model();m.api.watchListAnchor();m.dispatch('document','pointerdown');
