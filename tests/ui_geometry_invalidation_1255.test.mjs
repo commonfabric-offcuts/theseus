@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { OutlineRail } from '../web/outline-rail.mjs';
 import { OutlineDossiers } from '../web/outline-dossiers.mjs';
 import { foldFixture } from './fixtures/rail_topic_fold_1161.mjs';
 import { RailTopicFold } from '../web/rail-topic-fold.mjs';
@@ -131,6 +132,9 @@ function stars() {
   class Observer { constructor(fn) { callback = fn; } observe() {} }
   const outline = { doc: { defaultView: { MutationObserver: Observer } }, list: { querySelectorAll() { scans++; return []; } }, host: { closest: () => null }, handles: {} };
   const owner = new OutlineDossiers(outline);
+  outline.starLists = [owner];
+  outline.syncStarLists = OutlineRail.prototype.syncStarLists.bind(outline);
+  OutlineRail.prototype.watchStarParents.call(outline);
   return { owner, callback: records => callback(records), scans: () => scans, outline };
 }
 
@@ -138,8 +142,29 @@ test('1255 starred-child paint does not rescan topic geometry; parent topology s
   const f = stars(), inside = { closest: () => ({}) };
   f.callback([{ type: 'childList', target: inside }]);
   assert.equal(f.scans(), 0);
-  f.callback([{ type: 'childList', target: { closest: () => null } }]);
+  const parent = { closest: () => null, getAttribute: () => null };
+  f.callback([{ type: 'attributes', attributeName: 'hidden', oldValue: null, target: parent }]);
+  assert.equal(f.scans(), 0);
+  f.callback([{ type: 'attributes', attributeName: 'hidden', oldValue: '', target: parent }]);
   assert.equal(f.scans(), 1);
+  f.callback([{ type: 'childList', target: parent }]);
+  assert.equal(f.scans(), 2);
+});
+
+test('2057 the three starred lists share one geometry read per parent', () => {
+  const f = stars();
+  let reads = 0;
+  const parent = { dataset: { topicId: 't' }, closest: () => null, getClientRects: () => { reads++; return [{}]; } };
+  f.outline.list.querySelectorAll = () => [parent];
+  f.outline.handles.bootstrap = { read_formats: { image_stars: ['image-stars-v1'] } };
+  f.outline.starLists = [f.owner, new OutlineDossiers(f.outline, { pages: true }), new OutlineDossiers(f.outline, { pictures: true })];
+  for (const stars of f.outline.starLists) {
+    stars.states.set('t', { id: 't', parent, visible: true, inViewport: false });
+  }
+  f.outline.syncStarLists();
+  assert.equal(reads, 1);
+  f.outline.syncStarLists();
+  assert.equal(reads, 2, 'a later paint takes a fresh read');
 });
 
 test('1255 one refresh takes one current parent scan and retains read results', async () => {

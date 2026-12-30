@@ -3056,8 +3056,12 @@ function paintNewAbove() {
     paintNewAboveLabel(count);
     const hidden = !count || list.hidden || retired || topicUnavailable || authorityReviewPending();
     if (newAboveButton.hidden !== hidden) newAboveButton.hidden = hidden;
-    const left = `${Math.round(list.getBoundingClientRect().left)}px`;
-    if (newAboveButton.style.left !== left) newAboveButton.style.left = left;
+    // CSS positions the offer on engines with anchor support. Reading the
+    // feed here still flushes pending styles even when CSS wins.
+    if (!hidden && !window.CSS?.supports('left: anchor(--message-column center)')) {
+      const left = `${Math.round(list.getBoundingClientRect().left)}px`;
+      if (newAboveButton.style.left !== left) newAboveButton.style.left = left;
+    }
   }
 }
 function newAboveCount() {

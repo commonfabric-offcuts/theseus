@@ -28,7 +28,8 @@ function fixture(stackFeed = null) {
   const doc = miniDocument(), list = doc.createElement('div'), main = doc.createElement('main');
   list.root = true; list.style = {}; list.hidden = false; doc.visibilityState = 'visible'; doc.hasFocus = () => !flags.unfocused;
   let columnReads = 0, geometryReads = 0, released = 0, remembered = 0, scrolls = 0, noteReads = 0; const reports = [], halfShown = new Set(), atMiddle = new Set();
-  list.getBoundingClientRect = () => { columnReads++; return { left: 40 }; };
+  let columnLeft = 40;
+  list.getBoundingClientRect = () => { columnReads++; return { left: columnLeft }; };
   const records = new Map(), entries = new Map(), flags = { authority: false, geometry: false, unavailable: false, unfocused: false };
   const writing = { text: 'Exact draft', selection: [2, 5] }; doc.activeElement = writing;
   const desktopTopicBar = { get visible() { return !!flags.pinned; },
@@ -59,6 +60,7 @@ function fixture(stackFeed = null) {
     api.offers.add(id); return entry;
   };
   return { api, doc, list, main, window, records, entries, flags, writing, add, halfShown, atMiddle, reports,
+    setColumnLeft: left => { columnLeft = left; },
     counts: () => ({ columnReads, geometryReads, released, remembered, scrolls, noteReads }) };
 }
 
@@ -70,6 +72,22 @@ test('1242 passive count paints never measure any offered card or move writing',
   assert.equal(f.main.children.length, 1, 'one persistent control');
   assert.equal(f.doc.activeElement, f.writing); assert.equal(f.writing.text, 'Exact draft');
   assert.deepEqual(f.writing.selection, [2, 5]); assert.equal(f.counts().scrolls, 0);
+});
+
+test('2057 New above relies on CSS anchors and measures the legacy edge only while shown', () => {
+  const f = fixture();
+  f.window.CSS = { supports: property => property === 'left: anchor(--message-column center)' };
+  f.add('first'); f.api.paintNewAbove();
+  assert.equal(f.counts().columnReads, 0);
+  assert.equal(f.api.pill().style.left, undefined);
+
+  f.window.CSS.supports = () => false;
+  f.api.offers.clear(); f.api.paintNewAbove();
+  assert.equal(f.counts().columnReads, 0);
+  f.setColumnLeft(70);
+  f.add('second'); f.api.paintNewAbove();
+  assert.equal(f.counts().columnReads, 1);
+  assert.equal(f.api.pill().style.left, '70px');
 });
 
 test('1242 count reconciles record/entry/topic truth while retaining connected arrival offers', () => {
@@ -233,7 +251,7 @@ test('1242 actual read pass clears manually read arrivals and reuses its existin
   observe(arrivals.map(target => ({ target, isIntersecting: true, intersectionRatio: 0.5 })));
   assert.equal(shown.size, 5, 'original visibility owner still learns all five');
   assert.equal(f.api.offers.size, 0); assert.equal(f.api.pill().hidden, true);
-  assert.equal(f.counts().columnReads, before + 1, 'one repaint for a changed batch');
+  assert.equal(f.counts().columnReads, before, 'hiding the last offer needs no column geometry');
   assert.equal(f.counts().geometryReads, 5, 'existing read pass measures each accepted card once'); assert.equal(f.counts().noteReads, 2);
   const versions = new Map(arrivals.map((entry, i) => [i + 1, { id: entry.dataset.id, revision: 1 }]));
   assert.deepEqual(f.reports, [['topic', 1, 5, [], versions]], 'the range carries the exact visible messages');

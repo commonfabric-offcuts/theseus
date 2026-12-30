@@ -62,6 +62,12 @@ export function fillNames(list, people, choiceName = distinctName) {
     else if (person.kind) option.label = person.kind;
     options.push(option);
   }
+  const shown = list.children;
+  if (shown.length === options.length && options.every((option, index) => {
+    const before = shown[index];
+    return before.value === option.value && before.label === option.label &&
+      before.dataset.actorId === option.dataset.actorId && before.dataset.personName === option.dataset.personName;
+  })) return;
   list.replaceChildren(...options);
 }
 

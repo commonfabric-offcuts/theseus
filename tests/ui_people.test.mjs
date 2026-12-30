@@ -110,6 +110,19 @@ test('suggestions show registered names and kind while keeping each id once', t 
   assert.deepEqual(list.children, []);
 });
 
+test('2057 an unchanged suggestion roster keeps its option nodes in place', t => {
+  dom(t);
+  const list = new Element('datalist');
+  const person = { id: 'fable', name: 'Fable', kind: 'agent' };
+  fillNames(list, [person]);
+  const first = list.children[0];
+  fillNames(list, [{ ...person }]);
+  assert.equal(list.children[0], first);
+  fillNames(list, [{ ...person, name: 'Fable Two' }]);
+  assert.notEqual(list.children[0], first);
+  assert.equal(list.children[0].value, 'Fable Two');
+});
+
 test('person suggestions carry public choices and keep equal names from naming either actor', t => {
   dom(t);
   const list = new Element('datalist');
