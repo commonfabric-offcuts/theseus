@@ -504,10 +504,12 @@ centering a dossier or using a separate dossier window turns the rule off.
 Dossiers beside the centered one also use their ordinary selection.
 
 An arrival still files read cards in the same order. In an open dossier the
-Record counts only the messages it hides. Opening it puts whole addressed
-replies in their time slots under their own exchange headings, including
-replies also held by a star or a note. When an arrival would file only addressed
-cards that must stay whole, it creates no new Record. A new reply to a
+Record counts only the messages it hides. Without exchange headings, opening
+the Record shows replies in dossier order, with whole cards such as starred
+and addressed replies interleaved with the one-line rows. With headings,
+whole addressed replies appear in their time slots under their own exchange,
+including replies also held by a star or a note. When an arrival would file
+only addressed cards that must stay whole, it creates no new Record. A new reply to a
 settled exchange stays visible under its heading without expanding the other
 members. This also holds when the reply arrived in Chat or the reader
 switches to Chat and back. Chat keeps its own reply window. Folding the

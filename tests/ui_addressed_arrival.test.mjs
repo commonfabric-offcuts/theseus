@@ -639,12 +639,43 @@ test('an addressed reply kept for another reason still belongs in its time slot 
   }
 });
 test('open, control: a starred card keeps the place the release gives it beside an opened Record', () => {
-  for (const over of [{ 5: { acts: { starred: true } } }, { 5: { acts: { starred: true } }, 7: toReader }]) {
+  // A star at the end of the history still follows all the one-line rows.
+  const page = dossier(12, 'open', { 11: { acts: { starred: true } } });
+  page.arrive();
+  page.rows('.stack-record-toggle')[0].onclick();
+  assert.equal(page.lines(), '[9 earlier messages] m1 m2(f) m3(f) m4(f) m5(f) m6(f) m7(f) m8(f) m9(f) m10(f) m11 m12 m13');
+});
+
+test('2037 opening an arrival Record interleaves stars and addressed cards with their neighbours on every draw', () => {
+  const star = { acts: { starred: true } };
+  for (const over of [{ 5: star }, { 5: star, 7: toReader, 9: star }]) {
     const page = dossier(12, 'open', over);
     page.arrive();
-    page.rows('.stack-record-toggle')[0].onclick();
-    assert.equal(inOrder(page), 'm1 m2 m3 m4 m6 m7 m8 m9 m10 m11 m5 m12 m13');
+    const closed = page.lines(), filed = page.hidden();
+    for (let pass = 0; pass < 2; pass++) {
+      page.rows('.stack-record-toggle')[0].onclick();
+      const expected = over[7]
+        ? '[7 earlier messages] m1 m2(f) m3(f) m4(f) m5 m6(f) m7 m8(f) m9 m10(f) m11(f) m12 m13'
+        : '[9 earlier messages] m1 m2(f) m3(f) m4(f) m5 m6(f) m7(f) m8(f) m9(f) m10(f) m11(f) m12 m13';
+      assert.equal(page.lines(), expected);
+      page.draw();
+      assert.equal(page.lines(), expected);
+      assert.equal(page.hidden(), filed);
+      page.rows('.stack-record-toggle')[0].onclick();
+      assert.equal(page.lines(), closed);
+    }
   }
+});
+
+test('2037 an open Record keeps personal folds and dossier order through a later arrival', () => {
+  const page = dossier(8, 'open', { 3: { acts: { starred: true } }, 5: toReader,
+    6: { ...toReader, acts: { folded: true } } });
+  page.arrive();
+  page.rows('.stack-record-toggle')[0].onclick();
+  assert.equal(page.lines(), '[4 earlier messages] m1 m2(f) m3 m4(f) m5 m6(f) m7(f) m8 m9');
+  page.arrive();
+  assert.equal(page.lines(), '[4 earlier messages] m1 m2(f) m3 m4(f) m5 m6(f) m7(f) m8 m9 m10');
+  assert.deepEqual(page.messages.get('m6').acts, { folded: true });
 });
 
 // A dossier with named exchanges is drawn by exchange: a settled one shows as one row and hides its messages, a star excepted.

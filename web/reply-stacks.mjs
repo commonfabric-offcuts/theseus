@@ -2900,14 +2900,15 @@ function paintStack(section, stack, byId, context) {
     }
   } else if (!chat || !drawnOpen) p.chatWindow = null;
   if (arrival) {
-    const archivedRows = exchangeRows ?? historyReplies.flatMap(item => {
-      if (staying.has(item.id)) return withJoin({ kind: 'reply', item });
-      const row = { kind: 'reply', item, arrivalHidden: !arrivalOpen, record: arrivalOpen };
-      return arrivalOpen ? withJoin(row) : [row];
-    });
-    rows = archivedRows;
-    for (const [index, item] of rowStack.replies.entries()) {
-      if (!inHistory(item, index)) rows.push(...withJoin({ kind: 'reply', item }));
+    if (arrivalOpen && !exchangeRows) {
+      // Keep whole cards and join lines in dossier order. Only filed
+      // replies take the one-line Record format.
+      rows = stack.replies.flatMap(item => withJoin({ kind: 'reply', item, record: arrival.ids.has(item.id) }));
+    } else {
+      rows = exchangeRows ?? historyReplies.map(item => ({ kind: 'reply', item, arrivalHidden: true }));
+      for (const [index, item] of rowStack.replies.entries()) {
+        if (!inHistory(item, index)) rows.push(...withJoin({ kind: 'reply', item }));
+      }
     }
     arrival.shown.clear();
   }
