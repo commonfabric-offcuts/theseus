@@ -421,6 +421,9 @@ For example, to run on workdays at 7 AM, send these arguments.
 - Use an IANA `tz` and quarter-hour `time` in HH:MM. `morning` and
   `nightly` run daily. `weekdays` uses Monday through Friday. `weekly`
   and `custom` take a nonempty `days` array from 1 (Monday) to 7 (Sunday).
+  The schedule button shows Every day, Weekdays or Weekends for those
+  exact sets. Other selections list the days. Editing a checkbox keeps
+  the saved kind and days even when the label is shorter.
   `aim` defaults to `starts`. For `ready`, Core uses the Wiki lead time,
   one hour without samples or the longest of the last three durations
   plus 15 minutes, capped at 12 hours.
