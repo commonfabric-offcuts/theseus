@@ -12,7 +12,7 @@ const build = pencilBuild(['stack-look.css', 'wheelhouse.css', 'wheelhouse.mjs',
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--opaque-people-637']);
 const { control, exit, errors } = fixtureControl(fixture);
-const topic = 'trails', map = 'https://example.test/late', results = [], failures = [];
+const topic = 'trails', map = 'https://example.test/late', results = [], fits = [], failures = [];
 let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
@@ -32,6 +32,7 @@ try {
           { actor_id: actor, text, options: ['Yes', 'No'], default: 'No', reason: null },
         ] } } })).message_id;
   };
+  const crossing = await ask('crossing', '**[Map](https://example.test/early) has details.**\n\nMeet by the river.', 'Leave now?');
   // A clamped opening (1727) and a clamped excerpt before the repeated question (2071).
   const shore = await ask('shore', '**The water is rising. ' +
     'Check the river gauge before reopening the walking route along the shore. '.repeat(3) +
@@ -128,6 +129,34 @@ try {
         assert.ok(await card.locator(next).evaluate(el => el === document.activeElement));
         await check('blur', false);
       }
+      // Measure the actual wrap in this browser. Compare against the same
+      // words without the clamp or generated inline, including the last pixel.
+      const fit = page.locator('#outcome-wheelhouse .wh-wait[data-ask="' + crossing + '"] .ask-opening');
+      const early = fit.locator('.for-you-link'), suffix = fit.locator('.for-you-link + .wh-ask');
+      await page.addStyleTag({ content: `
+        .wh-question .ask-opening[data-natural] { -webkit-line-clamp: unset }
+        .wh-question .ask-opening[data-natural]::after { content: none }
+      ` });
+      for (const lines of [1, 2, 3, 5]) {
+        await fit.evaluate(el => el.setAttribute('data-natural', ''));
+        const count = await suffix.evaluate((el, target) => {
+          el.textContent = ' has details.';
+          const words = 'Check the crossing near the river'.split(' ');
+          for (let i = 0; i < 120 && el.getClientRects().length < target; i++)
+            el.textContent += ' ' + words[i % words.length];
+          return el.getClientRects().length;
+        }, lines);
+        assert.equal(count, lines);
+        await fit.evaluate(el => el.scrollIntoView({ block: 'center' }));
+        const full = (await fit.boundingBox()).height, natural = await fit.screenshot();
+        await fit.evaluate(el => el.removeAttribute('data-natural'));
+        assert.equal(await fit.evaluate(el => getComputedStyle(el).webkitLineClamp), '3');
+        const height = (await fit.boundingBox()).height;
+        assert.equal(natural.equals(await fit.screenshot()), lines <= 3);
+        assert.ok(lines <= 3 ? height === full : height < full);
+        await hit(early, true);
+        fits.push({ width, lines, full, height });
+      }
     } catch (error) {
       await shot('error');
       throw error;
@@ -137,6 +166,6 @@ try {
 } finally {
   await browser?.close();
   fixture.stdin.end();
-  await writeFile(join(out, 'results.json'), JSON.stringify({ engine, theme, build, results, failures }, null, 2));
+  await writeFile(join(out, 'results.json'), JSON.stringify({ engine, theme, build, results, fits, failures }, null, 2));
   assert.equal((await exit).code, 0, errors());
 }
