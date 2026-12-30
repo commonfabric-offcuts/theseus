@@ -1048,7 +1048,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   height: 26px;
   border: 1.5px dashed;
   border-radius: 6px;
-  font: 700 1rem/1 system-ui, sans-serif;
+  font: 700 1rem/1 var(--look-ui, system-ui, sans-serif);
 }
 .topic-roster-shortcut[data-add=person] > span { border-radius: 50%; }
 .topic-roster-shortcut:disabled { opacity: .6; cursor: default; }
@@ -2025,7 +2025,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .wiki-schedule input[type=time] { box-sizing: border-box; min-width: 0; }
 .wiki-schedule-zone {
   color: var(--knowledge-muted);
-  font: .8rem/1.3 system-ui, sans-serif;
+  font: .8rem/1.3 var(--look-ui, system-ui, sans-serif);
   overflow-wrap: anywhere;
 }
 .wiki-schedule-days { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .3rem; }
@@ -2038,7 +2038,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   border-radius: .55rem;
   background: var(--knowledge-paper);
   color: var(--knowledge-ink);
-  font: 500 .9rem/1 system-ui, sans-serif;
+  font: 500 .9rem/1 var(--look-ui, system-ui, sans-serif);
   cursor: pointer;
 }
 .wiki-schedule .wiki-schedule-days button[aria-pressed=true] {
@@ -2445,7 +2445,7 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
 .topic-wiki-book::after {
   content: attr(data-initials); position: absolute; inset: 22% 9% auto 24%; padding: 2px 0;
   border-radius: 2px; background: #f3efe6; color: #2a2e2c; text-align: center;
-  font: 700 calc(var(--pin-icon) * .13)/1.1 system-ui, sans-serif; letter-spacing: .02em;
+  font: 700 calc(var(--pin-icon) * .13)/1.1 var(--look-ui, system-ui, sans-serif); letter-spacing: .02em;
 }
 .knowledge-new-wiki .topic-pin-icon {
   background: color-mix(in srgb, var(--knowledge-ink) 7%, transparent); border-radius: .7rem;
@@ -2501,7 +2501,7 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
 .knowledge-site {
   display: grid; place-items: center; width: 78%; height: 78%; border-radius: .7rem;
   background: color-mix(in srgb, var(--knowledge-ink) 88%, var(--pin-ground)); color: var(--pin-ground);
-  box-shadow: 0 1px 3px rgb(0 0 0 / .3); font: 700 1.25rem/1 system-ui, sans-serif;
+  box-shadow: 0 1px 3px rgb(0 0 0 / .3); font: 700 1.25rem/1 var(--look-ui, system-ui, sans-serif);
 }
 .knowledge-resource-group .knowledge-add-tile { opacity: 0; transition: opacity 300ms cubic-bezier(.3,.7,.2,1); }
 /* When Add is the first tile after the heading, it is the group's only action. */
@@ -2636,7 +2636,7 @@ body > .message-menu-list:is([aria-label="This page"],[aria-label="Link"],[aria-
     min-inline-size: 0;
     min-block-size: 1.75rem;
     padding: .2rem .45rem;
-    font: 600 .78125rem/1.2 system-ui, sans-serif;
+    font: 600 .78125rem/1.2 var(--look-ui, system-ui, sans-serif);
     overflow-wrap: anywhere;
   }
 }

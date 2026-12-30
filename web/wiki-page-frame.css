@@ -93,7 +93,7 @@
   border-radius: 8px;
   background: transparent;
   color: var(--knowledge-muted);
-  font: 600 1.15rem/1 system-ui, sans-serif;
+  font: 600 1.15rem/1 var(--look-ui, system-ui, sans-serif);
 }
 .topic-knowledge .wiki-link-tool:is(:hover, [aria-expanded=true]) {
   border-color: var(--knowledge-line);
@@ -126,7 +126,7 @@
   z-index: 3;
   white-space: nowrap;
   color: var(--knowledge-paper);
-  font: 600 .78rem/1.2 system-ui, sans-serif;
+  font: 600 .78rem/1.2 var(--look-ui, system-ui, sans-serif);
 }
 .wiki-copy-notice:not(:empty) {
   padding: .3rem .55rem;
@@ -148,7 +148,7 @@
   background: color-mix(in srgb, var(--knowledge-ink) 4%, var(--knowledge-paper));
 }
 .wiki-link-notice h2 { margin: 0; font: 600 1.1rem/1.35 var(--knowledge-serif); }
-.wiki-link-notice p { margin: 0; color: var(--knowledge-muted); font: .92rem/1.5 system-ui, sans-serif; }
+.wiki-link-notice p { margin: 0; color: var(--knowledge-muted); font: .92rem/1.5 var(--look-ui, system-ui, sans-serif); }
 @media (max-width: 760px), (pointer: coarse) {
   /* Keep the menu beside the name. Give the keeper and reading modes
      the full width below it, including on pages with short names. */
@@ -182,7 +182,7 @@
   border-radius: 4px;
   background: transparent;
   color: var(--knowledge-muted);
-  font: .95rem / 1.45 system-ui, sans-serif;
+  font: .95rem / 1.45 var(--look-ui, system-ui, sans-serif);
   text-align: start;
   overflow-wrap: anywhere;
   cursor: pointer;
@@ -248,7 +248,7 @@
   border-radius: 12px;
   background: color-mix(in srgb, var(--knowledge-ink) 7%, var(--knowledge-paper));
   color: var(--knowledge-ink);
-  font: 650 1.5rem/1 system-ui, sans-serif;
+  font: 650 1.5rem/1 var(--look-ui, system-ui, sans-serif);
 }
 .wiki-page-photo-banner img {
   display: block;
@@ -287,7 +287,7 @@
 .topic-knowledge .wiki-page-actions button {
   min-height: 28px;
   padding: .15rem .5rem;
-  font: 500 12.5px/1.2 system-ui, sans-serif;
+  font: 500 12.5px/1.2 var(--look-ui, system-ui, sans-serif);
 }
 .topic-knowledge .wiki-page-actions .wiki-tell {
   max-inline-size: min(100%, 260px);
@@ -487,7 +487,7 @@
   max-inline-size: 610px;
   margin-block-start: 14px;
   color: var(--knowledge-ink);
-  font: 14px/1.45 system-ui, sans-serif;
+  font: 14px/1.45 var(--look-ui, system-ui, sans-serif);
 }
 .wiki-fields [hidden] { display: none !important; }
 .wiki-fields-bar {
@@ -529,7 +529,7 @@
 }
 .wiki-fields-heading .wiki-fields-sort, .wiki-fields-label {
   color: var(--knowledge-muted);
-  font: 650 11px/1.4 system-ui, sans-serif;
+  font: 650 11px/1.4 var(--look-ui, system-ui, sans-serif);
   letter-spacing: .08em;
   text-transform: uppercase;
 }
@@ -745,7 +745,7 @@
 .topic-knowledge .wiki-figure-with-name .wiki-figure-name-fact {
   display: block;
   color: var(--knowledge-muted);
-  font: 650 11px/1.3 system-ui, sans-serif;
+  font: 650 11px/1.3 var(--look-ui, system-ui, sans-serif);
   letter-spacing: .1em;
 }
 .topic-knowledge .wiki-figure-with-name .wiki-figure-name-fact {
@@ -760,7 +760,7 @@
 }
 .wiki-figure-source {
   color: var(--knowledge-muted);
-  font: 12px/1.35 system-ui, sans-serif;
+  font: 12px/1.35 var(--look-ui, system-ui, sans-serif);
 }
 .wiki-figure-source {
   display: -webkit-box;
@@ -853,7 +853,7 @@
 .wiki-page .wiki-fact-status {
   margin-inline-start: .06rem;
   color: color-mix(in srgb, var(--knowledge-amber) 70%, var(--knowledge-ink));
-  font: 600 .75rem/1.4 system-ui, sans-serif;
+  font: 600 .75rem/1.4 var(--look-ui, system-ui, sans-serif);
 }
 .wiki-section-facts > .wiki-inline-offers,
 .wiki-notes-placed-list > .wiki-inline-offers {
@@ -926,7 +926,7 @@
   border-radius: 8px;
   background: var(--knowledge-paper);
   color: var(--knowledge-ink);
-  font: .875rem/1.4 system-ui, sans-serif;
+  font: .875rem/1.4 var(--look-ui, system-ui, sans-serif);
   white-space: normal;
 }
 .topic-knowledge .wiki-fact-name-popover button {
@@ -979,7 +979,7 @@
   color: var(--knowledge-ink);
   text-align: start;
   white-space: normal;
-  font: 500 .875rem/1.35 system-ui, sans-serif;
+  font: 500 .875rem/1.35 var(--look-ui, system-ui, sans-serif);
 }
 .topic-knowledge .wiki-photo:hover {
   border-color: var(--knowledge-muted);
@@ -1082,7 +1082,7 @@
   border-radius: 5px;
   color: var(--knowledge-accent);
   background: color-mix(in srgb, var(--knowledge-accent) 14%, transparent);
-  font: 700 10.5px system-ui;
+  font: 700 10.5px var(--look-ui, system-ui);
   letter-spacing: .04em;
 }
 .wiki-document-name {
@@ -1175,7 +1175,7 @@
 .wiki-footer-summary {
   padding-block: .6rem;
   color: var(--knowledge-muted);
-  font: 650 .6875rem/1.2 system-ui, sans-serif;
+  font: 650 .6875rem/1.2 var(--look-ui, system-ui, sans-serif);
   letter-spacing: .1em;
   text-transform: uppercase;
   width: fit-content;
@@ -1192,7 +1192,7 @@
   padding: .12rem 0;
   min-height: 0;
   color: var(--knowledge-ink);
-  font: .8125rem/1.5 system-ui, sans-serif;
+  font: .8125rem/1.5 var(--look-ui, system-ui, sans-serif);
   text-decoration: none;
 }
 .topic-knowledge .wiki-footer-items :is(a, .knowledge-fact-words):hover { text-decoration: underline; text-underline-offset: .2em; }
@@ -1361,7 +1361,7 @@ summary.wiki-notes-mention-by, .wiki-notes-mention-summary { cursor: pointer; }
   color: var(--knowledge-ink);
   font: 400 1rem / 1.5 var(--knowledge-serif);
 }
-.wiki-question-answer strong { color: var(--knowledge-accent); font: 650 .75rem / 1 system-ui, sans-serif; }
+.wiki-question-answer strong { color: var(--knowledge-accent); font: 650 .75rem / 1 var(--look-ui, system-ui, sans-serif); }
 .wiki-question-answer[data-contested] strong { color: var(--knowledge-amber); }
 .wiki-question-answer-words {
   display: -webkit-box;
@@ -2053,7 +2053,7 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   min-block-size: 0;
   margin-inline: .25rem 0;
   padding: 0 .2rem;
-  font: 600 .8rem/1.4 system-ui, sans-serif;
+  font: 600 .8rem/1.4 var(--look-ui, system-ui, sans-serif);
 }
 .wiki-prose-paragraph > .wiki-discussion-button[data-quiet]:not([aria-expanded=true]) { display: none; }
 @media (max-width: 760px), (any-pointer: coarse) {
@@ -2220,7 +2220,7 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   z-index: 3;
   border-radius: 2px;
   color: var(--pin-ink);
-  font: 700 var(--pin-type-size)/1 system-ui, sans-serif;
+  font: 700 var(--pin-type-size)/1 var(--look-ui, system-ui, sans-serif);
 }
 .wiki-picture-open:focus-visible, .wiki-picture-pin:focus-visible {
   outline: 2px solid var(--knowledge-accent);
@@ -2373,7 +2373,7 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 .wiki-page-name .wiki-header-form { padding: 0; border: 0; background: transparent; }
 .wiki-header-form p { margin: 0; }
 .wiki-header-form-title { font: 600 1rem/1.4 var(--knowledge-serif); }
-.wiki-header-field { display: grid; gap: .2rem; color: var(--knowledge-muted); font: .83rem/1.4 system-ui, sans-serif; }
+.wiki-header-field { display: grid; gap: .2rem; color: var(--knowledge-muted); font: .83rem/1.4 var(--look-ui, system-ui, sans-serif); }
 .wiki-header-field:has(input[type=checkbox]) { display: flex; flex-direction: row-reverse; justify-content: start; align-items: center; }
 .wiki-header-field :is(input:not([type=checkbox]), select, textarea, .wiki-description-measure) {
   box-sizing: border-box;
@@ -2387,7 +2387,7 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   font: 1rem/1.4 var(--knowledge-serif);
 }
 .wiki-header-form:has(.wiki-schedule) :is(select, input[type=time]) {
-  font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--look-ui, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
 }
 .wiki-header-field :is(input, select, textarea):focus-visible {
   outline: 1px solid var(--knowledge-accent);
@@ -2406,7 +2406,7 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   background: color-mix(in srgb, var(--knowledge-accent) 16%, var(--knowledge-paper));
   color: var(--knowledge-ink);
   padding-inline: .8rem;
-  font: 500 .9rem system-ui, sans-serif;
+  font: 500 .9rem var(--look-ui, system-ui, sans-serif);
 }
 .wiki-header-destructive { background: color-mix(in srgb, var(--knowledge-amber) 20%, var(--knowledge-paper)); }
 @media (max-width: 760px), (pointer: coarse) {
@@ -2482,7 +2482,7 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 
 /* Front page and Contents: the sizes of v7.8. */
 .wiki-page-body > .knowledge-small-caps { color: var(--knowledge-muted); font-size: .6875rem; }
-.topic-knowledge .wiki-overview-tell { order: 1; min-block-size: 1.75rem; min-height: 1.75rem; margin-block-start: .45rem; padding: .2rem .65rem; border: 1px solid var(--knowledge-line); border-radius: .4rem; font: 600 .78125rem/1.2 system-ui, sans-serif; max-inline-size: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topic-knowledge .wiki-overview-tell { order: 1; min-block-size: 1.75rem; min-height: 1.75rem; margin-block-start: .45rem; padding: .2rem .65rem; border: 1px solid var(--knowledge-line); border-radius: .4rem; font: 600 .78125rem/1.2 var(--look-ui, system-ui, sans-serif); max-inline-size: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topic-knowledge .wiki-overview-tell[hidden] { display: none; }
 .wiki-overview-header > .wiki-links-tools { order: 2; margin-block-start: .2rem; }
 .topic-knowledge .wiki-overview-header .wiki-page-title { font-size: clamp(1.65rem, 3vw, 2.25rem); }
@@ -2524,14 +2524,14 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   border-radius: 10px;
   background: transparent;
   color: var(--knowledge-muted);
-  font: 500 .875rem/1.35 system-ui, sans-serif;
+  font: 500 .875rem/1.35 var(--look-ui, system-ui, sans-serif);
 }
 .topic-knowledge .wiki-add-photo:hover {
   border-color: var(--knowledge-muted);
   background: color-mix(in srgb, var(--knowledge-ink) 6%, transparent);
   color: var(--knowledge-ink);
 }
-.wiki-add-photo .wiki-add-plus { font: 400 1.6rem/1 system-ui, sans-serif; }
+.wiki-add-photo .wiki-add-plus { font: 400 1.6rem/1 var(--look-ui, system-ui, sans-serif); }
 .topic-knowledge .wiki-add-file {
   display: inline-flex;
   align-items: center;

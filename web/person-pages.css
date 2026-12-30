@@ -29,7 +29,7 @@
 }
 .person-count:not([hidden]) {
   display:inline-grid; place-items:center; flex:none; min-width:14px; height:14px; padding:0 2px;
-  background:var(--highlight); color:var(--highlight-ink); border-radius:1rem; font:700 9px/1 system-ui
+  background:var(--highlight); color:var(--highlight-ink); border-radius:1rem; font:700 9px/1 var(--look-ui, system-ui)
 }
 .person-row .person-count, .person-pencil { margin-left:auto }
 .person-tile .person-count { position:absolute; top:-5px; right:-6px; box-shadow:0 0 0 2px var(--paper) }
