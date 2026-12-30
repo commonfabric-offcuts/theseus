@@ -72,9 +72,11 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       const buttons=[...m.querySelectorAll('button')];
       if(!buttons.length)return null;
       const edits=buttons.filter(b=>b.matches('[data-menu-label="Edit"],[data-menu-key="Edit"],[aria-label="Edit"]')
-        ||b.firstChild?.textContent==='Edit');
+        ||b.firstChild?.textContent==='Edit'||b.textContent.trim()==='Edit');
       return {labels:buttons.map(b=>b.dataset.menuLabel),edits:edits.map(b=>
-        b.dataset.menuLabel==='Edit'&&!b.matches(':disabled,[aria-disabled=true]')&&b.getClientRects().length>0)};
+        b.dataset.menuLabel==='Edit'&&b.getAttribute('aria-label')==='Edit'&&!b.matches(':disabled,[aria-disabled=true]')
+        &&!b.closest('[inert],[aria-hidden=true]')&&b.checkVisibility({visibilityProperty:true,opacityProperty:true})
+        &&[...b.getClientRects()].some(r=>r.width>0&&r.height>0))};
     })()`), reader ? 'the Reader opens its own menu' : 'the message bar opens its own menu');
     assert.deepEqual(menu.edits, menu.labels.includes('Edit') ? [true] : [], 'any Edit is uniquely labelled, drawn and enabled');
     return menu.labels;
@@ -86,7 +88,9 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       && Boolean(document.querySelector('.message-bar:not([hidden]) [data-act=more]')?.getClientRects().length)`);
     if (!ready) await light(p, device, id);
     await press(p, device, '.message-bar [data-act=more]');
-    return menuLabels(p, false);
+    const labels = await menuLabels(p, false);
+    assert.ok((await lit(p)).includes(id), `${device}: More belongs to the selected message`);
+    return labels;
   };
   const choose = async (p, device, label) => {
     const selector = await p.evaluate(`(() => {
@@ -357,6 +361,13 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   await check('reading edit mode in the Reader at a phone\'s width by touch: Edit and Cancel, each control a finger\'s size', async () => {
     const topic = 'edit-card-phone', ids = await edited(topic);
     const p = await open(topic, 'phone', topic, ids.mine, EDIT_FAULTS);
+    // Tapping our own words starts inline Edit. Light the card on its timestamp
+    // and measure the reading position after bringing the card into view.
+    await until(() => p.evaluate('window.fetchesOut === 0'), 'phone: the opening reads have finished');
+    await centre(p, card(ids.mine));
+    await tap(p, card(ids.mine) + ' > .message-author .message-time time', 'centre');
+    await until(async () => (await lit(p)).includes(ids.mine), 'phone: the timestamp lights the person’s own card');
+    assert.deepEqual(await kindsOf(p), [], 'phone: the timestamp starts no edit session');
     const before = await top(p, ids.mine);
     assert.ok((await menuOf(p, 'phone', ids.mine)).includes('Edit'), 'phone: the person\'s own message offers Edit');
     await closeMenu(p);
