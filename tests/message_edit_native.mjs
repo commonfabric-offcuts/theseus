@@ -1379,6 +1379,24 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       await watchRestart(p);
       // The bundled page may not have loaded the API module's test import yet.
       assert.ok(await contactOf(p), 'the connection observer loads before the server stops');
+      // The packed app shares its implementation with the facades, but the
+      // facades themselves may still be cold. Use openReader's exact URL and
+      // the guards' exact import now, before the old stamp becomes unavailable.
+      const stamp = await pageBuild(p);
+      assert.ok(stamp, 'the original document names its build');
+      const kept = await p.evaluate(`(async () => {
+        const entry = document.querySelector('script[type="module"][src$="/app.mjs"]');
+        const base = '/b/' + ${JSON.stringify(stamp)} + '/';
+        const { imports } = JSON.parse(document.querySelector('script[type="importmap"]').textContent);
+        if (entry?.src !== location.origin + base + 'app.mjs' || imports['/'] !== base || imports['/b/'] !== '/b/')
+          throw Error('The restart helpers must resolve to the original document build');
+        const [{ linkNode, writtenLink }, { shell }] = await Promise.all([
+          import(new URL('links.mjs', entry.src)), import('/in-place-navigation.mjs')
+        ]);
+        return { links: typeof linkNode === 'function' && typeof writtenLink === 'function',
+          build: shell.build, guarded: shell.guards.length > 0 };
+      })()`);
+      assert.deepEqual(kept, { links: true, build: stamp, guarded: true }, 'the original links and live navigation guards are loaded');
     }
     await control({ method: 'server_stop' });
     try {
@@ -1967,7 +1985,8 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   // afresh on the build the server serves, or says it could not open the page, with Reload; it never stays blank.
   // Each document this page loads counts itself (sessionStorage.loads), so a load the boot asked for is counted, and
   // counts its reads of the build (window.buildReads), answered or not: a read that got no answer leaves no resource entry in WebKit.
-  const LOADS = `(()=>{try{sessionStorage.loads=String(Number(sessionStorage.loads||0)+1)}catch(e){}
+  // The fallback graph alone can exceed the browser's default resource buffer.
+  const LOADS = `(()=>{performance.setResourceTimingBufferSize(4096);try{sessionStorage.loads=String(Number(sessionStorage.loads||0)+1)}catch(e){}
     window.buildReads=0;const f=window.fetch;window.fetch=function(input,init){if(new URL(String(input instanceof Request?input.url:input),location.href).pathname==='/api/build')window.buildReads++;return f.call(this,input,init)}})()`;
   const loads = p => p.evaluate('Number(sessionStorage.loads)');
   // What the document loaded: its modules' addresses, whether it read the build, and what its status line says.
@@ -1975,50 +1994,89 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     const notice = document.querySelector('#topic-reconnecting');
     return notice && !notice.hidden && notice.textContent.trim();
   })()`).catch(() => false);
-  const loaded = p => p.evaluate(`({ modules: performance.getEntriesByType('resource').map(e => new URL(e.name)).filter(u => /\\.m?js$/.test(u.pathname)).map(u => u.pathname),
-    readBuild: window.buildReads > 0,
-    status: document.querySelector('#app-status').hidden ? '' : document.querySelector('#app-status').textContent, ready: document.body?.dataset.ready ?? null })`).catch(() => null);
-  // Every module the page asks for under a build is held unsent, as a slow connection holds it: step() sends on those
-  // asked so far and holds the next, let(lose) sends on every one held, or loses it (a dropped connection), and holds no more.
-  const holdModules = async p => {
-    const isModule = url => { const u = new URL(url); return u.origin === facts.origin && u.pathname.startsWith('/b/'); };
+  const loaded = p => p.evaluate(`(() => {
+    const urls = performance.getEntriesByType('resource').map(e => new URL(e.name)).filter(u => /\\.m?js$/.test(u.pathname));
+    return { modules: urls.map(u => u.pathname), requests: urls.map(u => u.href),
+      entries: [...document.head.querySelectorAll('script[type="module"][src]')].map(s => s.src),
+      imports: [...document.head.querySelectorAll('link[rel="modulepreload"][href]')].map(link => link.href),
+      readBuild: window.buildReads > 0,
+      status: document.querySelector('#app-status').hidden ? '' : document.querySelector('#app-status').textContent,
+      ready: document.body?.dataset.ready ?? null };
+  })()`).catch(() => null);
+  // modulepreload can request imports before either entry. Select what to hold
+  // by URL so a stylesheet or late dynamic import cannot stand in for startup.
+  const holdModules = async (p, { importsOnly = false } = {}) => {
+    const isModule = url => {
+      const u = new URL(url);
+      if (u.origin !== facts.origin || !/^\/b\/[^/]+\/.+\.m?js$/.test(u.pathname)) return false;
+      return !importsOnly || !/^\/b\/[^/]+\/(?:look|app)\.mjs$/.test(u.pathname);
+    };
     if (engine === 'webkit') {
       const routes = []; let holding = true;
       const match = url => isModule(url.href), handler = route => { if (holding) routes.push(route); else route.continue(); };
       await p.pw.route(match, handler);
-      const go = (lose = false) => Promise.allSettled(routes.splice(0).map(route => lose ? route.abort('connectionrefused') : route.continue()));
-      return { asked: () => routes.map(route => new URL(route.request().url()).pathname), step: () => go(),
+      const go = lose => Promise.allSettled(routes.splice(0).map(route => lose ? route.abort('connectionrefused') : route.continue()));
+      return { asked: () => routes.map(route => new URL(route.request().url()).pathname),
         let: async (lose = false) => { holding = false; await go(lose); await p.pw.unroute(match, handler); } };
     }
     const mine = () => p.held.filter(h => h.event.responseStatusCode === undefined && isModule(h.event.request.url));
-    const go = (lose = false) => Promise.allSettled(mine().map(h => { p.held.splice(p.held.indexOf(h), 1);
+    const go = (lose = false) => Promise.allSettled(mine().map(h => {
+      p.held.splice(p.held.indexOf(h), 1);
       return p.send(lose ? 'Fetch.failRequest' : 'Fetch.continueRequest', { requestId: h.event.requestId, ...(lose ? { errorReason: 'ConnectionRefused' } : {}) }); }));
     p.intercept((payload, event) => event.responseStatusCode === undefined && isModule(event.request.url));
     await p.send('Fetch.enable', { patterns: [{ urlPattern: facts.origin + '/api/*', requestStage: 'Response' }, { urlPattern: facts.origin + '/b/*', requestStage: 'Request' }] });
-    return { asked: () => mine().map(h => new URL(h.event.request.url).pathname), step: () => go(), let: async (lose = false) => { p.intercept(null); await go(lose); } };
+    return { asked: () => mine().map(h => new URL(h.event.request.url).pathname), let: async (lose = false) => { p.intercept(null); await go(lose); } };
   };
-  // The page loads again with every module held: its index.html comes from the server as it stands, and its entry
-  // module is let through, so the entry's own imports are what wait. Gives the build index.html named and the held modules.
-  const reloadHeld = async (p, what, { entryOnly = false } = {}) => {
-    // 904 makes successful stamped modules immutable. This phase represents a
-    // cold module graph arriving during a restart, so ask the server instead of
-    // reusing the modules cached by open(). Keep the held requests observable.
-    // WebKit's route below already sends requests through its interception.
+  // WebKit can reuse an immutable import on a reload even with routing enabled.
+  // Hold a real startup dependency on the cold visit, before open waits for ready.
+  const coldOpen = async (name, device, first, during) => {
+    const started = Promise.withResolvers();
+    const opening = open(name, device, name, first, LOADS, undefined, async p => {
+      if (engine !== 'webkit') await p.send('Network.setCacheDisabled', { cacheDisabled: true });
+      started.resolve({ p, held: await holdModules(p, { importsOnly: true }) });
+    });
+    const { p, held } = await Promise.race([started.promise, opening]);
+    try {
+      const pending = () => held.asked().find(at => /^\/b\/[^/]+\/(?:startup-app|api)\.mjs$/.test(at));
+      const dependency = await until(pending, `${device}: a startup dependency is held`);
+      const build = dependency.split('/')[2];
+      await until(async () => (await loaded(p))?.modules.includes(`/b/${build}/app.mjs`),
+        `${device}: the entry arrived while its import waits`);
+      assert.equal(await loads(p), 1, `${device}: one opening while the import waits`);
+      assert.notEqual((await loaded(p))?.ready, 'true', `${device}: the page is waiting to start`);
+      await during(build);
+      assert.equal(pending(), dependency, `${device}: the import is still held`);
+    } finally {
+      await held.let();
+    }
+    return opening;
+  };
+  // A warm reload can reuse the imports. Stall both entry scripts themselves.
+  const reloadHeld = async (p, what) => {
     if (engine !== 'webkit') await p.send('Network.setCacheDisabled', { cacheDisabled: true });
     const held = await holdModules(p);
     const reloading = p.send('Page.reload').catch(error => error);
     await until(() => held.asked().some(at => /^\/b\/[^/]+\/app\.mjs$/.test(at)), `${what}: the page asks for its entry under its build`);
     const [, , build] = held.asked().find(at => /^\/b\/[^/]+\/app\.mjs$/.test(at)).split('/');
-    if (entryOnly) return { build, held, reloading };
-    await held.step();
-    await until(() => held.asked().length > 0, `${what}: the entry's own imports are asked for, and held`);
     return { build, held, reloading };
   };
   const comesUp = (p, topic, first, what) => until(() => p.evaluate(`location.search === ${JSON.stringify('?topic=' + topic)} && document.body?.dataset.ready === 'true'
     && Boolean(document.querySelector(${JSON.stringify(card(first))}))`).catch(() => false), what, 15000)
     .catch(async error => { throw Object.assign(error, { message: error.message + ' ' + JSON.stringify({ loads: await loads(p).catch(() => null), loaded: await loaded(p) }) }); });
   const onOneBuild = (seen, build, what) => {
-    assert.ok(seen.modules.length > 10, `${what}: the page's modules are listed (${seen.modules.length})`);
+    // web_build.modulepreloads walks the complete static graph of both entries.
+    // The same stamped document can describe a packaged app or a source tree.
+    // Check independent roots as well so an empty or truncated list cannot pass.
+    const base = facts.origin + `/b/${build}/`;
+    assert.equal(seen.ready, 'true', `${what}: the graph started the page`);
+    assert.deepEqual(seen.entries, [base + 'look.mjs', base + 'app.mjs'], `${what}: both startup scripts name this build`);
+    const packaged = seen.imports.includes(base + 'startup-app.mjs');
+    const roots = packaged ? ['startup-app.mjs'] : ['api.mjs', 'in-place-navigation.mjs', 'journal.mjs', 'links.mjs', 'lines.mjs', 'reader.mjs'];
+    for (const name of roots) assert.ok(seen.imports.includes(base + name), `${what}: missing startup dependency ${name}`);
+    const fetched = new Set(seen.requests);
+    assert.deepEqual([...seen.entries, ...seen.imports].filter(url => !fetched.has(url)), [],
+      `${what}: both entries and every declared ${packaged ? 'packaged' : 'source'} dependency loaded`);
+    assert.deepEqual(seen.requests.filter(url => !url.startsWith(base)), [], `${what}: every module came from the same origin and build`);
     assert.deepEqual(seen.modules.filter(at => !at.startsWith(`/b/${build}/`)), [], `${what}: every module is of build ${build}, none of another`);
   };
 
@@ -2026,24 +2084,32 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     const next = anotherBuild();
     let onNext = false;
     try {
-      for (const device of ['laptop', 'phone']) {
-        const name = `edit-build-boot-${device}`;
+      for (const visit of ['cold', 'reload']) for (const device of ['laptop', 'phone']) {
+        const name = `edit-build-boot-${visit}-${device}`;
         const ids = await seed(name, [['note', { sender: 'person', whole_topic: true, body: 'A page loaded across a deploy.' }]]);
-        const p = await open(name, device, name, ids.note, LOADS);
-        const before = await loads(p);
-        const { build: first, held, reloading } = await reloadHeld(p, device);
-        // The deploy: the next server serves another build before the first one's modules are asked for.
-        onNext = !onNext; await restartOn(onNext ? next : null);
-        const served = await servedBuild();
-        assert.ok(served && served !== first, `${device}: the server now serves another build than the page's index.html named`);
-        await held.let();
-        await reloading;
-        await comesUp(p, name, ids.note, `${device}: the page comes up, rather than stay blank`);
-        assert.equal(await loads(p), before + 2, `${device}: by one load of its own after the reload, no more`);
-        assert.equal(await pageBuild(p), served, `${device}: on the build the server serves`);
+        const what = `${device}, ${visit}`;
+        let served;
+        const deploy = async first => {
+          onNext = !onNext; await restartOn(onNext ? next : null);
+          served = await servedBuild();
+          assert.ok(served && served !== first, `${what}: the server now serves another build than the page's index.html named`);
+        };
+        let p, before = 0;
+        if (visit === 'cold') {
+          p = await coldOpen(name, device, ids.note, deploy);
+        } else {
+          p = await open(name, device, name, ids.note, LOADS);
+          before = await loads(p);
+          const { build, held, reloading } = await reloadHeld(p, what);
+          try { await deploy(build); } finally { await held.let(); }
+          await reloading;
+        }
+        await comesUp(p, name, ids.note, `${what}: the page comes up, rather than stay blank`);
+        assert.equal(await loads(p), before + 2, `${what}: one recovery load, no more`);
+        assert.equal(await pageBuild(p), served, `${what}: on the build the server serves`);
         const seen = await loaded(p);
-        onOneBuild(seen, served, device);
-        assert.equal(seen.status, '', `${device}: saying nothing`);
+        onOneBuild(seen, served, what);
+        assert.equal(seen.status, '', `${what}: saying nothing`);
         assert.deepEqual(p.errors, []);
         await p.close();
       }
@@ -2061,7 +2127,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       for (const way of ['lost', 'away']) {
         const what = `${device}, ${way}`;
         const before = await loads(p);
-        const { build, held, reloading } = await reloadHeld(p, what, { entryOnly: true });
+        const { build, held, reloading } = await reloadHeld(p, what);
         if (way === 'away') {
           await control({ method: 'server_stop' });
           try {
@@ -2101,8 +2167,17 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   await check('reading edit build a page on one build, its modules slow but the server the same, loads once and reads no build; nor does a page opened plainly', async () => {
     const name = 'edit-build-once';
     const ids = await seed(name, [['note', { sender: 'person', whole_topic: true, body: 'A page on one build.' }]]);
-    const p = await open(name, 'laptop', name, ids.note, LOADS);
     const served = await servedBuild();
+    const slow = await coldOpen(name, 'laptop', ids.note, async build => {
+      assert.equal(build, served, 'the cold page asks for the build the server serves');
+    });
+    const cold = await loaded(slow);
+    assert.deepEqual({ loads: await loads(slow), readBuild: cold.readBuild, status: cold.status },
+      { loads: 1, readBuild: false, status: '' }, 'slow imports: one load, no build read, nothing said');
+    onOneBuild(cold, served, 'slow imports');
+    assert.deepEqual(slow.errors, []);
+    await slow.close();
+    const p = await open(name + '-plain', 'laptop', name, ids.note, LOADS);
     let seen = await loaded(p);
     assert.deepEqual({ loads: await loads(p), readBuild: seen.readBuild, status: seen.status }, { loads: 1, readBuild: false, status: '' }, 'opened plainly: one load, no build read, nothing said');
     onOneBuild(seen, served, 'opened plainly');
