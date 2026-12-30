@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 // Actual Notebook sheet and native caret paint; no mirror/fake-DOM geometry.
 // This producer is prepared before product edits and is not itself a repro.
 import assert from 'node:assert/strict';
@@ -110,8 +111,9 @@ try {
     const pending = new Set(); let requests = 0;
     page.on('request', r => { if (['/api/view', '/api/command', '/api/bootstrap'].includes(new URL(r.url()).pathname)) { pending.add(r); requests++; } });
     const done = r => pending.delete(r); page.on('requestfinished', done); page.on('requestfailed', done);
+    const assetName = await servedNames(origin);
     page.on('response', response => {
-      const file = 'web/' + new URL(response.url()).pathname.split('/').at(-1);
+      const file = 'web/' + assetName(new URL(response.url()).pathname);
       if (Object.hasOwn(hashes, file)) {
         const job = response.body().then(async bytes => { row.served[file] = sha(bytes); const out = `${evidence}/served-${key}/${file}`; await mkdir(out.slice(0, out.lastIndexOf('/')), { recursive: true }); await writeFile(out, bytes); });
         job.catch(() => {}); jobs.push(job);

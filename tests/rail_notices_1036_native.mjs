@@ -1,4 +1,4 @@
-import { pageGraph, modulePattern } from './served_modules.mjs';
+import { pageGraph, modulePattern, servedNames } from './served_modules.mjs';
 // Actual question withdrawal, notice closure and mention Add in isolated records.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -29,7 +29,8 @@ try {
     const context=await browser.newContext({viewport:{width,height:900},hasTouch:width<=760,isMobile:width<=760});
     await context.addInitScript(({look,density})=>{localStorage.setItem('theseus-look',look);localStorage.setItem('theseus-rail-roomy',density==='roomy'?'1':'0');},{look,density});
     const page=await context.newPage();page.setDefaultTimeout(7000);page.on('pageerror',error=>result.errors.push(error.message));
-    const served={},jobs=[];page.on('response',response=>{const path='web/'+new URL(response.url()).pathname.split('/').at(-1);if(Object.hasOwn(hashes,path))jobs.push(response.body().then(bytes=>{served[path]=createHash('sha256').update(bytes).digest('hex');}));});
+    const assetName = await servedNames(origin);
+    const served={},jobs=[];page.on('response',response=>{const path='web/'+assetName(new URL(response.url()).pathname);if(Object.hasOwn(hashes,path))jobs.push(response.body().then(bytes=>{served[path]=createHash('sha256').update(bytes).digest('hex');}));});
     const press=async target=>{if(width<=760)await target.tap();else {await target.focus();await page.keyboard.press('Space');}};
     const geometry=async notice=>notice.evaluate(n=>{const r=n.getBoundingClientRect(),b=n.querySelector('.page-notice-close'),c=b.getBoundingClientRect(),s=getComputedStyle(n),p=getComputedStyle(b,'::before');return {host:n.parentElement.parentElement.id,font:parseFloat(s.fontSize),actionFonts:[...n.querySelectorAll('button:not(.page-notice-close)')].map(x=>parseFloat(getComputedStyle(x).fontSize)),close:{x:c.x,y:c.y,right:c.right,bottom:c.bottom,width:c.width,height:c.height,paintedBox:c.width-2*parseFloat(p.left)},box:{x:r.x,y:r.y,right:r.right,bottom:r.bottom},viewport:innerWidth};});
     try {

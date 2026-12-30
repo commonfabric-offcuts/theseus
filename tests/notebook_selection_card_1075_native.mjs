@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 // Isolated Core and actual browser selection/keys. No physical device, IME,
 // software-keyboard or performance inference. Filters narrow named evidence.
 import assert from 'node:assert/strict';
@@ -65,8 +66,9 @@ try {
       if (engine === 'webkit' && navigating && text.split('\n')[0] === `Fetch API cannot load ${origin}/api/view due to access control checks.`) navigationErrors.push({ cell, text });
       else pageErrors.push(text);
     });
+    const assetName = await servedNames(origin);
     page.on('response', response => {
-      const filename = new URL(response.url()).pathname.split('/').at(-1), name = 'web/' + filename;
+      const filename = assetName(new URL(response.url()).pathname), name = 'web/' + filename;
       if (sources[name] && !served.has(name)) {
         served.add(name); jobs.push(response.body().then(async bytes => {
           assert.deepEqual(bytes, sources[name], 'actual served owner ' + name);

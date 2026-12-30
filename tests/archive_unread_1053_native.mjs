@@ -1,3 +1,4 @@
+import { loadedAsset, servedNames } from './served_modules.mjs';
 //1053 actual archived-reply unread signal through real Core/HTTP and native shelf input.
 // Real scratch commands create records; actual pointer input archives and opens the dossier.
 import assert from 'node:assert/strict';
@@ -175,8 +176,9 @@ try {
     // Keep page errors unfiltered, and preserve the failed earlier phase.
     const settled = async next => { await page.waitForLoadState('networkidle'); phase = next; };
     const captured = [];
+    const assetName = await servedNames(origin);
     page.on('response', response => {
-      const path = files.find(f => f.startsWith('web/') && f !== 'web/index.html' && new URL(response.url()).pathname.endsWith('/' + f.split('/').at(-1)));
+      const path = files.find(f => f.startsWith('web/') && f !== 'web/index.html' && assetName(new URL(response.url()).pathname) === f.slice(4));
       if (!path) return;
       const task = (async () => {
         const bytes = await response.body(); assert.equal(sha(bytes), hashes[path], 'original executed response ' + path);
@@ -215,7 +217,7 @@ try {
       await page.goto(origin + '/?topic=' + topic); await page.locator('body[data-ready=true]').waitFor();
       await page.locator(`#messages .reply-stack[data-stack="${root}"]`).waitFor();
       for (const path of files.filter(f => f.startsWith('web/') && f !== 'web/index.html')) {
-        const url = await page.evaluate(name => performance.getEntriesByType('resource').find(r => new URL(r.name).pathname.endsWith('/' + name))?.name, path.split('/').at(-1));
+        const url = await loadedAsset(page, path.split('/').at(-1));
         assert.ok(url, 'actual loaded owner ' + path); const bytes = await (await page.request.get(url)).body();
         assert.equal(sha(bytes), hashes[path]); row.served[path] = sha(bytes);
         await mkdir(out + '/served-bodies', { recursive: true }); await writeFile(out + '/served-bodies/' + sha(bytes), bytes);

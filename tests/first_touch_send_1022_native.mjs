@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 // Actual app/HTTP/Core sends and native notice controls in isolated records.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -26,7 +27,8 @@ try {
     const context=await browser.newContext({viewport:{width,height:900},hasTouch:width<=760,isMobile:width<=760});
     await context.addInitScript(look=>{localStorage.setItem('theseus-look',look);window.events1022=[];for(const type of ['pointerdown','pointerup','touchstart','touchend','mousedown','mouseup','click','focusout'])document.addEventListener(type,event=>{window.events1022.push({type,id:event.target.id,tag:event.target.tagName,prevented:event.defaultPrevented,active:document.activeElement?.id,x:event.clientX,y:event.clientY});},true);},look);
     const page=await context.newPage();page.setDefaultTimeout(6000);page.on('pageerror',error=>result.errors.push(error.message));
-    const served={},jobs=[],sends=[];page.on('request',request=>{try{const e=request.postDataJSON();if(e?.kind==='message.send')sends.push(e);}catch{}});page.on('response',response=>{const path='web/'+new URL(response.url()).pathname.split('/').at(-1);if(Object.hasOwn(hashes,path))jobs.push(response.body().then(body=>{served[path]=createHash('sha256').update(body).digest('hex');}));});
+    const assetName = await servedNames(origin);
+    const served={},jobs=[],sends=[];page.on('request',request=>{try{const e=request.postDataJSON();if(e?.kind==='message.send')sends.push(e);}catch{}});page.on('response',response=>{const path='web/'+assetName(new URL(response.url()).pathname);if(Object.hasOwn(hashes,path))jobs.push(response.body().then(body=>{served[path]=createHash('sha256').update(body).digest('hex');}));});
     try {
       const created=await control({method:'agent_topic',operation_id:`1022-${key}`,title:`First touch ${key}`,body:`Source ${key}`}),topicId=created.topic_id;
       await page.goto(`${origin}/?topic=${topicId}`);await page.locator('body[data-ready=true]').waitFor();

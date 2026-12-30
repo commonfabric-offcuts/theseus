@@ -1,3 +1,4 @@
+import { loadedAsset } from './served_modules.mjs';
 // Actual scratch Core/HTTP scroll surfaces. Protocol input is not hardware proof.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -38,7 +39,7 @@ try{
   const painted=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   try{
    await page.goto(origin+'/?topic=t1');await page.locator('body[data-ready=true]').waitFor();
-   for(const f of files.filter(f=>f.startsWith('web/')&&f!=='web/index.html')){const url=await page.evaluate(f=>performance.getEntriesByType('resource').find(r=>new URL(r.name).pathname.endsWith('/'+f.split('/').at(-1)))?.name,f);assert.ok(url,'loaded '+f);const b=await(await page.request.get(url)).body();row.served[f]=sha(b);assert.equal(row.served[f],hashes[f]);await mkdir(out+'/served-bodies',{recursive:true});await writeFile(out+'/served-bodies/'+row.served[f],b);}
+   for(const f of files.filter(f=>f.startsWith('web/')&&f!=='web/index.html')){const url=await loadedAsset(page, f.split('/').at(-1));assert.ok(url,'loaded '+f);const b=await(await page.request.get(url)).body();row.served[f]=sha(b);assert.equal(row.served[f],hashes[f]);await mkdir(out+'/served-bodies',{recursive:true});await writeFile(out+'/served-bodies/'+row.served[f],b);}
    const main=await page.locator('#main').boundingBox();row.before=await measure();assert.equal(row.before.fine,!coarse);assert.equal(row.before.coarse,coarse);assert.ok(row.before.pageMax>800,'actual long feed overflows window');
    await check('window bar follows fine-only rule',async()=>{assert.equal(row.before.html.scrollbarWidth,coarse?'auto':'none');if(coarse)assert.notEqual(row.before.html.pseudoDisplay,'none');else assert.equal(row.before.html.pseudoDisplay,'none');});
    await openRail();await rail.waitFor();await page.locator('#things .things-sec[data-key=prs] .row').first().waitFor();const title=page.locator('#things .things-sec[data-key=notebook]>summary .things-section-name');await title.click();await title.click();const rect=await rail.boundingBox();row.railRect=rect;await page.mouse.move(rect.x+rect.width/2,rect.y+Math.min(350,rect.height/2));assert.equal(await rail.evaluate(e=>e.scrollTop),0);

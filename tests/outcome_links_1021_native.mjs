@@ -1,4 +1,4 @@
-import { modulePattern } from './served_modules.mjs';
+import { modulePattern, servedNames } from './served_modules.mjs';
 // Native gestures and real isolated Core; viewport emulation is not a physical phone.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -55,7 +55,8 @@ try {
     // Real independent HTTP icon origin. Playwright suppresses /favicon.ico
     // whenever interception is enabled, so no route interception before decode.
     const page=await context.newPage(); activePage=page; page.setDefaultTimeout(6000);let phase='active';result.leavingReadCancellations=[];page.on('pageerror',e=>{const detail={message:e.message,stack:e.stack,phase};const first=e.stack?.split('\n')[0]??'';if(engine==='webkit'&&phase==='leaving'&&first===`Fetch API cannot load ${origin}/api/view due to access control checks.`)result.leavingReadCancellations.push(detail);else result.errors.push(detail);});page.on('request',r=>{if(/favicon|icon-probe/.test(r.url()))result.iconRequests.push({url:r.url(),requested:true});});page.on('console',m=>result.console.push(m.text()));page.on('requestfailed',r=>result.iconRequests.push({url:r.url(),failure:r.failure()}));
-    const served={},jobs=[];page.on('response',response=>{const name='web/'+new URL(response.url()).pathname.split('/').at(-1);if(Object.hasOwn(hashes,name))jobs.push(response.body().then(bytes=>served[name]=digest(bytes)));});
+    const assetName = await servedNames(origin);
+    const served={},jobs=[];page.on('response',response=>{const name='web/'+assetName(new URL(response.url()).pathname);if(Object.hasOwn(hashes,name))jobs.push(response.body().then(bytes=>served[name]=digest(bytes)));});
     const openRail=async()=>{if(width<1181&&!(await page.locator('#things-open').getAttribute('aria-expanded')==='true'))await page.locator('#things-open').click();};
     const section=page.locator('#things .things-sec[data-key=previews]'),form=section.locator('.link-form');
     const anchor=url=>section.locator(`a[data-outcome-link][href="${url}"]`);

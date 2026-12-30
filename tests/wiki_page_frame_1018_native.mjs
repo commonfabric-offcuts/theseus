@@ -1,4 +1,4 @@
-import { assetPath, pageGraph, modulePattern } from './served_modules.mjs';
+import { assetPath, pageGraph, modulePattern, servedNames } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -32,7 +32,7 @@ try {
       reads.push(read.name);
       if (read.name === 'knowledge_subject_counts') fileCountReads.push(read.args);
     }
-    if (/wiki-page-frame|topic-knowledge\.mjs/.test(path)) resources.push(path);
+    if (path.includes('wiki-page-frame') || modulePattern('topic-knowledge.mjs').test(path)) resources.push(path);
   });
   let release;
   const held = new Promise(resolve => { release = resolve; });
@@ -50,6 +50,7 @@ try {
   const rail = frame.getByRole('complementary', { name: 'Wiki Contents' });
   const things = page.locator('#things');
   await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
+  const assetName = await servedNames(origin);
   await page.goto(origin + '/?topic=t1');
   await page.locator('body[data-ready=true]').waitFor();
   await things.waitFor();
@@ -62,7 +63,7 @@ try {
     console.error({ content: await panel.innerText(), reads, resources, pageErrors });
     throw error;
   });
-  assert.deepEqual(resources.map(path => path.split('/').at(-1)), ['topic-knowledge.mjs']);
+  assert.deepEqual(resources.map(path => assetName(path)), ['topic-knowledge.mjs']);
   assert.equal(reads.filter(read => read === 'knowledge_wikis').length, 1);
   assert.equal(reads.filter(read => read === 'knowledge_wiki_contents').length, 0);
   const pending = page.waitForRequest(wikiModule);

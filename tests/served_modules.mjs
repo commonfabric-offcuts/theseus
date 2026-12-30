@@ -38,6 +38,22 @@ export async function pageAssets(page) {
   return name => new URL(assetPath(graph, name), page.url()).href;
 }
 
+// Invert the selected map for response and initiator observers. An unknown
+// content address must never count as the expected file just by its stem.
+export async function servedNames(origin) {
+  const { imports } = await servedGraph(origin);
+  const names = new Map(Object.entries(imports)
+    .filter(([key]) => !key.startsWith('/c/') && /\.m?js$/.test(key))
+    .map(([key, path]) => [path, key.slice(1)]));
+  return path => names.get(path) ?? path.split('/').at(-1);
+}
+
+export async function loadedAsset(page, name) {
+  const path = assetPath(await page.evaluate(pageGraph), name);
+  return page.evaluate(path => performance.getEntriesByType('resource')
+    .find(r => r.name === location.origin + path)?.name, path);
+}
+
 // For a debugger or network interception armed before the first document
 // exists. Anchor both the module name and extension, including on old builds.
 export function modulePattern(name, suffix = '') {
