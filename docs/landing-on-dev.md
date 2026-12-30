@@ -49,6 +49,17 @@
    exact turn, and a late steer leaves it closed.
    A dispatch from an older runner whose log cannot identify its seat
    still counts toward the wait.
+   Each Node comparison runs at most four test files at once on each side.
+   The carry and Live run in sequence, with the complete `tests/*.test.mjs`
+   list. Three admitted source comparisons can run up to twelve files at once.
+   The limit is part of the command in `binding.txt` and the cache key.
+   Results from the old default or another limit require a fresh run.
+   When a group includes individual comparison receipts, their Node path,
+   version and normalized command must match each other and the combined
+   pass. The group records their shared digest in `node_invocation_sha256`.
+   If an unmerged offer has a missing or different digest at the final
+   recheck, compare the group again. Recovery after a merge keeps the
+   original premerge proof and runs the complete suite again.
    The Node comparison can reuse a complete result for each side when its
    clean source tree, Node executable path and version, and suite command
    match. It records the source of each reused result and runs a fresh suite

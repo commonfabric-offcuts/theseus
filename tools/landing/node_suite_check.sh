@@ -51,7 +51,10 @@ esac
 suite_node=$(command -v node) && suite_version=$("${suite_launcher[@]}" "$suite_node" --version) || exit 2
 suite_argv() {
   local node_path="$1" events="$2"; shift 2
-  argv=("${suite_launcher[@]}" /usr/bin/nice -n 15 "$node_path" --test --test-reporter=tap --test-reporter-destination=stdout
+  # Three admitted comparisons share this Mac. Limit the files running at once,
+  # keeping the complete glob and the same invocation for both trees and the cache.
+  argv=("${suite_launcher[@]}" /usr/bin/nice -n 15 "$node_path" --test --test-concurrency=4
+    --test-reporter=tap --test-reporter-destination=stdout
     --test-reporter=./tools/landing/node_reporter.mjs --test-reporter-destination="$events" "$@")
 }
 # Bind the same invocation for every tree. The executable is recorded separately, the relative reporter and test

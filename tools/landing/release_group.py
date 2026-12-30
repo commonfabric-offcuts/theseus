@@ -23,7 +23,7 @@ import decisions  # noqa: E402
 import github_commands  # noqa: E402
 import migrate_record  # noqa: E402
 import startup_archive_carry  # noqa: E402
-from compare_ordinary import _head, _result  # noqa: E402
+from compare_ordinary import _head, _node_invocation, _result  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes, _keep  # noqa: E402
 import lane_lock  # noqa: E402
 from lane_lock import inside_admission, landing_lock  # noqa: E402
@@ -626,8 +626,10 @@ def run_suite(folder, receipts, carry, live):
     print(words, end="", flush=True)
     receipts.mkdir(parents=True, exist_ok=True)
     _atomic_write(receipts / "comparison.out", output.stdout)
-    return dict(_result(output.returncode, words), started_ms=started_ms, finished_ms=finished_ms), hashlib.sha256(
-        output.stdout).hexdigest()
+    result = dict(_result(output.returncode, words), started_ms=started_ms, finished_ms=finished_ms)
+    if result["status"] == "passed":
+        result["node_invocation_sha256"] = _node_invocation(receipts)
+    return result, hashlib.sha256(output.stdout).hexdigest()
 
 
 def _format_items(items):
@@ -685,6 +687,10 @@ def compare_selected(settings, folder, receipts, spec):
     if (_head(live), _head(carry)) != (spec["base"], spec["source"]):
         raise Refused("The combined Node comparison must pass on the same candidate and live predecessor")
     require_combined_pass(result, spec["items"], receipts / "comparison.json")
+    # A fresh landing must match the offered run. Already merged groups keep
+    # their original premerge evidence and still run today's complete suite.
+    if not merged.exists() and result["node_invocation_sha256"] != before[1].get("node_invocation_sha256"):
+        raise Refused("The offered Node invocation differs from the landing recheck. Compare the group again.")
     if authority() != before:
         raise Refused("The selected group changed during the landing comparison")
     return 0
@@ -744,6 +750,7 @@ def compare_with_sources(settings, folder, receipts, spec, fallback_at_ms):
         passed = (report["exit"] == 0 and binding == ("passed", source["piece_id"], base, source["carry"])
                   and type(started_ms) is int and type(finished_ms) is int and 0 < started_ms <= finished_ms)
         return dict(report, status="passed" if passed else "failed", started_ms=started_ms, finished_ms=finished_ms,
+                    node_invocation_sha256=receipt.get("node_invocation_sha256"),
                     reason=receipt.get("reason"))
 
     with ThreadPoolExecutor(max_workers=len(sources)) as pool:
@@ -1235,6 +1242,8 @@ def _bisect_failed_compare(settings, folder, receipts, spec, recorder, live, car
             "status": sub_comp["status"],
             "reason": sub_comp["reason"],
         }
+        if "node_invocation_sha256" in sub_comp:
+            sub_receipt["node_invocation_sha256"] = sub_comp["node_invocation_sha256"]
         if sub_archives:
             sub_receipt["startup_archives"] = sub_archives
         if sub_group_archive is not None:
@@ -1301,6 +1310,8 @@ def _bisect_failed_compare(settings, folder, receipts, spec, recorder, live, car
         "status": "passed",
         "reason": None,
     }
+    if "node_invocation_sha256" in solo_comp:
+        solo_evidence["node_invocation_sha256"] = solo_comp["node_invocation_sha256"]
     _atomic_write(solo_receipt_path, _json_bytes(solo_evidence))
     recorded_compare = None
     recorded_offer = None
@@ -1371,6 +1382,10 @@ def compare(folder, receipts, fallback_at_ms, *, with_sources=False):
                 or [(row["item"], row["piece_id"], row["carry_commit"], row["status"]) for row in timings]
                    != [(source["number"], source["piece_id"], source["carry"], "passed") for source in sources]):
             raise Refused("The individual Node comparison receipts belong to a different group")
+        invocation = timings[0].get("node_invocation_sha256")
+        if (not isinstance(invocation, str) or not re.fullmatch(r"[0-9a-f]{64}", invocation)
+                or any(row.get("node_invocation_sha256") != invocation for row in timings)):
+            raise Refused("The individual Node comparison receipts need the same invocation")
     archives = source_archives(folder.parent, carry, base, sources)
     comparison, node_digest = run_suite(folder, receipts, carry, live)
     if (_head(live), _head(carry)) != (base, candidate):
@@ -1379,6 +1394,11 @@ def compare(folder, receipts, fallback_at_ms, *, with_sources=False):
     # intact. Wall-clock measurements belong to the attempt, not its identity.
     receipt = {"base_commit": base, "candidate_commit": candidate, "tree": tree, "sources": sources,
                "node_output_sha256": node_digest, "status": comparison["status"], "reason": comparison["reason"]}
+    if (timings is not None and comparison["status"] == "passed"
+            and comparison.get("node_invocation_sha256") != invocation):
+        raise Refused("The combined Node invocation differs from the individual comparisons")
+    if "node_invocation_sha256" in comparison:
+        receipt["node_invocation_sha256"] = comparison["node_invocation_sha256"]
     if archives:
         receipt["startup_archives"] = archives
     if group_archive is not None:

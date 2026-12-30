@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -20,6 +21,15 @@ def _head(repo):
     if status:
         raise Refused(f"The Node comparison needs a clean checkout at {repo}")
     return subprocess.check_output(("git", "-C", str(repo), "rev-parse", "HEAD"), text=True).strip()
+
+
+def _node_invocation(receipts):
+    # The two checkout lines and the date vary across sources. The Node path,
+    # version and normalized suite command must match across the entire group.
+    lines = (receipts / "binding.txt").read_bytes().splitlines()
+    if len(lines) != 5 or not lines[2].startswith(b"node ") or not lines[3].startswith(b"suite "):
+        raise Refused("Missing Node invocation in comparison binding")
+    return hashlib.sha256(b"\n".join(lines[2:4])).hexdigest()
 
 
 def _result(code, output):
@@ -76,6 +86,8 @@ def compare(folder, receipts, early):
     evidence = {"base_commit": spec["base"], "carry_commit": spec["source"], "candidate_commit": proposal["candidate"],
                 "piece_id": spec["piece"], "observation": observation, "exit": output.returncode,
                 "started_ms": started_ms, "finished_ms": finished_ms, **result}
+    if result["status"] == "passed":
+        evidence["node_invocation_sha256"] = _node_invocation(receipts)
     _atomic_write(receipt, _json_bytes(evidence))
     saved = reading.get("node_comparison") or {}
     same_result = all(saved.get(key) == evidence[key] for key in ("base_commit", "carry_commit", "status", "reason"))
