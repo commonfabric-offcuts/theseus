@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import hashlib
 from http.client import HTTPResponse
 from http.cookies import SimpleCookie
@@ -94,6 +95,13 @@ class PeopleHTTPCase(unittest.TestCase):
             self.assertIn(page, raw)
             self.assertNotIn(token.encode(), raw)
         self.assertNotEqual(first, second)
+        for token, expected in ((alice, first), (bob, second), (alice, first)):
+            status, headers, packed = self.call(target, cookie=token, extra=[('Accept-Encoding', 'gzip')])
+            self.assertEqual(status, 200)
+            self.assertEqual(headers.get('Content-Encoding'), 'gzip')
+            self.assertEqual(headers['Cache-Control'], 'no-store')
+            self.assertEqual(headers['Vary'], 'Accept-Encoding')
+            self.assertEqual(gzip.decompress(packed), expected)
         self.assertEqual(self.call('/app.mjs')[0], 200)
         self.assertEqual(self.call('/setup')[0], 200)
 

@@ -167,7 +167,10 @@ async function checkDirect({ page, rows, ids, result, phone, press, shot, width 
   await cancelEdit();
   assert.deepEqual(result.errors, []);
   const { hover, bar: pressed, editor, bubble, editBubble } = result;
-  if (hover) assert.ok(hover.x + hover.width <= bubble.x, 'hover bar sits beside the bubble');
+  if (hover) {
+    assert.ok(Math.abs(hover.x + hover.width - bubble.x - bubble.width) < 1, 'hover bar ends at the right corner');
+    assert.ok(hover.y < bubble.y && hover.y + hover.height >= bubble.y, 'hover bar meets the top edge');
+  }
   assert.ok(pressed.y >= bubble.y + bubble.height && pressed.x >= 0 && pressed.x + pressed.width <= width);
   assert.ok(editor.y >= editBubble.y + editBubble.height && editor.x >= 0 && editor.x + editor.width <= width);
   checkRuns(result.rows);
