@@ -159,7 +159,11 @@ quote revision or privacy rule changes for this drawing (item 704).
 
 The drawing branches are a standalone card, a dossier sheet (whole or folded
 to its row), and a dossier head drawn as a folder and its tab. Each has a
-resting and a selected drawing. The Reader's source has its resting and
+resting and a selected drawing. The resting tab takes its dashed edge from
+the folder's ink, even when the first message is on the author's black card.
+At rest and with keyboard focus, the edge keeps at least 3:1 contrast
+against both the tab and the surrounding page.
+The Reader's source has its resting and
 keyboard-focus drawings; its line is kept with empty writing, a quote, a save
 in flight and a refused save with its review control. A missing source removes
 the `whispering` class and its words (`Reader.hideUnavailableSource`); an
