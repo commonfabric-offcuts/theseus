@@ -75,6 +75,7 @@ import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
 import { currentImages, samePin, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
 import { typingField } from './writing-input.mjs';
+import { captureReading, readingDestination, readingLine, savedReading, trackReading } from './reading-place.mjs';
 import { captureInteraction, interactionTarget, observeFlowChildren, trackInteractionLayout, watchReadingIntent } from './interaction-anchor.mjs';
 import { continuingWheelSwipe } from './message-fold-swipe.mjs';
 import { Freshness, changeWindows, initialViews, actorBaseline, readFailure, checkedView, bindingOf, changesPage } from './freshness.mjs';
@@ -206,7 +207,7 @@ import { parseDeck } from './deck.mjs';
 import { cardDetails } from './card-details.mjs';
 import { PressHold } from './press-hold.mjs';
 import { archiveReaderSteps, readerSteps, messagePinned } from './stack-order.mjs';
-import { headerClick, refreshFoldCue, dossierHandle, preparedDossierOf, wholeFoldedReplies, setMessagePins } from './reply-stacks.mjs';
+import { headerClick, refreshFoldCue, retainChatReply, dossierHandle, preparedDossierOf, wholeFoldedReplies, setMessagePins } from './reply-stacks.mjs';
 import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
@@ -2695,7 +2696,11 @@ function restoreListAnchor(saved, { painted = false } = {}) {
   // logical owner before trying any of the neighboring message cards.
   const replacement = saved.coverStack && !anchor.isConnected
     ? stackState(list).sections.get(saved.coverStack)?.querySelector(':scope > .dossier-cover') : null;
-  const hold = section || afterAct?.node || (replacement?.getClientRects().length && replacement) ||
+  // An earlier reply can change height without moving the dossier heading.
+  // Re-resolve the saved character after a passive paint of that dossier.
+  const reading = section && landing.reading &&
+    readingLine(section, landing.reading, landing.id, feedViewportTop(), innerHeight);
+  const hold = reading?.anchor || section || afterAct?.node || (replacement?.getClientRects().length && replacement) ||
     held.find(node => node?.isConnected && (cardSet.has(node) ? drawn(list, node.dataset.id) &&
       (!acted || node.getBoundingClientRect().height > 0) : node.getClientRects().length));
   const interaction = hold === anchor ? saved.interaction : null;
@@ -2704,7 +2709,7 @@ function restoreListAnchor(saved, { painted = false } = {}) {
     const position = section ? undefined : interaction?.position ?? (line ? () => line.range.getBoundingClientRect().top
       : !afterAct && backward.has(hold) ? () => hold.getBoundingClientRect().bottom : undefined);
     const owner = hold === replacement ? anchor : hold;
-    const top = section ? landing.offset : afterAct ? afterAct.mark.top : interaction?.top ?? line?.top ?? tops.get(owner);
+    const top = section ? (reading?.top ?? landing.offset) : afterAct ? afterAct.mark.top : interaction?.top ?? line?.top ?? tops.get(owner);
     const atNaturalLimit = afterAct?.mark.sent || afterAct?.mark.folding && afterAct.mark.foldedFromAbove;
     // A cover can disappear or shrink by more than the feed can scroll
     // back. Close just that remainder, without leaving space above the list.
@@ -7966,8 +7971,10 @@ function finishIsolatedChatReply(reply, restore = true) {
       newBelow.set(id, { afterReply: true });
   }
   paintNewBelow();
-  restoreListAnchor(reply.place, { painted: true });
-  rememberListAnchor();
+  if (!reply.reading || !landReading(reply.reading, reply.stack, reply.id)) {
+    restoreListAnchor(reply.place, { painted: true });
+    rememberListAnchor();
+  }
   noteRead();
 }
 
@@ -7984,6 +7991,7 @@ async function isolateChatReply(id, card, opener) {
   const stack = chatReplyStack(card);
   if (!stack) return replyInCard(id, card, undefined, replyPill(card));
   if (isolatedChatReply) return;
+  const reading = currentReading(card);
   const place = captureListAnchor({ closingWriting: true, interaction: { node: card, writing: false } });
   const source = views, access = listAccessEpoch;
   const request = cardReplyRequest + 1;
@@ -7997,7 +8005,7 @@ async function isolateChatReply(id, card, opener) {
   dim.tabIndex = -1;
   dim.setAttribute('aria-label', 'Close isolated reply');
   const events = new AbortController(), options = { signal: events.signal };
-  const reply = { id, card, stack, dim, place, source, access, events, arrivals: new Set() };
+  const reply = { id, card, stack, dim, place, reading, source, access, events, arrivals: new Set() };
   isolatedChatReply = reply;
   card.setAttribute('data-chat-reply-focus', '');
   stack.setAttribute('data-chat-reply-isolated', '');
@@ -10661,7 +10669,7 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
   if (!(prepared === true || await prepared) || !current()) return false;
   const place = restore && root !== view.root ?
     (savedPlace?.atTop || Number.isFinite(savedPlace?.offset) ? savedPlace : view.positions.get(root)) : null;
-  if (place?.id && !views.messages.has(place.id)) {
+  if (place?.id && !place.ownsReading && !views.messages.has(place.id)) {
     try { await loadDossierMembers(root, null, place.id, current, { keepPage: true }); }
     catch (error) {
       if (!['FORBIDDEN', 'NOT_FOUND', 'SOURCE_UNAVAILABLE'].includes(error?.details?.error?.code)) throw error;
@@ -10674,6 +10682,10 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
   if (!section || !current()) return false;
   const title = section.querySelector('.stack-head') ?? section;
   const list = $('messages');
+  if (place?.ownsReading && place.single) {
+    await returnToReading(place, () => current() && place.ownsReading() && view.root === root);
+    return true;
+  }
   let oldEntry = place?.id && messageEntries.get(place.id);
   if (oldEntry && section.contains(oldEntry) && !oldEntry.getClientRects().length && !coveredLanding(oldEntry))
     oldEntry = reveal(oldEntry, { full: true, open: true, landing: true });
@@ -11579,7 +11591,57 @@ async function menuOpenDossier(root, row, at, current, projection, moveItems) {
   const item = current() && views.messages.get(root);
   if (item?.stack_position?.root_id === root) return openTopicDossierMenu(item, row, moveItems(), at);
 }
-function dossierPlace() {
+function readingScope() {
+  return { topic: topic.id, actor: bootstrap.actor, instance: bootstrap.instance_id, single: Boolean(singleDossier?.enabled) };
+}
+
+function currentReading(card = null) {
+  const list = $('messages');
+  if (!views?.dossierPaging || retired || topicUnavailable || authorityReviewPending() || shell.peopleFenced ||
+      history.state?.aimPlace !== shell.placeOfRun || topicAgents || topicKnowledgeHost || isolatedChatReply ||
+      shell.drawer?.isOpen() || stackFeed?.noticePage || list.hidden || !list.isConnected || singleDossier?.inspectingKept) return;
+  if (!card && atFeedStart()) return null;
+  return captureReading(list, readingScope(), feedViewportTop(), innerHeight, !card && feedDistance() <= 1, card);
+}
+
+function landReading(ref, section, id) {
+  const line = readingLine(section, ref, id, feedViewportTop(), innerHeight);
+  if (!line) return false;
+  if (roomy) { roomy(); roomy = null; }
+  const list = $('messages');
+  if (ref.followLatest) window.scrollBy({ top: feedDistance(), behavior: 'instant' });
+  else landDossierAnchor(list, line.anchor, line.top, false);
+  // Transfer ownership to the feed's existing paint anchor. No second
+  // timeout or animation loop may undo a later wheel, press or jump.
+  if (!ref.followLatest && window.scrollY > 0)
+    savedDossierHold = { reading: ref, id, root: section.dataset.dossier || section.dataset.stack,
+      offset: section.getBoundingClientRect().top, y: window.scrollY, serial: landingSerial, saved: true };
+  rememberListAnchor(true);
+  return true;
+}
+
+async function returnToReading(ref, current, beforeRead) {
+  const load = async (root, id) => {
+    if ((beforeRead && !await beforeRead) || !current()) return;
+    try {
+      await loadDossierMembers(root, null, id, current, { keepEarlier: true, keepPage: ref.single });
+    } catch (error) {
+      if (!['NOT_FOUND', 'SOURCE_UNAVAILABLE'].includes(readFailure(error).code)) throw error;
+    }
+  };
+  try {
+    const target = await readingDestination(ref, { current, section: dossierSection, load,
+      lookup: id => views.messages.get(id) });
+    if (!target || !current() || document.visibilityState !== 'visible') return;
+    if (target.id) retainChatReply($('messages'), dossierSection(target.root), target.id);
+    await new Promise(resolve => onLayout(window, resolve));
+    if (current()) landReading(ref, dossierSection(target.root), target.id);
+  } catch (error) {
+    if (current() && !refusedDossierRead(error)) throw error;
+  }
+}
+
+function dossierPlace(inPlace = false) {
   const topicId = topic.id, key = JSON.stringify(['theseus.topicPlace', bootstrap.instance_id, bootstrap.actor, topicId]);
   const navigation = performance.getEntriesByType('navigation')[0]?.type;
   let saved = null;
@@ -11590,7 +11652,7 @@ function dossierPlace() {
     if (place?.single === true && !Number.isFinite(place.offset)) place.atTop = true;
     // A Feed scroll offset only applies to reload and history. A chosen
     // center also belongs to an ordinary visit through the outline.
-    if (place?.single === true || navigation === 'reload' || navigation === 'back_forward') saved = place;
+    if (place?.single === true || !inPlace && (navigation === 'reload' || navigation === 'back_forward')) saved = place;
   } catch { /* this window has no saved place */ }
   history.scrollRestoration = 'manual';
   let last = saved, measuredY;
@@ -12663,6 +12725,7 @@ function start() {
   return startup;
 }
 async function initialize() {
+  const openingGesture = readingGesture, openingScroll = window.scrollY;
   $('messages').inert = false;
   $('things').inert = false;
   $('inline-composer').inert = false;
@@ -14374,8 +14437,7 @@ async function initialize() {
       if (topicAgents && isDossierLanding(target)) agentDossierMoves.add(still);
       return navigateDestination(target, still, title, started, opening, () => marks.leave());
     } });
-  const place = dossierPaging ? dossierPlace() : null;
-  const hasSavedPlace = typeof place?.root === 'string' && Number.isFinite(place.offset);
+  const preference = dossierPaging ? dossierPlace(shell.inPlaceRun) : null;
   holdCardReplyRestores = true;
   $('messages').inert = true;
   $('messages').setAttribute('aria-busy', 'true');
@@ -14495,6 +14557,21 @@ async function initialize() {
   shell.guard(still => topicAgents && agentDossierMoves.has(still)
     ? !mayLeaveTopicAgents(topicAgents)
     : topicAgents?.day?.inlineSetup?.holdsRetirement() || topicAgents?.cards?.holdsRetirement());
+  if (singleDossier && typeof registerOneDossierWorkflow === 'function')
+    registerOneDossierWorkflow(singleDossier);
+  const returning = dossierPaging && !anchored && !pageAnchor && !route.act && !atUnread && !atLatest && !atWaiting &&
+    !notebookReturning() && !teamAgentArrival && !isKnowledgeRoute(route) && !shell.handles?.draftOpening &&
+    savedReading(history.state, readingScope());
+  const historyEntry = dossierPaging && history.state?.aimPlace;
+  // A scroll cancels even if the reader returns to exactly the same y.
+  // Save that new place even if the first refill is still pending.
+  const scrolled = dossierPaging && trackReading(window, () => laidOut || returning ? currentReading() : undefined);
+  const ownsReading = () => !scrolled() && openingGesture === readingGesture && openingScroll === window.scrollY &&
+    arrivalNavigation === landingSerial && history.state?.aimPlace === historyEntry &&
+    openDossierPage(dossierPaging, openingAccess) && !shell.peopleFenced && !topicAgents && !topicKnowledgeHost &&
+    !isolatedChatReply && Boolean(singleDossier?.enabled) === returning.single;
+  const place = returning ? { ...returning, ownsReading } : preference;
+  const hasSavedPlace = typeof place?.root === 'string' && Number.isFinite(place.offset);
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
   window.addEventListener('pagehide', () => {
     if (isolatedChatReply) finishIsolatedChatReply(isolatedChatReply, false);
@@ -14512,8 +14589,6 @@ async function initialize() {
   };
   if (linkedFeed) linkedFeed.dataset.openingLink = 'true';
   if (linkedNotice) linkedNotice.hidden = false;
-  if (singleDossier && typeof registerOneDossierWorkflow === 'function')
-    registerOneDossierWorkflow(singleDossier);
   if (singleDossier && !views.directMessages) {
     const single = singleDossier.enabled;
     // The automatic One selection lands on a dossier header. Only a
@@ -14606,6 +14681,7 @@ async function initialize() {
     const gesture = readingGesture, landing = landingSerial;
     const current = () => !retired && !topicUnavailable && gesture === readingGesture && landing === landingSerial;
     const beforeRead = openingBackground?.waiting;
+    if (place?.ownsReading) return returnToReading(place, place.ownsReading, beforeRead);
     if (place?.atTop && !place.single) return;
     // The incoming rail can remove the previous topic's unread banner.
     // Measure a resident destination with the new header in place, before

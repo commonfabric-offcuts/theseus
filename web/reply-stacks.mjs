@@ -316,6 +316,18 @@ export function stackState(list) {
   return states.get(list);
 }
 
+// Earlier Chat replies can be resident but outside the recent tail.
+// Keep only the named reply for this visit, using the same window anchor
+// as the Cards-to-Chat switch. Personal folds and the tail count stay put.
+export function retainChatReply(list, section, id) {
+  const chat = parts.get(section)?.chatWindow;
+  if (chat?.floor == null || chat.anchor === id) return;
+  const state = stackState(list);
+  if (state.folded.has(id)) return;
+  chat.anchor = id;
+  state.again();
+}
+
 // TopicPins confirms the complete summary, including overflow rows, after
 // opening, changing a pin or returning to the tab. Ignore title/count refreshes.
 export function setMessagePins(state, rows) {

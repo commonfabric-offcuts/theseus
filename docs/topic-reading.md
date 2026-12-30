@@ -646,9 +646,29 @@ observer does not grant arrival ownership. Existing synchronous writing,
 caret/selection, acted-card/title and More repaint owners keep their rules.
 Generic writing and card acts still do not accept waiting arrivals.
 
-On a saved-place reload, synchronous repaints restore the saved dossier's
-viewport offset while reply editors mount. These repaints still record live
-arrivals and offer newly arrived messages outside the top of the viewport.
+## Returning to a reading line (2148)
+
+For a scrolled topic, Back, Forward and reload use that browser entry's
+own reading place. The page picks the visible message nearest the middle
+of the usable viewport. It remembers a character offset in the preview,
+the line's height from the top of the viewport, the message and dossier
+IDs and a short list of neighboring IDs. Following the end of the feed
+is a separate choice. The record belongs to one instance, reader, topic
+and view. It contains no message text or writing.
+
+The normal opening still draws first. If the target is outside its window,
+the page reads the bounded dossier page and requests the specific message
+if needed. Closing an isolated Chat reply uses the already mounted bubble.
+The page measures the line once and leaves the editor's focus, selection
+and drafts alone. A new press, scroll or jump ends a pending return. An
+explicit destination such as a waiting question takes priority.
+
+A folded message stays folded and the dossier heading takes its place.
+For a removed message the page tries the saved successors and then the
+predecessors before the heading. A missing dossier yields to the next
+saved heading, then the previous one. The existing feed anchor holds the
+landing through synchronous repaints while reply editors mount. Those
+repaints still record arrivals and offer messages above the viewport.
 
 ## Jump to a counted arrival (716)
 
