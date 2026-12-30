@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DimChoices, RailDimming } from '../web/rail-dimming.mjs';
+import { DimChoices } from '../web/dim-choices.mjs';
+import { RailDimming } from '../web/rail-dimming.mjs';
 import { paintState } from '../web/topic-state.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 

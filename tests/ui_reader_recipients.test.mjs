@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Reader } from '../web/reader.mjs';
 import { clock } from '../web/times.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
 
 class Element {
   constructor(tag) { Object.assign(this, { tag, children: [], attributes: {}, dataset: {}, className: '', textContent: '' }); }
@@ -124,9 +125,9 @@ test('a chip rebuilt while its add is out shows it still out, sends nothing more
 
 test('the origin line names the author, a Notebook page and its revision, and when a message was sent, and leaves out a time it does not have', t => {
   const previous = globalThis.document, now = clock.now;
-  globalThis.document = { createElement: tag => new Element(tag) };
+  globalThis.document = miniDocument();
   t.after(() => { globalThis.document = previous; clock.now = now; });
-  const origin = new Element('div');
+  const origin = document.createElement('div');
   const whispering = [];
   const reader = Object.assign(Object.create(Reader.prototype), { $: id => { assert.equal(id, 'reader-origin'); return origin; },
     callbacks: { actor: () => 'fixture-reader' },
@@ -135,7 +136,7 @@ test('the origin line names the author, a Notebook page and its revision, and wh
   clock.now = () => new Date(2026, 10, 6, 9, 0).getTime();
   reader.paintOrigin({ author: 'tony', source_ref: { kind: 'message', id: 'm1' }, sent_ms });
   assert.equal(origin.text, 'tony · Yesterday 5:44 AM');
-  assert.equal([...origin.descendants()].find(node => node.tag === 'time')?.title, '5:44 AM Thu Nov 5', 'its title keeps the date');
+  assert.equal(origin.querySelector('time')?.dateTime, new Date(sent_ms).toISOString(), 'the time element keeps the exact date');
   clock.now = () => new Date(2026, 10, 9, 9, 0).getTime();
   reader.paintOrigin({ author: 'tony', source_ref: { kind: 'message', id: 'm1' }, sent_ms });
   assert.equal(origin.text, 'tony · 5:44 AM Thu Nov 5', 'from before yesterday: dated');
@@ -146,5 +147,7 @@ test('the origin line names the author, a Notebook page and its revision, and wh
   reader.paintOrigin(source);
   assert.equal(origin.text, 'codex');
   assert.equal(source.author, 'codex-worker', 'the visible name does not rewrite attribution');
-  assert.ok(whispering.every(([name, on]) => name === 'whispering' && on === false), 'none of these is a whisper, so none wears its line');
+  assert.equal(origin.querySelector('time'), null, 'a source with no time has no time element');
+  assert.deepEqual(whispering.filter(([name]) => name === 'whispering').map(([, on]) => on),
+    [false, false, false, false], 'none of these is a whisper, so none wears its line');
 });
