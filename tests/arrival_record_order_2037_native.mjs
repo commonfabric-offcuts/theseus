@@ -60,7 +60,13 @@ try {
       const stack = page.locator('#messages .reply-stack[data-stack="' + ids[0] + '"]');
       const toggle = stack.locator(':scope > .stack-record-toggle');
       const card = n => stack.locator('.message-card[data-id="' + ids[n] + '"]');
-      const press = target => phone ? target.tap() : target.click();
+      const press = async target => {
+        if (phone) return target.tap();
+        await target.click();
+        // A stationary pointer can hold the card that scrolls underneath
+        // it during a later arrival. This case has no active reading hold.
+        await page.mouse.move(1, 1);
+      };
       const snapshot = async name => {
         const state = report.steps[name] = await stack.evaluate((section, ids) => {
           const button = section.querySelector(':scope > .stack-record-toggle');
