@@ -185,7 +185,7 @@ export class TeamAgentDay {
     }
   }
 
-  setup(on) {
+  setup(on, initialSetup) {
     if (!on) {
       this.inlineSetup?.leave();
       return;
@@ -207,7 +207,7 @@ export class TeamAgentDay {
       this.setupPanel.hidden = true;
       host.remove();
       this.gear.focus({ preventScroll: true });
-    });
+    }, initialSetup);
     this.side.setupChanged?.(true);
     void opened.loading.then(() => {
       if (this.inlineSetup !== opened || !this.current() || !host.contains(this.doc.activeElement)) return;

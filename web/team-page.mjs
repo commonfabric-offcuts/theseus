@@ -286,6 +286,12 @@ export class AgentSetupHistory {
     this.remember(actor, true);
   }
 
+  targetRoster() {
+    // A shelf or pill choice supersedes a pending Back, even without a
+    // gear click. A real, already open editor keeps its history entry.
+    if (!this.changed) this.showRoster();
+  }
+
   async restore(page, openDay, untouched) {
     const state = this.entry(), saved = state?.aimSetup;
     if (!saved || this.changed || !untouched() || !page.answer || page.draft) return;
@@ -296,16 +302,20 @@ export class AgentSetupHistory {
     if (saved.topic !== this.topicId || saved.viewer !== this.viewer || saved.instance !== this.instance ||
         typeof day !== 'boolean' || typeof actor !== 'string' || !row()) return this.showRoster();
     const still = () => !this.changed && !page.draft && this.entry()?.aimPlace === state.aimPlace;
-    // An agent can remain on the roster after Setup access has gone away.
+    // Use this same first page for the editor. A second request could
+    // disagree with the access check, leaving a refused Setup on screen.
     const access = await page.read('workspace_team_agent_setup', {
-      workspace_id: page.workspace, actor_id: actor, limit: 1,
+      workspace_id: page.workspace, actor_id: actor, limit: 12,
     }).catch(() => null);
     if (!still() || !untouched()) return;
     const member = row();
     if (!member || access?.workspace_id !== page.workspace || access.actor_id !== actor ||
-        access.can_edit_setup !== true) return this.showRoster();
-    if (day) return openDay(member, () => still() && Boolean(row()));
-    if (!page.focusAgent(actor, true)) this.showRoster();
+        access.can_edit_setup !== true || !Array.isArray(access.items)) return this.showRoster();
+    if (day) return openDay(member, () => still() && Boolean(row()), access);
+    const card = page.cards.mounts.get(actor);
+    this.changed = true;
+    if (!card?.openSetup || !page.focusAgent(actor)) return this.showRoster();
+    return card.openSetup(access);
   }
 }
 
@@ -826,6 +836,7 @@ export class TeamPage {
   }
 
   focusAgent(member, setup = false, sourceName = null) {
+    this.topicAgents?.setupHistory?.targetRoster();
     const card = [...this.grid.children].find(child => child.dataset.teamActor === member);
     this.visitingAuthor?.remove();
     this.visitingAuthor = null;

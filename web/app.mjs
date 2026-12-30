@@ -17286,7 +17286,8 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
     }
     if (!topicAgents.day && !topicAgents.directMember) {
       topicAgents.memberRequest = null;
-      topicAgents.action = null;
+      topicAgents.action = Symbol();
+      topicAgents.page?.topicAgents?.setupHistory?.targetRoster();
       Object.assign(topicAgents, { gridMember, opener });
       topicAgents.focusGridMember?.();
       return;
@@ -17482,7 +17483,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   // The shared Team dialog remains available when the gallery is hidden.
   host.append(page.sheet);
   showing.openAgent = async (row, { setup: editing = false, waiting = null, opener: fromList = null,
-    focusComposer: focusWriting = false, stillRestoring = null } = {}) => {
+    focusComposer: focusWriting = false, stillRestoring = null, initialSetup } = {}) => {
     const mayLeave = () => mayLeaveTopicAgents(showing);
     if (!mayLeave()) return;
     const requested = startAction();
@@ -17490,6 +17491,12 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     let TeamAgentDay;
     try { ({ TeamAgentDay } = await loadTeamAgentDay(shell, requested)); }
     catch (error) {
+      // A failed Back stays on the roster. A retry for the old agent
+      // could otherwise steal focus from a later choice or pending save.
+      if (stillRestoring) {
+        if (requested() && stillRestoring()) setupHistory.showRoster();
+        return;
+      }
       if (requested()) {
         const notice = showing.dayFailure = node('div');
         list.before(notice);
@@ -17645,7 +17652,8 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         dispose: () => dayCards.dispose(),
         setupChanged: open => { if (still()) setupHistory.showDay(open ? id : null); },
         canSetup: item => item.kind === 'mac' || item.kind === 'hosted',
-        setup: (item, setupHost, close) => openSetup(setupHost, page, item, {
+        setup: (item, setupHost, close, firstPage) => openSetup(setupHost, page, item, {
+          initialSetup: firstPage,
           close: () => { page.management?.pinUndoBefore(list); close(); },
           allowColor: id !== bootstrap.actor, showName: false,
           retainRetirement: retained => { day.retirementPending = retained; },
@@ -17658,11 +17666,13 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     });
     if (editing && !day.gear.hidden) {
       day.paintIdentity(row);
-      if (!day.gear.hidden) day.setup(true);
+      if (!day.gear.hidden) day.setup(true, initialSetup);
     }
+    const restored = stillRestoring && day.inlineSetup;
     const loading = day.load(row);
     if (focusWriting) inline.focusAgentDay(day.composerHost);
     await loading;
+    if (restored && still() && day.inlineSetup === restored) return restored;
   };
   showing.focusGridMember = () => {
     if (!current() || !page.answer || !showing.gridMember) return;
@@ -17697,9 +17707,17 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     void page.topicRoster?.showOther(true);
   }
   if (creation && current()) await page.openCreation();
-  if (options.restoreSetup) await setupHistory.restore(page, (row, stillRestoring) => showing.openAgent(row, {
-    setup: true, stillRestoring, opener: page.buttons.get(row.actor_id)?.get('agent') ?? page.backTarget(),
-  }), () => !showing.action && !showing.memberRequest && !showing.gridMember && !showing.day);
+  if (options.restoreSetup) {
+    const editor = await setupHistory.restore(page, (row, stillRestoring, initialSetup) => showing.openAgent(row, {
+      setup: true, stillRestoring, initialSetup, opener: page.buttons.get(row.actor_id)?.get('agent') ?? page.backTarget(),
+    }), () => !showing.action && !showing.memberRequest && !showing.gridMember && !showing.day);
+    if (!editor) return;
+    // The other cards and the day can grow above Setup during the read.
+    // Follow its header only while the restored editor still owns focus.
+    await editor.loading;
+    if (editor.current() && document.activeElement === editor.done)
+      editor.host.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }
 }
 async function scopedReplyRecipients(opened, read, owns) {
   const destination = opened.topic;

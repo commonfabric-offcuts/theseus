@@ -19,13 +19,17 @@ function visit() {
   const current = { mounted: true, untouched: true };
   const entry = () => new AgentSetupHistory(shell, bootstrap, route.id, () => current.mounted);
   const opens = [], reads = [];
-  const access = { workspace_id: 'w1', actor_id: 'a', can_edit_setup: true };
+  const access = { workspace_id: 'w1', actor_id: 'a', can_edit_setup: true, items: [] };
   const member = { kind: 'mac', actor_id: 'a', enabled: true, prompt: 'private text' };
   const page = {
     workspace: 'w1', answer: { items: [member] },
     buttons: new Map([['a', new Map([['more', { isConnected: true }]])]]),
+    cards: { mounts: new Map([['a', { openSetup(first) {
+      assert.equal(first, access);
+      return { actor: 'a' };
+    } }]]) },
     async read(name, args) { reads.push([name, args]); return access; },
-    focusAgent(actor, setup) { opens.push(['card', actor, setup]); return true; },
+    focusAgent(actor) { opens.push(['card', actor]); return true; },
   };
   const restore = (back = entry()) => back.restore(page, row => opens.push(['day', row.actor_id]), () => current.untouched);
   return { entry, history, shell, bootstrap, route, current, member, page, access, reads, opens, restore };
@@ -51,6 +55,19 @@ test('2058 gear changes replace only the current Agents choice, even with two ca
   assert.equal(shell.places.index, 7);
 });
 
+test('2058 targeting a tile cancels a pending return but preserves an open card', async () => {
+  const f = visit();
+  f.entry().showDay('a');
+  const returning = f.entry();
+  returning.targetRoster();
+  assert.equal(f.history.state.aimSetup, undefined);
+  await f.restore();
+  assert.deepEqual(f.opens, []);
+  returning.card('a', true);
+  returning.targetRoster();
+  assert.equal(f.history.state.aimSetup.actor, 'a');
+});
+
 for (const day of [false, true]) {
   test('2058 two Back and Forward traversals restore ' + (day ? 'the individual Setup' : 'the roster Setup'), async () => {
     const { entry, shell, history, restore, reads, opens } = visit();
@@ -62,12 +79,13 @@ for (const day of [false, true]) {
     assert.deepEqual(feed, { aimPlace: 8 });
     for (let i = 0; i < 2; i++) {
       shell.places.popped(history.state = agents);
-      await restore();
+      const opened = await restore();
+      if (!day) assert.equal(opened.actor, 'a');
       shell.places.popped(history.state = feed);
       await restore();
     }
-    assert.deepEqual(reads, Array(2).fill(['workspace_team_agent_setup', { workspace_id: 'w1', actor_id: 'a', limit: 1 }]));
-    assert.deepEqual(opens, Array(2).fill(day ? ['day', 'a'] : ['card', 'a', true]));
+    assert.deepEqual(reads, Array(2).fill(['workspace_team_agent_setup', { workspace_id: 'w1', actor_id: 'a', limit: 12 }]));
+    assert.deepEqual(opens, Array(2).fill(day ? ['day', 'a'] : ['card', 'a']));
     assert.equal(history.writes, 1);
   });
 }
@@ -86,6 +104,7 @@ for (const [reason, change] of Object.entries({
   malformed: f => { f.history.state.aimSetup.day = 'true'; },
   unavailable: f => { f.page.read = async () => { throw Error('unavailable'); }; },
   denied: f => { f.access.can_edit_setup = false; },
+  incomplete: f => { delete f.access.items; },
   mismatch: f => { f.access.actor_id = 'b'; },
   workspace: f => { f.access.workspace_id = 'w2'; },
 })) {
@@ -96,12 +115,13 @@ for (const [reason, change] of Object.entries({
     await f.restore();
     assert.deepEqual(f.opens, []);
     assert.deepEqual(f.history.state, { aimPlace: 7, other: 'kept' });
-    if (!['denied', 'mismatch', 'workspace'].includes(reason)) assert.deepEqual(f.reads, []);
+    if (!['denied', 'incomplete', 'mismatch', 'workspace'].includes(reason)) assert.deepEqual(f.reads, []);
   });
 }
 
 for (const [reason, change] of Object.entries({
   'a different card': (f, pane) => pane.card('b', true),
+  'a roster tile without a gear click': (f, pane) => pane.targetRoster(),
   'an explicit close': (f, pane) => { pane.card('a', true); pane.card('a', false); },
   'a new agent request': f => { f.current.untouched = false; },
   'agent creation': f => { f.page.draft = {}; },
@@ -127,17 +147,19 @@ for (const [reason, change] of Object.entries({
 }
 
 test('2058 an individual page waiting for its module yields to a new card or a missing agent', async () => {
-  for (const change of ['card', 'agent']) {
+  for (const change of ['card', 'agent', 'tile']) {
     const f = visit();
     f.entry().showDay('a');
     const returning = f.entry();
     let still;
-    await returning.restore(f.page, (member, current) => {
+    await returning.restore(f.page, (member, current, first) => {
       assert.equal(member, f.member);
+      assert.equal(first, f.access);
       still = current;
     }, () => true);
     assert.equal(still(), true);
     if (change === 'card') returning.card('b', true);
+    else if (change === 'tile') returning.targetRoster();
     else f.page.answer.items = [];
     assert.equal(still(), false);
   }
