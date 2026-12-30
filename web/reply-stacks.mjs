@@ -29,7 +29,7 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 // the earlier ones, which shows them as rows for this visit (item 476): a way
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
-import { chatItem, chatWindow, paintChatReplies } from './dossier-chat.mjs';
+import { chatItem, chatParentQuote, chatWindow, paintChatReplies } from './dossier-chat.mjs';
 import { revealDossierFrame } from './fold-motion.mjs';
 import { afterPaint, onLayout, swipeLanding } from './after-paint.mjs';
 import { archiveOrder, closedStarOrder, lastSentBeforeReplies, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, arrivalSnapshot, includeLatePins, staysForReader, messagePinned, starredOrPinned } from './stack-order.mjs';
@@ -1216,10 +1216,10 @@ function paintReplyEcho(section, entry, previous, { state, messages, nameOf, col
     section.scrollIntoView({ block: 'nearest' });
     section.focus({ preventScroll: true });
   };
-  card.dataset.replyEcho = '';
   // Cards condense repeated references to an inline time. Every Chat bubble
   // needs its own words-only link, even when another reply quoted this parent.
   if (parents?.has(id)) {
+    card.dataset.replyEcho = '';
     const button = marker ?? element(doc, 'button', 'reply-echo-marker');
     button.type = 'button';
     button.dataset.words = time ? `↩ ${shownTime(sent, sent)}` : '↩';
@@ -1233,7 +1233,10 @@ function paintReplyEcho(section, entry, previous, { state, messages, nameOf, col
   replyMarkers.delete(card);
 
   const withdrawn = Boolean(parent?.withdrawal || item.reply_to_withdrawn || removal);
-  const words = withdrawn ? '' : messagePreview(parent ?? { body: item.reply_to_excerpt, preview: true });
+  const quote = !parents && !withdrawn && chatParentQuote(item, parent);
+  const cited = quote && messagePreview({ body: quote });
+  const words = withdrawn ? '' : cited || messagePreview(parent ?? { body: item.reply_to_excerpt, preview: true });
+  card.dataset.replyEcho = cited ? 'quote' : '';
   const echo = line(section, `reply-echo:${item.id}`, () => makeEchoButton(doc));
   const parts = echoParts.get(echo);
   parts.parent = parent ?? { author_id: item.reply_to_author, author_kind: item.reply_to_author_kind };
@@ -3154,6 +3157,8 @@ function paintStack(section, stack, byId, context) {
   if (answerPeek) paintReplyEcho(section, answerPeek, null, replyContext, false, echoParents);
   let previous = headVisible ? head : null;
   const withEchoes = [], openedQuestions = [];
+  const chatRows = chat && !record ? [] : null;
+  let lastChatSent;
   for (const entry of desired) {
     const id = entry.dataset.id, heldOpen = heldQuestion(id);
     if (pendingPair && id === pending.id && !heldOpen) entry.hidden = true;
@@ -3165,6 +3170,24 @@ function paintStack(section, stack, byId, context) {
       if (revision) openedQuestions.push(revision);
       if (entry === pendingPeek) openedQuestions.push(pendingPair);
       continue;
+    }
+    if (chatRows) {
+      // The opening card and non-message lines never start the clock.
+      // Feed the divider to the run painter, but keep the echo with its reply.
+      if (item && !entry.hidden && !('exchangePlaceholder' in entry.dataset) && (!state.only || state.only(item))) {
+        const sent = item.sent_ms;
+        if (Number.isSafeInteger(sent) && Number.isSafeInteger(lastChatSent) && sent - lastChatSent >= 3600000) {
+          const divider = line(section, `chat-time:${id}:${sent}`, () => {
+            const time = spokenNode(sent, 'chatBreak', doc);
+            time.className = 'chat-time-break';
+            return time;
+          });
+          withEchoes.push(divider);
+          chatRows.push(divider);
+        }
+        lastChatSent = sent;
+      }
+      chatRows.push(entry);
     }
     if (entry.dataset.id && !Object.hasOwn(entry.dataset, 'exchangePlaceholder')) {
       if (!grouped) delete entry.dataset.dossierExchange;
@@ -3195,7 +3218,7 @@ function paintStack(section, stack, byId, context) {
     // Reconcile runs from the rows actually shown, including Only new,
     // edits and arrivals. The opening message and Record keep their faces.
     paintChatReplies([head, answerPeek, ...openedQuestions], context, false);
-    paintChatReplies(desired, context, chat && !record, stack.head.id);
+    paintChatReplies(chatRows ?? desired, context, chat && !record, stack.head.id);
   }
   const recordEdits = record && coverRecord
     ? paintRecordRevisions(section, stack, [stack.head, ...stack.replies], context) : null;

@@ -177,8 +177,20 @@ async function scene(facts, width, look, colorScheme) {
       await line.waitFor({ state: 'detached' });
       await target.waitFor();
       if (!before && !['photo', 'rich'].includes(name)) {
-        const shown = await target.locator('.chat-surface').evaluate(el => getComputedStyle(el).backgroundColor);
-        assert.equal(shown, report.rows[name].fill);
+        // Opening can light the bubble. Check the active tint separately
+        // from the resting fill without moving focus between line presses.
+        const paint = await target.evaluate(el => {
+          const surface = el.querySelector('.chat-surface');
+          const probe = document.createElement('span');
+          probe.hidden = true;
+          probe.style.backgroundColor = 'var(--chat-hover-fill,color-mix(in srgb,var(--chat-ink) 4%,var(--message-card-surface)))';
+          surface.append(probe);
+          const tint = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return { lit: el.classList.contains('lit'), shown: getComputedStyle(surface).backgroundColor, tint };
+        });
+        (report.paint ??= {})[name] = paint;
+        assert.equal(paint.shown, paint.lit ? paint.tint : report.rows[name].fill);
         const font = await target.locator('.message-preview').evaluate(el => {
           const style = getComputedStyle(el);
           return [style.fontSize, style.lineHeight, style.fontFamily];
@@ -188,6 +200,13 @@ async function scene(facts, width, look, colorScheme) {
       if (name === 'rich') await target.locator('.message-preview').waitFor();
       report.opens.push(name);
       assert.equal(report.foldWrites, report.opens.length, 'one fold write per line press');
+    }
+    // Focus has moved to the final reply. Check each earlier bubble at rest.
+    if (!before) for (const name of ['own', 'first', 'last', 'note', 'photo']) {
+      const target = card(data.ids[name]);
+      assert.equal(await target.evaluate(el => el.classList.contains('lit')), false);
+      const shown = await target.locator('.chat-surface').evaluate(el => getComputedStyle(el).backgroundColor);
+      assert.equal(shown, report.rows[name].fill);
     }
     await shot('open');
     assert.deepEqual(report.errors, []);
