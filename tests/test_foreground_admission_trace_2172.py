@@ -265,3 +265,59 @@ class ForegroundTrace(reader_fixture.ReaderCase):
             waiter.result()
         self.assertCountEqual([r for r in rows if r["operation"] == "foreground_admission"],
                               [self.row("source", own=250), self.row("workspaces", "source", 875, 250)])
+
+    def test_tracing_preserves_shared_arrival_before_admission_mutex(self):
+        # Delay the first entry into admission by 125 ms. By the time the
+        # socket check returns, only a restarted five-second window would fit.
+        fixture = self
+
+        class DelayedLock:
+            def __enter__(self):
+                fixture.now = max(fixture.now, 0.125)
+
+            def __exit__(self, *args):
+                pass
+
+        def connected():
+            self.now = 5.0625
+            return False
+
+        with patch.object(self.admission, "lock", DelayedLock()), \
+                patch.object(server.Handler, "_read_disconnected", staticmethod(connected)):
+            with patch.dict(os.environ, {request_trace.SETTING: ""}):
+                self.request("actors", status=503, error="SERVER_BUSY")
+            self.now = 0
+            self.request("actors", status=503, error="SERVER_BUSY")
+        self.assertTrue(self.trace.exists())
+        rows = [json.loads(line) for line in self.trace.read_text().splitlines()]
+        self.assertEqual([r for r in rows if r["operation"] == "foreground_admission"],
+                         [self.row("actors", queued=5000)])
+
+    def test_bootstrap_starts_at_acquire_after_a_delay(self):
+        acquire = self.admission.acquire
+
+        def delayed(*args, **kwargs):
+            self.now = 0.125
+            return acquire(*args, **kwargs)
+
+        with self.contention() as (pool, writer, rows), patch.object(self.admission, "acquire", delayed):
+            caller = pool.submit(self.request, "bootstrap")
+            self.queued(1)
+            self.now = 0.375
+            writer.rollback()
+            caller.result()
+        self.assertCountEqual(rows, [self.row("source", own=375), self.row("bootstrap", "source", 250, 250)])
+
+    def test_traced_caller_joining_untraced_runner_still_reports_grant(self):
+        with self.contention() as (pool, writer, rows):
+            with patch.dict(os.environ, {request_trace.SETTING: ""}):
+                self.now = 0.125
+                runner = pool.submit(self.request, "actors")
+                self.queued(1)
+            self.now = 0.25
+            joined = pool.submit(self.request, "actors")
+            self.joined()
+            self.now = 1
+            writer.rollback()
+            self.assertEqual(runner.result(), joined.result())
+        self.assertCountEqual(rows, [self.row("source", own=1000), self.row("actors", "source", 750, 750)])
