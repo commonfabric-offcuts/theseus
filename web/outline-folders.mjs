@@ -30,7 +30,30 @@ export function folderCounts(answer, workspaceId, instanceId) {
   if (!entries.every(([, row]) => count(row?.unread) && count(row.addressed) &&
       validWaitCounts(row.wait_counts) && validRailBadges(row.rail_badges)))
     throw Error('Could not confirm folder counts.');
-  return new Map(entries);
+  const rows = new Map(entries);
+  const item = answer.items?.find(item => item.id === workspaceId);
+  return { counts: rows, askTopics: confirmedAsks(answer.folder_ask_topics?.[workspaceId], rows, item) };
+}
+
+// Older or byte-limited responses can lack the breakdown. Keep their folder
+// marks, but never use partial or inconsistent detail to reduce the balloon.
+function confirmedAsks(detail, counts, item) {
+  if (!detail || !validWaitCounts(item?.wait_counts)) return null;
+  const topics = new Map(Object.entries(detail)), sums = new Map();
+  let total = 0;
+  for (const [topic, row] of topics) {
+    if (!id(topic) || !count(row?.asks) || !row.asks || !Array.isArray(row.folders) ||
+        new Set(row.folders).size !== row.folders.length) return null;
+    total += row.asks;
+    for (const folder of row.folders) {
+      if (!counts.has(folder)) return null;
+      sums.set(folder, (sums.get(folder) ?? 0) + row.asks);
+    }
+  }
+  if (total !== railBadges(item).asks) return null;
+  for (const [folder, facts] of counts)
+    if ((sums.get(folder) ?? 0) !== railBadges(facts).asks) return null;
+  return { topics, total };
 }
 
 export class OutlineFolders {
@@ -87,6 +110,7 @@ export class OutlineFolders {
     const signature = JSON.stringify(folders);
     if (this.signature === signature) return false;
     this.signature = signature;
+    this.askTopics = null;
     if (!folders?.length) { this.counts = null; this.projected = false; }
     const grouped = new Map([[null, []]]), keep = new Map();
     for (const folder of folders ?? []) {

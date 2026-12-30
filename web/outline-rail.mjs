@@ -48,7 +48,7 @@ import { displayRead } from './read-notices.mjs';
 // it is still the page, and a run that has gone draws nothing.
 import { readTopicList, revealTopicGroup, bindPencilLink, isPencilClick, pencilTarget, TopicRail, TopicPages,
   WorkspacePages, reread, routeHref, topicTarget, paintRailPip, paintRailMarks, landsOnUnread, landsOnReply,
-  railBadges, validRailBadges, topicAskSnapshot, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR,
+  railBadges, validRailBadges, topicAskSnapshot, topicReadBoundary, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR,
   hasReaderWait, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
@@ -86,7 +86,12 @@ export const waitingIn = item => validWaitCounts(item?.wait_counts)
   ? waitTotal(item.wait_counts) : asksIn(item) + count(item?.cover_waiting);
 // Count the links actually drawn, including held rows and visible aliases.
 // Match the New filter in rails.css without forcing a style or layout read.
-function visibleTopicAsks(topics, onlyNew, feedback) {
+function visibleTopicAsks({ topics, folders, item }, onlyNew, feedback) {
+  const drawn = node => {
+    while (node && node !== topics && !node.hidden &&
+        !(node.tagName === 'DETAILS' && (!node.open || onlyNew))) node = node.parentElement;
+    return node === topics;
+  };
   const latest = new Map(), visible = new Map();
   for (const link of topics.querySelectorAll('a[data-topic-id]')) {
     const copy = topicAskSnapshot(link);
@@ -97,16 +102,33 @@ function visibleTopicAsks(topics, onlyNew, feedback) {
     const byVersion = prior?.version && copy.version && copy.version !== prior.version;
     if (!prior || (byVersion ? copy.version > prior.version : copy.order > prior.order)) latest.set(id, copy);
     if (!copy.asks || onlyNew && !link.querySelector('.rail-pip[data-lands],.unread-count')) continue;
-    let node = link;
-    while (node && node !== topics && !node.hidden &&
-        !(node.tagName === 'DETAILS' && (!node.open || onlyNew))) node = node.parentElement;
-    if (node === topics) visible.set(id, Math.max(visible.get(id) ?? 0, copy.asks));
+    if (drawn(link)) visible.set(id, Math.max(visible.get(id) ?? 0, copy.asks));
+  }
+  // The same topic can contribute to several closed folders and a visible
+  // link. Use the rollup's own membership, even before child pages load.
+  const detail = folders.askTopics;
+  if (detail && detail.total === railBadges(item, waitingIn(item)).asks) {
+    const closed = new Set();
+    for (const [id, row] of folders.rows) {
+      if (!row.body.hidden || onlyNew && !row.box.hasAttribute('data-folder-fresh')) continue;
+      if (drawn(row.marks.querySelector('.rail-need'))) closed.add(id);
+    }
+    // A retained link can predate the count read, including a fresh zero.
+    for (const [id, shown] of visible)
+      visible.set(id, Math.min(shown, detail.topics.get(id)?.asks ?? 0));
+    for (const [id, { asks, folders }] of detail.topics) {
+      if (!folders.some(folder => closed.has(folder))) continue;
+      visible.set(id, asks);
+      // A folded list can stay mounted indefinitely. Only a topic read
+      // since this request started can lower its confirmed folder count.
+      if (latest.get(id)?.order <= detail.order) latest.delete(id);
+    }
   }
   let total = 0;
   for (const [id, shown] of visible) {
     // Never subtract more than a visible row shows or the latest read confirms.
     const pending = feedback?.topicId === id ? feedback.remaining : Infinity;
-    total += Math.min(shown, latest.get(id).asks, pending);
+    total += Math.min(shown, latest.get(id)?.asks ?? shown, pending);
   }
   return total;
 }
@@ -117,7 +139,7 @@ function paintConversationAsks(outcome, filter, feedback) {
   const { item, topics, balloon, waitingBadge, askTotal } = outcome;
   if (askTotal === undefined) return;
   const number = askTotal && !topics.hidden
-    ? Math.max(0, askTotal - visibleTopicAsks(topics, filter === 'new', feedback)) : askTotal;
+    ? Math.max(0, askTotal - visibleTopicAsks(outcome, filter === 'new', feedback)) : askTotal;
   const label = `${item.title}, its page${number ? ', ' + askTitle(number) : ''}`;
   if (balloon.getAttribute('aria-label') !== label) balloon.setAttribute('aria-label', label);
   const hideBadge = !number || topics.hidden;
@@ -545,6 +567,7 @@ export class OutlineRail {
     this.finishTopicArrival();
     for (const outcome of this.outcomes.values()) {
       if (outcome.folders.paint()) this.refreshFolders(outcome);
+      paintConversationAsks(outcome, this.filter, this.waitCountAtPress);
     }
     this.unlisten?.();
     const run = this.run, current = () => this.handles === handles && this.run === run;
@@ -2309,6 +2332,10 @@ export class OutlineRail {
   }
   refreshFolders(outcome, asked = false, refreshPeople = true) {
     if (!this.handles || !this.isOpen(outcome.id) || !outcome.folders.rows.size) return;
+    if (outcome.folders.askTopics) {
+      outcome.folders.askTopics = null;
+      paintConversationAsks(outcome, this.filter, this.waitCountAtPress);
+    }
     if (this.folderRefresh) {
       this.folderRefresh.refreshPeople ||= refreshPeople;
       this.folderRefresh.set(outcome, asked || this.folderRefresh.get(outcome));
@@ -2327,14 +2354,16 @@ export class OutlineRail {
       const reading = this.folderRefreshReading ??= new Set();
       reading.add(pending);
       for (const each of visible) each.folderRefreshToken = pending;
-      const owns = each => current() && each.folderRefreshToken === pending;
+      const owns = each => current() && each.folderRefreshToken === pending && !this.folderRefresh?.has(each);
       const counted = new Set();
       const max = handles.bootstrap.limits?.page_max ?? PAGE;
       const read = workspace_ids => {
         const args = { workspace_ids, folder_counts: true };
-        return displayRead(handles.api, 'workspace_counts', args,
-          (_, openingRetry) => handles.view('workspace_counts', args, 'background', undefined, undefined, undefined, openingRetry),
-          { whileBusy: current, foreground: () => false });
+        return displayRead(handles.api, 'workspace_counts', args, async (_, openingRetry) => {
+          const order = topicReadBoundary();
+          const answer = await handles.view('workspace_counts', args, 'background', undefined, undefined, undefined, openingRetry);
+          return { order, answer };
+        }, { whileBusy: current, foreground: () => false });
       };
       if (countable.length && pending.refreshPeople) this.peopleRail?.refresh(handles);
       try {
@@ -2349,17 +2378,23 @@ export class OutlineRail {
         for (let start = 0; start < countable.length && current(); start += max) {
           const outcomes = countable.slice(start, start + max);
           try {
-            const answer = await read(outcomes.map(each => each.id));
+            const batch = await read(outcomes.map(each => each.id));
             for (const each of outcomes) {
               if (!current()) return;
               if (!owns(each)) continue;
-              let counts = folderCounts(answer, each.id, handles.bootstrap.instance_id);
-              if (!counts && outcomes.length > 1) counts = folderCounts(await read([each.id]), each.id, handles.bootstrap.instance_id);
+              let { order, answer } = batch;
+              let result = folderCounts(answer, each.id, handles.bootstrap.instance_id);
+              if (!result && outcomes.length > 1) {
+                ({ order, answer } = await read([each.id]));
+                result = folderCounts(answer, each.id, handles.bootstrap.instance_id);
+              }
               if (!current()) return;
               if (!owns(each) || !each.folders.rows.size) continue;
-              if (counts) counted.add(each);
-              each.folders.counts = counts;
+              if (result) counted.add(each);
+              each.folders.counts = result?.counts ?? null;
+              each.folders.askTopics = result?.askTopics ? { ...result.askTopics, order } : null;
               each.folders.paint();
+              paintConversationAsks(each, this.filter, this.waitCountAtPress);
             }
           } catch (error) { if (current()) reportScriptFault(error); }
         }

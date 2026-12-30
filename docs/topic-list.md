@@ -480,6 +480,18 @@ subtree. Done and archived topics keep their placement and contribute to
 their own lists through `workspace_topics`. The rollup uses the existing
 per-topic counts and looks up current placements in the same read.
 
+When any folder shows an Ask, the remaining byte budget can also admit
+`folder_ask_topics`, keyed by outcome ID. Each included outcome maps every
+topic with a positive Ask count for this reader to `{asks, folders}`. The
+folder IDs include all ancestors that counted it, once each, and can be
+empty. This optional detail never displaces an ordinary count or a folder
+map. An omitted outcome has no confirmed breakdown.
+
+An expanded outcome subtracts each visible topic's Asks once, including
+those shown by a closed folder with a confirmed breakdown. A filtered
+folder, a hidden descendant or an uncertain summary cannot reduce the
+outcome badge. Folding the outcome still shows its full total.
+
 ## In the web app
 
 Each returned topic also carries `latest_message`: null without a public

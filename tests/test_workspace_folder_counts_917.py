@@ -64,6 +64,11 @@ class FolderCountsCase(ReaderCase):
         one = {"unread": 1, "addressed": 1, "needs_you": 1, "wait_counts": {"questions": 1, "to_accept": 0},
                "rail_badges": badges(asks=1)}
         self.assertEqual(rolled["folder_counts"]["w1"], dict.fromkeys((parent, home, sibling, other), one))
+        self.assertNotIn("folder_ask_topics", ordinary)
+        self.assertEqual(rolled["folder_ask_topics"], {"w1": {
+            "t1": {"asks": 1, "folders": sorted([parent, home, sibling, other])},
+            "t2": {"asks": 1, "folders": []},
+        }})
 
         self.update("t2", state="active")
         two = {"unread": 2, "addressed": 2, "needs_you": 2, "wait_counts": {"questions": 2, "to_accept": 0},
@@ -79,6 +84,15 @@ class FolderCountsCase(ReaderCase):
         self.assertEqual(self.counts()["folder_counts"]["w1"], dict.fromkeys((parent, home, sibling, other), wait))
         self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": ask}, {"thumb_revision": 0}))
         self.assertEqual(self.counts()["folder_counts"]["w1"], {})
+
+    def test_folder_ask_topics_take_only_spare_bytes_and_only_for_the_reader(self):
+        folder = self.folder("Pack", topic_ids=["t1"])["id"]
+        self.ask()
+        self.assertNotIn("folder_ask_topics", self.counts(actor="agent-a"))
+        full = self.counts()
+        self.assertEqual(full.pop("folder_ask_topics"), {"w1": {"t1": {"asks": 1, "folders": [folder]}}})
+        with mock.patch.dict(LIMITS, summary_utf8_bytes=len(_json(full).encode("utf-8"))):
+            self.assertEqual(self.counts(), full)
 
     def test_folder_writes_and_reader_marks_feed_the_same_read(self):
         parent = self.folder("Parent")["id"]

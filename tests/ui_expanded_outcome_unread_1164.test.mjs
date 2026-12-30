@@ -524,3 +524,138 @@ test('2056 a fresh alias can raise or lower the count despite a later paint of o
     root.pages.accept(copy(0, version + 2)); root.paint(); check(3);
   }
 });
+
+function summaryFixture(t, phone = false) {
+  const f = badgeFixture(t, 4, phone);
+  const { rail, outcome, root, page, doc } = f, { folders } = outcome;
+  const tree = ['pack', 'lunch', 'alias', 'route'].map(id => ({ id, name: id, parent_id: id === 'lunch' ? 'pack' : null }));
+  const counts = (questions, unread = 0) => ({ unread, addressed: 0, wait_counts: { questions, to_accept: 0 } });
+  const answer = {
+    instance_id: '1164-fixture', items: [{ id: 'w1', ...counts(4) }],
+    folder_counts: { w1: { pack: counts(2, 1), lunch: counts(2, 1), alias: counts(2, 1), route: counts(1) } },
+    folder_ask_topics: { w1: {
+      food: { asks: 2, folders: ['pack', 'lunch', 'alias'] },
+      map: { asks: 1, folders: ['route'] }, unseen: { asks: 1, folders: [] },
+    } },
+  };
+  folders.load = async () => true;
+  folders.createActions = rail.restoreSnapshotScroll = () => {};
+  rail.pages.loaded = new Map([['w1', outcome.item]]);
+  doc.defaultView.requestAnimationFrame = fn => fn();
+  const pending = [];
+  rail.handles.bootstrap = rail.bootstrap;
+  rail.handles.view = (name, args) => {
+    assert.equal(name, 'workspace_counts');
+    assert.deepEqual(args, { workspace_ids: ['w1'], folder_counts: true });
+    return new Promise(resolve => pending.push(resolve));
+  };
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  const deliver = async (result = answer) => {
+    await tick();
+    assert.equal(pending.length, 1);
+    pending.shift()(result);
+    await tick();
+  };
+  root.pages.accept(page([], { folders: tree }));
+  root.paint();
+  return { ...f, folders, tree, answer, deliver, tick, pending };
+}
+
+for (const phone of [false, true]) test('2070 a delayed folder summary repaints once per topic on ' + (phone ? 'phone' : 'desktop'), async t => {
+  const { folders, rail, topic, outcome, page, check, deliver } = summaryFixture(t, phone);
+  check(4);
+  await deliver();
+  const [pack, lunch, alias] = [...folders.rows.values()];
+  assert.equal(pack.marks.querySelector('.rail-need').textContent, '2 Asks');
+  check(1); // Pack, its hidden child and Alias all include the same two.
+  for (let pass = 0; pass < 2; ++pass) {
+    rail.filter = 'new'; rail.paint(); check(2); // Route has only a read Ask.
+    rail.filter = null; rail.paint(); check(1);
+    folders.setOpen(pack, true); check(1);
+    folders.setOpen(alias, true);
+    alias.rail ??= rail.folderRail(outcome, alias);
+    alias.rail.pages.accept(page([topic('food', 2, { home: 'lunch', aliases: ['alias'] })]));
+    alias.rail.paint(); check(1); // Visible alias and closed home.
+    folders.setOpen(pack, false); check(1);
+    folders.setOpen(alias, false); check(1);
+    assert.equal(lunch.body.hidden, true);
+  }
+});
+
+test('2070 missing, inconsistent and retired folder details cannot spend a hidden Ask', async t => {
+  const { check, deliver, tick, pending, answer, rail, outcome, root, page } = summaryFixture(t);
+  await tick();
+  const old = pending.shift();
+  for (const id of ['spare', 'next']) {
+    ++rail.run;
+    rail.handles = { ...rail.handles, route: { kind: 'topic', id } };
+  }
+  rail.refreshFolders(outcome);
+  await deliver({ ...answer, folder_ask_topics: undefined });
+  old(answer); await tick(); check(4);
+  rail.refreshFolders(outcome);
+  await deliver({ ...answer, folder_ask_topics: { w1: { food: { asks: 4, folders: ['pack'] } } } });
+  check(4);
+  rail.refreshFolders(outcome);
+  await deliver(); check(1);
+  root.pages.accept(page([], { folders: [] })); root.paint(); check(4);
+});
+
+test('2070 a fresh summary supersedes a retained zero, but a later zero limits that summary', async t => {
+  const { folders, rail, outcome, page, topic, deliver, check } = summaryFixture(t);
+  const lunch = folders.rows.get('lunch');
+  lunch.rail = rail.folderRail(outcome, lunch);
+  const refresh = n => {
+    lunch.rail.pages.accept(page([topic('food', n, { home: 'lunch', aliases: ['alias'] })]));
+    lunch.rail.paint();
+  };
+  refresh(0);
+  await deliver(); check(1);
+  refresh(0); check(3);
+  rail.refreshFolders(outcome);
+  await deliver(); check(1);
+});
+
+test('2070 answering a root Ask leaves the unrelated summary deducted, even on refusal', async t => {
+  const { rail, root, doc, page, topic, tree, deliver, check } = summaryFixture(t);
+  const current = topic('unseen', 1, { asks: [{ message_id: 'question', actor_id: 'reader' }] });
+  rail.handles.topic = current;
+  rail.handles.askDossier = () => ({ root: 'question' });
+  root.pages.accept(page([current], { folders: tree })); root.paint();
+  await deliver(); check(0);
+  const record = startAnswerFeedback(doc, 'question', 'reader', 1, 0);
+  rail.paintWaitingCount(); check(0, 3);
+  finishAnswerFeedback(record, 'refused');
+  rail.paintWaitingCount(); check(0);
+});
+
+test('2070 a stale visible row cannot consume a filtered folder Ask even with no summaries drawn', async t => {
+  const { answer, rail, root, tree, topic, page, deliver, check } = summaryFixture(t);
+  root.pages.accept(page([topic('old', 1, { unread: 1 })], { folders: tree })); root.paint();
+  for (const row of Object.values(answer.folder_counts.w1)) row.unread = 0;
+  rail.filter = 'new'; rail.paint();
+  await deliver(); check(4);
+});
+
+test('2070 an omitted outcome retries after an intervening zero from a retained child', async t => {
+  const { folders, rail, outcome, page, topic, answer, check, tick } = summaryFixture(t);
+  const other = { id: 'w2', li: {}, folders: { rows: new Map([['extra', {}]]), load: async () => true, paint() {} } };
+  rail.opened.set(other.id, true);
+  rail.pages.loaded.set(other.id, {});
+  rail.refreshFolders(other);
+  const requests = [];
+  rail.handles.view = async (_, { workspace_ids }) => {
+    requests.push(workspace_ids);
+    if (requests.length === 1) {
+      const row = folders.rows.get('lunch');
+      row.rail = rail.folderRail(outcome, row);
+      row.rail.pages.accept(page([topic('food', 0, { home: 'lunch', aliases: ['alias'] })]));
+      row.rail.paint();
+      return { instance_id: answer.instance_id, folder_counts: { w2: {} } };
+    }
+    return answer;
+  };
+  await tick();
+  assert.deepEqual(requests, [['w1', 'w2'], ['w1']]);
+  check(1);
+});

@@ -286,6 +286,7 @@ function currentRow(retained, current) {
 // example, after a failed retry) must not make its snapshot newer.
 const topicReadOrder = new WeakMap();
 let nextTopicRead = 0;
+export const topicReadBoundary = () => nextTopicRead;
 const paintedAsks = new WeakMap();
 export const topicAskSnapshot = link => paintedAsks.get(link);
 
@@ -903,9 +904,15 @@ export class TopicRail {
       else if (this.aliasOf) link.removeAttribute('data-folder-alias');
     }
     // A newer read can confirm the same count, including zero, without a DOM change.
-    if (this.outline && !labelsOnly) paintedAsks.set(link, {
-      asks: badges.asks, version: item.wait_counts_at ?? item.read_ms ?? 0, order: topicReadOrder.get(source) ?? 0,
-    });
+    if (this.outline && !labelsOnly) {
+      const version = item.wait_counts_at ?? item.read_ms ?? 0;
+      let order = topicReadOrder.get(source) ?? 0;
+      if (item.wait_counts_at) {
+        const prior = paintedAsks.get(link);
+        order = prior?.version === version ? prior.order : ++nextTopicRead;
+      }
+      paintedAsks.set(link, { asks: badges.asks, version, order });
+    }
     if (this.selectTopic) link.draggable = hasPlacement(item);
     if ((Number.isSafeInteger(waiting) && waiting > 0) || (this.outline && showWaitBadge)) link.setAttribute('data-cover-waiting', '');
     else link.removeAttribute('data-cover-waiting');
