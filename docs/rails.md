@@ -46,6 +46,12 @@ The outcome name sits above the title.
 
 ## The outline
 
+On a desktop with a fine pointer, use the sidebar button beside Theseus
+or press ⌘\ (Ctrl+\ off Mac) to hide the left rail. The button moves
+to the left end of the page header. Use it or the same shortcut to bring
+the rail back. The browser remembers this choice separately from the
+dragged width. Phones and touch screens keep the drawer.
+
 The rail offers Compact, Regular and Roomy. Regular is the default
 and keeps rows on one line at larger type. A device with Roomy saved under
 the earlier setting keeps Roomy until a choice is saved under

@@ -3,6 +3,24 @@
    Roomy keeps its own spacing (data-rail-roomy on <html>, rail-density.mjs). */
 /* A released list loses its ids; keep the adopted list's legend hidden. */
 .ol-adopted>.topics-key{display:none!important}
+#desktop-rail-toggle{display:none}
+@media (pointer:fine) and (min-width:761px){
+  #rail>.brand{flex-direction:row;align-items:center}
+  #rail>.brand>#desktop-rail-toggle,
+  #rail:not([hidden])~#main>:is(.topic-header,.topic-header-bar)>#desktop-rail-toggle{
+    display:inline-grid;place-items:center;flex:none;width:2rem;height:2rem;min-height:0;
+    padding:0;border:0;border-radius:.45rem;background:transparent;color:var(--muted)
+  }
+  #rail:not([hidden]) #desktop-rail-toggle:hover,#main :is(.topic-header,.topic-header-bar) #desktop-rail-toggle:hover{background:var(--soft);color:var(--ink)}
+  :root[data-rail-collapsed]{
+    #rail,.rail-resize{display:none}
+    #rail:not([hidden])~#main{grid-column:2}
+    #rail:not([hidden])~#main>.topic-header:not([hidden]){
+      display:grid;grid-template-columns:2rem minmax(0,1fr);align-items:start;gap:.5rem;
+      >div{grid-column:2}
+    }
+  }
+}
 .workspace-layout:not(:has(>.rail:not([hidden])))>main{margin-inline:auto}
 @media (pointer:fine) and (min-width:761px), (pointer:coarse), (max-width:760px){
 :root:not([data-rail-roomy]){

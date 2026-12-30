@@ -2,7 +2,12 @@
 // Settings shows the current spacing; the rail's right edge drags to a
 // width, and a double click on it puts the width back. Both are kept in localStorage;
 // with no storage they hold for the page.
+import { glyph } from './glyphs.mjs';
+import { desktopRailShortcut } from './pane-keys.mjs';
+import { placeRailNotices } from './outcome-scope.mjs';
+
 const SPACING = 'theseus-rail-spacing', ROOMY = 'theseus-rail-roomy', WIDTH = 'theseus-rail-width';
+const HIDDEN = 'theseus-rail-hidden';
 const choices = [
   ['compact', 'Compact', 'One line per outcome and topic'],
   ['regular', 'Regular', 'One line per row, in larger type'],
@@ -21,10 +26,14 @@ const applyDensity = () => {
 };
 applyDensity();
 
+let hidden = get(HIDDEN) === '1';
 const savedWidth = Number(get(WIDTH));
 let width = Number.isFinite(savedWidth) && savedWidth > 0 ? Math.max(MIN, Math.min(MAX, Math.round(savedWidth))) : null;
 const applyWidth = () => {
-  if (width) { root.style.setProperty('--rail-w', width + 'px'); root.setAttribute('data-rail-w', ''); }
+  // Reuse the dragged track in every layout, including the docked Notebook.
+  // Collapsing never changes the width the person chose.
+  const track = root.getAttribute('data-rail-collapsed') !== null ? 0 : width;
+  if (track !== null) { root.style.setProperty('--rail-w', track + 'px'); root.setAttribute('data-rail-w', ''); }
   else { root.style.removeProperty('--rail-w'); root.removeAttribute('data-rail-w'); }
 };
 applyWidth();
@@ -82,5 +91,54 @@ function resizer() {
   if (!handle.isConnected) rail.after(handle); say();
 }
 
+// The brand is cloned across runs and the header is replaced. Reuse the
+// cloned button when present and bind it for just this run, like the grip.
+function desktopRail(outline) {
+  const rail = document.getElementById('rail'), header = document.getElementById('main')?.querySelector('.topic-header');
+  if (!rail || !header) return resizer();
+  const brand = document.querySelector('.brand');
+  const desktop = document.defaultView.matchMedia('(min-width: 761px) and (pointer: fine)');
+  const mac = /Mac|iPhone|iPad/.test(document.defaultView.navigator.platform);
+  const button = document.getElementById('desktop-rail-toggle') ?? document.createElement('button');
+  button.type = 'button';
+  button.id = 'desktop-rail-toggle';
+  button.setAttribute('aria-controls', 'rail');
+  button.setAttribute('aria-keyshortcuts', mac ? 'Meta+\\' : 'Control+\\');
+  button.replaceChildren(glyph('left-rail', document, 20));
+  const paint = () => {
+    const wasCollapsed = root.hasAttribute('data-rail-collapsed');
+    const collapse = desktop.matches && hidden;
+    root.toggleAttribute('data-rail-collapsed', collapse);
+    applyWidth();
+    const pinned = collapse && document.querySelector('#main > .topic-header-bar[data-pinned]');
+    if (desktop.matches) (collapse ? pinned || header : brand).prepend(button);
+    else button.remove();
+    const label = collapse ? 'Show left rail' : 'Hide left rail';
+    button.setAttribute('aria-expanded', String(!collapse));
+    button.setAttribute('aria-label', label);
+    button.dataset.tip = label + (mac ? ' ⌘\\' : ' Ctrl+\\');
+    placeRailNotices(rail);
+    resizer();
+    if (wasCollapsed && !collapse) outline?.railShown();
+  };
+  const toggle = event => {
+    if (!desktop.matches || rail.hidden || header.hidden || rail.inert || header.closest('[inert]')) return;
+    event.preventDefault();
+    const at = document.activeElement;
+    const moveFocus = event.type === 'click' || at === button || rail.contains(at) || at.matches('.rail-resize');
+    if (!hidden && outline) outline.savedScrollTop ??= rail.scrollTop;
+    hidden = !hidden;
+    set(HIDDEN, hidden ? '1' : null);
+    paint();
+    if (moveFocus) button.focus({ preventScroll: true });
+  };
+  button.onclick = toggle;
+  document.addEventListener('keydown', event => {
+    if (desktopRailShortcut(event, mac)) toggle(event);
+  });
+  desktop.addEventListener('change', paint);
+  paint();
+}
+
 //901 restores these controls from listener-free copies on each move.
-export function railDensity() { applyDensity(); applyWidth(); density(); resizer(); }
+export function railDensity(outline) { applyDensity(); density(); desktopRail(outline); }

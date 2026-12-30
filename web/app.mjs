@@ -272,7 +272,7 @@ shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[da
   panes.outline?.topicRename?.hasWriting || panes.things?.links?.hasUnprotectedWriting);
 keepWindowScroll($('message-windows'), $('reader'));
 // The901 shell restores the foot and separator from copies for each run.
-railDensity();
+railDensity(panes.outline);
 const deviceSettings = railPrefs(document);
 const guide = new InteractionGuide(deviceSettings.openHelp);
 const node = (tag, text, className) => {

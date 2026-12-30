@@ -47,8 +47,18 @@ export function wordsShown(kind, count = 0, named = null) {
 // so their handlers stay; a foot already last stays put, keeping its focus.
 export function placeBrand(host, doc = host.ownerDocument) {
   host.prepend(...[doc.querySelector('.brand'), doc.getElementById('page-notices')].filter(Boolean));
+  if (host.id === 'rail') placeRailNotices(host);
   const foot = doc.querySelector('.rail-foot');
   if (foot && host.lastElementChild !== foot) host.append(foot);
+}
+
+// Recovery and connection actions stay reachable even without the rail.
+export function placeRailNotices(rail) {
+  const doc = rail.ownerDocument, notices = doc.getElementById('page-notices');
+  const brand = rail.querySelector('.brand');
+  if (!notices || !brand) return;
+  if (doc.documentElement.hasAttribute('data-rail-collapsed')) doc.getElementById('main').prepend(notices);
+  else if (notices.parentElement !== rail) brand.after(notices);
 }
 
 // One page inside an outcome. sections: [{name, node, load}] in any order;

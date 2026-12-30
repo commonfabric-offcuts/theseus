@@ -15,6 +15,12 @@ export function writing(target) {
   return Boolean(target?.closest?.(WRITING));
 }
 
+export function desktopRailShortcut(event, mac) {
+  return event.key === '\\' && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+    && !event.altKey && !event.shiftKey && !event.isComposing && !event.defaultPrevented && !event.repeat
+    && !event.target.isContentEditable && !writing(event.target) && !event.target.closest?.('[role=textbox]');
+}
+
 // Whether the focus is on the page itself, where the keys are the page's:
 // nothing, the page (main), or its heading, where a move in place puts the
 // focus as a load leaves it on the page (in-place-navigation.mjs).
@@ -173,6 +179,7 @@ export const KEY_WORDS = [
   ['⇧⌘-click · ⇧⌘Return', 'write to a topic or Conversation in the pencil sheet. Hold ⇧⌘ and click, or hover over the destination and press ⇧⌘Return.'],
   ['⌥-click · ⇧⌥-click', 'dim or undim a topic or outcome name in the left rail with Option-click. Option-Shift-click keeps only that topic and its outcome, or the clicked outcome’s branch, bright. Command-click opens the link in a new tab.'],
   ['⌘Z', 'puts the last move back'],
+  ['⌘\\ · Ctrl+\\', 'hide or show the left rail on desktop. Use Ctrl+\\ off Mac.'],
 ];
 // The same keys on a message, as the outline's legend lists them under "In the messages" (docs/reply-stacks.md).
 export const MESSAGE_KEY_WORDS = [

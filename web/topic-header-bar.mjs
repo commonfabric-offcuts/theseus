@@ -425,6 +425,14 @@ export class TopicHeaderBar {
     const focused = this.doc.activeElement;
     const leavingRoster = pinned && this.tray.contains(focused);
     this.bar.toggleAttribute('data-pinned', pinned);
+    // The restore button follows the title into the sticky bar and back.
+    if (this.doc.documentElement.hasAttribute('data-rail-collapsed')) {
+      const toggle = this.doc.getElementById('desktop-rail-toggle');
+      if (toggle) {
+        (pinned ? this.bar : this.header).prepend(toggle);
+        if (focused === toggle) toggle.focus({ preventScroll: true });
+      }
+    }
     if (pinned) {
       this.needsLayout = true;
       this.laidOutSignature = null;

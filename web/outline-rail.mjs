@@ -707,6 +707,15 @@ export class OutlineRail {
   startStars(handles) {
     if (this.handles !== handles || !this.starsPaused) return;
     this.starsPaused = false;
+    this.syncStars();
+  }
+  railShown() {
+    // A reload with the rail collapsed had no visible parents for the
+    // star lists. Reuse already loaded rows when showing the rail again.
+    this.syncStars();
+    this.restoreSnapshotScroll();
+  }
+  syncStars() {
     this.dossiers.sync();
     this.notebookStars.sync();
     this.imageStars.sync();
@@ -2723,6 +2732,8 @@ export class OutlineRail {
   restoreSnapshotScroll(settled = false) {
     const saved = this.savedScrollTop;
     if (saved == null) return;
+    // A collapsed rail has no scroll range yet, even after the refresh.
+    if (this.doc.documentElement.hasAttribute('data-rail-collapsed')) return;
     const rail = this.phone ? null : this.host.closest('.rail');
     // Early paints can have only part of the rail mounted. Writing too soon
     // clamps the offset. Allow a clamp once the first refresh has settled.
@@ -2828,7 +2839,7 @@ export class OutlineRail {
     // gives the current topic list its foreground reads before any stars.
     if (this.host.hidden) this.host.hidden = false;
     for (const outcome of this.outcomes.values()) outcome.fold.syncInitial?.(Boolean(this.single));
-    if (!this.starting || this.restored) { this.dossiers.sync(); this.notebookStars.sync(); this.imageStars.sync(); }
+    if (!this.starting || this.restored) this.syncStars();
     if (this.pages?.started || this.failed) this.handles.outcomeList?.(this.followedItems(), this.failed || null, () => this.reload());
     this.forYouOutcomes = expanded;
     this.handles.forYouOutcomes?.(expanded);
