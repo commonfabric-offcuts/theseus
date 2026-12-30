@@ -2478,6 +2478,22 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 .topic-knowledge .wiki-overview-tell[hidden] { display: none; }
 .wiki-overview-header > .wiki-links-tools { order: 2; margin-block-start: .2rem; }
 .topic-knowledge .wiki-overview-header .wiki-page-title { font-size: clamp(1.65rem, 3vw, 2.25rem); }
+
+/* The overview is visible while the Research Home stylesheet loads. */
+.wiki-page-body[data-research-overview] {
+  max-inline-size: 610px;
+}
+
+.wiki-page-body[data-research-overview] > .knowledge-small-caps {
+  color: var(--knowledge-ink);
+}
+
+.wiki-page-body[data-research-overview] > .wiki-overview-header > .wiki-page-title {
+  margin-block: .45rem 0;
+  color: var(--knowledge-muted);
+  font: 600 17px / 1.4 var(--knowledge-serif);
+}
+
 .wiki-keeps { margin: .8rem 0 .9rem; }
 .wiki-keeps-line { display: block; max-inline-size: 42rem; margin: 0; font-size: .875rem; line-height: 1.55; }
 .wiki-keeps .knowledge-status { margin-block: .3rem 0; font-size: .75rem; color: var(--knowledge-muted); }
