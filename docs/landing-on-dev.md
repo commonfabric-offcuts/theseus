@@ -193,9 +193,10 @@ exact carry in the item’s topic. For a judged train, use `judgment.audit`.
 For an ordinary train, include the full resolution message ID in `review`
 alongside the original review ID if needed. The verifier checks the release
 freeze and the approved review round. The reviewer must still hold Audit
-and be independent of the builders and landing operator. An ordinary
-verdict must be the last applicable decision on the frozen head or carry
-through deployment. The verifier refuses later edits to the cited verdict
+and be independent of the builders and landing operator. For both train
+kinds, the cited Ship must be the last independent Audit decision for
+that item and round on either the frozen head or the carry, up to and
+including deployment. The verifier refuses later edits to the cited verdict
 and records the message ID, revision and carry under `resolution` before
 cleanup. Startup archive receipts retain their separate verification path.
 

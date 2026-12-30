@@ -328,19 +328,31 @@ class VerifyPublishedRelease(unittest.TestCase):
             self.verify(folder)
 
     def test_later_hold_supersedes_ordinary_carry_ship_in_the_approved_round(self):
-        folder, spec = self.single_carry(ordinary=True)
+        self.check_later_hold(ordinary=True)
+
+    def test_later_hold_supersedes_judged_carry_ship_in_the_approved_round(self):
+        self.check_later_hold(ordinary=False)
+
+    def check_later_hold(self, *, ordinary):
+        folder, spec = self.single_carry(ordinary=ordinary)
         self.serve()
-        hold = dict(author_id='other', sent_ms=250, body=self.review['body'].replace('ship', 'hold'))
-        self.later = [dict(items=[dict(hold, author_id='former')], next_cursor=11),
-                      dict(items=[hold], next_cursor=None)]
+        # A former builder cannot supersede the cited Ship. An independent
+        # second auditor on the next page can, including at the cutoff.
         for head in (spec['source'], spec['approved_head']):
-            hold['body'] = f'(codex) hold — item 498, round 2 at {head}'
-            with self.subTest(head=head), self.assertRaisesRegex(verification.Refused, 'Audit'):
-                self.verify(folder)
-        hold.update(sent_ms=301)
-        self.assertEqual(self.verify(folder)['runtime']['observed'], 'live')
-        hold.update(sent_ms=250, body=hold['body'].replace('round 2', 'round 1'))
-        self.assertEqual(self.verify(folder)['runtime']['observed'], 'live')
+            body = f'(codex) hold — item 498, round 2 at {head}'
+            hold = dict(author_id='other', sent_ms=250, body=body)
+            self.later = [dict(items=[dict(hold, author_id='former')], next_cursor=11),
+                          dict(items=[hold], next_cursor=None)]
+            for sent_ms in (250, 300):
+                hold.update(sent_ms=sent_ms)
+                with self.subTest(head=head, sent_ms=sent_ms), patch.object(verification, 'current_service') as service:
+                    with self.assertRaisesRegex(verification.Refused, 'Audit'):
+                        self.verify(folder)
+                    service.assert_not_called()
+            hold.update(sent_ms=301)
+            self.assertEqual(self.verify(folder)['runtime']['observed'], 'live')
+            hold.update(sent_ms=250, body=body.replace('round 2', 'round 1'))
+            self.assertEqual(self.verify(folder)['runtime']['observed'], 'live')
 
     def test_single_ordinary_verdict_needs_the_approved_round_and_an_independent_reviewer(self):
         folder, _ = self.single_carry(ordinary=True)

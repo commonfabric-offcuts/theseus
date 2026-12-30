@@ -193,8 +193,8 @@ def resolution_review(recorder, record, spec, number, original, reason):
     return freeze, rounds[0], independent_auditors(holders, freeze['by'], recipient, lanes)
 
 
-def check_latest_ordinary_verdict(recorder, spec, record, auditors, message, decision, reason):
-    """Check only the interval from the cited ordinary verdict to deployment."""
+def check_latest_resolution_verdict(recorder, spec, record, auditors, message, decision, reason):
+    """Check the frozen head and its carry from the cited Ship through deployment."""
     cursor = message['seq']
     while True:
         page = recorder.view('topic_messages', {'topic_id': spec['topic'], 'cursor': cursor, 'limit': 50})
@@ -259,8 +259,7 @@ def check_single_resolution(recorder, record, spec, train, rows, original):
         if kind == 'ordinary' and head == original:
             continue
         require(head == carry and proof is None, reason)
-        if kind == 'ordinary':
-            check_latest_ordinary_verdict(recorder, spec, record, auditors, message, decision, reason)
+        check_latest_resolution_verdict(recorder, spec, record, auditors, message, decision, reason)
         proof = {'message_id': review_id, 'revision': revision, 'carry': carry}
     require(proof is not None, reason)
     return {'resolution': proof}
