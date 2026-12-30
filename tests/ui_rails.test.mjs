@@ -76,6 +76,31 @@ test('the chips add up what is new and what waits on the reader across every out
   assert.equal(elsewhereWords({ fresh: 0, where: 0, waiting: 0 }), '');
 });
 
+test('2092 only a changed phone row holds the feed as other outcomes appear, wrap or clear', () => {
+  const doc = escapeDocument(), row = doc.createElement('button'), held = [];
+  row.id = 'outline-elsewhere'; row.hidden = true; doc.body.append(row);
+  const other = { id: 'other' };
+  const words = () => row.hidden ? null : row.children[1].textContent;
+  const rail = {
+    doc, here: 'here', phone: true, followedItems: () => [other], paintWaitingCount() {},
+    handles: { holdFeedPanel(panel, paint) {
+      assert.equal(panel, row);
+      const before = words();
+      paint();
+      held.push([before, words()]);
+    } },
+  };
+  const refresh = () => OutlineRail.prototype.paintHeader.call(rail);
+  refresh();
+  other.unread = 1; refresh(); refresh();
+  other.light = asks(2); refresh();
+  other.unread = 0; other.light = null; refresh(); refresh();
+  rail.phone = false; other.unread = 3; refresh();
+  assert.equal(words(), '3 new in 1 other outcome');
+  const short = '1 new in 1 other outcome', long = short + ' · 2 waiting on you';
+  assert.deepEqual(held, [[null, short], [short, long], [long, null]]);
+});
+
 test('New filters outcomes while Waiting retains them for dimming', () => {
   const quiet = { unread: 0 }, fresh = { unread: 2 }, waiting = { unread: 0, light: asks(1) };
   assert.deepEqual([quiet, fresh, waiting].map(item => shownUnder('new', item)), [false, true, false]);

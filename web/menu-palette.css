@@ -31,8 +31,13 @@
   overflow:auto;
   overscroll-behavior:contain;
 }
-.message-menu-list.dossier-palette.menu-sheet {
-  max-block-size:var(--vv-height,100dvh);
+/* Leave a full touch target outside even the tallest bottom sheet.
+   Its bottom already follows the visual viewport, including Safari's bars. */
+.message-menu-list.menu-sheet {
+  max-block-size:calc(var(--vv-height,100dvh) - 48px);
+  scroll-padding-block:4px; /* keep the focus ring inside the sheet */
+  overflow:auto;
+  overscroll-behavior:contain;
 }
 .dossier-palette .palette-reply-row {
   display:flex;

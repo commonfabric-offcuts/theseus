@@ -377,7 +377,13 @@ export class NotebookSheet {
     const { page } = this.obtain(id);
     if (page !== this.current) this.leaving.set(id, page);
     try {
+      const opening = !page.writing || page.openingLoad;
       if (!await page.load() || this.listening.signal.aborted) throw Error('This Notebook page is no longer available.');
+      // The click may already have retried this Note while opening the
+      // journal. A new failure needs a separate click, even for a refusal
+      // that would otherwise let appendNote start a fresh operation.
+      const recovery = page.writing?.recovery;
+      if (opening && recovery?.error && recovery.operation === job.saveOperation) throw Error(recovery.error);
       await page.appendNote(job);
     } catch (error) {
       if (!job.applied && page !== this.current) { this.leaving.delete(id); page.close?.(); }
@@ -507,6 +513,8 @@ export class NotebookSheet {
     page.host.prepend(page.pageNotice);
     const tools = page.host.querySelector('.notebook-tools');
     if (tools) tools.hidden = !this.fullScreen;
+    // Keep notices below visible controls. Save recovery stays in the separate footer.
+    if (tools && !tools.hidden) page.host.prepend(tools);
     page.addImage?.remove();
     page.bar?.replaceChildren(page.count);
     this.paintHeader(page);
@@ -605,6 +613,14 @@ export class NotebookSheet {
       nodes.push(dot);
       if (time) { time.classList.add('save-time'); nodes.push(time); }
     }
+    // When recovery replaces confirmation, keep the exact space it had
+    // here, including the dock's decision to hide a crowded timestamp.
+    if (nodes.length || this.savedItem !== page.item) this.saved.style.removeProperty('width');
+    else if (this.saved.childElementCount) {
+      this.reservedAt = this.heading.clientWidth;
+      this.saved.style.width = `${this.saved.getBoundingClientRect().width}px`;
+    }
+    this.savedItem = page.item;
     this.saved.replaceChildren(...nodes);
     this.queueSaveTimeFit();
   }
@@ -617,7 +633,11 @@ export class NotebookSheet {
   }
   fitSaveTime() {
     const time = this.saved.querySelector('time');
-    if (!time) return;
+    if (!time) {
+      // A dock or resize invalidates the old title's available width.
+      if (this.saved.style.width && this.reservedAt !== this.heading.clientWidth) this.saved.style.removeProperty('width');
+      return;
+    }
     time.hidden = false;
     const words = this.current?.titleControl;
     if (!this.showing || !this.docked || !words || !this.title.contains(words)) return;

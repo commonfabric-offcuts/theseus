@@ -67,8 +67,34 @@ export function revealFieldCaret(field) {
   field.scrollTop += caretRevealBy(caretRect(field, width), area, field.scrollTop, maximum);
 }
 
-function reveal(field, host, previousPortHeight) {
-  const doc = field.ownerDocument, view = doc.defaultView, caret = caretRect(field);
+function docked(host, bar) {
+  return bar && !bar.hidden && (bar.parentElement === host || bar.classList.contains('above'));
+}
+
+// A collapsed range on an element boundary can have no box. Only use
+// these adjacent lines to clear the full-page tools, never the whole card.
+function dockedLineRect(field) {
+  const selection = field.ownerDocument.getSelection();
+  if (!selection?.rangeCount || !field.contains(selection.focusNode)) return null;
+  const {focusNode: line, focusOffset: at} = selection;
+  // Empty paragraphs and table cells hold a single BR.
+  if (line.childNodes.length === 1 && line.firstChild.nodeName === 'BR') {
+    const blank = line.firstChild.getBoundingClientRect();
+    return blank.height ? blank : line.getBoundingClientRect();
+  }
+  // Only the adjacent fragment of a wrapped link is on the caret line.
+  const previous = line.childNodes[at - 1], next = line.childNodes[at];
+  const link = '.words-link[contenteditable="false"]';
+  if (previous?.matches?.(link)) {
+    const pieces = previous.getClientRects();
+    return pieces[pieces.length - 1];
+  }
+  return next?.matches?.(link) ? next.getClientRects()[0] : null;
+}
+
+function reveal(field, host, bar, previousPortHeight) {
+  const doc = field.ownerDocument, view = doc.defaultView;
+  const caret = caretRect(field) ?? (docked(host, bar) && field.isContentEditable ? dockedLineRect(field) : null);
   if (!caret) return;
   let scroller = null;
   for (let at = host; at && at !== doc.body && at !== doc.documentElement; at = at.parentElement)
@@ -89,6 +115,13 @@ function reveal(field, host, previousPortHeight) {
   // the old port was not displaced by the footer.
   if (previousPortHeight !== undefined &&
       (scroller !== host || caret.top < area.top || caret.bottom > previousBottom || caret.bottom <= area.bottom)) return;
+  // On a full page the tools stick to the viewport edge. The inline
+  // sheet toolbar scrolls with its card and never covers the caret.
+  if (docked(host, bar)) {
+    const rect = bar.getBoundingClientRect();
+    if (bar.classList.contains('above')) area.top = Math.max(area.top, rect.bottom);
+    else area.bottom = Math.min(area.bottom, rect.top);
+  }
   const owner = scroller ?? doc.scrollingElement;
   if (!owner) return;
   const by = caretRevealBy(caret, area, owner.scrollTop, Math.max(0, owner.scrollHeight - owner.clientHeight));
@@ -97,13 +130,16 @@ function reveal(field, host, previousPortHeight) {
 
 // One editor opening owns these listeners and its pending frame. Read the
 // final selection after WritingInput's line gestures and existing Undo finish.
-export function watchNotebookCaret(field, host) {
+export function watchNotebookCaret(field, host, bar) {
   // A field with no owner document (a test's fake) has no frames to reveal in; watching it is a no-op.
   const view = field.ownerDocument?.defaultView;
   if (!view?.requestAnimationFrame || !view.AbortController) return () => {};
   const listening = new view.AbortController(), options = { signal: listening.signal };
-  let before = null, frame = null;
-  const cancel = () => { if (frame !== null) view.cancelAnimationFrame(frame); frame = null; before = null; };
+  let before = null, frame = null, keyStart = null;
+  const cancel = () => {
+    if (frame !== null) view.cancelAnimationFrame(frame);
+    frame = before = keyStart = null;
+  };
   field.addEventListener('beforeinput', () => {
     // Several inputs can arrive before their reveal frame. Preserve the first
     // position: a later beforeinput may already see the browser's caret jump.
@@ -112,6 +148,7 @@ export function watchNotebookCaret(field, host) {
     for (let at = host; at; at = at.parentElement) before.push([at, at.scrollTop]);
   }, options);
   field.addEventListener('input', () => {
+    keyStart = null;
     if (frame !== null) view.cancelAnimationFrame(frame);
     const parent = host.parentElement;
     frame = view.requestAnimationFrame(() => {
@@ -128,7 +165,7 @@ export function watchNotebookCaret(field, host) {
         if (Math.abs(at.scrollTop - top) > tolerance) at.scrollTop = top;
       }
       if (field.isContentEditable) revealFieldCaret(field);
-      reveal(field, host);
+      reveal(field, host, bar);
     });
   }, options);
   // A save failure can narrow the visible area after the last input frame.
@@ -154,7 +191,7 @@ export function watchNotebookCaret(field, host) {
       text = recoveryText();
       if (text && text !== previousText && footerHeight > previousFooterHeight && portHeight < previousPortHeight &&
           !listening.signal.aborted && field.isConnected && field.ownerDocument.activeElement === field &&
-          host.parentElement === parent) reveal(field, host, previousPortHeight);
+          host.parentElement === parent) reveal(field, host, bar, previousPortHeight);
     });
     recoveryResize = observer;
     observer.observe(host);
@@ -166,5 +203,54 @@ export function watchNotebookCaret(field, host) {
     if (field.ownerDocument.activeElement === field) watchRecovery();
   }
   for (const type of ['wheel', 'pointerdown', 'touchstart']) host.addEventListener(type, cancel, options);
-  return () => { cancel(); stopRecovery(); listening.abort(); };
+  // A phone toolbar can be taller than the keyboard's normal 10% margin.
+  const afterMove = () => {
+    if (docked(host, bar) && field.isContentEditable && field === field.ownerDocument.activeElement)
+      reveal(field, host, bar);
+  };
+  // A table can handle Enter on the field, WritingInput handles Control-E
+  // on the deck, and native arrows run after keydown. Compare the moving
+  // end before any of these handlers and after all of them. A consumed key
+  // that left it alone must not undo a manual scroll.
+  const queueMove = (start = null) => {
+    keyStart = start;
+    if (frame !== null) return;
+    frame = view.requestAnimationFrame(() => {
+      frame = null;
+      const from = keyStart; keyStart = null;
+      if (from) {
+        const to = field.ownerDocument.getSelection();
+        if (field.composing || !to?.rangeCount || (from.node === to.focusNode && from.offset === to.focusOffset)) return;
+      }
+      afterMove();
+    });
+  };
+  if (bar) field.addEventListener('keydown', event => {
+    if (frame !== null || event.isComposing || event.keyCode === 229 || field.composing || !docked(host, bar)) return;
+    const navigation = /^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown|Tab|Enter)$/.test(event.key);
+    const lineKey = event.ctrlKey && /^[abefnp]$/i.test(event.key);
+    if (!navigation && !lineKey && !(event.metaKey && /^a$/i.test(event.key))) return;
+    const selection = field.ownerDocument.getSelection();
+    if (selection?.rangeCount) queueMove({node:selection.focusNode, offset:selection.focusOffset});
+  }, {...options, capture:true});
+  // The keyboard can appear after the native tap and before any input.
+  // Follow the browser's automatic pan, but let a finger or wheel take
+  // over until the next edit. Dismissing the keyboard is not a reveal.
+  const viewport = view.visualViewport;
+  if (viewport && docked(host, bar)) {
+    let height = viewport.height, top = viewport.offsetTop, manual = false;
+    const fit = () => {
+      const shrink = viewport.height < height;
+      const pan = viewport.height === height && viewport.offsetTop !== top && height < view.innerHeight;
+      height = viewport.height; top = viewport.offsetTop;
+      if ((shrink || pan) && !manual && view.matchMedia('(max-width: 760px)').matches) queueMove();
+    };
+    for (const type of ['wheel','touchmove'])
+      host.addEventListener(type, () => { manual = true; cancel(); }, {...options, passive:true});
+    for (const type of ['focus','beforeinput'])
+      field.addEventListener(type, () => { manual = false; }, options);
+    viewport.addEventListener('resize', fit, options);
+    viewport.addEventListener('scroll', fit, options);
+  }
+  return Object.assign(() => { cancel(); stopRecovery(); listening.abort(); }, {cancel, afterMove});
 }

@@ -336,11 +336,21 @@ export class NotebookPage extends DeckPage {
       let preparing = Boolean(prepared), reused = false;
       this.writing=new NotebookWriting({item:this.item,bootstrap:this.bootstrap,api:this.api,store:this.store,changed:()=>{
         if(!this.detached && !preparing)this.writingChanged();
+        // A direct link may have prepared an older source. Keep the local
+        // preview in place until the writer has reconciled the save.
+        else if(!this.detached && this.writing.pending && this.writing.running && !this.writing.error)
+          this.say('Saving…','saving');
         this.deleteUI?.changed(this.writing);
       },
         reconcile:(base,mine,theirs)=>this.mergeIncoming(base,mine,theirs),localActive:()=>Boolean(this.editing&&this.boxChanged(this.editing))});
       if(this.unavailable)this.writing.readOnly=true;
-      await this.writing.open(undefined, prepared && (() => {
+      await this.writing.open(w => {
+        if(this.detached || !w.pending || !w.base || !w.value || w.deleted || w.actionPending || w.deleteUndo?.undoRequested)return;
+        // The most recent writing can be newer than the frozen request.
+        // Draw both views before the receipt read, without enabling edits.
+        this.recoveryPreview={};
+        this.sync(true);
+      }, prepared && (() => {
         reused = prepared.currentAt(prepared.confirmedThrough);
         return reused ? prepared.source : null;
       }));
@@ -364,14 +374,16 @@ export class NotebookPage extends DeckPage {
       // Preparing the writer can wait for a device copy or persistence. Drain
       // changes heard during these waits before publishing the first revision.
       let readAt = Math.max(this.writing.readCommit ?? 0, reused ? prepared.confirmedThrough : 0);
-      while (prepared && (reused && !prepared.currentAt(readAt) || prepared.currentCommit() > readAt)) {
+      // A pending request fences refresh. Show its retained words and
+      // recovery button instead of trying to replace them with a read.
+      while (prepared && !this.writing.pending && (reused && !prepared.currentAt(readAt) || prepared.currentCommit() > readAt)) {
         reused = false;
         const beforeRead = prepared.currentCommit();
         const current = await this.writing.refresh();
         if (this.detached) return false;
         if (!current) {
           preparing = false;
-          this.say(this.writing.error ?? 'The current page could not be confirmed.', 'attention', () => this.load());
+          this.showReadRetry();
           return false;
         }
         this.notebook = observedNotebook();
@@ -402,15 +414,21 @@ export class NotebookPage extends DeckPage {
         const probe=await this.read('memory_items',{owner_scope:{kind:scope.kind,id:scope.id},limit:1});
         const notebook=probe.relevant_versions.notebook;
         const starMoved=this.hasPendingStarRefresh?.() ?? (Boolean(this.starUnconfirmed)||(this.pendingStarVersion??0)>(this.writing.pageState?.star_revision??0));
-        if(notebook!==this.notebook){
+        if(this.recoveryPreview || notebook!==this.notebook){
           const signalBefore=this.starSignalSeq??0;
+          const previousError=this.writing.error;
           if(await this.writing.refresh()){
+            // A successful read of the same revision also ends catch-up.
+            if(this.recoveryPreview && this.writing.error===previousError)this.writing.error=this.writing.saveRefusal??null;
             this.notebook=this.writing.pageState?.relevant_versions?.notebook??notebook;
             if(typeof probe.reader_may_write==='boolean')this.scopeMayWrite=probe.reader_may_write;
             if((this.starSignalSeq??0)===signalBefore)this.starUnconfirmed=false;
             if((this.writing.pageState?.star_revision??0)>=(this.pendingStarVersion??0))this.pendingStarVersion=0;
             if(this.hasPendingStarRefresh?.()) await this.refreshStar();
             ownStarBatch?.accept();
+          } else if(this.recoveryPreview){
+            if(!this.detached)this.showReadRetry();
+            return false;
           }
         } else if(starMoved){
           if(typeof probe.reader_may_write==='boolean')this.scopeMayWrite=probe.reader_may_write;
@@ -431,6 +449,8 @@ export class NotebookPage extends DeckPage {
       this.sync();
     }
     if(!this.writing.base)return false;
+    // Try again can finish the first load with the existing writer.
+    this.recoveryPreview=null;
     this.syncRoomScope();
     if(this.writing.deleted){this.writingChanged();return true;}
     if(!this.images){
@@ -567,7 +587,7 @@ export class NotebookPage extends DeckPage {
     // taken between one input listener and the next, and the page drawn from the writing then keeps them.
     if(this.editing)this.save();
     this.textEdited();
-    this.source=w.base.source; this.base={revision:w.base.revision,body:w.base.content.body}; this.readOnly=w.readOnly||w.reading||w.deleted||Boolean(w.actionPending||w.actionRunning);
+    this.source=w.base.source; this.base={revision:w.base.revision,body:w.base.content.body}; this.readOnly=w.readOnly||w.reading||w.deleted||Boolean(this.recoveryPreview||w.actionPending||w.actionRunning);
     if(this.titleControl)this.paintTitle();else if(!this.renameSeen)this.header.title.textContent=w.value.title;
     const drawKept=force || !this.cardsSeen || !this.textSeen;
     if((!w.conflict || drawKept) && (drawKept || deckBody(this.deck)!==w.value.body)) {
@@ -738,8 +758,12 @@ export class NotebookPage extends DeckPage {
     if (this.editing.field.applySourceEdit) {
       const e = this.editing;
       e.tools = notebookTools(this, e.field, discard => this.finishCard(discard));
-      e.bar = e.tools.bar;
-      e.field.after(e.bar);
+      // Keep the full-page tools in the deck, outside the measured card.
+      // Sheets and pop-outs keep their inline controls beside the editor.
+      if (this.inNotebookSheet || this.inNotebookWindow) {
+        e.bar = e.tools.bar;
+        e.field.after(e.bar);
+      } else e.tools.placeByList();
       // The split precedes the new field's own history. Let the deck
       // reverse it when the user has undone all typing in the fresh card.
       e.field.addEventListener('keydown', event => {
@@ -752,7 +776,7 @@ export class NotebookPage extends DeckPage {
     } else this.editing.history=new NotebookEditHistory({field:this.editing.field,
       readOnly:()=>this.readOnly||this.editing?.input.readOnly()||this.writing?.closed});
     this.editing.field.addEventListener('input',()=>this.save());
-    this.stopCaret = watchNotebookCaret(this.editing.field, this.host);
+    this.stopCaret = watchNotebookCaret(this.editing.field, this.host, this.editing.tools?.bar);
     this.cardImages=this.imagePicker(this.editing.field,this.editing.input,this.list);
   }
   finish({discard=false,target=null} = {}) {
@@ -773,7 +797,14 @@ export class NotebookPage extends DeckPage {
     if(this.writing)this.writing.active=false;
     return at;
   }
-  moveWriting(act) { super.moveWriting(act); this.save(); }
+  moveWriting(act) {
+    // A move, including Tab at a card boundary, owns its keyboard reveal
+    // even if the last input's animation frame hasn't run yet.
+    this.stopCaret?.cancel?.();
+    super.moveWriting(act);
+    this.stopCaret?.afterMove?.();
+    this.save();
+  }
   drafted() { return this.writing?.value?.draft === true; }
   // Marking the page a draft, or clearing the mark, is an act of its own: saved as a revision as the words are,
   // and taken back by Undo (or, in the Text view, by the toggle itself).
@@ -828,6 +859,7 @@ export class NotebookPage extends DeckPage {
       job.card = this.ensureCardId(this.cardRef(this.picked));
       await saveNote();
     } else if (job.saveOperation && job.saveOperation === w.refusalOperation) {
+      if (w.restoreState) throw Error(w.saveRefusal);
       await w.retry(saveNote);
     } else if (job.saveOperation && job.saveOperation === w.pending?.operation_id && hasCard(w.pending.args.body)) {
       // Retry adding card is explicit. An open page may still need the
@@ -1120,6 +1152,10 @@ export class NotebookPage extends DeckPage {
     this.viewButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String((i===0)===text)));
     this.surfaceChanged?.();
   }
+  showReadRetry(words=this.writing.error ?? 'The current page could not be confirmed.') {
+    if(this.recoveryPreview)this.recoveryPreview.readError=words;
+    this.say(words,'attention',()=>this.load());
+  }
   writingChanged() {
     const w=this.writing;
     if(!w)return;
@@ -1130,7 +1166,7 @@ export class NotebookPage extends DeckPage {
     if (this.editing && !this.readOnly && (w.readOnly || w.reading) && !this.host.closest('dialog[open]')) this.host.style.minHeight = `${this.host.getBoundingClientRect().height}px`;
     if (!w.readOnly && !w.reading) this.host.style.removeProperty('min-height');
     // A person Core does not let write the page reads it: no writing controls, and nothing to pause.
-    this.readOnly=w.readOnly||w.reading||w.deleted||Boolean(w.actionPending||w.actionRunning);
+    this.readOnly=w.readOnly||w.reading||w.deleted||Boolean(this.recoveryPreview||w.actionPending||w.actionRunning);
     this.text.readOnly=this.readOnly||!this.textSeen;
     if(this.titleControl)this.paintTitle();
     this.paintPageState();
@@ -1159,8 +1195,11 @@ export class NotebookPage extends DeckPage {
     for(const figure of this.list.querySelectorAll('.deck-image'))this.picture(figure,cardImages(figure.dataset.cardImage).images[0]);
     if(this.unavailable)this.say(this.unavailable,'attention');
     else if(w.journalError)this.say('Device copy unavailable: '+w.journalError+'. Keep this page open.','attention',
-      w.checkRequired ? {label:'Check again',act:()=>w.flush()} : ()=>w.flush());
+      w.checkRequired ? {label:'Check again',act:()=>w.flush()} : ()=>w.restoreState ? w.retry() : w.flush());
     else if(this.imageError)this.say(this.imageError,'attention');
+    // A star update can redraw this status between failed reads. The save
+    // already has a receipt, so Try again must still read the current page.
+    else if(this.recoveryPreview?.readError)this.showReadRetry(this.recoveryPreview.readError);
     else if(w.readOnly)this.say(w.error??'Writing is paused. Your words are kept on this device.','attention',()=>w.retry());
     else if(w.error && w.pending && w.conflict)this.say(w.checkRequired
       ? 'Your writing conflicts with a save that hasn’t been confirmed.'
@@ -1168,6 +1207,7 @@ export class NotebookPage extends DeckPage {
       'attention',{label:w.checkRequired ? 'Check again' : 'Try again',act:()=>w.flush()});
     else if(w.error && w.checkRequired)this.say('Save unconfirmed. Your writing is kept on this device.',
       'attention',{label:'Check again',act:()=>w.flush()});
+    else if(w.restoreState && !changed)this.say(w.error ?? w.saveRefusal,'attention',()=>w.retry());
     else if(w.error && !changed)this.say(w.error,'attention',()=>w.flush());
     else if(changed)this.say('Your writing is kept on this device. Review the changed page.','attention');
     else if(w.images.some(i=>!i.removed&&i.error))this.say('An image needs attention. Your words are kept.','attention');

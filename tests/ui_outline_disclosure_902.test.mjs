@@ -175,6 +175,45 @@ async function fixture(t, { storage = memory(), tabStorage = storage, navigation
     key: (node, key, options) => emit(node, 'keydown', { key, ...options }), refuseTopics: () => { refuseTopics = true; } };
 }
 
+test('2047 a queued filter read cannot replace a full sidebar read’s result', async t => {
+  const { outline } = await fixture(t, { deferArrival: true });
+  for (const success of [false, true]) {
+    const first = Promise.withResolvers(), loads = [];
+    outline.load = dirty => {
+      loads.push(dirty);
+      return dirty === null ? first.promise : !success;
+    };
+    const full = outline.reload();
+    const topics = id => Object.assign(new Set(['topics']), { sidebar: true, topicWorkspaces: new Set([id]) });
+    const second = outline.reload(topics('w2'));
+    const third = outline.reload(topics('w3'));
+    assert.deepEqual(loads, [null]);
+    first.resolve(success);
+    const results = await Promise.all([full, second, third]);
+    assert.equal(loads.length, 2);
+    assert.deepEqual([...loads[1].topicWorkspaces], ['w2', 'w3']);
+    assert.deepEqual(results, [success, !success, !success]);
+  }
+});
+
+test('2047 an interrupted sidebar read rejects only its own callers and the queued full read still runs', async t => {
+  const { outline } = await fixture(t, { deferArrival: true });
+  const first = Promise.withResolvers(), loads = [];
+  outline.load = dirty => {
+    loads.push(dirty);
+    return loads.length === 1 ? first.promise : true;
+  };
+  const interrupted = assert.rejects(outline.reload(new Set(['topics'])), /interrupted/);
+  const a = outline.reload(new Set(['counts']));
+  const b = outline.reload();
+  const c = outline.reload(new Set(['topics']));
+  first.reject(Error('interrupted'));
+  await interrupted;
+  assert.deepEqual(await Promise.all([a, b, c]), [true, true, true]);
+  assert.equal(loads.length, 2);
+  assert.equal(loads[1], null);
+});
+
 test('456 the opening star count waits for the first outline topic rows', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const opening = new TopicOpeningTiming('switch', {

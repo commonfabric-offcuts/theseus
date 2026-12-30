@@ -30,6 +30,38 @@ for you, the run stays on your side and shows the agent’s name followed
 by “for you” and the time. On a narrow screen only the writer’s name
 shortens. A different writer starts a new run.
 
+Click a Chat bubble to select and fold that reply. On a phone, tap once
+to select it and again to fold it. Dragging to select words leaves the
+bubble open. Links, quotes and buttons keep their own actions. A starred
+reply stays open until you unstar it and fold it again. To read the full
+message in the Reader, use Space, Enter or ⋯ → Open in Reader.
+
+Folding a Chat reply keeps its place in the writer’s run, its side and
+its colour. The bubble shows the first line of the folded preview, with
+an ellipsis if it runs out of space. A file-only reply shows its file
+label without a thumbnail. Notes between agents keep their outline and
+dim initials. Tap or click the folded bubble to open the reply in place.
+The same saved fold appears as an ordinary folded row in Cards.
+
+Closing a Chat dossier leaves its cover and the reader’s new and starred
+messages visible in full. A message that is both new and starred appears
+once. Active editors and navigation targets keep their places. Read messages,
+including your own replies, go behind **N more in this chat · Open**.
+The count includes a hidden opening message if Open restores it. Replies
+still behind Earlier have their own count. Opening the chat takes you to
+the first message still shown as new, even if scrolling down to Open
+has reduced the header count. When there are no hidden messages to show, the
+disclosure disappears. Cards keeps its own closed view.
+
+Your star sits on the corner of its Chat bubble, even in the middle
+of a run. Use the star in the byline to change it. If the byline is
+hidden, choose Unstar from the message’s ⋯ menu. Starred replies stay
+open. A topic pin puts the board’s pin and “Pinned ·” above that reply.
+Open the pin in the strip and tap its
+message to jump to the bubble. The Open in topic link works by keyboard
+as well. Selecting text or following a link in the copy keeps its usual
+meaning.
+
 In Chat, a reply to an earlier message can have a recessed, italic pointer
 above it. Select the pointer to return to the parent. A slim thread joins
 the pointer to the reply inside the bubble column, clear of names and faces.
@@ -43,6 +75,26 @@ paragraphs run together with a space between them. Single line breaks
 and quoted blocks keep their own lines. Hover tints just the bubble. Return and Copy
 apply to the whole message unless you select words or use Shift to choose
 a passage. Keyboard focus keeps its outline.
+
+Other speakers’ replies can include headings, lists, fenced code, tables
+and long text in the bubble. The first twelve lines of text show in place.
+When more words follow, the bottom fades into Show more. Show less returns
+to the same preview. The choice belongs to that view. Cards and separate
+message windows show their normal content. Questions with choices, designs,
+releases, records, partial previews and the opening card keep their own layouts.
+
+Pictures and files stay inside a Chat reply, below the words and Show more
+when present. They remain available when the words are shortened. A reply
+can contain just an attachment. Pictures and files use the same controls
+as Cards, including the picture viewer and the separate file tab.
+
+The renderer chooses bubbles from message data alone. CSS limits the words
+to twelve line heights. A shared ResizeObserver reads overflow for a batch of
+new, redrawn or resized previews before changing any controls. Scrolling
+the feed reuses the code preview’s cut relative to the card. Expanding
+removes Show full message from the toolbar until the preview is collapsed.
+New opens the full reply, and keyboard
+navigation reveals links and Copy controls below the preview.
 
 Your own replies stay in bubbles even for long or formatted text, files
 and questions. An Ask shows “Asks” and the recipients under the bubble.
@@ -493,8 +545,20 @@ The latest read card from each of up to three recent authors stays visible,
 along with new arrivals and the reader's last message while it is newest or
 a visible answer replies to it. The existing on-screen receipt makes a card
 eligible for folding on the next arrival. Focus, selection, writing and
-window references protect cards during the fold. Opening the Record still
-groups folded messages by exchange where the dossier has named exchanges.
+window references protect cards during the fold. In Cards, if focus alone
+kept the original visible, explicitly closing the dossier moves it into the
+arrival Record. Reopening the dossier leaves it there. A deferred Record
+applies the same choice when the reader scrolls away. Opening Record reveals
+the original and groups folded messages by exchange where the dossier has
+named exchanges.
+
+In an open feed dossier,
+a visible focused reply keeps the opening, earlier-replies control and
+cards above it in place until focus leaves the reply, the reader makes a
+reading gesture, the dossier leaves the screen or the reader chooses New
+above. If the reader selects text across replies before or after an arrival,
+the automatic fold waits for the selection to clear.
+
 In the feed, a fold that would leave blank space above the reader waits until
 the dossier is off screen. New above applies waiting folds and places the
 first new message below the header if the top of the feed would hide it.
@@ -514,9 +578,23 @@ The feed checks the author, addressees and personal folds on each draw.
 In Cards it keeps these messages out of folded runs and shows them even
 under a settled exchange. Chat also shows your own replies before its
 recent window without displacing other bubbles. The rule applies to paged
-topic and conversation feeds that supply `headerUnread`. Closing the dossier, viewing Only new,
-centering a dossier or using a separate dossier window turns the rule off.
+topic and conversation feeds that supply `headerUnread`. Closing the dossier,
+viewing Only new or centering a dossier turns the feed rule off.
 Dossiers beside the centered one also use their ordinary selection.
+
+In a separate dossier window, incoming messages addressed to you stay
+outside the Record until you fold them. This includes read replies when
+you open or restore the window, earlier pages and later arrivals. A cover
+window includes those replies alongside its unread and new messages.
+Keeping a read reply visible does not mark it new. Withdrawn, removed
+and withheld messages follow the usual window rules.
+
+The saved window remembers the IDs of those replies, including new arrivals.
+After placing the window, it requests only IDs missing from the loaded pages
+in bounded batches. A reply must still belong to this dossier, be available
+and address the reader, and remain unfolded. The reader can start a reply
+while the read is pending. This does not search for older messages that the
+window never saw or advance the Earlier messages cursor.
 
 An arrival still files read cards in the same order. In an open dossier the
 Record counts only the messages it hides. Opening it puts whole addressed
@@ -1011,7 +1089,7 @@ their acts.
   the light stay on the reply. Changing the stack's state explicitly or
   returning to the page with the stack off screen releases those holds.
 
-  In the feed without a cover, the latest reply stays at the bottom. A quiet
+  In Cards without a cover, the latest reply stays at the bottom. A quiet
   dossier starts at its header alone and shows the latest reply alongside
   any new or waiting replies. The chevron stays closed. With a cover, the
   closed Record sits below the whole replies and previews the newest entry
@@ -1029,7 +1107,7 @@ their acts.
   Opening an agent-only dossier to latest plus unread applies the same star rule.
   Coming back also returns off-screen fully open stacks to the partial view.
 
-  When later replies follow your last reply, a closed dossier in the feed
+  When later replies follow your last reply, a closed Cards dossier in the feed
   keeps your reply on one line, even after you reload. The opening includes
   that reply separately from the two newest replies, so loading earlier
   history still starts at the same cursor. The three latest new replies
@@ -1083,9 +1161,9 @@ their acts.
 - **Inside a dossier (item 471).** A message shown whole keeps its agent
   name's badge, as it had before; a folded row's name is plain words. A press on the header
   of a message the dossier shows whole (who wrote it and when) folds it for
-  the reader alone, as x does; a starred message stays open and offers Unstar just below its header. Its
-  words, its bar and Return open the Reader, and a control in the header (the
-  star, the reply arrow) answers its own press. On a phone the first tap
+  the reader alone, as x does. A starred message stays open and offers Unstar.
+  Pressing a Chat bubble also folds it. The star and reply arrow in the
+  header each answer their own press. On a phone the first tap
   lights the message, as on any card, and a tap on the header after it
   folds it. On a message on its own a press on the header opens it, and on
   an agent's name opens its colour picker, as before; inside a dossier the
@@ -1242,10 +1320,11 @@ their acts.
   A message that stops
   heading a stack, joined into another or left with no replies, loses the
   row at once and reads as a card.
-- **Replying.** Use Reply on the message's bar, or Return on the visibly
-  outlined message or dossier, to open the same shared reply bar in its card.
+- **Replying.** Use Reply on the message's bar to open its inline reply.
+  Return on an outlined Chat bubble opens the Reader. On an outlined card
+  or dossier, Return opens the reply bar.
   A compact dossier's outline invokes its title-bar Reply (907: newest loaded message); Return does not rename it.
-  Selected or lit words retain the existing Reader reply with those exact
+  On cards, selected or lit words open a Reader reply with those exact
   words quoted. With nothing outlined, Return opens New message on this page,
   without navigating; rail hover is not selection. A button or link showing
   its focus ring, and writing in a field, retain their own Return.
@@ -1532,7 +1611,12 @@ Crossing a gap in the replies, a collapsing fold or the dossier header
 cannot turn a message swipe into a dossier swipe. After a wheel or finger
 swipe acts, the page waits for 400 ms of quiet after the last event before
 another swipe can act, even if the pointer crosses the Dock or Reader or
-a modifier key changes. A finger that lands on a Dock folder during that
+a modifier key changes. There is one exception. After lifting your fingers,
+swipe back over the same folded message in the same view to unfold it
+immediately. A fresh touch begins at contact. For a trackpad, a gap of at
+least 50 ms since the page's last wheel or touch event marks the lift.
+Reversing during a continuous swipe leaves the message folded.
+A finger that lands on a Dock folder during that
 pause cannot start a drag by drifting down before moving sideways. A fresh
 swipe that restores a folder starts the same pause.
 With macOS's natural scrolling, the default,

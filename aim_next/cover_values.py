@@ -464,8 +464,12 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
     # Only look up a timer after its Ask has passed the reader's visibility check.
     linked = [(wait, (wait.get("actor_id") or owner, wait["ask_id"])) for wait in waiting if wait.get("ask_id")]
     if linked:
+        from .scheduled_asks import project
+        schedules = project(db, actor, {ask: root for _, (who, ask) in linked if who == actor})
         timers = snoozes.badges(db, [pair for _, pair in linked])
         for wait, pair in linked:
+            if pair[0] == actor and pair[1] in schedules:
+                wait["scheduled"] = schedules[pair[1]]
             if pair in timers:
                 wait["snoozed"] = [{"actor_id": pair[0], "until_ms": timers[pair]}]
     cover = {"stands": value["stands"], "waiting": waiting,

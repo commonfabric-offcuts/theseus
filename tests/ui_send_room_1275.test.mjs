@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import {getEventListeners} from 'node:events';
 import {readFileSync} from 'node:fs';
 import {keepPendingSendPlace} from '../web/pending-sends.mjs';
 
@@ -21,8 +22,8 @@ function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
   const padding=side=>parseFloat(style.getPropertyValue(side))||0;
   const win={scrollY:y,innerHeight:900,addEventListener(){},removeEventListener(){},
     scrollBy({top}){scrolls.push(top);this.scrollY=Math.max(0,Math.min(Math.max(0,height+padding('padding-top')+padding('padding-bottom')-900),this.scrollY+top));}};
-  const list={style,isConnected:true,hidden:false,contains:n=>n===card||n===link,
-    compareDocumentPosition:()=>4,getBoundingClientRect:()=>({top:padding('padding-top')-win.scrollY})};
+  const list=Object.assign(new EventTarget(),{style,isConnected:true,hidden:false,contains:n=>n===card||n===link,
+    compareDocumentPosition:()=>4,getBoundingClientRect:()=>({top:padding('padding-top')-win.scrollY})});
   const card={dataset:{id:'canonical',seq:'2',pendingSend:'A'},isConnected:true,
     getBoundingClientRect:()=>({top:docTop+padding('padding-top')-win.scrollY,bottom:docTop+padding('padding-top')-win.scrollY+100,height:100,left:0,width:600}),
     getClientRects:()=>[{}],contains:n=>n===card||n===link,
@@ -215,6 +216,7 @@ test('1276 explicit cleanup, replaced padding and bottom room never scroll back'
 });
 test('1275 stopping page anchor watcher releases room and observers',()=>{
   const f=fixture();f.move(-100);f.call('holdRoom',f.list,f.card,730);f.call('watchListAnchor');
+  assert.equal(getEventListeners(f.list,'focusout').length,1);
   vm.runInContext(`
     let finishedFold = false, removedPill = false;
     newBelow.set('arrival', null);
@@ -222,6 +224,7 @@ test('1275 stopping page anchor watcher releases room and observers',()=>{
     newBelowButton = { remove() { removedPill = true; } };
   `,f.c);
   f.c.anchorWatch.stop();
+  assert.equal(getEventListeners(f.list,'focusout').length,0);
   assert.equal(f.style.getPropertyValue('padding-top'),'');assert.equal(f.c.roomy,null);assert.ok(f.observers.every(o=>o.stopped));
   assert.ok(vm.runInContext('finishedFold && removedPill && !newBelow.size && !recordFoldEnd && !newBelowButton',f.c),
     'stopping also finishes the fold and removes the catch-up control');

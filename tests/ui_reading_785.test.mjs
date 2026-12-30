@@ -46,6 +46,26 @@ function model(s=source) {
     for(const f of events.get(target+':'+kind)??[])f(input);
   },flush:()=>{for(const id of [...frames.keys()]){const callback=frames.get(id);frames.delete(id);callback?.();}}};
 }
+test('2027 a parked pointer on a wrapped reply keeps its text in place when the label returns', () => {
+  for (const elsewhere of [false, true]) {
+    const m = model(), entry = m.nodes[1], other = m.nodes[2];
+    const card = m.node('card', entry.y + 30), body = m.node('body', card.y + 40);
+    card.querySelector = selector => selector === ':scope > .message-preview' ? body : null;
+    m.context.cardIn = node => node === entry ? card : node;
+    m.context.interactionTarget = () => ({ node: elsewhere ? other : card, writing: false });
+    const owner = elsewhere ? other : body;
+    const before = owner.getBoundingClientRect().top;
+    m.api.keepListAnchor(() => {
+      entry.y -= 90;
+      card.y -= 90;
+      body.y += 21 - 90;
+      other.y -= 35;
+    }, null, { recordReading: 'root', replyOpening: { node: entry, selected: true } });
+    assert.equal(owner.getBoundingClientRect().top, before, elsewhere ? 'new reading target' : 'selected words');
+    assert.equal(vm.runInContext('heldReadingCard', m.context), null);
+  }
+});
+
 test('1907 the first whole reply owns the Chat switch paint and keeps its position', () => {
   const m = model(), reply = m.nodes[1];
   m.document.querySelectorAll = () => [];
@@ -402,7 +422,37 @@ test('item 785 timestamped trace captures scroll/read/render and unchanged lexic
  assert.equal(events.find(e=>e.event==='read answer').ids[0],'arrival');
  assert.doesNotMatch(JSON.stringify(trace),/headers|Authorization|token|requestId/);
  for(let i=0;i<TRACE_LIMIT785+10;i++)win.__trace785.record('bounded');assert.equal(win.__trace785.read().events.length,TRACE_LIMIT785);assert.ok(win.__trace785.read().dropped>0);
- const calls=[];await installTrace785({send:async(method,args)=>{calls.push({method,args});return {breakpointId:'owned'}}});assert.equal(calls.filter(c=>c.method==='Debugger.setBreakpointByUrl').length,6);
+});
+test('item 785 binds all Chromium probes to the stamped module even when bundling moves the targets',async t=>{
+ const origin='http://127.0.0.1:7850',build='abc123',appUrl=origin+'/b/'+build+'/app.mjs';
+ const calls=[],page={send:async(method,args)=>{calls.push({method,args});return {breakpointId:'owned'}}};
+ let served='// bundled entry\n\n'+source;
+ t.mock.method(globalThis,'fetch',async url=>{
+  if(String(url)===origin+'/api/build')return Response.json({build});
+  assert.equal(String(url),appUrl);
+  return new Response(served,{status:served===null?404:200});
+ });
+ const trace=await installTrace785(page,origin);
+ assert.equal(trace.appSha256,sha(served));
+ assert.equal(trace.appUrl,appUrl);
+ const breaks=calls.filter(c=>c.method==='Debugger.setBreakpointByUrl');
+ assert.equal(breaks.length,6);
+ const lines=served.split('\n');
+ for(const [i,{args}] of breaks.entries()){
+  assert.equal(args.url,appUrl);
+  assert.equal(lines[args.lineNumber],trace.bindings[i].target);
+  assert.equal(args.lineNumber,trace.bindings[i].lineNumber);
+ }
+ const target=trace.bindings.find(b=>b.event==='restore after scroll').target;
+ calls.length=0;
+ for(const invalid of [source.replace(target,''),source+'\n'+target]){
+  served=invalid;
+  await assert.rejects(installTrace785(page,origin),/unique unchanged source probe restore after scroll/);
+  assert.deepEqual(calls,[],'no breakpoints on missing or ambiguous targets');
+ }
+ served=null;
+ await assert.rejects(installTrace785(page,origin),/module returned HTTP 404/);
+ assert.deepEqual(calls,[],'no raw source fallback on a missing module');
 });
 test('item 785 applied trace projection fault fails exact source diagnostic oracle and restores bytes',()=>{
  const original=sourceProbes785(source).find(p=>p.event==='capture').condition,dir=mkdtempSync(join(tmpdir(),'reading785-trace-')),path=join(dir,'condition.js');
