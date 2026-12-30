@@ -163,6 +163,39 @@ test('Feed reuses the in-flight Dock first page without spending a sixth view re
   assert.deepEqual([...dock.unfiltered.items.values()], leading);
 });
 
+test('a Feed refresh captures the old summary before moving its Dock opener to the new one', async () => {
+  const doc = miniDocument(), host = doc.byId('feed'), make = doc.createElement;
+  doc.createElement = tag => Object.assign(make(tag), { ownerDocument: doc });
+  Object.assign(host, { ownerDocument: doc, childNodes: [] });
+  const authority = { authority_id: 'a', authority_epoch: 1 };
+  const captures = [];
+  let opened;
+  const summary = new TopicWheelhouse({ topicId: 'a', bootstrap: { authority }, authority: () => authority,
+    current: feed => feed, context: () => ({ readOnly: true }), openDock: anchor => { opened = anchor; },
+    read: async () => ({ topic_id: 'a', pulse: null, asks: [] }), feedRows: async () => rows,
+    hold: paint => {
+      // The real hold measures the reading position here, before calling paint.
+      captures.push(host.querySelector('.wh-more'));
+      paint();
+    } });
+  summary.showFeed(host);
+  await turn();
+  const more = host.querySelector('.wh-more');
+  assert.ok(more);
+  more.focus();
+  for (let i = 0; i < 2; i++) {
+    summary.refresh();
+    await turn();
+    assert.equal(captures.length, i + 2);
+    assert.ok(captures.at(-1) === more, 'the old summary must still include the last row at capture');
+    assert.equal(host.querySelector('.wh-more'), more);
+    assert.equal(doc.activeElement, more);
+  }
+  more.onclick();
+  assert.equal(opened, more);
+  summary.clear();
+});
+
 test('a newer invalidation retires the first Feed read even before its coalescing timer fires', async () => {
   const doc = miniDocument(), host = doc.byId('feed'), make = doc.createElement;
   doc.createElement = tag => Object.assign(make(tag), { ownerDocument: doc });

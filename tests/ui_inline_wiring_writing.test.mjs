@@ -667,13 +667,16 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('890 Build2
       await f.runObservation("choices890.find(item => item.label === 'Edit').act()");
       await settle();
       const session = f.runObservation('messageEdit'); assert.ok(session, entry + ' starts a real edit');
-      const host = f.get('message-edit'), field = host.children[0];
+      const host = f.get('message-edit'), field = host.querySelector(':scope > textarea.message-edit-field');
+      assert.ok(field, entry + ' has a Reader edit field');
       assert.equal(f.document.activeElement === field, true); assert.equal(f.reader.dialog.dataset.editing, 'true');
       field.value = 'Exact revised words'; field.handlers.input();
       if (ending === 'Use saved') {
+        const conflict = host.querySelector(':scope > .message-edit-conflict');
+        assert.equal(conflict.hidden, true);
         x.conflict(); await host.querySelector('[data-act="save"]').onclick(); await settle();
-        assert.equal(session.writing.state, 'conflict'); assert.equal(host.querySelector('.message-edit-conflict').hidden, false);
-        await host.querySelector('[data-act="saved"]').onclick();
+        assert.equal(session.writing.state, 'conflict'); assert.equal(conflict.hidden, false);
+        await conflict.querySelector('[data-act="saved"]').onclick();
       } else if (ending === 'Save') await host.querySelector('[data-act="save"]').onclick();
       else if (ending === 'Cancel') await host.querySelector('[data-act="cancel"]').onclick();
       else f.reader.escape();
@@ -2633,13 +2636,16 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('909 ' + en
       await openReader909(x); readerText909(x).emit('click');
       await settle();
       const session = f.runObservation('messageEdit'); assert.ok(session, entry + ' starts a real edit');
-      const host = f.get('message-edit'), field = host.children[0];
+      const host = f.get('message-edit'), field = host.querySelector(':scope > textarea.message-edit-field');
+      assert.ok(field, entry + ' has a Reader edit field');
       assert.equal(f.document.activeElement === field, true); assert.equal(f.reader.dialog.dataset.editing, 'true');
       field.value = 'Exact revised words'; field.handlers.input();
       if (ending === 'Use saved') {
+        const conflict = host.querySelector(':scope > .message-edit-conflict');
+        assert.equal(conflict.hidden, true);
         x.conflict(); await host.querySelector('[data-act="save"]').onclick(); await settle();
-        assert.equal(session.writing.state, 'conflict'); assert.equal(host.querySelector('.message-edit-conflict').hidden, false);
-        await host.querySelector('[data-act="saved"]').onclick();
+        assert.equal(session.writing.state, 'conflict'); assert.equal(conflict.hidden, false);
+        await conflict.querySelector('[data-act="saved"]').onclick();
       } else if (ending === 'Save') await host.querySelector('[data-act="save"]').onclick();
       else if (ending === 'Cancel') await host.querySelector('[data-act="cancel"]').onclick();
       else f.reader.escape();

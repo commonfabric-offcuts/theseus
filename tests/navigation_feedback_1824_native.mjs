@@ -60,7 +60,7 @@ try {
   const reply = await post({reply_to:root, body:'The first inspection is done.', reply_without_quote:'Short reply.'});
   await page.addInitScript(({instance, actor, look}) => {
     localStorage.setItem('theseus-look', look);
-    localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance,actor]), JSON.stringify({w1:true}));
+    sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance,actor]), JSON.stringify({w1:true}));
   }, {instance, actor, look});
   const row = t => page.locator('#outline a[data-topic-id="' + t.id + '"]').first();
   const ready = t => page.locator('body[data-ready=true] #topic-title').filter({hasText:t.title}).waitFor();

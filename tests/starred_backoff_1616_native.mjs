@@ -36,8 +36,8 @@ try {
       colorScheme: look === 'paper' ? 'light' : 'dark', isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
     await context.addInitScript(({ scope, look }) => {
       localStorage.setItem('theseus-look', look);
-      localStorage.setItem('aim-next.outline-open.' + scope, JSON.stringify({ w1: true }));
-      localStorage.setItem('aim-next.topic-fold.' + scope + ':w1', 'open');
+      sessionStorage.setItem('aim-next.outline-open.' + scope, JSON.stringify({ w1: true }));
+      sessionStorage.setItem('aim-next.topic-fold.' + scope + ':w1', 'open');
     }, { scope: JSON.stringify([instance_id, actor]), look });
     page = await context.newPage();
     page.setDefaultTimeout(8000);

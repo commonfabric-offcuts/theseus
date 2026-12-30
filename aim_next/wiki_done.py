@@ -53,6 +53,9 @@ def enrich(db, actor, messages):
                db.execute(DESTINATIONS, {"actor": actor, "wikis": _json(wikis)})}
     for mid, receipt in receipts.items():
         if receipt["wiki_id"] in visible:
+            # Page IDs are internal to the run. Only the explicit run read
+            # can check current access to each origin before returning links.
+            receipt.pop("run_pages", None)
             messages[mid]["wiki_done"] = dict(receipt, **visible[receipt["wiki_id"]])
 
 
@@ -89,7 +92,9 @@ def completion_ask(store, db, actor, topic, wiki, tell, end_ms, counts):
     state = wiki_cadence.read_state(db, wiki_id)
     mid = state.get("completion_ask_id")
     try:
-        receipt = dict(count(store, db, actor, wiki_id), scheduled=True, keeper_id=actor, question_counts=counts)
+        receipt = dict(count(store, db, actor, wiki_id), scheduled=True, keeper_id=actor, question_counts=counts,
+                       cadence=wiki_cadence.effective_cadence(wiki))
+        receipt["run_pages"] = _run_pages(db, actor, owner, wiki_id, tell["told_ms"], end_ms)
     except Refusal as error:
         if error.code != "WIKI_EMPTY":
             raise
@@ -140,3 +145,45 @@ def completion_ask(store, db, actor, topic, wiki, tell, end_ms, counts):
     version = result["topic"]["version"]
     store._signal_wiki_record(db, topic, wiki_id, version)
     return version, retired + affected
+
+
+def _run_pages(db, keeper, owner, wiki_id, start, end):
+    """Pin a bounded change list when the keeper finishes, before later edits or moves."""
+    from .wiki_frame import MEMBERSHIP
+
+    query = """
+        SELECT p.id,p.created_ms BETWEEN :start AND :end AS added,
+               (SELECT count(*) FROM knowledge_facts f INDEXED BY knowledge_page_facts
+                WHERE f.about=p.id AND f.workspace_id=p.workspace_id AND f.state='current'
+                  AND f.created_ms BETWEEN :start AND :end AND f.author_id=:keeper) AS additions
+        """ + MEMBERSHIP + " AND " + RECALL_READABLE.replace(":actor", ":keeper") + """
+        AND (added OR additions > 0) ORDER BY c.position,p.id LIMIT 51
+        """
+    return [dict(row) for row in db.execute(query, dict(actor=owner, keeper=keeper, wiki=wiki_id,
+                                                       start=start, end=end))]
+
+
+def run_changes(store, db, actor, wiki, ask):
+    """Only an explicit visit reads page activity. Recheck both ends of the link."""
+    from .message_edit import withheld
+    from .wiki_frame import MEMBERSHIP
+
+    source, _ = store._acted_message(db, actor, {"message_id": ask})
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (PREFIX + ask,)).fetchone()
+    receipt = json.loads(row[0]) if row else {}
+    if (source["topic_id"] != wiki["topic_id"] or actor not in json.loads(source["addressees"])
+            or withheld(ask) or not receipt.get("scheduled")
+            or receipt["wiki_id"] != wiki["id"] or source["author_id"] != receipt["keeper_id"]
+            or db.execute("SELECT 1 FROM message_withdrawals WHERE message_id=?", (ask,)).fetchone()):
+        raise Refusal("FORBIDDEN", "This scheduled review is unavailable.")
+    result = dict(at_ms=receipt["at_ms"], page_count=receipt["pages"], facts=receipt["facts"],
+                  proposed=receipt["proposed"])
+    if "run_pages" not in receipt:
+        return result
+    # The Wiki and each page can be in different outcomes. Resolve only
+    # current members, using the same origin check as the contents rail.
+    pages = {entry["id"]: entry for entry in receipt["run_pages"][:50]}
+    query = "SELECT p.id,p.name " + MEMBERSHIP + " AND p.id IN (SELECT value FROM json_each(:ids))"
+    names = dict(db.execute(query, dict(actor=actor, wiki=wiki["id"], ids=_json(list(pages)))))
+    return dict(result, pages=[dict(page, name=names[key]) for key, page in pages.items() if key in names],
+                more=len(receipt["run_pages"]) > 50)

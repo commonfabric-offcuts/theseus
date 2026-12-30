@@ -80,7 +80,7 @@ function appFixture(t) {
   const elements={main,messages:f.host,'new-message-sheet':home};
   const registry={sessions:new Map([[f.editor.key,{editor:f.editor}]]),runtime:{current:pin},disposed:false,
     sessionFor:()=>({underWay:()=>f.item.status==='preparing',uploads:{previewSubmission:async()=>null}})};
-  const c=vm.createContext({captureInteraction,interactionTarget,menu:null,messageWindows:null,heldReadingCard:null,...pending,desktopTopicBar:null,timingCall,document:f.doc,window:win,innerHeight:900,innerWidth:1512,Node:{DOCUMENT_POSITION_FOLLOWING:4},
+  const c=vm.createContext({isolatedChatReply:null,captureInteraction,interactionTarget,menu:null,messageWindows:null,heldReadingCard:null,...pending,desktopTopicBar:null,timingCall,document:f.doc,window:win,innerHeight:900,innerWidth:1512,Node:{DOCUMENT_POSITION_FOLLOWING:4},
     mayEdit,editRights:()=>({actor:f.editor.context.actor,actorKind:'human'}),
     getComputedStyle:()=>({getPropertyValue:()=>0}),$:id=>elements[id],registry,views,topic:{id:'t'},bootstrap:{actor_kind:'human'},
     retired:false,topicUnavailable:false,authorityReviewPending:()=>false,inline:null,anchorActing:false,listActAnchor:null,

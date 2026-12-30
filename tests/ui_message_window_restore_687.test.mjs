@@ -169,6 +169,39 @@ test('Earlier restore reads cannot come back after leaving desktop and starting 
   assert.deepEqual(opened.map(saved => saved.id), ['b']);
 });
 
+function sizedWindow(width, rail, clientWidth = 1440) {
+  const { view } = surface({
+    win: { innerWidth: 1440 },
+    doc: {
+      documentElement: { clientWidth },
+      getElementById: () => ({ getBoundingClientRect: () => rail }),
+    },
+    pendingScrollLines: new Set(),
+  });
+  const panel = { style: { removeProperty() {} } };
+  view.size({ width, minWidth: view.minimumWidth(), panel });
+  return panel.style.width;
+}
+
+test('A full-width phone drawer cannot replace a saved width at the desktop breakpoint', () => {
+  assert.equal(sizedWindow(400, { left: 0, width: 1440 }), '400px');
+  assert.equal(sizedWindow(1800, { left: 0, width: 1440 }), '1424px');
+});
+
+test('A phone drawer inset by a classic scrollbar cannot replace a saved width', () => {
+  assert.equal(sizedWindow(400, { left: 0, width: 1423 }, 1423), '400px');
+});
+
+test('A phone drawer still reporting the narrow viewport cannot replace a saved width', () => {
+  assert.equal(sizedWindow(400, { left: 0, width: 740 }), '400px');
+});
+
+test('Right rails keep their measured minimum, with the usual fallback when hidden', () => {
+  assert.equal(sizedWindow(300, { left: 1116.8125, width: 323.1875 }), '323.1875px');
+  assert.equal(sizedWindow(300, { left: 960, width: 352 }), '352px');
+  assert.equal(sizedWindow(200, { left: 0, width: 0 }), '240px');
+});
+
 test('Sizing restored windows batches scroll-line reads after placement', () => {
   const events = [], frames = [];
   const view = Object.assign(Object.create(MessageWindows.prototype), {

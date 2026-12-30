@@ -2,6 +2,8 @@ import { isDismissOnlyMessage } from './question-state.mjs';
 import { revealCoverDetails } from './cover-sections.mjs';
 import { DossierWindowRecord } from './dossier-window-record.mjs';
 import { cardIn, opened } from './fold.mjs';
+import { paintAwaiting } from './card-reading.mjs';
+import { clearChatReply } from './dossier-chat.mjs';
 import { raiseWindow } from './floating-window.mjs';
 import { glyph } from './glyphs.mjs';
 import { holdInteraction, interactionTarget, observeFlowChildren, trackInteractionLayout, watchReadingIntent } from './interaction-anchor.mjs';
@@ -1066,6 +1068,13 @@ export class MessageWindows {
     const feedHeight = previous?.feedHeight ?? card.getBoundingClientRect().height;
     const feedScroll = previous?.feedScroll ?? card.scrollTop, feedRevision = previous?.feedRevision ?? revisionOf(item);
     this.moving(entry);
+    // A pop-out takes the live node. Restore the Cards waiting row until
+    // the returning node is decorated in its Chat stack again.
+    if (card.dataset.chatAsk) {
+      delete card.dataset.chatAsk;
+      paintAwaiting(card, item);
+    }
+    if (card.dataset.chatBubble) clearChatReply(entry);
     if (previous) this.detachCard(item.id);
     else entry.replaceWith(line);
     entry.hidden = false;
@@ -1610,12 +1619,19 @@ export class MessageWindows {
     if (update) update.hidden = index.folded;
   }
 
+  maximumWidth() {
+    return this.win.innerWidth - 16;
+  }
+
   minimumWidth() {
-    return this.doc.getElementById('things')?.getBoundingClientRect().width || 240;
+    // During a desktop transition WebKit can still measure the phone drawer.
+    // It starts at the left edge even when a scrollbar reduces its width.
+    const rail = this.doc.getElementById('things')?.getBoundingClientRect();
+    return rail?.left > 0 && rail.width > 0 && rail.width <= this.maximumWidth() ? rail.width : 240;
   }
 
   size(index) {
-    index.width = clamp(index.width, index.minWidth, this.win.innerWidth - 16);
+    index.width = clamp(index.width, index.minWidth, this.maximumWidth());
     index.panel.style.width = index.width + 'px';
     // A ceiling lets the grid fit its header, body and footer as their
     // intrinsic height changes, without losing the person's chosen height.

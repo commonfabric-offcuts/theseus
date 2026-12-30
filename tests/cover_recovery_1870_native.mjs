@@ -132,7 +132,7 @@ async function exercise(width, look, kind) {
     }
     await page.addInitScript(({ look, actor, instance_id }) => {
       localStorage.setItem('theseus-look', look);
-      localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance_id, actor]), JSON.stringify({ w1: true }));
+      sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance_id, actor]), JSON.stringify({ w1: true }));
     }, { look, actor, instance_id });
     const ready = t => page.locator('body[data-ready=true] #topic-title').filter({ hasText: t.title }).waitFor();
     const press = node => phone ? node.tap() : node.click();

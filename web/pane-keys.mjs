@@ -48,8 +48,13 @@ export function focusedDossier(host, target = host.ownerDocument.activeElement) 
 // Whether some of the element is actually drawn in the viewport and its
 // scrolling ancestors. A retained .lit or DOM focus outside that area is no
 // visible promise. This reads geometry only; it never scrolls or moves focus.
-function returnShown(el, doc) {
-  if (!el?.isConnected || el.closest('[inert], [hidden]') || !el.getClientRects().length) return false;
+function returnShown(el, doc, { inertPreview = false } = {}) {
+  if (!el?.isConnected) return false;
+  // Saving words are deliberately inert to prevent quoting them. They can
+  // still paint, but an inert ancestor (for example an open modal) wins.
+  if (inertPreview ? el.hidden || el.parentElement?.closest('[inert], [hidden]') :
+    el.closest('[inert], [hidden]')) return false;
+  if (!el.getClientRects().length) return false;
   const win = doc.defaultView, box = el.getBoundingClientRect();
   let left = Math.max(0, box.left), right = Math.min(win.innerWidth, box.right);
   let top = Math.max(0, box.top), bottom = Math.min(win.innerHeight, box.bottom);
@@ -64,6 +69,33 @@ function returnShown(el, doc) {
   return right > left && bottom > top;
 }
 
+export { returnShown as visibleInViewport };
+
+// The shell survives moves between pages with and without a feed. Remember
+// input there so both Return listeners see the same prior keyboard action.
+// Enter itself can give a pointer-focused element :focus-visible.
+const returnInputs = new WeakMap();
+export function returnInput(doc, listen = (target, ...args) => target.addEventListener(...args)) {
+  let input = returnInputs.get(doc);
+  if (input) return input;
+  input = { keyboard: undefined };
+  returnInputs.set(doc, input);
+  listen(doc, 'pointerdown', () => { input.keyboard = false; }, true);
+  listen(doc, 'keydown', event => {
+    if (!event.isComposing && !['Enter', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) input.keyboard = true;
+  }, true);
+  return input;
+}
+
+// The outcome name paints its ring on the enclosing row. A lit card can
+// suppress either outline even while the link still matches :focus-visible.
+export function railLinkRing(link, doc) {
+  if (link !== doc.activeElement || !link.matches(':focus-visible') || !returnShown(link, doc)) return false;
+  const ring = link.matches('.ol-name') && link.parentElement?.matches('.ol-row') ? link.parentElement : link;
+  const style = doc.defaultView.getComputedStyle(ring);
+  return style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+}
+
 // null: leave the key to writing/pop-ups or an actually ringed control;
 // { entry, dossier? }: this message or the dossier's existing Reply owner;
 // {}: this page's pencil sheet.
@@ -75,7 +107,7 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (!plainReturn(event) || event.defaultPrevented || event.isComposing || writing(event.target) || writing(at) || at?.isContentEditable || doc.querySelector('dialog[open]:not([data-card-reply])')) return null;
   if (at?.matches?.('#feed-wheelhouse a[href], #feed-wheelhouse button, #messages .wheelhouse a[href], #messages .wheelhouse button, ' +
       '#messages > button[data-wh-focus], #messages .one-dossier-caught-up button') && returnShown(at, doc)) return null;
-  if (at?.matches?.('.inline-code-copy, .fence-copy')) return null;
+  if (at?.matches?.('.inline-code-copy, .fence-copy, .chat-more')) return null;
   if (at?.matches?.('a[href]') && at.querySelector('.inline-code-linked')) return null;
   if (at?.closest?.('.agent-card-waits, .agent-card-coordinate, .agent-day-question, .pill-wait-count, [data-topic-agent], [data-window-agent-card], [data-window-agent-trigger]')) return null;
   if (at?.closest?.('.agent-wheelhouse') && at.matches('.agent-wheelhouse-row, button, a[href]')) return null;
@@ -94,7 +126,12 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (at?.closest?.('.archive-trash, .archive-shelf-head') && at.matches?.('button')) return null;
   if (at?.matches?.('.archive-shelf-more, .kept-dossier-toast button, .tag-switch, .tag-switch-more, .rail-tag-clear')) return null;
   if (at?.matches?.('.open-dossiers-below, .topic-first-message')) return null;
-  if (at?.matches?.('#rail [data-href], .ol-topic-more, .ol-tile, .ol-for-you, .rail-tile') && returnShown(at, doc)) return null;
+  // Check links first. A People strip button is both a link and a tile.
+  if (at?.matches?.('#rail [data-href]')) {
+    if (controls && railLinkRing(at, doc)) return null;
+    return visibleFeedSelection(doc, host, shown) ?? {};
+  }
+  if (at?.matches?.('.ol-topic-more, .ol-tile, .ol-for-you, .rail-tile') && returnShown(at, doc)) return null;
   // The rail holds focus here while rechecking access. Return must do nothing.
   if (at?.matches?.('#things .rail-pins[data-verifying]') || at?.matches?.('#things .rail-pins > h3')) return null;
   if (at?.matches?.('#things button[data-open-dossier]') && !at.closest('[inert], [hidden]') &&
