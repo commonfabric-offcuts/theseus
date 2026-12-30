@@ -489,17 +489,17 @@
   },
   {
    "item": 114,
-   "act": "Reply on the bar opens the Reader on the lit message with the cursor in the reply",
+   "act": "Reply on the card focuses the exact inline reply",
    "break": [
     [
      "web/message-menu.mjs",
-     "button.onclick = () => { if (this.lit) this.claim(cardIn(this.lit)); this.act(name); };",
-     "button.onclick = () => { if (this.lit) this.claim(cardIn(this.lit)); name === 'reply' || this.act(name); };"
+     "if (control.getAttribute('aria-disabled') !== 'true')\n          this.act(control.dataset.cardTool ?? control.dataset.react ?? (edit ? 'edit-pill' : 'reply'), entry);",
+     "if (control.getAttribute('aria-disabled') !== 'true' && !control.classList.contains('message-card-reply'))\n          this.act(control.dataset.cardTool ?? control.dataset.react ?? (edit ? 'edit-pill' : 'reply'), entry);"
     ]
    ],
    "check": {
     "native": "reading",
-    "case": "Reply on the bar opens the Reader"
+    "case": "Reply on the card focuses its own inline reply"
    }
   },
   {

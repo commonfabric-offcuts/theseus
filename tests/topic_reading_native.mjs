@@ -10,7 +10,7 @@
 // Which check holds each act is in tests/acts.json, with the break each one
 // must catch (tools/acts.py): the bar's, the card's and the Reader's 👍 and
 // one an agent gives (item 25); ✅ and 🚫 on a go-ahead ask (124); ↑ ↓,
-// Return, Reply on the bar and a phone's two taps (114); a cut-off card that
+// Return, Reply on the card and a phone's two taps (114); a cut-off card that
 // scrolls in place (108); the guide (106); read cards and quiet agent talk
 // (31); the reply arrow (102); reply stacks (103, and 283 in stack_native.mjs); the time beside "Saved to
 // Theseus" (61); ⌥↑ and ⌥↓ (78); and #img, Paste image and a pasted image
@@ -2716,6 +2716,20 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     await p.close(); await q.close();
   });
 
+  // These cases need the Reader's controls. Return and pressing the body can
+  // instead start an inline reply, so use the intended message's own menu.
+  const openReadingTools = async (p, device, id, starts) => {
+    await light(p, device, id, true);
+    await press(p, device, BAR + ':not([hidden]) [data-act=more]');
+    const action = '.message-menu-list[role=menu][aria-label="This message"] button[data-menu-key="open-reader"]:enabled:not([aria-disabled="true"])';
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(action)})?.getClientRects().length)`),
+      device + ': the card offers Open in Reader');
+    await centre(p, action);
+    await press(p, device, action);
+    await until(() => p.evaluate(`document.querySelector('#reader[open]:not([data-editor-pending]) #source-body')?.textContent.startsWith(${JSON.stringify(starts)})`),
+      device + ': the intended message and its editor are ready in the Reader');
+  };
+
   await check('reading ⌘C with nothing selected copies the lit message\'s words as written, as ⇧⌘C does in the Reader; a selection, the writing and no lit message leave ⌘C to the browser', async () => {
     const topic = 'reading-copy';
     const long = Array.from({ length: 60 }, (_, i) => `Line ${i} of a long message, cut off on its card.`).join('\n');
@@ -2761,8 +2775,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await becomes(copied, [short, whole], 'the whole message is on the clipboard, not its excerpt, though the background lane is busy');
       assert.equal(await p.evaluate(`document.querySelector('#app-status').textContent.includes('Could not copy')`), false, 'nothing says the copy was refused');
       // The Reader's ⇧⌘C gives the same words.
-      await p.point(words(ids.long));
-      await until(async () => (await readerOn(p))?.startsWith('Line 0'), 'a click opens the lit message in the Reader');
+      await openReadingTools(p, 'laptop', ids.long, 'Line 0');
       assert.equal(await copy(12), true, 'the Reader takes ⇧⌘C');
       await becomes(copied, [short, whole, whole], 'the Reader copies the same words');
       await closeReader(p, 'laptop');
@@ -3520,8 +3533,9 @@ export async function readingChecks({ check, page, until, view, control, shot, f
   await check('reading a reply\'s card drawn again with its own words, as the message it answers is edited, keeps its lit passage', async () => {
     const topic = 'reading-passage-same';
     const said = ['Words before the passage.', 'The lit passage is these words.', 'Words after the passage.'];
+    const reason = 'This reply addresses the whole message.';
     const ids = await seed(topic, [['mine', { sender: 'person', body: 'The message the reply answers.' }],
-      ['reply', { sender: 'aim-ux', join: true, addressees: [facts.actor], reply_to: 'mine', body: said.join(' ') }]]);
+      ['reply', { sender: 'aim-ux', join: true, addressees: [facts.actor], reply_to: 'mine', reply_without_quote: reason, body: said.join(' ') }]]);
     const p = await open(topic, 'laptop', topic, ids.reply);
     const on = card(ids.reply);
     await centre(p, on);
@@ -3531,12 +3545,25 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     await editElsewhere(ids.mine, 1, 'The message the reply answers, edited elsewhere.', topic + '-elsewhere');
     await until(() => p.evaluate(`document.querySelector(${JSON.stringify(on + ' > .message-reply-to')})?.textContent.includes('edited elsewhere')`), 'the reply\'s line reads the edited words');
     assert.equal(await p.evaluate('window.wordsBefore.every(node => !node.isConnected)'), true, 'the reply\'s own words were drawn again');
-    assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(words(ids.reply))}).textContent`), said.join(' '), 'as the same words');
+    const redrawn = await p.evaluate(`(() => {
+      const preview = document.querySelector(${JSON.stringify(words(ids.reply))});
+      const mark = preview.querySelector(':scope > .reply-basis-mark');
+      const basis = preview.querySelector(':scope > .reply-basis-mark + .md-quote');
+      const range = CSS.highlights.get('lit-passage')?.values().next().value;
+      return {
+        reason: basis?.textContent, label: mark?.getAttribute('aria-label'),
+        prose: [...preview.childNodes].filter(node => node !== mark && node !== basis).map(node => node.textContent).join(''),
+        connected: Boolean(range && preview.isConnected && preview.contains(range.commonAncestorContainer))
+      };
+    })()`);
+    assert.equal(redrawn.reason, reason, 'the reply basis is separate from the prose');
+    assert.equal(redrawn.label, 'Reply without a quote: ' + reason);
+    assert.equal(redrawn.prose, said.join(' '), 'the redrawn reply keeps its exact prose');
     assert.equal(await shiningOn(p), said[1] + ' ', 'the light stays on the same words, drawn anew');
-    assert.equal(await p.evaluate(`(()=>{const h=CSS.highlights.get('lit-passage');return Boolean(h&&h.size&&[...h][0].startContainer.isConnected)})()`), true, 'lit on the words as they are drawn now');
+    assert.equal(redrawn.connected, true, 'the range belongs to the redrawn reply');
     await shot(p, 'reading-passage-same');
     await p.key('Enter');
-    await until(async () => (await readerOn(p))?.startsWith(said[0]) && await p.evaluate(`document.activeElement?.id === 'writing-body'`), 'Return opens the Reader');
+    await until(async () => (await readerOn(p))?.endsWith(said.join(' ')) && await p.evaluate(`document.activeElement?.id === 'writing-body'`), 'Return opens the Reader on the reply');
     assert.equal(await replyOf(p), `> ${said[1]} \n\n`, 'Return quotes the passage still lit');
     await closeReader(p, 'laptop');
     assert.deepEqual(p.errors, []);
@@ -3749,18 +3776,23 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     await p.close();
   });
 
-  await check('reading Reply on the bar opens the Reader on the lit message with the cursor in the reply, and nothing quoted', async () => {
+  await check('reading Reply on the card focuses its own inline reply with nothing quoted', async () => {
     for (const device of Object.keys(DEVICES)) {
-      const topic = 'reading-bar-reply-' + device;
+      const topic = 'reading-card-reply-' + device;
       const ids = await seed(topic, [['a', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Message A, to reply to.' }],
         ['b', { sender: 'aim-core', addressees: [facts.actor], body: 'Message B, newer.' }]]);
-      const p = await open('reading-bar-reply-' + device, device, topic, ids.a);
+      const p = await open(topic, device, topic, ids.a);
       await light(p, device, ids.a);
-      await press(p, device, `${BAR} [data-act=reply]`);
-      await until(async () => (await readerOn(p))?.startsWith('Message A'), device + ': Reply on the bar opens the Reader on the lit message');
-      await until(() => p.evaluate(`document.activeElement?.id === 'writing-body'`), device + ': the cursor is in the reply');
-      assert.equal(await valueOf(p, '#writing-body'), '', device + ': nothing quoted');
-      await closeReader(p, device);
+      const reply = card(ids.a) + ' > .message-reactions button.message-card-reply';
+      await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(reply)})?.getClientRects().length)`),
+        device + ': the lit card offers a visible Reply');
+      await centre(p, reply);
+      await press(p, device, reply);
+      const field = `#reply-${ids.a}-writing-body`;
+      await until(() => p.evaluate(`document.activeElement === document.querySelector(${JSON.stringify(field)})`),
+        device + ': the cursor is in the exact card’s inline reply');
+      assert.equal(await valueOf(p, field), '', device + ': nothing quoted');
+      assert.equal(await readerOn(p), null, device + ': the Reader stays closed');
       assert.deepEqual(p.errors, []);
       await p.close();
     }
@@ -3810,19 +3842,25 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       const topic = 'reading-img-' + device;
       const ids = await seed(topic, [['chart', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'The chart.', attachments: [{ name: 'chart.png', image: 'screen.png' }] }],
         ['photo', { sender: 'aim-ux', join: true, addressees: [facts.actor], body: 'The photo.', attachments: [{ name: 'photo.png', image: 'one.png' }] }]]);
-      let p = await open('reading-img-' + device, device, topic, ids.photo);
+      const p = await open('reading-img-' + device, device, topic, ids.photo);
       // The list #img opens under a field: each image's name, whether it is the one ↑ ↓ chose, and whether its thumbnail shows.
       const list = field => p.evaluate(`(()=>{const l=document.getElementById(${JSON.stringify(field.slice(1) + '-images')});if(!l||l.hidden)return null;
         return [...l.querySelectorAll('.image-option')].map(o=>{const t=o.querySelector('img.image-thumb'),r=t?.getBoundingClientRect();
           return [o.querySelector('.image-option-name').textContent,o.getAttribute('aria-selected')==='true',Boolean(t&&!t.hidden&&t.complete&&t.naturalWidth>0&&r.width>0&&r.height>0)]})})()`);
       const both = [['photo.png', true, true], ['chart.png', false, true]];
-      // An image picked keeps its bytes on the device before it goes to Theseus. Where this browser's
-      // context will not keep a Blob in IndexedDB (WebKit's test context), its row says so instead.
-      const refusal = await p.evaluate(`new Promise(done=>{const r=indexedDB.open('reading-blob-probe');r.onupgradeneeded=()=>r.result.createObjectStore('s');
-        r.onerror=()=>done(String(r.error));r.onsuccess=()=>{try{const t=r.result.transaction('s','readwrite');
-        const q=t.objectStore('s').put(new Blob(['x']),'k');q.onerror=()=>done(String(q.error));t.oncomplete=()=>{r.result.close();done('')}}catch(error){done(String(error))}}})`);
-      const ready = 'chart.png · ' + (refusal ? 'Bytes not saved on this device' : 'Ready');
-      if (refusal) observations.push({ name: 'reading #img ' + device, held: 'the image picked is added; this context keeps no Blob in IndexedDB (' + refusal + '), so its row says Bytes not saved on this device' });
+      const chart = await view('source', { source_ref: { kind: 'message', id: ids.chart } });
+      const chartId = chart.attachments.find(attachment => attachment.name === 'chart.png')?.id;
+      assert.ok(chartId, 'Core holds the exact chart attachment');
+      const ready = 'chart.png · Ready';
+      const checkChart = async (host, source_ref) => {
+        await becomes(() => imageRows(p, host), [ready], device + ': the retained image is ready');
+        await until(() => p.evaluate(`(() => {
+          const thumb = document.querySelector(${JSON.stringify(host + ' .image-choice > img.image-thumb')});
+          return thumb && !thumb.hidden && thumb.complete && thumb.naturalWidth > 0 && thumb.getClientRects().length > 0;
+        })()`), device + ': the selected image has a loaded thumbnail');
+        await becomes(async () => (await view('editor_state', { source_ref, topic_id: topic })).draft?.attachments.map(a => a.id),
+          [chartId], device + ': Core holds the existing chart ID on the ' + source_ref.kind + ' draft');
+      };
       // The topic's composer: the newest image first, each with its thumbnail; ↓ and Return pick, or a tap.
       await into(p, device, '#inline-writing-body');
       await p.send('Input.insertText', { text: 'Here it is: #img' });
@@ -3833,7 +3871,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         await until(async () => (await list('#inline-writing-body'))?.[1]?.[1] === true, 'laptop composer: ↓ chooses the second image');
         await p.key('Enter');
       } else { await centre(p, '#inline-writing-body-images-1'); await tap(p, '#inline-writing-body-images-1', 'centre'); }
-      await becomes(() => imageRows(p, '#inline-attachments'), [ready], device + ' composer: the image picked is added to the writing, and Theseus holds it');
+      await checkChart('#inline-attachments', { kind: 'topic', id: topic });
       assert.equal(await list('#inline-writing-body'), null, device + ' composer: the list closes');
       assert.equal(await valueOf(p, '#inline-writing-body'), 'Here it is: ', device + ' composer: the #img words come out of the writing');
       assert.equal(await p.evaluate(`document.activeElement?.id`), 'inline-writing-body', device + ' composer: the writing keeps the cursor');
@@ -3852,18 +3890,15 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         assert.equal(await valueOf(p, '#inline-writing-body'), 'Here it is: #img', 'laptop composer: and keeps the writing');
         assert.deepEqual(await imageRows(p, '#inline-attachments'), [ready], 'laptop composer: and the image picked');
       }
-      // The Reader: letters after #img narrow the list by name. An image whose bytes the device could not
-      // keep holds the page to the composer, so where that is so the Reader is opened in a page of its own.
-      if (refusal) { assert.deepEqual(p.errors, []); await p.close(); p = await open('reading-img-reader-' + device, device, topic, ids.photo); }
-      await openReader(p, device, ids.photo, 'The photo.');
+      // In the Reader, letters after #img narrow the list by name.
+      await openReadingTools(p, device, ids.photo, 'The photo.');
       await into(p, device, '#writing-body');
       await p.send('Input.insertText', { text: '#imgchart' });
       await until(async () => JSON.stringify(await list('#writing-body')) === JSON.stringify([['chart.png', true, true]]), device + ' Reader: #imgchart lists only chart.png');
       if (device === 'laptop') await p.key('Enter'); else { await centre(p, '#writing-body-images-0'); await tap(p, '#writing-body-images-0', 'centre'); }
-      await becomes(() => imageRows(p, '#writing-attachments'), [ready], device + ' Reader: the image picked is added to the reply, and Theseus holds it');
+      await checkChart('#writing-attachments', { kind: 'message', id: ids.photo });
       assert.deepEqual([await list('#writing-body'), await valueOf(p, '#writing-body')], [null, ''], device + ' Reader: the list closes and the #img words are gone');
-      // The Reader stays open over an image whose bytes the device could not keep.
-      if (!refusal) await closeReader(p, device);
+      await closeReader(p, device);
       assert.deepEqual(p.errors, []);
       await p.close();
     }
@@ -3890,7 +3925,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await plus('inline-');
       await settled();
       assert.deepEqual(await button('inline-'), ['Add file', false], 'webkit composer: Add file');
-      await openReader(p, 'laptop', ids.m, 'A message to answer');
+      await openReadingTools(p, 'laptop', ids.m, 'A message to answer');
       await plus('');
       await settled();
       assert.deepEqual(await button(''), ['Add file', false], 'webkit Reader: Add file');
@@ -3937,7 +3972,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     await p.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'v', code: 'KeyV', windowsVirtualKeyCode: 86, modifiers: 4 });
     await until(async () => (await imageRows(p, '#inline-attachments')).join() === 'pasted.png · Ready,image.png · Ready', 'composer: ⌘V pastes the image into the writing as well, as Chrome names it');
     // The Reader's button reads the clipboard as its writing takes the focus.
-    await openReader(p, 'laptop', ids.m, 'A message to answer');
+    await openReadingTools(p, 'laptop', ids.m, 'A message to answer');
     await plus('');
     await until(async () => JSON.stringify(await button('')) === JSON.stringify(['Add file', true]), 'Reader: both Add file and Paste image are visible');
     await p.point('#add-image');
@@ -3967,7 +4002,8 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     };
     await into(p, 'laptop', '#inline-writing-body');
     await moves('composer', '#inline-writing-body');
-    await openReader(p, 'laptop', ids.m, 'A message to answer');
+    await openReadingTools(p, 'laptop', ids.m, 'A message to answer');
+    await into(p, 'laptop', '#writing-body');
     await moves('Reader', '#writing-body');
     await closeReader(p, 'laptop');
     assert.deepEqual(p.errors, []);

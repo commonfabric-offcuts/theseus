@@ -757,7 +757,7 @@ and at 390 wide with touch; each reads what Core then holds, not only what the
 page painted. Its checks, by rule:
 
 - The light, ↑ ↓, Return and a phone's two taps: "reading ↑ and ↓ move the
-  light, …"; Reply on the bar: "reading Reply on the bar opens the Reader …";
+  light, …"; Reply on the card: "reading Reply on the card focuses its own inline reply …";
   what the keys select coming into view: "reading ↓ and ↑ down a long feed
   bring each message fully into view …" (with the click, the tap and the
   pointer resting near the bottom scrolling nothing) and "reading a dossier
