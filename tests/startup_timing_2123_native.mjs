@@ -40,9 +40,6 @@ async function stored(page, action, label, expected = null) {
   assert.ok(saved, label + ' stored');
   assert.deepEqual(saved.startup, posted.startup);
   assert.equal(saved.opening, 'cold');
-  // Recording the first paint does not finish the document's other reads.
-  // Drain them before the next reload, tab close or fixture server stop.
-  await page.waitForLoadState('networkidle');
   const graph = await page.evaluate(pageGraph);
   assert.equal(graph.build, saved.build);
   const raw = await page.evaluate(({ imports }) => {
@@ -141,14 +138,16 @@ try {
   const url = facts.origin + '/?topic=here2123';
   await stored(page, () => page.goto(url), 'cold');
   if (!base) {
-    // Reload the original tab without prefetch. A separate tab can have
-    // a separate memory cache, even within the same WebKit context.
+    // Keep this tab's HTTP cache (a new WebKit tab may have its own).
+    // Leave the old session before replacing its server, so background
+    // reads cannot cross sessions. Exercise the live Reload action below.
     const before = await page.evaluate(pageGraph);
+    await page.goto('about:blank');
     await control({ method: 'server_stop' });
     const next = await control({ method: 'server_start', web: alternate });
     assert.equal(next.origin, facts.origin);
     facts.token = next.token;
-    await stored(page, () => page.reload(), 'one changed module');
+    await stored(page, () => page.goto(url), 'one changed module');
     const after = await page.evaluate(pageGraph);
     assert.notEqual(before.build, after.build);
     const { startup, raw } = notes.openings.at(-1);
@@ -158,9 +157,10 @@ try {
       assert.equal(assetPath(before, name) !== assetPath(after, name), name === 'app.mjs', name);
       if (name !== 'app.mjs') assert.equal(resource.transfer_bytes, 0, name);
     }
+    await page.goto('about:blank');
     await control({ method: 'server_stop' });
     facts.token = (await control({ method: 'server_start' })).token;
-    await stored(page, () => page.reload(), 'restored build');
+    await stored(page, () => page.goto(url), 'restored build');
     assert.equal((await page.evaluate(pageGraph)).build, before.build);
   }
   await changeBuild(page, true);
