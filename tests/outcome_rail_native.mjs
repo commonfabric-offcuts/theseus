@@ -4890,6 +4890,16 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     }
   });
 
+  const focusNotebookAction = async (p, size, selector) => {
+    await until(() => p.evaluate(`(() => {
+      const button = document.querySelector(${JSON.stringify(selector)});
+      if (!button?.checkVisibility() || button.disabled || button.matches('[aria-disabled=true]')) return false;
+      button.focus();
+      return document.activeElement === button;
+    })()`), size + ': focus ' + selector);
+    assert.equal(await focusInView(p), true, size + ': the action is in view');
+  };
+
   // A fresh Notebook opens in Text. The full page exposes its view buttons,
   // while the sheet offers the same switch in its Notebook menu.
   const showArrowCards = async (p, size, item, title, sheet = false) => {
@@ -4912,10 +4922,6 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         assert.equal(await p.evaluate(`(b => b.checkVisibility() && b.textContent.trim() === 'Cards')(document.querySelector(${JSON.stringify(cards)}))`), true);
         await choose(cards);
       }
-    } else if (sheet) {
-      // This page remembers Cards after the earlier full-page visit. Start at the same menu
-      // button the switch would have returned to, without changing the saved view.
-      await p.evaluate(`document.querySelector('${notebookDialog} button.notebook-menu').focus()`);
     }
     await until(() => p.evaluate(`(() => {
       const page = document.querySelector(${JSON.stringify(host)});
@@ -4940,8 +4946,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       // nothing focused, the card in view is the one picked.
       if (size === 'laptop') {
         if (!await inDeck(p)) {
-          // In the docked sheet the view menu returns focus to This page. Blur would send ↓ to the outcome behind it.
-          if (sheet) assert.equal(await p.evaluate(`document.activeElement.matches('${notebookDialog} button.notebook-menu')`), true, where + ': This page keeps the keys');
+          // The sheet can reopen directly in Cards after a full-page visit. Start Down on
+          // its own menu in either view path. Blurring would give the outcome behind it the key.
+          if (sheet) await focusNotebookAction(p, size, notebookDialog + ' button.notebook-menu[data-notebook-page-id="rail-arrows-deck"]');
           else await p.evaluate("document.activeElement?.blur()");
           await p.key('ArrowDown');
         }
@@ -5146,18 +5153,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       const p = await arrowsAt('rail-arrows-ask-' + size, '/?cards=' + item, size, size === '390' ? 'dark' : 'light');
       await showArrowCards(p, size, item, 'A card to ask about');
       // The card now offers Chat about this… in its own menu. Exercise Return on both controls.
-      const focusAction = async selector => {
-        await until(() => p.evaluate(`(() => {
-          const button = document.querySelector(${JSON.stringify(selector)});
-          if (!button?.checkVisibility() || button.disabled || button.matches('[aria-disabled=true]')) return false;
-          button.focus();
-          return document.activeElement === button;
-        })()`), size + ': focus ' + selector);
-        assert.equal(await focusInView(p), true, size + ': the action is in view');
-      };
-      await focusAction('#deck-page .deck-card[data-index="0"] .deck-menu[aria-label="This card"]');
+      await focusNotebookAction(p, size, '#deck-page .deck-card[data-index="0"] .deck-menu[aria-label="This card"]');
       await p.key('Enter');
-      await focusAction(notebookAction('chat'));
+      await focusNotebookAction(p, size, notebookAction('chat'));
       await p.key('Enter');
       await until(() => p.evaluate("Boolean(document.querySelector('#deck-page .deck-ask-to')?.checkVisibility())"), size + ': the ask opens with the agent it goes to, of two, as a select');
       const recipients = await p.evaluate("[...document.querySelector('#deck-page .deck-ask-to').options].map(option => option.value)");
