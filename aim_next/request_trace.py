@@ -78,6 +78,29 @@ def foreground_destination(path):
     return None
 
 
+class ForegroundSlot:
+    """A slot state that can change while another thread samples arrival.
+
+    Only the current state is retained by admission. An in-flight sample
+    follows any concurrent changes up to its original clock reading. Links
+    point forward so finished samples and old holders can be reclaimed.
+    """
+
+    def __init__(self, work=None):
+        self.work, self.change = work, None
+
+    def replace(self, at, work):
+        successor = ForegroundSlot(work)
+        self.change = (at, successor)
+        return successor
+
+    def holder_at(self, arrived):
+        slot = self
+        while slot.change is not None and slot.change[0] <= arrived:
+            slot = slot.change[1]
+        return slot.work
+
+
 class ForegroundWork:
     """A slot holder's kind and write acquisition interval, shared with waiters."""
 

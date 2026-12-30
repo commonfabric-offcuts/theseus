@@ -321,3 +321,33 @@ class ForegroundTrace(reader_fixture.ReaderCase):
             writer.rollback()
             self.assertEqual(runner.result(), joined.result())
         self.assertCountEqual(rows, [self.row("source", own=1000), self.row("actors", "source", 750, 750)])
+
+    def test_arrival_keeps_the_holder_at_the_clock_sample_during_turnover(self):
+        # Suspend the arriving thread just before or just after its clock
+        # sample. The original deadline must survive either interleaving.
+        self.assertTrue(hasattr(request_trace, "ForegroundRead"))
+        for instant, expected in [(0.25, "source"), (0.625, None), (0.875, "workspaces")]:
+            with self.subTest(instant=instant):
+                lane = server.ReadAdmission(clock=lambda: self.now)
+                self.now = 0
+
+                def grant(kind):
+                    work = request_trace.ForegroundWork(kind, lane.clock)
+                    caller = request_trace.ForegroundRead(self.trace, work, None, None, None)
+                    return lane.acquire("foreground", 10, observation=caller)
+
+                first = grant("source")
+                clock = lane.clock
+
+                def sample():
+                    lane.clock = clock
+                    self.now = 0.5
+                    lane.release(first)
+                    self.now = 0.75
+                    grant("workspaces")
+                    return instant
+
+                lane.clock = sample
+                arrived, holder = lane.arrival("foreground")
+                self.assertEqual(arrived, instant)
+                self.assertEqual(holder.kind if holder else None, expected)

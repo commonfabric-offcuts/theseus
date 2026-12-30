@@ -77,6 +77,7 @@ class ReadAdmission:
         self.number = 0
         self.observer = None  # Private fixture observation only; no retained request log.
         self.waits = ReadWaits()
+        self.foreground = request_trace.ForegroundSlot()
         self.lanes = {
             "foreground": {"max_waiters": 8, "queue_timeout_ms": 5000, "active": None, "queue": []},
             "background": {"max_waiters": 2, "queue_timeout_ms": 500, "active": None, "queue": []},
@@ -111,10 +112,11 @@ class ReadAdmission:
                            "at": self.clock(), "lanes": self._snapshot()})
 
     def arrival(self, read_class):
-        # Sample the active pointer beside the original clock read. A shared
-        # caller must not wait for the admission mutex to start its window.
-        active = self.lanes[read_class]["active"]
-        return self.clock(), active.observation.work if active and active.observation else None
+        # A shared caller must not wait for the mutex or restart its queue
+        # window. Reconcile any turnover across that one clock sample.
+        slot = self.foreground
+        arrived = self.clock()
+        return arrived, slot.holder_at(arrived) if read_class == "foreground" else None
 
     def queue_deadline(self, read_class, request_deadline, arrived):
         return min(request_deadline, arrived + self.lanes[read_class]["queue_timeout_ms"] / 1000.0)
@@ -124,10 +126,16 @@ class ReadAdmission:
             # A traced caller can join a runner queued before tracing began.
             # A different thread may grant it long before that runner wakes.
             ticket.granted_at = self.clock()
-        if ticket.observation is not None and state != "released":
-            ticket.observation.ended = ticket.granted_at if state == "granted" else self.clock()
-            if state == "granted" and ticket.state == "new" and ticket.observation.holder is None:
-                ticket.observation.immediate = True
+        observation = ticket.observation
+        if observation is not None:
+            if state == "granted":
+                self.foreground = self.foreground.replace(ticket.granted_at, observation.work)
+                observation.ended = ticket.granted_at
+                observation.immediate = ticket.state == "new" and observation.holder is None
+            elif state == "released":
+                self.foreground = self.foreground.replace(self.clock(), None)
+            else:
+                observation.ended = self.clock()
         if state in ("full", "expired") or (state == "granted" and ticket.state == "waiting"):
             self.waits.record(self.clock(), ticket.arrived, state != "granted")
         ticket.state = state
