@@ -75,7 +75,10 @@ async function openWiki(origin, width, mode) {
       await shot('opening');
       release();
     }
-    if (research) await page.locator('.research-home-load:empty').waitFor({ state: 'attached' });
+    if (research) {
+      // Sections have their own load status nested inside the overview.
+      await page.locator('.research-home > .research-home-load:empty').waitFor({ state: 'attached' });
+    }
     await page.evaluate(async () => {
       await document.fonts.ready;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
