@@ -60,7 +60,12 @@ export async function resolveUnreadFloor(paging, root, current, read, stillNew) 
   // A kept dossier may push this root off the list page. Missing is
   // unknown, never zero. A lone old mark already present needs no walk.
   const shown = stillNew ? [...probe.ids].filter(stillNew).length : 0;
-  const oldest = count != null && count <= shown ? null : probe.oldest ?? await read(paging.topicId, root, valid);
+  // The reader may settle the preview while the shared count is in flight.
+  // A count of one can now refer to an entirely different, omitted reply.
+  const hint = probe.oldest;
+  const settled = hint && probe.ids.has(hint.id) && stillNew && !stillNew(hint.id);
+  const oldest = count != null && count <= shown ? null :
+    hint && !settled ? hint : await read(paging.topicId, root, valid);
   if (!valid()) return false;
   if (oldest && !(count === 1 && probe.ids.has(oldest.id))) paging.unreadFloors.set(root, oldest.seq);
   else paging.unreadFloors.delete(root);
@@ -156,23 +161,24 @@ export class DossierFill {
       for (const root of this.attempts.keys()) if (!candidates.has(root)) this.attempts.delete(root);
       for (const [root, job] of this.active) {
         const next = candidates.get(root);
-        if (job.cursor !== next?.cursor || job.limit !== next?.limit) job.stale = true;
+        if (job.cursor !== next?.cursor || job.limit !== next?.limit || job.probe !== next?.probe) job.stale = true;
       }
-      for (const [root, { cursor, limit }] of candidates) {
+      for (const [root, { cursor, limit, probe }] of candidates) {
         if (this.active.size >= 3) break;
         const last = this.attempts.get(root);
-        const same = last?.cursor === cursor && last.limit === limit;
+        const same = last?.cursor === cursor && last.limit === limit && last.probe === probe;
         if (this.active.has(root) || this.manual.has(root) || same && !last.retry) continue;
-        const job = { cursor, limit, retried: same };
+        const job = { cursor, limit, probe, retried: same };
         this.active.set(root, job);
         this.attempts.set(root, job);
         job.done = this.fill(root, job);
       }
     });
   }
-  pending(root, cursor, limit) {
+  pending(root, cursor, limit, probe) {
     const last = this.attempts.get(root);
-    return Boolean(limit) && !(last?.exhausted && last.cursor === cursor && last.limit === limit);
+    return Boolean(limit) && !(last?.exhausted && last.cursor === cursor && last.limit === limit &&
+      (limit !== CHECK_UNREAD || last.probe === probe));
   }
   async fill(root, job) {
     const valid = () => this.current() && !job.stale;

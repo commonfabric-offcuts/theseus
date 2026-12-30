@@ -254,6 +254,41 @@ test('2119 a newer opening supersedes a late count and a waiting Ask cannot end 
   assert.equal(unreadGap(paging, 'm', 17), 12);
 });
 
+test('2119 a receipt during the count read moves the oldest hint to the remaining hidden message', async () => {
+  const { paging, page } = chatOpening(['m'], 2, [2]);
+  page.unread_dossier_id = 'm';
+  page.oldest_unread = { id: 'm2', seq: 2 };
+  rememberUnreadPreviews(paging, page, item => item.unread, async () => new Map([['m', 1]]));
+  let seen = false;
+  const pending = resolveUnreadFloor(paging, 'm', () => true, async () => ({ id: 'm8', seq: 8 }),
+    id => id === 'm2' && !seen);
+  seen = true;
+  assert.equal(await pending, true);
+  assert.equal(unreadGap(paging, 'm', 17), 9);
+});
+
+test('2119 replacing the count lookup at the same cursor gets a fresh attempt', async () => {
+  let probe = {}, release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const jobs = [];
+  const candidates = () => new Map([['m', { cursor: 29, limit: CHECK_UNREAD, probe }]]);
+  const fill = new DossierFill(() => true, candidates, async (root, cursor, limit, valid) => {
+    jobs.push(probe);
+    if (jobs.length === 1) await waiting;
+    return valid();
+  }, assert.fail);
+  await fill.ready();
+  await tick();
+  probe = {};
+  fill.changed();
+  await tick();
+  release();
+  await tick();
+  assert.equal(jobs.length, 2);
+  assert.equal(jobs[1], probe);
+  assert.equal(fill.active.size, 0);
+});
+
 test('2119 six waiting Asks can displace every new preview, including the first new reply', async () => {
   const asks = [18, 19, 20, 21, 22, 23];
   const paging = { topicId: 'topic', replies: new Map([['root', 29]]),

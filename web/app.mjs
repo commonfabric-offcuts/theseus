@@ -5917,7 +5917,8 @@ function feedOf() {
       if (cursor) return {
         remaining: paging.earlierCounts.get(root), newAfterSent: paging.newAfterSent?.get(root),
         cursor, waiting: paging.waitingAsks?.get(root),
-        chatPending: stack => stack.id === root && paging.chatFill.pending(root, cursor, chatLimitFor(paging, stack, cursor, true)),
+        chatPending: stack => stack.id === root && paging.chatFill.pending(root, cursor,
+          chatLimitFor(paging, stack, cursor, true), paging.unreadFloors?.get(root)),
         load: () => run(() => paging.chatFill.earlier(root, () => {
           const before = paging.replies.get(root);
           if (before) return loadDossierMembers(root, before, null, () => paging.replies.get(root) === before);
@@ -10250,7 +10251,8 @@ function chatCandidates(paging) {
     // that window through the existing bounded queue before counting it.
     if (!section?.isConnected || !section.getClientRects().length) continue;
     const limit = chatLimitFor(paging, stack, cursor, section.dataset.fold !== 'open');
-    if (limit) jobs.set(root, { cursor, limit });
+    // Re-admission can replace the preview at the same history cursor.
+    if (limit) jobs.set(root, { cursor, limit, probe: limit === CHECK_UNREAD ? paging.unreadFloors.get(root) : undefined });
   }
   return jobs;
 }
