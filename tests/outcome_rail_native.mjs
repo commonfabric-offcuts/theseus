@@ -5352,10 +5352,10 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   async function interruptedRail(overlap) {
     const topic = overlap ? 'rail-doubt-overlap' : 'rail-doubt-t', other = topic + '-away';
-    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Doubt topic' }, { id: other, title: 'Elsewhere topic' }] });
+    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Doubt topic', participants: ['fixture-notebook-agent'] }, { id: other, title: 'Elsewhere topic' }] });
     const incoming = 'An independent editor for the second send';
     const parent = overlap ? (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-incoming',
-      topic_id: topic, sender: 'aim-core', join: true, addressees: [facts.actor], body: incoming })).result.message_id : null;
+      topic_id: topic, sender: 'fixture-notebook-agent', whole_topic: true, body: incoming })).result.message_id : null;
     const words = 'A reply whose send is lost';
     // Refuse only receipt reads for the exact interrupted Send. Keep the gate
     // through a real reload and let all navigation, saves and resolution use Core.
