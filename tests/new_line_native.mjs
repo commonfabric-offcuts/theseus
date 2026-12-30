@@ -156,11 +156,9 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
     const end = ${END};
     const box = document.querySelector(${JSON.stringify(card(id))}).getBoundingClientRect();
     const main = document.querySelector('main');
-    const tail = [...main.children].filter(child => child.getClientRects().length).map(child => {
-      const bounds = child.getBoundingClientRect();
-      return { name: child.id || child.className, top: bounds.top, bottom: bounds.bottom };
-    });
-    return { top: box.top, cardBottom: box.bottom, scroll: scrollY, viewport: innerHeight, end, tail,
+    const room = Object.fromEntries(['--line-room', '--arrival-room', '--arrival-tail'].map(name =>
+      [name, main.style.getPropertyValue(name)]));
+    return { top: box.top, cardBottom: box.bottom, scroll: scrollY, viewport: innerHeight, end, room,
       reach: innerHeight - end, blank: document.scrollingElement.scrollHeight - scrollY - Math.max(innerHeight, end) };
   })()`);
   // Scrolls the page to its top, or its end, at once, and waits for the scroll it makes to be heard and drawn.
@@ -282,6 +280,13 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
       await readOnScreen(p, topic, label);
       assert.deepEqual(await inspectLine(), { count: 1, kind: 'new', read: false, opacity: '1', inert: false, after: ids[0] }, label + ': the line shows under the oldest message');
       await pushesLeaveRoom(p, label + ' the line showing');
+      // On short phones the cards and the resting composer below them can
+      // fill the screen before it reaches any of the room. Test the original
+      // short height above, then keep the same narrow width and give the
+      // Reader step enough height to see the card and reach into the room.
+      const readingMetrics = metrics.height < SIZES.phone.height ? { ...metrics, height: SIZES.phone.height } : metrics;
+      if (readingMetrics !== metrics)
+        assert.deepEqual(await resizeTo(p, readingMetrics), { height: readingMetrics.height, heard: true }, label + ': viewport for opening the card from the room');
       await p.evaluate(`document.querySelector(${JSON.stringify(card(ids[0]))}).scrollIntoView({block:'start'})`);
       await frames(p);
       const opened = await placeOf(p, ids[0]);
@@ -305,7 +310,7 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
       // fraction past what the page holds, no room is made, and pushing down there makes none. The window is 400 tall
       // (the reviewer's 390x400), so the page, two messages long, scrolls at every width; then it is as it was.
       await pushesLeaveRoom(p, label + ' no room, the window resized at the end', { resize: { ...metrics, height: 400 }, none: true });
-      assert.deepEqual(await resizeTo(p, metrics), { height: metrics.height, heard: true }, label + ': the window as it was');
+      assert.deepEqual(await resizeTo(p, readingMetrics), { height: readingMetrics.height, heard: true }, label + ': the Reader test window as it was');
       assert.equal(await blankBelow(p), 0, label + ': and the page ends where what it holds ends');
       // Both messages are marked unread elsewhere: the faded line comes back under the older one, showing, with its
       // room. The older card at the top of the window again, it is opened in the Reader, which reads it while the
@@ -336,6 +341,11 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
       assert.ok(Math.abs(moved.top - reading.top) <= 1, label + ': the card read is where it was on screen as the line moved up: ' + JSON.stringify({ reading, moved, trail: await p.evaluate('window.roomTrail') }));
       assert.ok(moved.blank <= 1, label + ': the page ends no further than the view reaches: ' + JSON.stringify(moved));
       await pushesLeaveRoom(p, label + ' moved up');
+      if (readingMetrics !== metrics) {
+        await scrollPage(p, 'top');
+        assert.deepEqual(await resizeTo(p, metrics), { height: metrics.height, heard: true }, label + ': original short viewport restored');
+        assert.equal(await blankBelow(p), 0, label + ': the restored short viewport has no room left');
+      }
       observations.push({ name: 'new line room keeps the place', engine, size, opened, closed, reading, moved });
       assert.deepEqual(p.errors, [], label + ': no page errors');
       await p.close();
