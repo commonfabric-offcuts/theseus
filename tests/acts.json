@@ -23200,12 +23200,12 @@
   },
   {
    "item": 547,
-   "act": "A reply in doubt holds no move in the browser, through a reload, and its Review button is there on coming back",
+   "act": "An interrupted reply survives reload, allows departure and keeps its pending card on Back",
    "break": [
     [
      "web/topic-navigation.mjs",
      "      navigate(still); return true;",
-     "      if (registry.inDoubt.length) throw Error('Not every reply here is confirmed sent.');\n      navigate(still); return true;"
+     "      if (editors.some(editor => editor.submissions.some(item => item.status === 'prepared'))) throw Error('Not every reply here is confirmed sent.');\n      navigate(still); return true;"
     ]
    ],
    "check": {

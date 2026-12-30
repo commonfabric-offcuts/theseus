@@ -5345,57 +5345,240 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual(faults, [], 'every size and theme');
   });
 
-  await check('rail a reply whose send is not confirmed holds no move: it is kept through a reload, the page moves at the first press with nothing said, and its Review button is there on coming back; one Core took, its answer lost, is settled on coming back by its own send, never by its words', async () => {
-    const [topic, other] = ['rail-doubt-t', 'rail-doubt-u'];
-    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Doubt topic' }, { id: other, title: 'Elsewhere topic' }] });
-    const p = await open('rail-doubt', '/?topic=' + topic);
-    await until(() => p.evaluate(`Boolean(document.querySelector('#outline a[data-topic-id="${other}"]')) && Boolean(document.getElementById('inline-writing-body'))`), 'the outline and the writing box are ready');
-    const net = await network547(p, true), sends = payload => payload?.kind === 'message.send';
-    net.hold(sends);
-    await p.evaluate("document.getElementById('inline-writing-body').scrollIntoView({block:'center'})"); await p.point('#inline-writing-body');
-    await p.send('Input.insertText', { text: 'A reply whose send is lost' });
-    await p.evaluate("document.getElementById('inline-send').scrollIntoView({block:'center'})"); await p.point('#inline-send');
-    // The send never reaches Core: nobody can say it went.
-    await net.drop(await until(() => net.held().find(entry => sends(entry.payload)), 'the send is on its way'));
-    const review = () => p.evaluate("[...document.querySelectorAll('#inline-pending button, #topic-pending button')].map(b=>b.textContent)");
-    await until(async () => (await review()).includes('Review 1 reply'), 'the reply is in doubt: its Review button shows');
-    net.hold(null);
-    await reloaded(p, 'the page loads again');
-    await until(async () => (await review()).includes('Review 1 reply'), 'after a reload the reply is still in doubt, and its Review button shows');
-    const row = `#outline a[data-topic-id="${other}"]`;
-    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(row)}))`), 'the outline is up again');
-    await outlineAtRest(p, 'after the reload');
-    await p.evaluate(`document.querySelector(${JSON.stringify(row)}).scrollIntoView({block:'center'})`);
-    await p.point(row);
-    await arrived(p, '?topic=' + other, 'Elsewhere topic', 'the first press moves the page');
-    assert.equal(await p.evaluate("document.getElementById('topic-navigation-status').hidden"), true, 'nothing is said about leaving');
-    await p.evaluate('history.back()');
-    await arrived(p, '?topic=' + topic, 'Doubt topic', 'back');
-    await until(async () => (await review()).includes('Review 1 reply'), 'the reply is kept: its Review button is there on coming back');
-    const said = async () => (await view('topic_messages', { topic_id: topic, direction: 'before', limit: 20 })).items.filter(item => item.body === 'A reply whose send is lost').length;
-    assert.equal(await said(), 0, 'and it was not sent');
-    // The same words again, sent: Core takes this one, and its answer is lost.
-    await net.after(); net.hold(sends);
-    await p.evaluate("document.getElementById('inline-writing-body').scrollIntoView({block:'center'})"); await p.point('#inline-writing-body');
-    await p.send('Input.insertText', { text: 'A reply whose send is lost' });
-    await p.evaluate("document.getElementById('inline-send').scrollIntoView({block:'center'})"); await p.point('#inline-send');
-    const lost = await until(() => net.held().find(entry => sends(entry.payload)), 'Core took the second send; its answer is held');
-    assert.equal(await said(), 1, 'Core holds it');
-    await net.drop(lost); net.hold(null);
-    await until(async () => (await review()).includes('Review 2 replies'), 'both are in doubt now');
-    await outlineAtRest(p, 'back on the topic');
-    await p.evaluate(`document.querySelector(${JSON.stringify(row)}).scrollIntoView({block:'center'})`);
-    await p.point(row);
-    await arrived(p, '?topic=' + other, 'Elsewhere topic', 'the first press moves the page again');
-    await p.evaluate('history.back()');
-    await arrived(p, '?topic=' + topic, 'Doubt topic', 'back again');
-    // Read again, the one Core took is settled by its own send; the one with the same words that never went is not.
-    await until(async () => { const now = await review(); return now.includes('Review 1 reply') && !now.includes('Review 2 replies'); }, 'the one Core took is settled; the other, word for word the same, stays in doubt')
-      .catch(async error => { throw Error(`${error.message}: ${JSON.stringify(await review())}`); });
-    assert.equal(await said(), 1, 'sent once, never again');
-    assert.equal(p.calls.filter(call => sends(call.payload) && call.payload.operation_id === lost.payload.operation_id).length, 1, 'its send went once');
-    assert.deepEqual(p.errors, []); await p.close();
+  await check('rail a reply whose send is not confirmed holds no move through reload and Back. Each operation recovers separately even with identical words', async () => {
+    await interruptedRail(false);
+    await interruptedRail(true);
   });
+
+  async function interruptedRail(overlap) {
+    const topic = overlap ? 'rail-doubt-overlap' : 'rail-doubt-t', other = topic + '-away';
+    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Doubt topic', participants: ['fixture-notebook-agent'] }, { id: other, title: 'Elsewhere topic' }] });
+    const incoming = 'An independent editor for the second send';
+    const parent = overlap ? (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-incoming',
+      topic_id: topic, sender: 'fixture-notebook-agent', whole_topic: true, body: incoming })).result.message_id : null;
+    const words = 'A reply whose send is lost';
+    // Refuse only receipt reads for the exact interrupted Send. Keep the gate
+    // through a real reload and let all navigation, saves and resolution use Core.
+    function loseSend(topic) {
+      const key = 'rail-interrupted:' + topic, send = window.fetch.bind(window);
+      const trace = JSON.parse(sessionStorage.getItem(key)) ?? { attempts: [], checks: [], resolved: [], blocked: [] };
+      const save = () => sessionStorage.setItem(key, JSON.stringify(trace));
+      const doc = crypto.randomUUID();
+      window.railLoss = { trace, doc, resume(id) {
+        if (!trace.blocked.includes(id)) throw Error('Wrong receipt');
+        trace.blocked = trace.blocked.filter(other => other !== id);
+        save();
+        window.dispatchEvent(new Event('online'));
+      } };
+      window.fetch = async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input, location.href);
+        let data;
+        try { data = JSON.parse(init?.body); } catch { return send(input, init); }
+        if (url.pathname === '/api/view' && data?.name === 'operation' &&
+            trace.attempts.some(a => a.id === data.args?.operation_id)) {
+          const id = data.args.operation_id, blocked = trace.blocked.includes(id);
+          trace.checks.push({ id, blocked, doc, here: new URL(location.href).searchParams.get('topic') === topic });
+          save();
+          if (blocked) return new Response(JSON.stringify({ error: { code: 'SERVER_BUSY', retryable: true } }),
+            { status: 503, headers: { 'Content-Type': 'application/json' } });
+          // The first lookup sees an unknown ID. Only the reread following
+          // resolution can authorize restoring the writing for another press.
+          if (trace.resolved.includes(id)) {
+            const response = await send(input, init);
+            const gate = window.railLoss;
+            if (!gate.wait) {
+              gate.wait = new Promise(resolve => { gate.deliver = resolve; });
+              gate.receipt = await response.clone().json();
+            }
+            await gate.wait;
+            return response;
+          }
+        }
+        if (url.pathname !== '/api/command' || data?.target?.topic_id !== topic) return send(input, init);
+        if (data.kind === 'submission.resolve') { trace.resolved.push(data.args.send_operation_id); save(); }
+        if (data.kind !== 'message.send') return send(input, init);
+        const attempt = { id: data.operation_id, submission: data.args.submission_id };
+        trace.attempts.push(attempt);
+        const n = trace.attempts.length;
+        trace.blocked.push(attempt.id);
+        save();
+        if (n > 2) throw Error('Unexpected duplicate Send');
+        // Check the frozen submission and its pending card before either loss.
+        await new Promise(resolve => { window.railLoss.release = resolve; });
+        if (n === 2) attempt.answer = await (await send(input, init)).json();
+        attempt.dropped = true;
+        save();
+        throw new TypeError('Interrupted rail Send');
+      };
+    }
+    const p = await page(topic, null, true, { url: facts.origin + '/?topic=' + topic, beforeNavigate: async q => {
+      await q.send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + loseSend.toString() + ')(' + JSON.stringify(topic) + ')' });
+      await q.send('Emulation.setDeviceMetricsOverride', SIZES.laptop);
+      await q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+    } });
+    const trace = () => p.evaluate('window.railLoss.trace');
+    const receipt = id => view('operation', { operation_id: id });
+    const messages = async () => (await view('topic_messages', { topic_id: topic, direction: 'before', limit: 20 })).items;
+    const baseline = new Set((await messages()).map(m => m.id));
+    const checkPosts = async ids => assert.deepEqual((await messages()).filter(m => !baseline.has(m.id))
+      .map(m => [m.id, m.body]), ids.map(id => [id, words]), 'only the expected operations published');
+    const row = `#outline a[data-topic-id="${other}"]`;
+    const openBox = async () => {
+      if (!await p.evaluate("document.querySelector('#new-message-sheet').open")) await press(p, '#new-message');
+      await until(() => p.evaluate("Boolean(document.querySelector('#new-message-sheet[open] #inline-writing-body')?.checkVisibility())"), 'New message is open');
+    };
+    const readyToLeave = () => until(() => p.evaluate(`document.body?.dataset.ready === 'true'
+      && !document.documentElement.hasAttribute('data-rails-reading')
+      && Boolean(document.querySelector(${JSON.stringify(row)})?.checkVisibility())
+      && !document.querySelector(${JSON.stringify(row)}).closest('[inert]')`).catch(() => false), 'the other topic is ready to press');
+    const pending = a => `[data-pending-send="${a.submission}"]`;
+    const retained = a => until(() => p.evaluate(`(() => {
+      const cards = document.querySelectorAll(${JSON.stringify(pending(a))});
+      return cards.length === 1 && cards[0].checkVisibility()
+        && cards[0].querySelector('.message-preview')?.textContent.trim() === ${JSON.stringify(words)};
+    })()`), 'the exact pending card keeps the frozen words');
+    const blockedRead = (a, count = 0) => until(async () => (await trace()).checks.filter(c => c.id === a.id && c.blocked && c.here).length > count,
+      'automatic recovery checks the interrupted operation with the receipt unavailable');
+    const interrupt = async (index, button = '#inline-send') => {
+      assert.equal((await trace()).attempts.length, index, 'no automatic resend before the press');
+      await press(p, button);
+      const a = await until(async () => (await trace()).attempts[index], 'native Send reaches transport');
+      assert.ok(a.id && a.submission);
+      const frozen = await view('submission', { submission_id: a.submission });
+      assert.deepEqual([frozen.topic_id, frozen.id, frozen.send_operation_id, frozen.body, frozen.send_receipt],
+        [topic, a.submission, a.id, words, null]);
+      await retained(a);
+      await p.evaluate('(window.railLoss.release(), true)');
+      await until(async () => (await trace()).attempts[index].dropped, 'the selected loss occurred');
+      await blockedRead(a);
+      return (await trace()).attempts[index];
+    };
+    const roundTrip = async a => {
+      await readyToLeave();
+      await press(p, row);
+      await arrived(p, '?topic=' + other, 'Elsewhere topic', 'the first press leaves');
+      assert.equal(await p.evaluate("document.getElementById('topic-navigation-status').hidden"), true, 'no warning about leaving');
+      const reads = (await trace()).checks.filter(c => c.id === a.id && c.blocked && c.here).length;
+      await p.evaluate('history.back()');
+      await arrived(p, '?topic=' + topic, 'Doubt topic', 'Back returns to the original topic');
+      await blockedRead(a, reads);
+      await retained(a);
+      assert.ok((await trace()).blocked.includes(a.id));
+    };
+    // A pending dossier prevents another root send from that box. Use a card's
+    // own reply editor to put the same words in flight alongside the first ID.
+    const sendAlongside = async () => {
+      const preview = `#messages .message-card[data-id="${parent}"] > .message-preview`;
+      const toggle = `#messages .reply-stack[data-stack="${parent}"] > .stack-toggle[aria-expanded="false"]`;
+      const visible = selector => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`);
+      await until(async () => await visible(preview) || await visible(toggle), 'the independent source or its cover is drawn');
+      if (!await visible(preview)) await press(p, toggle);
+      await until(() => visible(preview), 'the incoming message is visible');
+      await p.evaluate(`document.querySelector(${JSON.stringify(preview)}).scrollIntoView({block:'center'})`);
+      await p.point(preview, 'move');
+      const more = '.message-bar [data-act="more"]';
+      await until(() => visible(more), 'the message bar is ready');
+      await press(p, more);
+      const openReader = '.message-menu-list button[data-menu-key="open-reader"]:enabled';
+      await until(() => visible(openReader), 'the message offers Open in Reader');
+      await press(p, openReader);
+      await until(() => p.evaluate(`document.querySelector('#reader').open &&
+        document.querySelector('#source-body').textContent === ${JSON.stringify(incoming)}`), 'Reader is on the other source');
+      await press(p, '#writing-body');
+      await p.send('Input.insertText', { text: words });
+      await until(() => p.evaluate("!document.querySelector('#send-reply').disabled"), 'the separate editor can send');
+      return interrupt(1, '#send-reply');
+    };
+    const resume = async a => {
+      await p.evaluate(`window.railLoss.resume(${JSON.stringify(a.id)})`);
+      await until(async () => (await trace()).checks.some(c => c.id === a.id && c.here && !c.blocked), 'the page checks this send again');
+    };
+    const checkBeforeRetry = async first => {
+      const held = await until(() => p.evaluate('window.railLoss.receipt ?? null'), 'the browser rereads the resolved operation');
+      assert.equal(held.operation_id, first.id);
+      assert.equal(held.error?.code, 'SEND_NOT_RECEIVED');
+      assert.deepEqual(held, await receipt(first.id));
+      // An inline composer can be visible even when the dialog is closed.
+      const waiting = await p.evaluate(`(async () => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const field = document.querySelector('#inline-writing-body');
+        return {
+          words: field?.getClientRects().length ? field.value : '',
+          retry: Boolean(document.querySelector('#inline-send:enabled')?.getClientRects().length)
+            || document.querySelector('#inline-save-state')?.textContent.includes('Send again') === true,
+          state: document.querySelector(${JSON.stringify(pending(first))})?.dataset.sendState,
+        };
+      })()`);
+      assert.deepEqual(waiting, { words: '', retry: false, state: 'prepared' }, 'no retry before the original receipt arrives');
+      await retained(first);
+      assert.deepEqual((await trace()).attempts.map(a => a.id), [first.id]);
+      await checkPosts([]);
+      await p.evaluate('(window.railLoss.deliver(), true)');
+      await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(pending(first))})`), 'the failed card returns to the composer');
+    };
+    try {
+      await readyToLeave();
+      await openBox();
+      await press(p, '#inline-writing-body');
+      await p.send('Input.insertText', { text: words });
+      await until(async () => (await view('editor_state', { source_ref: { kind: 'topic', id: topic }, topic_id: topic })).draft?.body === words,
+        'the original draft is saved');
+      const first = await interrupt(0);
+      await checkPosts([]);
+      const old = await p.evaluate('window.railLoss.doc');
+      await p.send('Page.reload');
+      await until(() => p.evaluate(`Boolean(window.railLoss && window.railLoss.doc !== ${JSON.stringify(old)})`).catch(() => false), 'a new document starts');
+      await readyToLeave();
+      const fresh = await p.evaluate('window.railLoss.doc');
+      assert.notEqual(fresh, old);
+      await until(async () => (await trace()).checks.some(c => c.id === first.id && c.blocked && c.doc === fresh), 'reload checks the same ID');
+      await retained(first);
+      await roundTrip(first);
+      await checkPosts([]);
+      assert.deepEqual((await trace()).resolved, []);
+      if (!overlap) {
+        await resume(first);
+        await checkBeforeRetry(first);
+        await openBox();
+        await until(() => p.evaluate(`document.querySelector('#inline-writing-body').value === ${JSON.stringify(words)}
+          && document.querySelector('#inline-save-state').textContent.trim() === "Didn't send. Send again."
+          && !document.querySelector('#inline-send').disabled`), 'only the confirmed failure restores the words for manual retry');
+        await checkPosts([]);
+      }
+      const second = overlap ? await sendAlongside() : await interrupt(1);
+      assert.notEqual(second.id, first.id);
+      assert.notEqual(second.submission, first.submission);
+      const sent = await receipt(second.id);
+      assert.equal(sent.status, 'committed');
+      const id = sent.result.message_id;
+      assert.equal(sent.operation_id, second.id);
+      assert.ok(id && second.answer.operation_id === second.id && second.answer.result.message_id === id);
+      await checkPosts([id]);
+      assert.equal((await view('source', { source_ref: { kind: 'message', id } })).reply_to ?? null, parent);
+      if (overlap) {
+        // Check both live editors together. Back reopens the topic writer,
+        // while the independent reply belongs to the source opened in Reader.
+        await retained(first);
+        await retained(second);
+        assert.deepEqual((await trace()).blocked, [first.id, second.id]);
+      } else await roundTrip(second);
+      await resume(second);
+      await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(pending(second))}) &&
+        document.querySelectorAll('#messages .message-card[data-id="${id}"]').length === 1`), 'the confirmed card replaces the interrupted send once');
+      if (overlap) {
+        await retained(first);
+        assert.deepEqual((await trace()).blocked, [first.id]);
+        await roundTrip(first);
+        assert.equal((await receipt(first.id)).status, 'unknown');
+        assert.equal((await view('submission', { submission_id: first.submission })).send_receipt, null);
+      } else assert.equal((await receipt(first.id)).error.code, 'SEND_NOT_RECEIVED');
+      assert.equal((await receipt(second.id)).result.message_id, id);
+      assert.deepEqual((await trace()).resolved, overlap ? [] : [first.id]);
+      assert.deepEqual((await trace()).attempts.map(a => a.id), [first.id, second.id]);
+      await checkPosts([id]);
+      assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+  }
 
   await check('rail a star Theseus was too busy to take and a reply whose send is lost, together as on live: the line says the star with its card, no notice draws over another, nothing holds the move, the star is made once after the page has gone, and on coming back the card shows it and the reply its Review button', async () => {
     for (const [size, theme] of [['laptop', 'light'], ['phone', 'dark']]) {
