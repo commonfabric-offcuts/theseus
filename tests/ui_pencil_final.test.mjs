@@ -34,7 +34,8 @@ test('item 673 final selector: four exact partitions preserve the complete nativ
   }
   const phaseSource=native.slice(native.indexOf('const ENGINES ='),native.indexOf('const plannedPhases ='));
   for(const engine of ['chromium','webkit'])for(const surface of ['topic','conversation']) {
-    const context=vm.createContext({partition:pencilPartition(`item 673 shard ${engine} ${surface}`),run:function run(){},runAnswering:function runAnswering(){},runPencil:function runPencil(){},runPencilMutants:function runPencilMutants(){},runSending:function runSending(){}});
+    const filter = `item 673 shard ${engine} ${surface}`;
+    const context=vm.createContext({filter,partition:pencilPartition(filter),run:function run(){},runAnswering:function runAnswering(){},runPencil:function runPencil(){},runPencilMutants:function runPencilMutants(){},runSending:function runSending(){}});
     const route=vm.runInContext(phaseSource+'\n({engines:ENGINES,phases:PHASES.map(([fn])=>fn.name)})',context);
     assert.deepEqual(JSON.parse(JSON.stringify(route)),{engines:[engine],phases:['runPencil','runPencilMutants']},'actual harness phases launch only the declared engine and owned phases');
   }

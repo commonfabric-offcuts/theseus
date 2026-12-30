@@ -1,5 +1,6 @@
 // Read-only sidebar invalidation. Every scope/page is still authorized by Core.
 import { scopedChangesPage, supportsAdmission, readFailure, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
+import { refreshesContent, refreshesReading } from './live.mjs';
 
 const names = ['outcomes', 'topics', 'counts', 'stars', 'pages'];
 
@@ -16,6 +17,35 @@ export function mergeSidebarDirty(pending, dirty) {
   }
   return pending;
 }
+
+// Requests arriving during a read share the next pass, never the result of
+// the pass in flight. Only the pass that read a row can confirm its state.
+export function sidebarReloader(load) {
+  let running = false, queued = null;
+  async function drain() {
+    running = true;
+    while (queued) {
+      const batch = queued;
+      queued = null;
+      try { batch.resolve(await load(batch.dirty)); }
+      catch (error) { batch.reject(error); }
+    }
+    running = false;
+  }
+  return (dirty = null) => {
+    if (!queued) {
+      const batch = { dirty: new Set() };
+      batch.done = new Promise((resolve, reject) => { batch.resolve = resolve; batch.reject = reject; });
+      queued = batch;
+    }
+    const batch = queued;
+    if (!dirty) batch.dirty = null;
+    else if (batch.dirty) mergeSidebarDirty(batch.dirty, dirty);
+    if (!running) drain();
+    return batch.done;
+  };
+}
+
 export function sidebarInvalidation(windows, context) {
   const dirty = new Set(); dirty.sidebar = true;
   // People counts concern human authors. A lone agent arrival can change a
@@ -106,13 +136,25 @@ export class SidebarChanges {
     this.cursors = snapshot.cursors;
     this.readOutcomesKey = snapshot.readOutcomesKey;
     this.initialized = snapshot.initialized;
+    // The previous run may have retired during a refresh. Even a quiet
+    // snapshot cannot cover a commit between the two live listeners.
+    this.pendingChange = Symbol();
     this.actorCheckpoint = this.workspaceCheckpoint = null;
     return true;
   }
-  observe(event) { if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes; }
+  observe(event) {
+    if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes;
+    // An announcement can change a star in another topic before its row
+    // knows it needs a reload. Keep it pending through the projection read.
+    if (this.enabled && (refreshesContent(event) || refreshesReading(event))) this.pendingChange = Symbol();
+  }
+  confirmRows(pendingChange) {
+    if (this.pendingChange === pendingChange) this.pendingChange = null;
+  }
   hasNewScopes() { return this.enabled && this.context().scopes.some(scope => !this.cursors.has(JSON.stringify(scope))); }
   async next() {
     if (!this.enabled) return { dirty: null, accept() {} };
+    const pendingChange = this.pendingChange;
     const context = this.context(), scopes = [{ kind: 'actor', id: this.bootstrap.actor }, ...context.scopes];
     const unique = [...new Map(scopes.map(scope => [JSON.stringify(scope), scope])).values()];
     const checkpoints = new Map(), windows = [], newScopes = [];
@@ -169,6 +211,7 @@ export class SidebarChanges {
     if (dirty && outcomesKey !== this.readOutcomesKey) dirty.add('outcomes');
     return { dirty, accept: () => {
       if (this.current()) {
+        this.confirmRows(pendingChange);
         this.cursors = checkpoints; this.readOutcomesKey = outcomesKey; this.actorCheckpoint = this.workspaceCheckpoint = null;
       }
     } };
