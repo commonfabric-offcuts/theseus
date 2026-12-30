@@ -129,6 +129,33 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
   return { doc, focusIn, clickCapture, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, pointerCancel, mouseDown, captureClick, make, move, native: () => native };
 }
 
+test('2107 a tap keeps its tools through the first move, then hover or a key refreshes even the same Chat bubble', () => {
+  const { a, b, menu, pointerDown, move, press, doc } = fixture();
+  a.dataset.chatBubble = 'peer';
+  b.dataset.chatBubble = 'peer';
+  const paints = [];
+  menu.paintBar = () => paints.push([menu.lit.dataset.id, doc.documentElement.getAttribute('data-touch-card-tools') != null]);
+  const tap = target => { pointerDown(target, 'touch'); menu.light(target); };
+  tap(a);
+  move(a);
+  assert.deepEqual(paints.at(-1), ['A', true]);
+  move(a);
+  assert.deepEqual(paints.at(-1), ['A', false]);
+  tap(a);
+  move(b);
+  assert.deepEqual(paints.at(-1), ['A', true]);
+  move(b);
+  assert.deepEqual(paints.at(-1), ['B', false]);
+  tap(b);
+  b.focus();
+  paints.length = 0;
+  press({ key: 'Tab' });
+  assert.deepEqual(paints[0], ['B', false]);
+  paints.length = 0;
+  pointerDown(a, 'touch');
+  assert.deepEqual(paints, [], 'do not grow the earlier bubble under a pending tap elsewhere');
+});
+
 for (const landing of ['title', 'author', 'metadata', 'section']) {
   test('1907 all capture listeners keep Chat selected for fold and reopen after a tap lands on ' + landing, () => {
     const { doc, section, h, make, menu, pointerDown, clickCapture, focusIn } = fixture();
@@ -527,6 +554,19 @@ test('2025 tapping a separate control or the opening message keeps its own actio
     f.pointerDown(target, 'touch');
     assert.deepEqual(f.captureClick(target), [false, false], cls);
   }
+});
+
+test('2113 Show more owns Return even after a pointer click and a tall expansion', () => {
+  const f = fixture(), button = f.make('button', 'chat-more', f.a);
+  f.menu.light(f.a);
+  f.pointerDown(button);
+  f.focusIn(button);
+  assert.deepEqual(f.captureClick(button), [false, false]);
+  button.box.top = 4000;
+  button.box.bottom = 4020;
+  f.press();
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.native(), 1);
 });
 
 test('784 current outlined message wins over stale focus, including a suppressed rail focus ring', () => {
