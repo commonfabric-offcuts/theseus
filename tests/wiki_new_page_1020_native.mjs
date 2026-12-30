@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -73,7 +74,7 @@ try {
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (path === '/api/view') reads.push(request.postDataJSON().name);
-    if (path.endsWith('/wiki-new-page.mjs')) modules.push(path);
+    if (modulePattern('wiki-new-page.mjs').test(path)) modules.push(path);
   });
   report.commands = [];
   page.on('response', async response => {

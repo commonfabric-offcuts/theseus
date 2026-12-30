@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 // Run from either checkout, passing chromium|webkit, an evidence folder and optional "base".
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -210,7 +211,7 @@ try {
   // A failed startup must still offer its own Reload even without the tray.
   page = await browser.newPage();
   page.setDefaultTimeout(8000);
-  await page.route('**/app.mjs', route => route.abort('failed'));
+  await page.route(modulePattern('app.mjs'), route => route.abort('failed'));
   await page.goto(origin);
   await page.locator('#app-status').getByRole('button', { name: 'Reload Theseus', exact: true }).waitFor();
   await frame('startup');

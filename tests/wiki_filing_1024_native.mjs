@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
@@ -69,7 +70,7 @@ try {
   assert.equal(before, 32);
   await open(topics[0]);
   assert.equal(reads.some(wikiRead), false, 'opening the topic reads no filing data');
-  assert.equal(modules.some(path => path.endsWith('/wiki-filing.mjs')), false, 'the filing sheet is lazy');
+  assert.equal(modules.some(path => modulePattern('wiki-filing.mjs').test(path)), false, 'the filing sheet is lazy');
   await menuChoice(topics[0], 'File to wiki…');
   await sheet.getByText(/3 facts for 2 pages · 1 without a page/).waitFor();
   assert.equal(await sheet.getByRole('checkbox', { checked: true }).count(), 0);

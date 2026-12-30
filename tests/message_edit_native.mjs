@@ -1,3 +1,4 @@
+import { pageGraph, servedGraph } from './served_modules.mjs';
 import { messageChanges1169 } from './message_changes_1169_native.mjs';
 // Edit a message (item 228, docs/message-edit.md), in the browser as the person
 // uses it: Edit is offered on their own cards and dossier rows. These cases
@@ -1329,7 +1330,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   // The document this page was is gone: a load replaced it.
   const replaced = (p, what) => until(() => p.evaluate('window.sameDocument !== true').catch(() => false), what, 15000);
   // The build the page's modules came from (aim_next/web_build.py), and the one the server serves: null for none.
-  const pageBuild = p => p.evaluate(`(s => { const [, b, build] = s ? new URL(s.src).pathname.split('/') : []; return b === 'b' && build ? build : null; })(document.querySelector('script[type=module][src]'))`);
+  const pageBuild = p => p.evaluate(pageGraph + '.build');
   const servedBuild = async () => { const r = await fetch(facts.origin + '/api/build'); return r.ok ? (await r.json()).build : null; };
   // What the page says of a move: the notice where a refused move says why, and the New message sheet's or the Reader's.
   const moveNotice = p => p.evaluate(`['topic-navigation-status', 'inline-notice', 'reader-notice'].map(id => document.getElementById(id)).filter(n => n && !n.hidden).map(n => n.textContent).join(' | ')`);
@@ -1974,27 +1975,35 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     const notice = document.querySelector('#topic-reconnecting');
     return notice && !notice.hidden && notice.textContent.trim();
   })()`).catch(() => false);
-  const loaded = p => p.evaluate(`({ modules: performance.getEntriesByType('resource').map(e => new URL(e.name)).filter(u => /\\.m?js$/.test(u.pathname)).map(u => u.pathname),
+  const loaded = p => p.evaluate(`({ graph: ${pageGraph},
+    preloads: [...document.head.querySelectorAll('link[rel=modulepreload]')].map(e => new URL(e.href).pathname),
+    modules: performance.getEntriesByType('resource').map(e => new URL(e.name)).filter(u => /\\.m?js$/.test(u.pathname)).map(u => u.pathname),
     readBuild: window.buildReads > 0,
     status: document.querySelector('#app-status').hidden ? '' : document.querySelector('#app-status').textContent, ready: document.body?.dataset.ready ?? null })`).catch(() => null);
-  // Every module the page asks for under a build is held unsent, as a slow connection holds it: step() sends on those
-  // asked so far and holds the next, let(lose) sends on every one held, or loses it (a dropped connection), and holds no more.
-  const holdModules = async p => {
-    const isModule = url => { const u = new URL(url); return u.origin === facts.origin && u.pathname.startsWith('/b/'); };
+  // Every module the page asks for under a build is held unsent, as a slow connection holds it: step() sends only
+  // the entry and holds its preloaded imports, let(lose) sends on every one held, or loses it (a dropped connection), and holds no more.
+  const holdModules = async (p, graph) => {
+    const paths = new Set(Object.values(graph.imports));
+    const isModule = url => { const u = new URL(url); return u.origin === facts.origin && paths.has(u.pathname); };
     if (engine === 'webkit') {
       const routes = []; let holding = true;
       const match = url => isModule(url.href), handler = route => { if (holding) routes.push(route); else route.continue(); };
       await p.pw.route(match, handler);
-      const go = (lose = false) => Promise.allSettled(routes.splice(0).map(route => lose ? route.abort('connectionrefused') : route.continue()));
-      return { asked: () => routes.map(route => new URL(route.request().url()).pathname), step: () => go(),
+      const go = (lose = false, entryOnly = false) => Promise.allSettled(routes.slice().filter(route =>
+        !entryOnly || new URL(route.request().url()).pathname === graph.entry).map(route => {
+        routes.splice(routes.indexOf(route), 1);
+        return lose ? route.abort('connectionrefused') : route.continue();
+      }));
+      return { asked: () => routes.map(route => new URL(route.request().url()).pathname), step: () => go(false, true),
         let: async (lose = false) => { holding = false; await go(lose); await p.pw.unroute(match, handler); } };
     }
     const mine = () => p.held.filter(h => h.event.responseStatusCode === undefined && isModule(h.event.request.url));
-    const go = (lose = false) => Promise.allSettled(mine().map(h => { p.held.splice(p.held.indexOf(h), 1);
+    const go = (lose = false, entryOnly = false) => Promise.allSettled(mine().filter(h =>
+      !entryOnly || new URL(h.event.request.url).pathname === graph.entry).map(h => { p.held.splice(p.held.indexOf(h), 1);
       return p.send(lose ? 'Fetch.failRequest' : 'Fetch.continueRequest', { requestId: h.event.requestId, ...(lose ? { errorReason: 'ConnectionRefused' } : {}) }); }));
     p.intercept((payload, event) => event.responseStatusCode === undefined && isModule(event.request.url));
-    await p.send('Fetch.enable', { patterns: [{ urlPattern: facts.origin + '/api/*', requestStage: 'Response' }, { urlPattern: facts.origin + '/b/*', requestStage: 'Request' }] });
-    return { asked: () => mine().map(h => new URL(h.event.request.url).pathname), step: () => go(), let: async (lose = false) => { p.intercept(null); await go(lose); } };
+    await p.send('Fetch.enable', { patterns: [{ urlPattern: facts.origin + '/api/*', requestStage: 'Response' }, { urlPattern: facts.origin + '/c/*', requestStage: 'Request' }] });
+    return { asked: () => mine().map(h => new URL(h.event.request.url).pathname), step: () => go(false, true), let: async (lose = false) => { p.intercept(null); await go(lose); } };
   };
   // The page loads again with every module held: its index.html comes from the server as it stands, and its entry
   // module is let through, so the entry's own imports are what wait. Gives the build index.html named and the held modules.
@@ -2004,10 +2013,11 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     // reusing the modules cached by open(). Keep the held requests observable.
     // WebKit's route below already sends requests through its interception.
     if (engine !== 'webkit') await p.send('Network.setCacheDisabled', { cacheDisabled: true });
-    const held = await holdModules(p);
+    const graph = await servedGraph(facts.origin);
+    const { build } = graph;
+    const held = await holdModules(p, graph);
     const reloading = p.send('Page.reload').catch(error => error);
-    await until(() => held.asked().some(at => /^\/b\/[^/]+\/app\.mjs$/.test(at)), `${what}: the page asks for its entry under its build`);
-    const [, , build] = held.asked().find(at => /^\/b\/[^/]+\/app\.mjs$/.test(at)).split('/');
+    await until(() => held.asked().includes(graph.entry), `${what}: the page asks for its entry under its build`);
     if (entryOnly) return { build, held, reloading };
     await held.step();
     await until(() => held.asked().length > 0, `${what}: the entry's own imports are asked for, and held`);
@@ -2017,8 +2027,11 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     && Boolean(document.querySelector(${JSON.stringify(card(first))}))`).catch(() => false), what, 15000)
     .catch(async error => { throw Object.assign(error, { message: error.message + ' ' + JSON.stringify({ loads: await loads(p).catch(() => null), loaded: await loaded(p) }) }); });
   const onOneBuild = (seen, build, what) => {
-    assert.ok(seen.modules.length > 10, `${what}: the page's modules are listed (${seen.modules.length})`);
-    assert.deepEqual(seen.modules.filter(at => !at.startsWith(`/b/${build}/`)), [], `${what}: every module is of build ${build}, none of another`);
+    assert.equal(seen.graph.build, build, what);
+    assert.ok(seen.preloads.length && seen.modules.includes(seen.graph.entry), what);
+    const paths = new Set(Object.values(seen.graph.imports));
+    assert.deepEqual(seen.preloads.filter(at => !seen.modules.includes(at)), [], `${what}: requested startup dependencies`);
+    assert.deepEqual(seen.modules.filter(at => !paths.has(at)), [], `${what}: every module is of build ${build}, none of another`);
   };
 
   await check('reading edit build a page whose modules are asked for once the server has started on another build loads afresh on it, once, and comes up on that build alone: on a laptop and at 390 by touch', async () => {
@@ -2088,9 +2101,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
         assert.equal(await servedBuild(), build, `${what}: the server serves the page's build`);
         await comesUp(p, name, ids.note, `${what}: the page comes up on the current build`);
         assert.equal(await loads(p), before + 2, `${what}: one recovery load`);
-        const { modules } = await loaded(p);
-        assert.ok(modules.includes('/b/' + build + '/app.mjs'), what);
-        assert.ok(modules.every(at => at.startsWith('/b/' + build + '/')), what);
+        onOneBuild(await loaded(p), build, what);
       }
       assert.deepEqual(p.errors, []);
       await p.close();

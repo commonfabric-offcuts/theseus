@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 // Native gestures and real isolated Core; viewport emulation is not a physical phone.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -73,8 +74,8 @@ try {
         const oldSource=execFileSync('git',['show','5ccd5432284200e823c123c5689383d13f1c8fb7:web/freshness.mjs']),oldPage=await context.newPage();let oldServed=null,leaving=false;
         result.rolloutPageErrors=[];result.rolloutLeaving=[];
         oldPage.on('pageerror',error=>{if(engine==='webkit'&&leaving&&error.stack?.split('\n')[0]===`Fetch API cannot load ${origin}/api/view due to access control checks.`)result.rolloutLeaving.push(error.stack);else result.rolloutPageErrors.push(error.stack);});
-        await oldPage.route('**/freshness.mjs',route=>route.fulfill({status:200,contentType:'text/javascript',body:oldSource}));
-        oldPage.on('response',response=>{if(new URL(response.url()).pathname.endsWith('/freshness.mjs'))jobs.push(response.body().then(bytes=>oldServed=digest(bytes)));});
+        await oldPage.route(modulePattern('freshness.mjs'),route=>route.fulfill({status:200,contentType:'text/javascript',body:oldSource}));
+        oldPage.on('response',response=>{if(modulePattern('freshness.mjs').test(new URL(response.url()).pathname))jobs.push(response.body().then(bytes=>oldServed=digest(bytes)));});
         try{
           await oldPage.goto(`${origin}/?topic=${topic}`);await oldPage.locator('body[data-ready=true]').waitFor();
           await Promise.all(jobs);result.rolloutConsumer={base:'306',sha256:digest(oldSource),served_sha256:oldServed};assert.equal(oldServed,digest(oldSource));

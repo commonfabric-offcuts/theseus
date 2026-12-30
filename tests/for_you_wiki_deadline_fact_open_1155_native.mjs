@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -6,7 +7,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const engine = process.env.AIM_ENGINE ?? 'chromium';
 const { [engine]: browserType } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
 const factWords = 'Send notes about the tide to the survey desk.';
-const knowledgeModule = '**/topic-knowledge.mjs';
+const knowledgeModule = modulePattern('topic-knowledge.mjs');
 const releaseImport = Promise.withResolvers();
 const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
   '--wiki-comment-deadline-fixture']);

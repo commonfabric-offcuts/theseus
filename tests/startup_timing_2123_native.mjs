@@ -1,9 +1,11 @@
+import { pageGraph, assetPath, servedGraph } from './served_modules.mjs';
 // Run from the source under test. Arguments are an output folder, chromium
 // or webkit, and optionally --control when serving the earlier checkout.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { appendFile, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [folder, engine] = process.argv.slice(2), base = process.argv.includes('--control');
@@ -15,6 +17,11 @@ const { control, exit, errors } = fixtureControl(child);
 const notes = { engine, base, openings: [], errors: [], hints: [] };
 const key = 'aim-next.startup-prefetch.v1';
 let browser, facts;
+
+function chunks(graph) {
+  const files = Object.keys(graph.imports).filter(key => /^\/startup-app(?:-[^/]+)?\.mjs$/.test(key));
+  return files.length ? files.map(key => key.slice(1)) : ['startup-app.mjs'];
+}
 
 async function stored(page, action, label, expected = null) {
   const response = page.waitForResponse(reply => {
@@ -33,18 +40,23 @@ async function stored(page, action, label, expected = null) {
   assert.ok(saved, label + ' stored');
   assert.deepEqual(saved.startup, posted.startup);
   assert.equal(saved.opening, 'cold');
-  const raw = await page.evaluate(build => {
-    const dir = location.origin + '/b/' + build + '/';
-    const urls = Array.from(document.head.querySelectorAll('script[type="module"][src], link[rel="modulepreload"][href]'),
-      node => node.src || node.href).filter(url => url.startsWith(dir));
+  const graph = await page.evaluate(pageGraph);
+  assert.equal(graph.build, saved.build);
+  const raw = await page.evaluate(({ imports }) => {
+    const names = new Map(Object.entries(imports).filter(([key]) => !key.startsWith('/c/'))
+      .map(([key, path]) => [path, key.slice(1)]));
     const dependencies = {};
-    for (const url of urls) {
+    for (const node of document.head.querySelectorAll('script[type="module"][src], link[rel="modulepreload"][href]')) {
+      const url = node.src || node.href;
+      const path = new URL(url).pathname;
+      const name = names.get(path) ?? (path.startsWith(imports['/']) ? path.slice(imports['/'].length) : null);
+      if (!name) throw Error('Unexpected startup URL ' + path);
       const item = performance.getEntriesByName(url, 'resource')[0];
-      dependencies[url.slice(dir.length)] = { transfer_bytes: item?.transferSize ?? null,
+      dependencies[name] = { transfer_bytes: item?.transferSize ?? null,
         encoded_bytes: item?.encodedBodySize ?? null, response_end_ms: item?.responseEnd ?? null };
     }
     return dependencies;
-  }, saved.build);
+  }, graph);
   notes.openings.push({ label, build: saved.build, startup: saved.startup, raw, id: saved.id });
   console.log(label, saved.build, JSON.stringify(saved.startup ?? null));
   if (base) return assert.ok(!('startup' in saved));
@@ -52,7 +64,12 @@ async function stored(page, action, label, expected = null) {
   assert.equal(startup.build, saved.build);
   assert.equal(startup.prefetch, expected, label);
   assert.deepEqual(startup.app, raw['app.mjs']);
-  assert.deepEqual(startup.startup_app, raw['startup-app.mjs']);
+  const parts = chunks(graph).map(name => raw[name]);
+  for (const field of ['transfer_bytes', 'encoded_bytes', 'response_end_ms']) {
+    const values = parts.map(part => part[field]);
+    const combined = field === 'response_end_ms' ? Math.max(...values) : values.reduce((a, b) => a + b, 0);
+    assert.equal(startup.startup_app[field], values.includes(null) ? null : combined, field);
+  }
   const ends = Object.values(raw).map(entry => entry.response_end_ms);
   assert.equal(startup.dependencies_end_ms, ends.includes(null) ? null : Math.max(...ends));
   if (label === 'cold') for (const part of [startup.app, startup.startup_app]) {
@@ -70,16 +87,19 @@ async function changeBuild(page, reload) {
   facts.token = next.token;
   const { build } = await (await fetch(facts.origin + '/api/build')).json();
   assert.notEqual(from, build);
+  const graph = await servedGraph(facts.origin);
+  assert.equal(graph.build, build);
   const hints = await page.evaluate(async ({ build, reload }) => {
+    const before = new Set(document.head.querySelectorAll('link[rel=modulepreload]'));
     testShell.confirmBuild(build);
     await testShell.prefetchBuild(build);
     if (reload) testShell.page.updated(() => testShell.leave());
-    return Array.from(document.head.querySelectorAll('link[rel=modulepreload]'), e => new URL(e.href).pathname)
-      .filter(path => path.startsWith('/b/' + build + '/'));
+    return [...document.head.querySelectorAll('link[rel=modulepreload]')]
+      .filter(node => !before.has(node)).map(node => new URL(node.href).pathname);
   }, { build, reload });
   notes.hints.push(hints);
-  for (const file of ['app.mjs', 'startup-app.mjs'])
-    assert.equal(hints.filter(path => path.endsWith('/' + file)).length, 1);
+  for (const file of ['app.mjs', ...chunks(graph)])
+    assert.equal(hints.filter(path => path === assetPath(graph, file)).length, 1, file);
   if (reload) {
     await page.locator('.connection-dot').click();
     await stored(page, () => page.getByRole('button', { name: 'Reload', exact: true }).click(), 'Reload', 'completed');
@@ -95,7 +115,13 @@ async function changeBuild(page, reload) {
 
 try {
   await cp('web', alternate, { recursive: true });
-  await appendFile(resolve(alternate, 'aim.css'), '\n/* New immutable build for the navigation check. */\n');
+  // Mutate exactly one served facade without invalidating the archive's
+  // source digest. Other module bytes, including every chunk, stay identical.
+  const archive = resolve(alternate, 'startup-modules.json.gz');
+  const packed = JSON.parse(gunzipSync(await readFile(archive)));
+  assert.ok(packed.files['app.mjs']);
+  packed.files['app.mjs'] += '\n// One changed entry module.\n';
+  await writeFile(archive, gzipSync(JSON.stringify(packed)));
   facts = await control({ method: 'ready' });
   await control({ method: 'navigation_topics', topics: [
     { id: 'here2123', title: 'Start here' }, { id: 'away2123', title: 'Visit next' },
@@ -111,16 +137,38 @@ try {
   const page = await context.newPage();
   const url = facts.origin + '/?topic=here2123';
   await stored(page, () => page.goto(url), 'cold');
+  if (!base) {
+    // No prefetch in this trial. Open a new document using the same HTTP cache.
+    const before = await page.evaluate(pageGraph);
+    await control({ method: 'server_stop' });
+    const next = await control({ method: 'server_start', web: alternate });
+    assert.equal(next.origin, facts.origin);
+    facts.token = next.token;
+    const trial = await context.newPage();
+    await stored(trial, () => trial.goto(url), 'one changed module');
+    const after = await trial.evaluate(pageGraph);
+    assert.notEqual(before.build, after.build);
+    const { startup, raw } = notes.openings.at(-1);
+    assert.ok(startup.app.transfer_bytes > 0);
+    assert.equal(startup.startup_app.transfer_bytes, 0);
+    for (const [name, resource] of Object.entries(raw)) {
+      assert.equal(assetPath(before, name) !== assetPath(after, name), name === 'app.mjs', name);
+      if (name !== 'app.mjs') assert.equal(resource.transfer_bytes, 0, name);
+    }
+    await trial.close();
+    await page.bringToFront();
+    await control({ method: 'server_stop' });
+    facts.token = (await control({ method: 'server_start' })).token;
+  }
   await changeBuild(page, true);
   await stored(page, () => page.reload(), 'repeat');
   const other = await context.newPage();
   await stored(other, () => other.goto(url), 'second tab');
   await other.close();
   await page.bringToFront();
-  await page.evaluate(k => {
-    const build = document.querySelector('script[type=module][src]').src.split('/b/')[1].split('/')[0];
+  await page.evaluate(([k, build]) => {
     sessionStorage.setItem(k, JSON.stringify({ build, from: navigation.currentEntry.id, at: Date.now(), status: 'completed' }));
-  }, key);
+  }, [key, (await page.evaluate(pageGraph)).build]);
   const [copy] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.open('about:blank'); })]);
   await stored(copy, () => copy.goto(url), 'opener copy');
   assert.equal(await copy.evaluate(() => window.copiedReceipt), true);
@@ -129,22 +177,22 @@ try {
   // A restored source can still contain an observation the destination never read.
   await stored(page, () => page.reload(), 'unconsumed');
   assert.equal(await page.evaluate(() => window.copiedReceipt), base);
-  await page.evaluate(k => {
-    const build = document.querySelector('script[type=module][src]').src.split('/b/')[1].split('/')[0];
+  await page.evaluate(([k, build]) => {
     // Seed after the real departure handler so the incoming reader sees a stale record.
     window.addEventListener('pagehide', () => {
       sessionStorage.setItem(k, JSON.stringify({ build, from: navigation.currentEntry.id,
         at: Date.now() - 61000, status: 'completed' }));
     }, { once: true });
-  }, key);
+  }, [key, (await page.evaluate(pageGraph)).build]);
   await stored(page, () => page.reload(), 'stale');
   assert.equal(await page.evaluate(() => window.copiedReceipt), true);
   await changeBuild(page, false);
   await stored(page, () => page.reload(), 'repeat after topic click');
-  await page.addInitScript(() => {
+  const graph = await page.evaluate(pageGraph);
+  await page.addInitScript(missing => {
     const get = performance.getEntriesByName.bind(performance);
-    performance.getEntriesByName = (url, type) => url.endsWith('/startup-app.mjs') ? [] : get(url, type);
-  });
+    performance.getEntriesByName = (url, type) => url === location.origin + missing ? [] : get(url, type);
+  }, assetPath(graph, chunks(graph)[0]));
   await stored(page, () => page.reload(), 'unavailable');
   if (!base) {
     assert.ok(notes.openings.some(row => row.startup.app.transfer_bytes === 0));

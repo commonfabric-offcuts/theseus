@@ -1,3 +1,4 @@
+import { assetPath, pageGraph, modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -35,7 +36,7 @@ try {
   });
   let release;
   const held = new Promise(resolve => { release = resolve; });
-  const wikiModule = '**/wiki-page-frame.mjs';
+  const wikiModule = modulePattern('wiki-page-frame.mjs');
   await page.route(wikiModule, async route => {
     await held;
     await route.continue();
@@ -86,7 +87,7 @@ try {
   await knowledge.click();
   await wiki.click();
   await rail.getByRole('link', { name: projectName + ' New ✓ done' }).waitFor();
-  const frameRequests = resources.filter(path => path.endsWith('/wiki-page-frame.mjs'));
+  const frameRequests = resources.filter(path => modulePattern('wiki-page-frame.mjs').test(path));
   const modulePath = frameRequests[0];
   assert.ok(modulePath);
   if (engine === 'webkit') {
@@ -97,7 +98,7 @@ try {
   }
   assert.equal(reads.filter(read => read === 'knowledge_wiki_contents').length, 1);
   assert.equal(await frame.count(), 1);
-  assert.ok(resources.includes(modulePath.replace(/\.mjs$/, '.css')));
+  assert.ok(resources.includes(assetPath(await page.evaluate(pageGraph), 'wiki-page-frame.css')));
   assert.equal(await frame.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(23, 29, 32)');
   assert.equal(await things.isVisible(), false);
   const wikiRail = await page.locator('#rail').boundingBox();
