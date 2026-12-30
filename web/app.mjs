@@ -15845,7 +15845,8 @@ async function openDestination(target, title, from = null, writtenQuery = false,
     // A Reader preview still loading its editor keeps the ordinary lookup.
     const authored = writtenQuery && !reader?.pendingSource && movesInPlace(topicNavigation?.current, target) &&
       (Object.keys(target).length === 2 || target.message) && openingTopic(target) && target.id !== topic?.id;
-    const timing = authored || target.kind === 'topic' && target.page && !target.revision ? new TopicOpeningTiming('switch') : null;
+    const timing = authored || target.kind === 'topic' && target.page && !target.revision
+      ? new TopicOpeningTiming('switch', { visibility: shell.openingVisibility }) : null;
     const binding = bindingOf(bootstrap), token = api.token;
     const resolve = async (confirmOpening, wanted = () => true, signal) => {
       const current = () => !retired && landing === landingSerial && wanted();
@@ -19372,7 +19373,7 @@ function begin(starting = start) {
   return thisRun.started = Promise.resolve().then(starting).then(() => true, error => {
     if (shell.skipSupersededTopic(thisRun, shell.begun) || retired || shell.peopleFenced) return false;
     reportFailedOpening(api?.openingTiming, api, bootstrap, error,
-      () => !retired && !shell.peopleFenced && shell.page === thisRun);
+      () => !retired && !shell.peopleFenced && shell.page === thisRun, shell);
     if (thisRun.refusedOpening && thisRun.refusedOpening === error && shell.returnFromRefusedTopic(thisRun, error)) return false;
     if (shell.begun?.kind === 'topic' && readFailure(error).kind === 'forbidden') {
       shell.failed(thisRun);
