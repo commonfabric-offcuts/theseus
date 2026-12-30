@@ -53,12 +53,14 @@ test('2047 left topic title, dot, Ask and Return use the painted wait, then unre
 
 function stars(t) {
   const f = fixture(undefined, { activeAskFor }), row = outline1163(t), reads = [], moves = [];
+  Object.assign(f.fresh, { dirty: new Map(), hasUnclassifiedContent: () => false });
   row.state.id = 't1';
   row.subject.outline.loadedTopic = () => ({ wait_counts: { questions: 1, to_accept: 0 } });
   const data = {
     topic_dossier_counts: { topic_id: 't1', counts: { open: 2, archived: 0, first_ask_id: 'foreign',
       waiting_roots: [{ root_id: 'other', answers: { asks: [['foreign', 1]] } },
         { root_id: 'root', answers: { asks: [['mine', 1]] } }] } },
+    dossier_oldest_unread: { topic_id: 't1', root_id: 'root', oldest_unread: null },
     topic_messages: { items: ['root', 'latest'].map((id, seq) => ({
       id, seq: seq + 1, topic_id: 't1', stack_position: { root_id: 'root' } })) },
   };
@@ -88,7 +90,6 @@ function residentStar(t) {
   const subject = stars(t), { f, data, app } = subject;
   f.views.messages.set('root', data.topic_messages.items[0]);
   f.views.dossierPaging = { topicId: 't1', replies: new Map([['root', null]]) };
-  f.fresh.dirty = new Map();
   // The native jumps separately exercise the real painted-root check.
   f.runObservation("drawnStarredRoot = id => id === 'root' && freshness.enabled");
   const target = { kind: 'topic', id: 't1', message: 'root', land: 'dossier', drawnStarredDossier: () => true,
@@ -115,12 +116,43 @@ test('2047 complete resident stars use the newest sequence in their dossier twic
   ]);
 });
 
+test('2047 a live change revokes a painted zero Ask count and an old unread destination', async t => {
+  const { f, row, app, reads, data, press, paint } = stars(t);
+  row.subject.outline.loadedTopic = () => ({ wait_counts: { questions: 0 } });
+  f.fresh.hasUnclassifiedContent = () => true;
+  paint(0);
+  await press('.ol-dossier-words');
+  paint(1);
+  await press('.unread-count');
+  assert.deepEqual(reads.splice(0).map(([name]) => name), ['topic_dossier_counts', 'topic_dossier_counts']);
+  data.topic_dossier_counts.counts.waiting_roots.pop();
+  data.dossier_oldest_unread.oldest_unread = { id: 'new-unread', seq: 3 };
+  await press(null, 0);
+  assert.deepEqual(reads.splice(0), [
+    ['topic_dossier_counts', { topic_id: 't1' }],
+    ['dossier_oldest_unread', { topic_id: 't1', root_id: 'root' }],
+  ]);
+  f.fresh.hasUnclassifiedContent = () => false;
+  row.state.stale = true;
+  data.dossier_oldest_unread.oldest_unread = null;
+  await press('.unread-count');
+  data.topic_messages.items.pop();
+  await press('.ol-dossier-words');
+  assert.deepEqual(structuredClone(app.log), [
+    ['mine', 'root'], ['mine', 'root'], ['new-unread', 'root'], ['latest', 'root'], ['root', 'dossier'],
+  ]);
+});
+
 test('2047 incomplete or stale stars confirm the tail and a later gesture cancels that read', async t => {
   const { f, app, target, reads, data, jump } = residentStar(t);
   const paging = f.views.dossierPaging;
-  const confirm = async () => {
+  data.topic_dossier_counts.counts.waiting_roots.pop();
+  const confirm = async (pending = false) => {
     await jump();
-    assert.deepEqual(reads.splice(0), [['topic_messages', { topic_id: 't1', dossier_id: 'root', limit: 2 }]]);
+    const expected = [['topic_messages', { topic_id: 't1', dossier_id: 'root', limit: 2 }]];
+    if (pending) expected.unshift(['topic_dossier_counts', { topic_id: 't1' }],
+      ['dossier_oldest_unread', { topic_id: 't1', root_id: 'root' }]);
+    assert.deepEqual(reads.splice(0), expected);
     assert.deepEqual(structuredClone(app.log.splice(0)), [['latest', 'root']]);
   };
   paging.replies.delete('root');
@@ -137,9 +169,9 @@ test('2047 incomplete or stale stars confirm the tail and a later gesture cancel
   f.fresh.enabled = false;
   await confirm();
   f.fresh.enabled = true;
-  for (const key of ['messages', 'removal:reply', 'withdrawal:reply', 'whisper:reply']) {
+  for (const key of ['topic', 'acts', 'messages', 'dossier_move', 'removal:reply', 'withdrawal:reply', 'whisper:reply']) {
     f.fresh.dirty.set(key, {});
-    await confirm();
+    await confirm(true);
     f.fresh.dirty.clear();
   }
   target.drawnStarredDossier = () => false;

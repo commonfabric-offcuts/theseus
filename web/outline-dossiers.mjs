@@ -721,7 +721,7 @@ export class OutlineDossiers {
           const target = link.unreadTarget ?? link.pageTarget;
           const parent = this.outline.loadedTopic?.(state.parent);
           const checkWait = parent?.wait_counts?.questions !== 0;
-          if (!checkWait && link.unreadTarget) return this.outline.open(target, link.starTitle);
+          const stale = Boolean(state.stale || state.busy || state.error);
           const handles = this.outline.handles, epoch = this.epoch;
           // The shell may hold a navigation while it changes runs. Only
           // this run’s still-current outline row can authorize a local landing.
@@ -731,7 +731,7 @@ export class OutlineDossiers {
           // stay out of history, copied links and the cloned cross-topic route.
           const current = () => epoch === this.epoch && state.links.get(id) === link &&
             link.unreadTarget?.message === (target.land === true ? target.message : undefined);
-          const landing = Object.defineProperty({ ...target }, 'starredDossier', { value: { root: id, checkWait, current } });
+          const landing = Object.defineProperty({ ...target }, 'starredDossier', { value: { root: id, checkWait, stale, current } });
           if (useDrawn()) Object.defineProperty(landing, 'drawnStarredDossier', { value: useDrawn });
           return this.outline.open(landing, link.starTitle);
         };

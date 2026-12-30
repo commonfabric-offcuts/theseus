@@ -58,9 +58,13 @@ opens the reader's waiting Ask in that dossier, then the oldest unread
 message if no Ask waits, then the newest visible message if all are read.
 The root still identifies the dossier for copied links and new windows.
 The page checks the reader's waits on demand when the parent topic can
-have open questions. A current, fully loaded dossier on the page uses the
-highest message sequence in that dossier. A partial, stale or absent dossier
-requests just the root and newest reply with `topic_messages`. Core follows indexed reply and join
+have open questions. While the star refreshes or a live change to the
+open topic is pending, the page checks for a waiting Ask again, even
+when the row shows none. If none waits, `dossier_oldest_unread` confirms
+the current unread destination before the page chooses the newest message.
+A current, fully loaded dossier on the page uses its highest message
+sequence. A partial, stale or absent dossier requests the root and newest
+reply with `topic_messages`. Core follows indexed reply and join
 links within the dossier. The feed retains its separate topic paging ranges.
 A filled marker names a starred dossier when a reply carries the star, and
 the first message's toggle keeps its own meaning. The dossier is revealed

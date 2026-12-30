@@ -185,7 +185,32 @@ try {
       if (!before && !phone && choice === 'latest') {
         // An assigned shortcut dispatches the row's click during keydown.
         // Exercise an actual remote wait, then five same-topic landings.
+        // The shortcut test measures a settled rail, as the release probe
+        // does. A visible card can precede the end of the star refresh.
+        await page.addInitScript(() => {
+          const send = window.fetch;
+          const rail = window.railReads = { pending: 0, last: performance.now() };
+          window.fetch = async (url, init) => {
+            const name = typeof init?.body === 'string' && String(url).endsWith('/api/view') &&
+              JSON.parse(init.body).name;
+            if (!['stars', 'memory_stars', 'outline_star_pages', 'changes'].includes(name)) return send(url, init);
+            rail.pending++;
+            try {
+              if (name === 'changes' && rail.hold) {
+                const { args } = JSON.parse(init.body);
+                if ((args.windows ?? [args]).some(({ scope }) => scope?.kind === 'topic' && scope.id === rail.hold)) {
+                  rail.gate ??= new Promise(resolve => { rail.release = resolve; });
+                  await rail.gate;
+                }
+              }
+              return await send(url, init);
+            } finally { rail.pending--; rail.last = performance.now(); }
+          };
+        });
+        const settled = () => page.waitForFunction(() => document.body.dataset.ready === 'true' &&
+          !window.railReads.pending && performance.now() - window.railReads.last >= 350);
         await visit('t1');
+        await settled();
         await star.click({ button: 'right' });
         await page.getByRole('menuitemradio', { name: 'Option+2', exact: true }).click();
         await page.locator('.rail-hotkey-row').waitFor({ state: 'hidden' });
@@ -199,6 +224,7 @@ try {
         await Promise.all([lookup(), shortcut()]);
         await landed(newest);
         report.remote = await destination();
+        await settled();
         report.resident = [];
         for (const key of [true, false, true, false, true]) {
           await star.focus();
@@ -213,31 +239,22 @@ try {
         }
         // Hold the change read after a live announcement. The drawn root
         // still looks complete, but it can no longer prove the newest reply.
-        const pending = request => {
-          if (!request.url().endsWith('/api/view')) return false;
-          const { name, args } = request.postDataJSON();
-          return name === 'changes' && args.scope.kind === 'topic' && args.scope.id === id;
-        };
-        let release;
-        const gate = new Promise(resolve => { release = resolve; });
-        const hold = async route => {
-          if (pending(route.request())) await gate;
-          await route.continue();
-        };
-        await page.route('**/api/view', hold);
+        await page.evaluate(id => { window.railReads.hold = id; }, id);
         let added;
         try {
-          const announced = page.waitForRequest(pending);
           const reply = await commit({ method: 'agent_message', sender: agent, topic_id: id, read: true,
             whole_topic: true, body: 'A later reply', post_args: { reply_to: root, reply_without_quote: 'The entire plan.' } });
           added = reply.message_id;
-          await announced;
+          await page.waitForFunction(() => !!window.railReads.release);
           assert.equal(await page.locator('#messages [data-id="' + added + '"]').count(), 0);
           const [read] = await Promise.all([lookup(), shortcut()]);
           report.stale = { added, read: read.postDataJSON().args };
         } finally {
-          release();
-          await page.unroute('**/api/view', hold);
+          await page.evaluate(() => {
+            const rail = window.railReads;
+            rail.hold = null;
+            rail.release?.();
+          });
         }
         await landed(added);
         report.stale.destination = await destination();

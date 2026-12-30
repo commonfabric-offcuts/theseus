@@ -7379,12 +7379,14 @@ function readerAside() {
   const item = readerFeedItem();
   return item && views.messages.has(item.id) ? stackFeed.asideOffer(item.id) : null;
 }
+function dossierContentPending() {
+  return freshness && (freshness.stopped || freshness.disposed || freshness.failures ||
+    freshness.hasUnclassifiedContent() || [...freshness.dirty.keys()].some(key =>
+      ['availability', 'topic', 'messages', 'acts', 'dossier_move'].includes(key) ||
+      /^(whisper|removal|withdrawal):/.test(key)));
+}
 function currentDossierActionCount(position) {
-  if (!position.below || authorityReviewPending() ||
-      freshness && (freshness.stopped || freshness.disposed || freshness.failures ||
-      freshness.hasUnclassifiedContent() || [...freshness.dirty.keys()].some(key =>
-        ['availability', 'topic', 'messages', 'acts', 'dossier_move'].includes(key) ||
-        /^(whisper|removal|withdrawal):/.test(key)))) return null;
+  if (!position.below || authorityReviewPending() || dossierContentPending()) return null;
   return views?.confirmedArchiveCount(position) ?? null;
 }
 function refreshArchiveCounts() {
@@ -15518,8 +15520,7 @@ function isDossierLanding(target) {
 function residentStarredMessage(target, root) {
   const paging = views?.dossierPaging;
   if (target.id !== topic?.id || paging?.topicId !== target.id || paging.hasEvicted ||
-      paging.replies.get(root) !== null || !target.drawnStarredDossier?.() || !drawnStarredRoot(root) ||
-      [...freshness.dirty.keys()].some(key => key === 'messages' || /^(whisper|removal|withdrawal):/.test(key)))
+      paging.replies.get(root) !== null || !target.drawnStarredDossier?.() || !drawnStarredRoot(root))
     return null;
   let newest = views.messages.get(root);
   for (const item of views.messages.values()) {
@@ -15536,7 +15537,10 @@ async function starredRailTarget(target, current) {
   const { root, checkWait } = target.starredDossier, topic_id = target.id;
   const read = async (name, args) => checkedView(await api.view(name, { topic_id, ...args }), bootstrap.instance_id);
   const card = message => ({ kind: 'topic', id: topic_id, message, land: true, starRoot: root });
-  if (checkWait) {
+  // A live announcement can invalidate both the zero Ask count and the
+  // painted unread target before the rail or the feed has caught up.
+  const pending = target.starredDossier.stale || (topic_id === topic?.id && dossierContentPending());
+  if (checkWait || pending) {
     const counts = validDossierCounts(await read('topic_dossier_counts'), topic_id);
     if (!current()) return null;
     const wait = counts.waiting_roots?.find(row => row.root_id === root);
@@ -15563,8 +15567,15 @@ async function starredRailTarget(target, current) {
       }
     }
   }
-  if (target.land === true) return target;
-  const resident = residentStarredMessage(target, root);
+  if (pending) {
+    const unread = await readDossierUnread(topic_id, root, current);
+    if (!current()) return null;
+    if (unread) return card(unread.id);
+    // The painted unread may have been cleared. A lone root must still
+    // open as a dossier, never as the old unread address.
+    target = { kind: 'topic', id: topic_id, message: root, land: 'dossier' };
+  } else if (target.land === true) return target;
+  const resident = pending ? null : residentStarredMessage(target, root);
   if (resident) return resident === root ? target : card(resident);
   // A dossier page always includes the root, then its newest replies.
   // Core returns the selected messages in ascending sequence order.
