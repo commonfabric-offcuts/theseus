@@ -162,28 +162,34 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
   const agentName = agentDraft + ' input[aria-label="Agent name"]';
   const createButton = agentDraft + ' button[type=submit].agent-creation-submit:enabled';
   const hasFocus = (p, selector) => p.evaluate(`document.activeElement.matches(${JSON.stringify(selector)})`);
+  // A hidden control may have a box but drop out of measureCreation.
+  const drawn = (p, selector) => quiet(p, `(e => {
+    if (!e?.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+    const { width, height } = e.getBoundingClientRect();
+    return width > 0 && height > 0;
+  })(document.querySelector(${JSON.stringify(selector)}))`);
   const checkOutcome = async (p, workspace) => {
-    await until(() => visible(p, `${agentDraft} [data-outcome="${workspace}"][aria-pressed=true]`), 'the outcome is selected');
+    await until(() => drawn(p, `${agentDraft} [data-outcome="${workspace}"][aria-pressed=true]`), 'the outcome is selected');
     assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('[data-agent-draft] [data-outcome][aria-pressed=true]')]
       .map(e => e.dataset.outcome)`), [workspace]);
     await until(() => hasFocus(p, agentName), 'the draft focuses the name');
   };
   const openFromOutcome = async (p, workspace, hit = press) => {
     const { conversation } = await view('conversation', { workspace_id: workspace });
-    await until(() => visible(p, outcomeAdd + '[aria-expanded=false]'), 'the owner can add to this team');
+    await until(() => drawn(p, outcomeAdd + '[aria-expanded=false]'), 'the owner can add to this team');
     assert.equal(await text(p, outcomeAdd), '+ Add');
     await hit(p, outcomeAdd);
-    await until(() => visible(p, newChoice), 'New agent is offered');
-    assert.ok(await visible(p, outcomeAdd + '[aria-expanded=true]'));
+    await until(() => drawn(p, newChoice), 'New agent is offered');
+    assert.ok(await drawn(p, outcomeAdd + '[aria-expanded=true]'));
     assert.deepEqual(await p.evaluate(`[...document.querySelectorAll(${JSON.stringify(newChoice)})].map(e => e.textContent)`), ['+ New agent']);
     await hit(p, newChoice);
     await checkOutcome(p, workspace);
     assert.equal(await p.evaluate('location.search'), '?' + new URLSearchParams({ topic: conversation.topic_id, view: 'agents' }));
   };
   const checkOpener = async (p, where) => {
-    assert.ok(await visible(p, newAgent), where);
+    assert.ok(await drawn(p, newAgent), where);
     assert.equal(await text(p, newAgent), '+ New agent', where);
-    assert.equal(await visible(p, agentDraft), false, where);
+    assert.equal(await drawn(p, agentDraft), false, where);
     assert.equal(invites(p).length, 0, where);
   };
   const createCodex = async (p, workspace, name, id, hit = press) => {
@@ -202,14 +208,14 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     await checkOutcome(p, workspace);
     const codex = agentDraft + ' button[data-program=codex]';
     await hit(p, codex);
-    await until(() => visible(p, codex + '[aria-pressed=true]'), 'the local Codex harness is selected');
+    await until(() => drawn(p, codex + '[aria-pressed=true]'), 'the local Codex harness is selected');
     await hit(p, agentName);
     await p.send('Input.insertText', { text: name });
-    await until(() => visible(p, createButton), 'Create is enabled');
+    await until(() => drawn(p, createButton), 'Create is enabled');
     const checkDraft = async where => {
-      assert.ok(await visible(p, `${agentDraft} [data-outcome="${workspace}"][aria-pressed=true]`), where);
+      assert.ok(await drawn(p, `${agentDraft} [data-outcome="${workspace}"][aria-pressed=true]`), where);
       assert.equal(await text(p, createButton), 'Create', where);
-      assert.ok(await visible(p, createButton) && await visible(p, agentName) && await visible(p, codex), where);
+      assert.ok(await drawn(p, createButton) && await drawn(p, agentName) && await drawn(p, codex), where);
       assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(agentName)}).value`), name, where);
       assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('[data-agent-draft] button[data-program]')]
         .map(e => [e.textContent, e.getAttribute('aria-pressed')])`),
@@ -234,7 +240,7 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     const copy = sign + ' > button';
     const status = scope + ' .agent-creation-state';
     const note = sign + ' > .agent-creation-note[role=status]';
-    await until(() => visible(p, prompt), 'the roster card shows its prompt');
+    await until(() => drawn(p, prompt), 'the roster card shows its prompt');
     await until(async () => await text(p, status) === 'Waiting for it to sign in…', 'setup is waiting for sign-in');
     assert.equal(p.calls.some(c => c.payload?.kind === 'workspace.hosted_seat_add'), false);
     assert.equal(invites(p).length, 1, 'Return sent exactly one invitation');
@@ -258,11 +264,11 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
       'First confirm your sign-in by running the command above with `sign-in` at the end.', 'Use native `watch --once`'];
     const checkPrompt = async where => {
       assert.equal(await p.evaluate(`document.querySelectorAll(${JSON.stringify(roster)}).length`), 1, where);
-      assert.ok(await visible(p, card + ' .agent-card-header button.pill-name'), where);
-      assert.ok(await visible(p, status), where);
+      assert.ok(await drawn(p, card + ' .agent-card-header button.pill-name'), where);
+      assert.ok(await drawn(p, status), where);
       assert.equal(await text(p, card + ' button.pill-name'), name, where);
       assert.equal(await text(p, status), 'Waiting for it to sign in…', where);
-      assert.ok(await visible(p, prompt) && await visible(p, copy), where);
+      assert.ok(await drawn(p, prompt) && await drawn(p, copy), where);
       assert.equal(await text(p, copy), 'Copy', where);
       assert.equal(await p.evaluate(`(field => field.readOnly && ${JSON.stringify(parts)}.every(part => field.value.includes(part)))
         (document.querySelector(${JSON.stringify(prompt)}))`), true, where);
@@ -294,7 +300,7 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
       }
       await fits(p, 'copied', { scope, check: async where => {
         await checkPrompt(where);
-        assert.ok(await visible(p, note), where);
+        assert.ok(await drawn(p, note), where);
         assert.equal(await text(p, note), 'Copied.', where);
       } });
     }
@@ -540,6 +546,9 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     assert.equal((await view('workspace', { workspace_id: workspace })).workspace.owner_id, facts.agent);
     assert.equal(await p.evaluate(`[...document.querySelectorAll('${outcomeAdd},${newChoice},.team-add-agent,${agentDraft}')]
       .some(e => e.getClientRects().length)`), false, 'a member has no visible invitation control');
+    // The closed picker would mask an unauthorised New agent choice.
+    assert.ok(await p.evaluate(`[...document.querySelectorAll(${JSON.stringify(newChoice)})].every(e => e.hidden)`),
+      'New agent must itself be hidden or absent for a member');
     assert.equal(invites(p).length, 0);
     await p.evaluate('window.inviteMemberPage = true');
     await shot(p, 'invite-member-only-1440');
