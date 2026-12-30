@@ -1727,11 +1727,15 @@ export async function editChecks({ check, until, view, control, facts, shot = as
           await moveTo(p, device, topic);
           await arrived(p, topic, ids.mine);
           await holdJournal(p);
-          onNext = !onNext;
-          const verifyReload = await watchUpdate(p, onNext ? next : null);
           const field = surface === 'reader' ? '#writing-body' : '#inline-writing-body';
-          if (surface === 'reader') await openReader(p, device, ids.theirs, 'An agent says');
-          else {
+          if (surface === 'reader') {
+            await openReader(p, device, ids.theirs, 'An agent says');
+            // The source can be visible while its editor is still loading.
+            // Back would cancel that preview before the person could type.
+            await until(() => p.evaluate(`document.querySelector('#reader').open &&
+              !document.querySelector('#reader-composer').inert && !document.querySelector('#writing-body').readOnly`),
+              `${width}: the Reader is ready for writing`);
+          } else {
             if (device === 'phone') {
               await press(p, device, '#things-open');
               await until(() => p.evaluate(`Boolean(document.querySelector('html[data-things-open] #things #new-message')?.getClientRects().length)`), 'the pencil is in Things');
@@ -1740,6 +1744,8 @@ export async function editChecks({ check, until, view, control, facts, shot = as
             await press(p, device, '#new-message');
             await until(() => p.evaluate(`document.querySelector('#new-message-sheet').open`), `${width}: New message opens`);
           }
+          onNext = !onNext;
+          const verifyReload = await watchUpdate(p, onNext ? next : null);
           const read = await holdBuildRead(p);
           await p.evaluate('history.back()');
           await read.out();
