@@ -137,17 +137,26 @@ async function scene(facts, width, look, colorScheme) {
       // point. Check the hit and let Playwright follow the moving card.
       phase = 'padding';
       const target = card(id);
-      const point = await page.waitForFunction(el => {
-        const box = el.querySelector('.chat-surface').getBoundingClientRect();
-        const x = box.left + 6, y = box.top + box.height / 2;
-        if (document.elementFromPoint(x, y) !== el) return false;
-        const row = el.getBoundingClientRect();
-        return { x: x - row.left - el.clientLeft, y: y - row.top - el.clientTop };
-      }, await target.elementHandle());
-      const position = await point.jsonValue();
+      // Chrome 159 blocks waitForFunction's eval under the page CSP.
+      const { position, start } = await target.evaluate(async el => {
+        const until = performance.now() + 5000;
+        do {
+          const box = el.querySelector('.chat-surface').getBoundingClientRect();
+          const x = box.left + 6, y = box.top + box.height / 2;
+          if (document.elementFromPoint(x, y) === el) {
+            const row = el.getBoundingClientRect();
+            return { position: { x: x - row.left - el.clientLeft, y: y - row.top - el.clientTop },
+              start: window.actions.length };
+          }
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        } while (performance.now() < until);
+        throw new Error('Bubble padding remained covered');
+      });
       if (phone) await target.tap({ position });
       else await target.click({ position });
-      const hit = await page.evaluate(() => window.actions.findLast(event => event[0] === 'click'));
+      const clicks = await page.evaluate(index => window.actions.slice(index).filter(event => event[0] === 'click'), start);
+      assert.equal(clicks.length, 1, 'one new click per padding press');
+      const [hit] = clicks;
       report.paddingHits.push(hit);
       assert.equal(hit[2], id, 'padding press reached the intended reply');
       assert.match(hit[1], /\bmessage-card\b/, 'padding press hit the card itself');
