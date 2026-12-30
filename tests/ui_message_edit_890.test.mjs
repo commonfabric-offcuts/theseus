@@ -135,6 +135,42 @@ test('2107 hover and focus anchor to the same top-right edge for either author, 
   assert.equal(menu.bar.style.top, '819px');
 });
 
+for (const view of ['cards', 'chat']) test('2141 protect the parent link in ' + view + ' without moving a clear bar', () => {
+  const { menu, card, doc } = fixture();
+  doc.documentElement = { clientWidth: 390, clientHeight: 844 };
+  menu.feedTop = () => 48;
+  menu.fitBar = () => 144;
+  menu.bar.offsetHeight = 48;
+  const box = { top: 240, bottom: 420, left: 20, right: 370, width: 350 };
+  card.getBoundingClientRect = () => box;
+  if (view === 'chat') {
+    card.dataset.chatBubble = 'peer';
+    card.style.removeProperty = () => {};
+  }
+  const echo = doc.createElement('button');
+  const rect = { top: 194, bottom: 238, left: 20, right: 370, width: 350 };
+  echo.getBoundingClientRect = () => rect;
+  card.previousElementSibling = echo;
+  card.dataset.replyEcho = '';
+  const top = () => {
+    MessageMenu.prototype.place.call(menu);
+    return parseFloat(menu.bar.style.top);
+  };
+  const normal = view === 'chat' ? 196 : 216;
+  echo.className = 'reply-echo-marker';
+  assert.equal(top(), normal, 'a condensed reference has no separate row');
+  echo.className = 'reply-echo';
+  assert.equal(top() + menu.bar.offsetHeight, rect.top);
+  assert.equal(menu.echoPath.echo, echo);
+  Object.assign(rect, { right: 110, width: 90 });
+  assert.equal(top(), normal, 'a short link outside the bar stays put');
+  assert.equal(menu.echoPath, null);
+  Object.assign(rect, { top: 80, bottom: 124, right: 370, width: 350 });
+  Object.assign(box, { top: 126, bottom: 306 });
+  assert.equal(top(), box.bottom - 4, 'no room above the link under the pinned header');
+  assert.equal(menu.echoPath, null);
+});
+
 test('2107 Chat reuses the thumb action and Fold, without leaking either button to touch or Cards', () => {
   const { menu, card, item, calls, doc } = fixture({ author: 'peer' });
   menu.foldMessage = message => calls.push(['fold', message.id]);

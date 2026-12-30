@@ -29,6 +29,9 @@ a passage. Keyboard focus keeps its outline.
 
 Hovering over a Chat bubble or focusing it with the keyboard places the
 message bar on its top right corner, on either side of the conversation.
+When the bar would cover the reply excerpt, it moves above the excerpt.
+The pointer can cross that link on its way to the bar without losing the
+selection. Clicking the link still takes you to the parent.
 If the pinned header leaves too little room above the bubble, the bar
 meets its bottom right corner instead. When neither edge fits, the bar
 stays in reach at the bottom of the window. The bubble keeps its width.

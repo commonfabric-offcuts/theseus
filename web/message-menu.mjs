@@ -261,9 +261,14 @@ export class MessageMenu {
       cardToolInput(false);
       if (focusedDossier(this.host, doc.activeElement)) return;
       const header = this.cardLayer?.contains(event.target) && event.target.closest?.('.message-window-header');
-      if (header && this.lit?.closest('.message-window') === header.closest('.message-window')) {
-        // The header lies on the way to a window-aligned bar. Moving across it
-        // clears the passage light without changing which message the bar acts on.
+      // A raised bar can be separated from its message by a window header
+      // or a reply excerpt and its margin. Keep the light across that gap.
+      const path = this.echoPath;
+      const crossing = path && !this.bar.hidden && path.echo.nextElementSibling === this.lit &&
+        (path.echo.contains(event.target) || event.target === path.echo.parentElement &&
+          event.clientY >= path.top && event.clientY <= path.bottom &&
+          event.clientX >= path.left && event.clientX <= path.right);
+      if (crossing || header && this.lit?.closest('.message-window') === header.closest('.message-window')) {
         this.passages.follow(null);
         return;
       }
@@ -855,6 +860,7 @@ export class MessageMenu {
       if (open?.anchor === this.buttons.pin) open.close(false);
     }
     this.lit = entry;
+    this.echoPath = null;
     this.passages.follow(entry);
     if (!entry) { this.bar.hidden = true; return; }
     this.host.dataset.lastMessage = entry.dataset.id;
@@ -1003,6 +1009,7 @@ export class MessageMenu {
   // (gone from the page, or folded away in its stack) has no box to sit
   // over: its light goes, so no bar is left over the stack's fold line.
   place() {
+    this.echoPath = null;
     if (preparedDossierOf(this.lit)) { this.light(null); return; }
     if (this.lit && !this.lit.getClientRects().length) { this.light(null); return; }
     if (this.bar.hidden || !this.lit) return;
@@ -1020,6 +1027,23 @@ export class MessageMenu {
     const panel = window?.getBoundingClientRect();
     const limit = Math.min(view - 2 * BAR_MARGIN, panel ? panel.width - 2 * WINDOW_BAR_INSET : bubble ? view : box.width);
     const width = this.fitBar(view, limit), height = this.bar.offsetHeight;
+    // The full parent link is a separate row immediately before the reply.
+    // Its words are generated content, so protect the whole painted button.
+    const clearEcho = (left, top, floor) => {
+      const echo = this.lit.previousElementSibling;
+      if (!echo?.classList.contains('reply-echo')) return top;
+      const rect = echo.getBoundingClientRect();
+      if (!rect.width || rect.right <= left || rect.left >= left + width ||
+          rect.bottom <= top || rect.top >= top + height) return top;
+      if (rect.top - height < floor) {
+        return Math.max(floor, rect.bottom, Math.min(box.bottom - 4, this.doc.documentElement.clientHeight - height - 4));
+      }
+      // WebKit can report integer pointer coordinates between fractional
+      // edges. Include the last pixel before the link in the crossing.
+      this.echoPath = { echo, top: Math.floor(rect.top) - 1, bottom: Math.ceil(box.top),
+        left: Math.min(box.left, left), right: Math.max(box.right, left + width) };
+      return rect.top - height;
+    };
     if (bubble && !panel) {
       const own = bubble === 'own';
       if (this.touchTools || (own && this.pressedBubble === this.lit)) {
@@ -1035,12 +1059,12 @@ export class MessageMenu {
       // Keep four pixels of overlap in the bubble padding for the pointer.
       // If the pinned header blocks the top edge, meet the bottom edge
       // instead. Clamping inside the bubble would put buttons over words.
-      const left = box.right - width;
+      const left = Math.max(BAR_MARGIN, Math.min(box.right - width, view - width - BAR_MARGIN));
       const above = box.top - height + 4;
       // A tall reply can span the viewport. Keep its tools in reach.
       const below = Math.min(box.bottom - 4, this.doc.documentElement.clientHeight - height - 4);
-      this.bar.style.left = Math.max(BAR_MARGIN, Math.min(left, view - width - BAR_MARGIN)) + 'px';
-      this.bar.style.top = (above >= feedTop + 4 ? above : below) + 'px';
+      this.bar.style.left = left + 'px';
+      this.bar.style.top = (above >= feedTop + 4 ? clearEcho(left, above, feedTop + 4) : below) + 'px';
       return;
     }
     if (panel) {
@@ -1089,6 +1113,7 @@ export class MessageMenu {
     // A wide toolbar can reach the header's center on a phone. Keep that
     // cue clear when the toolbar can still fit above it in the viewport.
     avoid(card.querySelector(':scope > .message-header-fold-glyph'), false);
+    top = clearEcho(left, top, topEdge);
     this.bar.style.left = `${left}px`;
     this.bar.style.top = `${top}px`;
   }
