@@ -68,6 +68,36 @@
    If deployment succeeded and publication failed, resume with
    `tools/landing/publish.sh ITEM ATTEMPT`.
 
+### Spacing local test runs
+
+Seats and the landing kit share three run slots. By default, they admit
+one new run every 25 seconds. Group source comparisons, the combined check
+and separately admitted bisect probes follow this rule. An existing run
+can continue. A waiting caller holds no slot or landing lock during the
+cooldown or while waiting for fewer runnable processes. A pending landing
+can drain active runs immediately. Service startup still requires a slot
+and waits for landings, but skips the test delays.
+
+The host operator can set `run-admission.json` in the shared lock directory
+(`~/.local/share/theseus/locks` by default, or `THESEUS_LOCK_DIR`). For example,
+
+```json
+{"spacing_ms": 25000, "max_runnable": 14}
+```
+
+Use an integer number of milliseconds. Zero disables spacing. The optional
+positive `max_runnable` limits processes whose `/bin/ps -A -o state=` begins
+with R, including the sampler. Omit it to skip sampling. A failed sample
+or invalid configuration stops the run before it takes a slot. Replace
+the file atomically so waiting callers see a complete policy. The
+`run-last-admission` file holds the shared clock and its lock. Leave it
+in place.
+
+After publication, refresh the landing kit’s `../lane_lock.py` between
+attempts and compare its SHA-256 with Live’s `tools/lane_lock.py`.
+Both copies must use the same lock directory. The kit records the helper
+in `INPUTS.json`. Review any changed inputs before recording a new manifest.
+
 ### Ordinary carries with an archive conflict
 
 When `web/startup-modules.json.gz` is the sole conflict, the carry tool
@@ -112,7 +142,7 @@ pinned bundler and bind the digest of the committed archive. A source
 conflict or mismatched packed contents stops the group. Prepare one release dossier for
 the group, one card per item, and a merge body with both Pipeline numbers.
 
-Run the group command directly.
+Run the group command directly with `--with-sources`. It takes its own slots.
 
 ```sh
 /usr/bin/python3 -I tools/landing/release_group.py compare FOLDER RECEIPTS --fallback-at-ms TIME --with-sources
@@ -127,8 +157,15 @@ and stops the group before the combined comparison. A failure that appears
 only in the combined tree keeps the two passing source receipts and the
 combined failure for those two items.
 
-When the individual comparisons were already recorded, `compare` without
-`--with-sources` checks only the group and runs through lane admission.
+When the individual comparisons were already recorded, run only the
+combined check. Without `--with-sources`, the caller must take the slot.
+Use the helper next to the same kit.
+
+```sh
+/usr/bin/python3 -I tools/lane_lock.py run --label "Group comparison" -- \
+  /usr/bin/python3 -I tools/landing/release_group.py compare FOLDER RECEIPTS --fallback-at-ms TIME
+```
+
 In either case the approved sources must still be current to record a group.
 The owner or coordinator selects the
 group on Next release. Run `tools/landing/release_group.py offer FOLDER` to

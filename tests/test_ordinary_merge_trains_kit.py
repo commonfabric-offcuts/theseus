@@ -1469,6 +1469,9 @@ class CompareAutoBisectTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             lock_dir = root / "locks"
+            lock_dir.mkdir()
+            # The fake probes exercise slot admission without a production cooldown.
+            (lock_dir / "run-admission.json").write_text('{"spacing_ms": 0}')
             item_specs = [
                 (101, {"web/p101.mjs": "export const p101 = 1;\n"}),
                 (102, {"web/p102.mjs": "export const p102 = 2;\n", "culprit-102.txt": "bad\n"}),
