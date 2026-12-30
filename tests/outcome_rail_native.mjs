@@ -1992,6 +1992,63 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     }
   });
 
+  // The outline width handle is next to the inert outline. Check native Tab as
+  // well as the page's arrow search, then use the same handle after dismissal.
+  for (const look of ['paper', 'black']) for (const [width, height] of [[900, 800], [390, 844]]) {
+    await check(`rail item 2153 Things keeps focus above the covered outline at ${width} in ${look}`, async () => {
+      const tag = `rail-things-focus-${width}-${look}`, mobile = width < 761;
+      const p = await page(tag, null, true, { url: facts.origin + '/?topic=t1', beforeNavigate: async q => {
+        await q.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+        if (mobile) await q.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+        await q.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+          window.savedRailPrefs = ['theseus-look', 'theseus-rail-width'].map(k => [k, localStorage.getItem(k)]);
+          localStorage.setItem('theseus-look', '${look}');
+          localStorage.setItem('theseus-rail-width', '280');
+        ` });
+      } });
+      await withPageCleanup(p, async () => {
+        try {
+          await until(() => p.evaluate("document.body?.dataset.ready === 'true' && !!document.querySelector('#messages [data-id]') && !!document.querySelector('.rail-resize')").catch(() => false), tag + ': topic ready');
+          assert.deepEqual(await p.evaluate('[innerWidth, document.documentElement.dataset.look]'), [width, look]);
+          await p.point('#things-open');
+          await until(() => p.evaluate(`document.documentElement.hasAttribute('data-things-open') &&
+            !document.querySelector('#things-backdrop').hidden && document.querySelector('#main').inert && document.querySelector('#rail').inert &&
+            getComputedStyle(document.querySelector('#things')).transform === 'none' &&
+            [...document.querySelectorAll('#things .things-sec')].some(s => s.checkVisibility())`), tag + ': Things covers the topic and outline');
+          const outside = [];
+          for (const key of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'Tab']) {
+            await p.evaluate('document.activeElement.blur()');
+            assert.equal(await keyedAt(p), 'body', key + ' starts with nothing focused');
+            await p.key(key);
+            const focus = await p.evaluate(`(() => {
+              const el = document.activeElement;
+              return { target: el.id || el.className || el.tagName, inside: !!el.closest('#things') && el.checkVisibility() &&
+                !el.closest('[inert]') && !document.querySelector('#things-backdrop').hidden };
+            })()`);
+            observations.push({ name: tag, key, ...focus });
+            if (!focus.inside) outside.push([key, focus.target]);
+          }
+          await shot(p, tag + '-open');
+          assert.deepEqual(outside, [], 'every key lands inside Things');
+          const focusHandle = () => p.evaluate("(handle => { handle.focus(); return document.activeElement === handle; })(document.querySelector('.rail-resize'))");
+          assert.equal(await focusHandle(), false, 'even explicit focus cannot reach the covered handle');
+          await p.key('Escape');
+          await until(() => p.evaluate("document.querySelector('#things-backdrop').hidden && !document.querySelector('#rail').inert && !document.querySelector('#main').inert"), tag + ': uncovered');
+          assert.equal(await focusHandle(), !mobile, 'only the uncovered desktop handle takes focus');
+          if (!mobile) {
+            for (const [key, expected] of [['ArrowRight', 296], ['ArrowLeft', 280]]) {
+              await p.key(key);
+              assert.deepEqual(await p.evaluate("[document.querySelector('#rail').getBoundingClientRect().width, localStorage.getItem('theseus-rail-width')]"), [expected, String(expected)], key + ' resizes and saves');
+            }
+          }
+          await shot(p, tag + '-closed');
+        } finally {
+          await p.evaluate('window.savedRailPrefs.forEach(([key, value]) => value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value))');
+        }
+      });
+    });
+  }
+
   await check('rail → and ← move between the outline, the messages and the right rail, each keeping its place; ↑ ↓ ⌘→ ⌘← work in the right rail; Return opens the Reader, whose reply the keys leave alone, and Escape gives the message back', async () => {
     await control({ method: 'navigation_topics', topics: [{ id: 'rail-kbd-p2', title: 'Panes second' }] });
     const p = await open('rail-kbd-panes', '/?topic=t1');
