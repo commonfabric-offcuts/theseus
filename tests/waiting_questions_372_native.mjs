@@ -211,15 +211,19 @@ export async function waitingQuestions372Checks({ check, page, until, control, v
         await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(row)})?.querySelector('.topic-state')?.title.includes(${JSON.stringify(body)})`),oid+': row has read the second question');
       } else {
         await until(() => p.evaluate(`document.querySelector(${JSON.stringify(row + badge)})?.innerText === '2 Asks'`), oid + ': row has both Asks');
+        // WebKit can report a different timeOrigin on successive reads of
+        // one document. Keep the document itself across the desktop cycle.
+        await p.evaluate('void (window.waiting372Document = document)');
       }
       await drawer();
       await openTopic(row, topicAsks[phone ? 0 : 1]);
       const topicCycle = [];
-      const pageOrigin = (await shown()).origin;
+      const pageOrigin = phone ? (await shown()).origin : null;
       for (let n = 0; n < 3; n++) {
         await drawer();
         topicCycle.push(await openTopic(row, topicAsks[(n+(phone?1:0)) % 2]));
-        assert.equal((await shown()).origin, pageOrigin, 'topic-row press stays on this document');
+        if (phone) assert.equal((await shown()).origin, pageOrigin, 'topic-row press stays on this document');
+        else assert.ok(await p.evaluate('window.waiting372Document === document'), 'Ask press stays on this document');
       }
       const expectedTopicCycle=(phone?[1,0,1]:[0,1,0]).map(index=>topicAsks[index].message_id);
       assert.deepEqual(topicCycle, expectedTopicCycle,'the desktop row remembers its earlier oldest-question press');
