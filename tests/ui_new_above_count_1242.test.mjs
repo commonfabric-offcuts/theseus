@@ -38,7 +38,7 @@ function fixture(stackFeed = null) {
     window.scrollY = top;
     scrolls++;
   } };
-  const ports = { stackFeed, preparedDossierOf, desktopTopicBar, feedViewportTop: () => 48, messageWindows: null, singleDossier: null, arrivalsForFeed: new Set(), window, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
+  const ports = { desktopChatReply: null, stackFeed, preparedDossierOf, desktopTopicBar, feedViewportTop: () => 48, messageWindows: null, singleDossier: null, arrivalsForFeed: new Set(), window, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
     authorityReviewPending: () => flags.authority, topic: { id: 'topic' }, topicAgents: null, bootstrap: { actor: 'viewer' },
     cardIn: entry => entry, drawnRevision: () => 1, revisionOf: () => 1,
     views: { messages: records, runOf: () => 0, sighted() {} }, seenRanges, halfShown, atMiddle, unreadLandingBusy: false, readThrough: { seen: (...args) => { reports.push(args); return Promise.resolve(null); } }, registry: {}, laidOut: true, review: { open: false }, messageEntries: entries, anchorHold: null,
@@ -257,7 +257,7 @@ test('1242 stale, hidden and unavailable observer events retain current offers',
 // Use the real noteRead guard, with its post-guard work returning at the
 // existing unloaded-layout fence; no fake counter stands in for eligibility.
 test('1242 observer and actual read owner share refusal eligibility', () => {
-  for (const fault of ['unfocused', 'inert', 'review', 'hidden-feed', 'landing', 'no-read-owner']) {
+  for (const fault of ['unfocused', 'inert', 'review', 'hidden-feed', 'landing', 'no-read-owner', 'isolated-reply']) {
     const f = fixture(), arrival = f.add('guarded'); f.api.paintNewAbove();
     if (fault === 'unfocused') f.flags.unfocused = true;
     if (fault === 'inert') f.main.inert = true;
@@ -265,12 +265,14 @@ test('1242 observer and actual read owner share refusal eligibility', () => {
     if (fault === 'hidden-feed') f.list.hidden = true;
     if (fault === 'landing') f.api.landing(true);
     if (fault === 'no-read-owner') f.api.reading(null);
-    const notePorts = { stackFeed: null, retired: false, readingStopped: false, unreadLandingBusy: fault === 'landing', $: id => ({main:f.main,messages:f.list})[id],
-      readThrough: fault === 'no-read-owner' ? null : {}, topic: {id:'topic'}, topicUnavailable: false,
+    let pinReads = 0;
+    const notePorts = { desktopChatReply: fault === 'isolated-reply' ? {} : null, stackFeed: null, retired: false, readingStopped: false, unreadLandingBusy: fault === 'landing', $: id => ({main:f.main,messages:f.list})[id],
+      readThrough: fault === 'no-read-owner' ? null : { pinsShown: () => { pinReads++; } }, topic: {id:'topic'}, topicUnavailable: false,
       authorityReviewPending: () => false, review: {open:fault === 'review'}, document:f.doc,
       registry:{}, laidOut:false, sightNewArrivals() {} };
     const read = new Function(...Object.keys(notePorts), eligibilityCode + readCode + ';return noteRead;')(...Object.values(notePorts));
     assert.doesNotThrow(read, 'actual read owner refuses this context before reading');
+    assert.equal(pinReads, 0, fault);
     const shown = new Set();
     f.api.cardsSeen(shown, e => e.isIntersecting)([{target:arrival,isIntersecting:true}]);
     assert.equal(shown.has(Number(arrival.dataset.seq)),true,'visibility state still updates');
