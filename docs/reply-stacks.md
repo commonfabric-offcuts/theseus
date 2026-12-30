@@ -11,9 +11,18 @@ and the one layer that decides how a stack looks.
 docs/topic-reading.md says how a card reads inside a stack, and
 docs/interaction.md has the keys.
 
+Chat shows a centred time above a reply sent at least an hour after the
+previous visible reply. The opening card, hidden replies and the Earlier
+control do not count. A time break starts a new sender run and sits above
+any reply pointer. The first visible reply has no time break.
+
 In Chat, your own replies and their editor use the same black background
 and light text as your cards. Your direct messages stay green.
-Your own Chat replies have no face or name. The first bubble in each
+Replies that stay as cards in Chat line up with the bubbles. Each other
+sender’s card has their initials beside it. Your cards sit on the right
+without a face. Each card ends the preceding run of bubbles. Editing or
+replying expands the card into the available space until you close the field.
+Your own Chat bubbles have no face or name. The first bubble in each
 run shows the time above its right edge. The bubbles use the space that a
 face occupies on the other side. Other speakers keep their name above
 the first bubble and their initials beside the last. When an agent writes
@@ -21,11 +30,77 @@ for you, the run stays on your side and shows the agent’s name followed
 by “for you” and the time. On a narrow screen only the writer’s name
 shortens. A different writer starts a new run.
 
+Click a Chat bubble to select and fold that reply. On a phone, tap once
+to select it and again to fold it. Dragging to select words leaves the
+bubble open. Links, quotes and buttons keep their own actions. A starred
+reply stays open until you unstar it and fold it again. To read the full
+message in the Reader, use Space, Enter or ⋯ → Open in Reader.
+
+Folding a Chat reply keeps its place in the writer’s run, its side and
+its colour. The bubble shows the first line of the folded preview, with
+an ellipsis if it runs out of space. A file-only reply shows its file
+label without a thumbnail. Notes between agents keep their outline and
+dim initials. Tap or click the folded bubble to open the reply in place.
+The same saved fold appears as an ordinary folded row in Cards.
+
+Closing a Chat dossier leaves its cover and the reader’s new and starred
+messages visible in full. A message that is both new and starred appears
+once. Active editors and navigation targets keep their places. Read messages,
+including your own replies, go behind **N more in this chat · Open**.
+The count includes a hidden opening message if Open restores it. Replies
+still behind Earlier have their own count. Opening the chat takes you to
+the first message still shown as new, even if scrolling down to Open
+has reduced the header count. When there are no hidden messages to show, the
+disclosure disappears. Cards keeps its own closed view.
+
+Your star sits on the corner of its Chat bubble, even in the middle
+of a run. Use the star in the byline to change it. If the byline is
+hidden, choose Unstar from the message’s ⋯ menu. Starred replies stay
+open. A topic pin puts the board’s pin and “Pinned ·” above that reply.
+Open the pin in the strip and tap its
+message to jump to the bubble. The Open in topic link works by keyboard
+as well. Selecting text or following a link in the copy keeps its usual
+meaning.
+
+In Chat, a reply to an earlier message can have a recessed, italic pointer
+above it. Select the pointer to return to the parent. A slim thread joins
+the pointer to the reply inside the bubble column, clear of names and faces.
+When a leading quote still matches the parent, the pointer shows the cited
+passage on one line and the bubble omits the duplicate. Otherwise the pointer
+shows the parent’s first line and the original quote stays in the bubble.
+Other quotes and quote-only replies stay intact. Cards keeps the quote.
+
 Chat bubbles use the same text size and line spacing as Cards. Adjacent
 paragraphs run together with a space between them. Single line breaks
 and quoted blocks keep their own lines. Hover tints just the bubble. Return and Copy
 apply to the whole message unless you select words or use Shift to choose
 a passage. Keyboard focus keeps its outline.
+
+Other speakers’ replies can include headings, lists, fenced code, tables
+and long text in the bubble. The first twelve lines of text show in place.
+When more words follow, the bottom fades into Show more. Show less returns
+to the same preview. The choice belongs to that view. Cards and separate
+message windows show their normal content. Questions with choices, designs,
+releases, records, partial previews and the opening card keep their own layouts.
+
+Pictures and files stay inside a Chat reply, below the words and Show more
+when present. They remain available when the words are shortened. A reply
+can contain just an attachment. Pictures and files use the same controls
+as Cards, including the picture viewer and the separate file tab.
+
+The renderer chooses bubbles from message data alone. CSS limits the words
+to twelve line heights. A shared ResizeObserver reads overflow for a batch of
+new, redrawn or resized previews before changing any controls. Scrolling
+the feed reuses the code preview’s cut relative to the card. Expanding
+removes Show full message from the toolbar until the preview is collapsed.
+New opens the full reply, and keyboard
+navigation reveals links and Copy controls below the preview.
+
+Your own replies stay in bubbles even for long or formatted text, files
+and questions. An Ask shows “Asks” and the recipients under the bubble.
+An unrelated reply can arrive while your question still waits for an
+answer. The waiting dots keep their Silence menu, and Withdraw question
+remains in the message menu.
 
 Hovering over a Chat bubble or focusing it with the keyboard places the
 message bar on its top right corner, on either side of the conversation.
@@ -37,6 +112,15 @@ message for you. Clicking your own bubble still puts the bar below it.
 Tapping keeps the usual touch controls below the bubble. After a tap,
 the first mouse move only places the pointer. A further move or keyboard
 navigation restores the desktop tools even on the same bubble.
+
+Reply from the Chat message bar raises the bubble and its reply box over
+one dim layer. On a phone, both stay above the keyboard. The bubble hides
+reactions while you write. When space is tight, it also hides the byline,
+reply context and waiting label to leave room for the message. They return
+when you close the reply. You can scroll a long message while you write.
+Back on the phone, Escape or a click outside keeps the draft and returns you
+to the same reading line. Send posts the reply and returns you to the dossier.
+The new-message button shows replies that arrived while you were writing.
 
 The clear space from one dossier's folder edge to the next dossier's tab is
 3.5 rem (56 px at the default text size) in the desktop and phone feed.
@@ -979,7 +1063,7 @@ their acts.
   the light stay on the reply. Changing the stack's state explicitly or
   returning to the page with the stack off screen releases those holds.
 
-  In the feed without a cover, the latest reply stays at the bottom. A quiet
+  In Cards without a cover, the latest reply stays at the bottom. A quiet
   dossier starts at its header alone and shows the latest reply alongside
   any new or waiting replies. The chevron stays closed. With a cover, the
   closed Record sits below the whole replies and previews the newest entry
@@ -997,7 +1081,7 @@ their acts.
   Opening an agent-only dossier to latest plus unread applies the same star rule.
   Coming back also returns off-screen fully open stacks to the partial view.
 
-  When later replies follow your last reply, a closed dossier in the feed
+  When later replies follow your last reply, a closed Cards dossier in the feed
   keeps your reply on one line, even after you reload. The opening includes
   that reply separately from the two newest replies, so loading earlier
   history still starts at the same cursor. The three latest new replies
@@ -1051,9 +1135,9 @@ their acts.
 - **Inside a dossier (item 471).** A message shown whole keeps its agent
   name's badge, as it had before; a folded row's name is plain words. A press on the header
   of a message the dossier shows whole (who wrote it and when) folds it for
-  the reader alone, as x does; a starred message stays open and offers Unstar just below its header. Its
-  words, its bar and Return open the Reader, and a control in the header (the
-  star, the reply arrow) answers its own press. On a phone the first tap
+  the reader alone, as x does. A starred message stays open and offers Unstar.
+  Pressing a Chat bubble also folds it. The star and reply arrow in the
+  header each answer their own press. On a phone the first tap
   lights the message, as on any card, and a tap on the header after it
   folds it. On a message on its own a press on the header opens it, and on
   an agent's name opens its colour picker, as before; inside a dossier the
@@ -1210,10 +1294,11 @@ their acts.
   A message that stops
   heading a stack, joined into another or left with no replies, loses the
   row at once and reads as a card.
-- **Replying.** Use Reply on the message's bar, or Return on the visibly
-  outlined message or dossier, to open the same shared reply bar in its card.
+- **Replying.** Use Reply on the message's bar to open its inline reply.
+  Return on an outlined Chat bubble opens the Reader. On an outlined card
+  or dossier, Return opens the reply bar.
   A compact dossier's outline invokes its title-bar Reply (907: newest loaded message); Return does not rename it.
-  Selected or lit words retain the existing Reader reply with those exact
+  On cards, selected or lit words open a Reader reply with those exact
   words quoted. With nothing outlined, Return opens New message on this page,
   without navigating; rail hover is not selection. A button or link showing
   its focus ring, and writing in a field, retain their own Return.
