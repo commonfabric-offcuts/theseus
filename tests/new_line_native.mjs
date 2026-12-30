@@ -150,8 +150,8 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
   // faded, or is gone, none beyond what the view reaches, and none once the person scrolls up.
   const blankBelow = p => p.evaluate(`(()=>{const end=${END}+scrollY;
     return Math.max(0,Math.round(Math.max(innerHeight,document.scrollingElement.scrollHeight)-Math.max(innerHeight,end)))})()`);
-  // Measure the card and the scroll room. The bench's trailing margin
-  // belongs to the page even when its kept room ends at the window edge.
+  // The bench margin is outside main's content. The kept room rounds up to
+  // reach the viewport, and scrollHeight rounds the full document separately.
   const placeOf = (p, id) => p.evaluate(`(() => {
     const end = ${END};
     const box = document.querySelector(${JSON.stringify(card(id))}).getBoundingClientRect();
@@ -159,10 +159,12 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
     const room = Object.fromEntries(['--line-room', '--arrival-room', '--arrival-tail'].map(name =>
       [name, main.style.getPropertyValue(name)]));
     const margin = parseFloat(getComputedStyle(main).marginBottom);
-    const pageEnd = document.scrollingElement.scrollHeight - scrollY;
+    const roomLimit = scrollY > 0 ? Math.max(0, Math.ceil(innerHeight - (end - margin))) : 0;
+    const pageEndLimit = Math.max(innerHeight, Math.round(end + scrollY + roomLimit));
     return { top: box.top, cardBottom: box.bottom, scroll: scrollY, viewport: innerHeight, end, room, margin,
-      reach: innerHeight - end, blank: pageEnd - Math.max(innerHeight + margin, end) };
+      reach: innerHeight - end, roomLimit, blank: document.scrollingElement.scrollHeight - pageEndLimit };
   })()`);
+  const roomEndsAtView = sample => (parseFloat(sample.room['--line-room']) || 0) <= sample.roomLimit && sample.blank <= 0;
   // Scrolls the page to its top, or its end, at once, and waits for the scroll it makes to be heard and drawn.
   const scrollPage = (p, to) => p.evaluate(`new Promise(r=>{const y=${to === 'end' ? 'Math.max(0,document.scrollingElement.scrollHeight-innerHeight)' : '0'};
     if(Math.abs(y-scrollY)<1)return r();addEventListener('scroll',()=>requestAnimationFrame(()=>requestAnimationFrame(r)),{once:true});scrollTo({top:y,behavior:'instant'})})`);
@@ -254,7 +256,7 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
         await still(p, label + ': closed');
         assert.deepEqual(await inspectLine(), faded, label + ': closing the Reader leaves the line faded');
         const kept = await placeOf(p, ids[0]);
-        assert.ok(kept.blank <= 1, label + ': faded, the line keeps no room past what the view reaches: ' + JSON.stringify(kept));
+        assert.ok(roomEndsAtView(kept), label + ': faded, the line keeps no room past what the view reaches: ' + JSON.stringify(kept));
         await scrollPage(p, 'top');
         assert.equal(await blankBelow(p), 0, label + ': faded and scrolled to the top, the page ends where what it holds ends');
         observations.push({ name: 'new line stays while read on screen', engine, route, size, held, faded, room });
@@ -301,7 +303,7 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
       await still(p, label + ': closed');
       const closed = await placeOf(p, ids[0]);
       assert.ok(Math.abs(closed.top - opened.top) <= 1, label + ': the card opened is where it was on screen as the line faded: ' + JSON.stringify({ opened, closed }));
-      assert.ok(closed.blank <= 1, label + ': the page ends no further than the view reaches: ' + JSON.stringify(closed));
+      assert.ok(roomEndsAtView(closed), label + ': the page ends no further than the view reaches: ' + JSON.stringify(closed));
       await shot(p, `new-line-room-faded-${engine}-${size}`);
       await pushesLeaveRoom(p, label + ' faded');
       await scrollPage(p, 'top');
@@ -346,7 +348,7 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
       await still(p, label + ': moved');
       const moved = await placeOf(p, ids[0]);
       assert.ok(Math.abs(moved.top - reading.top) <= 1, label + ': the card read is where it was on screen as the line moved up: ' + JSON.stringify({ reading, moved, trail: await p.evaluate('window.roomTrail') }));
-      assert.ok(moved.blank <= 1, label + ': the page ends no further than the view reaches: ' + JSON.stringify(moved));
+      assert.ok(roomEndsAtView(moved), label + ': the page ends no further than the view reaches: ' + JSON.stringify(moved));
       await pushesLeaveRoom(p, label + ' moved up');
       if (readingMetrics !== metrics) {
         await scrollPage(p, 'top');
