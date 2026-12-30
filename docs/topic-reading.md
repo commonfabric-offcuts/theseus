@@ -665,8 +665,10 @@ explicit destination such as a waiting question takes priority.
 
 A folded message stays folded and the dossier heading takes its place.
 For a removed message the page tries the saved successors and then the
-predecessors before the heading. A missing dossier yields to the next
-saved heading, then the previous one. The existing feed anchor holds the
+predecessors before the heading. A missing, joined or moved dossier yields
+to the next saved heading, then the previous one. If a refill finishes in a
+hidden tab, the same entry can land once on return while the reader has
+taken no other action. The existing feed anchor holds the
 landing through synchronous repaints while reply editors mount. Those
 repaints still record arrivals and offer messages above the viewport.
 

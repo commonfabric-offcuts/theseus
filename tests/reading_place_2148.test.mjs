@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readingDestination, readingLine, savedReading, trackReading } from '../web/reading-place.mjs';
+import { placeReading, readingDestination, readingLine, savedReading, trackReading } from '../web/reading-place.mjs';
 
 const key = digit => 'm-' + String(digit).repeat(32);
 const scope = { instance: 'home', actor: 'reader', topic: 'trail', single: false };
@@ -124,4 +124,51 @@ test('2148 a visible folded summary stays closed and yields to the heading', () 
   const section = { querySelectorAll: () => [card], querySelector: () => box };
   assert.equal(readingLine(section, ref, ref.id, 60, 900).anchor, box);
   assert.equal(card.dataset.folded, 'true');
+});
+
+function tab() {
+  const win = Object.assign(new EventTarget(), {
+    document: Object.assign(new EventTarget(), { visibilityState: 'hidden' }),
+  });
+  const show = () => {
+    win.document.visibilityState = 'visible';
+    win.document.dispatchEvent(new Event('visibilitychange'));
+  };
+  return { win, show };
+}
+
+test('2148 a delayed return can land only once in a visible tab, including a second hide during layout', async () => {
+  const { win, show } = tab();
+  let prepares = 0, lands = 0;
+  const pending = placeReading(win, () => true, () => {
+    if (++prepares === 1) {
+      win.document.visibilityState = 'hidden';
+      setImmediate(show);
+    }
+  }, () => {
+    assert.equal(win.document.visibilityState, 'visible');
+    lands++;
+  });
+  assert.equal(prepares, 0);
+  show();
+  await pending;
+  show();
+  assert.equal(prepares, 2);
+  assert.equal(lands, 1);
+});
+
+test('2148 changing entry, new intent and page exit cancel a hidden or not yet measured return', async () => {
+  for (const action of ['entry', 'press', 'pagehide', 'layout']) {
+    const { win, show } = tab();
+    let entry = 3, gesture = 0;
+    const pending = placeReading(win, () => entry === 3 && gesture === 0, () => {
+      assert.equal(action, 'layout');
+      gesture++;
+    }, () => assert.fail('obsolete landing'));
+    if (action === 'entry') entry++;
+    if (action === 'press') gesture++;
+    if (action === 'pagehide') win.dispatchEvent(new Event('pagehide'));
+    show();
+    await pending;
+  }
 });

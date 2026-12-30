@@ -1,5 +1,5 @@
 // Real browser regression for the 40-dossier case from the 2143 comparison.
-// Run from either checkout with OUT.json chromium|webkit 1280|390 [control].
+// Run from either checkout with OUT.json chromium|webkit 1280|390 [control|returns].
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
@@ -173,6 +173,75 @@ async function exercise({ origin, actor, agent, instance_id, token }) {
     'fixture-outside-agent', { join, post_args: replyTo(root) });
   const editing = field => field.evaluate(el => ({ value: el.value, focused: el === document.activeElement,
     selection: [el.selectionStart, el.selectionEnd, el.selectionDirection] }));
+  if (mode === 'returns') {
+    const root = report.dossiers[count / 2].root;
+    const isRefill = req => req.url() === endpoint && req.postDataJSON()?.args?.dossier_id === root;
+    // Playwright's separate WebKit windows can both stay visible. Change
+    // only the visibility signal while the real Core read is in flight.
+    const visibility = hidden => page.evaluate(hidden => {
+      if (hidden) Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      else delete document.visibilityState;
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+    report.hidden = [];
+    for (const interrupt of [false, true]) {
+      const target = await center(middle);
+      const gate = Promise.withResolvers();
+      const route = async route => {
+        if (isRefill(route.request())) await gate.promise;
+        await route.continue();
+      };
+      await page.route('**/api/view', route);
+      try {
+        const [request] = await Promise.all([page.waitForRequest(isRefill), reload('delayed')]);
+        assert.equal(request.postDataJSON().args.limit, 12);
+        await ready(home);
+        assert.equal(await card(middle).count(), 0);
+        await visibility(true);
+        gate.resolve();
+        await card(middle).waitFor({ state: 'attached' });
+        await settle();
+        const before = await page.evaluate(() => scrollY);
+        assert.equal(before, 0);
+        if (interrupt) await page.mouse.click(2, 200);
+        await visibility(false);
+        await settle(700);
+        const after = await page.evaluate(id => ({ y: scrollY, top: line(id) }), middle);
+        report.hidden.push({ interrupt, target, before, ...after });
+        await screenshot(interrupt ? 'cancelled' : 'resumed');
+      } finally {
+        gate.resolve();
+        await page.unroute('**/api/view', route);
+      }
+      await showFeed();
+    }
+
+    await center(middle);
+    const saved = await page.evaluate(() => history.state.aimReading);
+    assert.equal(saved.root, root);
+    assert.ok(saved.adjacent[0]);
+    if (phone) await page.locator('#rail-open').tap();
+    await press(page.locator('#outline a[data-topic-id="' + away.id + '"]:visible').first());
+    await ready(away);
+    await commit({ method: 'stack_act', sender: actor, kind: 'stack.join', message_id: root,
+      args: { into: ordered[3].root } });
+    const [stale] = await Promise.all([page.waitForResponse(res => isRefill(res.request())), page.goBack()]);
+    await ready(home);
+    const refusal = await stale.json();
+    assert.equal(refusal.error?.code, 'INVALID_ARGUMENT');
+    await settle(900);
+    const top = await page.evaluate(id => document.querySelector(
+      '#messages [data-stack="' + id + '"] .stack-head')?.getBoundingClientRect().top ?? null, saved.adjacent[0]);
+    report.joined = { saved, refusal: refusal.error, top };
+    await screenshot('joined');
+    console.log(report.hidden, report.joined);
+    assert.ok(top != null && Math.abs(top - saved.offset) <= 1, 'missed adjacent heading');
+    const [resumed, cancelled] = report.hidden;
+    assert.ok(resumed.top != null && Math.abs(resumed.top - resumed.target) <= 1, 'missed visible return');
+    assert.equal(cancelled.y, cancelled.before);
+    return;
+  }
+
   await center(middle);
   const anchor = card(middle);
   const surface = anchor.locator(':scope > .message-preview');

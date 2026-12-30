@@ -75,7 +75,7 @@ import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
 import { currentImages, samePin, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
 import { typingField } from './writing-input.mjs';
-import { captureReading, readingDestination, readingLine, savedReading, trackReading } from './reading-place.mjs';
+import { captureReading, placeReading, readingDestination, readingLine, savedReading, trackReading } from './reading-place.mjs';
 import { captureInteraction, interactionTarget, observeFlowChildren, trackInteractionLayout, watchReadingIntent } from './interaction-anchor.mjs';
 import { continuingWheelSwipe } from './message-fold-swipe.mjs';
 import { Freshness, changeWindows, initialViews, actorBaseline, readFailure, checkedView, bindingOf, changesPage } from './freshness.mjs';
@@ -11626,16 +11626,18 @@ async function returnToReading(ref, current, beforeRead) {
     try {
       await loadDossierMembers(root, null, id, current, { keepEarlier: true, keepPage: ref.single });
     } catch (error) {
-      if (!['NOT_FOUND', 'SOURCE_UNAVAILABLE'].includes(readFailure(error).code)) throw error;
+      // A saved root can have joined another dossier, or a named message
+      // moved to a different topic. Only this history lookup skips stale IDs.
+      if (!['NOT_FOUND', 'SOURCE_UNAVAILABLE', 'INVALID_ARGUMENT'].includes(readFailure(error).code)) throw error;
     }
   };
   try {
     const target = await readingDestination(ref, { current, section: dossierSection, load,
       lookup: id => views.messages.get(id) });
-    if (!target || !current() || document.visibilityState !== 'visible') return;
-    if (target.id) retainChatReply($('messages'), dossierSection(target.root), target.id);
-    await new Promise(resolve => onLayout(window, resolve));
-    if (current()) landReading(ref, dossierSection(target.root), target.id);
+    if (!target) return;
+    await placeReading(window, current, () => {
+      if (target.id) retainChatReply($('messages'), dossierSection(target.root), target.id);
+    }, () => landReading(ref, dossierSection(target.root), target.id));
   } catch (error) {
     if (current() && !refusedDossierRead(error)) throw error;
   }

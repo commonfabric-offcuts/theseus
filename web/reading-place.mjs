@@ -1,3 +1,5 @@
+import { onLayout } from './after-paint.mjs';
+
 // Per browser entry. Persist only identifiers and geometry, never text, DOM
 // paths, selections or drafts. The existing topic preference owns ordinary
 // visits through the outline, which can have the very same URL as a return.
@@ -123,6 +125,33 @@ export function readingLine(section, ref, id, top, bottom) {
   const position = point ? point.offset : anchor.getBoundingClientRect().top;
   const desired = Math.max(top, Math.min(ref.offset, bottom - 24));
   return { anchor, top: desired - (position - anchor.getBoundingClientRect().top) };
+}
+
+// A refill can finish in a background tab. Keep just the resolved target,
+// never a second request. A page exit or a new gesture retires this return.
+export async function placeReading(win, current, prepare, land) {
+  const doc = win.document;
+  while (current()) {
+    if (doc.visibilityState !== 'visible') {
+      const resumed = await new Promise(resolve => {
+        const done = event => {
+          doc.removeEventListener('visibilitychange', done);
+          win.removeEventListener('pagehide', done);
+          resolve(event.type === 'visibilitychange');
+        };
+        doc.addEventListener('visibilitychange', done);
+        win.addEventListener('pagehide', done);
+      });
+      if (!resumed) return;
+      continue;
+    }
+    prepare();
+    await new Promise(resolve => onLayout(win, resolve));
+    // Visibility can change again between preparing Chat and layout.
+    if (doc.visibilityState !== 'visible') continue;
+    if (current()) land();
+    return;
+  }
 }
 
 // Replacing state on every scroll can exhaust the browser's history write
