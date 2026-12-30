@@ -98,10 +98,17 @@ function journalKeeps(topic, submissionId, operationId, words) {
 export async function setAsideChecks({ check, page, until, control, view, facts, shot }) {
   const q = JSON.stringify;
   const draw = selector => 'Boolean(document.querySelector(' + q(selector) + ')?.getClientRects().length)';
-  const ready = (p, topic, previous = null) => until(() => p.evaluate(
-    'Boolean(window.item548?.documentId && window.item548.documentId !== ' + q(previous) +
-    ' && document.body?.dataset.ready === "true" && new URL(location.href).searchParams.get("topic") === ' +
-    q(topic) + ')'), 'a fresh document has drawn the intended topic');
+  const ready = (p, topic, previous = null) => until(async () => {
+    try {
+      return await p.evaluate('Boolean(window.item548?.documentId && window.item548.documentId !== ' + q(previous) +
+        ' && document.body?.dataset.ready === "true" && new URL(location.href).searchParams.get("topic") === ' +
+        q(topic) + ')');
+    } catch (error) {
+      // Chromium can discard the old document during the first probe after Page.reload.
+      if (previous && /Inspected target navigated or closed|Execution context was destroyed|Cannot find context/.test(error.message)) return false;
+      throw error;
+    }
+  }, 'a fresh document has drawn the intended topic');
   const value = (p, selector) => p.evaluate('document.querySelector(' + q(selector) + ')?.value');
   const traceOf = p => p.evaluate('window.item548.trace');
   const center = (p, selector) => p.evaluate('document.querySelector(' + q(selector) + ').scrollIntoView({block:"center"})');
@@ -116,10 +123,19 @@ export async function setAsideChecks({ check, page, until, control, view, facts,
     await until(() => p.evaluate(draw(selector)), 'visible ' + selector);
     await center(p, selector);
     if (!mobile) return p.point(selector);
-    const { x, y, width, height } = await p.box(selector);
-    const point = { x: x + width / 2, y: y + height / 2 };
-    assert.ok(await p.evaluate('document.querySelector(' + q(selector) + ').contains(document.elementFromPoint(' +
-      point.x + ',' + point.y + '))'), 'phone input reaches ' + selector);
+    // The phone drawer slides in. A hit during the transition can miss by touchend.
+    const point = await until(() => p.evaluate(`(async () => {
+      const el = document.querySelector(${q(selector)});
+      if (!el || el.closest('[inert]') || el.disabled) return false;
+      const first = el.getBoundingClientRect();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      if (first.left !== r.left || first.top !== r.top || !el.contains(document.elementFromPoint(x, y))) return false;
+      for (let parent = el; parent; parent = parent.parentElement) {
+        if (parent.getAnimations().some(a => a.playState === 'running' && a.effect.getTiming().iterations !== Infinity)) return false;
+      }
+      return { x, y };
+    })()`), 'phone input reaches ' + selector);
     await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
     await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   }
@@ -144,8 +160,10 @@ export async function setAsideChecks({ check, page, until, control, view, facts,
 
   async function openComposer(p, mobile) {
     if (await p.evaluate(draw('#new-message-sheet[open] #inline-writing-body'))) return;
-    if (mobile && !await p.evaluate(draw('#things #new-message'))) await press(p, '#things-open', true);
-    await press(p, '#new-message', mobile);
+    if (mobile && !await p.evaluate('document.documentElement.hasAttribute("data-things-open")')) {
+      await press(p, '#things-open', true);
+    }
+    await press(p, mobile ? 'html[data-things-open] #things [data-key="dossiers"] #new-message' : '#new-message', mobile);
     await until(() => p.evaluate(draw('#new-message-sheet[open] #inline-writing-body')), 'New message writing is visible');
   }
 
@@ -206,17 +224,27 @@ export async function setAsideChecks({ check, page, until, control, view, facts,
       if (reply) await openReply(p, parent, incoming);
       else await openComposer(p, mobile);
       if (!intent && words) await type(p, field, words, mobile);
+      let imageHash;
       if (image) {
         const bytes = await readFile(IMAGE);
         await press(p, field, mobile);
         await pasteImage(p, field, bytes);
-        const hash = createHash('sha256').update(bytes).digest('hex');
-        await until(async () => (await draft())?.attachments?.[0]?.sha256 === hash, 'the exact image bytes reach the editor draft');
+        imageHash = createHash('sha256').update(bytes).digest('hex');
       }
       const saved = await until(async () => {
         const row = await draft();
         return row?.body === words && row.attachments.length === Number(image) && row;
       }, 'the original draft is saved before native Send');
+      if (image) {
+        // Drafts retain only the media ID. Preparation freezes the full descriptor.
+        const media_id = saved.attachments[0].id;
+        const media = await until(async () => {
+          const row = await view('media', { media_id });
+          return row.state === 'ready' && row;
+        }, 'the image referenced by the draft is ready');
+        assert.equal(media.sha256, imageHash);
+        assert.equal(media.name, FILE);
+      }
       if (intent) {
         assert.deepEqual(saved.addressees, addressees);
         assert.equal(Boolean(saved.whisper), intent === 'whisper');
@@ -227,7 +255,8 @@ export async function setAsideChecks({ check, page, until, control, view, facts,
       const pending = '[data-pending-send="' + first.submission_id + '"]';
       const frozen = await view('submission', { submission_id: first.submission_id });
       assert.equal(frozen.body, words);
-      assert.deepEqual(frozen.attachments, saved.attachments);
+      assert.deepEqual(frozen.attachments.map(({ id }) => ({ id })), saved.attachments);
+      if (image) assert.equal(frozen.attachments[0].sha256, imageHash);
       assert.equal(frozen.send_receipt, null);
       assert.deepEqual(frozen.addressees, saved.addressees);
       assert.equal(Boolean(frozen.whisper), intent === 'whisper');
@@ -236,8 +265,7 @@ export async function setAsideChecks({ check, page, until, control, view, facts,
         '), c = nodes[0]; if (!c?.getClientRects().length) return null;' +
         'return {count:nodes.length, words:c.querySelector(".message-preview")?.textContent?.trim() ?? "",' +
         'images:[...c.querySelectorAll(".card-image")].map(tile=>({id:tile.cardAttachment?.id,' +
-        'name:tile.querySelector(".card-image-name").textContent})),' +
-        'overflow:document.documentElement.scrollWidth-innerWidth};})()'), 'one editor-owned pending card is visible');
+        'name:tile.querySelector(".card-image-name").textContent}))};})()'), 'one editor-owned pending card is visible');
       assert.equal(card.count, 1);
       assert.equal(card.words, words);
       assert.deepEqual(card.images, frozen.attachments.map(({ id, name }) => ({ id, name })));
@@ -248,7 +276,9 @@ export async function setAsideChecks({ check, page, until, control, view, facts,
           ');return Boolean(img?.complete && img.naturalWidth && img.getClientRects().length);})()'),
           'the frozen image decodes on the pending card');
       }
-      assert.ok(card.overflow <= 1, 'pending content stays within the viewport');
+      await until(() => p.evaluate('(()=>{const c=document.querySelector(' + q(pending) +
+        '), rect=c.getBoundingClientRect(); return rect.width > 0 && rect.left >= -1 && rect.right <= innerWidth + 1' +
+        ' && c.scrollWidth <= c.clientWidth + 1;})()'), 'the pending card and its content fit within the viewport');
       if (shot) await shot(p, topic + '-pending');
 
       const next = 'Newer draft for ' + topic;
@@ -278,6 +308,8 @@ export async function setAsideChecks({ check, page, until, control, view, facts,
         assert.deepEqual((await view('topic_messages', messages)).items.map(item => item.id).sort(), [...baseline].sort(),
           'no publication before the deliberate retry');
         assert.equal((await traceOf(p)).sends.length, 1);
+        // Restoration can reopen the sheet itself when focus is on the failed card.
+        await until(() => p.evaluate('!document.querySelector(' + q(pending) + ')'), 'the failed card returns its writing');
         await openComposer(p, mobile);
         await until(async () => await value(p, field) === words, 'the checked failure restores the original words');
         await until(() => p.evaluate('document.querySelector("#inline-save-state").textContent.trim() === ' +
