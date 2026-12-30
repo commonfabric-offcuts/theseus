@@ -377,9 +377,12 @@ jobs:
                   if step is not None:
                       half = planned.get("browser_parts", {}).get(result["name"])
                       part = step.get("browser_part")
-                      if part is not None and (not isinstance(part, dict) or part.get("index") != half):
+                      if "browser_part" in step and (not isinstance(part, dict) or type(part.get("index")) is not int
+                                                     or part["index"] != half):
                           sys.exit("cancelled job upload differs from its planned browser half")
-                      if any(step.get(k) != v for k, v in result.items()):
+                      # Python equality alone treats a JSON boolean as the number 0 or 1.
+                      fields = {k: step[k] for k in result if k in step}
+                      if json.dumps(fields, sort_keys=True) != json.dumps(result, sort_keys=True):
                           sys.exit("cancelled job log differs from its uploaded result")
                   else:
                       step = result

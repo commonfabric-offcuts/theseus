@@ -294,6 +294,7 @@ class BrowserShards(unittest.TestCase):
         for log, reason in ((job['log'].replace('"tests": 133', '"tests": 258'), 'differs'),
                             (job['log'].replace('"passed": true', '"passed": false'), 'differs'),
                             (job['log'].replace('"exit": 0', '"exit": 1'), 'differs'),
+                            (job['log'].replace('"browser_closed": true', '"browser_closed": 1'), 'differs'),
                             (logs[1]['log'], 'differs'), (job['log'] * 2, 'twice')):
             with self.subTest(log=log):
                 code, summary, _, _ = self.combine(plan=plan, uploads=uploads, cancelled=[dict(job, log=log)])
@@ -305,10 +306,12 @@ class BrowserShards(unittest.TestCase):
 
     def test_cancelled_rail_rejects_wrong_half_and_duplicate_upload(self):
         plan, uploads, logs = self.rail_replay()
-        uploads[0][0]['browser_part']['index'] = 2
-        code, summary, _, _ = self.combine(plan=plan, uploads=uploads, cancelled=logs[:1])
-        self.assertIsNone(summary)
-        self.assertIn('planned browser half', code)
+        for wrong in (2, True):
+            with self.subTest(index=wrong):
+                uploads[0][0]['browser_part']['index'] = wrong
+                code, summary, _, _ = self.combine(plan=plan, uploads=uploads, cancelled=logs[:1])
+                self.assertIsNone(summary)
+                self.assertIn('planned browser half', code)
         uploads[0][0]['browser_part']['index'] = 1
         uploads[0].append(uploads[0][0])
         code, summary, _, _ = self.combine(plan=plan, uploads=uploads, cancelled=logs[:1])
