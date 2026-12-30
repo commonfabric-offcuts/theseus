@@ -362,7 +362,12 @@ export async function cardImageChecks({ check, page, until, control, view, facts
       assert.deepEqual(words.code, [`![code.png](attachment:${id}-media-0)`], `${label}: the line in a code span stays words`);
       // An image from the web is words, as in any message: its name a link to its address, and no picture.
       assert.deepEqual([words.text.includes('!web.png'), words.web, words.pictures], [true, ['web.png'], 1], `${label}: an image from the web stays words`);
-      assert.deepEqual(imageReads(p, id), [[`${id}-media-0`, 'memory', id, 1]], `${label}: the image is read through the page, and nothing is read for the one not on it`);
+      // On startup the Reader can repaint the same revision before the
+      // first thumbnail read finishes. Every request must still name it.
+      const reads = imageReads(p, id);
+      assert.ok(reads.length > 0, `${label}: the image is read`);
+      for (const read of reads)
+        assert.deepEqual(read, [`${id}-media-0`, 'memory', id, 1], `${label}: reads only the attached image through the exact page revision`);
       assert.equal(await sideways(p), false, `${label}: nothing scrolls sideways`);
       await shot(p, `notebook-card-image-reader-${label}`);
       assert.deepEqual(p.errors, []); await p.close();
