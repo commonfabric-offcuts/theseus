@@ -41,6 +41,54 @@ const themes = {
   dark: { folder: rule(look, folderFace, darkLook), agents: darkAim },
 };
 
+function hasInsetEdge(value) {
+  // Ignore function arguments such as RGB channels and var() fallbacks.
+  while (/\([^()]*\)/.test(value)) value = value.replace(/\([^()]*\)/g, '@');
+  return value.split(',').some(shadow => {
+    const words = shadow.toLowerCase().trim().split(/\s+/);
+    if (!words.includes('inset')) return false;
+    const [x, y] = words.filter(word => /^[+-]?(?:\d*\.)?\d+(?:[a-z]+|%)?$/.test(word)
+      || /^(?:calc|min|max|clamp|var)@$/.test(word));
+    return parseFloat(x) !== 0 || parseFloat(y) !== 0;
+  });
+}
+
+function folderEdges(css) {
+  const edges = [];
+  const scopes = [];
+  const edgeScope = /\.(?:reply-stack|stack-head(?:-card)?|stack-rename)(?![\w-])/;
+  // Exchange rows and collapsed Chat reply rows have their own surfaces.
+  const replyRow = />\s*(?:\[data-dossier-exchange\]|\.reply-echo\[data-chat-side\])$/;
+  // Read declarations and nested selectors in order, ignoring delimiters in strings.
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, ' ');
+  const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{};]/g;
+  let start = 0;
+  for (const { 0: token, index } of text.matchAll(tokens)) {
+    if (token.length !== 1) continue;
+    const words = text.slice(start, index).trim();
+    start = index + 1;
+    const parent = scopes.at(-1);
+    if (token === '{') {
+      scopes.push({ selector: words, dossier: !replyRow.test(words) && (edgeScope.test(words) || parent?.dossier) });
+      continue;
+    }
+    const declaration = words.match(/^([\w-]+)\s*:\s*(.*)$/s);
+    if (parent && declaration) {
+      const [, property, value] = declaration;
+      const shadow = (parent.dossier && /^(?:box-shadow$|--)/i.test(property))
+        || property === '--stack-tab-shadow' || property === '--stack-lift';
+      const side = parent.dossier && /^border-(?:left|inline-start)(?:-|$)/i.test(property);
+      const shadedFace = parent.selector === folderFace && /^(?:border(?:-|$)|box-shadow$)/i.test(property);
+      const restingTabShadow = parent.dossier && /^box-shadow$/i.test(property)
+        && /var\(\s*--stack-tab-shadow\s*,(?!\s*none\s*\))/i.test(value);
+      if ((shadow && hasInsetEdge(value)) || shadedFace || restingTabShadow
+          || (side && !/^(?:0|none|1px solid var\(--line\))$/i.test(value))) edges.push(words);
+    }
+    if (token === '}') scopes.pop();
+  }
+  return edges;
+}
+
 test('a coloured folder keeps its words, meta, star and New at 4.5:1 or better on it and under the pointer, for every agent colour, in light and dark', () => {
   assert.ok(darkLook > 0, 'stack-look.css sets the coloured folder for dark');
   for (const [theme, { folder, agents }] of Object.entries(themes)) for (const name of AGENT_PALETTE) {
@@ -60,10 +108,27 @@ test('the coloured folder covers a whole face: it sets the folder\'s own colours
     assert.deepEqual(Object.keys(folder).sort(), ['stack-folder', 'stack-folder-deep', 'stack-folder-ink', 'stack-meta-ink', 'stack-new', 'stack-star']);
     assert.ok(Object.values(folder).every(value => !/border|shadow|inset/.test(value)));
   }
-  // Nowhere does the stack look draw a coloured left edge.
   assert.doesNotMatch(look, /border-left(-color)?:[^;}]*(--agent|--accent|--stack-ring)/);
-  assert.doesNotMatch(look, /box-shadow\s*:(?=[^;{}]*\binset\b)[^;{}]*(--agent|--accent|--stack-ring)/);
-  for (const from of [0, darkLook]) {
-    assert.doesNotMatch(declarations(look, folderFace, from), /(?:^|;)\s*(?:border[\w-]*|box-shadow)\s*:/);
-  }
+  assert.deepEqual(folderEdges(look), []);
+});
+
+test('a late folder or header rule cannot add an inset edge', () => {
+  const edge = 'box-shadow:inset 3px 0 var(--stack-star)';
+  const appended = look + '\n.reply-stack[data-color=agent] .stack-head{' + edge + '}';
+  assert.deepEqual(folderEdges(appended), [edge]);
+
+  const physical = 'box-shadow:#e85 3px 0 inset';
+  const nested = '@media (prefers-color-scheme:dark){.reply-stack{& .stack-head{' + physical + '}}}';
+  assert.deepEqual(folderEdges(look + '\n' + nested), [physical]);
+
+  const tabShadow = '--stack-tab-shadow:inset 3px 0 var(--stack-star)';
+  const inlineBorder = 'border-inline-start:3px solid var(--stack-star)';
+  const overrides = '.reply-stack[data-color=agent]{' + tabShadow + '}.stack-head{' + inlineBorder + '}';
+  assert.deepEqual(folderEdges(look + '\n' + overrides), [tabShadow, inlineBorder]);
+
+  const ring = '.stack-head:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}';
+  assert.deepEqual(folderEdges(look + '\n' + ring), []);
+
+  const resting = 'box-shadow:var(--stack-tab-shadow,inset 3px 0 var(--stack-star))';
+  assert.deepEqual(folderEdges(look + '\n.stack-head::before{' + resting + '}'), [resting]);
 });
