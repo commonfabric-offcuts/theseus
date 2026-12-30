@@ -17,6 +17,7 @@ class LauncherBytecode(AgentCLIBase):
         super().setUp()
         self.home = Path(self.temp.name).resolve()
         self.live = self.home / "live"
+        self.stage_cli_runtime(self.home)
         self.cache = self.home / "pycache"
         self.launcher = self.live / "bin" / "aim-next"
         self.launcher.parent.mkdir(parents=True)

@@ -88,10 +88,16 @@ class OutcomeEnd:
             return
         if not db.execute("SELECT EXISTS (SELECT 1 FROM outcome_reached) OR EXISTS (SELECT 1 FROM outcome_ends)").fetchone()[0]:
             return
+        # seq is the integer primary key. Seek this command's changes instead
+        # of scanning every workspace and topic in the scope-first indexes.
+        # Preserve their (scope_kind, scope_id) order for the first refusal
+        # when a command touches more than one closed outcome.
         for (workspace_id,) in db.execute(
-                "SELECT DISTINCT CASE WHEN c.scope_kind='workspace' THEN c.scope_id ELSE t.workspace_id END FROM changes c "
+                "SELECT CASE WHEN c.scope_kind='workspace' THEN c.scope_id ELSE t.workspace_id END "
+                "FROM changes c NOT INDEXED "
                 "LEFT JOIN topics t ON c.scope_kind='topic' AND t.id=c.scope_id "
-                "WHERE c.seq>? AND c.scope_kind IN ('workspace','topic')", (since_seq,)).fetchall():
+                "WHERE c.seq>? AND c.scope_kind IN ('workspace','topic') "
+                "GROUP BY 1 ORDER BY min(c.scope_kind || ':' || c.scope_id)", (since_seq,)).fetchall():
             closed = self._closed(db, workspace_id)
             if closed is not None and not (kind == "outcome.reach" and closed["how"] == "reached"):
                 raise self._closed_refusal(db, actor, workspace_id, closed)

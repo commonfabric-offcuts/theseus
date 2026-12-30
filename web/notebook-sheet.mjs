@@ -1,6 +1,6 @@
 // A Notebook page in its own dialog, beside or over the feed (871 + 873).
-// Its title, save confirmation and page controls stay fixed; failures and
-// recovery stay in the page's scroller. The page's writing
+// Its title, save confirmation and page controls stay fixed. Save recovery
+// sits below the page's scroller. The page's writing
 // is the full page's own (NotebookPage: the card gestures, the shared body,
 // the saving and recovery); this only hosts it over the feed.
 //
@@ -137,6 +137,8 @@ export class NotebookSheet {
     this.closer.hidden = Boolean(inlineHost);
     this.head.append(this.heading, this.actions);
     this.body = node('div', 'notebook-sheet-pages');
+    // Recovery takes space at the bottom so it cannot shift the page's top edge.
+    this.body.append(this.status);
     this.root.append(this.head, this.body);
     this.paintDock();
     this.dialog.append(this.root);
@@ -297,7 +299,7 @@ export class NotebookSheet {
     }
     if (this.current === page && this.showing) return page.load();
     const writing = page.writing;
-    if (writing && !writing.closed && !writing.running && (writing.pending || writing.dirty)) await writing.flush();
+    if (writing && !writing.closed && !writing.running && (writing.pending || writing.dirty)) await writing.flush({automatic:true});
     return true;
   }
 
@@ -357,7 +359,7 @@ export class NotebookSheet {
   attachInline(id, adopted = null) {
     const page = adopted ?? this.obtain(id).page;
     if (adopted) this.bindPage(page);
-    this.body.append(page.host);
+    this.body.insertBefore(page.host, this.status);
     this.show(page);
     this.paintDock();
     if (adopted) this.focus(page, false);
@@ -400,7 +402,7 @@ export class NotebookSheet {
     if (adopted) this.bindPage(page);
     this.openId = id;
     if (this.current && this.current !== page) this.letGo(this.current);
-    if (!page.host.isConnected) this.body.append(page.host);
+    if (!page.host.isConnected) this.body.insertBefore(page.host, this.status);
     this.fullScreen = fullScreen;
     this.actions.append(this.closer);
     this.show(page);
@@ -470,7 +472,7 @@ export class NotebookSheet {
       this.dialog.close();
       this.closed();
     }
-    this.status.remove();
+    this.status.replaceChildren();
     page.host.remove();
     page.more.remove();
     return true;
@@ -490,7 +492,7 @@ export class NotebookSheet {
     try {
       await page.openingLoad;
       page.save(); page.textEdited();
-      await page.writing?.flush();
+      await page.writing?.flush({automatic:true});
     } finally { page.close(); }
     await page.writing?.serial;
   }
@@ -501,12 +503,10 @@ export class NotebookSheet {
     this.title.replaceChildren(page.sheetTitle);
     page.more.classList.add('sheet-glyph'); this.actions.insertBefore(page.more, this.closer);
     this.status.replaceChildren(page.status);
-    // The header owns confirmation and actions; recovery stays in the same
-    // scroller as the cards, which keeps its scroll position across closes.
+    page.host.prepend(page.pageNotice);
     const tools = page.host.querySelector('.notebook-tools');
     if (tools) tools.hidden = !this.fullScreen;
-    // Recovery grows below the view controls, never above a button in use.
-    page.host.prepend(this.status, page.pageNotice);
+    // Keep notices below visible controls. Save recovery stays in the separate footer.
     if (tools && !tools.hidden) page.host.prepend(tools);
     page.addImage?.remove();
     page.bar?.replaceChildren(page.count);
@@ -649,8 +649,8 @@ export class NotebookSheet {
     page.host.hidden = true; page.host.remove(); page.leaving = true;
     this.leaving.set(page.item, page);
     const saved=page.openingLoad
-      ? page.openingLoad.then(()=>{if(page.leaving)return page.writing?.flush();})
-      : page.writing?.flush();
+      ? page.openingLoad.then(()=>{if(page.leaving)return page.writing?.flush({automatic:true});})
+      : page.writing?.flush({automatic:true});
     Promise.resolve(saved).catch(() => {}).finally(() => {
       if (!page.leaving || this.leaving.get(page.item)!==page) return;
       this.leaving.delete(page.item); page.close?.();

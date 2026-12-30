@@ -198,7 +198,7 @@ class Blocking:
                 items.append(number)
         return {"kind": "piece", "piece_id": ref, "items": items}
 
-    def _blocking_on(self, db, actor, workspace_id=None):
+    def _blocking_on(self, db, actor, workspace_id=None, *, limit=None):
         """The blocking asks that still wait on this reader, in unarchived topics, in the one order (order): each
         release's first, then each piece's, newest first within each. Every blocking ask in a topic whose wait on
         the reader is from an ask is read, by the same words _ask_waits asks first (WAITS_FROM_AN_ASK), and
@@ -239,6 +239,8 @@ class Blocking:
                           "workspace": {"id": row["workspace_id"], "title": outcome, "title_truncated": outcome_truncated},
                           "by": row["author_id"], "since_ms": row["sent_ms"], "line": current_words(db, row["id"], shape=first_line)[0],
                           "withheld": withheld(row["id"]), "blocks": self._blocked_words(db, row["kind"], row["ref"])})
+            if limit is not None and len(found) >= limit:
+                break
         return found
 
     def _held(self, db, workspace_id, kind, ref):

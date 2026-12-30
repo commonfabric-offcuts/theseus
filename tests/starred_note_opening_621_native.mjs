@@ -56,7 +56,7 @@ try {
   const context = await browser.newContext({ viewport: { width, height: 850 }, isMobile: phone, hasTouch: phone,
     reducedMotion: 'reduce' });
   await context.addInitScript(({ instance, actor, item, words, revised, racingRevision, lateRevision, topic, slowSheet, brokenJournal }) => {
-    localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
+    sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
     const delayed = new WeakSet(), original = IDBIndex.prototype.getAll;
     if (brokenJournal) {
       const open = IDBFactory.prototype.open;

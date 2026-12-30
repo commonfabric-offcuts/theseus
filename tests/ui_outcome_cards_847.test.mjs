@@ -65,6 +65,33 @@ test('847 cards use the retained topic rows, held order, marks and native link d
   f.done.details.cssHidden=true;f.cards.paint(f.rail.presentation());assert.equal(f.host.querySelectorAll('.outcome-topic-toggle').filter(n=>!n.hidden).length,1);
 });
 
+test('2078 reused outcome cards follow the unread badge on every repaint without another read', t => {
+  const f = railFixture(t);
+  let card;
+  for (const [unread, addressed, visible] of [[0, 0, false], [2, 1, true], [0, 1, false], [1, 0, true], [0.5, 0, false]]) {
+    f.rail.pages.accept(f.page([f.item('a', 3, { unread, addressed })]));
+    f.rail.paint();
+    const current = f.host.querySelector('.outcome-topic-card');
+    card ??= current;
+    assert.equal(current, card);
+    const badge = card.querySelector('.unread-count');
+    assert.equal(Boolean(badge), visible);
+    assert.equal(card.getAttribute('data-unread') !== null, visible);
+    if (visible) assert.equal(badge.classList.contains('addressed'), addressed > 0);
+    const title = card.querySelector('.outcome-topic-title');
+    f.cards.repaint();
+    assert.equal(card.querySelector('.outcome-topic-title'), title);
+  }
+  assert.equal(f.calls.length, 0);
+});
+
+test('2078 wide titles use the explicit card marker for unread weight', () => {
+  const css = readFileSync(new URL('../web/outcome-page.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /:has\(\.unread-count\)/);
+  assert.match(css, /#outcome-page\[data-outcome-wide\] \.outcome-topic-title\{[^}]*font-weight:620\b/);
+  assert.match(css, /#outcome-page\[data-outcome-wide\] \.outcome-topic-card\[data-unread\] \.outcome-topic-title\{font-weight:700\}/);
+});
+
 test('847 paging, group folds, failures and Retry belong to the same rail', async t => {
   const f=railFixture(t),a=f.item('a',3),b=f.item('b',2);
   f.queue.push(f.page([a],a));await f.rail.load();
@@ -216,13 +243,25 @@ test('945 page ID retirement leaves the retained owner intact and late page call
 });
 
 test('847 a directly reached outcome uses its provisional outline row as the topic-list owner', async () => {
-  const read=[], outline=Object.assign(Object.create(OutlineRail.prototype),{
-    handles:{workspaceId:'outside',workspaceTitle:'Outside',view:async()=>({instance_id:'847-test',items:[],next_cursor:null})},run:1,
-    pages:new WorkspacePages('847-test'),paint(){},isOpen:()=>true,outcome:item=>item,
-    loadTopics:item=>read.push(['topics',item.id]),readConversation:item=>read.push(['conversation',item.id]),
-    dossiers:{refresh:async()=>[]},notebookStars:{refresh:async()=>[]},imageStars:{states:new Map(),refresh:async()=>[]}});
-  await outline.load();
-  assert.deepEqual(read,[['topics','outside'],['conversation','outside']]);
+  const reads = [];
+  const provisional = { id: 'outside' };
+  const starList = () => ({ states: new Map(), refresh: async () => [] });
+  const outline = Object.assign(Object.create(OutlineRail.prototype), {
+    handles: { workspaceId: 'outside', workspaceTitle: 'Outside',
+      view: async () => ({ instance_id: '847-test', items: [], next_cursor: null }) },
+    run: 1, pages: new WorkspacePages('847-test'), outcomes: new Map(), paint() {},
+    isOpen: () => true,
+    outcome(item) {
+      assert.equal(item.id, provisional.id);
+      assert.equal(item.provisional, true);
+      return provisional;
+    },
+    loadTopics: owner => reads.push(owner),
+    dossiers: starList(), notebookStars: starList(), imageStars: starList(),
+  });
+  assert.equal(await outline.load(), true);
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0], provisional);
 });
 
 const memory=()=>{const held=new Map();return{getItem:key=>held.get(key),setItem:(key,value)=>held.set(key,value)};};

@@ -72,6 +72,7 @@ export function settingsPageRows(name, group) {
       find: () => group.querySelector('.account-row') }];
   }
   if (name === 'Help') return [{ title: TITLE, help: 'Help', find: () => group }];
+  if (name === 'Group chats') return [{ title: name, find: () => group }];
   if (name === 'Keyboard shortcuts') return [{ title: name, find: () => group }];
   if (name === 'Health') {
     const rendered = [...group.querySelectorAll('.health-line')];
@@ -173,7 +174,7 @@ export function railPrefs(doc) {
   let section = 'Appearance', opener, flash, timer, pages, active, landing, account;
   let generation = 0;
   try {
-    const last = win.localStorage.getItem(sectionKey);
+    const last = win.sessionStorage.getItem(sectionKey);
     if (available(last)) section = last;
   } catch { /* Page only. */ }
 
@@ -208,7 +209,7 @@ export function railPrefs(doc) {
 
   function visiblePage() {
     if (!panel.open || search.value.trim() || (phone.matches && !panel.hasAttribute('data-drilled'))) return;
-    return ['Health', 'People', 'You', 'Help'].includes(section) ? section : undefined;
+    return ['Health', 'People', 'Group chats', 'You', 'Help'].includes(section) ? section : undefined;
   }
 
   function refreshSearch() {
@@ -247,7 +248,7 @@ export function railPrefs(doc) {
     section = name;
     if (remember) {
       remembered = name;
-      try { win.localStorage.setItem(sectionKey, name); } catch { /* Page only. */ }
+      try { win.sessionStorage.setItem(sectionKey, name); } catch { /* Page only. */ }
     }
     search.value = '';
     panel.toggleAttribute('data-drilled', phone.matches);
@@ -410,6 +411,7 @@ export function railPrefs(doc) {
       link.removeAttribute('href');
       panel.querySelector('.health-ways a[href="?people"]')?.remove();
       account?.clear();
+      panel.querySelector('#settings-chats')?.replaceChildren();
       account = undefined;
       if (section === 'People') section = 'Appearance';
       if (remembered === 'People') remembered = 'Appearance';
@@ -426,7 +428,7 @@ export function railPrefs(doc) {
       if (people) {
         link.href = people;
         link.hidden = false;
-        try { if (win.localStorage.getItem(sectionKey) === 'People') remembered = section = 'People'; } catch { /* Page only. */ }
+        try { if (win.sessionStorage.getItem(sectionKey) === 'People') remembered = section = 'People'; } catch { /* Page only. */ }
       }
       permission = read;
       notify.onclick = async () => {

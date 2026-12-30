@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import sqlite3
 import unittest
 from unittest import mock
 
+from aim_next import journal
 from aim_next.authority import GuardBusy
+from aim_next.migrations import migrate
 from aim_next.runner import RunnerError
 import test_runner as runner_tests
 
@@ -242,6 +244,14 @@ class EffectCleanupCase(runner_tests.RunnerCase):
         self.held(guard)
 
     def test_real_commit_contention_rolls_back_claim_and_identity(self):
+        # Only a rollback-journal reader can hold up COMMIT. Switch this
+        # isolated fixture before taking the runner guard needed below.
+        if journal.preferred() == "wal":
+            migrate(self.path, "test-instance", self.binding, journal_mode="delete")
+            policy = mock.patch.object(journal, "preferred", return_value="delete")
+            policy.start()
+            self.addCleanup(policy.stop)
+        self.assertEqual(self.sql("PRAGMA journal_mode"), [("delete",)])
         guard = self.guard()
         token = self.token(guard)
         baseline = self.snapshot()
@@ -262,6 +272,39 @@ class EffectCleanupCase(runner_tests.RunnerCase):
         self.assertEqual(self.sql("SELECT count(*) FROM wake_attempts"), [(0,)])
         self.claim(guard, token)
         self.assertEqual(self.sql("SELECT count(*) FROM wake_attempts"), [(1,)])
+        self.held(guard)
+
+    @unittest.skipUnless(journal.preferred() == "wal", "needs SQLite with the WAL reset fix")
+    def test_wal_claim_commits_once_while_reader_keeps_its_snapshot(self):
+        self.assertEqual(self.sql("PRAGMA journal_mode"), [("wal",)])
+        guard = self.guard()
+        token = self.token(guard)
+        attempts = "SELECT id,claim_token FROM wake_attempts"
+        identity = "SELECT key,value FROM metadata WHERE key IN ('commit_seq','commit_id')"
+        with closing(sqlite3.connect(str(self.path), isolation_level=None)) as reader:
+            reader.execute("BEGIN")
+            self.assertEqual(reader.execute(attempts).fetchall(), [])
+            before = dict(reader.execute(identity))
+            with effect_connections() as seen:
+                claim = self.claim(guard, token)
+                self.assertTrue(any(sql.startswith("INSERT INTO wake_attempts") for sql in seen["sql"]))
+                self.assertIn("COMMIT", seen["sql"])
+                self.assertEqual(seen["events"], ["commit", "close"])
+                self.closed(seen)
+
+            # Open the fresh reader outside the one-handle observation.
+            self.assertEqual(reader.execute(attempts).fetchall(), [])
+            self.assertEqual(dict(reader.execute(identity)), before)
+            expected = [(claim["attempt_id"], claim["claim_token"])]
+            with closing(sqlite3.connect(str(self.path), isolation_level=None)) as fresh:
+                fresh.execute("BEGIN")
+                self.assertEqual(fresh.execute(attempts).fetchall(), expected)
+                after = dict(fresh.execute(identity))
+            self.assertEqual(int(after["commit_seq"]), int(before["commit_seq"]) + 1)
+            self.assertNotEqual(after["commit_id"], before["commit_id"])
+            reader.rollback()
+            self.assertEqual(reader.execute(attempts).fetchall(), expected)
+            self.assertEqual(dict(reader.execute(identity)), after)
         self.held(guard)
 
     def test_nonbusy_sqlite_failure_is_typed_and_unchanged(self):

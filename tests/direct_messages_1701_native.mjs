@@ -13,13 +13,14 @@ const [out, engine = 'chromium', filter = '.'] = process.argv.slice(2).filter(ar
 const before = process.argv.includes('--before');
 const emoji = process.argv.includes('--emoji');
 const contrast = process.argv.includes('--contrast');
-const preview = contrast || emoji || process.argv.includes('--preview');
+const cursor = process.argv.includes('--cursor');
+const preview = cursor || contrast || emoji || process.argv.includes('--preview');
 const history = process.argv.includes('--history');
 const status = process.argv.includes('--status');
 const landing = process.argv.includes('--landing');
 const script = fileURLToPath(new URL('fixtures/person_pages.py', import.meta.url));
 const launcher = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
-const build = pencilBuild(['person-pages.css', 'inline-composer.mjs', ...before ? [] : ['direct-messages.mjs']]);
+const build = pencilBuild(['aim.css', 'person-pages.css', 'inline-composer.mjs', ...before ? [] : ['direct-messages.mjs']]);
 await mkdir(out, {recursive:true});
 const browser = await launcher.launch(engine === 'chromium' ? {executablePath:process.env.AIM_CHROME} : {});
 const failures = [];
@@ -169,6 +170,28 @@ async function check(width, look, attempt) {
       await page.waitForFunction(n => document.querySelectorAll('#messages > .dm-bubble').length === n, emoji ? 29 : preview ? 10 : 30);
       await page.evaluate(() => document.fonts.ready);
       if (!status) await page.waitForFunction(() => Math.abs(document.scrollingElement.scrollHeight - scrollY - innerHeight) < 4);
+      if (cursor) {
+        const incoming = find('receipts tonight');
+        const words = incoming.locator(':scope > .message-preview');
+        const textCursor = () => words.evaluate(el => getComputedStyle(el).cursor);
+        report.beforeReply = await textCursor();
+        if (phone) {
+          await hold(incoming);
+          await press(page.locator('.message-menu-list').getByText(/^Reply/).first());
+        } else {
+          await incoming.hover();
+          await incoming.locator('.dm-reply').click();
+        }
+        await incoming.locator('.card-reply-composer textarea:visible').waitFor();
+        assert.equal(await incoming.getAttribute('data-card-reply'), '');
+        report.duringReply = await textCursor();
+        await shot('reply-cursor');
+        assert.deepEqual([report.beforeReply, report.duringReply], ['text', 'text']);
+        assert.deepEqual(report.errors, []);
+        report.passed = true;
+        console.log(label, 'DM text cursor retained during reply');
+        return;
+      }
       if (contrast) {
         const incoming = bubbles.getByText('receipts tonight');
         await incoming.waitFor();
@@ -367,7 +390,7 @@ async function check(width, look, attempt) {
       for (const [n,row] of rows.entries()) {
         assert.ok(!n || row.seq > rows[n-1].seq);
         assert.ok(row.title && row.overflow <= 1 && row.width <= column * (phone ? .8 : .68) + 1, JSON.stringify(row));
-        assert.equal(row.fill,row.mine ? 'rgb(61, 122, 98)' : look === 'paper' ? 'rgb(233, 233, 235)' : 'rgb(38, 38, 40)');
+        assert.equal(row.fill,row.mine ? 'rgb(61, 122, 98)' : look === 'paper' ? 'rgb(226, 222, 213)' : 'rgb(38, 38, 40)');
       }
       assert.ok(rows.at(-2).right > rows.at(-1).right);
       assert.ok(rows.at(-2).radius[1] < rows.at(-2).radius[2] && rows.at(-3).radius[2] < rows.at(-3).radius[1]);
@@ -546,8 +569,8 @@ async function check(width, look, attempt) {
   }
 }
 try {
-  const widths = contrast ? [1280,390] : landing ? [390] : [1440,390];
-  const looks = contrast ? ['bookends','black','paper'] : ['black','paper'];
+  const widths = contrast || cursor ? [1280,390] : landing ? [390] : [1440,390];
+  const looks = cursor ? ['bookends'] : contrast ? ['bookends','black','paper'] : ['black','paper'];
   for (const width of widths) for (const look of looks)
     for (let n = 1; n <= (landing ? 6 : 1); n++) await check(width,look,n);
 } finally { await browser.close(); }

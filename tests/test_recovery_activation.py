@@ -20,6 +20,7 @@ import unittest
 import uuid
 from unittest import mock
 
+from aim_next import journal
 from aim_next import Store, StoreError, initialize
 from aim_next.authority import Authority, AuthorityError
 from aim_next.store import SCHEMA_VERSION
@@ -484,13 +485,15 @@ class RecoveryActivationCase(unittest.TestCase):
         self.refused(lambda: self.api().activate(request), 'CANDIDATE_INVALID')
         candidate.unlink()
         saved.rename(candidate)
-        self.sql(candidate, 'PRAGMA journal_mode=WAL')
+        other = 'delete' if journal.preferred() == 'wal' else 'wal'
+        self.sql(candidate, 'PRAGMA journal_mode=' + other)
         self.refused(lambda: self.api().activate(request), 'CANDIDATE_INVALID')
-        self.sql(candidate, 'PRAGMA journal_mode=DELETE')
+        self.sql(candidate, 'PRAGMA journal_mode=' + journal.preferred())
 
     def test_original_busy_never_counts_as_unavailable(self):
         request = self.request(mode='original_unavailable')
         db = sqlite3.connect(str(self.path), isolation_level=None)
+        db.execute('PRAGMA locking_mode=EXCLUSIVE')
         db.execute('BEGIN EXCLUSIVE')
         try:
             self.refused(lambda: self.api().activate(request), 'DATABASE_BUSY')
@@ -862,14 +865,15 @@ recovery.activate(request)
                     self.sql(path,'UPDATE metadata SET value=? WHERE key=?',(before[key],key))
         writer = sqlite3.connect(str(path),isolation_level=None)
         try:
-            writer.execute('PRAGMA journal_mode=WAL')
+            other = 'delete' if journal.preferred() == 'wal' else 'wal'
+            writer.execute('PRAGMA journal_mode=' + other)
             writer.execute('SELECT value FROM metadata').fetchall()
-            self.assertEqual(self.io().read_metadata(path,require_delete=False)['authority_epoch'],
+            self.assertEqual(self.io().read_metadata(path,policy='original')['authority_epoch'],
                              'e-r-'+uuid.UUID(request['activation_id']).hex)
             self.assertEqual(self.api().activation_readback(request)['status'],'unconfirmed')
         finally:
             writer.close()
-            self.sql(path,'PRAGMA journal_mode=DELETE')
+            self.sql(path,'PRAGMA journal_mode=' + journal.preferred())
 
     def test_invalid_file_type_is_rejected_before_sqlite_open(self):
         request = self.request()
@@ -1011,11 +1015,11 @@ recovery.activate(request)
             # Keep the WAL coordination files present. Without these Apple's
             # read-only SQLite refuses to open the DB; that is unconfirmed,
             # not the readable-original condition this control claims.
-            self.assertEqual(self.io().read_metadata(self.path,require_delete=False)['commit_seq'],'2')
+            self.assertEqual(self.io().read_metadata(self.path,policy='original')['commit_seq'],'2')
             self.refused(lambda: self.api().activate(request),'ORIGINAL_AVAILABLE')
         finally:
             writer.close()
-            self.sql(self.path,'PRAGMA journal_mode=DELETE')
+            self.sql(self.path,'PRAGMA journal_mode=' + journal.preferred())
 
     def test_interrupted_backup_has_no_completion_marker_and_releases_source_fence(self):
         self.ready_media()
@@ -1372,6 +1376,7 @@ recovery.activate(request)
     def test_online_backup_captures_writer_burst_and_restores_the_snapshot(self):
         commits = ['second', 'third', 'fourth']
         self.ready_media()
+        before = dict(self.sql(self.path, 'SELECT key,value FROM metadata'))
 
         def write():
             if commits:
@@ -1381,6 +1386,15 @@ recovery.activate(request)
         self.assertEqual(commits, [])
         manifest = self.api().inspect(bundle['bundle_path'], expected_digest=bundle['bundle_digest'])
         self.assertEqual(len(manifest['media']), 1)
+        if self.sql(self.path, 'PRAGMA journal_mode') == [('wal',)]:
+            # The pinned copy predates the burst. Never activate it over the
+            # newer original. A fresh backup must still restore every write.
+            for key in ('commit_seq', 'commit_id'):
+                self.assertEqual(bundle[key], before[key])
+                self.assertEqual(manifest['metadata'][key], before[key])
+            self.refused(lambda: self.api().activate(self.request(bundle, name='stale')), 'HISTORY_MISMATCH')
+            bundle = self.backup(name='after-burst')
+            manifest = self.api().inspect(bundle['bundle_path'], expected_digest=bundle['bundle_digest'])
         self.assertEqual(manifest['metadata']['commit_id'],
                          dict(self.sql(self.path, 'SELECT key,value FROM metadata'))['commit_id'])
         restored = self.opened(self.api().activate(self.request(bundle)))
@@ -1412,6 +1426,7 @@ recovery.activate(request)
         request = self.request()
         self.api().activate(request)
         writer = sqlite3.connect(request['candidate_path'],isolation_level=None)
+        writer.execute('PRAGMA locking_mode=EXCLUSIVE')
         writer.execute('BEGIN EXCLUSIVE')
         try:
             started = time.perf_counter()
@@ -1534,7 +1549,7 @@ recovery.activate(request)
                   'try:\n r=activate(json.loads(sys.argv[1]));r={"status":r["status"]}\n'
                   'except RecoveryError as e:\n r={"code":e.code}\n'
                   'r["cache"]=sys.pycache_prefix;print(json.dumps(r))\n')
-        result = subprocess.run(['/usr/bin/python3','-I','-X','pycache_prefix='+str(cache),'-c',script,
+        result = subprocess.run([sys.executable,'-I','-X','pycache_prefix='+str(cache),'-c',script,
                                  json.dumps(request),str(Path(__file__).resolve().parents[1])],
                                 capture_output=True,text=True,timeout=15)
         self.assertEqual(result.returncode,0,result.stderr)

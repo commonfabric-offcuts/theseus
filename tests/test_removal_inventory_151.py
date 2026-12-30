@@ -12,7 +12,7 @@ import test_message_removal_151 as removal_fixture
 # Explicit producer inventory, not a guessed call graph. All ordinary views
 # cross _hand_over; these owners can return message words or attached media.
 CONTENT_VIEWS = {'coming_up', 'workspace_topics', 'changes', 'outcome_pulse', 'topic_pulse', 'release_card', 'attention', 'check_readings', 'conversation', 'deliveries', 'delivery', 'media',
-    'outcome_checks', 'pipeline', 'pipeline_item', 'source', 'stars', 'image_stars', 'outline_star_pages',
+    'outcome_checks', 'pipeline', 'pipeline_item', 'source', 'stars', 'jump_today', 'image_stars', 'outline_star_pages',
     'topic_images', 'topic_messages', 'topic_open_dossiers_by_tag', 'dossier_archive_by_tag', 'topic_files_by_tag'}
 REFERENCE_OR_PRIVATE_VIEWS = {'id_links', 'assessment', 'assessments', 'cover_review', 'dossier_cover', 'dossier_cover_revision', 'dossier_cover_revisions', 'dossier_move_targets', 'dossier_moves',
     'editor_state', 'knowledge_page_source_facts', 'knowledge_question_answers', 'memory_current', 'memory_items', 'memory_stars', 'memory_status', 'message_acts',
@@ -20,7 +20,7 @@ REFERENCE_OR_PRIVATE_VIEWS = {'id_links', 'assessment', 'assessments', 'cover_re
 METADATA_VIEWS = {'actors', 'changes', 'colors', 'health', 'health_light', 'marks', 'onboarding_prompt',
     'opening', 'openings', 'source_topics', 'stack_namer', 'stack_positions', 'submission', 'submissions', 'topic_membership'}
 METADATA_VIEWS = {'actors', 'colors', 'current_rule', 'work_context', 'health', 'health_light', 'hosted_seat_templates', 'hosted_seat_refresh', 'marks', 'onboarding_prompt',
-    'outcome_live', 'people', 'pipeline_row', 'reactions', 'releases', 'tool', 'tools', 'topic_tools', 'topic_unread',
+    'outcome_live', 'people', 'pipeline_row', 'pipeline_similar', 'reactions', 'releases', 'tool', 'tools', 'topic_tools', 'topic_unread',
     'wakes', 'workspace_counts', 'workspace', 'workspace_members', 'workspaces', 'topic', 'outcome_light'}
 
 

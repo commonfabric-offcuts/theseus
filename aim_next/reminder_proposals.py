@@ -211,7 +211,7 @@ def review(consumer, guid):
         consumer.fetch(guid)
 
     def propose(db, destination, event):
-        require(route == _metadata(db, ROUTE) and event["alias"] == route["alias"])
+        require(route == _metadata(db, ROUTE) and event["v"] == 1 and event["alias"] == route["alias"])
         matches = _candidates(consumer.store, db, route, event, delivery._now_ms())
         return _offer(consumer.store, db, route, matches)[0]
 

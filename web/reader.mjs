@@ -2,7 +2,7 @@ import { sendFailureDetail, sendFailureReason } from './send-failure.mjs';
 import { actorName } from './actor-names.mjs';
 import { delegatePill, delegationLabel, messageWriter } from './message-attribution.mjs';
 import { editChangeMark } from './message-changes.mjs';
-import { questionOf, questionPill } from './question-state.mjs';
+import { hasDismissOnlyChat, questionOf, questionPill } from './question-state.mjs';
 import { paintChoiceRows } from './ask-choice-controls.mjs';
 import { detailParts } from './card-details.mjs';
 import { paintAnswerLinks } from './message-card-content.mjs';
@@ -161,7 +161,9 @@ export class Reader {
   get editor() { return this.sessions?.[this.mode]; }
   admits(editor = this.editor, presentation = this.presentation) { return !this.pendingSource && (this.callbacks.admits?.(presentation, editor) ?? true); }
   // Typing, quoting and naming recipients: these go on while a step waits.
-  writes(editor = this.editor, presentation = this.presentation) { return !this.pendingSource && (this.callbacks.writes?.(presentation, editor) ?? this.admits(editor, presentation)); }
+  writes(editor = this.editor, presentation = this.presentation) {
+    return !this.dismissOnlyChat && !this.pendingSource && (this.callbacks.writes?.(presentation, editor) ?? this.admits(editor, presentation));
+  }
 
   bind() {
     // Naming someone on a phone: the who panel's named chips and + Someone,
@@ -702,6 +704,7 @@ export class Reader {
     if (this.hover) this.disarm();
     const source = this.source, page = source?.source_ref?.kind === 'memory' && this.callbacks.pageImage;
     const editablePlain = Boolean(this.callbacks.editableSource?.(source));
+    const drawnEdit = source?.source_ref?.kind === 'message' ? revisionOf(source) : null;
     this.sourceBody.classList.toggle('edit-own-source', editablePlain);
     drawPassages(this.sourceBody, body, document, { editablePlain, replyBasis: source?.source_ref?.kind === 'message' ? source.reply_basis : undefined, agentReply: source?.author_kind === 'agent' && Boolean(source?.reply_to), copyFences: true, struck: source?.source_ref?.kind === 'message' ? source.struck : null,
       showChanges: source?.source_ref?.kind !== 'message' || (this.callbacks.messageChanges?.()?.shown(source.source_ref.id, revisionOf(source)) ?? true),
@@ -716,6 +719,7 @@ export class Reader {
       afterDraw: () => {
         this.callbacks.paintDesign?.(this.sourceBody, source);
         this.placeEnd();
+        if (drawnEdit) this.callbacks.editDrawn?.(source, drawnEdit);
       } });
     paintReleaseCard(this.sourceBody, source, { mount: node => {
       const parent = this.sourceBody.parentElement ?? this.sourceBody.parentNode;
@@ -728,9 +732,12 @@ export class Reader {
   placeEnd() {
     const pictures = this.sourcePictures;
     if (pictures?.childElementCount) {
-      if (pictures.parentElement !== this.sourceBody) this.sourceBody.append(pictures);
+      const host = this.editing ? this.$('message-edit') : this.sourceBody;
+      if (pictures.parentElement !== host) {
+        host.insertBefore(pictures, host.querySelector(':scope > .message-edit-bar'));
+      }
     } else pictures?.remove();
-    if (!this.pendingSource && this.narrow.matches && this.source?.source_ref?.kind === 'message') this.sourceBody.append(this.endLine);
+    if (!this.editing && !this.pendingSource && this.narrow.matches && this.source?.source_ref?.kind === 'message') this.sourceBody.append(this.endLine);
     else this.endLine?.remove();
   }
 
@@ -835,7 +842,7 @@ export class Reader {
   }
   // Quote selection, in the ⋯ and in +: what is chosen now, or what was
   // chosen as the ⋯ or + was pressed.
-  get quotable() { return this.chosen || Boolean(this.held && this.source); }
+  get quotable() { return !this.dismissOnlyChat && (this.chosen || Boolean(this.held && this.source)); }
   // Takes what a press on an offer of Quote (by: its id) would quote, before
   // the press moves the focus or lets the selection go; nothing when nothing is chosen.
   hold(by) {
@@ -846,7 +853,7 @@ export class Reader {
   }
   paintQuote() {
     if (!this.compose) return;
-    this.$('quote-selection').hidden = !this.chosen && this.held?.by !== 'quote-selection';
+    this.$('quote-selection').hidden = this.dismissOnlyChat || (!this.chosen && this.held?.by !== 'quote-selection');
     this.$('plus-quote').disabled = !this.quotable;
   }
 
@@ -1009,6 +1016,7 @@ export class Reader {
   // given: words chosen on the message's card (quoteFrom), quoted as they are,
   // and named as of revision, the revision of the message the card shows.
   quote(given = '', revision = undefined, { atCaret = false } = {}) {
+    if (this.dismissOnlyChat) return;
     if (this.presentation?.sourceUnavailable || this.presentation?.availabilityUnconfirmed) { this.notice('Source availability needs to be checked before quoting.'); return; }
     const held = this.held; this.held = null;
     const cardWords = this.card ? this.callbacks.cardSelection?.(this.card) : null;
@@ -1180,6 +1188,7 @@ export class Reader {
   // The reply, with the cursor after what is already written: Reply, or Return,
   // on a lit message on the topic page (message-menu.mjs). Nothing is quoted.
   reply(ref) {
+    if (this.dismissOnlyChat) return false;
     const at = this.source?.source_ref;
     if (!this.sessions || at?.kind !== ref.kind || at.id !== ref.id) return false;
     if (this.mode === 'note') this.switchMode('reply');
@@ -1663,7 +1672,10 @@ export class Reader {
     if (!host) return;
     const question = source && !source.withheld && !source.removal ? questionOf(source) : null;
     const rows = question?.choice_rows ?? [], checks = question?.checks ?? [];
-    paintChoiceRows(host, rows, { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id,
+    const viewer = this.callbacks.actor?.();
+    this.dismissOnlyChat = Boolean(hasDismissOnlyChat(rows, viewer));
+    this.dialog.toggleAttribute('data-dismiss-only-chat', this.dismissOnlyChat);
+    paintChoiceRows(host, rows, { viewer, nameOf: id => this.callbacks.actorName?.(id) ?? id,
       answering: () => this.callbacks.answerCompletion?.(this.presentation),
       reviewReply: ask => this.reply({ kind: 'message', id: ask.id }) },
     { showQuestion: !(source?.wiki_done?.scheduled && rows.length === 1 && rows[0].text === source.body),
@@ -1731,6 +1743,7 @@ export class Reader {
     const host = this.$('message-edit');
     host.hidden = false;
     this.dialog.dataset.editing = 'true';
+    this.placeEnd();
     this.stepsBefore = ['previous-message', 'next-message'].map(id => this.$(id).disabled);
     for (const id of ['previous-message', 'next-message']) this.$(id).disabled = true;
     focusMessageEdit(editing.field, editing.point);
@@ -1767,6 +1780,7 @@ export class Reader {
   }
 
   async send(stay) {
+    if (this.dismissOnlyChat) return;
     if (this.callbacks.sendPaused?.(this.$('reader-notice'))) return;
     this.input?.mentions?.close();
     if (this.sessions?.reply?.peopleSignedOut || waitingImageSend(this)) return;
@@ -1844,7 +1858,7 @@ export class Reader {
         doc.activeElement === focused && doc.getSelection?.()?.isCollapsed !== false);
       const item = editor.submissions.find(item => item.status === 'preparing' && !item.detached);
       let handed = false;
-      try { handed = early && item && await this.callbacks.pending(presentation, editor, item, current, returning); }
+      try { handed = early && item && await this.callbacks.pending(presentation, editor, item, current, returning, this.card ? null : this.dialog); }
       catch (error) { this.callbacks.error?.(error); }
       const result = await publication;
       if (!handed && returnToCard && result?.status === 'confirmed' && !result.detached &&

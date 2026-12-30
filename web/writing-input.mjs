@@ -1,5 +1,6 @@
 import { lineMove } from './line-move.mjs';
 import { MentionPick } from './mention-pick.mjs';
+import { paintValue } from './repaint.mjs';
 
 // Whether the page runs on a Mac, where ⌘ is the command key and Ctrl-A moves
 // to the start of a line; elsewhere Ctrl is the command key.
@@ -62,7 +63,7 @@ export class WritingInput {
     if (members) this.mentions = new MentionPick({ field, members, broadcast,
       admits: () => !this.readOnly() && mentions(), insert: text => this.insertText(text),
       onQueryChange: () => {
-        if (this.mentionProblem?.kind === 'unmatched') this.mentionStatus.hidden = this.editingMention();
+        if (this.mentionProblem?.kind === 'unmatched') paintValue(this.mentionStatus, 'hidden', this.editingMention());
       } });
   }
   // Use the picker's actual results, including late roster changes and dismissal.
@@ -96,9 +97,9 @@ export class WritingInput {
     const words = !problem ? '' : problem.kind === 'ambiguous'
       ? `More than one person matches ${problem.token}.${problem.leading ? ' Remove the earlier leading names to choose a recipient.' : ''}`
       : `${problem.token} isn’t anyone in this topic.`;
-    status.hidden = !words || (problem.kind === 'unmatched' && this.editingMention());
+    paintValue(status, 'hidden', !words || (problem.kind === 'unmatched' && this.editingMention()));
     if (this.mentionWords.textContent !== words) this.mentionWords.textContent = words;
-    this.mentionButton.hidden = !(problem?.kind === 'ambiguous' && !problem.leading && openChoices);
+    paintValue(this.mentionButton, 'hidden', !(problem?.kind === 'ambiguous' && !problem.leading && openChoices));
     this.mentionButton.onclick = () => {
       if (!this.readOnly() && !this.mentionButton.hidden) openChoices(problem.matches);
     };

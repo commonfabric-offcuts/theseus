@@ -50,7 +50,8 @@ function server(binding=bootstrap) {
 let serial=0;
 function device(core,actor='reader',kept=storage(),api=core.api(actor),options={}) {
   const choices=new DimChoices(kept),sync=new DimmingSync({choices,storage:kept,journalFactory:opts=>openDimJournal({...opts,locks:locksFor(kept)}),id:()=>`device-op-${++serial}`,...options});
-  const ready=sync.connect({api,bootstrap:options.bootstrap??bootstrap(actor),newPersonMarker:options.newPersonMarker});
+  const ready=sync.connect({api,bootstrap:options.bootstrap??bootstrap(actor),newPersonMarker:options.newPersonMarker,
+    outcomeChanges:options.outcomeChanges,outlineActorCheckpoint:options.outlineActorCheckpoint});
   return {choices,sync,kept,ready};
 }
 
@@ -457,4 +458,126 @@ test('15008 a known own Dim revision causes no preference reread or repaint; a n
   assert.deepEqual(core.calls.map(x=>x.name),['changes']);assert.equal(paints,painted);
   const other=freshDimming();other.selected=1;await core.other('reader',other);core.calls.length=0;await a.sync.retry();
   assert.deepEqual(core.calls.map(x=>x.name),['changes','rail_dimming']);assert.equal(a.choices.selected,1);
+});
+
+test('1843 outcome Dim uses the opening actor checkpoint once and replays later choices', async () => {
+  const core = server(), api = core.api('reader');
+  const { checkpoint } = await api.view('changes', {});
+  core.calls.length = 0;
+  const a = device(core, 'reader', storage(), api, { outcomeChanges: {}, outlineActorCheckpoint: checkpoint });
+  await a.ready;
+  assert.deepEqual(core.calls.map(call => call.name), ['rail_dimming']);
+  checkpoint.after_seq = 100;
+  await core.other('reader', { ...freshDimming(), selected: 2 });
+  await a.sync.wake();
+  assert.equal(core.calls.find(call => call.name === 'changes').args.cursor.after_seq, 0);
+  assert.equal(a.choices.selected, 2);
+  assert.equal(a.sync.cursor.after_seq, 1);
+});
+
+test('Dim reads a shared actor window but keeps its own cursor when the group cannot cover it', async () => {
+  const core = server(), api = core.api('reader');
+  const reader = device(core, 'reader', storage(), api);
+  await reader.ready;
+  await core.other('reader', { ...freshDimming(), selected: 2 });
+  const cursor = clone(reader.sync.cursor), scope = cursor.scope;
+  const shared = await api.view('changes', { scope, cursor, limit: 50 });
+  const requests = [];
+  api.live = { changePages(windows) {
+    requests.push(windows);
+    return input => equalCursor(input, cursor) ? shared : undefined;
+  } };
+  function equalCursor(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  core.calls.length = 0;
+  await reader.sync.wake();
+  assert.deepEqual(requests, [[{ scope, cursor }]]);
+  assert.deepEqual(core.calls.map(c => c.name), ['rail_dimming']);
+  assert.equal(reader.choices.selected, 2);
+  await core.other('reader', { ...freshDimming(), selected: 1 });
+  core.calls.length = 0;
+  await reader.sync.wake();
+  assert.deepEqual(core.calls.map(c => c.name), ['changes', 'rail_dimming']);
+  assert.deepEqual(core.calls[0].args.cursor, shared.checkpoint);
+  assert.equal(reader.choices.selected, 1);
+});
+
+test('hidden Dim wakes only for a newer scoped save and gets the value from Core', async () => {
+  const core = server();
+  let visible = false;
+  const reader = device(core, 'reader', storage(), core.api('reader'), {visible: () => visible});
+  await reader.ready;
+  const {sync, choices} = reader, key = sync.cacheKey;
+  const hint = JSON.stringify({confirmed: {dim_revision: 1, value: {...freshDimming(), selected: 1}}});
+  await core.other('reader', {...freshDimming(), selected: 2});
+  core.calls.length = 0;
+  await sync.savedElsewhere(key + 'foreign', hint);
+  await sync.savedElsewhere(key, 'bad data');
+  visible = true;
+  await sync.savedElsewhere(key, hint);
+  assert.equal(core.calls.length, 0);
+  visible = false;
+  await sync.savedElsewhere(key, hint);
+  await sync.savedElsewhere(key, hint);
+  assert.deepEqual(core.calls.map(x => x.name), ['changes', 'rail_dimming']);
+  assert.equal(choices.selected, 2);
+});
+
+test('two Dim edits in one frame paint immediately but send only the final value', async () => {
+  const core = server(), frame = deferred();
+  const timers = {setTimeout(done, ms) { assert.equal(ms, 16); frame.resolve(done); }};
+  const reader = device(core, 'reader', storage(), core.api('reader'), {timers, editWindowMs: 16});
+  await reader.ready;
+  reader.choices.select(1);
+  const finish = await frame.promise;
+  assert.equal(reader.choices.selected, 1);
+  reader.choices.select(2);
+  assert.equal(reader.choices.selected, 2);
+  assert.equal(core.calls.filter(x => x.envelope).length, 0);
+  finish();
+  await reader.sync.idle();
+  assert.deepEqual(core.calls.filter(x => x.envelope).map(x => x.envelope.args.value.selected), [2]);
+  assert.equal(reader.choices.kept, true);
+});
+
+test('retirement during the Dim edit window leaves recovery to the same actor', async () => {
+  const core = server(), kept = storage(), frame = deferred();
+  const reader = device(core, 'reader', kept, core.api('reader'), {
+    timers: {setTimeout: done => frame.resolve(done)}, editWindowMs: 16,
+  });
+  await reader.ready;
+  reader.choices.select(1);
+  const finish = await frame.promise;
+  reader.sync.disconnect();
+  finish();
+  await reader.sync.idle();
+  assert.equal(core.calls.filter(x => x.envelope).length, 0);
+  const reopened = device(core, 'reader', kept);
+  await reopened.ready;
+  assert.equal(reopened.choices.selected, 1);
+  assert.equal(core.states.get('reader').value.selected, 1);
+});
+
+test('hidden Dim rechecks a sibling save received while its own committed receipt was delayed', async () => {
+  const core = server(), api = core.api('reader'), held = deferred(), release = deferred();
+  const transport = {...api, async command(request) {
+    const receipt = await api.command(request);
+    held.resolve();
+    await release.promise;
+    return receipt;
+  }};
+  let visible = true;
+  const reader = device(core, 'reader', storage(), transport, {visible: () => visible});
+  await reader.ready;
+  reader.choices.select(1);
+  await held.promise;
+  visible = false;
+  await core.other('reader', {...freshDimming(), selected: 2});
+  core.calls.length = 0;
+  reader.sync.savedElsewhere(reader.sync.cacheKey, JSON.stringify({confirmed: {dim_revision: 2}}));
+  assert.deepEqual(core.calls, []);
+  release.resolve();
+  await reader.sync.idle();
+  assert.deepEqual(core.calls.map(x => x.name), ['changes', 'rail_dimming']);
+  assert.equal(reader.choices.selected, 2);
+  assert.equal(reader.sync.confirmed.dim_revision, 2);
 });

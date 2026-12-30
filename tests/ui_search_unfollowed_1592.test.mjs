@@ -49,6 +49,7 @@ test('only a positive Core hint on an empty everywhere search offers inclusion',
   assert.equal(search.rows[0].id, 't');
   await run(hidden);
   assert.equal(button().textContent, 'Include unfollowed');
+  assert.ok(status.children.includes(button()), 'the status layout requires a direct child button');
   const previous = button();
   search.setEverywhere(false);
   search.changed();

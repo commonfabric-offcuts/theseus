@@ -95,7 +95,7 @@ function visibleDeletion(field, at, type) {
 // formatWords omits blank lines between blocks and at either edge. Give
 // each such line its own caret position, including Return after a heading.
 function draw(field, value) {
-  formatWords(field, value, {showChanges: false});
+  formatWords(field, value, {showChanges: false, cardTitleLine: field.classList.contains('deck-measured-title')});
   const doc = field.ownerDocument;
   let from = 0;
   function blanks(until, before) {

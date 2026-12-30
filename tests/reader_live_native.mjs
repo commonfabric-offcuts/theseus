@@ -1,3 +1,4 @@
+import { seedMessage, seedIncoming } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { pointTopicSettings } from './topic-settings-native.mjs';
 
@@ -6,7 +7,7 @@ import { pointTopicSettings } from './topic-settings-native.mjs';
 // message as soon as it is saved.
 export async function liveChecks({ check, page, until, control, observations, origin, cdp, view, facts }) {
   let serial = 0;
-  const message = body => control({ method: 'agent_message', operation_id: `live-message-${++serial}`, body, topic_id: 't1', addressees: [] });
+  const message = body => seedMessage(control, { method: 'agent_message', operation_id: `live-message-${++serial}`, body, topic_id: 't1', addressees: [] });
   const hasText = (p, selector, text) => p.evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent.includes(${JSON.stringify(text)})`);
   // The stream's first line has arrived (its number is known), the pass it
   // asked for is done, and no retry is waiting: a first pass can be deferred
@@ -96,7 +97,7 @@ export async function liveChecks({ check, page, until, control, observations, or
 
   const titleCount = p => p.evaluate("Number((/^\\((\\d+)\\) /.exec(document.title) ?? [0, 0])[1])");
   const rowCount = (p, selector) => p.evaluate(`Number(document.querySelector(${JSON.stringify(selector)})?.querySelector('.unread-count')?.textContent ?? 0)`);
-  const named = body => control({ method: 'agent_message', operation_id: `live-message-${++serial}`, body, topic_id: 't1', addressees: ['fixture-person'] });
+  const named = body => seedMessage(control, { method: 'agent_message', operation_id: `live-message-${++serial}`, body, topic_id: 't1', addressees: ['fixture-person'] });
   const outcomeRow = '#workspaces .nav-item[data-workspace-id="w1"]', topicRow = '#topics .nav-item[data-topic-id="t1"]';
 
   await check('live a message sent by name adds one to the tab title and to its outcome row', async () => {
@@ -336,7 +337,7 @@ export async function liveChecks({ check, page, until, control, observations, or
     // Two attachments with the same name: opening one leaves the other's refusal.
     await p.point('#reader-close');
     await until(() => p.evaluate("!document.querySelector('#reader').open"), 'the Reader closes');
-    const twin = await control({ method: 'agent_message', operation_id: `live-message-${++serial}`, body: 'Two pasted images', topic_id: 't1', addressees: [],
+    const twin = await seedMessage(control, { method: 'agent_message', operation_id: `live-message-${++serial}`, body: 'Two pasted images', topic_id: 't1', addressees: [],
       attachments: [{ name: 'image.png', text: 'first' }, { name: 'image.png', text: 'second' }] });
     const card = `#messages [data-id="${twin.result.message_id}"]`;
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card)}))`), 'the message with two attachments is shown');
@@ -480,7 +481,7 @@ export async function liveChecks({ check, page, until, control, observations, or
   // so the person reads the topic and answers it first: the list then ends at
   // More's button.
   await check('live More messages shows the older messages where its button was', async () => {
-    await control({ method: 'seed', messages: 45 });
+    await seedIncoming(control, { method: 'seed', messages: 45 });
     await control({ method: 'agent_message', operation_id: 'live-more-answered', sender: 'person', whole_topic: true, read: true, body: 'Answering the topic, so nothing older waits on me.' });
     const p = await page('live-more', null, true);
     await settled(p);
@@ -512,8 +513,8 @@ export async function liveChecks({ check, page, until, control, observations, or
   await check('live More at the top edge shows the older messages where its button was', async () => {
     const topicId = 'live-more-edge';
     await control({ method: 'navigation_topics', topics: [{ id: topicId, title: 'More at the top edge' }] });
-    await control({ method: 'agent_message', operation_id: topicId + '-join', topic_id: topicId, source: 'topic', join: true, body: 'The first message here.' });
-    await control({ method: 'seed', topic_id: topicId, source: 'topic', messages: 45, memory_items: 24 });
+    await seedMessage(control, { method: 'agent_message', operation_id: topicId + '-join', topic_id: topicId, source: 'topic', join: true, body: 'The first message here.' });
+    await seedIncoming(control, { method: 'seed', topic_id: topicId, source: 'topic', messages: 45, memory_items: 24 });
     await control({ method: 'agent_message', operation_id: topicId + '-answered', topic_id: topicId, sender: 'person', whole_topic: true, read: true, body: 'Answering the topic, so nothing older waits on me.' });
     const entry = "'#messages > [data-seq]'";
     // A laptop window lower than the page below More, so More can reach the top edge:
@@ -559,7 +560,7 @@ export async function liveChecks({ check, page, until, control, observations, or
   await check('live a checkbox in focus holds nothing still, and a text field still does', async () => {
     const topicId = 'live-control-focus';
     await control({ method: 'navigation_topics', topics: [{ id: topicId, title: 'Controls in focus' }] });
-    await control({ method: 'agent_message', operation_id: topicId + '-join', topic_id: topicId, source: 'topic', join: true, body: 'The first message here.' });
+    await seedMessage(control, { method: 'agent_message', operation_id: topicId + '-join', topic_id: topicId, source: 'topic', join: true, body: 'The first message here.' });
     await control({ method: 'seed', topic_id: topicId, memory_items: 6 });
     const p = await page('live-control-focus', null, true, { url: `${origin}/?topic=${topicId}` });
     await p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -605,8 +606,8 @@ export async function liveChecks({ check, page, until, control, observations, or
   await check('live painting an update costs in step with the loaded history, not its square', async () => {
     const topicId = 'live-paint-cost';
     await control({ method: 'navigation_topics', topics: [{ id: topicId, title: 'Painting cost' }] });
-    await control({ method: 'agent_message', operation_id: topicId + '-join', topic_id: topicId, source: 'topic', join: true, body: 'The first message here.' });
-    await control({ method: 'seed', topic_id: topicId, source: 'topic', messages: 125, memory_items: 80 });
+    await seedMessage(control, { method: 'agent_message', operation_id: topicId + '-join', topic_id: topicId, source: 'topic', join: true, body: 'The first message here.' });
+    await seedIncoming(control, { method: 'seed', topic_id: topicId, source: 'topic', messages: 125, memory_items: 80 });
     await control({ method: 'agent_message', operation_id: topicId + '-answered', topic_id: topicId, sender: 'person', whole_topic: true, read: true, body: 'Answering the topic, so nothing older waits on me.' });
     const p = await page('live-paint-cost', null, true, { url: `${origin}/?topic=${topicId}` });
     await caughtUp(p);
@@ -620,7 +621,7 @@ export async function liveChecks({ check, page, until, control, observations, or
       const shown = await loaded();
       let from = await p.evaluate('window.dataReads');
       const body = `Arriving to be painted ${++arrival}`;
-      await control({ method: 'agent_message', operation_id: `${topicId}-arrival-${arrival}`, topic_id: topicId, source: 'topic', body });
+      await seedMessage(control, { method: 'agent_message', operation_id: `${topicId}-arrival-${arrival}`, topic_id: topicId, source: 'topic', body });
       await until(() => hasText(p, '#messages', body), 'the arriving message is shown');
       await caughtUp(p);
       const message = await p.evaluate('window.dataReads') - from;
@@ -666,7 +667,7 @@ export async function liveChecks({ check, page, until, control, observations, or
   const markTopic = async (title, older = 0) => {
     const id = `live-marks-${++markSerial}`;
     await control({ method: 'navigation_topics', topics: [{ id, title }] });
-    const sent = await control({ method: 'agent_message', operation_id: id + '-agent', topic_id: id, source: 'topic', join: true, read: true,
+    const sent = await seedMessage(control, { method: 'agent_message', operation_id: id + '-agent', topic_id: id, source: 'topic', join: true, read: true,
       body: 'Fixture conversation, from the agent in ' + id });
     for (let n = 0; n < older; n++) await control({ method: 'agent_message', operation_id: `${id}-own-${n}`, topic_id: id, source: 'topic', sender: 'person', body: `The person's own message ${n}.` });
     return { id, message: sent.result.message_id, url: `${origin}/?topic=${id}` };
@@ -988,7 +989,7 @@ export async function liveChecks({ check, page, until, control, observations, or
     const topic = await markTopic('Marks: many');
     const ids = [];
     for (let n = 0; n < 52; n++) {
-      const sent = await control({ method: 'agent_message', operation_id: `live-mark-many-${n}`, body: `Marked message ${n} of many`, topic_id: topic.id, addressees: [] });
+      const sent = await seedMessage(control, { method: 'agent_message', operation_id: `live-mark-many-${n}`, body: `Marked message ${n} of many`, topic_id: topic.id, addressees: [] });
       ids.push(sent.result.message_id);
     }
     await markAs(ids, true);

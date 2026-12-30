@@ -176,9 +176,11 @@ class TeamAgentDayCase(ReaderCase):
         reply = self.post("An older reply in the branch", reply_to=moved)
         sibling = self.post("A message already in the dossier", reply_to=root)
         joined = self.committed(self.command("stack.join", {"into": root}, {"message_id": moved}, {"join_revision": 0}))
-        folded = self.committed(self.command("message.fold", {"folded": False}, {"message_id": moved},
-                                             {"fold_revision": 1}, actor="owner"))
-        versions = [joined["acts_version"], folded["acts_version"]]
+        folded = self.committed(self.command("message.fold", {"folded": True}, {"message_id": moved},
+                                             {"fold_revision": 0}, actor="owner"))
+        unfolded = self.committed(self.command("message.fold", {"folded": False}, {"message_id": moved},
+                                               {"fold_revision": 1}, actor="owner"))
+        versions = [joined["acts_version"], folded["acts_version"], unfolded["acts_version"]]
         answer = self.store.view("agent-a", "message_acts", {"topic_id": "t1", "versions": versions})
         self.assertNotIn("error", answer, answer)
         self.assertEqual([(row["message_id"], row["kind"]) for row in answer["items"]], [(moved, "join")])

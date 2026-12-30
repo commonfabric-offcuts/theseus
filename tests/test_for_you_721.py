@@ -5,9 +5,11 @@ import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-from aim_next import owner_wait_notices
+from aim_next import dossier_feed, owner_wait_notices
+from aim_next.outcome_asks import record_ask_ids
 from aim_next import stale_asks
 from aim_next import store as storage
+from aim_next import workspace_waits
 from aim_next.contract import LIMITS, _json
 from reader_fixture import ReaderCase
 from test_pipeline_steering import PipelineCase
@@ -1284,11 +1286,73 @@ class ForYouCase(ReaderCase):
         conversation = self.store.view("owner", "conversation", {"workspace_id": "w2"})["conversation"]["topic_id"]
         conversation_question = self.ask("A current conversation question", topic=conversation)
 
-        with patch.object(self.store, "_ask_waits", wraps=self.store._ask_waits) as checks:
+        with patch.object(workspace_waits, "waiting_timer_asks", wraps=workspace_waits.waiting_timer_asks) as checks, \
+                patch.object(self.store, "_ask_waits", wraps=self.store._ask_waits) as scalar:
             page = self.for_you()
         active = {question, conversation_question}
         self.assertEqual({row["root_id"] for row in page["items"]}, active)
-        self.assertEqual({call.args[2]["id"] for call in checks.call_args_list}, active)
+        self.assertEqual([set(call.args[2]) for call in checks.call_args_list], [active])
+        scalar.assert_not_called()
+
+    def test_for_you_batches_current_questions_and_payloads_before_paging(self):
+        def count_reads():
+            connect = storage._connect
+            queries = []
+
+            def trace(*args, **kwargs):
+                db, facts = connect(*args, **kwargs)
+                db.set_trace_callback(queries.append)
+                return db, facts
+
+            with patch.object(storage, "_connect", side_effect=trace):
+                page = self.for_you(window=True)
+            return page, len(queries)
+
+        for i in range(24):
+            self.ask("Waiting %d" % i)
+            self.preview("Review %d" % i, "Preview", waiting=bool(i % 2))
+        before, small = count_reads()
+        cursor = before["next_cursor"]
+        self.assertIsNotNone(cursor)
+        next_page = self.for_you(window=True, cursor=cursor)
+        for i in range(24):
+            self.ask("More waiting %d" % i)
+            self.preview("More to review %d" % i, "More", waiting=bool(i % 2))
+        after, large = count_reads()
+        self.assertEqual((before["count"], after["count"]), (48, 96))
+        self.assertNotEqual(before["items"], after["items"])
+        self.assertEqual(self.for_you(window=True, cursor=cursor)["items"], next_page["items"])
+        self.assertLessEqual(large, small + 10, (small, large))
+
+    def test_mixed_outcome_asks_walk_each_stage_history_once_and_match_the_exact_pair(self):
+        self.committed(self.on())
+        self.stages({"stage_id": "build", "name": "Build", "rounds": "split"},
+                    {"stage_id": "review", "name": "Review", "rounds": "together"})
+        topic = self.conversation("second")
+        first, moved = self.ask("An old decision"), self.ask("Now in another outcome")
+        other = self.ask("Another decision", topic=topic)
+        ordinary = [self.ask("Waiting %d" % n) for n in range(16)]
+        with closing(storage._connect(self.path, write=True)[0]) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT INTO pipeline_pieces VALUES ('p-past','w1','piece','t1',NULL,NULL,1)")
+            db.execute(
+                "WITH RECURSIVE h(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM h WHERE n<1000) "
+                "INSERT INTO pipeline_stage_entries(piece_id,workspace_id,stage_id,round,size,entered_ms,entered_by,"
+                "left_ms,left_outcome,ask_message_id) "
+                "SELECT 'p-past','w1','build',n,'large',1000,'owner',1000+n,'approved',"
+                "CASE n WHEN 1 THEN ? WHEN 2 THEN ? END FROM h", (first, moved))
+
+            def reads(ids):
+                ticks = []
+                db.set_progress_handler(lambda: ticks.append(1) or 0, 100)
+                values = record_ask_ids(db, {first: "w1", moved: "second", other: "second",
+                                             **dict.fromkeys(ids, "w1")})
+                db.set_progress_handler(None, 0)
+                self.assertEqual(values, {first})
+                return len(ticks)
+
+            small, large = reads(ordinary[:1]), reads(ordinary)
+            self.assertLessEqual(large, small + 15, (small, large))
 
     def test_for_you_seeks_current_records_without_walking_cover_history(self):
         preview, _ = self.preview("One active payload", "Current preview")
@@ -1312,6 +1376,74 @@ class ForYouCase(ReaderCase):
         after, large = self.measured_read()
         self.assertEqual(after, before)
         self.assertLessEqual(large, small + 30, (small, large))
+
+        # Even when the same topic has many distinct acted-on messages,
+        # the latest authored cover can be found without walking each star.
+        def stars(start, end):
+            with closing(storage._connect(self.path, write=True)[0]) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "WITH RECURSIVE h(n) AS (VALUES(?) UNION ALL SELECT n+1 FROM h WHERE n<?) "
+                    "INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id) "
+                    "SELECT 'old-'||n,'t1','agent-a','Old','[]','[]','[]','old-op-'||n FROM h", (start, end))
+                db.execute(
+                    "INSERT INTO message_acts(message_id,topic_id,seq,kind,owner,actor_id,revision,value,at_ms) "
+                    "SELECT id,topic_id,seq,'star','agent-b','agent-b',1,?,1234 FROM messages "
+                    "WHERE id LIKE 'old-%' AND CAST(substr(id,5) AS INTEGER)>=?", (_json({"starred": True}), start))
+
+        stars(1, 40)
+        few, low = self.measured_read()
+        stars(41, 3000)
+        many, high = self.measured_read()
+        self.assertEqual(few, before)
+        self.assertEqual(many, before)
+        self.assertLessEqual(high, low + 30, (low, high))
+
+    def test_wait_prefetch_batches_only_roots_unresolved_by_the_recent_window(self):
+        def put_aside(body):
+            root = self.ask(body)
+            through = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0][0]
+            self.committed(self.command("stack.aside", {"through": through}, target={"message_id": root},
+                                        expected={"aside_revision": 0}))
+            return root, through
+
+        returned, first = put_aside("Old return")
+        self.post("Please reopen", reply_to=returned, intent="tell", addressees=["owner"], exchange="Update")
+        hidden, second = put_aside("Still put aside")
+        self.post("Private note", actor="owner", reply_to=hidden, addressees=["agent-b"], whisper=True)
+        with closing(storage._connect(self.path, write=True)[0]) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "WITH RECURSIVE h(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM h WHERE n<64) "
+                "INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id) "
+                "SELECT 'other-'||n,'t1','agent-b','Note','[]','[]','[]','other-op-'||n FROM h")
+        recent, _ = put_aside("Recent question")
+        roots = [returned, hidden, recent]
+        with closing(storage._connect(self.path)[0]) as db:
+            waits = dossier_feed.VisibleWaitDossiers(db, "owner")
+            with patch.object(dossier_feed, "_returned_roots", wraps=dossier_feed._returned_roots) as walk:
+                waits.prefetch(roots)
+                walk.assert_called_once()
+                self.assertEqual(walk.call_args.args[2], {returned: first, hidden: second})
+            self.assertEqual([waits.includes_root("t1", root) for root in roots], [True, False, False])
+
+    def test_an_aside_through_the_last_reply_skips_the_whole_old_thread(self):
+        root = self.ask("Still hidden?")
+        with closing(storage._connect(self.path, write=True)[0]) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "WITH RECURSIVE h(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM h WHERE n<1500) "
+                "INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id,reply_to) "
+                "SELECT 'old-'||n,'t1','agent-b','Note','[]','[]','[]','old-op-'||n,? FROM h", (root,))
+            last = db.execute("SELECT max(seq) FROM messages WHERE topic_id='t1'").fetchone()[0]
+        self.committed(self.command("stack.aside", {"through": last}, target={"message_id": root},
+                                    expected={"aside_revision": 0}))
+        self.post("Unrelated update in this topic")
+        hidden, steps = self.measured_read()
+        self.assertEqual(hidden["count"], 0)
+        self.assertLess(steps, 3000)
+        self.post("Please look again", reply_to=root, intent="tell", addressees=["owner"], exchange="Follow up")
+        self.assertEqual(self.for_you()["count"], 1)
 
     def test_for_you_does_not_visit_covers_from_unrelated_outcomes(self):
         elsewhere = self.conversation("w2", owner="other-reader")

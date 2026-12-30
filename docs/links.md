@@ -199,7 +199,20 @@ displayed name.
 A web address for a topic still shows the topic name when known. A message
 address shows “Message in” and the topic name. This name comes from the
 open topic, the topic list or a background topic read kept for the page.
-An unknown address remains a link showing its address.
+In the feed, a topic address without an authored label shows the known
+name immediately, or “topic”, “message” or “notebook page” until the name
+arrives. An automatically generated dossier heading may reuse that read.
+A complete bare topic ID already named on the page can show its name as
+plain text while Core checks access. It only becomes a link on confirmation.
+If Core omits the ID, both the body and the generated heading return to
+the written ID. Inline code and authored Markdown links keep their own
+wording even when a separate address on the line receives a name.
+Other surfaces keep showing the address until the name is known. The feed
+keeps the reading position as names wrap and waits for the reader to clear
+a selection before replacing a selected label or heading. Selecting even
+part of an automatic label in the body copies and quotes the whole written
+address or ID. A rich paste links the complete name (or the address while
+the name is unknown). An unconfirmed ID pastes as plain text.
 
 ## A message's link
 
@@ -223,24 +236,30 @@ bootstrap's `links.origin`), so a link copied on the Mac opens on a phone. A
 link naming either that origin or the page's own is one of this Theseus's
 places.
 
+The left outline can carry a starred dossier's identity along with a
+selected message using `?topic=T&message=M&land=only&star=R`. The page
+checks that M still belongs to root R before selecting the card, including
+in a closed dossier. Copying the dossier link still names the root.
+
 ## Waiting on you
 
-On the outcome page, a Waiting on you title and its Open action link to
-`?topic=T&message=M&land=cover`, where M is the Ask, even when it is a reply.
-The feed folds that dossier for this visit and focuses the Ask on its cover,
-or its visible card if there is no cover row for that Ask.
-The reader's saved fold stays unchanged. If the Ask has been answered in
-the meantime, the link still goes to the dossier without opening the Reader.
-The topic name beneath the title opens the topic itself.
+A Wheelhouse Ask and its Open action link to `?topic=T&message=M&land=ask`.
+The dossier shows and focuses message M, even when the Ask is an older
+reply. The reader's saved fold stays unchanged. The topic name beneath
+the title still opens the topic itself.
+
+Saved `land=cover` links still fold the dossier for that visit and focus
+the Ask on its cover or its visible card. If the Ask has been answered,
+these links still go to the dossier without opening the Reader.
 
 ## A topic's oldest unread message
 
 `?topic=T&at=unread` opens topic T at the oldest message still unread for the
-reader (item 613): a press on a topic row's unread count goes there, in place
-(docs/attention.md, "In the browser"). It names nothing beside the topic and
-`at`: with `message` or `page` too, or any `at` but `unread`, the address is
-refused as incomplete or ambiguous. A topic with nothing unread opens as it
-always does.
+reader (item 613). The left outline uses this destination when no Ask is
+waiting on the reader. A named Ask uses `?topic=T&message=M&land=waiting`.
+When the row has only the count, `?topic=T&at=waiting` resolves the wait on
+arrival. A clear row uses `?topic=T&at=latest` to reach the newest message.
+An `at` destination cannot also name a message or Notebook page.
 
 ## A Notebook page's link
 
@@ -304,8 +323,15 @@ in the filing sheet before confirmation. Other message actions include
   outcome is not reached. The message opens for editing in place. Everyone
   sees the new words marked "Edited" (docs/message-edit.md).
 
-For an unfinished dossier, Mark done (⇧⌘→) follows Close or Put away
-in the card menu. It applies to the whole dossier, even on a reply. A
+Dossier and card menus start with Reply and the icon row. When available,
+Mark done (⇧⌘→), Archive and Close or Put away come next, followed by Snooze
+or Withdraw question. Quote in and Open in precede Show as, Pin to top, Tags…,
+File to wiki…, Move dossier to and Update cover. Other actions follow, and
+Move to Trash and Retract or Unsend finish the menu. Close and Put away
+display “· or swipe right” in the menu. Show as offers Cards and Chat side
+by side, with the dossier’s current view selected. Choosing it again closes
+the menu and leaves the saved view alone. Mark done applies to the whole
+dossier, even on a reply. A
 floating card keeps Mark done when its dossier leaves the feed. A
 right-click on a floating dossier window’s header opens the dossier menu,
 including Archive, Trash, Tags, moves and the picker for joined sources.
@@ -334,8 +360,7 @@ Every item of every menu shows a small glyph before its words: a message's ⋯,
 a right-click, a dossier's menu, the phone's two sheets, the Reader's ⋯ and a
 pipeline item's ⋯ (items 602 and 601). The glyph is a line drawing 18px square
 in the words' own colour, on their middle, and is silent to a screen reader,
-which hears the item's words; the item's words, order, keys and acts are as
-they were. One meaning keeps one glyph in every menu (`web/glyphs.mjs`): an item
+which hears the item's words. One meaning keeps one glyph in every menu (`web/glyphs.mjs`): an item
 that does what a button on the page does takes that button's own drawing, so
 Move below More shows the Reader's archive tray, and Edit, Edit page and Rename
 the pencil of the topic's New message, Open its record the box with an

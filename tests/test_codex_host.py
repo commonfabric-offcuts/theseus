@@ -24,7 +24,7 @@ import unittest
 from unittest import mock
 
 from aim_next import Store, initialize
-from aim_next import broker_routes, codex_host, owner_signal
+from aim_next import broker_routes, codex_host, owner_signal, pulse_cadence
 from aim_next.health import FAILING_AFTER, WHY, why_words
 from aim_next.profile import write_profile
 
@@ -187,12 +187,24 @@ class HostCase(unittest.TestCase):
 
     def open_topic(self, body, topic="t1"):
         if self.serial == 0:
-            self.act("workspace.create", {"id": "w1", "title": "Hosted proof", "purpose": "Exercise a hosted agent",
-                                          "team": [AGENT], "coordinator": AGENT}, {})
+            workspace = self.act("workspace.create", {"id": "w1", "title": "Hosted proof",
+                                                      "purpose": "Exercise a hosted agent",
+                                                      "team": [AGENT], "coordinator": AGENT}, {})
+            # A health notice in Conversation can also trigger an unrelated summary.
+            self.act("topic.pulse_cadence", {"cadence": "hand"}, {"topic_id": workspace["conversation_id"]},
+                     {"cadence_revision": 0})
         opening = "o-" + topic
         self.act("opening.save", {"workspace_id": "w1", "topic_id": topic, "title": "Count read-through tests",
                                   "participants": [AGENT], "body": body, "attachments": []},
                  {"opening_id": opening}, {"opening_revision": 0})
+
+        # The opening reserves the topic ID. Set its cadence before publication
+        # so a concurrent lease renewal cannot enqueue a Wheelhouse request.
+        def manual_cadence(db):
+            return pulse_cadence.configure(db, topic, "hand", {"cadence_revision": 0},
+                                           current=None, now=time.time_ns() // 1_000_000)["changed"]
+
+        self.store._operator_write(manual_cadence, "configured", "fixture topic cadence")
         return self.act("opening.publish", {}, {"opening_id": opening}, {"opening_revision": 1})
 
     def post(self, body, topic="t1"):
@@ -340,6 +352,8 @@ class HostedProofCase(HostCase):
         # S3: one reply holding the table and the total; both deliveries acked by the agent.
         self.assertEqual(self.replies(), ["tests/test_agent_loop.py 4\nTotal 4"])
         self.assertEqual(self.pending(), [])
+        self.assertEqual([(entry["cli"], entry["code"]) for entry in self.wire() if "cli" in entry],
+                         [("post", 0), ("ack", 0)])
         rows = self.turns_rows()
         self.assertEqual([row["mode"] for row in rows], ["start", "steer"])
         self.assertEqual({row["turn_id"] for row in rows}, {ended["turn"]})
@@ -396,9 +410,22 @@ class HostedProofCase(HostCase):
         spawned = [entry["spawn"] for entry in self.wire() if "spawn" in entry]
         children = [row[0] for row in self.sql("SELECT pid FROM hosted_children ORDER BY spawned_ms")]
         self.assertEqual(children, spawned[1:], "every child after provisioning is recorded at spawn")
+        # Each workspace child has its own broker socket. Match the entire launch
+        # to the single profile selected when that child started or resumed the thread.
+        settings = {entry["pid"]: entry["in"]["params"] for entry in self.wire()
+                    if entry.get("in", {}).get("method") in ("thread/start", "thread/resume")}
         for entry in self.wire():
             if "spawn" in entry:
-                self.assertEqual(entry["argv"], ["app-server", "--listen", "stdio://"])
+                params = settings[entry["spawn"]]
+                name = params["permissions"]
+                profile = {name: params["config"]["permissions"][name]}
+                # These inline TOML tables contain only strings, booleans and tables.
+                # Check their '=' separators independently of the launch serializer.
+                table = json.dumps(profile, separators=(",", "="))
+                self.assertEqual(entry["argv"], ["app-server", "--listen", "stdio://",
+                                                 "-c", "features.network_proxy=true",
+                                                 "-c", 'default_permissions=":read-only"',
+                                                 "-c", "permissions=" + table])
                 self.assertEqual(entry["path"], "/usr/bin:/bin:/usr/sbin:/sbin")
         # The event log holds fixed fields only: no message bodies or reply text.
         log = (self.host_dir / "events.jsonl").read_text()
@@ -1262,7 +1289,8 @@ class ActedThenClosedCase(HostCase):
         runner.event("host_dispatch", outcome="handed", mode="start")
         self.serial += 1
         receipt = self.store.command(AGENT, {"v": 1, "instance_id": INSTANCE, "operation_id": "op-agent-%d" % self.serial,
-                                             "kind": "message.post", "target": {"topic_id": "t1"}, "args": {"body": "On it"},
+                                             "kind": "message.post", "target": {"topic_id": "t1"},
+                                             "args": {"body": "On it", "divergence_reason": "Independent work during outage"},
                                              "expected": {"authority": dict(self.pin)}})
         self.assertEqual(receipt["status"], "committed", receipt)
         for number in range(FAILING_AFTER):
@@ -1374,9 +1402,10 @@ class LostTurnCase(HostCase):
         self.assertEqual(self.sql("SELECT failed_wakes,failed_outcome,failed_reason FROM wake_facts WHERE recipient_id=?", (AGENT,)),
                          [(FAILING_AFTER, "expired", "expired")])
         self.assertEqual(self.store.view("lead", "health_light", {})["red"], ["failing:" + AGENT])
+        self.stopped_cleanly(runner)
         notices = [row[0] for row in self.sql("SELECT body FROM messages WHERE author_id='theseus'")]
         self.assertEqual(len(notices), 1, notices)
-        self.stopped_cleanly(runner)
+        self.assertIn("can't be woken", notices[0])
 
 
 class ConnectorRoutesCase(HostCase):
@@ -1438,7 +1467,7 @@ class ConnectorRoutesCase(HostCase):
         (self.home / 'fake-script.json').write_text(json.dumps({'mcp_status_origin': 'https://wrong.example.org'}))
         runner = self.runner()
         self.open_topic('Work needs its configured connector.')
-        runner.event('host_dispatch', outcome='unavailable', reason='mcp_settings_not_applied')
+        runner.event('host_dispatch', outcome='unavailable', reason='mcp_origin_mismatch')
         self.assertEqual(self.turn_rpcs(), [])
         self.stopped_cleanly(runner)
 
@@ -1525,7 +1554,7 @@ class ConnectorRoutesCase(HostCase):
         (self.home / 'fake-script.json').write_text(json.dumps({'mcp_status_replies': replies}))
         runner = self.runner()
         self.open_topic("This delivery must still wait.")
-        runner.event("host_dispatch", outcome="unavailable", reason="mcp_settings_not_applied")
+        runner.event("host_dispatch", outcome="unavailable", reason="mcp_origin_mismatch")
         self.assertEqual(self.turn_rpcs(), [])
         self.assertNotIn("connector_sign_in", self.store.view("lead", "health_light", {})["red"])
         self.stopped_cleanly(runner)
@@ -1574,36 +1603,47 @@ class ConnectorStatusCase(unittest.TestCase):
                   "runtimeStatus": "authenticationRequired"}
         http = {"url": "https://mcp.example.org:443/probe?secret=fixture-token"}
         missing_origin = {key: value for key, value in server.items() if key != "httpOrigin"}
-        invalid = [
+        malformed = [
             {"data": []}, {"data": [server, server]}, {"data": [server], "nextCursor": "more"},
-            {"data": [dict(server, name="another")]}, {"data": [missing_origin]},
-            {"data": [dict(server, httpOrigin=None)]},
-            {"data": [dict(server, httpOrigin="https://mcp.example.org:444")]},
-            {"data": [dict(server, httpOrigin="http://mcp.example.org")]},
-            {"data": [dict(server, httpOrigin="https://mcp.example.org/path")]},
-            {"data": [dict(server, httpOrigin="https://mcp.example.org?token=fixture-token")]},
-            {"data": [dict(server, runtimeStatus="failed")]},
+            {"data": [dict(server, name="another")]},
             {"data": [dict(server, runtimeStatus="unknown")]},
             {"data": [dict(server, runtimeStatus={"reason": "authenticationRequired"})]},
         ]
+        wrong_origin = [
+            {"data": [missing_origin]}, {"data": [dict(server, httpOrigin=None)]},
+            {"data": [dict(server, httpOrigin="https://mcp.example.org:444")]},
+            {"data": [dict(server, httpOrigin="http://mcp.example.org")]},
+            {"data": [dict(server, httpOrigin="https://mcp.example.org/path")]},
+            {"data": [dict(server, httpOrigin="https://mcp.example.org/path", runtimeStatus="failed")]},
+            {"data": [dict(server, httpOrigin="https://mcp.example.org?x=1", runtimeStatus="cancelled")]},
+            {"data": [dict(server, httpOrigin="https://mcp.example.org?token=fixture-token")]},
+        ]
         host = object.__new__(codex_host.Host)
-        for status, settings, expected in [
-            *[(value, http, ("refused", "mcp_settings_not_applied")) for value in invalid],
-            ({"data": [server]}, http, ("ready", ("probe",))),
-            ({"data": [dict(server, runtimeStatus="connected")]}, http, ("ready", ())),
-            ({"data": [dict(server, httpOrigin=None)]}, {"command": "probe", "args": []},
-             ("refused", "mcp_settings_not_applied")),
+        for status, settings, error, expected in [
+            *[(value, http, None, ("refused", "mcp_status_invalid")) for value in malformed],
+            *[(value, http, None, ("refused", "mcp_origin_mismatch")) for value in wrong_origin],
+            *[({"data": [dict(server, runtimeStatus=state)]}, http, None, ("refused", "mcp_runtime_unavailable"))
+              for state in ("failed", "cancelled", "starting", "notStarted")],
+            (None, http, {"code": -32603, "message": "fixture-token"}, ("refused", "mcp_status_rpc_error")),
+            ({"data": [server]}, http, None, ("ready", ("probe",))),
+            ({"data": [dict(server, runtimeStatus="connected")]}, http, None, ("ready", ())),
+            ({"data": [dict(server, httpOrigin=None)]}, {"command": "probe", "args": []}, None,
+             ("refused", "mcp_runtime_unavailable")),
         ]:
             with self.subTest(status=status, settings=settings):
-                outcomes = []
+                outcomes, diagnostics = [], []
                 def request(method, params, checked):
                     self.assertEqual(method, "mcpServerStatus/list")
                     self.assertEqual(params["serverName"], "probe")
-                    checked(status, None)
+                    checked(status, error)
                 host._verify_mcp(request, "thread", {"probe": settings},
                                  lambda missing: outcomes.append(("ready", missing)),
-                                 lambda reason: outcomes.append(("refused", reason)))
+                                 lambda reason: outcomes.append(("refused", reason)),
+                                 refused=lambda *fields: diagnostics.append(fields))
                 self.assertEqual(outcomes, [expected])
+                self.assertNotIn("fixture-token", repr(diagnostics))
+                if error is not None:
+                    self.assertEqual(diagnostics, [("probe", "mcp_status_rpc_error", None, -32603)])
 
 
 class ProvisionCase(HostCase):

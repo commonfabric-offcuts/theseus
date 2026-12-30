@@ -5,12 +5,23 @@
 // tests/topic_reading_native.mjs presses the same cards in Chrome and WebKit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, AWAITING_WORDS, seenRanges } from '../web/card-reading.mjs';
+import { agentTalk, readNow, learnReply, learnAnswered, paintReading, paintAwaiting, AWAITING_WORDS, seenRanges } from '../web/card-reading.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const kinds = { 'aim-core': 'agent', 'aim-ux': 'agent', 'aim-qa': 'agent', tony: 'human', dan: 'human' };
 const kindOf = name => kinds[name];
 const talk = more => ({ id: 'm1', author_id: 'aim-core', author_kind: 'agent', addressees: ['aim-ux', 'aim-qa'], reply_to_author: null, ...more });
+
+test('1876 reading still follows changes without rewriting unchanged card attributes', () => {
+  const writes = [];
+  const dataset = new Proxy({}, {
+    set(target, key, value) { writes.push([key, value]); return Reflect.set(target, key, value); },
+    deleteProperty(target, key) { writes.push([key]); return Reflect.deleteProperty(target, key); },
+  });
+  const card = { dataset, querySelector: () => null };
+  for (const state of [false, true, true, false, false]) paintReading(card, {}, { read: state, quiet: state });
+  assert.deepEqual(writes, [['read', ''], ['talk', 'agents'], ['read'], ['talk']]);
+});
 
 test('talk between agents is an agent writing by name to agents only, read by a person who is none of them', () => {
   assert.equal(agentTalk(talk(), 'tony', 'human', kindOf), true);

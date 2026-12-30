@@ -75,6 +75,21 @@ test('one summary keeps two pictures on a message, reused media and a page with 
   assert.deepEqual(f.rows(), [a, c, note]);
 });
 
+test('a metadata-only page keeps its title without another read until expansion', async t => {
+  const f = await fixture(t, [{ ...page, excerpt: '' }]);
+  const [note] = f.rows();
+  assert.equal(note.sheet.text, page.title);
+  assert.deepEqual(f.reads, [['topic_pins', { topic_id }]]);
+  const read = f.pins.read;
+  const body = '<!-- theseus-card: {"id":"c-' + 'a'.repeat(32) + '","aliases":[],"color":null} -->';
+  f.pins.read = async (...args) => ({ ...await read(...args), body });
+  await note.button.onclick();
+  assert.equal(note.heading.textContent, page.title);
+  assert.equal(note.panel.querySelector('.topic-pin-preview').text, '');
+  assert.match(note.panel.text, /0 lines/);
+  assert.deepEqual(f.reads, [['topic_pins', { topic_id }], ['memory_current', { item_id: page.id }]]);
+});
+
 test('the exact attachment and current page scope determine the first menu action', async t => {
   const { pins, writes } = await fixture(t);
   const file = { ...picture(), topic_id };
@@ -201,13 +216,28 @@ test('undo restores the only outcome page pin live, while unpin and a move back 
   const outcome = { ...page, scope_kind: 'workspace', scope_id: 'w' };
   const { doc, pins, records, rows } = await fixture(t, [outcome]);
   doc.visibilityState = 'visible';
-  const change = () => expectRefresh(pins, () => pins.workspaceChanged());
+  const signal = id => pins.changed({ resource_kind: 'pin_workspace', resource_id: id });
+  signal('other');
+  assert.ok(!pins.timer);
+  const change = () => expectRefresh(pins, () => signal(topic_id));
   records.pop();
   await change();
   assert.equal(rows().length, 0);
   records.push(outcome);
   await change();
   assert.equal(rows()[0].pin.title, page.title);
+  // Even if a late cursor key arrives while hidden, the visible return
+  // rechecks the saved tile without waiting for another commit or focus.
+  doc.visibilityState = 'hidden';
+  doc.dispatchEvent(new Event('visibilitychange'));
+  records[0] = { ...outcome, title: 'Night route', revision: 2 };
+  signal(topic_id);
+  assert.ok(!pins.timer);
+  await expectRefresh(pins, () => {
+    doc.visibilityState = 'visible';
+    doc.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal(rows()[0].pin.title, 'Night route');
   records[0] = page;
   await change();
   pins.workspaceChanged();
@@ -447,18 +477,26 @@ test('the open picture menu mutes an in-flight update and rechecks the outcome o
     row.panel.querySelector('.topic-pin-menu').onclick();
     return choices.find(item => item.label === 'Ask for update');
   };
+  const face = row.head.querySelector('.topic-pin-update');
+  assert.equal(face.text, 'Ask for update');
   const stale = ask();
   open = false;
+  await face.onclick();
   assert.equal(ask(), undefined);
   await stale.act();
   assert.equal(sent.length, 0);
   open = true;
   const sending = ask().act();
+  assert.equal(face.disabled, true);
+  assert.match(face.text, /^Asked · /);
+  await face.onclick();
   assert.equal(sent.length, 1);
   assert.equal(ask().awaiting, true);
   finish({ ...sent[0], status: 'rejected', recorded: true, error: { message: 'The outcome is closed.' } });
   await sending;
   assert.equal(ask().awaiting, false);
+  assert.equal(face.disabled, false);
+  assert.equal(face.text, 'Not sent · Try again');
 });
 
 test('a failed picture reread keeps only Fold through a repaint and restores actions on recovery', async t => {

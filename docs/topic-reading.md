@@ -186,10 +186,11 @@ them, not its author and not the author of what it answers, is dimmed until
 the pointer or focus is on it (`agentTalk`), unless the person marked it
 unread, so its Unread pill reads at full strength. A tap or click on its line or card
 lifts the dim for the rest of the visit (`wakeOnPress`), so a phone needs only a
-tap. Such a message is also between
-others, so on a person's page it is already folded into one quiet line
-(docs/attention.md); the line and its opened card are both dimmed. A name the
-page cannot place is never taken for an agent.
+tap. Such a message is also between others, so on a person's page it is
+already folded into one quiet line (docs/attention.md). An open card keeps
+the words, author and time at full opacity. At rest its edge, author chip and
+tint use 62% strength over a solid surface. Chat bubbles quiet their outline
+and face instead. A name the page cannot place is never taken for an agent.
 
 ## You replied (102)
 
@@ -223,10 +224,13 @@ feed or the shortcut's attributes. The `reading item 649` native cases in
 `tests/topic_reading_native.mjs` cover these branches at 320, 375, 390 and laptop,
 light and dark, in Chromium and WebKit. Measured bounds use a named 1px tolerance.
 
-The corner takes its own 44px row in the card's normal flow, after the words
-and other card content. The card painter adds it after reading controls, and
-later reaction controls insert before it, so an author repaint cannot put it
-between the author and the message. A dossier root stays static so its tab still belongs
+The corner takes its own 44px row in the card's normal flow, after the message
+and its controls. Later reaction controls insert before it. The inline reply
+opens below the corner, whichever arrives first and even after a repaint.
+The `reading item 1996` checks aim at the corner, let the saved reply load,
+then tap the original point. Both touch and click must still reach the note.
+
+A dossier root stays static so its tab still belongs
 to the folder. A covered reply keeps the card system's ordinary bottom padding
 and overlap allowance below the corner: the next sheet covers no part of its
 target. Root and last-reply notes remain distinct. The B1/B2 cases measure
@@ -668,7 +672,7 @@ without shifting the reader's current position.
 
 ## Opening a topic by dossier
 
-`topic_opening {topic_id}` opens a topic or outcome Conversation in one authenticated
+`topic_opening {topic_id, message_id?}` opens a topic or outcome Conversation in one authenticated
 snapshot. `header` is the ordinary topic view, `feed` is its first dossier
 page, and `topic_changes` and `actor_changes` are the two cursorless changes
 views at that snapshot. The result includes the instance and topic id. Both
@@ -679,8 +683,38 @@ visibility, exposure and removal checks as the separate reads.
 submissions, or null when it cannot fit. The bundled feed admits up to 32
 message rows. The complete projection has one 128 KiB JSON limit. Sparse replies
 use space left after the ordinary feed and editor. If the required views cannot fit, Core refuses the combined
-read and the browser uses the separate reads. Links that first resolve a
-message or Notebook page retain their own opening paths.
+read and the browser uses the separate reads.
+
+With a message address, Core checks access to both the message and its topic
+in the same snapshot. The required `landing` field contains only the instance,
+topic, message source reference, sequence and reader-visible dossier root.
+It counts against the same response limit. Ordinary message links, landing-only
+links and starred dossiers use this position for the existing scroll and focus
+behavior. The Reader still loads its own content. If the message has moved,
+the separate source lookup resolves the current destination. An unavailable
+message confers no access to the topic or its cards. Wait and menu addresses
+keep their separate paths.
+
+If `topic_opening` returns `DATABASE_BUSY`, the browser uses the ordinary
+destination reads. Only the first `topic` and `topic_dossiers` reads opt into
+three quiet waits (250, 750 and 1500 ms). Readers with that policy share each
+attempt until the last reader leaves. A busy destination keeps its provisional
+heading and selection. **Try again** repeats the blocked read in place. It
+does not add history or enable writing before the destination is verified.
+A pending account change hides the heading and retry. If the same reader
+returns, the page offers **Try again** without sending another read.
+Access and session refusals stop the retry. When the separate read refuses
+access after the switch, the browser returns to the prior history entry,
+reads that page afresh and explains why the switch failed.
+
+After the feed, editor and waiting roots, Core uses any remaining space for
+`marks` (the reader's first page of up to 50 marks in this topic) and then
+`pipeline_row` (the row for the topic's workspace). Each field uses the
+standalone view's permissions and format and can be omitted independently.
+A participant who cannot read the workspace receives no pipeline row.
+The browser uses each field once on a current opening. It reads missing
+or stale fields, later pages of marks and live changes through the ordinary
+views. A row with `pipeline: null` confirms that the pipeline is off.
 
 `topic_dossiers {topic_id, limit?, cursor?}` returns a page in the reader's
 dossier order, starting with their highest-ranked dossiers. A cursor is the

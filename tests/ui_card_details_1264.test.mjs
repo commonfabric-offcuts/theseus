@@ -23,7 +23,7 @@ import { openLinksWith } from '../web/links.mjs';
 import { cardIn } from '../web/fold.mjs';
 import { menuDoor } from '../web/outline-menus.mjs';
 import { clock, repaintTimes } from '../web/times.mjs';
-import { markDoneMenuItem } from '../web/stack-menu-items.mjs';
+import { dossierCloseMenuLabel, markDoneMenuItem } from '../web/stack-menu-items.mjs';
 import { positionOf } from '../web/stack-order.mjs';
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 Element.prototype.click = function() { return this.onclick?.(event(this)); };
@@ -306,7 +306,7 @@ function doneCard1599({ floating = false, keep = false, position = {} } = {}) {
     feedMessages: () => new Map([[source.id, source]]),
     messageWindows: { eligible: () => true, markDossierDone: id => calls.push(['window', id]) },
     stackFeed: { stackFor: () => keep ? stack : null, markDone: s => calls.push(['feed', s.dossier]) },
-    markDoneMenuItem, positionOf,
+    dossierCloseMenuLabel, markDoneMenuItem, positionOf,
   };
   const code = slice('function openMessageMore(', 'function openWindowMenu(');
   const open = new Function(...Object.keys(ports), code + ';return openMessageMore;')(...Object.values(ports));
@@ -332,6 +332,35 @@ test('1599 centered cards keep Put away but omit Mark done when done or trashed'
   const { choices, calls } = doneCard1599({ keep: true });
   const [keep, done] = choices();
   assert.equal(keep.key, 'keep-dossier');
+  assert.equal(keep.label, 'Put away · or swipe right');
   done.act();
   assert.deepEqual(calls, [['feed', 'root']]);
+});
+
+test('1859 a selected heading waits through a late title and an intervening rename', async t => {
+  const { nameTopicsWith } = await import('../web/links.mjs');
+  const previous = globalThis.location;
+  globalThis.location = new URL('https://example.test/');
+  t.after(() => { globalThis.location = previous; nameTopicsWith(() => null); });
+  const id = 't-' + 'd'.repeat(32), address = location.origin + '/?topic=' + id;
+  let resolve, title = new Promise(done => { resolve = done; });
+  nameTopicsWith(() => assert.fail('no heading read'), () => title);
+  const root = item('root', 1, { body: 'See ' + address + ' for details.' });
+  const f = fixture(t, [root]), name = f.row().querySelector('.stack-name');
+  assert.equal(name.textContent, 'See topic for details.');
+  const waiting = [];
+  let selected = true;
+  f.doc.getSelection = () => ({ isCollapsed: !selected, containsNode: node => node === name });
+  f.doc.addEventListener = (type, callback) => { if (type === 'selectionchange') waiting.push(callback); };
+  resolve(title = 'Garden');
+  await Promise.resolve();
+  assert.ok(waiting.length);
+  assert.equal(name.textContent, 'See topic for details.');
+  f.messages.set('root', { ...root, acts: { name: { text: 'New heading', by: 'reader' } } });
+  f.draw();
+  assert.equal(f.row().querySelector('.stack-name'), name);
+  assert.equal(name.textContent, 'See topic for details.');
+  selected = false;
+  for (const resume of waiting.reverse()) resume();
+  assert.equal(name.textContent, 'New heading');
 });

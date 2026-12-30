@@ -19,6 +19,7 @@ import { rememberActorHistory } from '../web/retired-actors.mjs';
 import { questionOf, questionPill, Resolutions } from '../web/question-state.mjs';
 import { replyLine, paintReplyLine } from '../web/replies.mjs';
 import { Freshness, checkedView, bindingOf } from '../web/freshness.mjs';
+import { watchVisibility } from '../web/live.mjs';
 import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, dossierReplyMenuItem } from '../web/stack-menu-items.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
@@ -110,7 +111,7 @@ function cardEnvironment(t, { views, heads = null, entries = new Map(), registry
   const writing = { body: 'Exact private reply\nkept', caret: { start: 2, end: 4 } };
   registry ??= { current: null, disposed: false, cancelSave() {} };
   const counts = { author: 0, origin: 0, menu: 0, hidden: 0 };
-  const env = { views, dossierHeads: heads, messageWindows: null, messageEntries: entries, registry, document: doc, bootstrap: identity,
+  const env = { views, dossierHeads: heads, desktopJump: null, messageWindows: null, messageEntries: entries, registry, document: doc, bootstrap: identity,
     questionStates: null, topicUnavailable: false, authorityReviewPending: () => false,
     feedMessages: () => heads?.messages(views.messages) ?? views.messages,
     cardIn, clearVisitNew() {}, paintFoldWords, paintAwaiting() {}, paintReactions() {},
@@ -292,10 +293,10 @@ function freshnessFixture(t, sourceRead, { denyTopic = false } = {}) {
     return sourceRead();
   } };
   const base = cardEnvironment(t, { views, registry, doc });
-  const env = { ...base.env, api, topic: { id: 'topic' }, freshness: null, openDossiers: null, singleDossier: null,
+  const env = { ...base.env, api, watchVisibility, topic: { id: 'topic' }, freshness: null, openDossiers: null, singleDossier: null,
     topicSharedLinks: null, topicKnowledge: null, wikiFiling: null,
     Freshness: class extends Freshness { constructor(options) { super({ ...options, timers: clock, random: () => 0, yieldRead: async () => {} }); f = this; } },
-    checkedView, bindingOf, readRemoval, updateStatus: state => states.push(state), live: null,
+    checkedView, bindingOf, readRemoval, updateStatus: state => states.push(state), refreshArchiveCounts() {}, live: null,
     document: Object.assign(doc, { visibilityState: 'hidden', addEventListener() {} }), window: { addEventListener() {} },
     listAccessEpoch: 1, shell: { topicChanged() {}, fileChangesGap() { fileGaps++; } }, drawFeed() {}, dropCardImages() {}, settings: null,
     closeTopicAgents(restore) { assert.equal(restore, false); agentsClosed++; }, closeWindowAgentCard() {},

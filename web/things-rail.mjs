@@ -46,7 +46,7 @@ import { OutlineMenus } from './outline-menus.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
 import { dismissMenuIn } from './message-menu.mjs';
 import { revealSelection } from './reveal.mjs';
-import { nearest } from './arrow-reach.mjs';
+import { controls, nearest } from './arrow-reach.mjs';
 import { glyph, tagMark } from './glyphs.mjs';
 import { lineText } from './lines.mjs';
 
@@ -338,7 +338,7 @@ export class ThingsRail {
     }, true);
     this.tree = new KeyTree({ root: this.host, doc, label: 'The topic\'s things', column: this.host, rows: () => this.treeRows(false),
       syncRows: rows => { if (!this.knowledgeResources) this.dossierSelection.sync(rows); },
-      fallback: (...args) => this.missingRow(...args), act: (action, row, rows) => this.act(action, row, rows) });
+      ringOnMove: true, fallback: (...args) => this.missingRow(...args), act: (action, row, rows) => this.act(action, row, rows) });
     // The sheet closes with Escape, its ✕ and a tap beside it; the shell keeps these across moves.
     listen(doc, 'keydown', event => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return;
@@ -433,7 +433,7 @@ export class ThingsRail {
       };
       disclosure.onkeydown = event => this.sectionKey(event, part);
       summary.onkeydown = event => {
-        if (!this.knowledgeResources?.contains(details) && keyAction(event) === 'left') this.sectionKey(event, part);
+        if (event.target !== disclosure && !this.knowledgeResources?.contains(details)) this.sectionKey(event, part);
       };
       paintDisclosure();
       // What the person folds or opens is kept; the rail sets a fold only as its section appears (paint).
@@ -458,6 +458,21 @@ export class ThingsRail {
   sectionKey(event, part) {
     const action = keyAction(event), { details, summary, disclosure } = part;
     const consume = () => { event.preventDefault(); event.stopPropagation(); };
+    // Walk the Dock's heading buttons before the tree steps into its rows.
+    const dock = details.dataset.key === 'dossiers' && (action === 'left' || action === 'right')
+      && summary.querySelector('.dossier-dock-controls');
+    if (dock) {
+      const stops = [disclosure, ...controls(dock)];
+      const index = stops.indexOf(event.target);
+      const entering = event.target === summary && action === 'right' && details.open;
+      const next = entering ? disclosure : index >= 0 && stops[index + (action === 'left' ? -1 : 1)];
+      if (next) {
+        consume();
+        next.focus({ preventScroll: true, focusVisible: true });
+        revealSelection(next);
+        return;
+      }
+    }
     if (action === 'left') { consume(); panes.step('things', 'left', this.doc); return; }
     if (event.target !== disclosure) return;
     if (!event.defaultPrevented && !event.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && ['Enter', ' '].includes(event.key)) {
@@ -472,7 +487,7 @@ export class ThingsRail {
     } else if (action === 'right') {
       const control = [...summary.querySelectorAll('button:not([disabled]), a[href]')]
         .find(el => el !== disclosure && el.isConnected && (typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.getClientRects().length));
-      if (control) { consume(); control.focus({ preventScroll: true }); revealSelection(control); }
+      if (control) { consume(); control.focus({ preventScroll: true, focusVisible: true }); revealSelection(control); }
     }
   }
   tagShortcut(event) {
@@ -637,7 +652,8 @@ export class ThingsRail {
   sectionRowKey(key, el) {
     // Several images can share their message's link; the attachment
     // identity keeps each picture its own cursor place across refresh.
-    const identity = el.dataset.openDossier ? 'dossier:' + el.dataset.openDossier :
+    const identity = el.dataset.railPin ? 'pin:' + el.dataset.railPin :
+      el.dataset.openDossier ? 'dossier:' + el.dataset.openDossier :
       el.dataset.snoozedDossier ? 'snoozed:' + el.dataset.snoozedDossier :
       el.dataset.openDossierUnread ? 'dossier-unread:' + el.dataset.openDossierUnread :
       el.dataset.railImage ? 'image:' + el.dataset.railImage :
@@ -724,7 +740,7 @@ export class ThingsRail {
     }
   }
   // The keys come to the rail, on the row they were last on.
-  focus() { return this.tree.focus(); }
+  focus() { return this.tree.focus(null, { ring: true }); }
   isOpen() { return this.doc.documentElement.hasAttribute('data-things-open'); }
   // Whether the rail is on screen: beside the page, or open as a sheet or panel.
   knowledgeReplacesRail() {
@@ -1022,15 +1038,18 @@ export class ThingsRail {
     // Give the visible rail a foreground turn, one read at a time per page.
     // Keep room for the feed and other clients, and skip reads overtaken by a move.
     let tail = Promise.resolve();
-    const view = (name, args) => displayRead(handles.api, name, args, () => {
-      const next = tail.then(() => {
-        if (serial !== this.serial || handles !== this.handles) throw Error('The rail read was superseded.');
-        const readClass = this.readingVisible() && this.doc.visibilityState === 'visible' ? 'foreground' : 'background';
-        return handles.view(name, args, readClass, current, openingTrigger, signal);
-      });
-      tail = next.catch(() => {});
-      return next;
-    }, { signal, whileBusy: current });
+    const view = (name, args) => {
+      let readClass;
+      return displayRead(handles.api, name, args, (_, openingRetry) => {
+        const next = tail.then(() => {
+          if (serial !== this.serial || handles !== this.handles) throw Error('The rail read was superseded.');
+          readClass = this.readingVisible() && this.doc.visibilityState === 'visible' ? 'foreground' : 'background';
+          return handles.view(name, args, readClass, current, openingTrigger, signal, openingRetry);
+        });
+        tail = next.catch(() => {});
+        return next;
+      }, { signal, whileBusy: current, foreground: () => readClass === 'foreground' });
+    };
     this.stale = false;
     // A topic the page can no longer read (its updates refused) is not read here either.
     const readable = id => id !== handles.topic?.id || handles.readable?.() !== false;

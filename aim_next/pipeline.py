@@ -30,7 +30,7 @@ from itertools import islice
 from . import delegation, pulse_cadence
 from .contract import LIMITS, PIPELINE_ITEM_TITLE_BYTES, Refusal, _body, _identifier, _json, _page_size, _prefix
 from .delivery import _now_ms
-from . import builder_wake, checks_watch, outcome_rules, owner_signal, pipeline_slices, pipeline_state
+from . import builder_wake, checks_watch, outcome_rules, owner_signal, pipeline_similar, pipeline_slices, pipeline_state
 from .work import work_by_topic, work_for_topics
 from .standing_conversation import partial
 from .whispers import actor_kind, private_source_refused
@@ -670,8 +670,10 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         db.execute("UPDATE pipelines SET version=version+1 WHERE workspace_id=?", (workspace_id,))
         version = db.execute("SELECT version FROM pipelines WHERE workspace_id=?", (workspace_id,)).fetchone()[0]
         self._change(db, "workspace", workspace_id, "pipeline", str(record), version)
-        from .source_item_covers import notify
-        notify(self, db, workspace_id, record, source_messages=source_messages, release_subjects=release_subjects)
+        # Planning metadata refreshes the board without changing any source cover.
+        if record not in ("release_plan", "audit-window"):
+            from .source_item_covers import notify
+            notify(self, db, workspace_id, record, source_messages=source_messages, release_subjects=release_subjects)
         return version
 
     def _event(self, db, workspace_id, number, kind, actor, payload, ms=None):
@@ -2210,7 +2212,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                 "candidate_group": row["candidate_group"],
                 "glyph": outcome_rules.glyph(row["section"], shipped, open_asks, in_stage),
                 # held: the asks that hold its piece until they are answered (item 259), for a listing of items.
-                "piece": {"id": piece["id"], "kind": piece["kind"], "held": piece.get("held", [])} if piece else None,
+                "piece": {key: piece[key] for key in ("id", "kind", "held", "lane", "occupies_lane")
+                          if key in piece} if piece else None,
                 "stage": piece["stage"] if piece else None,
                 "needs": needs, "asks": open_asks,
                 "sources": self._sources_view(db, actor, workspace["id"], number, 10 ** 6 if full else outcome_rules.SOURCES_SHOWN),
@@ -2297,6 +2300,16 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         return pipeline, stages, releases, asks, pieces, by_item, cache
 
     def _pipeline_head(self, db, actor, workspace, pipeline, stages, releases, asks, pieces, cache):
+        # All open pieces are in every Now header. Resolve the lane once for the whole
+        # header, including contenders outside the current slice of item summaries.
+        if pieces:
+            by_id = {piece["id"]: piece for piece in pieces}
+            for piece in pieces:
+                piece.update(lane=None, occupies_lane=False)
+            page = {"pieces": by_id, "pipeline": pipeline, "completions": releases,
+                    "member_needs": cache["member_needs"], "finished": {}}
+            for row, occupies in self._piece_lane_states(db, workspace["id"], page=page):
+                by_id[row["id"]].update(lane=row["lane"], occupies_lane=occupies)
         live = db.execute("SELECT number,deployed_ms,items FROM releases ORDER BY number DESC LIMIT 1").fetchone() if pipeline["ships_in_releases"] else None
         release_piece = next((piece for piece in pieces if piece["kind"] == "release"), None)
         work_pieces = [piece for piece in pieces if piece["kind"] == "piece"]
@@ -2497,6 +2510,30 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                         authority_id=self.binding["authority_id"], authority_epoch=self.binding["authority_epoch"])
         return read_pipeline_events(db, args, identity, pipeline and pipeline["ships_in_releases"],
                                     self._pipeline_snapshot_versions(db, pipeline))
+
+    def _view_pipeline_similar(self, db, actor, args):
+        workspace = self._workspace(db, actor, args.get("workspace_id"))
+        pipeline = self._pipeline_on(db, workspace["id"])
+        text = _text(args.get("text"), "Search text")
+        cutoff = _now_ms() - pipeline_similar.RECENT_MS
+        items = []
+        completions = None
+        for row, score in pipeline_similar.matches(db, workspace["id"], text):
+            if completions is None:
+                completions = self._item_completions(db, pipeline)
+            shipped = self._shipped(db, pipeline, row, completions)
+            if shipped:
+                finished = shipped.get("deployed_ms", shipped.get("done_ms"))
+                if "settled_by_release" in shipped:
+                    finished = db.execute("SELECT deployed_ms FROM releases WHERE number=?",
+                                          (shipped["settled_by_release"],)).fetchone()[0]
+                if finished is None or finished < cutoff:
+                    continue
+            items.append({"number": row["number"], "title": row["title"], "score": score,
+                          "section": "shipped" if shipped else row["section"]})
+            if len(items) == 5:
+                break
+        return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "items": items}
 
     def _view_pipeline_item(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))

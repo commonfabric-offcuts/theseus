@@ -277,3 +277,84 @@ test('a caret before or after a wrapped link reveals only its adjacent line', ()
     } finally { stop(); }
   }
 });
+
+test('1978 new recovery reveals only a caret clipped by the shorter sheet port', () => {
+  const cases = [
+    { name: 'docked while writing', caret: [250,270], want: 170, dock: true },
+    { name: 'newly clipped', caret: [250,270], want: 170 },
+    { name: 'still visible', caret: [190,210], want: 120 },
+    { name: 'wheeled above', caret: [80,99], want: 120, wheel: true },
+    { name: 'already below', caret: [265,290], want: 120 },
+    { name: 'existing recovery', caret: [250,270], want: 120, existing: true },
+    { name: 'blurred', caret: [250,270], want: 120, blur: true },
+    { name: 'reattached', caret: [250,270], want: 120, moved: true },
+    { name: 'mounted after construction', caret: [250,270], want: 170, mount: true },
+  ];
+  for (const { name, caret, want, wheel, existing, blur, moved, mount, dock } of cases) {
+    let notify, disconnected = false;
+    const observed = [];
+    const footer = {
+      offsetHeight: existing ? 30 : 1,
+      textContent: existing ? 'Could not save. Try again.' : '',
+      querySelector() { return this.textContent ? {} : null; },
+    };
+    const parent = { querySelector: () => footer };
+    const host = Object.assign(new EventTarget(), {
+      classList: { contains: name => name === 'notebook-sheet-page' },
+      parentElement: parent, scrollTop: wheel ? 40 : 120, scrollHeight: 900,
+      clientHeight: 180, clientTop: 0, getBoundingClientRect: () => ({ top: 100 }),
+    });
+    const view = {
+      AbortController, innerHeight: 400, requestAnimationFrame() {},
+      getComputedStyle: element => ({ overflowY: element === host ? 'auto' : 'visible' }),
+      ResizeObserver: class {
+        constructor(callback) { notify = callback; }
+        observe(element) { observed.push(element); }
+        disconnect() { disconnected = true; }
+      },
+    };
+    const selectionNode = {};
+    const field = Object.assign(new EventTarget(), {
+      isConnected: true, isContentEditable: true, contains: node => node === selectionNode,
+    });
+    const doc = {
+      defaultView: view, activeElement: field,
+      getSelection: () => ({ rangeCount: 1, focusNode: selectionNode, focusOffset: 0 }),
+      createRange: () => ({
+        setStart() {}, collapse() {},
+        getBoundingClientRect: () => ({ top: caret[0], bottom: caret[1], height: caret[1] - caret[0] }),
+      }),
+    };
+    field.ownerDocument = doc;
+
+    if (mount) { host.parentElement = null; doc.activeElement = null; }
+    if (dock) host.parentElement = { querySelector: () => null };
+    const stop = watchNotebookCaret(field, host);
+    if (dock || mount) {
+      assert.deepEqual(observed, [], 'no sheet footer yet');
+      host.parentElement = parent;
+      doc.activeElement = field;
+      field.dispatchEvent(new Event('focus'));
+    }
+    assert.deepEqual(observed, [host, footer], name);
+    if (wheel) {
+      host.dispatchEvent(new Event('wheel'));
+      host.scrollTop = 120;
+    }
+    if (blur) {
+      doc.activeElement = parent;
+      field.dispatchEvent(new Event('blur'));
+      assert.ok(disconnected, 'the inactive field releases its footer');
+    }
+    if (moved) host.parentElement = { querySelector: () => null };
+    host.clientHeight = 120;
+    if (!existing) {
+      footer.offsetHeight = 61;
+      footer.textContent = 'Could not save. Try again.';
+    }
+    notify();
+    assert.equal(host.scrollTop, want, name);
+    stop();
+    assert.ok(disconnected, name);
+  }
+});

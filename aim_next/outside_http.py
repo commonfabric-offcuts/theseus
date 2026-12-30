@@ -245,6 +245,7 @@ def create_outside_listener(local, port=DEFAULT_AGENTS_PORT):
         raise ValueError("The outside-agent port must be separate")
     listener = AIMHTTPServer(("127.0.0.1", port), OutsideHandler)
     listener.store_factory = local.store_factory
+    listener.read_pool = local.read_pool
     listener.feed = local.live_feed
     listener.limits = RequestLimits()
     listener.media_slots = {method: threading.BoundedSemaphore(2) for method in ("publish", "open_media")}

@@ -6,6 +6,7 @@ import { revisionOf } from './message-edit-writing.mjs';
 import { planTopicWindow, boundMap, topicActRanges, TOPIC_RECORD_BUDGET, TOPIC_RUN_BUDGET } from './topic-working-set.mjs';
 
 const LIVE_MESSAGE_BATCH_SIZE = 30;
+const archiveCountRead = Symbol('archiveCountRead');
 
 // The version of the person's own writing on a message (0 before any, or from an older server), and the marks it shows.
 const yoursVersion = yours => (Number.isSafeInteger(yours?.version) ? yours.version : 0);
@@ -24,7 +25,7 @@ function takeDesign(item, source) {
 // Revisions of the dossier's name, cover and personal place, its historical
 // places (550) and the reader's starred messages (635) each affect its drawing.
 // A position snapshot alone is not a change.
-const PLACING = ['level', 'level_revision', 'trashed', 'trash_revision', 'root_id', 'joined_source_id', 'through', 'below', 'aside_revision', 'aside_keep', 'aside_until_ms', 'name_revision', 'place_revision', 'cover_revision', 'cover_refresh_revision', 'order_key', 'order_tie', 'order_entry_key'];
+const PLACING = ['level', 'view', 'level_revision', 'trashed', 'trash_revision', 'root_id', 'joined_source_id', 'through', 'below', 'member_count', 'aside_revision', 'aside_keep', 'aside_until_ms', 'name_revision', 'place_revision', 'cover_revision', 'cover_refresh_revision', 'order_key', 'order_tie', 'order_entry_key'];
 const starsOf = position => (position.starred ?? []).join(' ');
 const samePlaces = (a, b) => JSON.stringify(a?.places ?? []) === JSON.stringify(b?.places ?? []);
 const samePlace = (a, b) => (a ? b !== undefined && b !== null && PLACING.every(key => a[key] === b[key]) && samePlaces(a, b) && starsOf(a) === starsOf(b) && JSON.stringify(a.cover) === JSON.stringify(b.cover) : !b);
@@ -146,11 +147,14 @@ export class TopicViews {
   // reading(what): a read of what shows the cards ('acts', 'reaction:<id>')
   // begins; the function it returns is called once that read has landed, so
   // what was said of an act on a card goes (stack-feed.mjs answered).
-  constructor({ instanceId, topicId, reader = null, paint = () => {}, invalidate = () => {}, requestRefresh = () => {}, holds = () => false, reading = () => () => {}, actMessages = null, arrived = () => {}, audienceChanged = null, window = null, evicted = () => {}, offPageActs = () => {} }) {
+  constructor({ instanceId, topicId, reader = null, paint = () => {}, invalidate = () => {}, requestRefresh = () => {}, holds = () => false, reading = () => () => {}, actMessages = null, arrived = () => {}, audienceChanged = null, window = null, evicted = () => {}, offPageActs = () => {}, archiveCountChanged = () => {} }) {
     Object.assign(this, { instanceId, topicId, reader, paint, invalidate, requestRefresh, holds, reading, actMessages, arrived, audienceChanged, offPageActs });
     this.windowOptions = window; this.evicted = evicted; this.windowEpoch = 0;
     this.windowHints = new Map(); this.windowGaps = []; this.windowRoots = new Set(); this.windowPressure = null;
     this.windowKnowledge = 0; this.windowReadFloor = 0; this.windowAt = 0;
+    this.archiveCountFloor = 0;
+    this.archiveCountChanged = archiveCountChanged;
+    this.dossierActsAt = 0;
     this.scope = { kind: 'topic', id: topicId };
     this.membershipRevision = 0; this.movedPointers = [];
     this.messages = new Map(); this.memory = new Map(); this.deletedMemory = new Map(); this.revisions = new RevisionTargets();
@@ -189,6 +193,7 @@ export class TopicViews {
     // edits: each edited message as read since, loaded or not (takeEdits); quoted:
     // the latest revision read of each edited message only a loaded reply's line shows.
     this.revised = new Set(); this.edits = new Map(); this.quoted = new Map();
+    this.receiptEdits = new WeakSet();
     // yours: the messages whose card's marks of the person's own note and saved reply changed (item 127).
     this.yours = new Set();
     // Item 803: discovery is by canonical dossier id, never by star count.
@@ -234,6 +239,7 @@ export class TopicViews {
         this.starCursor = page.next_cursor; this.starsLoaded = page.next_cursor === null;
       } else if (this.starRoots.size && this.olderCursor !== null) {
         const cursor = this.olderCursor;
+        const windowReadStart = this.windowKnowledge;
         const page = await read('topic_messages', { topic_id: this.topicId, audience: 'all', direction: 'before', cursor, limit: 30 });
         if (!mine()) return false;
         // A simultaneous More or commit reload owns its own frontier. Retry
@@ -245,7 +251,7 @@ export class TopicViews {
         // history once it is complete. Redrawing every older page constructs
         // all its unrelated cards and starts more missing-head reads while
         // the starred dossiers are still loading.
-        if (this.messagesPage(page, { cursor, draw: false })) this.starHistoryChanged = true;
+        if (this.messagesPage(page, { cursor, draw: false, windowReadStart })) this.starHistoryChanged = true;
       }
       const complete = this.starsLoaded && (!this.starRoots.size || this.olderCursor === null);
       if (complete && this.starHistoryChanged) { this.paintMessages(); this.starHistoryChanged = false; }
@@ -289,6 +295,9 @@ export class TopicViews {
     if (lostSource) this.invalidate('acts', 0, true);
     if (this.windowOptions) this.rememberWindowHint(id, { removal });
     if (removal.kind === 'unsent') {
+      if (!this.windowOptions) ++this.windowKnowledge;
+      this.archiveCountFloor = this.windowKnowledge;
+      this.archiveCountChanged();
       this.messages.delete(id); this.runs.delete(id); this.starRoots.delete(id);
       this.dossierSeen.delete(id);
       this.dossierSightings.delete(id);
@@ -320,7 +329,11 @@ export class TopicViews {
   // the edit, at a lower revision, changes nothing. True when one was taken.
   learnRevision(item, known = this.messages.get(item.id)) {
     if (this.removals.get(item.id)?.kind === 'unsent') return false;
-    if (!known || revisionOf(item) <= revisionOf(known)) return false;
+    // A canonical read may fill in the fields missing from a same-revision receipt.
+    const promotingReceipt = this.receiptEdits.has(known) && revisionOf(item) === revisionOf(known);
+    if (!promotingReceipt) {
+      if (!known || revisionOf(item) <= revisionOf(known)) return false;
+    }
     item.withdrawal = known.withdrawal ?? item.withdrawal;
     item.removal = this.removals.get(item.id) ?? known.removal ?? item.removal;
     terminalFields(item);
@@ -328,8 +341,28 @@ export class TopicViews {
     item.yours = this.laterYours(known, item);
     item.stack_position = this.visiblePosition(known.stack_position, item.stack_position);
     if (item.stack_position?.root_id === item.id) takeDesign(item, known);
-    this.messages.set(item.id, item); this.revised.add(item.id);
-    this.requote(item);
+    this.messages.set(item.id, item);
+    if (promotingReceipt && item.body === known.body) {
+      // Promote the receipt to the canonical projection without changing
+      // reply excerpts. Repaint only when the view adds or changes a field.
+      this.edits.set(item.id, item);
+      const keys = new Set([...Object.keys(item), ...Object.keys(known)]);
+      if ([...keys].every(key => {
+        // Ordinary topic reads omit the empty added-ask list carried by the receipt.
+        const before = key === 'added_edit_asks' ? known[key] ?? [] : known[key];
+        const after = key === 'added_edit_asks' ? item[key] ?? [] : item[key];
+        return before === after || JSON.stringify(before) === JSON.stringify(after);
+      })) return false;
+    } else this.requote(item);
+    this.revised.add(item.id);
+    return true;
+  }
+  learnEditReceipt(id, fields) {
+    const known = this.messages.get(id);
+    if (!known || known.removal || known.withdrawal || revisionOf(known) >= fields.revision) return false;
+    const item = { ...known, ...fields };
+    if (!this.learnRevision(item, known)) return false;
+    this.receiptEdits.add(item);
     return true;
   }
   // An edited message no loaded page holds: the lines that show it read its words, unless a later revision was read.
@@ -375,9 +408,28 @@ export class TopicViews {
         !integer(answer.relevant_versions?.[versionKey])) throw invalid('The list page is malformed.');
     return answer;
   }
+  placeSentMessage(page, result) {
+    const item = page?.items?.[0], previous = page?.previous;
+    const held = this.messages.get(previous?.id);
+    // The server looked one visible row further in this same snapshot.
+    // A sparse dossier or unrelated global sequence cannot prove adjacency.
+    if (!held || held.seq !== previous.seq || held.seq !== this.newest || held.topic_id !== this.topicId ||
+        page.membership_revision !== this.membershipRevision || page.instance_id !== this.instanceId ||
+        !integer(page.commit_seq) || page.commit_seq < this.windowAt ||
+        page.items?.length !== 1 || item?.id !== result.message_id || item.seq !== result.seq ||
+        !integer(item.seq) || item.seq <= held.seq || item.topic_id !== this.topicId || item.author_id !== this.reader ||
+        this.messages.has(item.id) || this.removals.has(item.id)) return false;
+    try {
+      return this.messagesPage(page, { anchored: true, cursor: item.seq + 1, previous: held.id, draw: false });
+    } catch {
+      // A newer feed hint or an unusable projection needs a fresh page.
+      return false;
+    }
+  }
   messagesPage(answer, { initial = false, cursor, live = false, anchored = false, contiguous = false, draw = true, sparse = false,
-    windowEpoch = this.windowEpoch, windowReadStart = this.windowKnowledge, reserveArrival = false } = {}) {
-    if (windowEpoch !== this.windowEpoch || windowReadStart < this.windowReadFloor) return false;
+    previous: previousId,
+    windowEpoch = this.windowEpoch, windowReadStart, reserveArrival = false } = {}) {
+    if (windowEpoch !== this.windowEpoch || (windowReadStart ?? this.windowKnowledge) < this.windowReadFloor) return false;
     // An explicit return to an old message adds one bounded run without moving the ordinary paging frontier.
     this.page(answer, 'topic');
     const membership = answer.membership_revision ?? 0;
@@ -404,13 +456,14 @@ export class TopicViews {
       // What makes a message itself never changes. Its words change only by
       // an edit, which a later revision carries (docs/message-edit.md).
       if (known && (known.seq !== item.seq || known.author_id !== item.author_id ||
-          revisionOf(known) === revisionOf(item) && known.body !== item.body)) throw invalid('An immutable message changed.');
+          !this.receiptEdits.has(known) && revisionOf(known) === revisionOf(item) && known.body !== item.body)) throw invalid('An immutable message changed.');
     }
     // A page is contiguous in the topic. It extends the run it continues (the
     // newest message for a live page, the oldest for an older page) and joins
     // every run it overlaps; a page that does neither, such as the newest page
     // a commit reload reads after a gap, starts a run of its own.
     const joined = sparse ? new Set() : new Set(answer.items.map(item => this.runs.get(item.id)));
+    if (previousId) joined.add(this.runs.get(previousId));
     if (!sparse && !initial && (!anchored || contiguous)) for (const item of this.messages.values()) if (item.seq === cursor) joined.add(this.runs.get(item.id));
     // Consecutive global sequences leave no possible topic message between
     // them. This closes a reconstructed interval without an extra empty read;
@@ -464,6 +517,10 @@ export class TopicViews {
     }
     // A message read again keeps any act the page heard of after this page
     // was read, and the latest revision of its words the page has seen.
+    // Keep the Core position separate from the position chosen for display.
+    const positionRows = answer.items.map(({ id, stack_position }) => ({
+      message_id: id, stack_position, previousPosition: this.messages.get(id)?.stack_position,
+    }));
     for (const item of answer.items) {
       const known = this.messages.get(item.id);
       if (this.removals.get(item.id)?.kind === 'unsent') continue;
@@ -483,7 +540,7 @@ export class TopicViews {
       item.withdrawal = known?.withdrawal ?? item.withdrawal;
       item.removal = this.removals.get(item.id) ?? known?.removal ?? item.removal;
       if (item.removal) { this.removals.set(item.id, item.removal); terminalFields(item); }
-      if (known && revisionOf(item) !== revisionOf(known)) {
+      if (known && (revisionOf(item) !== revisionOf(known) || this.receiptEdits.has(known))) {
         if (!this.learnRevision(item, known)) {
           if (known.acts || item.acts) known.acts = laterActs(known.acts, item.acts);
           known.withdrawal ??= item.withdrawal;
@@ -499,7 +556,7 @@ export class TopicViews {
       if (item.stack_position?.root_id === item.id) takeDesign(item, known);
       this.messages.set(item.id, item); this.runs.set(item.id, runs?.get(item.id) ?? run);
     }
-    this.learnPositions(answer.items.map(item => ({ message_id: item.id, stack_position: item.stack_position })));
+    this.learnPositions(positionRows, null, null, windowReadStart, answer.commit_seq);
     // Each position Core answers carries the act it had reached when it read the page (at.acts). The Reader's
     // neighbours are read after the page, so an acts read reaching no later act than the first page's has moved no
     // dossier since either: it asks for them nothing (readActs, item 426).
@@ -736,7 +793,10 @@ export class TopicViews {
     // entering pagination runs or being removed and fetched after a star.
     const messages = this.actMessages?.() ?? this.messages;
     if (!messages.size && !alone) {
-      if (this.dossierPaging && current()) this.offPageActs();
+      if (current()) {
+        if (integer(version)) this.dossierActsAt = Math.max(this.dossierActsAt, version);
+        if (this.dossierPaging) this.offPageActs();
+      }
       return true;
     }
     const landed = this.reading('acts');
@@ -744,6 +804,7 @@ export class TopicViews {
     if (!result || !current()) return false;
     const { found, reached } = result;
     if (reached < version) throw behind();
+    this.dossierActsAt = Math.max(this.dossierActsAt, reached);
     // The Reader's neighbours beyond what the page loaded carry Core's place
     // for their dossier, which an act on another device can move (Move below
     // More, Bring back) with no change to the topic: an answer that reaches a
@@ -799,15 +860,66 @@ export class TopicViews {
     }
     return { ...next, joined_source_id: null };
   }
+  forgetArchiveCounts() {
+    // An expired checkpoint may skip an off-page unsend without moving either clock.
+    this.archiveCountFloor = ++this.windowKnowledge;
+    this.archiveCountChanged();
+  }
+  confirmedArchiveCount(position) {
+    const proof = position[archiveCountRead];
+    return position.at?.acts >= this.dossierActsAt && proof?.start >= this.archiveCountFloor ? proof.count : null;
+  }
+  archiveCountProofs(rows, messages, start, commit) {
+    let canProve = start >= this.archiveCountFloor && (!integer(commit) || commit >= this.windowAt);
+    const counted = rows.filter(row => integer(row.stack_position?.member_count));
+    if (!counted.length) return null;
+    const previousByRoot = new Map(counted.map(row => [row.stack_position.root_id, new Set()]));
+    const remember = position => {
+      const previous = previousByRoot.get(position?.root_id);
+      if (previous && this.confirmedArchiveCount(position) !== null) previous.add(position);
+    };
+    // A sparse page can report a count on a different member of a loaded dossier.
+    for (const item of messages.values()) remember(item.stack_position);
+    for (const row of rows) remember(row.previousPosition);
+    const proofs = new Map();
+    let conflict = false;
+    for (const { stack_position: position } of counted) {
+      for (const previous of previousByRoot.get(position.root_id)) {
+        const prior = previous[archiveCountRead];
+        const ordered = integer(commit) && integer(prior.commit);
+        if (ordered && commit < prior.commit) {
+          // An older reply may win a display tie. Keep the newer count from
+          // the dossier rather than treating the raw count as its proof.
+          if (position.at.acts === previous.at.acts && position.at.messages === previous.at.messages &&
+              prior.commit > (proofs.get(position)?.commit ?? -Infinity)) proofs.set(position, prior);
+          continue;
+        }
+        if (position.member_count === prior.count) continue;
+        conflict = true;
+        canProve &&= ordered && commit > prior.commit;
+      }
+    }
+    // A reply can contradict its dossier's count while a later page elsewhere
+    // in the topic prevents this read from proving a number of its own.
+    if (conflict) {
+      start = this.archiveCountFloor = ++this.windowKnowledge;
+      proofs.clear();
+    }
+    if (canProve) for (const { stack_position: position } of counted) {
+      if (!proofs.has(position)) proofs.set(position, { start, commit, count: position.member_count });
+    }
+    return proofs;
+  }
   // Keeps the later of each read position, for every loaded message of its
   // dossier. True when what places a dossier changed (samePlace): every act in
   // the topic raises a position's snapshot (at), and that alone draws nothing.
   // A row is the word on its own message: one sharing a root only by the
   // position a join or split made stale is read in the same answer, and its
   // own row places it (item 470).
-  learnPositions(rows, rechecking = null, paint = null) {
+  learnPositions(rows, rechecking = null, paint = null, windowReadStart, commit) {
     let changed = false;
     const messages = this.actMessages?.() ?? this.messages;
+    const countProofs = this.archiveCountProofs(rows, messages, windowReadStart, commit);
     const take = (item, position) => {
       if (!samePlace(position, item.stack_position)) {
         changed = true;
@@ -818,10 +930,16 @@ export class TopicViews {
     const read = new Set(rows.filter(row => row.stack_position).map(row => row.message_id));
     for (const row of rows) {
       if (!row.stack_position) continue;
+      const actsAt = row.stack_position.at?.acts;
+      if (integer(actsAt)) this.dossierActsAt = Math.max(this.dossierActsAt, actsAt);
       const item = messages.get(row.message_id);
       if (!item) continue;
       const known = item.stack_position;
       let position = this.visiblePosition(known, row.stack_position);
+      // An off-page unsend can remove a member while leaving this position's
+      // ordering clocks alone. A read begun earlier cannot restore its count.
+      const countProof = countProofs?.get(position);
+      if (countProof && position === row.stack_position) position = { ...position, [archiveCountRead]: countProof };
       // Unsending the newest act can lower Core's visible clock. Use only
       // the replacement source from a read begun after the removal.
       if (position === known && rechecking?.get(item.id) === known && known.root_id === row.stack_position.root_id &&
@@ -841,6 +959,7 @@ export class TopicViews {
         take(other, laterPosition(other.stack_position, position));
       }
     }
+    if (rows.length) this.archiveCountChanged();
     return changed;
   }
   async readPositions(read, current = () => true, paint = null) {
@@ -858,6 +977,7 @@ export class TopicViews {
           const position = messages.get(id)?.stack_position;
           if (position?.joined_source_id === null) rechecking.set(id, position);
         }
+        const windowReadStart = this.windowKnowledge, windowAt = this.windowAt;
         let raw = await read('stack_positions', this.audienceChanged ? { ...args, reading: true } : args);
         if (!current()) return;
         // An open tab can outlast the Core advertising dossier reading.
@@ -867,7 +987,8 @@ export class TopicViews {
         if (answer.topic_id !== this.topicId || !Array.isArray(answer.items)) throw invalid('The dossier positions belong to another topic.');
         // During readActs the outer finally owns the combined paint, even
         // if a later page fails. Standalone position reads own their paint.
-        if (this.learnPositions(answer.items, rechecking, paint) && !paint) changed = true;
+        const countReadStart = windowAt === this.windowAt ? windowReadStart : undefined;
+        if (this.learnPositions(answer.items, rechecking, paint, countReadStart) && !paint) changed = true;
       }
     } finally { if (changed) this.paint('acts'); }
     return changed;
@@ -959,11 +1080,11 @@ export class TopicViews {
     // A moved dossier can predate the newest loaded message. Load its root by a bounded page,
     // keeping the ordinary earlier-messages frontier and any unsent writing.
     for (const root of arrivals) if (!this.messages.has(root.root_id)) {
-      const windowEpoch = this.windowEpoch;
+      const windowEpoch = this.windowEpoch, windowReadStart = this.windowKnowledge;
       const answer = await read('topic_messages', { topic_id: this.topicId, direction: 'after', cursor: root.seq - 1, limit: 30 });
       if (!current()) return false;
       // Anchored page validation expects an upper cursor. It does not move the paging frontier.
-      if (!this.messagesPage(answer, { anchored: true, cursor: Number.MAX_SAFE_INTEGER, windowEpoch })) throw behind();
+      if (!this.messagesPage(answer, { anchored: true, cursor: Number.MAX_SAFE_INTEGER, windowEpoch, windowReadStart })) throw behind();
     }
     this.newest = Math.max(this.dossierPaging ? this.newest : 0, ...[...this.messages.values()].map(item => item.seq));
     this.paint('messages');
@@ -991,10 +1112,10 @@ export class TopicViews {
     if (key === 'messages') {
       if (!this.messageTarget || this.messages.has(this.messageTarget)) return true;
       const cursor = this.newest;
-      const windowEpoch = this.windowEpoch;
+      const windowEpoch = this.windowEpoch, windowReadStart = this.windowKnowledge;
       const answer = await read('topic_messages', { topic_id: this.topicId, audience: 'all', direction: 'after', cursor, limit: LIVE_MESSAGE_BATCH_SIZE });
       if (!current()) return false;
-      if (!this.messagesPage(answer, { live: true, cursor, windowEpoch })) return false;
+      if (!this.messagesPage(answer, { live: true, cursor, windowEpoch, windowReadStart })) return false;
       if (!answer.items.length && !this.messages.has(this.messageTarget)) {
         if (this.dossierPaging) return true;
         throw behind();
@@ -1006,10 +1127,10 @@ export class TopicViews {
       const seq = Number(key.slice(8));
       if (this.newest >= seq) return true;
       const cursor = this.newest;
-      const windowEpoch = this.windowEpoch;
+      const windowEpoch = this.windowEpoch, windowReadStart = this.windowKnowledge;
       const answer = await read('topic_messages', { topic_id: this.topicId, audience: 'all', direction: 'after', cursor, limit: LIVE_MESSAGE_BATCH_SIZE });
       if (!current()) return false;
-      if (!this.messagesPage(answer, { live: true, cursor, windowEpoch })) return false;
+      if (!this.messagesPage(answer, { live: true, cursor, windowEpoch, windowReadStart })) return false;
       return this.newest >= seq || !answer.items.length;
     }
     if (key.startsWith('reaction:')) {
