@@ -4,7 +4,6 @@ import { teamBarChecks } from './team_bar_native.mjs';
 import { expectReaderMessage, readAgentMessage } from './new_line_native.mjs';
 import { pngPixels, paintedBand } from './png-bands.mjs';
 
-
 // WebKit blends native selection with the Pointer Light below it. Sample its
 // most frequent color on this line and verify it is an actual RGB blend.
 function webKitSelectionPaint(image, x, rect, selected, hover) {
@@ -15,12 +14,15 @@ function webKitSelectionPaint(image, x, rect, selected, hover) {
   }
   const [sample] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [''];
   const actual = sample.split(',').map(Number);
-  const delta = selected.map((value, index) => value - hover[index]);
-  const weight = delta.reduce((sum, value, index) => sum + value * (actual[index] - hover[index]), 0) /
-    delta.reduce((sum, value) => sum + value * value, 0);
-  assert.ok(actual.length === 3 && weight > 0 && weight <= 1 &&
-    actual.every((value, index) => Math.abs(value - hover[index] - weight * delta[index]) <= 1),
-  `WebKit selection paint ${actual} blends ${selected} with ${hover}`);
+  const isBlendOf = color => {
+    const delta = color.map((value, index) => value - hover[index]);
+    const weight = delta.reduce((sum, value, index) => sum + value * (actual[index] - hover[index]), 0) /
+      delta.reduce((sum, value) => sum + value * value, 0);
+    return actual.length === 3 && weight > 0 && weight <= 1 &&
+      actual.every((value, index) => Math.abs(value - hover[index] - weight * delta[index]) <= 1);
+  };
+  assert.ok(isBlendOf(selected), `WebKit selection paint ${actual} blends ${selected} with ${hover}`);
+  assert.equal(isBlendOf([255, 0, 255]), false, 'the captured selection is not a blend of the wrong color');
   return actual;
 }
 
