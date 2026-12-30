@@ -39,6 +39,8 @@ async function scene(facts, look, scheme, short = false) {
   const text = Array.from({ length: short ? 1 : 5 }, (_, n) => 'Harbor watch row ' + (n + 1) + '.').join('\n\n');
   const replies = [];
   for (let n = 0; n < (short ? 3 : 9); n++) replies.push((await write(text + '\n\nLog ' + n)).message_id);
+  if (!short) await committed({ method: 'agent_react', sender: facts.actor, message_id: replies.at(-3),
+    operation_id: name + '-reaction', emoji: '🚀' });
   await committed({ method: 'stack_act', sender: facts.actor, message_id: root, kind: 'stack.level',
     operation_id: name + '-open', args: { view: 'chat', level: 'open' } });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 },
@@ -65,6 +67,7 @@ async function scene(facts, look, scheme, short = false) {
     assert.equal(await dim.count(), 1, 'one desktop Chat reply dim layer');
     assert.equal(await field.evaluate(el => el === document.activeElement), true);
     assert.equal(await target.evaluate(el => el.hasAttribute('data-chat-reply-focus')), true);
+    if (!short) assert.equal(await target.locator('.emoji-chip[data-emoji="🚀"]').isVisible(), true);
     assert.equal(await page.locator('#messages .message-card').evaluateAll(cards =>
       cards.every(card => getComputedStyle(card).filter === 'none')), true);
     return before;
