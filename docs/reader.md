@@ -341,11 +341,15 @@ one notice names what was removed. Undo on that notice returns the draft
 to its previous destination and keeps any words typed since the move.
 A move that carries everything stays quiet.
 
-In the one-dossier pencil, choosing a destination from Reply moves the
+In the one-dossier Cards view, choosing a destination from Reply moves the
 writing to Dossier, removes the # word and leaves the caret there. Escape
 dismisses the list. If Dossier already holds a draft, the pencil leaves both
 drafts in place. It waits for uploads and saves the copy in Dossier before
 clearing Reply.
+
+In a single Chat dossier, Reply stays below the bubbles while the pencil
+offers New dossier, Note and Search. Opening the Reader and coming back
+keeps your reply draft in the dossier.
 
 Shorter still, as on a 320-point phone with the keyboard up and an image
 whose Send was refused (its notice, the image's choices to Attach as

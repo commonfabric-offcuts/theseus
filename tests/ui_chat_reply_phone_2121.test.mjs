@@ -1,7 +1,71 @@
 // Exercise the page's reply lifetime. The native browser driver checks the
 // bound history traversal, draft restoration, delivery and keyboard layout.
 import assert from 'node:assert/strict';
-import { fixture, test } from './ui_inline_wiring.mjs';
+import { defer, fixture, test } from './ui_inline_wiring.mjs';
+
+test('2156 only the visible Chat writer follows a send through destination lookup and receipt', async () => {
+  for (const scenario of ['stay', 'click Send', 'focus reveal', 'scroll first', 'focus first', 'late scroll event', 'focus elsewhere', 'gesture']) {
+    const f = fixture(), { inline, editor } = f;
+    const port = f.get('port'), chat = f.get('chat'), other = f.get('other');
+    const field = inline.field, lookup = defer();
+    f.get('messages').append(chat);
+    chat.append(field);
+    Object.assign(port, { scrollTop: 300, clientHeight: 844, scrollHeight: 1660 });
+    let bottom = 1130, checked = false, sent = false;
+    field.closest = selector => selector === '.chat-dossier-reply' ? chat : null;
+    field.getBoundingClientRect = chat.getBoundingClientRect = () => ({
+      top: bottom - port.scrollTop - 120, bottom: bottom - port.scrollTop
+    });
+    const clicked = scenario === 'click Send' || scenario === 'focus reveal';
+    if (clicked) f.get('inline-send').focus();
+    else field.focus();
+    if (scenario === 'focus reveal') {
+      const focus = field.focus.bind(field);
+      // The pending card is already painted when focusin scrolls just
+      // enough to expose the field, leaving its last 8px of padding out.
+      field.focus = () => { focus(); port.scrollTop += 26; };
+    }
+    const capture = f.runObservation(`
+      window.innerHeight = 844;
+      captureWritingPlace = () => {
+        const gesture = readingGesture;
+        return { room: $('messages'), port: $('port'), current: () => gesture === readingGesture };
+      };
+      captureDossierSend
+    `);
+    inline.cardReply = true;
+    inline.state = () => ({ sendDisabled: false, imageWork: false });
+    inline.notice = error => { throw error; };
+    inline.callbacks.captureSend = () => capture(chat, field);
+    inline.callbacks.checkReplyTarget = () => { checked = true; return lookup.promise; };
+    inline.callbacks.send = () => {
+      sent = true;
+      if (scenario === 'focus reveal') bottom += 48;
+      editor.draft = { ...editor.draft, body: '' };
+      editor.submissions.push({ status: 'preparing' });
+    };
+    editor.edit = patch => Object.assign(editor.draft, patch);
+    inline.drawEditor = inline.paintRecipients = inline.paintStatus = inline.finishSend = () => {};
+    const sending = inline.send();
+    assert.equal(checked, true);
+    if (scenario === 'scroll first') port.scrollTop = 0;
+    if (scenario === 'focus first') other.focus();
+    lookup.resolve(false);
+    await sending;
+    assert.equal(sent, true);
+    if (scenario === 'focus first') assert.equal(f.document.activeElement, other);
+    if (clicked) assert.equal(f.document.activeElement, field);
+    if (scenario === 'focus reveal') assert.equal(port.scrollTop, 342, scenario);
+    else assert.equal(port.scrollTop, scenario === 'scroll first' ? 0 : 300, scenario);
+    if (scenario === 'late scroll event') port.scrollTop = 0;
+    if (scenario === 'focus elsewhere') other.focus();
+    if (scenario === 'gesture') f.runObservation('readingGesture++');
+    bottom += 90;
+    f.runObservation('settleWritingPlace()');
+    const expected = clicked || scenario === 'stay' ? bottom + 8 - 844 : scenario.includes('scroll') ? 0 : 300;
+    assert.equal(port.scrollTop, expected, scenario);
+  }
+});
 
 test('2121 a refused Back keeps the editor, and rotating or retiring releases just its own history step', async () => {
   const f = fixture();

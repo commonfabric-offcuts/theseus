@@ -3194,7 +3194,8 @@ export class StackFeed {
     const current = () => {
       const focus = this.doc.activeElement;
       if (writing(focus) && (focus.selectionStart !== focus.selectionEnd ||
-          !focus.matches('#new-message-sheet:not([open]) #inline-center-dossier-reply textarea[id$="-writing-body"]'))) return false;
+          !focus.matches('#new-message-sheet:not([open]) #inline-center-dossier-reply textarea[id$="-writing-body"], ' +
+            '.chat-dossier-reply textarea[id$="-writing-body"]'))) return false;
       return !this.gone && sameSelection() && view.enabled && view.root === root && view.section() === section &&
         section.isConnected && workflow.pendingRoot !== root && this.doc.getSelection()?.isCollapsed !== false;
     };

@@ -206,8 +206,9 @@ the usual marks and waits. Follow restores the global counts immediately.
   or highlighted passage quoted. A compact dossier uses its title-bar
   Reply, answering the newest loaded message (907). Return never starts
   dossier Rename.
-  With nothing visibly outlined, Return opens the pencil's New message sheet
-  on the current page, without navigating. Hovering a rail topic is not
+  With nothing visibly outlined, Return focuses the reply box below a single
+  Chat dossier. Elsewhere it opens the pencil's New message sheet on the
+  current page without navigating. Hovering a rail topic is not
   selecting it; hidden, clipped or unringed focus takes no Return. A button
   or link showing its actual focus ring keeps its activation. Return in
   writing stays owned by that field. Double-click or double-tap a dossier

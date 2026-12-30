@@ -1735,7 +1735,7 @@ export class InlineComposer {
       privateTo: this.presentation?.topic?.workspace_id === 'w-people' ? this.presentation.topic.title : null,
       field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyContext(this, editor),
-      to: day || this.cardReply && !wake && !this.root?.closest?.('#inline-center-dossier-reply') ? null : this.$('writing-to'),
+      to: day || this.cardReply && !wake && !this.root?.closest?.('#inline-center-dossier-reply, .chat-dossier-reply') ? null : this.$('writing-to'),
       recipientTip: id => visitingAddressTip(id, this.callbacks.reach?.(id, editor.context.topicId), this.callbacks.actorLabel),
       onChoose: choice => this.choose(choice) });
     // A routed retry sends the pending submission even if the new draft
@@ -2171,6 +2171,7 @@ export class InlineComposer {
       const choice = sending(editor.draft, names, this.kindOf, replyContext(this, editor));
       if (choice.whisper && !canWhisper(names, this.kindOf)) return;
       const historyScope = this.historyField ? this.pencilHistoryScope(choice) : null;
+      const followSend = captureSend?.canFocus?.() !== false;
       editor.edit(choice);
       const draft = editor.draft;
       const history = coverHistory ?? (historyScope ? { scope: historyScope } : null);
@@ -2179,14 +2180,17 @@ export class InlineComposer {
         this.drawEditor(); this.paintRecipients(); this.paintStatus({ clearChoiceWithoutEditor: true });
         if (this.cardReply && this.root?.closest?.('#inline-center-dossier-reply')?.closest('#new-message-sheet')?.open)
           this.focusWritingEnd(this.field);
-        else this.field.focus({ preventScroll: true });
+        else if (followSend) {
+          this.field.focus({ preventScroll: true });
+          captureSend?.focused?.();
+        }
         this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached));
       }
       const version = editor.localVersion, cycle = editor.clientCycleId, noticeVersion = this.noticeVersion;
       const completion = { p, editor, opening, version, cycle, noticeVersion, openSent, agentDay, pencilCurrent,
         item: editor.submissions?.find(item => item.status === 'preparing' && !item.detached) };
       this.sendOpening = completion;
-      if (captureSend && completion.item) captureSend(completion.item);
+      if (followSend && captureSend && completion.item) captureSend(completion.item);
       // The visible pending card owns this send while the journal and Core
       // catch up. A docked DM keeps focus for the next message.
       if (!openSent && completion.item && this.callbacks.pending?.(p, editor, completion.item, pencilCurrent) === true) {

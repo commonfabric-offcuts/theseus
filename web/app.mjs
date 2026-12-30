@@ -892,6 +892,22 @@ function settleWritingPlace() {
   if (released && pageSendPlaced(released)) trimWritingRooms();
   const place = activeWritingPlace();
   if (!place) return;
+  if (place.chat) {
+    // The editor stays below the list. Reveal only the overflow from this
+    // send, without inserting scroll room or following the sent card.
+    // A receipt can arrive before the browser dispatches the scroll event.
+    writingPlaceScrolled();
+    if (place !== writingPlace) return;
+    if (!place.room.contains(place.chat) || !place.chat.getClientRects().length) return clearWritingPlace();
+    const viewport = window.visualViewport;
+    const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+    const overflow = place.chat.getBoundingClientRect().bottom + 8 - bottom;
+    if (overflow > 0) place.port.scrollBy({ top: Math.ceil(overflow), behavior: 'instant' });
+    place.scrollTop = place.port.scrollTop;
+    place.scrollEnd = place.port.scrollHeight - place.port.clientHeight;
+    if (pageSendPlaced(place)) clearWritingPlace(true);
+    return;
+  }
   if (pageSendPlaced(place)) {
     clearWritingPlace(true);
     return;
@@ -1127,6 +1143,30 @@ function captureDossierSend(card, field) {
   if (bootstrap.actor_kind !== 'human') return;
   const phoneReply = isolatedChatReply?.releasePhone && isolatedChatReply.card === card;
   const place = captureWritingPlace(field?.closest('.field-box') ?? field);
+  const chat = field?.closest('.chat-dossier-reply');
+  if (chat) {
+    const viewport = window.visualViewport, top = viewport?.offsetTop ?? 0;
+    const focus = document.activeElement;
+    let scrollTop = place?.port.scrollTop;
+    const box = (field === focus ? chat : field).getBoundingClientRect();
+    const visible = box.bottom > top && box.top < top + (viewport?.height ?? window.innerHeight);
+    const current = () => visible && place?.current() && chat.isConnected && chat.contains(field) &&
+      (document.activeElement === field || document.activeElement === focus);
+    const capture = item => {
+      if (!capture.canFocus()) return;
+      takeWritingPlace(place, { item, chat, current });
+      settleWritingPlace();
+    };
+    // A cold destination lookup can outlive the reader's place. Check it
+    // before refocusing, then accept the normal Send-to-field transfer.
+    capture.canFocus = () => current() && Math.abs(place.port.scrollTop - scrollTop) <= 1;
+    // The focusin handler reveals the field box synchronously, even with
+    // preventScroll. Continue from that offset to reveal its enclosing row.
+    capture.focused = () => {
+      if (current() && document.activeElement === field) scrollTop = place.port.scrollTop;
+    };
+    return capture;
+  }
   const feed = stackFeed, root = FOLD_DOSSIER_AFTER_SEND && card && feed?.dossierToFoldAfterSend(card);
   return item => {
     if (!place?.current()) return;
@@ -1245,6 +1285,7 @@ function placeSubmittedWriting(editor, item, placed) {
   task.then(placed => {
     if (submittedPlacements.get(item.id) === task) submittedPlacements.delete(item.id);
     registry.placingSubmissions.delete(item);
+    if (writingPlace?.item === item && writingPlace.chat) settleWritingPlace();
     if (!placed && current() && (pendingSendCard(item.id) || dossierSends.has(item))) paintSubmittedWriting();
   });
   return task;
@@ -5596,8 +5637,11 @@ function registerOneDossierWorkflow(view) {
   }) : topicSummary;
   view.wheelhouse = view.enabled ? topicSummary : feedSummary;
   function syncReply(root) {
-    if (root === replyRoot) return;
-    const previous = replyRoot, opening = replyOpening = {};
+    const chatHost = root && view.section()?.querySelector(':scope > .chat-dossier-reply');
+    if (root === replyRoot && chatHost === (replyOpening?.chatHost ?? null)) return;
+    const previous = replyRoot, wasChat = replyOpening?.chatHost;
+    const opening = replyOpening = { chatHost };
+    view.resumeChatReply = null;
     replyRoot = root;
     // A just-sent singleton can lose its bare framing after the menu's
     // paint. Give its newly centered card the same foot as a loaded one.
@@ -5606,10 +5650,10 @@ function registerOneDossierWorkflow(view) {
       const item = feedMessages().get(root);
       if (item) menu?.paintCardReactions(cardIn(entry), item);
     }
-    const afterFirstPaint = Boolean(previous && root);
-    if (previous) {
+    const afterFirstPaint = Boolean(previous && root && !wasChat && !chatHost);
+    if (previous && previous !== root) {
       const presentation = owner.cards.get(previous), previousReply = replies.surface(presentation);
-      if (previousReply?.root.closest('#inline-center-dossier-reply')) {
+      if (previousReply && (wasChat || previousReply.root.closest('#inline-center-dossier-reply'))) {
         const previousOpening = previousReply.opening;
         const close = () => {
           if (target() && owner.cards.get(previous) === presentation &&
@@ -5620,7 +5664,17 @@ function registerOneDossierWorkflow(view) {
         else close();
       }
     }
+    wasChat?.replaceChildren();
     async function show(host) {
+      // An addressed dossier can paint before the per-tab journal opens.
+      // Only the current host may resume when writing recovery succeeds.
+      if (chatHost && holdCardReplyRestores) {
+        view.resumeChatReply = () => {
+          view.resumeChatReply = null;
+          if (target() && replyOpening === opening && view.root === root && host.isConnected) void show(host);
+        };
+        return;
+      }
       if (!feed.list.hidden && !view.section()) return;
       if (!opening.mount) {
         opening.mount = document.createElement('div');
@@ -5649,20 +5703,35 @@ function registerOneDossierWorkflow(view) {
         field.placeholder = 'Write a reply…';
         field.setAttribute('aria-label', reply.callbacks.replyLabel);
         if (!composer.dossierPencilOpen && opening.focus === document.activeElement && !host.hidden)
-          field.focus({ preventScroll: true });
+          field.focus({ preventScroll: !chatHost });
       } catch (error) {
         if (current()) status(error);
       } finally {
         opening.loading = false;
-        if (current()) composer.dossierReplyReady(resting);
+        if (current() && !chatHost) composer.dossierReplyReady(resting);
       }
     }
-    composer.setDossierReply(root && {
+    // Only Cards lends the center's editor to the pencil. In Chat the
+    // pencil can open on a new dossier without hiding or retargeting Reply.
+    composer.setDossierReply(!chatHost && root ? {
       root, show,
       get composer() { return replies.surface(owner.cards.get(root)); },
       fit() { this.composer?.bar.fit(); },
       focusWhenReady() { opening.focus = document.activeElement; },
-    }, { afterFirstPaint });
+    } : null, { afterFirstPaint });
+    view.focusChatReply = chatHost ? () => {
+      if (!target() || !view.enabled || view.root !== root || feed.list.hidden ||
+          !chatHost.isConnected || chatHost.parentElement !== view.section() || isolatedChatReply) return false;
+      const field = replies.surface(owner.cards.get(root))?.field;
+      if (field && chatHost.contains(field) && field.getClientRects().length) field.focus();
+      else {
+        // Join an in-flight read or retry a failed one on the next Return.
+        opening.focus = document.activeElement;
+        void show(chatHost);
+      }
+      return true;
+    } : null;
+    if (chatHost) void show(chatHost);
   }
 
   const workflow = new OneDossierWorkflow({
@@ -8067,7 +8136,7 @@ async function replyInCard(id, card, timing = beginTiming('reply_open'), opener 
   const docked = center?.enabled && center.root === id;
   // Choosing Reply can hide the touch pill or scroll the page on focus.
   const origin = docked && opener ? replyMorphStart(opener) : null;
-  if (docked) inline?.chooseKind('dossier-reply');
+  if (docked && !center.focusChatReply?.()) inline?.chooseKind('dossier-reply');
   const request = ++cardReplyRequest, readerRequest = opening;
   let entry = messageEntries.get(id);
   if (!card?.getClientRects?.().length) entry = stackFeed?.land(id) ?? entry;
@@ -13469,6 +13538,7 @@ async function initialize() {
       $('things').inert = false;
       coverAsks.useJournal(journal);
       syncCardReplies();
+      singleDossier?.resumeChatReply?.();
       noteRead();
       finishWritingArrival?.();
     })().finally(() => {
@@ -14256,6 +14326,10 @@ async function initialize() {
       messageEntries.get(id) === entry && drawn($('messages'), id),
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
   menu = new MessageMenu({ host: $('messages'), feedTop: readingFeedTop, nameOf: displayActor, cardLayer: messageWindows?.layer, acted: clearVisitNew, messages: feedMessages, viewer: bootstrap.actor, kind: bootstrap.actor_kind,
+    write: () => {
+      panes.things?.leave();
+      if (!singleDossier?.focusChatReply?.()) return shell.write(null);
+    },
     pending: id => reactions?.pending.get(id) ?? null,
     foldMessage: item => {
       if (!topicUnavailable && item.topic_id === topic?.id) return stackFeed?.setFold(item, true);
@@ -18313,6 +18387,7 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
         if (topicKnowledgeHost || topicAgents) return;
         if (forYouWindow.sheet?.open && !await forYouWindow.closeSheet()) return;
         if (!current() || !singleDossier?.enabled || singleDossier.root !== id) return;
+        if (singleDossier.focusChatReply?.()) return true;
         if (inline?.chooseKind('dossier-reply') === false) return;
         host = $('inline-center-dossier-reply');
         canOpen = undefined; // The center took over after closing the sheet.
