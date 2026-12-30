@@ -111,8 +111,12 @@ function desktopRail(outline) {
     root.toggleAttribute('data-rail-collapsed', collapse);
     applyWidth();
     const pinned = collapse && document.querySelector('#main > .topic-header-bar[data-pinned]');
-    if (desktop.matches) (collapse ? pinned || header : brand).prepend(button);
-    else button.remove();
+    if (!desktop.matches) button.remove();
+    else if (!collapse) brand.prepend(button);
+    // A denied wiki link hides the entire topic header. Keep its contents
+    // hidden and offer the same way back just before it.
+    else if (header.hidden) header.before(button);
+    else (pinned || header).prepend(button);
     const label = collapse ? 'Show left rail' : 'Hide left rail';
     button.setAttribute('aria-expanded', String(!collapse));
     button.setAttribute('aria-label', label);
@@ -123,7 +127,7 @@ function desktopRail(outline) {
   };
   let returnFocus;
   const toggle = event => {
-    if (!desktop.matches || rail.hidden || header.hidden || rail.inert || header.closest('[inert]')) return;
+    if (!desktop.matches || rail.hidden || rail.inert || header.closest('[inert]')) return;
     event.preventDefault();
     const at = document.activeElement;
     const moveFocus = event.type === 'click' || at === button || rail.contains(at) || at.matches('.rail-resize');
@@ -148,7 +152,8 @@ function desktopRail(outline) {
   });
   desktop.addEventListener('change', paint);
   paint();
+  return paint;
 }
 
 //901 restores these controls from listener-free copies on each move.
-export function railDensity(outline) { applyDensity(); density(); desktopRail(outline); }
+export function railDensity(outline) { applyDensity(); density(); return desktopRail(outline); }

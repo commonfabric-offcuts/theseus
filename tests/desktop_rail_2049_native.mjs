@@ -273,6 +273,47 @@ try {
     assert.deepEqual(after, prior);
     assert.ok(after.top >= 0 && after.bottom <= 480);
     await shot('long-restored');
+
+    // A closed wiki link has a rail but deliberately hides its topic header.
+    // Start from the saved preference and use both ways back twice.
+    await shortcut();
+    const wikiReads = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/view') {
+        const { name } = request.postDataJSON();
+        if (name?.startsWith('knowledge')) wikiReads.push(name);
+      }
+    });
+    reloading = true;
+    try { await page.goto(origin + '/?topic=' + topic_id + '&wiki=wiki-unknown', { waitUntil: 'commit' }); }
+    finally { reloading = false; }
+    await ready();
+    const notice = page.getByRole('heading', { name: 'This wiki page isn’t open to you' });
+    await notice.waitFor();
+    report.denied = [];
+    const checkDenied = async hidden => {
+      assert.equal(await page.locator('#main > .topic-header').isHidden(), true);
+      assert.equal(await notice.isVisible(), true);
+      assert.equal(await page.locator('#rail').isVisible(), !hidden);
+      assert.equal(await button().getAttribute('aria-label'), hidden ? 'Show left rail' : 'Hide left rail');
+      const box = await button().boundingBox();
+      assert.ok(box && box.y >= 0 && box.y + box.height <= 480 && box.width >= 24);
+      if (hidden) assert.ok(box.y + box.height <= (await notice.boundingBox()).y);
+      report.denied.push({ hidden, box });
+    };
+    await checkDenied(true);
+    await shot('denied');
+    for (let i = 0; i < 2; i++) {
+      await button().click();
+      await checkDenied(false);
+      await button().click();
+      await checkDenied(true);
+      await shortcut();
+      await checkDenied(false);
+      await shortcut();
+      await checkDenied(true);
+    }
+    assert.deepEqual(wikiReads, []);
   }
   assert.deepEqual(report.errors, []);
 } catch (error) {

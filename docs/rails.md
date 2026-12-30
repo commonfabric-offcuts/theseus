@@ -48,7 +48,8 @@ The outcome name sits above the title.
 
 On a desktop with a fine pointer, use the sidebar button beside Theseus
 or press ⌘\ (Ctrl+\ off Mac) to hide the left rail. The button moves
-to the left end of the page header. Use it or the same shortcut to bring
+to the left end of the page header. If a wiki link is closed to you,
+the button sits above the notice. Use it or the same shortcut to bring
 the rail back. The browser remembers this choice separately from the
 dragged width. Phones and touch screens keep the drawer.
 

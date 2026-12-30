@@ -272,7 +272,7 @@ shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[da
   panes.outline?.topicRename?.hasWriting || panes.things?.links?.hasUnprotectedWriting);
 keepWindowScroll($('message-windows'), $('reader'));
 // The901 shell restores the foot and separator from copies for each run.
-railDensity(panes.outline);
+const refreshDesktopRail = railDensity(panes.outline);
 const deviceSettings = railPrefs(document);
 const guide = new InteractionGuide(deviceSettings.openHelp);
 const node = (tag, text, className) => {
@@ -12702,6 +12702,7 @@ async function initialize() {
     await paintClosedWikiAddress(host);
     if (retired) return;
     $('topic-title').closest('.topic-header').hidden = true;
+    refreshDesktopRail();
     document.body.dataset.topicKnowledge = '';
     document.body.dataset.ready = 'true';
     shell.failed(thisRun);
