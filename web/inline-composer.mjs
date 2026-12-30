@@ -1735,7 +1735,7 @@ export class InlineComposer {
       privateTo: this.presentation?.topic?.workspace_id === 'w-people' ? this.presentation.topic.title : null,
       field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyContext(this, editor),
-      to: day || this.cardReply && !wake && !this.root?.closest?.('#inline-center-dossier-reply') ? null : this.$('writing-to'),
+      to: day || this.cardReply && !wake && !this.root?.closest?.('#inline-center-dossier-reply, .chat-dossier-reply') ? null : this.$('writing-to'),
       recipientTip: id => visitingAddressTip(id, this.callbacks.reach?.(id, editor.context.topicId), this.callbacks.actorLabel),
       onChoose: choice => this.choose(choice) });
     // A routed retry sends the pending submission even if the new draft

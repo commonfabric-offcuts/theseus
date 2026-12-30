@@ -69,6 +69,16 @@
   pointer-events: none;
 }
 .one-dossier-swipe-band[data-ready] { color: var(--ink); }
+/* A centered Chat owns its reply box. The header pencil can still open
+   its dialog for other writing and search. */
+#messages[data-single-dossier-view] > .reply-stack[data-center-dossier][data-view=chat] ~ #new-message-sheet:not([open]) {
+  display: none;
+}
+.chat-dossier-reply > div > .card-reply-composer > .compose-head { padding-inline-end: 0; }
+.chat-dossier-reply .card-reply-composer:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
 #inline-composer[data-kind=dossier-reply] > :is(.compose-head, .plus-panel, .plus-button, .attachments),
 #inline-composer[data-kind=dossier-reply] > .field-box > #inline-writing-body {
   display: none;
@@ -86,7 +96,8 @@
   scroll-margin-block: .5rem;
 }
 /* The words in the field already say where it goes. Screen readers keep the line. */
-#inline-composer[data-kind=dossier-reply] .card-reply-composer > .reply-target {
+#inline-composer[data-kind=dossier-reply] .card-reply-composer > .reply-target,
+.chat-dossier-reply .card-reply-composer > .reply-target {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;

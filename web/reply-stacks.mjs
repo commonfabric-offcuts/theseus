@@ -3371,6 +3371,11 @@ function paintStack(section, stack, byId, context) {
   const requestRows = [p.requestError, p.requestLine].filter(Boolean);
   paintFolderColor(section, stack, colorOf);
   const trailingRecord = record === false && (folded?.whole.size || moreWaiting);
+  // The reply editor belongs to the center, outside the list that folds,
+  // receives pending sends and animates bubbles. Keep its node across paints.
+  const chatReply = chat && center && !prepareCenter && stack.id === stack.dossier;
+  if (chatReply) p.chatReply ??= element(doc, 'div', 'chat-dossier-reply');
+  else p.chatReply?.remove();
   reconcile(section, [...(separate ? [p.header] : []), ...(coverSlot ? [coverSlot] : []), ...(recordToggle && !trailingRecord ? [recordToggle] : []),
     ...(coverDisclosure ? [coverDisclosure] : []), ...(coverRows.length ? [p.coverChanges] : []),
     ...(recordEdits ? [recordEdits.rows] : []), ...(compact ? [] : requestRows),
@@ -3379,7 +3384,7 @@ function paintStack(section, stack, byId, context) {
     ...(pendingPeek === head ? [pendingPair] : []),
     ...(answerPair ? [answerPair] : []), ...(answerPeek ? [answerPeek] : []), ...(answerRevision ? [answerRevision] : []),
     ...(rename ? [rename] : [...(showToggle ? [p.toggle] : []), p.noticeTools ?? p.tools]), ...(hint ? [hint] : []), p.replies,
-    ...openedQuestions, ...(pendingPair && !pendingPeek ? [pendingPair] : []),
+    ...(chatReply ? [p.chatReply] : []), ...openedQuestions, ...(pendingPair && !pendingPeek ? [pendingPair] : []),
     ...(moreWaiting && record === false ? [moreWaiting] : []), ...(trailingRecord ? [recordToggle] : []),
     ...(stack.placed !== null ? [p.placed] : [])], moved);
   if (restoreCoverUpdateFocus && !active.isConnected && doc.activeElement === doc.body)

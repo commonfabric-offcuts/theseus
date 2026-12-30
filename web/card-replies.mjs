@@ -160,8 +160,14 @@ export class CardReplies {
           this.rows.set(id, row);
           root.addEventListener('click', event => event.stopPropagation());
           root.addEventListener('keydown', event => {
-            if (row.keepOpen || root.hidden || event.key !== 'Escape' || event.defaultPrevented ||
+            if (root.hidden || event.key !== 'Escape' || event.defaultPrevented ||
                 event.isComposing || ui.bar.panel || ui.naming.sheet.open) return;
+            if (row.keepOpen) {
+              if (event.target === ui.field && root.closest('.chat-dossier-reply')) {
+                event.preventDefault(); event.stopPropagation(); ui.field.blur();
+              }
+              return;
+            }
             event.preventDefault(); event.stopPropagation(); this.close(id).catch(error => ui.notice(error));
           });
           const close = root.ownerDocument.createElement('button'); close.type = 'button'; close.className = 'card-reply-close';

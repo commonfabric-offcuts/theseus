@@ -879,6 +879,37 @@ for (const [name, extra] of [
 
 // The center view keeps the release's drawing, and so does every dossier beside it: the rule is the feed's.
 const center = { singleDossierRoot: 'm1' };
+test('2156 a centered Chat keeps one reply host after the list across arrival and fold', () => {
+  const options = { ...center };
+  const page = dossier(3, 'open', {}, options);
+  const change = view => {
+    page.state.savedLevels.set('m1', { view, level: 'open' });
+    page.draw();
+  };
+  const hosts = () => page.rows('.chat-dossier-reply');
+  const list = () => page.state.sections.get('m1').querySelector(':scope > .stack-replies');
+  assert.equal(hosts().length, 0);
+  change('chat');
+  assert.equal(hosts().length, 1);
+  const host = hosts()[0];
+  assert.equal(list().nextElementSibling, host);
+  page.arrive();
+  for (const folded of [true, false]) {
+    if (folded) page.state.centerFolds.add('m1');
+    else page.state.centerFolds.delete('m1');
+    page.draw();
+    assert.equal(list().nextElementSibling, host);
+    assert.equal(hosts().length, 1);
+  }
+  change('cards');
+  assert.equal(hosts().length, 0);
+  change('chat');
+  assert.equal(hosts().length, 1);
+  delete options.singleDossierRoot;
+  page.draw();
+  assert.equal(hosts().length, 0);
+});
+
 test('center view: a dossier is drawn the same with and without messages that name the reader', () => {
   const named = dossier(12, null, tells, center), plain = dossier(12, null, {}, center);
   assert.equal(named.state.openRuns.has('m1'), true, 'the center draws its open dossier by the run view');

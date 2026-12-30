@@ -113,6 +113,15 @@ Tapping keeps the usual touch controls below the bubble. After a tap,
 the first mouse move only places the pointer. A further move or keyboard
 navigation restores the desktop tools even on the same bubble.
 
+In Single Dossier view, Chat keeps a reply box below the bubbles on both
+desktop and phone. It addresses the people in the dossier. Pending and
+sent messages appear above it. The conversation stays bright while you
+write. Escape leaves the field open and Return with nothing outlined
+focuses it again. The draft stays with the dossier when you fold it,
+visit the Reader or reload. The pencil button still opens New dossier,
+Note and Search. With several dossiers on the page, the pencil sheet
+stays in place.
+
 Reply from the Chat message bar raises the bubble and its reply box over
 one dim layer. On a phone, both stay above the keyboard. The bubble hides
 reactions while you write. When space is tight, it also hides the byline,
@@ -1299,8 +1308,9 @@ their acts.
   or dossier, Return opens the reply bar.
   A compact dossier's outline invokes its title-bar Reply (907: newest loaded message); Return does not rename it.
   On cards, selected or lit words open a Reader reply with those exact
-  words quoted. With nothing outlined, Return opens New message on this page,
-  without navigating; rail hover is not selection. A button or link showing
+  words quoted. With nothing outlined, Return focuses the reply box in a
+  single Chat dossier. Elsewhere it opens New message on this page.
+  Hovering a rail row does not select it. A button or link showing
   its focus ring, and writing in a field, retain their own Return.
   Double-click or double-tap the title, or press its pencil, to rename
   (item 565). The title stays selectable and a single press leaves the
@@ -1410,7 +1420,7 @@ On a message (its card focused, never in writing), these keys work:
 | → | show every message in the stack, then go to the visible right rail |
 | ← | focus the current topic in the visible left rail and keep the dossier open. With the rail hidden, show latest and unread |
 | ⇧⌘↑ ⇧⌘↓ | open a named Join choice for the stack above or below; explicitly confirm to join for everyone |
-| Return | invoke the visibly outlined message or dossier’s current Reply; with nothing outlined, New message here. A ringed control and writing retain Return |
+| Return | open the Reader for an outlined Chat bubble or Reply for an outlined card or dossier. With nothing outlined, focus the reply box in a single Chat dossier or open New message elsewhere. A ringed control and writing retain Return |
 | x | fold it to its row, for you alone, or unfold it, a dossier's first message as any other; a starred message stays open, and on a dossier as a whole (its chevron, or its title row at latest and unread) x does nothing yet |
 | ⌘Z | undo the last of these, or the last Fold or Unfold (not a fold a reply or a 👍 made) |
 

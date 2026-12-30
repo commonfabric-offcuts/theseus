@@ -5596,8 +5596,10 @@ function registerOneDossierWorkflow(view) {
   }) : topicSummary;
   view.wheelhouse = view.enabled ? topicSummary : feedSummary;
   function syncReply(root) {
-    if (root === replyRoot) return;
-    const previous = replyRoot, opening = replyOpening = {};
+    const chatHost = root && view.section()?.querySelector(':scope > .chat-dossier-reply');
+    if (root === replyRoot && chatHost === (replyOpening?.chatHost ?? null)) return;
+    const previous = replyRoot, wasChat = replyOpening?.chatHost;
+    const opening = replyOpening = { chatHost };
     replyRoot = root;
     // A just-sent singleton can lose its bare framing after the menu's
     // paint. Give its newly centered card the same foot as a loaded one.
@@ -5606,10 +5608,10 @@ function registerOneDossierWorkflow(view) {
       const item = feedMessages().get(root);
       if (item) menu?.paintCardReactions(cardIn(entry), item);
     }
-    const afterFirstPaint = Boolean(previous && root);
-    if (previous) {
+    const afterFirstPaint = Boolean(previous && root && !wasChat && !chatHost);
+    if (previous && previous !== root) {
       const presentation = owner.cards.get(previous), previousReply = replies.surface(presentation);
-      if (previousReply?.root.closest('#inline-center-dossier-reply')) {
+      if (previousReply && (wasChat || previousReply.root.closest('#inline-center-dossier-reply'))) {
         const previousOpening = previousReply.opening;
         const close = () => {
           if (target() && owner.cards.get(previous) === presentation &&
@@ -5620,6 +5622,7 @@ function registerOneDossierWorkflow(view) {
         else close();
       }
     }
+    wasChat?.replaceChildren();
     async function show(host) {
       if (!feed.list.hidden && !view.section()) return;
       if (!opening.mount) {
@@ -5649,20 +5652,35 @@ function registerOneDossierWorkflow(view) {
         field.placeholder = 'Write a reply…';
         field.setAttribute('aria-label', reply.callbacks.replyLabel);
         if (!composer.dossierPencilOpen && opening.focus === document.activeElement && !host.hidden)
-          field.focus({ preventScroll: true });
+          field.focus({ preventScroll: !chatHost });
       } catch (error) {
         if (current()) status(error);
       } finally {
         opening.loading = false;
-        if (current()) composer.dossierReplyReady(resting);
+        if (current() && !chatHost) composer.dossierReplyReady(resting);
       }
     }
-    composer.setDossierReply(root && {
+    // Only Cards lends the center's editor to the pencil. In Chat the
+    // pencil can open on a new dossier without hiding or retargeting Reply.
+    composer.setDossierReply(!chatHost && root ? {
       root, show,
       get composer() { return replies.surface(owner.cards.get(root)); },
       fit() { this.composer?.bar.fit(); },
       focusWhenReady() { opening.focus = document.activeElement; },
-    }, { afterFirstPaint });
+    } : null, { afterFirstPaint });
+    view.focusChatReply = chatHost ? () => {
+      if (!target() || !view.enabled || view.root !== root || feed.list.hidden ||
+          !chatHost.isConnected || chatHost.parentElement !== view.section() || isolatedChatReply) return false;
+      const field = replies.surface(owner.cards.get(root))?.field;
+      if (field && chatHost.contains(field) && field.getClientRects().length) field.focus();
+      else {
+        // Join an in-flight read or retry a failed one on the next Return.
+        opening.focus = document.activeElement;
+        void show(chatHost);
+      }
+      return true;
+    } : null;
+    if (chatHost) void show(chatHost);
   }
 
   const workflow = new OneDossierWorkflow({
@@ -8067,7 +8085,7 @@ async function replyInCard(id, card, timing = beginTiming('reply_open'), opener 
   const docked = center?.enabled && center.root === id;
   // Choosing Reply can hide the touch pill or scroll the page on focus.
   const origin = docked && opener ? replyMorphStart(opener) : null;
-  if (docked) inline?.chooseKind('dossier-reply');
+  if (docked && !center.focusChatReply?.()) inline?.chooseKind('dossier-reply');
   const request = ++cardReplyRequest, readerRequest = opening;
   let entry = messageEntries.get(id);
   if (!card?.getClientRects?.().length) entry = stackFeed?.land(id) ?? entry;
@@ -14256,6 +14274,10 @@ async function initialize() {
       messageEntries.get(id) === entry && drawn($('messages'), id),
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
   menu = new MessageMenu({ host: $('messages'), feedTop: readingFeedTop, nameOf: displayActor, cardLayer: messageWindows?.layer, acted: clearVisitNew, messages: feedMessages, viewer: bootstrap.actor, kind: bootstrap.actor_kind,
+    write: () => {
+      panes.things?.leave();
+      if (!singleDossier?.focusChatReply?.()) return shell.write(null);
+    },
     pending: id => reactions?.pending.get(id) ?? null,
     foldMessage: item => {
       if (!topicUnavailable && item.topic_id === topic?.id) return stackFeed?.setFold(item, true);
@@ -18313,6 +18335,7 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
         if (topicKnowledgeHost || topicAgents) return;
         if (forYouWindow.sheet?.open && !await forYouWindow.closeSheet()) return;
         if (!current() || !singleDossier?.enabled || singleDossier.root !== id) return;
+        if (singleDossier.focusChatReply?.()) return true;
         if (inline?.chooseKind('dossier-reply') === false) return;
         host = $('inline-center-dossier-reply');
         canOpen = undefined; // The center took over after closing the sheet.
