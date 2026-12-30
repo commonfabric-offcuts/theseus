@@ -89,27 +89,32 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
     assert.ok(state.box.height >= (device === 'laptop' ? 32 : 44) - targetTolerancePx738, 'target height (targetTolerancePx738=1)');
     assert.ok(state.overflow <= overflowTolerancePx738, 'page fits (overflowTolerancePx738=1)');
   };
-  const activate = async (p, device, selector, keyboard = false, sourceEntry = false) => {
+  const activate = async (p, device, selector, keyboard = false, boundary = null) => {
     await centre(p, selector);
     if (!keyboard) return press(p, inputFor(device), selector);
     const reverse = await p.evaluate(`(()=>{const target=document.querySelector(${JSON.stringify(selector)}),active=document.activeElement;
       return !!target?.closest('dialog[open]') && !!(target.compareDocumentPosition(active)&Node.DOCUMENT_POSITION_FOLLOWING)})()`);
     const trace = [];
+    const sourceEntry = boundary === 'source';
     await p.evaluate('(()=>{window.coverWatchKeys=true;window.coverKeys=[];window.coverFocus=[]})()');
     let plainTab = false;
     for (let n = 0; n < 120; n++) {
       if (await p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(selector)})`)) break;
       const before = await p.evaluate(`({tag:document.activeElement?.tagName,id:document.activeElement?.id,className:document.activeElement?.className})`);
-      await p.key('Tab', reverse ? 8 : 0, { plainTab });
+      // WebKit's Option-Tab can reach links without the Reader boundary
+      // handler. Use ordinary Tab for the first step across that boundary.
+      const plain = plainTab || Boolean(boundary && n === 0 && engine === 'webkit');
+      await p.key('Tab', reverse ? 8 : 0, { plainTab: plain });
       const after = await p.evaluate(`({tag:document.activeElement?.tagName,id:document.activeElement?.id,className:document.activeElement?.className})`);
-      trace.push({before, after, plainTab});
-      if (sourceEntry && n === 0) trace[0].enteredCover = await p.evaluate(`(()=>{
-        const source=document.querySelector('#source-body');
+      trace.push({before, after, plainTab: plain});
+      if (boundary && n === 0) trace[0].enteredCover = await p.evaluate(`(()=>{
+        const start=document.querySelector('${sourceEntry ? '#source-body' : '#reader-cover-line'}');
         const stops=[...document.querySelectorAll('#reader summary,#reader button,#reader textarea,#reader select,#reader input,#reader a[href],#reader [tabindex]')]
           .filter(e=>e.getClientRects().length&&!e.disabled&&!e.hidden&&(e.tabIndex>=0||e.matches('summary:not([tabindex])')));
-        const previous=stops[stops.indexOf(source)-1];
-        return !!previous?.closest('#reader-cover')&&document.activeElement===previous;
+        const index=stops.indexOf(start), next=stops[index + ${sourceEntry ? -1 : 1}];
+        return index>=0 && !!next?.closest('#reader-cover')&&document.activeElement===next;
       })()`);
+      if (boundary && !trace[0].enteredCover) break;
       // The WebKit adapter normally translates to Option-Tab. If that exact
       // native key leaves focus unmoved, compare native plain Tab on the same
       // rendered control. Neither path sets focus or invokes a handler.
@@ -121,6 +126,7 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
     observations.push({name:'item 738 native keyboard', selector, reverse, plainTab, reached, trace, receipt});
     await p.evaluate('window.coverWatchKeys=false');
     if (!reached) await capture(p, 'refresh738-keyboard-failure-' + observations.length);
+    if (boundary === 'summary') assert.equal(trace[0]?.enteredCover, true, 'native summary Tab enters next eligible cover control');
     if (sourceEntry) {
       const entryKey = receipt.keys.find(key => key.key === 'Tab');
       assert.equal(reverse, true, 'source entry uses backward native Tab');
@@ -726,9 +732,11 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
       }
       assert.ok(await focused(entry ? 'source-body' : 'reader-cover-line'), 'native gesture owns the expected starting focus');
       const start = observations.length;
-      const navigation = activate(p, 'phone', selector, true, entry);
+      const navigation = activate(p, 'phone', selector, true, entry ? 'source' : 'summary');
       if (mutant) {
-        await assert.rejects(navigation, failure(entry ? 'native source Shift-Tab enters previous eligible cover control' : 'native Tab reaches refresh: '));
+        const reason = entry ? 'native source Shift-Tab enters previous eligible cover control'
+          : mutant === 'reader-tab-boundary' ? 'native summary Tab enters next eligible cover control' : 'native Tab reaches refresh: ';
+        await assert.rejects(navigation, failure(reason));
       } else await navigation;
       const seen = observations.slice(start).find(row => row.name === 'item 738 native keyboard');
       const first = seen.receipt.keys.find(key => key.key === 'Tab');
@@ -738,11 +746,8 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
       // The outer ledger fault must exercise real Tab before checking the attribute.
       assert.equal(tabIndex, mutant === 'keyboard-target' ? -1 : 0);
       if (note) assert.equal(await readNote(), note, 'native Tab keeps the unsent cover note');
-      if (mutant === 'reader-tab-boundary') {
-        assert.equal(first.prevented, false);
-        assert.equal(seen.trace[0].after.id, 'reader-cover-line');
-        assert.ok(seen.trace.some(step => step.plainTab), 'also tried native plain Tab on the stalled summary');
-      }
+      assert.equal(first.alt, false);
+      assert.equal(seen.trace[0].enteredCover, !mutant?.startsWith('reader-'));
       if (mutant) return;
       const pressed = observations.slice(start).find(row => row.name === 'item 738 native key activation');
       assert.ok(pressed.receipt.keys.some(key => key.key === 'Enter' && key.trusted && key.target === 'A#'));
