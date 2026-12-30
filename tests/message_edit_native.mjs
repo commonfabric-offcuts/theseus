@@ -1378,6 +1378,10 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     assert.equal(await p.evaluate('document.documentElement.scrollWidth <= innerWidth'), true, 'the writing fits');
   };
   const openUpdate = async (p, device, reader = false) => {
+    // updateStayed checks that the open editor fits the viewport.
+    // Closing the laptop sheet can leave its measuring textarea wider than
+    // the feed. Opening Connection must fit the viewport and add no overflow.
+    const pageWidth = await p.evaluate('document.documentElement.scrollWidth');
     if (!reader && device === 'phone') {
       await centre(p, '#rail-open');
       await press(p, device, '#rail-open');
@@ -1395,7 +1399,8 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       return { count: rows.length, actions: rows[0].querySelectorAll('button').length,
         label: label.textContent, time: Boolean(time.dateTime && time.textContent), action: button.textContent,
         enabled: button.matches(':enabled:not([aria-disabled=true])'), expanded: document.querySelector(${JSON.stringify(dot)}).getAttribute('aria-expanded'),
-        fits: panel.scrollWidth <= panel.clientWidth && document.documentElement.scrollWidth <= innerWidth,
+        fits: panel.scrollWidth <= panel.clientWidth && panel.getBoundingClientRect().left >= 0 &&
+          panel.getBoundingClientRect().right <= innerWidth && document.documentElement.scrollWidth <= ${pageWidth},
         visible: boxes.every(b => b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight),
         inset: boxes.every(b => b.left >= 12 && b.right <= innerWidth - 12 && b.top >= 8),
         separate: boxes.every((b,i) => boxes.slice(0,i).every(a => a.right <= b.left || a.bottom <= b.top || b.right <= a.left || b.bottom <= a.top)),
@@ -1737,6 +1742,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
               `${width}: the Reader is ready for writing`);
           } else {
             if (device === 'phone') {
+              await centre(p, '#things-open');
               await press(p, device, '#things-open');
               await until(() => p.evaluate(`Boolean(document.querySelector('html[data-things-open] #things #new-message')?.getClientRects().length)`), 'the pencil is in Things');
             }
