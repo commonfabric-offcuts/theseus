@@ -103,7 +103,15 @@ A completed backup reports its bundle directory identity and the last
 included `commit_seq` and `commit_id` as strings from the verified copy.
 Compare both with the inspected manifest's `metadata` to confirm the restore
 boundary. `snapshot_at_ms` records when the database copy finished, which can
-be later than the last included commit. The result also includes `copy_seconds`
+be later than the last included commit. A streamed release also records
+`pinned_at_ms` immediately before the first WAL metadata read. For these receipts, deploy measures
+the online recovery gap from that pin through server stop, including the
+stream. The pin must be an integer between zero and copy completion, inclusive.
+SQLite fallback and older receipts use completion as before, even when a WAL
+read transaction excluded later writes during the copy. A stopped retry has no online
+gap. Streamed receipts report `pin_seconds` for the read transaction and
+`stream_seconds` for the private transfer and sync. Both are included in the
+existing online copy budget. The result also includes `copy_seconds`
 for the database copy, `busy_callbacks` and `busy_seconds` for busy or locked steps,
 and `stalled_steps` and `stall_seconds` for steps without new progress.
 These measures stay outside the manifest. A timeout or busy error returns

@@ -112,13 +112,16 @@ class _CopyProgress:
 def _pin_wal_snapshot(source):
     # A long read in rollback mode would block writers between backup steps.
     if source.execute('PRAGMA main.journal_mode').fetchone() != ('wal',):
-        yield None
+        yield None, None
         return
     source.execute('BEGIN')
     try:
         # BEGIN is deferred. Read the boundary now to establish the snapshot
         # before the first step, and check it against the private copy later.
-        yield io.metadata(source, 'BUNDLE_INVALID')
+        # Sample immediately before the first SELECT. Waiting for metadata
+        # after that read starts can already exclude newer commits.
+        pinned_at_ms = time.time_ns() // 1_000_000
+        yield io.metadata(source, 'BUNDLE_INVALID'), pinned_at_ms
     finally:
         source.rollback()
 
@@ -270,7 +273,8 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
                 with timings.phase('copy'), backup_clone.staging(path, eligible) as stage:
                     if eligible:
                         progress.tick()
-                    with _pin_wal_snapshot(source) as pinned:
+                    pin_start = time.perf_counter()
+                    with _pin_wal_snapshot(source) as (pinned, pinned_at_ms):
                         private = None
                         if stage and pinned is not None:
                             private = backup_clone.capture(path, stage)
@@ -278,6 +282,7 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
                         if private is None:
                             snapshot_at_ms = _online(source, target, progress)
                             _single_file(target, 'BACKUP_UNCONFIRMED')
+                    pin_seconds = time.perf_counter() - pin_start
                     fence.verify()
                     with io.connection(private or target, code='BUNDLE_INVALID') as snapshot:
                         snapshot.execute('BEGIN')
@@ -287,8 +292,10 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
                                 'BUNDLE_INVALID')
                         media = media_rows(snapshot)
                     if private is not None:
+                        stream_start = time.perf_counter()
                         database = backup_clone.stream(private, target, progress.tick)
                         snapshot_at_ms = time.time_ns() // 1_000_000
+                        stream_seconds = time.perf_counter() - stream_start
                         _single_file(target, 'BACKUP_UNCONFIRMED')
             with timings.phase('copy'):
                 if media:
@@ -316,7 +323,8 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
                       commit_seq=metadata['commit_seq'], commit_id=metadata['commit_id'],
                       snapshot_at_ms=snapshot_at_ms, timings_seconds=timings.seconds, **progress.telemetry())
         if database is not None:
-            result['streamed'] = True
+            result.update(streamed=True, pinned_at_ms=pinned_at_ms, pin_seconds=pin_seconds,
+                          stream_seconds=stream_seconds)
         complete = True
         return result
     except RecoveryError as error:

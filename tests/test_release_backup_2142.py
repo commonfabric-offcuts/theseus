@@ -1,6 +1,9 @@
 """Deployment must preserve the reader's boundary even across a second WAL commit."""
+from __future__ import annotations
+
 from contextlib import closing
 import fcntl
+import json
 import os
 from pathlib import Path
 import sys
@@ -12,6 +15,7 @@ from aim_next.sqlite_runtime import sqlite3
 from aim_next.instance_copy import create_dev_copy
 from test_backup_snapshot_1807 import boundary, commit, sentinels
 import test_recovery_activation as recovery_tests
+import test_tools_deploy as deploy_tests
 
 
 @unittest.skipUnless(sys.platform == 'darwin', 'APFS and F_NOCACHE')
@@ -226,6 +230,42 @@ class ReleaseBackup(unittest.TestCase):
         self.assertFalse(self.target.parent.exists())
         self.check_cleanup()
 
+    def test_pin_time_precedes_capture_and_delayed_stream_writes(self):
+        from aim_next import backup_clone
+        metadata, capture, stream = backup.io.metadata, backup_clone.capture, backup_clone.stream
+        elapsed = 0
+
+        def delayed_metadata(*args):
+            nonlocal elapsed
+            result = metadata(*args)
+            if not elapsed:
+                elapsed += 3
+            return result
+
+        def delayed_capture(*args):
+            nonlocal elapsed
+            elapsed += 2
+            return capture(*args)
+
+        def delayed_stream(*args):
+            nonlocal elapsed
+            elapsed += 7
+            commit(self.writer, 'after-pin')
+            return stream(*args)
+
+        with mock.patch.object(backup, 'time') as clock, \
+                mock.patch.object(backup.io, 'metadata', delayed_metadata), \
+                mock.patch.object(backup_clone, 'capture', delayed_capture), \
+                mock.patch.object(backup_clone, 'stream', delayed_stream):
+            clock.perf_counter.side_effect = lambda: float(elapsed)
+            clock.time_ns.side_effect = lambda: (100 + elapsed) * 1_000_000_000
+            receipt = self.fx.backup(release_copy=True, bounded_copy=True)
+        self.assertEqual(receipt['pinned_at_ms'], 100_000)
+        self.assertEqual(receipt['snapshot_at_ms'], 112_000)
+        self.assertEqual((receipt['pin_seconds'], receipt['stream_seconds']), (5., 7.))
+        self.assertNotEqual(boundary(self.writer), self.before)
+        self.check_restore(receipt)
+
     def test_first_index_clone_counts_toward_the_online_deadline(self):
         from aim_next import backup_clone
         index = backup_clone._index
@@ -246,3 +286,45 @@ class ReleaseBackup(unittest.TestCase):
         self.assertEqual(error.evidence['copy_seconds'], elapsed)
         self.assertFalse(self.target.parent.exists())
         self.check_cleanup()
+
+
+class DeployGap(deploy_tests.Restarting):
+    def probe(self, destination, **extra):
+        dest = destination.stat()
+        receipt = dict(bundle_path=str(destination), bundle_identity=[dest.st_dev, dest.st_ino],
+                       bundle_digest='a' * 64, snapshot_at_ms=109_000, **extra)
+        return mock.Mock(returncode=0, stdout=json.dumps(receipt), stderr='')
+
+    def test_refuse_invalid_pin_before_stopping(self):
+        from tools import deploy
+        for fields in ({}, {'pinned_at_ms': None}, {'pinned_at_ms': True}, {'pinned_at_ms': 1.5},
+                       {'pinned_at_ms': '100000'}, {'pinned_at_ms': -1}, {'pinned_at_ms': 109_001}):
+            with self.assertRaises(deploy.Refused, msg=repr(fields)):
+                deploy.online_backup_receipt(self.instance, self.probe(self.instance, streamed=True, **fields))
+        for fields in ({'streamed': 1, 'pinned_at_ms': 109_000}, {'pinned_at_ms': 100_000}):
+            with self.assertRaises(deploy.Refused, msg=repr(fields)):
+                deploy.online_backup_receipt(self.instance, self.probe(self.instance, **fields))
+        deploy.online_backup_receipt(self.instance, self.probe(self.instance, streamed=True, pinned_at_ms=109_000))
+
+    def check_gap(self, expected, **fields):
+        from tools import deploy
+
+        def copy(config, destination, verify, **options):
+            self.assertIsNotNone(options.get('candidate'))
+            destination.mkdir(mode=0o700)
+            return self.probe(destination, **fields)
+
+        # FakeHost has no staged native runtime or Git checkout. Only the
+        # receipt, server-stop timestamp and recorded gap are under test.
+        with mock.patch.object(deploy, 'check_sqlite_runtime'), \
+                mock.patch.object(deploy, 'take_backup', copy), \
+                mock.patch.object(deploy.time, 'time_ns', return_value=112_000_000_000):
+            self.completed(deploy_tests.FakeHost(self.config))
+        record = json.loads((self.evidence / '04-backup.json').read_text())
+        self.assertEqual(record['snapshot_to_stop_seconds'], expected)
+
+    def test_streamed_gap_includes_private_transfer(self):
+        self.check_gap(12., streamed=True, pinned_at_ms=100_000)
+
+    def test_older_receipt_keeps_completion_gap(self):
+        self.check_gap(3.)
