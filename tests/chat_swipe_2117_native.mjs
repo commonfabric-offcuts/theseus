@@ -109,8 +109,9 @@ async function scene(facts, width, look, colorScheme, feed = false) {
     assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), colorScheme === 'dark');
     await setting('On');
     // WebKit needs the lifted finger in touchEnd. Chromium needs the remaining contacts.
+    // Playwright exposes the in-process WebKit session through the connection.
     const protocol = phone && (engine === 'chromium' ? await page.context().newCDPSession(page)
-      : page._toImpl().delegate._pageProxySession);
+      : page._connection.toImpl(page).delegate._pageProxySession);
     await page.evaluate(() => {
       window.swipes = [];
       for (const type of ['touchstart', 'touchend', 'touchcancel', 'wheel']) {
