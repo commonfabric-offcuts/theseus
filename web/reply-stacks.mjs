@@ -2787,8 +2787,11 @@ function paintStack(section, stack, byId, context) {
   const rootId = dossierOf(stack);
   const coverRecord = hasDossierRecord(state, stack, cover);
   const hasRecord = coverRecord || Boolean(arrival?.items.length);
+  // Chat replaces the Record control, but a covered agent exchange still
+  // needs its cover and a single click from the default head to open.
+  const closedCover = !center && coverRecord && level !== 'open';
   const record = chatClosed ? null : arrival ? hasRecord ? arrivalOpen : null
-    : !center && coverRecord && level !== 'open' ? state.recordOpen.has(stack.id) : null;
+    : closedCover ? state.recordOpen.has(stack.id) : null;
   const isReplySource = item => state.replySources.has(item.id) && state.peeked.has(item.id);
   let whole = centerClosed || single || open || keptWhole(stack.head) || poppedHead || stack.dossier !== stack.id || stack.head.yours?.note === true ||
     state.writing.has(stack.id) || record === false && isReplySource(stack.head);
@@ -2859,7 +2862,10 @@ function paintStack(section, stack, byId, context) {
   const repliesLevel = centerClosed || level === 'head'
     ? folded?.whole.size || folded?.explicit.size || folded?.readAfterAsk.size ? 'folded' : 'head' : level;
   p.toggle.dataset.state = level;
-  Object.assign(section.dataset, { coordination: coordination ? 'agents' : '', compact: String(record === null && !separate && !whole && coordination && repliesLevel === 'head' && state.renaming !== stack.id && !stack.replies.some(item => keptWhole(item) || item.yours?.note === true || state.writing.has(item.id))) });
+  const compact = !closedCover && record === null && !separate && !whole && coordination &&
+    repliesLevel === 'head' && state.renaming !== stack.id &&
+    !stack.replies.some(item => keptWhole(item) || item.yours?.note === true || state.writing.has(item.id));
+  Object.assign(section.dataset, { coordination: coordination ? 'agents' : '', compact: String(compact) });
   p.toggle.setAttribute('aria-expanded', String(center || single ? level === 'open' : record === null && drawnOpen));
   const toggleLabels = state.headerUnread && !state.only
     ? { head: 'Closed dossier. Open dossier', folded: 'Closed dossier. Open dossier', open: 'Open dossier. Close dossier' }
@@ -2879,7 +2885,7 @@ function paintStack(section, stack, byId, context) {
       else { setLevel(state, stack, next); state.again(); }
       return;
     }
-    setLevel(state, stack, openFromPeek || !arrival && record !== null ? 'open' : LEVELS[(LEVELS.indexOf(level) + 1) % LEVELS.length], { save: !single });
+    setLevel(state, stack, openFromPeek || !arrival && closedCover ? 'open' : LEVELS[(LEVELS.indexOf(level) + 1) % LEVELS.length], { save: !single });
     state.on?.folded?.(stack, level); state.again();
   };
   const desired = [];
@@ -3334,7 +3340,6 @@ function paintStack(section, stack, byId, context) {
   p.requestLine?.remove();
   const firstTarget = firstCoverTarget(stack);
   // In a compact exchange the opening card itself is the entire title bar.
-  const compact = section.dataset.compact === 'true';
   paintHeaderRefresh(doc, section, p, cover, firstTarget, coverContext,
     !unframed && stack.id === stack.dossier, headEcho ?? head, compact ? head : null);
   p.requestLine = !p.cover && firstTarget ? refreshLine(doc, firstTarget, coverContext) : null;

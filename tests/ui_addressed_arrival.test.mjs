@@ -1475,6 +1475,50 @@ test('2045 unpinning preserves independent reasons to show the message', () => {
   }
 });
 
+function agentChat2119(view, level = null, covered = true) {
+  const acts = covered ? { cover: { stands: 'Ready for review.', waiting: [] }, cover_revision: 1 } : {};
+  const page = dossier(2, null, {
+    1: { author_id: 'agent-b', author_kind: 'agent', addressees: ['agent-a'], acts },
+    2: { addressees: ['agent-b'] },
+  }, { quiet: item => item.author_kind === 'agent' });
+  page.state.showCoordination = true;
+  page.state.savedLevels.set('m1', { view, level });
+  page.draw();
+  const section = page.state.sections.get('m1');
+  assert.equal(section.dataset.coordination, 'agents');
+  return { page, section, toggle: section.querySelector('.stack-toggle') };
+}
+
+for (const view of ['chat', 'cards']) for (const level of [null, 'folded']) {
+  test(`2119 covered agent ${view} keeps its cover at ${level ?? 'default'}`, () => {
+    const { page, section, toggle } = agentChat2119(view, level);
+    assert.equal(toggle.dataset.state, level ?? 'head');
+    assert.equal(section.dataset.compact, 'false');
+    assert.equal(page.rows('.dossier-cover').length, 1);
+    assert.equal(Boolean(page.recordRow()), view === 'cards');
+  });
+
+  test(`2119 covered agent ${view} opens directly from ${level ?? 'default'} twice`, () => {
+    const { page, toggle } = agentChat2119(view, level);
+    for (let pass = 0; pass < 2; pass++) {
+      assert.equal(toggle.dataset.state, level ?? 'head');
+      toggle.onclick();
+      assert.equal(toggle.dataset.state, 'open');
+      assert.equal(page.shown('m2'), true);
+      page.setTo(level ?? 'head');
+    }
+  });
+}
+
+test('2119 uncovered read agent exchanges keep their quiet title', () => {
+  for (const view of ['chat', 'cards']) {
+    const { section, toggle } = agentChat2119(view, null, false);
+    assert.equal(section.dataset.compact, 'true');
+    toggle.onclick();
+    assert.equal(toggle.dataset.state, 'folded');
+  }
+});
+
 function closedChat2119(count, extra, fresh, hooks = {}, header = fresh) {
   const landings = [], saved = [];
   const unread = item => fresh.has(item.id);
