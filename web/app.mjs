@@ -246,7 +246,7 @@ let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
 const thisRun = shell.begin({ open: openRailDestination, retire: ids => {
-  if (desktopChatReply) finishDesktopChatReply(desktopChatReply, false);
+  if (isolatedChatReply) finishIsolatedChatReply(isolatedChatReply, false);
   personPage?.dispose(); document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose({ retiring: true }); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose({ retiring: true }); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; desktopJump?.dispose(); clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); retireFeedPictures(ids); olderFeed?.dispose();
   // The Dock survives an in-place switch. Keep the outgoing nodes for
   // pagehide, but exclude the old feed from layout as the Dock clears.
@@ -1366,7 +1366,7 @@ function floatingReadingPanels(windows = messageWindows?.hasWindows ? messageWin
 }
 function noteRead() {
   if (stackFeed?.singleDossierWorkflow?.defer('reading', noteRead)) return;
-  if (desktopChatReply || !readingAllowed()) { sightNewArrivals(); return; }
+  if (isolatedChatReply || !readingAllowed()) { sightNewArrivals(); return; }
   readThrough.pinsShown?.();
   const source = registry.current?.source;
   const reportVisibleReading = (from, through, visible, unloaded = null) => {
@@ -2509,12 +2509,14 @@ function actedListCard(mark) {
 function feedOwnsField(node) {
   // Floating surfaces can be mounted in main. Their scroll ports own their
   // writing, even though their nodes are descendants of the feed's main pane.
-  return $('main').contains(node) &&
+  return !isolatedChatReply?.releasePhone && $('main').contains(node) &&
     !node.closest?.('#new-message-sheet[open], .message-window, .for-you-window, .for-you-sheet, .notebook-window');
 }
 
 function feedInteraction(list) {
-  if ($('new-message-sheet').open) return null;
+  // Scrolling the feed cannot move a fixed reply. Holding its caret by
+  // adding room to the list would repeat on every resize of the list.
+  if ($('new-message-sheet').open || isolatedChatReply?.releasePhone) return null;
   return interactionTarget(list, { writesHere: feedOwnsField, port: document.scrollingElement,
     lit: menu?.lit && cardIn(menu.lit) });
 }
@@ -3056,7 +3058,7 @@ function paintNewAbove() {
   }
   if (newAboveButton) {
     paintNewAboveLabel(count);
-    const hidden = !count || Boolean(desktopChatReply) || list.hidden || retired || topicUnavailable || authorityReviewPending();
+    const hidden = !count || Boolean(isolatedChatReply) || list.hidden || retired || topicUnavailable || authorityReviewPending();
     if (newAboveButton.hidden !== hidden) newAboveButton.hidden = hidden;
     const left = `${Math.round(list.getBoundingClientRect().left)}px`;
     if (newAboveButton.style.left !== left) newAboveButton.style.left = left;
@@ -3229,7 +3231,7 @@ function offerHeldRepliesAbove(list) {
   if (changed) { paintNewAbove(); paintNewBelow(); }
 }
 
-const canFollowRecord = () => !desktopChatReply && !topicAgents && !topicKnowledgeHost && document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
+const canFollowRecord = () => !isolatedChatReply && !topicAgents && !topicKnowledgeHost && document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
   !typingField(document.activeElement) && !activeWritingPlace() && !topicHeaderInView();
 const smoothRecord = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 const canJumpNew = list => !retired && !topicUnavailable && !authorityReviewPending() && list.isConnected &&
@@ -3471,7 +3473,7 @@ function paintNewBelow() {
   }
   if (!newBelowButton && !newBelow.size) return;
   const list = $('messages'), main = $('main');
-  const available = !desktopChatReply && canJumpNew(list) && (newBelow.size || main.hasAttribute('data-arrivals-merged'));
+  const available = !isolatedChatReply && canJumpNew(list) && (newBelow.size || main.hasAttribute('data-arrivals-merged'));
   const { arrival, direction, count, merged } = available ? nextNewArrival(list) : {};
   if (!newBelowButton && arrival) {
     newBelowButton = button('', () => jumpToNewArrival(list));
@@ -4906,11 +4908,11 @@ function paintViews(kind, reactionId = null) {
     }, null, { incoming: true });
     noteRead(); return;
   }
-  if (kind === 'messages' && desktopChatReply) {
+  if (kind === 'messages' && isolatedChatReply) {
     for (const id of arrivalsForFeed ?? []) {
       const item = views.messages.get(id);
       if (item && item.author_id !== bootstrap.actor && !item.removal && inArrivalScope(id, item))
-        desktopChatReply.arrivals.add(id);
+        isolatedChatReply.arrivals.add(id);
     }
   }
   const holdHeader = kind === 'messages' && holdFeedArrivals($('messages'), arrivalsForFeed);
@@ -7924,25 +7926,26 @@ let holdCardReplyRestores = false, coverAsks, sendHistory;
 function syncCardReplies() {
   if (holdCardReplyRestores) return;
   cardReplies?.sync(feedMessages().values(), id => { const entry = messageEntries.get(id); return entry && opened(entry); });
-  syncDesktopChatReply();
+  syncIsolatedChatReply();
 }
 async function openMessageReader(id, card) {
   const fromCardReply = cardReplies?.from(id) ?? false;
   return openSource({ kind: 'message', id }, card, marks.capture(id), 'reply', null, { fromCardReply });
 }
-const desktopChatWidth = window.matchMedia('(min-width: 761px)');
-let desktopChatReply = null;
+const phoneChatWidth = window.matchMedia('(max-width: 760px)');
+let isolatedChatReply = null;
 
-function desktopChatStack(card) {
-  if (!desktopChatWidth.matches || !card?.matches('[data-chat-bubble]') || !card.closest('.stack-replies')) return null;
+function chatReplyStack(card) {
+  if (!card?.matches('[data-chat-bubble]') || !card.closest('.stack-replies')) return null;
   const stack = card.closest('.reply-stack[data-view="chat"]');
   return stack?.parentElement === $('messages') ? stack : null;
 }
 
-function finishDesktopChatReply(reply, restore = true) {
-  if (desktopChatReply !== reply) return;
-  desktopChatReply = null;
+function finishIsolatedChatReply(reply, restore = true) {
+  if (isolatedChatReply !== reply) return;
+  isolatedChatReply = null;
   reply.dim.remove();
+  reply.releasePhone?.();
   reply.stack.removeAttribute('data-chat-reply-isolated');
   reply.card.removeAttribute('data-chat-reply-focus');
   reply.events.abort();
@@ -7958,26 +7961,26 @@ function finishDesktopChatReply(reply, restore = true) {
   noteRead();
 }
 
-function syncDesktopChatReply() {
-  const reply = desktopChatReply;
+function syncIsolatedChatReply() {
+  const reply = isolatedChatReply;
   if (!reply) return;
-  const current = reply.card.isConnected && desktopChatStack(reply.card) === reply.stack &&
+  const current = reply.card.isConnected && chatReplyStack(reply.card) === reply.stack &&
     reply.source === views && reply.access === listAccessEpoch && !registry?.current &&
     !retired && !topicUnavailable && !authorityReviewPending();
-  if (!current || !cardReplies?.shown(reply.id)) finishDesktopChatReply(reply, current);
+  if (!current || !cardReplies?.shown(reply.id)) finishIsolatedChatReply(reply, current);
 }
 
-async function isolateDesktopChatReply(id, card, opener) {
-  const stack = desktopChatStack(card);
+async function isolateChatReply(id, card, opener) {
+  const stack = chatReplyStack(card);
   if (!stack) return replyInCard(id, card, undefined, replyPill(card));
-  if (desktopChatReply) return;
+  if (isolatedChatReply) return;
   const place = captureListAnchor({ closingWriting: true, interaction: { node: card, writing: false } });
   const source = views, access = listAccessEpoch;
   const request = cardReplyRequest + 1;
   const p = await replyInCard(id, card, undefined, opener);
   const composer = cardReplies?.surface(p);
   if (!p || !composer || request !== cardReplyRequest || source !== views || access !== listAccessEpoch || retired ||
-      registry.current || desktopChatReply || desktopChatStack(card) !== stack || !card.isConnected || !cardReplies.shown(id)) return p;
+      registry.current || isolatedChatReply || chatReplyStack(card) !== stack || !card.isConnected || !cardReplies.shown(id)) return p;
 
   const dim = node('button', undefined, 'chat-reply-dim');
   dim.type = 'button';
@@ -7985,14 +7988,31 @@ async function isolateDesktopChatReply(id, card, opener) {
   dim.setAttribute('aria-label', 'Close isolated reply');
   const events = new AbortController(), options = { signal: events.signal };
   const reply = { id, card, stack, dim, place, source, access, events, arrivals: new Set() };
-  desktopChatReply = reply;
+  isolatedChatReply = reply;
   card.setAttribute('data-chat-reply-focus', '');
   stack.setAttribute('data-chat-reply-isolated', '');
   stack.append(dim);
   const close = () => run(() => cardReplies.close(id));
   dim.addEventListener('pointerdown', event => event.preventDefault(), options);
   dim.addEventListener('click', close, options);
-  desktopChatWidth.addEventListener('change', syncDesktopChatReply, options);
+  // Share the page's Back step with other phone sheets. A saved draft
+  // may refuse dismissal. A successful send unwinds the same step.
+  const phoneControls = () => {
+    if (!phoneChatWidth.matches) { reply.releasePhone?.(); return; }
+    if (reply.releasePhone) return;
+    const back = button('Back', () => cardReplies.close(id));
+    back.className = 'chat-reply-back';
+    composer.root.append(back);
+    const release = shell.railSheetHistory(() => cardReplies.close(id).catch(status));
+    reply.releasePhone = () => {
+      reply.releasePhone = null;
+      back.remove();
+      release();
+    };
+    anchorWatch?.interaction.rebase();
+  };
+  phoneControls();
+  phoneChatWidth.addEventListener('change', phoneControls, options);
   document.addEventListener('focusin', event => {
     if (!cardReplies.shown(id) || composer.root.contains(event.target) || event.target.closest?.('dialog:modal')) return;
     event.stopPropagation();
@@ -11828,7 +11848,7 @@ function updateStatus(state) {
   // A stopped reader cannot service a sheet. Uncover the page's recovery action.
   if (state.kind === 'authority' || (freshness?.stopped && forYouWindow?.sheet?.open)) fenceForYou();
   if (state.kind === 'authority') {
-    if (desktopChatReply) finishDesktopChatReply(desktopChatReply, false);
+    if (isolatedChatReply) finishIsolatedChatReply(isolatedChatReply, false);
     imageWindows?.clear(); notebookWindows?.clear();
     closeWindowAgentCard();
     stackFeed?.cancelArchiveFlights();
@@ -11867,7 +11887,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     shell.topicPanels?.close();
     shell.outline?.dossiers?.clearPreviews();
     topicUnavailable = true; ++listAccessEpoch;
-    if (desktopChatReply) finishDesktopChatReply(desktopChatReply, false);
+    if (isolatedChatReply) finishIsolatedChatReply(isolatedChatReply, false);
     desktopJump?.dismiss();
     topicPins?.dispose(); topicPins = null;
     singleDossier?.wheelhouse?.clear();
@@ -13870,7 +13890,7 @@ async function initialize() {
       messageWindows?.writingChanged(id);
       if (id && messageWindows?.isMoved(id)) messageWindows.sync();
       forYouWindow?.replyChanged(id);
-      syncDesktopChatReply();
+      syncIsolatedChatReply();
       const feed = stackFeed;
       if (feed?.singleDossierWorkflow?.view.enabled) openDossiers?.syncDossierRow(id);
       // The Fold action arranges immediately after keeping its draft. Other
@@ -14209,7 +14229,7 @@ async function initialize() {
     },
     navigate: () => releaseTopArrivals(),
     reply: (id, card) => run(() => replyMessage(id, card)),
-    inlineReply: (id, card, opener) => run(() => isolateDesktopChatReply(id, card, opener ?? replyPill(card))),
+    inlineReply: (id, card, opener) => run(() => isolateChatReply(id, card, opener ?? replyPill(card))),
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)),
     // A thumbs-up on a reply deals with its stack up to it (stack-feed.mjs).
     // What Theseus answered without taking a card's 👍 or answer is said with its card (stack-feed.mjs notTaken).
@@ -14467,7 +14487,7 @@ async function initialize() {
     : topicAgents?.day?.inlineSetup?.holdsRetirement() || topicAgents?.cards?.holdsRetirement());
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
   window.addEventListener('pagehide', () => {
-    if (desktopChatReply) finishDesktopChatReply(desktopChatReply, false);
+    if (isolatedChatReply) finishIsolatedChatReply(isolatedChatReply, false);
     dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal?.close(); revokeMedia(); messageEdit?.writing?.close(); });
   const linkedFeed = openingMessageLink ? $('messages') : null;
   const linkedNotice = openingPeopleLink ? $('linked-message-opening') : null;
