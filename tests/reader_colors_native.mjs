@@ -4,6 +4,26 @@ import { teamBarChecks } from './team_bar_native.mjs';
 import { expectReaderMessage, readAgentMessage } from './new_line_native.mjs';
 import { pngPixels, paintedBand } from './png-bands.mjs';
 
+
+// WebKit blends native selection with the Pointer Light below it. Sample its
+// most frequent color on this line and verify it is an actual RGB blend.
+function webKitSelectionPaint(image, x, rect, selected, hover) {
+  const counts = new Map();
+  for (let y = Math.ceil(rect.y); y < Math.floor(rect.y + rect.height); y++) {
+    const color = image.pixel(Math.floor(x), y).join(',');
+    counts.set(color, (counts.get(color) ?? 0) + 1);
+  }
+  const [sample] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [''];
+  const actual = sample.split(',').map(Number);
+  const delta = selected.map((value, index) => value - hover[index]);
+  const weight = delta.reduce((sum, value, index) => sum + value * (actual[index] - hover[index]), 0) /
+    delta.reduce((sum, value) => sum + value * value, 0);
+  assert.ok(actual.length === 3 && weight > 0 && weight <= 1 &&
+    actual.every((value, index) => Math.abs(value - hover[index] - weight * delta[index]) <= 1),
+  `WebKit selection paint ${actual} blends ${selected} with ${hover}`);
+  return actual;
+}
+
 export async function readingColorsCheck({ check, page, until, facts, view, control, field, shot, observations }) {
   await teamBarChecks({ check, page, until, facts, view, control, shot });
   await check('colors reading colors distinguish authors and preserve source geometry', async () => {
@@ -257,22 +277,32 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       const selectionPixels=pngPixels(Buffer.from((await p.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
       await shot(p,'reading-colors-'+theme+'-selection');
       const bands=[], lines=new Set();
-      for(const rect of coverage.textRange.filter(r=>r.width>10)) {
+      const lineHeight = parseFloat(coverage.lineHeight);
+      const hoverPaint = rgb(hoverBackground), nativePaint = rgb(selectionColor);
+      const textRects = coverage.textRange.filter(rect => rect.width > 10);
+      for(const rect of textRects) {
         const shared=selection.rects.find(r=>Math.abs(r.y-rect.y)<1&&Math.min(r.x+r.width,rect.x+rect.width)-Math.max(r.x,rect.x)>10);
         if(!shared)continue;
         const x=(Math.max(shared.x,rect.x)+Math.min(shared.x+shared.width,rect.x+rect.width))/2;
         // Look beyond adjacent lines so excessive paint cannot pass merely
         // because the scan clipped it to the desired selection height.
-        const margin=2*parseFloat(coverage.lineHeight),top=rect.y-margin,bottom=rect.y+rect.height+margin;
-        const hover=paintedBand(hoverPixels,x,top,bottom,rgb(hoverBackground));
-        // Chrome paints ::selection as computed; a harness whose engine paints it otherwise says what it painted.
-        const selectedPaint=p.selectionPaint?p.selectionPaint(selectionPixels,x,shared,rgb(selectionColor),rgb(hoverBackground)):rgb(selectionColor);
-        const selected=paintedBand(selectionPixels,x,top,bottom,selectedPaint);
+        const margin = 2 * lineHeight, top = rect.y - margin, bottom = rect.y + rect.height + margin;
+        const hover = paintedBand(hoverPixels, x, top, bottom, hoverPaint);
+        let selectedPaint = nativePaint, selectedTop = top, selectedBottom = bottom;
+        if (p.selectionWithinHover) {
+          selectedPaint = webKitSelectionPaint(selectionPixels, x, shared, nativePaint, hoverPaint);
+          // The drag also selects the next passage. Compare the native
+          // band on this line and still scan widely for any excess hover.
+          const center = rect.y + rect.height / 2;
+          selectedTop = Math.ceil(center - lineHeight / 2);
+          selectedBottom = Math.floor(center + lineHeight / 2);
+        }
+        const selected = paintedBand(selectionPixels, x, selectedTop, selectedBottom, selectedPaint);
         assert.ok(hover&&selected,'pixel instrument finds both native paint bands: '+
           JSON.stringify({x,rect,shared,hover,selected,hoverPaint:hoverBackground,selectedPaint}));
         assert.equal(paintedBand(selectionPixels,x,top,bottom,[255,0,255]),null,'wrong-color negative control is not a selection');
         const insideTop = rect.y + rect.height / 4, insideBottom = rect.y + rect.height * 3 / 4;
-        const hoverInterior = paintedBand(hoverPixels, x, insideTop, insideBottom, rgb(hoverBackground));
+        const hoverInterior = paintedBand(hoverPixels, x, insideTop, insideBottom, hoverPaint);
         const selectionInterior = paintedBand(selectionPixels, x, insideTop, insideBottom, selectedPaint);
         assert.ok(hoverInterior && selectionInterior,
           'both screenshots paint inside the line being measured: ' + JSON.stringify({ rect, hover, selected }));
@@ -285,12 +315,16 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       // another, so combine its measured vertical bounds from both samples.
       const selectedTop = Math.min(...bands.map(({ selected }) => selected.top));
       const selectedBottom = Math.max(...bands.map(({ selected }) => selected.bottom));
+      const lineCenters = textRects.map(rect => rect.y + rect.height / 2);
+      const passageTop = Math.min(...lineCenters) - lineHeight / 2;
+      const passageBottom = Math.max(...lineCenters) + lineHeight / 2;
       for (const { hover, selected } of bands) {
-        // Safari paints less on some lines. It still has to paint inside the hover.
-        if (p.selectionWithinHover)
+        if (p.selectionWithinHover) {
           expect(hover.top <= selected.top && selected.bottom <= hover.bottom, theme+
             `: the hover covers native selection (hover ${hover.top}-${hover.bottom}, selection ${selected.top}-${selected.bottom})`);
-        else expect(Math.abs(hover.top - selectedTop) <= 1 && Math.abs(hover.bottom - selectedBottom) <= 1, theme+
+          expect(Math.abs(hover.top - passageTop) <= 1 && Math.abs(hover.bottom - passageBottom) <= 1, theme+
+            `: the hover fills just the wrapped lines (hover ${hover.top}-${hover.bottom}, lines ${passageTop}-${passageBottom})`);
+        } else expect(Math.abs(hover.top - selectedTop) <= 1 && Math.abs(hover.bottom - selectedBottom) <= 1, theme+
           `: hover and native selection match in height across the wrapped passage (hover ${hover.top}-${hover.bottom}, selection ${selectedTop}-${selectedBottom})`);
       }
       const previous=await field(p);await p.key('Enter');
