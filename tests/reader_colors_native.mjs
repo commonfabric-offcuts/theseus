@@ -171,7 +171,23 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       assert.deepEqual(await geometry(),before,'hover cannot move or rewrap source/writing');
       assert.deepEqual(await style('#writing-body'),writing,'hover cannot recolor writing');
       // Native partial drag starts inside one passage and ends inside the next.
-      const drag=await p.evaluate(`(()=>{const a=document.querySelector('#source-body .hover-quote'),b=a.nextElementSibling;const point=(s,n)=>{const r=document.createRange();r.setStart(s.firstChild,n);r.setEnd(s.firstChild,n+1);const q=r.getBoundingClientRect();return {x:q.x+1,y:q.y+q.height/2}};return {from:point(a,2),to:point(b,8)}})()`);
+      const drag = await p.evaluate(`(() => {
+        const lit = document.querySelector('#source-body .hover-quote');
+        const next = lit.nextElementSibling;
+        const point = (passage, offset) => {
+          const words = document.createTreeWalker(passage, NodeFilter.SHOW_TEXT);
+          for (let node; (node = words.nextNode()); offset -= node.length) {
+            if (offset >= node.length) continue;
+            const range = document.createRange();
+            range.setStart(node, offset);
+            range.setEnd(node, offset + 1);
+            const box = range.getBoundingClientRect();
+            return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+          }
+          throw new Error('Selection endpoint falls outside the source passage');
+        };
+        return { from: point(lit, 2), to: point(next, 8) };
+      })()`);
       await p.send('Input.dispatchMouseEvent',{type:'mousePressed',...drag.from,button:'left',buttons:1,clickCount:1});
       for(let n=1;n<=8;n++)await p.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:drag.from.x+(drag.to.x-drag.from.x)*n/8,y:drag.from.y+(drag.to.y-drag.from.y)*n/8,button:'left',buttons:1});
       await p.send('Input.dispatchMouseEvent',{type:'mouseReleased',...drag.to,button:'left',buttons:0,clickCount:1});
@@ -179,6 +195,7 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       assert.ok(selection.text.length>5,'native selection instrument selected source text');
       const selectionColor=await p.evaluate(`getComputedStyle(document.querySelector('#source-body [data-start]'),'::selection').backgroundColor`);
       const selectionPixels=pngPixels(Buffer.from((await p.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+      await shot(p,'reading-colors-'+theme+'-selection');
       const bands=[];
       for(const rect of coverage.textRange.filter(r=>r.width>10)) {
         const shared=selection.rects.find(r=>Math.abs(r.y-rect.y)<1&&Math.min(r.x+r.width,rect.x+rect.width)-Math.max(r.x,rect.x)>10);
@@ -191,7 +208,8 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
         // Chrome paints ::selection as computed; a harness whose engine paints it otherwise says what it painted.
         const selectedPaint=p.selectionPaint?p.selectionPaint(selectionPixels,x,shared,rgb(selectionColor),rgb(hovered.background)):rgb(selectionColor);
         const selected=paintedBand(selectionPixels,x,top,bottom,selectedPaint);
-        assert.ok(hover&&selected,'pixel instrument finds both native paint bands');
+        assert.ok(hover&&selected,'pixel instrument finds both native paint bands: '+
+          JSON.stringify({x,rect,shared,hover,selected,hoverPaint:hovered.background,selectedPaint}));
         assert.equal(paintedBand(selectionPixels,x,top,bottom,[255,0,255]),null,'wrong-color negative control is not a selection');
         bands.push({x,hover,selected});
         // Chrome paints a selection over the whole line box, and the hover matches it exactly. Safari
@@ -200,7 +218,6 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
         else expect(Math.abs(hover.top-selected.top)<=1&&Math.abs(hover.bottom-selected.bottom)<=1,theme+`: hover and native selection have the same painted vertical extent (hover ${hover.top}-${hover.bottom}, selection ${selected.top}-${selected.bottom})`);
       }
       assert.ok(bands.length>=2,'wrapped hover is measured on both lines');
-      await shot(p,'reading-colors-'+theme+'-selection');
       const previous=await field(p);await p.key('Enter');
       assert.equal(await field(p),previous+'> '+selection.text.split('\n').join('\n> ')+'\n\n','native partial selection quotes exactly');
       await p.key('z',4);assert.equal(await field(p),previous,'Undo restores the draft');

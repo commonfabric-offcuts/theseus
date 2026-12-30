@@ -152,8 +152,17 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
     return Math.max(0,Math.round(Math.max(innerHeight,document.scrollingElement.scrollHeight)-Math.max(innerHeight,end)))})()`);
   // Where a card is in the window, how far the view reaches past what the page holds, and how far the page ends
   // past both the view and what it holds: a blank below the view.
-  const placeOf = (p, id) => p.evaluate(`(()=>{const end=${END};return {top:document.querySelector(${JSON.stringify(card(id))}).getBoundingClientRect().top,scroll:scrollY,
-    reach:innerHeight-end,blank:document.scrollingElement.scrollHeight-scrollY-Math.max(innerHeight,end)}})()`);
+  const placeOf = (p, id) => p.evaluate(`(() => {
+    const end = ${END};
+    const box = document.querySelector(${JSON.stringify(card(id))}).getBoundingClientRect();
+    const main = document.querySelector('main');
+    const tail = [...main.children].filter(child => child.getClientRects().length).map(child => {
+      const bounds = child.getBoundingClientRect();
+      return { name: child.id || child.className, top: bounds.top, bottom: bounds.bottom };
+    });
+    return { top: box.top, cardBottom: box.bottom, scroll: scrollY, viewport: innerHeight, end, tail,
+      reach: innerHeight - end, blank: document.scrollingElement.scrollHeight - scrollY - Math.max(innerHeight, end) };
+  })()`);
   // Scrolls the page to its top, or its end, at once, and waits for the scroll it makes to be heard and drawn.
   const scrollPage = (p, to) => p.evaluate(`new Promise(r=>{const y=${to === 'end' ? 'Math.max(0,document.scrollingElement.scrollHeight-innerHeight)' : '0'};
     if(Math.abs(y-scrollY)<1)return r();addEventListener('scroll',()=>requestAnimationFrame(()=>requestAnimationFrame(r)),{once:true});scrollTo({top:y,behavior:'instant'})})`);
