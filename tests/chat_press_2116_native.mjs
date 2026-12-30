@@ -119,6 +119,16 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
       if (isShortcut) {
         window.chatClicks = [];
         window.chatUpdates = [];
+        window.doublePresses = [];
+        document.addEventListener('pointerdown', event => {
+          const target = window.doubleTarget;
+          if (!target?.isConnected) return;
+          const hit = document.elementFromPoint(event.clientX, event.clientY);
+          window.doublePresses.push({ id: target.dataset.id, hit: hit?.closest('.message-card')?.dataset.id,
+            x: event.clientX, y: event.clientY, scroll: window.scrollY,
+            bubble: target.getBoundingClientRect().toJSON(),
+            line: target.querySelector('.folded-words')?.getBoundingClientRect().toJSON() });
+        }, true);
         document.addEventListener('click', event => {
           const card = event.target.closest('.message-card[data-chat-bubble]');
           if (card) window.chatClicks.push({ id: card.dataset.id, detail: event.detail,
@@ -209,6 +219,7 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
       const resetTrace = () => page.evaluate(() => {
         window.chatClicks.length = 0;
         window.chatUpdates.length = 0;
+        window.doubleTarget = null;
       });
       const trace = () => page.evaluate(() => ({ clicks: window.chatClicks, updates: window.chatUpdates }));
       const point = async (id, surface, line = 0) => {
@@ -252,7 +263,8 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
               const box = bubble.getBoundingClientRect();
               const surfaceBox = (surface === 'padding' ? bubble.querySelector('.chat-surface') : el).getBoundingClientRect();
               return { ...next, bubbleTop: box.top, bubbleBottom: box.bottom,
-                surfaceTop: surfaceBox.top, surfaceBottom: surfaceBox.bottom };
+                surfaceLeft: surfaceBox.left, surfaceTop: surfaceBox.top, surfaceBottom: surfaceBox.bottom,
+                scroll: window.scrollY };
             }
             previous = next;
           } while (performance.now() < until);
@@ -324,13 +336,21 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
           const { x, y } = location;
           report.doubleTargets ??= [];
           report.doubleTargets.push({ id, surface, ...location });
+          await card(id).evaluate(el => { window.doubleTarget = el; });
           if (held) {
             await page.mouse.click(x, y);
             await page.mouse.down({ clickCount: 2 });
             await pastDeadline();
             assert.equal(await card(id).getAttribute('data-folded') === 'true', folded, 'a held second press keeps the same row');
             await page.mouse.up({ clickCount: 2 });
+          } else if (surface === 'line') {
+            // Follow this folded line if a receipt settles after sampling.
+            // The locator still delivers both native clicks to the browser.
+            await card(id).locator('.folded-words').dblclick({
+              position: { x: x - location.surfaceLeft, y: y - location.surfaceTop }, delay: 35,
+            });
           } else await page.mouse.dblclick(x, y, { delay: 35 });
+          await page.evaluate(() => { window.doubleTarget = null; });
           const detail = await trace();
           assert.deepEqual(detail.clicks.map(click => [click.id, click.detail, click.folded]),
             [[id, 1, folded], [id, 2, folded]], 'both native clicks hit the original bubble before a fold can move it');
@@ -557,7 +577,8 @@ async function scene(facts, width, look, colorScheme, motion = 'reduce') {
   } finally {
     if (shortcut) {
       report.sourceReads = sourceReads;
-      report.chatTrace = await page.evaluate(() => ({ clicks: window.chatClicks, updates: window.chatUpdates })).catch(() => null);
+      report.chatTrace = await page.evaluate(() => ({ clicks: window.chatClicks, updates: window.chatUpdates,
+        doublePresses: window.doublePresses })).catch(() => null);
     }
     await page.close();
   }

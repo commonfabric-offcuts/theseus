@@ -3478,7 +3478,7 @@ function forgetClosedReplySources(state) {
 // An ordinary reply already in an open Chat run keeps its row and neighbors
 // through a personal fold. Draw that row with the same renderers as arrange.
 // The command receipt still reconciles the feed with Core.
-export function repaintChatBubbleFold(list, entry, item, messages) {
+export function prepareChatBubbleFold(list, entry, item, messages) {
   const state = states.get(list), frame = readingFrames.get(list), id = item.id;
   const found = state && drawnIndexes.get(state)?.get(id);
   const section = found && state.sections.get(found.stack.id), card = entry && cardIn(entry);
@@ -3496,17 +3496,18 @@ export function repaintChatBubbleFold(list, entry, item, messages) {
   if (frame.shapes.get(id) !== readingProjection(previous)) return false;
   const folded = rowFolded(item, { pins: state.messagePins, peeked: each => state.peeked.has(each.id) });
   if (folded === state.folded.has(id) || folded !== item.acts.folded) return false;
-  if (folded) state.folded.add(id);
-  else state.folded.delete(id);
-  frame.shapes.set(id, readingProjection(item));
-  found.item = item;
   const { nameOf = value => value, doc = list.ownerDocument } = frame.options;
-  paintChatFoldParts(card, item, card.dataset.chatBubble, { nameOf, state, messages });
-  paintFolded(entry, item, folded, { nameOf, doc });
-  placeReplyMarker(entry);
-  paintFoldHeader(entry, doc);
-  paintFoldedNames(list, messages, state, [section]);
-  return true;
+  return () => {
+    if (folded) state.folded.add(id);
+    else state.folded.delete(id);
+    frame.shapes.set(id, readingProjection(item));
+    found.item = item;
+    paintChatFoldParts(card, item, card.dataset.chatBubble, { nameOf, state, messages });
+    paintFolded(entry, item, folded, { nameOf, doc });
+    placeReplyMarker(entry);
+    paintFoldHeader(entry, doc);
+    paintFoldedNames(list, messages, state, [section]);
+  };
 }
 
 // Repaint existing affected folders without gathering, sorting or reconciling

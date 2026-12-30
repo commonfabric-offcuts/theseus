@@ -2611,7 +2611,8 @@ function feedInteraction(list) {
     lit: menu?.lit && cardIn(menu.lit) });
 }
 
-function captureListAnchor({ closingWriting = false, reading = null, coverChange = false, recordReading = null, interaction = null } = {}) {
+function captureListAnchor({ closingWriting = false, reading = null, coverChange = false, recordReading = null, interaction = null,
+  stableRows = false } = {}) {
   const at = document.activeElement, list = $('messages');
   const writing = !closingWriting && inline?.root.contains(at) && !$('new-message-sheet').open &&
     registry.isCurrent(registry.inline) && inView(inline.field);
@@ -2625,7 +2626,9 @@ function captureListAnchor({ closingWriting = false, reading = null, coverChange
   const recordReply = recordReading && first && recordHistoryReading(list, recordReading, first);
   const anchor = interaction?.node ?? acted?.node ?? (writing ? inline.field : field ? at : loading ? list : recordReply || coverReply || first);
   const control = anchor === list && (first?.dataset.line === 'older') ? first : null;
-  const cards = entries(list).filter(entry => drawn(list, entry.dataset.id));
+  // A one-row repaint does not remove its reading anchor. The full layout
+  // still captures neighboring rows when it can move or retire the anchor.
+  const cards = stableRows ? [] : entries(list).filter(entry => drawn(list, entry.dataset.id));
   const cardHold = !interaction && !writing && !field && !acted && anchor !== list && list.contains(anchor);
   const cardSet = new Set(cards);
   const following = anchor ? cards.filter(card => card !== anchor && anchor.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) : [];
@@ -2665,7 +2668,7 @@ function captureListAnchor({ closingWriting = false, reading = null, coverChange
     topicViews: views,
     acted, interaction: interaction ? captureInteraction(interaction) : null, baseline: Boolean(interaction || writing || field || acted || control || coverReply || recordReply || anchor !== cards[0] || tops.get(anchor) < 0),
     height: document.documentElement.scrollHeight,
-    newest: entries(list).reduce((seq, card) => Math.max(seq, Number(card.dataset.seq) || 0), 0) };
+    newest: stableRows ? 0 : entries(list).reduce((seq, card) => Math.max(seq, Number(card.dataset.seq) || 0), 0) };
 }
 // Called only around a product repaint, after it has placed actual records.
 // Older pages, initial rendering, own sends and generic paints grant no owner.
@@ -2982,7 +2985,7 @@ function firstWholeReply(list) {
   return null;
 }
 function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false, openingActs = null, centerFold = null,
-  replyOpening = null, chatChange = false } = {}) {
+  replyOpening = null, chatChange = false, stableRows = false } = {}) {
   // The transcript keeps its own top row or follows the bottom.
   if (views?.directMessages) return paint();
   // A refresh can paint after the port moved but before its scroll event.
@@ -3049,7 +3052,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
       firstWholeReply(list);
     const hold = chatReading ? { node: chatReading, writing: false } : interaction;
     const saved = captureListAnchor({ closingWriting, reading: replyOpening?.node ?? reading,
-      coverChange, recordReading, interaction: hold });
+      coverChange, recordReading, interaction: hold, stableRows: stableRows && !previous?.arrivalOwners?.size });
     if (place && saved.interaction?.node === place.node) saved.interaction.top = place.top;
     const opening = openingActs && captureActOpening(list, interaction, openingActs);
     if ((preserveReading || closingWriting) && saved.y > 0) saved.baseline = true;

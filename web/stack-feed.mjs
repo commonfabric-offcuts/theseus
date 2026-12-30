@@ -29,7 +29,7 @@ import { openDossierJoin } from './dossier-join.mjs';
 // stacks are drawn again whenever an answer changes what they show. Explicit
 // dossier levels and individual message folds are separate personal Core acts.
 import { cardIn } from './fold.mjs';
-import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, foldableClosedReply, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintChatBubbleFold, repaintStackReading, paintRecordEmoji, toggleDossierArchive, dossierHandle, staysOpenAfterSend } from './reply-stacks.mjs';
+import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, foldableClosedReply, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, prepareChatBubbleFold, repaintStackReading, paintRecordEmoji, toggleDossierArchive, dossierHandle, staysOpenAfterSend } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition, compareDossierMembers } from './stack-order.mjs';
 import { archiveDossierKey, keyAction, pageItself, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
@@ -354,10 +354,10 @@ export class StackFeed {
   get state() { return stackState(this.list); }
   // A star/menu action owns the hold before any optimistic change, and
   // includes synchronous focus transfers. Nested arrange calls use that hold.
-  cardAct(id, act, anchor = null, { folding = false } = {}) {
+  cardAct(id, act, anchor = null, { folding = false, stableRows = false } = {}) {
     if (this.acting) return act();
     this.acting = true;
-    try { return this.hold(act, { id, anchor, folding }); }
+    try { return this.hold(act, { id, anchor, folding }, { stableRows }); }
     finally { this.acting = false; }
   }
   // A message's acts as the page shows them: what Core holds, with each act
@@ -2110,19 +2110,10 @@ export class StackFeed {
     });
     if (undoable) this.remember(() => { this.setFold(item, !on, { undoable: false }); });
     undo = undoable ? this.undos.at(-1) : null;
-    const redraw = () => {
-      if (!chatClick) return this.arrange();
-      const entry = this.entryFor(item.id), messages = this.messages();
-      const message = messages.get(item.id);
-      if (!entry || !message) return this.arrange();
-      const current = { ...message, acts: this.actsOf(item.id, message) };
-      if (!repaintChatBubbleFold(this.list, entry, current, messages)) return this.arrange();
-      this.drawn.set(item.id, JSON.stringify(current.acts));
-      this.paintFoldedThumb(cardIn(entry), current);
-    };
-    if (on) this.paintMessageFold(item.id, focus, null, redraw);
+    const paintReply = chatClick ? this.prepareReplyFold(item.id) : null;
+    if (on) this.paintMessageFold(item.id, focus, null, paintReply);
     else {
-      const change = chatClick ? () => this.hold(redraw, null, { openingActs: [item.id] }) : redraw;
+      const change = paintReply ? () => this.hold(paintReply, null, { stableRows: true }) : () => this.arrange();
       foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), change, false);
       if (focus) this.focusOn(item.id);
     }
@@ -2156,18 +2147,31 @@ export class StackFeed {
     };
   }
   hasOpenCardReply(id) { return cardIn(this.cardEntryFor(id))?.getAttribute('data-card-reply') != null; }
-  paintMessageFold(id, focus, hideReply = null, redraw = () => this.arrange()) {
+  prepareReplyFold(id) {
+    const entry = this.entryFor(id), messages = this.messages(), item = messages.get(id);
+    if (!entry || !item) return null;
+    const current = { ...item, acts: this.actsOf(id, item) };
+    const paint = prepareChatBubbleFold(this.list, entry, current, messages);
+    if (!paint) return null;
+    return () => {
+      paint();
+      this.drawn.set(id, JSON.stringify(current.acts));
+      this.paintFoldedThumb(cardIn(entry), current);
+    };
+  }
+  paintMessageFold(id, focus, hideReply = null, paintReply = null) {
     const floating = this.floatingEntry?.(id)?.isConnected;
     const entry = () => this.cardEntryFor(id);
     const paint = () => {
       if (!floating) stopFoldTranslation(entry());
       hideReply?.();
-      redraw();
-      if (focus) this.focusOn(id);
+      if (paintReply) paintReply();
+      else this.arrange();
+      if (focus && (!paintReply || this.doc.activeElement !== cardIn(entry()))) this.focusOn(id);
     };
     // Restore the acted card's top, with temporary scroll room if the feed
     // shrank past it. The focus transfer inside the hold needs no reveal.
-    const change = floating ? paint : () => this.cardAct(id, paint, null, { folding: true });
+    const change = floating ? paint : () => this.cardAct(id, paint, null, { folding: true, stableRows: Boolean(paintReply) });
     foldInMotion(this.list.ownerDocument, entry, change, true,
       { afterHold: !floating && this.acting });
   }
