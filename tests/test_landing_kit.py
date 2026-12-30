@@ -1946,14 +1946,15 @@ class BackupAndRehearsal(Seat):
         return live, head, folder, backup, older, newer
 
     def test_premerge_and_predeploy_write_verified_bundles_to_the_configured_root(self):
-        from aim_next import backup
+        from aim_next import backup, journal
         from aim_next.sqlite_runtime import sqlite3
         from tools import deploy
         from tools.ci_known_reds import read_json
 
         root = self.root / 'backup-volume' / 'backups'
         root.parent.mkdir()
-        live, _, folder, premerge, _, _ = self.backed_up_board(with_media=True, backup_root=root)
+        live, head, folder, premerge, _, _ = self.backed_up_board(with_media=True, backup_root=root)
+        shutil.copyfile(ROOT / 'tools' / 'runner_runtime.py', live / 'tools' / 'runner_runtime.py')
         instance = Path(self.settings['instance'])
         config_path = Path(self.settings['coordinator']) / 'deploy-trains.json'
         raw = read_json(config_path)
@@ -1967,13 +1968,18 @@ class BackupAndRehearsal(Seat):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         pre_receipt = read_json(folder / 'BACKUP-VERIFIED.json')
         deploy_receipt = json.loads(result.stdout)
-        from aim_next import journal
+        online = root / 'pre-deploy-20261210T100001'
+        attempt = deploy.take_backup(deploy_config, online, True, candidate=head, database=database)
+        self.assertEqual(attempt.returncode, 0, attempt.stdout + attempt.stderr)
+        online_receipt = deploy.online_backup_receipt(online, attempt)
+        self.assertEqual(online_receipt['commit_id'], deploy_receipt['commit_id'])
         if journal.preferred() == 'wal' and sys.platform == 'darwin' and shutil.disk_usage(database).free > 51_000_000_000:
             self.assertTrue(read_json(folder / 'PRE-MERGE-BACKUP.json')['streamed'])
             self.assertTrue(deploy_receipt['streamed'])
+            self.assertTrue(online_receipt['streamed'])
         self.assertEqual(pre_receipt['bundle_path'], premerge)
         self.assertEqual(deploy_receipt['bundle_path'], str(destination))
-        for receipt in (pre_receipt, deploy_receipt):
+        for receipt in (pre_receipt, deploy_receipt, online_receipt):
             verified = backup.inspect(receipt['bundle_path'], expected_digest=receipt['bundle_digest'])
             self.assertEqual([row['name'] for row in verified['media']], ['fixture'])
         self.assertEqual(read_json(folder / 'BACKUP-SPACE.json')['bundle_path'], premerge)
