@@ -2176,7 +2176,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         if (!t) return { status: s.textContent, time: null };
         const visible = style => style.display !== 'none' && style.visibility === 'visible' && Number(style.opacity) > 0;
         const sign = getComputedStyle(s), dot = getComputedStyle(s, '::before');
-        const a = s.getBoundingClientRect(), b = t.getBoundingClientRect();
+        const a = s.getBoundingClientRect(), b = t.getBoundingClientRect(), host = s.parentElement.getBoundingClientRect();
         const ms = Number(t.dataset.ms), at = new Date(ms), now = new Date();
         const day = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
         const hours = at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -2189,7 +2189,8 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           quiet: ['clip', 'hidden'].includes(sign.overflowX) && a.width <= parseFloat(sign.fontSize) * 1.4,
           geometry: [sign.overflowX, a.width, sign.fontSize, s.scrollWidth, s.clientWidth],
           time: t.textContent, ms, expected: day(at) === day(now) ? hours : 'Yesterday ' + hours,
-          line: b.width > 0 && b.height > 0 && b.top < a.bottom && a.top < b.bottom && b.left >= a.right - 1,
+          line: b.width > 0 && b.height > 0 && b.top < a.bottom && a.top < b.bottom && b.left >= a.right - 1 &&
+            b.left >= host.left - 1 && b.right <= host.right + 1 && b.top >= host.top - 1 && b.bottom <= host.bottom + 1,
           shown: visible(getComputedStyle(t))
         };
       })()`);
@@ -2214,7 +2215,9 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           if (where === 'composer' && await p.evaluate('innerWidth < 1728')) {
             await p.point(status, 'move');
             await until(async () => (await beside(status)).shown, 'the compact composer responds to hover');
-            observations.push({ name: 'composer save hover at 1280', ...await beside(status) });
+            const compact = await beside(status);
+            assert.deepEqual([compact.ms, compact.time], [shown.ms, shown.time], 'the compact composer keeps this save on hover');
+            observations.push({ name: 'composer save hover at 1280', ...compact });
             await p.point(field, 'move');
             await p.send('Emulation.setDeviceMetricsOverride', { ...DEVICES.laptop, width: 1728 });
             await until(() => p.evaluate('innerWidth === 1728'), 'the wide writing column is ready');

@@ -420,7 +420,8 @@ the usual marks and waits. Follow restores the global counts immediately.
   past the next one. A phone's keyboard has no such key. A card being written
   on the cards page has them too (docs/decks.md). (`web/line-move.mjs`)
 - **The save dot** keeps the time of the last save. In the topic composer
-  and Reader, hover over the dot to see “Saved to Theseus” and the time.
+  and Reader, hover over the dot to see “Saved to Theseus” and the time
+  when there’s room. In a narrow composer the recipient takes priority.
   Touch keeps the compact dot. A device-only save still says where the
   writing is kept (docs/times.md).
 
