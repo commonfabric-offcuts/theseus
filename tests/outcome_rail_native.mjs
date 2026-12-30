@@ -4370,6 +4370,16 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         edges.push({ from: node.id, key, to });
         if (to === node.id && await p.evaluate(ACTED) === before) { const lies = await p.evaluate(LIES(key)); if (lies.length) dead.push(`${label(node.id)} ${key} stays; lies that way: ${lies.join(' | ')}`); }
       }
+      // → from the message enters its first visible control. Try it
+      // again after ↓ has brought the phone's end buttons into view.
+      if (scope === '#reader' && node.label === 'source-body' &&
+          await p.evaluate("!!document.querySelector('#source-body .end-step:enabled')")) {
+        assert.ok(await focusNode(node.id), 'the message can take focus at its end');
+        await p.key('ArrowRight');
+        assert.ok(await p.evaluate("document.activeElement === document.querySelector('#source-body .end-step:enabled')"),
+          '→ reaches the first enabled step at the end of the message');
+        edges.push({ from: node.id, key: 'ArrowRight', to: await landed() });
+      }
     }
     if (scope === '#reader') assert.deepEqual(resized.sort(), [
       'left ArrowLeft', 'left ArrowRight', 'right ArrowLeft', 'right ArrowRight'
@@ -4807,7 +4817,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       const item = '.message-menu-list [data-menu-key=open-reader]';
       await until(() => q.evaluate(`Boolean(document.querySelector('${item}')?.getClientRects().length)`),
         size + ': the message offers Open in Reader');
-      await q.evaluate(`document.querySelector('${item}').scrollIntoView({block:'center'})`);
+      // Press the menu where it opened. Scrolling the underlying feed dismisses it.
       if (size === '390') await tap(q, item); else await q.point(item);
       await until(async () => await q.evaluate("document.querySelector('#reader[open]:not([data-editor-pending]) #source-body')?.textContent.trim()") === messages.get(id),
         size + ': Reader shows the exact message chosen');
@@ -4839,9 +4849,22 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       await q.key('ArrowLeft');
       assert.equal(await focusAt(q), 'dialog:source-body', size + ': ← from the link comes back to the words');
       // ↓ from the top of a long message reads it a step at a time to its end, then goes on to the reply below.
-      await q.evaluate("(b=>{b.scrollTop=0,b.focus()})(document.getElementById('source-body'))");
+      const end = await q.evaluate("(b=>{b.scrollTop=0;b.focus();return b.scrollHeight-b.clientHeight})(document.getElementById('source-body'))");
       const through = await walk(q, 'ArrowDown', 80);
-      assert.ok(through.includes('dialog:who-chip'), `${size}: ↓ through the long message reaches the reply below it: ${through.join(' → ')}`);
+      assert.ok(through.every(at => at.startsWith('dialog:')), size + ': ↓ stays inside Reader');
+      // On the phone, entering the one-line reply field unfolds
+      // the composer and places the recipient directly above the field.
+      const reply = size === '390' ? 'dialog:writing-body' : 'dialog:who-chip';
+      assert.equal(through[1], reply, `${size}: ↓ through the message enters the reply: ${through.join(' → ')}`);
+      if (size === '390') {
+        // Opening the composer shortens the viewport. Use its reading height.
+        const readTo = await q.evaluate("document.getElementById('source-body').scrollTop");
+        assert.ok(end > 0 && readTo >= end - 1, '↓ read to the end before the reply expanded');
+        assert.ok(await q.evaluate("document.querySelector('#source-body .end-step:enabled')?.getClientRects().length"),
+          'the phone offers a step to the other message');
+        await q.key('ArrowUp');
+        assert.equal(await focusAt(q), 'dialog:who-chip', '↑ reaches the recipient of the expanded phone reply');
+      }
       // Read to its end, the message's box has scrolled its link up out of sight, above the header on the page but
       // inside the box below it: ↑ from the header lands on nothing there, and leaves the message where it was read to.
       // (At a laptop's width the message fits its box: words are added below for this, and taken away after.)
