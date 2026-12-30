@@ -105,34 +105,49 @@ def capture(path, stage):
     return private
 
 
-def stream(private, target, tick):
-    """Write and hash once. Keep both sides out of the normal file cache."""
-    with io.opened(private, code='BACKUP_UNCONFIRMED') as reader:
+def scan(path, *, writer=None, tick=None):
+    """Hash in order with at most one 1 MiB read ahead and one write in flight."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    code = 'BUNDLE_INVALID' if writer is None else 'BACKUP_UNCONFIRMED'
+    with io.opened(path, code=code) as reader:
+        require(fcntl.fcntl(reader, fcntl.F_NOCACHE, 1) == 0, code)
         before = io.facts(os.fstat(reader))
-        io.uncached(reader)
-        writer = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        try:
-            info = io.check_info(os.fstat(writer), code='BACKUP_UNCONFIRMED')
-            io.uncached(writer)
-            digest = hashlib.sha256()
-            size = 0
-            while True:
-                chunk = os.read(reader, 1024 * 1024)
-                if not chunk:
-                    break
+        digest = hashlib.sha256()
+        size = 0
+        # Join workers before closing either descriptor, even on timeout.
+        with ThreadPoolExecutor(max_workers=1 if writer is None else 2) as pool:
+            pending = pool.submit(os.read, reader, 1024 * 1024)
+            while chunk := pending.result():
                 size += len(chunk)
-                require(size <= before['size'], 'BACKUP_UNCONFIRMED')
-                digest.update(chunk)
+                require(size <= before['size'], code)
+                pending = pool.submit(os.read, reader, 1024 * 1024)
+                if writer is None:
+                    digest.update(chunk)
+                    continue
+                hashed = pool.submit(digest.update, chunk)
                 remaining = memoryview(chunk)
                 while remaining:
                     count = os.write(writer, remaining)
-                    require(count > 0, 'BACKUP_UNCONFIRMED')
+                    require(count > 0, code)
                     remaining = remaining[count:]
                     tick()
-            os.fsync(writer)
-            tick()
-            require(io.facts(os.fstat(reader)) == before and size == before['size'] == os.fstat(writer).st_size
-                    and io.identity(info) == io.identity(io.checked(target)), 'BACKUP_UNCONFIRMED')
-            return {'size': size, 'sha256': digest.hexdigest()}
-        finally:
-            os.close(writer)
+                hashed.result()
+        require(io.facts(os.fstat(reader)) == before and size == before['size'], code)
+    return {'size': size, 'sha256': digest.hexdigest()}
+
+
+def stream(private, target, tick):
+    """Write and hash once. Keep both sides out of the normal file cache."""
+    writer = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        info = io.check_info(os.fstat(writer), code='BACKUP_UNCONFIRMED')
+        require(fcntl.fcntl(writer, fcntl.F_NOCACHE, 1) == 0, 'BACKUP_UNCONFIRMED')
+        result = scan(private, writer=writer, tick=tick)
+        os.fsync(writer)
+        tick()
+        require(result['size'] == os.fstat(writer).st_size
+                and io.identity(info) == io.identity(io.checked(target)), 'BACKUP_UNCONFIRMED')
+        return result
+    finally:
+        os.close(writer)

@@ -55,7 +55,12 @@ class ReleaseBackup(unittest.TestCase):
         def race(source, dest):
             if source == Path(str(self.fx.path) + '-wal'):
                 commit(self.writer, 'between')
-                self.writer.execute("DELETE FROM media_intents WHERE id='private'")
+                later = self.blob.with_name('b-later')
+                later.write_bytes(self.blob.read_bytes())
+                later.chmod(0o600)
+                self.writer.execute("INSERT INTO media_intents SELECT 'later',actor_id,revision,state,'new-op',"
+                                    "authority_id,authority_epoch,name,content_type,size_bytes,sha256,?,inline "
+                                    "FROM media_intents WHERE id='private'", (later.name,))
             return clone(source, dest)
 
         def observe(fd, cmd, *args):
@@ -75,6 +80,8 @@ class ReleaseBackup(unittest.TestCase):
             with mock.patch.object(sqlite3, 'connect', side_effect=AssertionError('reopened SQLite')):
                 backup.inspect_release(receipt['bundle_path'], expected_digest=receipt['bundle_digest'])
         self.assertEqual(sentinels(self.writer), ['before', 'between', 'first', 'stream'])
+        self.assertEqual(len(backup.media_rows(self.writer)), 2)
+        self.assertEqual([p.name for p in (self.target.parent / 'media').iterdir()], [self.blob.name])
         self.assertEqual(seen.count((self.target.stat().st_ino, (1,))), 2)
         self.assertTrue(any(inode != self.target.stat().st_ino and args == (1,) for inode, args in seen))
         self.check_restore(receipt)
@@ -184,4 +191,37 @@ class ReleaseBackup(unittest.TestCase):
         with mock.patch.object(backup_clone.shutil, 'disk_usage', return_value=mock.Mock(free=49_999_999_999)):
             second = self.fx.backup(name='small', release_copy=True)
         self.assertNotIn('streamed', second)
+        self.check_cleanup()
+
+    def test_short_read_and_mid_copy_deadline_discard_both_outputs(self):
+        from aim_next import backup_clone
+        scan = backup_clone.scan
+        read = os.read
+
+        def short(path, **options):
+            def premature_eof(fd, size):
+                if os.fstat(fd).st_ino == path.stat().st_ino:
+                    return b''
+                return read(fd, size)
+            with mock.patch.object(os, 'read', premature_eof):
+                return scan(path, **options)
+
+        with mock.patch.object(backup_clone, 'scan', short):
+            self.fx.refused(lambda: self.fx.backup(release_copy=True), 'BACKUP_UNCONFIRMED')
+        self.assertFalse(self.target.parent.exists())
+        self.check_cleanup()
+
+        tick = backup._CopyProgress.tick
+        observations = []
+
+        def expire(progress):
+            if self.target.exists():
+                observations.append(self.target.stat().st_size)
+                progress.started -= backup.SQLITE_COPY_TIMEOUT_SECONDS
+            tick(progress)
+        with mock.patch.object(backup._CopyProgress, 'tick', expire):
+            error = self.fx.refused(lambda: self.fx.backup(release_copy=True, bounded_copy=True), 'DATABASE_BUSY')
+        self.assertTrue(error.retryable)
+        self.assertGreater(observations[0], 0)
+        self.assertFalse(self.target.parent.exists())
         self.check_cleanup()

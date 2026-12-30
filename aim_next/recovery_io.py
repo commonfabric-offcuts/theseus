@@ -156,19 +156,13 @@ def read_record(path, limit=65536):
         return result, hashlib.sha256(raw).hexdigest()
 
 
-def uncached(fd):
-    require(fcntl.fcntl(fd, fcntl.F_NOCACHE, 1) == 0, 'BACKUP_UNCONFIRMED')
-
-
-def hash_file(path, *, expected=None, code='CANDIDATE_INVALID', no_cache=False):
+def hash_file(path, *, expected=None, code='CANDIDATE_INVALID'):
     with opened(path, code=code) as fd:
-        if no_cache:
-            uncached(fd)
         before = facts(os.fstat(fd))
         digest = hashlib.sha256()
         size = 0
         while True:
-            chunk = os.read(fd, 1024 * 1024 if no_cache else 65536)
+            chunk = os.read(fd, 65536)
             if not chunk:
                 break
             size += len(chunk)

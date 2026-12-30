@@ -194,10 +194,11 @@ def _inspect(bundle_path, expected_digest, *, streamed):
             manifest, digest = read_manifest(root)
             require(expected_digest is None or digest == expected_digest, 'BUNDLE_INVALID')
             target = root/'data.sqlite3'
-            io.hash_file(target, expected=manifest['database'], code='BUNDLE_INVALID', no_cache=streamed)
             if streamed:
+                require(backup_clone.scan(target) == manifest['database'], 'BUNDLE_INVALID')
                 _single_file(target, 'BUNDLE_INVALID')
             else:
+                io.hash_file(target, expected=manifest['database'], code='BUNDLE_INVALID')
                 with io.connection(target, code='BUNDLE_INVALID') as db:
                     db.execute('BEGIN')
                     require(io.metadata(db, 'BUNDLE_INVALID') == manifest['metadata'], 'BUNDLE_INVALID')
