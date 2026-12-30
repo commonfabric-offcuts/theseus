@@ -1895,10 +1895,23 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     }
   });
 
-  // Saves of the topic's writing to Theseus held unsent while window.holdDrafts is true (the page's fetch, as it leaves).
-  const holdDrafts = p => p.evaluate(`(() => { window.holdDrafts = true; window.draftsHeld = 0; const send = window.fetch;
-    window.fetch = function (input, init) { let body = null; try { body = JSON.parse(init?.body ?? 'null'); } catch {}
-      if (window.holdDrafts && body?.kind === 'draft.save') { window.draftsHeld += 1; return new Promise(() => {}); } return send.call(this, input, init); }; return true; })()`);
+  // API binds fetch at startup. Observe saves in the original document
+  // before that binding, but arm the hold only while writing the test draft.
+  const watchDrafts = `(() => {
+    window.draftsHeld = [];
+    const send = window.fetch;
+    window.fetch = function (input, init) {
+      let body;
+      try { body = JSON.parse(init?.body ?? 'null'); } catch {}
+      if (window.holdDrafts && body?.kind === 'draft.save') {
+        window.draftsHeld.push(body.args);
+        return new Promise(() => {});
+      }
+      return send.call(this, input, init);
+    };
+    return true;
+  })()`;
+  const holdDrafts = p => p.evaluate(`(window.holdDrafts = true, ${watchDrafts})`);
 
   // Words kept on this device only, which Theseus never had, come back after a load as the page offers them
   // (tests/reader_persistence_native.mjs, "explicit device recovery"): Review versions shows them as writing kept on
@@ -1918,7 +1931,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     const next = anotherBuild();
     try {
       const { topic, away, there } = await twoTopics('edit-build-device');
-      const p = await open('edit-build-device', 'laptop', away, there.note, EDIT_FAULTS);
+      const p = await open('edit-build-device', 'laptop', away, there.note, EDIT_FAULTS + ';' + watchDrafts);
       await holdJournal(p);
       await p.evaluate('(window.sameDocument = true)');
       const verifyReload = await watchUpdate(p, next);
@@ -1926,8 +1939,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       await moveTo(p, 'laptop', topic);
       await read.out();
       const words = 'Written as Theseus updated, kept on this device only.';
-      await p.evaluate('window.holdJournal = true');
-      await holdDrafts(p);
+      await p.evaluate('window.holdJournal = window.holdDrafts = true');
       await into(p, 'laptop', '#inline-writing-body'); await p.send('Input.insertText', { text: words });
       await until(() => p.evaluate('window.journalHeld.length > 0'), 'the device copy is out');
       await read.release();
@@ -1936,7 +1948,8 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       await letJournal(p);
       await keptHere(p, 'the device keeps the words');
       await until(() => p.evaluate(`document.querySelector('#inline-save-state').textContent.startsWith('Saved on this device')`), 'the page says the words are on this device');
-      // Any Save to Theseus is held unsent (holdDrafts), so the words are on this device only as Reload is pressed.
+      await until(() => p.evaluate(`window.draftsHeld.some(d => d.topic_id === ${JSON.stringify(away)} && d.body === ${JSON.stringify(words)})`),
+        'the exact draft save is held before it reaches Theseus');
       assert.notEqual(await p.evaluate(`document.querySelector('#inline-save-state').textContent`), 'Saved to Theseus', 'and Theseus has not had them');
       await pressReload(p, 'laptop', away, '#inline-writing-body', words);
       await replaced(p, 'Reload loads the page');
