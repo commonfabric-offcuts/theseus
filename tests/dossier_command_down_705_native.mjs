@@ -62,16 +62,25 @@ export async function dossierCommandDown705Checks(
         if (await p.evaluate(`document.querySelector(${JSON.stringify(toggle())})?.dataset.state!=='open'`)) await press(p, device, toggle());
         await until(() => p.evaluate(`document.querySelector(${JSON.stringify(toggle())})?.dataset.state==='open'`), 'native chevron opens the dossier');
       };
-      const selectMessage = async ({ pressTime = device === 'phone' } = {}) => {
-        const selector = pressTime ? card(ids.child) + ' .message-time' : words(ids.child);
+      const selectMessage = async () => {
+        const selector = device === 'phone' ? card(ids.child) + ' .message-time' : words(ids.child);
         await centre(p, selector);
-        if (pressTime) await press(p, device, selector); else await hover(selector);
+        if (device === 'phone') await press(p, device, selector); else await hover(selector);
         await selected(ids.child);
       };
       const selectHeader = async () => {
         await centre(p, toggle());
         if (device === 'phone' || surface === 'conversation') await press(p, device, toggle());
         else await hover(toggle());
+      };
+      const selectRestoredReply = async () => {
+        // Hover preserves a focused title and clicking the byline folds a
+        // message. Take the keys back with the chevron, reopening if needed.
+        await selectHeader(); await openDossier();
+        await until(() => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(toggle())})`),
+          'the restored open dossier owns keyboard focus');
+        await p.key('ArrowDown'); await selected(ids.root);
+        await p.key('ArrowDown'); await selected(ids.child);
       };
       const conversationLists = async expected => {
         const dock = await view('topic_open_dossiers', { topic_id: topic });
@@ -141,19 +150,14 @@ export async function dossierCommandDown705Checks(
         await openDossier(); await selectMessage(); await closeOrArchive(device === 'phone' ? 'last native touch selects child' : 'native hover selects child');
 
         if (surface === 'conversation') {
-          // Undo can leave keyboard focus on the neighboring title. Hover
-          // respects that selection, so press the restored reply's timestamp.
-          await openDossier(); await selectMessage({ pressTime: true });
+          await selectRestoredReply();
           await closeOrArchive('explicit Archive of the unstarred dossier', { archive: true });
-          // In an open dossier, the original message immediately precedes its reply.
-          // Pressing the chevron again would change which messages are visible.
-          await openDossier(); await selectMessage({ pressTime: true });
-          await p.key('ArrowUp'); await selected(ids.root);
-          await p.key('ArrowDown');
+          await selectRestoredReply();
         } else {
           await centre(p, toggle()); await press(p, device, toggle()); await p.key('ArrowDown');
+          await selected(ids.child);
         }
-        await selected(ids.child); await closeOrArchive('native Arrow Down selects child');
+        await closeOrArchive('native Arrow Down selects child');
 
         await selectHeader();
         await until(() => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(toggle())})`), 'dossier header owns its Return selection');
@@ -168,7 +172,7 @@ export async function dossierCommandDown705Checks(
         await until(() => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(toggle())})`), 'starred dossier header owns the selection');
         await closeOrArchive('dossier with a starred reply stays in the Dock', { starred: true });
         if (surface === 'conversation') {
-          await openDossier(); await selectMessage({ pressTime: true });
+          await selectRestoredReply();
           await closeOrArchive('explicit Archive preserves the starred reply in the Dock', { starred: true, archive: true });
         }
         assert.ok((await position(ids.root)).starred.includes(ids.child), 'Undo keeps the reply’s star');
