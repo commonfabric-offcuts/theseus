@@ -54,7 +54,10 @@ try {
     const drain = async () => {
       const until = Date.now() + 10000;
       do {
-        assert.ok(Date.now() < until, 'fixture traffic did not finish before navigation');
+        if (Date.now() >= until) {
+          const names = [...pending].map(request => request.postDataJSON().name ?? request.postDataJSON().kind);
+          assert.fail('fixture traffic did not finish before navigation: ' + names.join(', '));
+        }
         await painted();
       } while (pending.size);
     };
@@ -99,8 +102,14 @@ try {
         assert.equal(state.aimSetup?.actor, id);
         if (id) assert.equal(state.aimSetup.day, individual);
       }
-      await press(await sidebar());
+      // A cross-topic trip replaces the document in both directions.
+      // Finish its reads here, while the outgoing page can still answer.
+      const otherTopic = url === origin + '/?topic=t1&view=agents';
+      const link = await sidebar();
+      if (otherTopic) await drain();
+      await press(link);
       await onFeed(place);
+      if (otherTopic) await drain();
       const reads = [];
       const count = request => { if (setupRead(request)) reads.push(request.postDataJSON().args.limit); };
       page.on('request', count);
@@ -120,7 +129,7 @@ try {
       await page.goBack();
       await page.waitForURL(url);
       await page.getByRole('tab', { name: /^Agents/, selected: true }).waitFor();
-      const remaining = url === origin + '/?topic=t1&view=agents' ? agent : id === agent ? second : agent;
+      const remaining = otherTopic ? agent : id === agent ? second : agent;
       await card(remaining).waitFor({ state: 'attached' });
       const restored = !before && id && !denied;
       let position;
