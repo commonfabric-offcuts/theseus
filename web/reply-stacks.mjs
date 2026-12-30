@@ -748,7 +748,14 @@ export function foldedClick(list, entry, event) {
   if (!entry || event?.target?.closest?.('.message-window-header')) return false;
   const state = stackState(list), id = entry.dataset.id, floating = 'floatingEntry' in entry.dataset;
   if (onEarlierRow(entry, event?.target) && state.earlierRows.has(id)) { state.whole.add(id); state.again(); return true; }
-  if (cardIn(entry).dataset.folded !== 'true' || (!floating && !state.folded.has(id))) return false;
+  const card = cardIn(entry);
+  if (card.dataset.folded !== 'true' || (!floating && !state.folded.has(id))) return false;
+  // A folded Chat bubble still shows the run's byline. Leave its agent
+  // card and color controls to the message's own click handler.
+  if (card.dataset.chatBubble && event?.target?.closest?.('.author-name, .delegated-for')?.closest('.message-author')) return false;
+  // A personal Chat fold can sit inside a between-others fold. When the
+  // full reply needs a card, one press must get past both layers.
+  if (card.dataset.chatBubble) opened(entry);
   if (!floating && (state.contextRows.has(id) || state.recordRows.has(id))) { state.peeked.add(id); state.again(); return true; }
   state.on?.unfold?.(id);
   return true;

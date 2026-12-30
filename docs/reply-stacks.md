@@ -30,6 +30,13 @@ for you, the run stays on your side and shows the agent’s name followed
 by “for you” and the time. On a narrow screen only the writer’s name
 shortens. A different writer starts a new run.
 
+Folding a Chat reply keeps its place in the writer’s run, its side and
+its colour. The bubble shows the first line of the folded preview, with
+an ellipsis if it runs out of space. A file-only reply shows its file
+label without a thumbnail. Notes between agents keep their outline and
+dim initials. Tap or click the folded bubble to open the reply in place.
+The same saved fold appears as an ordinary folded row in Cards.
+
 In Chat, a reply to an earlier message can have a recessed, italic pointer
 above it. Select the pointer to return to the parent. A slim thread joins
 the pointer to the reply inside the bubble column, clear of names and faces.

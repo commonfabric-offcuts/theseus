@@ -4137,7 +4137,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
      must never contribute to the width or position of the message. */
   --chat-content:fit-content(max(0px,var(--chat-max) - 1.6rem));
   grid-template-columns:var(--chat-gutter) .8rem var(--chat-content) .8rem minmax(0,1fr);
-  grid-template-rows:auto [context] auto [bubble] .5rem [words] auto var(--chat-extra-rows,[more] auto) [reactions] auto .5rem
+  grid-template-rows:auto [context] auto [bubble] var(--chat-padding-y,.5rem) [words] auto var(--chat-extra-rows,[more] auto) [reactions] auto var(--chat-padding-y,.5rem)
     [tools] var(--chat-tools,0px) [waiting] auto [editor] auto [composer] auto;
   width:100%;
   min-width:0;
@@ -4195,6 +4195,41 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     /* A grey card's pale ink assumes a dark fill. Outlines show the folder. */
     @media (prefers-color-scheme:light) {
       :root[data-agent-cards=grey]:not([data-look=black]) & { --chat-ink:var(--stack-folder-ink); }
+    }
+  }
+  /* A fold uses the same grid and the original clickable row. Keep its
+     cue and attribution accessible without repeating the visible byline. */
+  &[data-folded=true] {
+    gap:0;
+    cursor:pointer;
+    /* Restore just the bubble and the run's byline over the folded-card
+       rule. The full preview and its controls must stay hidden on touch. */
+    & > .chat-surface { display:block!important; }
+    &:is([data-chat-run=only],[data-chat-run=first]) > .message-author:not([hidden]) { display:flex!important; }
+    & > .message-folded {
+      grid-column:3;
+      grid-row:words;
+      color:color-mix(in srgb,var(--chat-ink) 86%,transparent);
+      font:inherit;
+      & > :is(.folded-author,.folded-cue) {
+        position:absolute;
+        width:1px;
+        height:1px;
+        clip-path:inset(50%);
+        overflow:hidden;
+      }
+      & > .fold-picture { display:none; }
+      /* Match the reading line height and leave Editorial's font size intact. */
+      & > .folded-words { flex:1 1 auto; line-height:1.7!important; }
+    }
+    @media (pointer:coarse) {
+      &[data-chat-bubble=own] > .message-folded > .folded-words { font-size:max(16px,1em); }
+    }
+    &[data-chat-bubble=outline] {
+      --chat-padding-y:.42rem;
+      grid-template-columns:var(--chat-gutter) .85rem fit-content(max(0px,var(--chat-max) - 1.7rem)) .85rem minmax(0,1fr);
+      &::before { opacity:.62; }
+      & > .chat-surface { border-radius:1.15rem; }
     }
   }
   /* Vivid Black folders need a darker tint to keep contrast on hover and Copy. */

@@ -105,9 +105,13 @@ export function chatItem(entry, item, state) {
 }
 
 function eligible(entry, item, state) {
-  return !state.recordRows.has(item.id) && !state.folded.has(item.id) && !state.earlierRows.has(item.id) &&
-    (!state.writing.has(item.id) || item.author_id === state.viewer ||
-      cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item, state.viewer);
+  if (state.recordRows.has(item.id) || state.earlierRows.has(item.id)) return false;
+  // A personal fold shows the existing one-line preview, even when the
+  // open reply needs a full card. Keep its place in the speaker's run.
+  if (state.folded.has(item.id)) return !item.record && !item.record_card &&
+    !item.removal && !item.withdrawal && !item.withheld;
+  return (!state.writing.has(item.id) || item.author_id === state.viewer ||
+    cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item, state.viewer);
 }
 
 // Own plain Cards have one literal text node. Only this representation
@@ -170,7 +174,7 @@ function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide)
   mark(card, 'chatBubble', run?.side);
   // The reading pass can run before a view switch. Reconcile the same wait
   // row here too, including when this card goes back to Cards or folds.
-  const ask = run?.side === 'own' ? askLabel(item, nameOf) : null;
+  const ask = run?.side === 'own' && !state.folded.has(item.id) ? askLabel(item, nameOf) : null;
   if (state && (ask || card.dataset.chatAsk)) {
     mark(card, 'chatAsk', ask);
     state.on?.paintAwaiting?.(card, item ?? messages.get(entry.dataset.id) ?? {});
@@ -181,7 +185,7 @@ function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide)
     if (words?.classList?.contains('edit-plain-flow')) redrawPlain(words);
     else if (words?.childNodes?.length > 1) spaceChatParagraphs(words, Boolean(run));
   }
-  watchChatWords(card, run && run.side !== 'own' ? item : null);
+  watchChatWords(card, run && run.side !== 'own' && !state.folded.has(item.id) ? item : null);
   mark(card, 'chatRun', run && (run.start ? run.end ? 'only' : 'first' : run.end ? 'last' : 'middle'));
   const face = cardSide === 'peer' || (run?.end && run.side !== 'own');
   mark(card, 'chatFace', face ? initials(nameOf(item.author_id) || item.author_id) : null);

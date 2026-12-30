@@ -349,6 +349,13 @@ export class MessageMenu {
     // The compatibility mouse press would focus the opening card (and
     // move the tab) before click. Let claim focus the tab on the click.
     host.addEventListener('mousedown', event => {
+      // A touch bar under the preceding Chat bubble takes up space. If
+      // focus moves on mouse down, WebKit can release over a different
+      // reply. Let click claim focus for the folded line or its byline.
+      if (this.touch && event.button === 0 &&
+          event.target.closest?.('[data-chat-bubble][data-folded=true]') &&
+          (!event.target.closest('.message-author, button') ||
+           event.target.closest('.author-name, .delegated-for'))) event.preventDefault();
       // Focusing the dots before the touch click opens the Chat toolbar
       // directly above them, moving the button out from under the finger.
       if (this.touch && event.target.closest?.('[data-chat-ask] .waiting-silence')) event.preventDefault();
