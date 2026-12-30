@@ -6,6 +6,7 @@ import { TopicViews } from '../web/topic-views.mjs';
 import { arrangeStacks, drawn, stackState, levelOf, reveal, setLevel } from '../web/reply-stacks.mjs';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
 import { withReaderArchive } from './fixtures/reader_archive.mjs';
+import { paintAwaiting } from '../web/card-reading.mjs';
 
 // The existing small renderer fixture supplies nodes/selectors, not layout,
 // native input or timing. These adapters match ui_dossier_renderer_799.
@@ -300,6 +301,66 @@ test('858 writing outside the newest seven and in quiet coordination stays whole
     assert.ok(!rows.some(row => row.kind === 'earlier' && row.items.some(item => item.id === 'r0')));
   }
   assert.equal(replies[0].acts.folded, true, 'writing presentation does not change Core message fold');
+});
+
+test('2112 own Chat Asks stay in order with recipients, the real waiting control and no duplicate on redraw', () => {
+  const { doc, list, messages, cards, state } = renderer('open', 1);
+  const ask = messages.get('r3'), card = cards.get('r3');
+  Object.assign(messages.get('r2'), { author_id: 'reader', body: '## Checklist\n\n- One\n- Two' });
+  Object.assign(ask, { author_id: 'reader', intent: 'ask', question: {}, addressees: ['ann', 'bob'],
+    awaiting_ask_reply: true, awaiting_reply: false });
+  const draw = view => {
+    for (const item of messages.values()) item.stack_position.view = view;
+    arrangeStacks(list, messages, { doc, viewer: 'reader', nameOf: id => ({ ann: 'Ann', bob: 'Bob' })[id] ?? id,
+      headerUnread: () => false, on: { paintAwaiting } });
+  };
+  draw('chat');
+  assert.equal(cards.get('r2').dataset.chatBubble, 'own');
+  assert.equal(card.dataset.chatBubble, 'own');
+  assert.equal(card.hidden, false);
+  assert.equal(card.parentElement, cards.get('r2').parentElement);
+  const dots = card.querySelector('.waiting-silence');
+  assert.equal(dots.getAttribute('aria-label'), 'Waiting for a reply');
+  assert.equal(card.querySelector('.chat-ask-to').textContent, 'Asks Ann, Bob');
+  draw('chat');
+  assert.equal(card.querySelector('.waiting-silence'), dots);
+  assert.equal(card.querySelectorAll('.chat-ask-to').length, 1);
+  ask.awaiting_reply = true;
+  for (let i = 0; i < 2; i++) {
+    draw('cards');
+    assert.equal(card.querySelector('.chat-ask-to'), null);
+    assert.equal(card.querySelectorAll('.waiting-silence').length, 1, 'Cards keeps the general wait immediately');
+    draw('chat');
+    assert.equal(card.querySelector('.chat-ask-to').textContent, 'Asks Ann, Bob');
+    assert.equal(card.querySelectorAll('.waiting-silence').length, 1);
+  }
+  ask.awaiting_reply = false;
+  ask.added_edit_asks = ['cal'];
+  draw('chat');
+  assert.equal(card.dataset.chatRun, 'last');
+  assert.equal(card.querySelector('.chat-ask-to').textContent, 'Asks Ann, Bob · asks cal (added in an edit)');
+  ask.intent = 'tell';
+  draw('chat');
+  assert.equal(card.querySelector('.chat-ask-to').textContent, 'To Ann, Bob · asks cal (added in an edit)');
+  ask.intent = 'ask';
+  delete ask.added_edit_asks;
+  state.writing.add(ask.id);
+  draw('chat');
+  assert.equal(card.dataset.chatBubble, 'own');
+  state.writing.delete(ask.id);
+  ask.awaiting_ask_reply = false;
+  ask.addressees = ['ann'];
+  draw('chat');
+  assert.equal(card.querySelector('.chat-ask-to').textContent, 'Asks Ann');
+  assert.equal(card.querySelector('.waiting-silence'), null);
+  draw('cards');
+  assert.equal(card.querySelector('.reply-wait'), null);
+  assert.equal(card.dataset.chatBubble, undefined);
+  draw('chat');
+  ask.withdrawal = {};
+  draw('chat');
+  assert.equal(card.hidden, true, 'withdrawn own Ask stays out of the conversation');
+  assert.equal(list.querySelector('.stack-replies').querySelector('.chat-ask-to'), null);
 });
 
 test('1907 switching the actual renderer preserves the opening and a personal reply fold', () => {

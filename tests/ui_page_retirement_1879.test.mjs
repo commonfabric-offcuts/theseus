@@ -14,9 +14,9 @@ function section(first, next) {
 }
 
 test('the page runs all 41 retirement steps plus cleanup of the outgoing feed pictures', () => {
-  const reply = {}, calls = [], ports = { desktopChatReply: reply, messageEdit: {} };
+  const reply = {}, calls = [], ports = { isolatedChatReply: reply, messageEdit: {} };
   const expected = [
-    'finishDesktopChatReply', 'personPage.dispose', 'document.body.removeAttribute', 'topicPins.dispose', 'stopForYouActivation',
+    'finishIsolatedChatReply', 'personPage.dispose', 'document.body.removeAttribute', 'topicPins.dispose', 'stopForYouActivation',
     'forYouWindow.dispose', 'closeTopicKnowledge', 'wikiFiling.close', 'dossierLift.close', 'desktopTopicBar.dispose',
     'participantsPanel.clearTopicUndo', 'stopImageUpdates', 'imageWindows.dispose', 'closeWindowAgentCard',
     'closeTopicAgents', 'teamRefresh.dispose', 'stopPeopleAdminSessionCheck', 'peopleAdminPage.leave',

@@ -44,6 +44,12 @@ and quoted blocks keep their own lines. Hover tints just the bubble. Return and 
 apply to the whole message unless you select words or use Shift to choose
 a passage. Keyboard focus keeps its outline.
 
+Your own replies stay in bubbles even for long or formatted text, files
+and questions. An Ask shows “Asks” and the recipients under the bubble.
+An unrelated reply can arrive while your question still waits for an
+answer. The waiting dots keep their Silence menu, and Withdraw question
+remains in the message menu.
+
 Hovering over a Chat bubble or focusing it with the keyboard places the
 message bar on its top right corner, on either side of the conversation.
 If the pinned header leaves too little room above the bubble, the bar
@@ -55,10 +61,14 @@ Tapping keeps the usual touch controls below the bubble. After a tap,
 the first mouse move only places the pointer. A further move or keyboard
 navigation restores the desktop tools even on the same bubble.
 
-On desktop, Reply from the Chat message bar raises the bubble and its
-reply box over a single dim layer. Escape or a click outside keeps the
-draft and returns to the same reading line. The new-message button shows
-replies that arrived while writing.
+Reply from the Chat message bar raises the bubble and its reply box over
+one dim layer. On a phone, both stay above the keyboard. The bubble hides
+reactions while you write. When space is tight, it also hides the byline,
+reply context and waiting label to leave room for the message. They return
+when you close the reply. You can scroll a long message while you write.
+Back on the phone, Escape or a click outside keeps the draft and returns you
+to the same reading line. Send posts the reply and returns you to the dossier.
+The new-message button shows replies that arrived while you were writing.
 
 The clear space from one dossier's folder edge to the next dossier's tab is
 3.5 rem (56 px at the default text size) in the desktop and phone feed.

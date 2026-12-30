@@ -102,7 +102,7 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  const chip=get('phone-for-you');chip.hidden=false;
  const releaseToasts = { gap: null, updates(text) { this.text = text; } };
  const reply = {}, closedReplies = [];
- const scope={$:get,showLineVisibility,desktopChatReply:reply,finishDesktopChatReply:(...args)=>closedReplies.push(args),freshness:{stopped:false},updateState:null,updatesLagging:false,reconnectRetried:null,listAccessEpoch:0,releaseToasts,
+ const scope={$:get,showLineVisibility,isolatedChatReply:reply,finishIsolatedChatReply:(...args)=>closedReplies.push(args),freshness:{stopped:false},updateState:null,updatesLagging:false,reconnectRetried:null,listAccessEpoch:0,releaseToasts,
   paintPhoneForYou() {},
   dossierHeads:null,views:null,reader:null,openDossiers:{clear:()=>clearedDossiers++},run:fn=>fn(),reconnect:()=>reconnects++,
   desktopJump:{dismiss:()=>dismissedJump++},

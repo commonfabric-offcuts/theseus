@@ -10,9 +10,10 @@ const surfaces = new WeakMap();
 const plain = blocks => blocks.every(block => block.kind === 'paragraph' ||
   (block.kind === 'quote' && block.blocks && plain(block.blocks)));
 
-export function bubbleReply(item) {
-  if (!item || item.design || item.attachments?.length || item.record || item.record_card ||
-      item.removal || item.withdrawal || item.withheld || item.preview || item.release ||
+export function bubbleReply(item, viewer) {
+  if (!item || item.record || item.record_card || item.removal || item.withdrawal || item.withheld) return false;
+  if (viewer && item.author_id === viewer) return true;
+  if (item.design || item.attachments?.length || item.preview || item.release ||
       item.question || item.options?.length || !item.body || item.body.length > 1200) return false;
   const cached = parsed.get(item);
   if (cached?.body === item.body) return cached.short;
@@ -101,7 +102,7 @@ export function chatItem(entry, item, state) {
 function eligible(entry, item, state) {
   return !state.recordRows.has(item.id) && !state.folded.has(item.id) && !state.earlierRows.has(item.id) &&
     (!state.writing.has(item.id) || item.author_id === state.viewer ||
-      cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item);
+      cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item, state.viewer);
 }
 
 // Own plain Cards have one literal text node. Only this representation
@@ -123,10 +124,21 @@ function redrawPlain(words) {
 
 // A pop-out takes the original node out of the stack and uses Cards.
 export function clearChatReply(entry) {
-  decorate(entry, null, null);
+  decorate(entry, null, null, {});
 }
 
-function decorate(entry, item, run, nameOf, root, cardSide) {
+// A run has only one byline. Keep each question's edit credit with its
+// recipients even when the next send has no visible byline of its own.
+function askLabel(item, nameOf) {
+  const names = ids => ids.map(id => nameOf(id) || id).join(', ');
+  const original = item.addressees?.length && (item.intent === 'ask' || item.added_edit_asks?.length)
+    ? (item.intent === 'ask' ? 'Asks ' : 'To ') + names(item.addressees) : null;
+  if (!item.added_edit_asks?.length) return original;
+  const added = names(item.added_edit_asks);
+  return original ? original + ' · asks ' + added + ' (added in an edit)' : 'Asks ' + added + ' (asked in an edit)';
+}
+
+function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide) {
   const card = cardIn(entry);
   if (!run && !cardSide && !card.dataset.chatBubble && !card.dataset.chatCard) return;
   const switchView = Boolean(run) !== Boolean(card.dataset.chatBubble);
@@ -151,6 +163,13 @@ function decorate(entry, item, run, nameOf, root, cardSide) {
   const hidePrefix = ownWords && ownWords !== item.body;
   mark(card, 'chatOpening', opening ? (hidePrefix ? 'prefix' : 'plain') : null);
   mark(card, 'chatBubble', run?.side);
+  // The reading pass can run before a view switch. Reconcile the same wait
+  // row here too, including when this card goes back to Cards or folds.
+  const ask = run?.side === 'own' ? askLabel(item, nameOf) : null;
+  if (state && (ask || card.dataset.chatAsk)) {
+    mark(card, 'chatAsk', ask);
+    state.on?.paintAwaiting?.(card, item ?? messages.get(entry.dataset.id) ?? {});
+  }
   mark(card, 'chatCard', cardSide);
   if (switchView) {
     const words = card.querySelector?.(':scope > .message-preview');
@@ -163,7 +182,8 @@ function decorate(entry, item, run, nameOf, root, cardSide) {
   if (entry !== card) chatFold(entry, Boolean(run));
 }
 
-export function paintChatReplies(entries, { state, messages, nameOf }, active, root) {
+export function paintChatReplies(entries, context, active, root) {
+  const { state, messages } = context;
   const items = [], rows = [];
   for (const entry of entries) {
     const id = entry?.dataset.id;
@@ -179,9 +199,9 @@ export function paintChatReplies(entries, { state, messages, nameOf }, active, r
     // Record and Earlier summaries are navigation rows, not reply cards.
     const reply = item && !state.recordRows.has(id) && !state.earlierRows.has(id);
     const side = reply ? (item.author_id === state.viewer ? 'own' : 'peer') : null;
-    if (id) decorate(entry, item, null, nameOf, root, side);
+    if (id) decorate(entry, item || null, null, context, root, side);
     if (item || (active && entry && !entry.hidden && !id)) { rows.push(null); items.push(null); }
   }
   const runs = chatRuns(items, state.viewer);
-  for (let i = 0; i < rows.length; i++) if (rows[i]) decorate(rows[i], items[i], runs[i], nameOf, root);
+  for (let i = 0; i < rows.length; i++) if (rows[i]) decorate(rows[i], items[i], runs[i], context, root);
 }

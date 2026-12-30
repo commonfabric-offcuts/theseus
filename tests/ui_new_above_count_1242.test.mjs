@@ -38,7 +38,7 @@ function fixture(stackFeed = null) {
     window.scrollY = top;
     scrolls++;
   } };
-  const ports = { desktopChatReply: null, stackFeed, preparedDossierOf, desktopTopicBar, feedViewportTop: () => 48, messageWindows: null, singleDossier: null, arrivalsForFeed: new Set(), window, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
+  const ports = { isolatedChatReply: null, stackFeed, preparedDossierOf, desktopTopicBar, feedViewportTop: () => 48, messageWindows: null, singleDossier: null, arrivalsForFeed: new Set(), window, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
     authorityReviewPending: () => flags.authority, topic: { id: 'topic' }, topicAgents: null, bootstrap: { actor: 'viewer' },
     cardIn: entry => entry, drawnRevision: () => 1, revisionOf: () => 1,
     views: { messages: records, runOf: () => 0, sighted() {} }, seenRanges, halfShown, atMiddle, unreadLandingBusy: false, readThrough: { seen: (...args) => { reports.push(args); return Promise.resolve(null); } }, registry: {}, laidOut: true, review: { open: false }, messageEntries: entries, anchorHold: null,
@@ -266,7 +266,7 @@ test('1242 observer and actual read owner share refusal eligibility', () => {
     if (fault === 'landing') f.api.landing(true);
     if (fault === 'no-read-owner') f.api.reading(null);
     let pinReads = 0;
-    const notePorts = { desktopChatReply: fault === 'isolated-reply' ? {} : null, stackFeed: null, retired: false, readingStopped: false, unreadLandingBusy: fault === 'landing', $: id => ({main:f.main,messages:f.list})[id],
+    const notePorts = { isolatedChatReply: fault === 'isolated-reply' ? {} : null, stackFeed: null, retired: false, readingStopped: false, unreadLandingBusy: fault === 'landing', $: id => ({main:f.main,messages:f.list})[id],
       readThrough: fault === 'no-read-owner' ? null : { pinsShown: () => { pinReads++; } }, topic: {id:'topic'}, topicUnavailable: false,
       authorityReviewPending: () => false, review: {open:fault === 'review'}, document:f.doc,
       registry:{}, laidOut:false, sightNewArrivals() {} };

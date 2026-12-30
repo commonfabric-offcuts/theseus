@@ -305,7 +305,9 @@
 .reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-tools > [data-card-tool=pop] { display:none; }
 .reply-stack[data-unframed=true] .message-card > .message-reactions > [data-react=thumb][data-thumb-chip] { display:none; }
 #main[data-hide-unwatched] :is(#messages, #message-windows > .message-window:not([data-cross-topic-window]))
-  .reply-wait[data-unwatched=true] { display:none; }
+  .reply-wait[data-unwatched=true] {
+    &:not([data-ask-to]), & > .item-tag-group { display:none; }
+  }
 .reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-tools:has(>[data-card-tool=pop]):not(:has(>button:not([hidden],[data-card-tool=pop]))) { display:none; }
 /* When those hidden tools are the entire row, adding them after paint
    must not introduce the reaction row's top margin. */
@@ -4135,7 +4137,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
      must never contribute to the width or position of the message. */
   --chat-content:fit-content(max(0px,var(--chat-max) - 1.6rem));
   grid-template-columns:var(--chat-gutter) .8rem var(--chat-content) .8rem minmax(0,1fr);
-  grid-template-rows:auto [context] auto [bubble] .5rem [words] auto [reactions] auto .5rem
+  grid-template-rows:auto [context] auto [bubble] .5rem [words] auto var(--chat-extra-rows,) [reactions] auto .5rem
     [tools] var(--chat-tools,0px) [waiting] auto [editor] auto [composer] auto;
   width:100%;
   min-width:0;
@@ -4163,6 +4165,28 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     --chat-ink:var(--ink);
     /* Own runs end at the outer edge occupied by a peer’s face. */
     grid-template-columns:minmax(0,1fr) .8rem var(--chat-content) .8rem;
+    /* Keep each existing control in the surface, in its own row. A file
+       can be the whole reply or accompany a question and its choices. */
+    --chat-extra-rows:[status] auto [cue] auto [choices] auto [images] auto [files] auto [answers] auto [subjects] auto;
+    & > :is(.dossier-end-status,.message-preview-cue,.message-ask-choices,.card-images,.card-documents,.message-answered-in,.message-data-subjects) {
+      grid-column:3;
+      min-width:0;
+      max-width:100%;
+    }
+    & > .dossier-end-status { grid-row:status; }
+    & > .message-preview-cue { grid-row:cue; }
+    & > .message-ask-choices { grid-row:choices; }
+    & > .card-images { grid-row:images; }
+    /* The picture layout fits the strip less one pixel. Size the track
+       independently so an image-only reply cannot shrink on each resize. */
+    & > .card-images[data-whole-pictures] {
+      contain:inline-size;
+      contain-intrinsic-inline-size:100vw;
+    }
+    &[data-chat-ask] > .message-author > .message-edit-to { display:none; }
+    & > .card-documents { grid-row:files; }
+    & > .message-answered-in { grid-row:answers; }
+    & > .message-data-subjects { grid-row:subjects; }
   }
   &[data-chat-bubble=outline] {
     --message-card-surface:transparent;
@@ -4363,6 +4387,13 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     color:var(--stack-meta-ink);
   }
   &[data-chat-bubble=own] > .reply-wait { justify-self:end; margin-inline-end:0; }
+  & > .reply-wait[data-ask-to] {
+    justify-content:flex-end;
+    text-align:end;
+    margin-top:.2rem;
+    font-size:.74rem;
+    color:color-mix(in srgb,var(--stack-meta-ink) 75%,var(--stack-folder-ink));
+  }
   & > .reply-wait .waiting-silence::after {
     content:attr(aria-label);
     margin-inline-start:.35rem;
@@ -4387,6 +4418,67 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     margin-top:.5rem;
     padding:.8rem;
     cursor:default;
+  }
+}
+/* The page already follows the visual viewport as the keyboard opens,
+   pans and closes. Keep the source scrollable above the same reply editor. */
+@media (max-width:760px) {
+  .chat-reply-dim { touch-action:none; }
+  #messages .reply-stack[data-view=chat] .stack-replies .message-card[data-chat-bubble][data-chat-reply-focus] {
+    /* Reduce the gaps first when a landscape keyboard leaves little room. */
+    --reply-height:var(--vv-height,100dvh);
+    --reply-reserve:12rem;
+    --reply-space:clamp(.125rem,(var(--reply-height) - var(--reply-reserve)) / 5,.75rem);
+    --reply-inset:min(.5rem,var(--reply-space));
+    position:fixed;
+    inset-inline:.75rem;
+    top:calc(var(--vv-top,0px) + var(--reply-inset));
+    bottom:calc(100% - var(--vv-top,0px) - var(--reply-height) + var(--reply-inset));
+    width:auto;
+    margin:auto 0;
+    height:fit-content;
+    /* The ordinary inline reply removes the card height cap with !important. */
+    max-height:calc(var(--reply-height) - 2 * var(--reply-inset)) !important;
+    grid-template-rows:auto [context] auto [bubble] var(--reply-inset) [words] minmax(0,1fr)
+      [reactions] auto var(--reply-inset) [tools] 0 [waiting] auto [editor] auto [composer] auto;
+    padding:var(--reply-space) .75rem;
+    border-radius:var(--stack-r-sheet);
+    background:var(--stack-folder);
+    /* A single touch-sized reaction can take the last line of the source. */
+    & > .message-reactions { display:none; }
+    :root[data-short-viewport] & > :is(.message-author,.message-reply-to,.reply-wait) { display:none; }
+    & > .message-preview {
+      min-height:0;
+      overflow:auto;
+      overscroll-behavior:contain;
+    }
+    & > .card-reply-composer {
+      margin-top:min(.65rem,var(--reply-space));
+      padding-bottom:0;
+      & > .reply-target {
+        padding-inline-end:4rem;
+        white-space:nowrap;
+        text-overflow:ellipsis;
+        overflow:hidden;
+        line-height:2rem;
+      }
+      & > .compose-head { padding-inline-end:0; }
+      & > .card-reply-close { display:none; }
+      & > .chat-reply-back {
+        position:absolute;
+        inset-block-start:0;
+        inset-inline-end:0;
+        min-height:2.75rem;
+        padding:0 .5rem;
+        color:var(--ink);
+        background:transparent;
+        border:none;
+      }
+      & textarea {
+        /* Keep room for one line of source even as the gaps reach full size. */
+        max-height:clamp(2.75rem,min(var(--reply-height) * .3,var(--reply-height) - var(--reply-reserve)),9rem);
+      }
+    }
   }
 }
 /* A hover can move focus even while the browser reports :focus-visible. */
