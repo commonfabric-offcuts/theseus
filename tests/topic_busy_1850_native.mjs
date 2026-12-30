@@ -57,7 +57,7 @@ try {
     page.setDefaultTimeout(8500);
     await page.addInitScript(({instance,actor,look}) => {
       localStorage.setItem('theseus-look', look);
-      localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance,actor]), JSON.stringify({w1:true}));
+      sessionStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance,actor]), JSON.stringify({w1:true}));
     },{instance,actor,look});
     // A second tab writes the same localStorage markers as changePeopleSession.
     // The local fixture supplies the current actor. Only its confirmation is varied.

@@ -823,6 +823,56 @@ test('a thumb between two For you pages keeps 81 waits until the queued refresh 
   }
 });
 
+test('an answered cross-topic scheduled Ask leaves the count while its draft stays mounted', async () => {
+  const [manual, remote] = sampleItems();
+  const scheduled = { ...remote, wait: { ...manual.wait, ask_id: 'review', message_id: 'review',
+    scheduled: { kind: 'action', source_title: 'Post the watch list', what_ran: 'Cover action',
+      source_target: { topic_id: 't2', root_id: 'r2', action_id: 'post' },
+      changes_target: { topic_id: 't2', root_id: 'r2', action_id: 'post' } } } };
+  const { fy, doc, setAnswer } = makeEnv([manual, scheduled]);
+  try {
+    await fy.load();
+    const { element, actions, status } = fy.rows.get('r2');
+    const editor = doc.createElement('textarea');
+    editor.className = 'card-reply-composer';
+    editor.value = 'Keep this reply';
+    element.append(editor);
+    assert.equal(fy.schedules.toggle.textContent, 'From schedules · 1');
+    setAnswer({ count: 1, items: [manual], scheduled_count: 0, next_cursor: null });
+    await fy.load();
+    assert.equal(fy.schedules.toggle.textContent, 'From schedules · 0');
+    assert.equal(fy.count, 1);
+    assert.equal(element.hidden, false);
+    assert.equal(actions.inert, true);
+    assert.equal(status.textContent, 'Close this reply to update the wait.');
+    fy.schedules.toggle.onclick();
+    assert.equal(element.hidden, true);
+    fy.schedules.toggle.onclick();
+    assert.equal(element.hidden, false);
+    assert.equal(fy.rows.get('r2').element.querySelector('.card-reply-composer'), editor);
+    assert.equal(editor.value, 'Keep this reply');
+
+    // The draft still owns its row while a revision or a manual successor
+    // takes the same dossier slot, including during a paged refresh.
+    const revised = { ...scheduled, wait: { ...scheduled.wait, revision: 2 } };
+    setAnswer({ count: 3, items: [manual, revised], scheduled_count: 2, next_cursor: [500, 0, 1] });
+    await fy.load();
+    assert.equal(fy.schedules.toggle.textContent, 'From schedules · 2');
+    setAnswer({ count: 2, items: [manual, revised], scheduled_count: 1, next_cursor: null });
+    await fy.load();
+    assert.equal(fy.schedules.toggle.textContent, 'From schedules · 1');
+    setAnswer({ count: 2, items: [manual, remote], scheduled_count: 0, next_cursor: null });
+    await fy.load();
+    assert.equal(fy.schedules.toggle.textContent, 'From schedules · 0');
+    assert.equal(fy.rows.get('r2').element, element);
+    editor.remove();
+    setAnswer({ count: 1, items: [manual], scheduled_count: 0, next_cursor: null });
+    await fy.load();
+    assert.equal(fy.rows.has('r2'), false);
+    assert.equal(fy.list.contains(fy.schedules.heading), false);
+  } finally { fy.dispose(); }
+});
+
 test('peeling the last wait leaves an open draft for an answered wait visible', async () => {
   const [first, other] = sampleItems();
   const second = { ...other, topic_id: first.topic_id };
@@ -1267,11 +1317,16 @@ for (const path of ['Show', 'Show more', 'Show then live refresh']) {
       fy.paint();
       assert.equal(fy.rows.size, 6);
       if (path === 'Show more') await fy.load(fy.cursor);
-      else await fy.list.querySelector('.for-you-group-show').onclick();
+      else {
+        const show = fy.list.querySelector('.for-you-group-show');
+        show.focus();
+        await show.onclick();
+      }
       assert.equal(fy.rows.size, 7);
       const row = fy.rows.get('r1');
       const link = row.element.querySelector('.for-you-dossier');
-      link.focus();
+      if (path === 'Show more') link.focus();
+      else assert.ok(doc.activeElement === link, 'Show skips the date heading and focuses the loaded wait');
       const retained = () => {
         assert.equal(fy.rows.get('r1')?.element === row.element, true, 'replaced the opened topic row');
         assert.equal(doc.activeElement === link && link.isConnected, true, 'lost row focus');
@@ -1514,4 +1569,29 @@ test('a real change during a read keeps the first deadline and fetches the newes
     await timers.get(fy.refreshTimer).fn();
     assert.equal(reads, 3);
   } finally { fy.dispose(); }
+});
+
+test('2042 painting the window twice never opens another page to fill a day', async () => {
+  for (const shown of [1, 6]) for (const total of [20, 400]) {
+    const { fy, setRead } = makeEnv([]);
+    const calls = [], source = sampleItems()[1];
+    const items = Array.from({ length: shown }, (_, i) => ({
+      ...source, root_id: 'wait-' + i, wait: { ...source.wait, message_id: 'm-' + i, sent_ms: 1000 - i },
+    }));
+    setRead(async args => {
+      calls.push(args);
+      assert.equal(args.cursor, undefined, 'must not fetch older waits');
+      return { items, count: total, next_cursor: [-100, 0, -1] };
+    });
+    try {
+      for (let pass = 1; pass <= 2; pass++) {
+        await fy.load();
+        fy.frame.state.folded = false;
+        fy.paint();
+        assert.equal(calls.length, pass);
+        assert.equal(fy.list.querySelectorAll('.for-you-list-row').length, shown);
+        assert.equal(fy.list.querySelector('.dossier-calendar-count')?.textContent, String(shown));
+      }
+    } finally { fy.dispose(); }
+  }
 });

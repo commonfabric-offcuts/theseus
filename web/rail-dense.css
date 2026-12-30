@@ -147,7 +147,7 @@
 #outline :is(.ol-topics,.ol-adopted) a.nav-item[aria-current=page]:has(>.topic-rail-title):not(.topic-group *,[aria-selected=true],[data-folder-alias]),
 #outline .ol-folder-name[data-current-topic]:not([aria-selected=true]),
 #outline .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]){
-  --row-current:var(--highlight);
+  --row-current:var(--highlight);--ask-ink:var(--highlight-ink);
   background:var(--highlight);color:var(--highlight-ink)
 }
 #outline .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page])
@@ -160,10 +160,8 @@
 #outline .ol-folder:has(>.ol-folder-name[data-current-topic]:not([aria-selected=true])){
   --folder-create-fill:var(--highlight)
 }
-#outline :is(.ol-topics,.ol-adopted) a.nav-item[aria-current=page]:not(.topic-group *,[aria-selected=true],[data-folder-alias])>.rail-need,
-#outline .ol-folder-name[data-current-topic]:not([aria-selected=true]) .rail-need,
-#outline .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]) :is(.rail-need,.ol-conversation-waiting){
-  background:var(--highlight-ink);color:var(--highlight)
+#outline .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]) :is(.ol-name,.ol-conversation-control):hover{
+  background:transparent
 }
 /* Density is selectable on any device. The drag handle is desktop only. */
   .rail-density{display:inline-flex;gap:1px;padding:1px;border:1px solid var(--line);border-radius:.4rem;background:var(--panel)}
@@ -184,7 +182,12 @@
   body.rail-resizing{cursor:col-resize;user-select:none}
 }
 .rail-resize{display:none}
-@media (pointer:fine) and (min-width:761px){.rail-resize{display:block}.workspace-layout>.rail:not([hidden]){grid-column:1;grid-row:1}.rail[hidden]+.rail-resize{display:none}}
+@media (pointer:fine) and (min-width:761px){
+  .rail-resize{display:block}
+  .workspace-layout>.rail:not([hidden]){grid-column:1;grid-row:1}
+  /* The handle is a sibling, so it doesn't inherit the outline's inertness under Things. */
+  .rail:is([hidden],[inert])+.rail-resize{display:none}
+}
 
 /* The docked Notebook (aim.css, 1280px and wider) splits what the rail leaves in two, measured for an 18rem rail;
    a Compact or dragged rail is another width, so the split is measured from the rail's own width. */
@@ -374,12 +377,12 @@
 html[data-topic-preview] #outline a.nav-item[aria-current=page]:not([aria-selected=true],[data-topic-opening]),
 html[data-topic-preview] #outline .ol-folder-name[data-current-topic]:not([aria-selected=true]),
 html[data-topic-preview] #outline .ol-row:has([aria-current=page]){
-  background:transparent!important;color:var(--ink)!important
+  --ask-ink:var(--ask-gold);background:transparent!important;color:var(--ink)!important
 }
 html[data-topic-preview] #outline a[aria-current=page]:not([data-topic-opening]) .topic-rail-title,
 html[data-topic-preview] #outline .ol-folder-name[data-current-topic] .ol-folder-title{color:var(--ink)!important}
 html[data-topic-preview] #outline a.nav-item[data-topic-opening]{
-  background:var(--highlight)!important;color:var(--highlight-ink)!important;border-color:transparent
+  --ask-ink:var(--highlight-ink);background:var(--highlight)!important;color:var(--highlight-ink)!important;border-color:transparent
 }
 html[data-topic-preview] #outline a[data-topic-opening] .topic-rail-title{color:var(--highlight-ink)!important}
 #outline .ol-folder-loading:not([hidden]){

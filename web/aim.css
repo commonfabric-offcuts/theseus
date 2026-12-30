@@ -256,6 +256,8 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
   border-color: #000;
 }
 .message-card.own-message:hover { --message-card-surface: #000; border-color: var(--ink); }
+/* The delegated credit uses the card's ink, so keep its fill on the same surface. */
+.message-card.own-message:not([data-chat-bubble]) .delegated-for { background: var(--message-card-surface); }
 /* Any other card under a pointer that can hover: a neutral ring, the quiet text color, on all four sides, as your own card's border changes; never a colored edge. */
 @media (hover:hover){.message-card:not(.own-message):hover{border-color:var(--muted)}}
 /* On a wide screen the rail scrolls on its own, so nothing it shows can move the conversation, and the conversation cannot move it. Scrolling past its end moves the page, which brings the rail's last rows below the header into view. */
@@ -870,9 +872,9 @@ button:is(.reaction-count:not(.reaction-stale),.reaction-first):hover{background
 .message-fold[data-talk=agents]>.fold-line,.message-card[data-talk=agents]{opacity:.62;transition:opacity .15s ease}
 .message-fold[data-talk=agents] .fold-author{font-weight:500}
 /* Woken by the pointer, the focus or a press (a tap on a phone); a press keeps it woken for the visit. */
-.message-fold[data-talk=agents]>.fold-line:hover,.message-fold[data-talk=agents]>.fold-line:focus-visible,.message-card[data-talk=agents]:hover,.message-card[data-talk=agents]:focus-visible,.message-fold[data-talk=agents]:is([data-woken],:focus-within,.lit)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:is([data-woken],:focus-within,.lit){opacity:1}
+.message-fold[data-talk=agents]>.fold-line:hover,.message-fold[data-talk=agents]>.fold-line:focus-visible,.message-card[data-talk=agents]:hover,.message-card[data-talk=agents]:focus-visible,.message-fold[data-talk=agents]:is([data-woken],:focus-within,.lit)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:is([data-woken],:focus-within,.lit){opacity:1;--talk-frame-opacity:1}
 /* Marked unread, agent talk reads at full strength at once, so its Unread pill is never faint, even while the mark arrives. */
-.message-fold[data-talk=agents]:has(.unread-mark)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:has(.unread-mark){opacity:1;transition:none}
+.message-fold[data-talk=agents]:has(.unread-mark)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:has(.unread-mark){opacity:1;transition:none;--talk-frame-opacity:1}
 .replied-mark{position:relative;display:inline-flex;align-items:center;justify-content:center;width:1.75rem;height:1.75rem;margin:-.4rem 0 -.4rem .2rem;vertical-align:middle;border-radius:.5rem;color:var(--muted);font-weight:400;cursor:pointer}
 @media(hover:hover){.replied-mark:hover{color:var(--ink);background:color-mix(in srgb,currentColor 12%,transparent)}}
 .replied-mark[data-shown]{color:var(--ink);background:color-mix(in srgb,currentColor 12%,transparent)}
@@ -1726,7 +1728,7 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .deck-title{margin:0;font-size:1rem;font-weight:700;line-height:1.35}.deck-words{margin-top:.3rem;font-size:.92rem;line-height:1.55;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}.deck-words:empty{display:none}
 .deck-card:not(.deck-asking)>.deck-words:not(.deck-expanded){-webkit-line-clamp:8}
 .deck-words.deck-expanded{display:block;-webkit-line-clamp:unset;overflow:visible}
-.deck-disclosure{display:inline-flex;align-items:center;min-height:2rem;margin-top:.4rem;padding:.15rem .65rem;border-radius:999px;font-size:.78rem;font-weight:500}.deck-disclosure[hidden]{display:none}
+.deck-disclosure{display:inline-flex;justify-self:start;align-items:center;min-height:2rem;margin-top:.4rem;padding:.15rem .65rem;border-radius:999px;font-size:.78rem;font-weight:500}.deck-disclosure[hidden]{display:none}
 @media(pointer:coarse){.deck-disclosure{min-height:44px}}
 .deck-writing{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:color-mix(in srgb,var(--soft) 45%,var(--panel))}.deck-editor{overflow:hidden}
 .deck-fold{min-height:0}.deck-editor{min-height:var(--kept,0px);padding:0;border:0;border-radius:0;background:none;font-size:.92rem;line-height:1.55;scrollbar-gutter:auto}.deck-editor:focus-visible{outline:none}.deck-parent>.deck-editor{text-indent:1.3rem}.deck-writing:not(.deck-worded)>.deck-editor{margin:calc((1.35rem - .92rem * 1.55) / 2) 0}.deck-worded>.deck-editor{padding-top:calc(var(--body-start,1.65rem) - .92rem * 1.55)}
@@ -1815,6 +1817,47 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
   padding-block:.6rem .15rem;min-width:0;max-width:100%
 }
 .notebook-editor-bar .message-edit-toolbar{max-width:100%}
+.deck-page>.notebook-editor-bar:not([hidden]),.notebook-editor-dock>.notebook-editor-bar:not([hidden]){
+  position:sticky;bottom:0;z-index:2;background:var(--panel);
+  border-top:1px solid var(--line);padding:.5rem
+}
+.notebook-editor-dock:has(>.above:not([hidden])){position:sticky;top:0;z-index:2}
+.notebook-editor-dock:has(>.above:not([hidden]))>.deck-keys{opacity:0;pointer-events:none}
+.notebook-editor-dock>.notebook-editor-bar.above:not([hidden]){
+  position:absolute;inset:0 0 auto;border-top:0;border-bottom:1px solid var(--line)
+}
+.notebook-editor-slot{display:contents}
+@media(max-width:760px){
+  /* The phone keyboard can shrink and pan the visible window without
+     resizing the page. Give the last card room to clear it too. */
+  .deck-page:has(>.notebook-editor-slot,>.notebook-editor-bar:not([hidden])){
+    --deck-covered:max(0px,calc(100dvh - var(--vv-top,0px) - var(--vv-height,100dvh)));
+    margin-block-end:var(--deck-covered)
+  }
+  .deck-page>.notebook-editor-bar:not([hidden]){
+    bottom:var(--deck-covered)
+  }
+  /* Phones have no shortcut row. Share the existing New card row,
+     letting the formatting tools scroll between the fixed actions. */
+  .notebook-editor-slot:has(.above:not([hidden])){
+    position:sticky;top:var(--vv-top,0px);z-index:2;display:grid;grid-template-columns:auto minmax(0,1fr);
+    align-items:center;gap:.5rem;width:100vw;justify-self:center;padding-inline:.5rem;background:var(--panel)
+  }
+  .notebook-editor-slot:has(.above:not([hidden]))>.deck-bar,.notebook-editor-dock{display:contents}
+  .notebook-editor-slot .deck-count{grid-column:1/-1}
+  .notebook-editor-slot button{padding-inline:.55rem}
+  .notebook-editor-dock>.notebook-editor-bar.above:not([hidden]){
+    grid-column:2;position:static;flex-wrap:nowrap;padding:0;border:0
+  }
+  .notebook-editor-dock .message-edit-toolbar{flex:1}
+  .notebook-editor-dock .message-edit-tools{--md-edge-fade:min(3.5rem,42%);padding:0;border:0;overflow-x:auto;flex-wrap:nowrap}
+  .notebook-editor-dock .message-edit-text-tools{flex-wrap:nowrap;max-width:none}
+  .notebook-editor-slot:has(.message-edit-link:not([hidden])) :is(.deck-bar button,.notebook-editor-actions){display:none}
+  .notebook-editor-dock>.notebook-editor-bar.above:has(.message-edit-link:not([hidden])){grid-column:1/-1}
+}
+/* A save message or toolbar can move the document's bottom anchor
+   even when the cards themselves keep their exact positions. */
+html:has(.deck-page>.notebook-editor-bar,.deck-page>.notebook-editor-slot){overflow-anchor:none}
 .notebook-editor-actions{display:flex;align-items:center;gap:.55rem;margin-inline-start:auto}
 .notebook-editor-actions button{min-height:1.9rem;padding:0 .75rem;font-size:.8rem;font-weight:600;border-radius:.45rem}
 .notebook-editor-actions [data-act=done]{background:var(--accent);color:var(--on-accent);border-color:transparent}
@@ -1968,6 +2011,12 @@ textarea.message-edit-field:focus-visible{outline:none}
   --soft:color-mix(in srgb,var(--ink) 12%,var(--panel));--on-accent:var(--message-card-surface)
 }
 .message-edit-body{position:relative;min-width:0;margin-block:.55rem}
+.message-edit[data-showing-save] > :not(.message-edit-saving-words,.message-edit-bar,.message-edit-attachments,.reader-pictures){display:none}
+.message-edit[data-showing-save] > .message-edit-bar{
+  position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
+}
+.message-edit-saving-words{white-space:pre-wrap;overflow-wrap:anywhere;user-select:none}
+.message-edit-saving-words[hidden]{display:none}
 .message-edit-body>.message-edit-field{
   background:transparent;outline:2px solid var(--accent);outline-offset:4px;border-radius:.45rem;
   white-space:normal;caret-color:var(--accent);cursor:text;-webkit-user-select:text;user-select:text
@@ -2714,6 +2763,15 @@ button.connection-dot[data-state=warn] .connection-core, .connection-state[data-
 .notebook-card-actions{position:static;grid-column:2;grid-row:1;align-self:start;justify-content:flex-end;flex-wrap:wrap;max-width:10rem}
 .deck-writing:has(>.notebook-card-actions)>.deck-editor{grid-column:1;grid-row:1;min-width:0;padding-inline-end:0}
 .notebook-card-copy,.notebook-card-add{min-width:32px;padding:0 .3rem}
+@media(min-width:761px) and (pointer:fine){
+  /* Center the taller action targets on the title's line without pushing
+     the body below the line it occupies in the rendered editor. */
+  .deck-card:is(.deck-worded,:has(>.deck-words:not(:empty)))>.notebook-card-actions{margin-block:-.35rem}
+  /* A title can fit on one line in the editor after wrapping beside its
+     actions. Share the spare room above and below that shorter line. */
+  .deck-writing:not(.deck-worded)>.deck-editor.notebook-rendered{padding-top:clamp(0px,(var(--kept,0px) - 2rem)/2,.5rem)}
+  .deck-worded>.deck-editor.notebook-rendered{padding-top:max(0px,calc(var(--body-start,1.65rem) - 1lh))}
+}
 .notebook-card-copy{position:relative}
 .notebook-card-copy-receipt{display:none}
 .notebook-card-copy-receipt.said{position:absolute;z-index:1;inset-inline-end:0;inset-block-end:calc(100% + .2rem);display:block;padding:.15rem .45rem;border-radius:.35rem;background:var(--tip-bg);color:var(--tip-ink);font-size:.78rem;font-weight:650;white-space:nowrap;pointer-events:none;user-select:none}

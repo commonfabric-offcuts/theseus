@@ -74,7 +74,7 @@
   #outcome-page[data-outcome-wide] .outcome-topic-card:is([data-sheets="1"],[data-sheets="2"])::after{content:"";position:absolute;z-index:-1;left:.5rem;right:.5rem;bottom:-.38rem;height:1rem;border-radius:0 0 .55rem .55rem;background:var(--op-sheet-2);box-shadow:var(--op-lift-low)}
   #outcome-page[data-outcome-wide] .outcome-topic-card[data-sheets="2"]::before{content:"";position:absolute;z-index:-2;left:1rem;right:1rem;bottom:-.72rem;height:1rem;border-radius:0 0 .5rem .5rem;background:var(--op-sheet-3)}
   #outcome-page[data-outcome-wide] .outcome-topic-title{display:block;font-size:.92rem;font-weight:620;line-height:1.32;color:var(--ink)}
-  #outcome-page[data-outcome-wide] .outcome-topic-card:has(.unread-count) .outcome-topic-title{font-weight:700}
+  #outcome-page[data-outcome-wide] .outcome-topic-card[data-unread] .outcome-topic-title{font-weight:700}
   #outcome-page[data-outcome-wide] .outcome-topic-title :is(.topic-work,.topic-state){display:none}
   #outcome-page[data-outcome-wide] .outcome-topic-title .unread-count{margin-left:.35rem;vertical-align:.08rem}
   #outcome-page[data-outcome-wide] .outcome-topic-latest:not([hidden]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:.78rem;line-height:1.42;color:var(--op-quiet)}

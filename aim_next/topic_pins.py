@@ -3,9 +3,10 @@ from __future__ import annotations
 """The signed-in reader's ordered pins and the summary shown above a topic feed."""
 
 import json
-from collections import Counter
+from collections import Counter, defaultdict
+from hashlib import sha256
 
-from .contract import READABLE, Refusal, _identifier, _json
+from .contract import READABLE, Refusal, _bounded_page, _identifier, _json, _page_size
 from .delivery import _now_ms
 from .dossier_attachment_titles import IMAGE_TYPES
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
@@ -16,7 +17,7 @@ from .stacks import ARCHIVE_RETURN, StackRoots, dossier_members, dossier_unread_
 from .topic_preview import TABLE_WHITESPACE, opening
 from .whispers import VISIBLE
 from .wiki_photos import HERO_AVAILABLE
-from .workspace_links import link_sequence, saved_link_groups
+from .workspace_links import comparison_url, link_sequence, saved_link_groups
 
 MAX_PINS = 50
 MESSAGE_KINDS = {"dossier", "cover", "message"}
@@ -87,12 +88,12 @@ def _act_value(kind, owner):
             + kind + "' AND a.owner=" + owner + " ORDER BY a.revision DESC LIMIT 1)")
 
 
-def _targets(db, actor, topic, ids):
+def _targets(db, actor, topic, ids, *, identity_only=False):
     """Look up pin targets and their own scope in a single indexed query."""
     if not ids:
         return {}
-    return {row["id"]: row for row in db.execute(
-        "SELECT m.id,m.topic_id,m.author_id,r.kind AS removal,x.message_id IS NOT NULL AS withdrawn,"
+    fields = "m.id,m.topic_id" if identity_only else (
+        "m.id,m.topic_id,m.author_id,r.kind AS removal,x.message_id IS NOT NULL AS withdrawn,"
         "CASE WHEN m.topic_id=:topic AND r.kind IS NULL AND x.message_id IS NULL THEN "
         + words(chars=512, plain=True) + " END AS excerpt,"
         "CASE WHEN m.topic_id=:topic OR " + READABLE + " THEN t.title END AS destination,"
@@ -102,13 +103,53 @@ def _targets(db, actor, topic, ids):
         "WHERE cw.message_id=m.id AND writer.kind='agent') AS agent_writer,"
         "json_extract(" + _act_value("name", "''") + ",'$.name') AS name,"
         "json_extract(" + _act_value("trash", ":actor") + ",'$.trashed') AS trashed,"
-        "json_extract(" + _act_value("aside", ":actor") + ",'$.through') AS through_seq "
-        "FROM json_each(:ids) wanted CROSS JOIN messages m ON m.id=wanted.value "
+        "json_extract(" + _act_value("aside", ":actor") + ",'$.through') AS through_seq")
+    return {row["id"]: row for row in db.execute(
+        "SELECT " + fields + " FROM json_each(:ids) wanted CROSS JOIN messages m ON m.id=wanted.value "
         "JOIN actors ON actors.id=m.author_id JOIN topics t ON t.id=m.topic_id "
         "JOIN workspaces w ON w.id=t.workspace_id LEFT JOIN message_removals r ON r.message_id=m.id "
         "LEFT JOIN message_withdrawals x ON x.message_id=m.id "
         "WHERE " + VISIBLE + " AND r.kind IS NOT 'unsent'",
         {"actor": actor, "topic": topic, "ids": _json(sorted(ids))})}
+
+
+def _pin_title(source, kind):
+    if source["removal"]:
+        return "Retracted message"
+    if source["withdrawn"]:
+        return "Withdrawn message"
+    if kind != "message" and source["name"]:
+        return source["name"]
+    title = opening(source["excerpt"] or "", first_line=True)[0]
+    return title or ("Message" if kind == "message" else "Untitled dossier")
+
+
+def _rail_rows(db, actor, topic, pins, roots):
+    from .conversation import _topic_display_title
+
+    pins = [pin for pin in pins if pin["kind"] in ("message", "dossier")]
+    tid = topic["id"]
+    targets = _targets(db, actor, tid, {pin["id"] for pin in pins})
+    local = {mid for mid, row in targets.items() if row["topic_id"] == tid and not row["trashed"]}
+    if not local:
+        return
+    roots.prefetch(local, minimum=1)
+    root_ids = {mid: roots.root(mid) for mid in local}
+    targets.update(_targets(db, actor, tid, set(root_ids.values()) - targets.keys()))
+    title = _topic_display_title(db, actor, topic)
+    for pin in reversed(pins):
+        mid = pin["id"]
+        if mid not in local:
+            continue
+        root = root_ids[mid]
+        source = targets.get(root)
+        if source is None or source["topic_id"] != tid or source["trashed"]:
+            continue
+        item = dict(pin, topic_id=tid, topic_title=title, root_id=root)
+        if pin["kind"] == "message":
+            source = targets[mid]
+            item["author_name"] = source["author_name"]
+        yield dict(item, title=_pin_title(source, pin["kind"]))
 
 
 def _attachments(db, actor, pins, *, keep_held=False):
@@ -190,6 +231,138 @@ def _reply_counts(db, actor, branches, unread):
         "FROM members p CROSS JOIN messages m ON m.id=p.id "
         "LEFT JOIN unread u ON u.id=m.id LEFT JOIN message_removals r ON r.message_id=m.id GROUP BY p.branch",
         {"actor": actor, "branches": _json(branches), "unread": _json(unread)})}
+
+
+def pin_change_page(store, db, actor, topic, rows, after, upper, limit):
+    pins = _saved(db, _key(actor, topic))
+    extra = _workspace_pin_changes(store, db, actor, topic, pins, after, upper, limit + 1)
+    if extra:
+        rows = sorted(rows + extra, key=lambda row: row["seq"])[:limit + 1]
+    return rows, _affected_pins(store, db, actor, topic, rows[:limit], pins)
+
+
+def _workspace_pin_changes(store, db, actor, topic, pins, after, upper, limit):
+    """Merge one bounded outcome range into the reader's opt-in pin window.
+
+    Deleted pages can still be restored. Match the saved identities, never
+    the visible tiles. Keep the raw positions for pagination, but expose only
+    a topic signal, never an outcome resource ID or its revision.
+    """
+    pages = {p["id"] for p in pins if p["kind"] == "page"}
+    wiki = {p["id"] for p in pins if p["kind"] == "wiki_page"}
+    links = {p["id"] for p in pins if p["kind"] == "link"}
+    if not (pages or wiki or links):
+        return []
+    try:
+        workspace = store._pin_workspace(db, actor, store._pin_topic(db, actor, topic))
+    except Refusal:
+        return []
+    if workspace is None:
+        return []
+    changes = db.execute(
+        "SELECT seq,resource_kind,resource_id FROM changes WHERE scope_kind='workspace' AND scope_id=? "
+        "AND seq>? AND seq<=? ORDER BY seq LIMIT ?", (workspace, after, upper, limit)).fetchall()
+    # A newer sequence can be an alias for the saved URL. Only look up
+    # the changed and saved identities, and only on a link change.
+    changed = {ident for _, kind, ident in changes if kind == "workspace_link"}
+    if links and changed - links:
+        keys = {str(seq): comparison_url(url) for seq, url in db.execute(
+            "SELECT l.seq,l.url FROM json_each(?) w CROSS JOIN workspace_links l ON l.seq=w.value "
+            "WHERE l.workspace_id=?", (_json(list(links | changed)), workspace))}
+        saved = {keys.get(ident) for ident in links} - {None}
+        links.update(ident for ident in changed if keys.get(ident) in saved)
+    rows = []
+    for seq, kind, ident in changes:
+        match = (kind == "memory" and ident in pages or kind == "workspace_link" and ident in links
+                 or kind == "knowledge_page" and ident in wiki or kind == "knowledge_wiki" and wiki)
+        rows.append(dict(seq=seq, resource_kind="pin_workspace", resource_id=topic if match else None, version=1))
+    return rows
+
+
+def _affected_pins(store, db, actor, topic, rows, pins):
+    """Classify a bounded private change page without returning message or root IDs.
+
+    Delivery keys are opaque and acknowledgements can be for off-page replies.
+    Only the requesting reader's deliveries, marks and readable acts can match.
+    An ordinary changes reader pays nothing for this projection.
+    """
+    groups, deliveries, acts, sessions = {}, {}, {}, set()
+    for row in rows:
+        kind, ident, seq = row["resource_kind"], row["resource_id"], row["seq"]
+        if not ident:
+            continue
+        if kind == "delivery":
+            deliveries[seq] = ident
+        elif kind == "acts" and ident == topic:
+            acts[seq] = row["version"]
+        elif kind in ("mark", "edit", "edit_session", "reaction", "withdrawal", "removal",
+                      "question", "answered_in", "message_design"):
+            groups[seq] = {ident}
+            if kind == "edit_session":
+                sessions.add(seq)
+    # A single read-through can acknowledge an entire page of deliveries.
+    # Resolve each group in one indexed query, preserving repeated keys.
+    if deliveries:
+        by_id = dict(db.execute(
+            "SELECT d.id,d.message_id FROM json_each(?) wanted CROSS JOIN deliveries d ON d.id=wanted.value "
+            "WHERE d.recipient_id=? AND d.topic_id=?", (_json(list(deliveries.values())), actor, topic)))
+        groups.update((seq, {by_id.get(key)}) for seq, key in deliveries.items())
+    if acts:
+        # A batch (including Undo) writes consecutive personal acts and
+        # announces just the last ID. Walk their primary keys back to the
+        # preceding announcement for this reader and topic. A shared act
+        # stands alone. Leave joins and reserved tag versions unclassified.
+        for seq, mid in db.execute("""
+            WITH RECURSIVE batch(seq, id, message_id, floor) AS (
+                SELECT CAST(w.key AS INTEGER), a.id, a.message_id,
+                       CASE WHEN a.owner=:actor THEN coalesce((
+                           SELECT version FROM changes INDEXED BY source_cover_changes
+                           WHERE scope_kind='actor' AND scope_id=:actor AND resource_kind='acts'
+                             AND resource_id=:topic AND seq<CAST(w.key AS INTEGER)
+                           ORDER BY seq DESC LIMIT 1), 0) ELSE a.id END
+                  FROM json_each(:acts) w CROSS JOIN message_acts a ON a.id=w.value
+                 WHERE a.topic_id=:topic AND a.owner IN ('',:actor) AND a.kind!='join'
+                UNION ALL
+                SELECT b.seq, a.id, a.message_id, b.floor
+                  FROM batch b CROSS JOIN message_acts a ON a.id=b.id-1
+                 WHERE a.id>b.floor AND a.owner=:actor AND a.topic_id=:topic
+            ) SELECT seq, message_id FROM batch
+            """, {"acts": _json(acts), "actor": actor, "topic": topic}):
+            groups.setdefault(seq, set()).add(mid)
+    ids = {mid for group in groups.values() for mid in group if mid is not None}
+    hits = dict.fromkeys(groups, False)
+    if not ids:
+        return hits
+    try:
+        store._topic(db, actor, topic)
+    except Refusal:
+        return hits
+    attachments = {p["id"] for p in pins if p["kind"] in ATTACHMENT_KINDS}
+    saved = attachments | {p["id"] for p in pins if p["kind"] in MESSAGE_KINDS}
+    if not saved:
+        return hits
+    targets = _targets(db, actor, topic, saved | ids, identity_only=True)
+    local = {mid for mid, row in targets.items() if row["topic_id"] == topic}
+    if not local & ids:
+        return hits
+    roots = StackRoots(db, actor)
+    roots.prefetch(local)
+    watched = {roots.root(mid) for mid in saved & local}
+    # Opening an edit hides only its carrier, and closing it restores that
+    # attachment even if the summary was empty while the edit was held.
+    for seq, group in groups.items():
+        hits[seq] = any(mid in local and (mid in attachments if seq in sessions else roots.root(mid) in watched)
+                        for mid in group)
+    return hits
+
+
+def _pin_waits(items, waits, counts):
+    for item in items:
+        root = item["root_id"]
+        kind = waits.get(root)
+        item["waits"] = kind in ("questions", "to_accept")
+        if item["waits"]:
+            item["wait_counts"] = dict(questions=counts.get(root, 0), to_accept=int(kind == "to_accept"))
 
 
 class TopicPins:
@@ -380,6 +553,58 @@ class TopicPins:
                 _save_pins(db, key, kept)
         return dict(target, kind=kind, pinned=pinned, changed=changed), []
 
+    def _view_rail_pins(self, db, actor, args):
+        if self._actor(db, actor)["kind"] != "human":
+            raise Refusal("FORBIDDEN", "Only a signed-in person can read their pins")
+        limit = _page_size({"limit": args.get("limit", 8)})
+        # The encoded actor includes its closing quote. Comma and the next
+        # ASCII character bound precisely this reader's metadata index range.
+        prefix = PREFIX + _json([actor])[:-1]
+        keys = db.execute("SELECT key FROM metadata WHERE key>=? AND key<? ORDER BY key",
+                          (prefix + ",", prefix + "-"))
+        rows, roots = [], StackRoots(db, actor)
+        for (key,) in keys:
+            try:
+                reader, tid = json.loads(key[len(PREFIX):])
+                if reader != actor or key != _key(actor, tid):
+                    continue
+                topic = self._pin_topic(db, actor, tid)
+            except (ValueError, TypeError, RecursionError):
+                continue
+            except Refusal as error:
+                if error.code not in ("FORBIDDEN", "INVALID_ARGUMENT"):
+                    raise
+                continue
+            rows.extend(_rail_rows(db, actor, topic, _saved(db, key), roots))
+
+        # Stable ties retain topic key order and newest saved position.
+        rows.sort(key=lambda row: -row["pinned_ms"])
+        stamp = sha256(_json(rows).encode()).hexdigest()
+        cursor = args.get("cursor")
+        start = 0
+        if cursor is not None:
+            if cursor[0] != stamp or cursor[1] >= len(rows):
+                raise Refusal("INVALID_ARGUMENT", "Read pinned rows from the beginning")
+            start = cursor[1]
+
+        # Only displayed dossiers need pending deliveries and current waits.
+        # A pinned message never needs the history of its reply branch.
+        page = rows[start:start + limit + 1]
+        wanted = defaultdict(set)
+        for item in page[:limit]:
+            if item["kind"] == "dossier":
+                wanted[item["topic_id"]].add(item["root_id"])
+        unread = {tid: dossier_unread_for_roots(db, actor, tid, roots, ids) for tid, ids in wanted.items()}
+        counts = {}
+        waits = self._dossier_wait_kinds(db, actor, None, counts, topics=list(wanted)) if wanted else {}
+        for item in page[:limit]:
+            if item["kind"] == "dossier":
+                root = item["root_id"]
+                item.update(unread[item["topic_id"]][root])
+        _pin_waits((item for item in page[:limit] if item["kind"] == "dossier"), waits, counts)
+        return _bounded_page(dict(instance_id=self.instance_id, total=len(rows)), page, limit,
+                             lambda item: item, lambda item: [stamp, start + page.index(item) + 1])
+
     def _view_topic_pins(self, db, actor, args):
         scope = self._pin_topic(db, actor, args.get("topic_id"))
         topic = scope["id"]
@@ -390,6 +615,8 @@ class TopicPins:
         pages = self._pin_pages(db, actor, scope, pins, summary=True)
         wiki_pages = self._pin_wiki_pages(db, actor, scope, pins, summary=True)
         links = self._pin_links(db, actor, scope, pins, summary=True)
+        if any(pin["kind"] in ATTACHMENT_KINDS for pin in pins):
+            answer["has_attachment_pins"] = True
         attachments, pictures = _attachments(db, actor, pins)
         carriers = {mid for _, mid, _ in attachments}
         messages = {p["id"] for p in pins if p["kind"] in MESSAGE_KINDS}
@@ -477,21 +704,22 @@ class TopicPins:
                 answer["pins"].append(summary)
                 continue
             source = row if kind == "message" else root_row
-            if source["removal"]:
-                title = "Retracted message"
-            elif source["withdrawn"]:
-                title = "Withdrawn message"
-            elif kind != "message" and source["name"]:
-                title = source["name"]
-            else:
-                title = opening(source["excerpt"] or "", first_line=True)[0]
-                title = title or ("Message" if kind == "message" else "Untitled dossier")
+            title = _pin_title(source, kind)
             summary = dict(pin, root_id=root, title=title,
                            dimmed=root_row["through_seq"] is not None and not counts[root]["reopened"],
                            unread=counts[mid]["unread"] if kind == "message" else unread[root]["unread"])
+            if kind == "dossier":
+                summary["author_name"] = source["author_name"]
+                if mid != root:
+                    summary["joined_title"] = _pin_title(row, "message")
             if kind == "cover" and source["agent_writer"]:
                 summary["agent_writer"] = source["agent_writer"]
             if kind == "message":
                 summary.update(author_id=row["author_id"], author_name=row["author_name"], replies=counts[mid]["replies"])
             answer["pins"].append(summary)
+        dossiers = [pin for pin in answer["pins"] if pin["kind"] == "dossier" and not pin.get("moved")]
+        if dossiers:
+            wait_counts = {}
+            waits = self._dossier_wait_kinds(db, actor, None, wait_counts, topics=[topic])
+            _pin_waits(dossiers, waits, wait_counts)
         return answer

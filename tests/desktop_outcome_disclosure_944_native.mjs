@@ -37,7 +37,7 @@ export async function desktopOutcomeDisclosure944Checks(
         await until(() => p.evaluate(`document.body?.dataset.ready==='true'&&new URL(location.href).searchParams.get('topic')===${JSON.stringify(conversations[id])}`), 'chosen Conversation actually opens');
         await rest('chosen outcome and outline finish reading');
       };
-      const choices = () => p.evaluate(`Object.fromEntries(Object.keys(localStorage).filter(k=>k.startsWith('aim-next.outline-open.')).map(k=>[k,localStorage.getItem(k)]))`);
+      const choices = () => p.evaluate(`Object.fromEntries(Object.keys(sessionStorage).filter(k=>k.startsWith('aim-next.outline-open.')).map(k=>[k,sessionStorage.getItem(k)]))`);
       const reload = async () => {
         const old = await p.evaluate('(window.document944=crypto.randomUUID())'); await p.send('Page.reload');
         await until(() => p.evaluate(`window.document944!==${JSON.stringify(old)}&&document.body?.dataset.ready==='true'`), 'replacement document is ready');

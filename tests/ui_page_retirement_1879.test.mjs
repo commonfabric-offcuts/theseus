@@ -14,17 +14,18 @@ function section(first, next) {
 }
 
 test('the page runs all 41 retirement steps plus cleanup of the outgoing feed pictures', () => {
-  const calls = [], ports = { messageEdit: {} };
+  const reply = {}, calls = [], ports = { isolatedChatReply: reply, messageEdit: {} };
   const expected = [
-    'personPage.dispose', 'document.body.removeAttribute', 'topicPins.dispose', 'stopForYouActivation',
+    'finishIsolatedChatReply', 'personPage.dispose', 'document.body.removeAttribute', 'topicPins.dispose', 'stopForYouActivation',
     'forYouWindow.dispose', 'closeTopicKnowledge', 'wikiFiling.close', 'dossierLift.close', 'desktopTopicBar.dispose',
     'participantsPanel.clearTopicUndo', 'stopImageUpdates', 'imageWindows.dispose', 'closeWindowAgentCard',
     'closeTopicAgents', 'teamRefresh.dispose', 'stopPeopleAdminSessionCheck', 'peopleAdminPage.leave',
     'dossierTags.close', 'actionTimings.dispose', 'anchorWatch.stop', 'roomy', 'clearPendingSends',
-    'clearConnectionRows', 'leaveEdit', 'dropCardDocuments', 'retireFeedPictures', 'olderFeed.dispose', 'openDossiers.dispose',
+    'desktopJump.dispose', 'clearConnectionRows', 'leaveEdit', 'dropCardDocuments', 'retireFeedPictures', 'olderFeed.dispose', 'railSetting.dispose', 'openDossiers.dispose',
     'singleDossier.wheelhouse.clear', 'mentionNotices.dispose', 'notebookWindows.dispose', 'notebookSheet.retire',
     'outcomeColorPicker.dispose', 'conversationMenu.close', 'outcomeTitle.dispose', 'outcomeReferences.dispose',
     'outcomeWheelhouse.clear', 'outcomePageLayout.dispose', 'outcomePencil.dispose', 'paragraphSwitch.dispose',
+    'readingChoices.dispose',
   ];
   for (const name of expected) {
     const path = name.split('.'), method = path.pop();
@@ -35,10 +36,16 @@ test('the page runs all 41 retirement steps plus cleanup of the outgoing feed pi
   const hook = section('retire: ids => {', 'connectionNotice: text =>');
   const run = new Function(...Object.keys(ports),
     'let retired = null; const page = {' + hook + '}; return ids => { page.retire(ids); return { retired, roomy }; };');
-  const ids = new Map([['messages', {}]]);
+  const feed = { hidden: false }, ids = new Map([['messages', feed]]);
+  const disposeDock = ports.openDossiers.dispose;
+  ports.openDossiers.dispose = () => {
+    assert.equal(feed.hidden, true, 'the outgoing feed no longer participates in Dock layout');
+    assert.equal(ids.get('messages'), feed, 'pagehide can still reach the old feed');
+    disposeDock();
+  };
   const state = run(...Object.values(ports))(ids);
   assert.deepEqual(calls.map(call => call.name), expected);
-  assert.equal(calls.length + 2, 42);
+  assert.deepEqual(calls[0].args, [reply, false], 'retirement cannot restore an outgoing reading position');
   assert.equal(calls.find(call => call.name === 'retireFeedPictures').args[0], ids);
   assert.equal(state.retired, ids);
   assert.equal(state.roomy, null);

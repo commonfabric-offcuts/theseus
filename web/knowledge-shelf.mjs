@@ -249,7 +249,11 @@ export class KnowledgeShelf {
     const rows = new Map();
     for (const tile of visible) {
       const prior = this.rows.get(tile.key);
-      const signature = JSON.stringify([tile.item, tile.kind === 'link' && this.rail.links.mayWrite]);
+      // Opening the sheet records a read. The shelf does not display that
+      // marker. Replacing an open preview with “Opening…” for this alone
+      // clamps scrollY behind the sheet and can cost WebKit the Menu click.
+      const item = tile.kind === 'page' ? { ...tile.item, read_revision: undefined } : tile.item;
+      const signature = JSON.stringify([item, tile.kind === 'link' && this.rail.links.mayWrite]);
       const row = prior?.signature === signature ? prior : this.tile(tile, pictures);
       if (row.anchor.imageWindowSource) row.anchor.imageWindowSource.pictures = pictures;
       row.signature = signature;

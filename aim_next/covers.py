@@ -698,9 +698,10 @@ class Covers(VisualParts, CoverRuns):
                 wakes[root] = min(wakes.get(root, active[ask]), active[ask])
         return self._dossier_wait_kinds(db, actor, topic["id"], question_counts, snoozed=active), wakes
 
-    def _dossier_wait_kinds(self, db, actor, topic_id, question_counts=None, *, snoozed=None):
+    def _dossier_wait_kinds(self, db, actor, topic_id, question_counts=None, *, snoozed=None, topics=None):
         kinds = {}
-        for row, authors, kind in self._dossiers_with_checking(db, actor, topic_id=topic_id, snoozed=snoozed):
+        for row, authors, kind in self._dossiers_with_checking(
+                db, actor, topic_id=topic_id, topics=topics, snoozed=snoozed):
             root = row["message_id"]
             kinds[root] = kind
             if question_counts is not None and kind == "questions":

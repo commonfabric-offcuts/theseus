@@ -267,7 +267,7 @@ class Intake(unittest.TestCase):
         for members in [(1, 2, 3), (1, 2, 99), (1,), (1, 1), (1, 4), (1, 99), (1, 3), (1, 5), (1, 6)]:
             self.append(chats=self.group_chat(members))
         for fields in [dict(handle_id=3), dict(handle_id=4), dict(is_from_me=1), dict(service="SMS"),
-                       dict(account_guid=ACCOUNT.upper()), dict(attachment=True), dict(date_edited=1),
+                       dict(account_guid=ACCOUNT.upper()), dict(date_edited=1),
                        dict(date_retracted=1), dict(associated_message_type=1), dict(is_system_message=1)]:
             self.append(chats=chat, **fields)
         self.append(chats=chat + (1,))
@@ -722,7 +722,7 @@ class Intake(unittest.TestCase):
             dict(chats=(5,), handle_id=2), dict(chats=(5,)), dict(handle_id=2), dict(is_from_me=1),
             dict(account_guid=ACCOUNT.upper()), dict(service="SMS"), dict(associated_message_type=2001),
             dict(associated_message_guid=guid()), dict(date_edited=1), dict(date_retracted=1),
-            dict(cache_has_attachments=1), dict(attachment=True), dict(item_type=1), dict(is_system_message=1),
+            dict(cache_has_attachments=None), dict(item_type=1), dict(is_system_message=1),
             dict(is_audio_message=1), dict(balloon_bundle_id="ext"), dict(guid="../unsafe"),
             dict(guid=guid().lower()), dict(guid=guid() + "\0hidden"), dict(date=None),
         ]:
@@ -788,21 +788,103 @@ class Intake(unittest.TestCase):
         self.tick("ready")
         self.assertEqual({key: event["text"] for key, event in self.records().items()}, keys)
 
+    def test_attachment_text_and_placeholder_in_approved_chats(self):
+        self.approve(GROUP)
+        chat = self.group_chat()
+        self.activate()
+        placeholder = "[Attachment not shown]"
+        expected = {}
+        self.assertEqual(len(STREAMS[27:33]), 6)
+        for chats, sender in [((1,), 1), (chat, 2)]:
+            cases = [
+                ("Photo", dict(attachment=True), "Photo"),
+                ("A\ufffcB\ufffc!", dict(cache_has_attachments=1), "AB!"),
+                ("image\ufffc", {}, "image"),
+                ("\ufffcWords\n", dict(attachment=True, attributedBody=STREAMS[6]), "Words\n"),
+                (None, dict(cache_has_attachments=1), placeholder),
+                ("", dict(attachment=True), placeholder),
+                ("\ufffc\ufffc", {}, placeholder),
+            ]
+            for stream in STREAMS[27:29]:
+                cases.append((None, dict(attachment=True, attributedBody=stream), "Look 🐶 here"))
+            for stream in STREAMS[29:31]:
+                cases.append((None, dict(attributedBody=stream), placeholder))
+            for body, fields, text in cases:
+                key = self.append(body, chats=chats, handle_id=sender, **fields)
+                event = dict(v=1, guid=key, alias="sailor", generation=1, sent_ms=self.now + 1, text=text)
+                if chats == chat:
+                    event.update(v=2, alias=GROUP["alias"], **{"from": member(MATE)})
+                expected[key] = event
+        self.tick("ready")
+        self.assertEqual(self.records(), expected)
+        self.tick("ready", metadata=True)
+        self.assertEqual(self.records(), expected)
+
+    def test_attachment_fallback_checks_the_attributed_caption_first(self):
+        self.approve(GROUP)
+        chat = self.group_chat()
+        self.activate()
+        expected = {}
+        for chats in [(1,), chat]:
+            for plain in ["", "\ufffc"]:
+                for bad in [STREAMS[27][:-1], b"", STREAMS[31]]:
+                    self.append(plain, chats=chats, attachment=True, attributedBody=bad)
+                for stream, answer in [(STREAMS[27], "Look 🐶 here"), (STREAMS[30], "[Attachment not shown]")]:
+                    key = self.append(plain, chats=chats, attachment=True, attributedBody=stream)
+                    expected[key] = answer
+            self.append("", chats=chats, attributedBody=STREAMS[0])
+        self.tick("ready")
+        self.assertEqual({k: v["text"] for k, v in self.records().items()}, expected)
+
+    def test_attachment_flags_never_rescue_unsafe_or_malformed_bodies(self):
+        self.approve(GROUP)
+        chat = self.group_chat()
+        self.activate()
+        for chats in [(1,), chat]:
+            for text in ["fi\ufffcle:///tmp/x", "\ufffc/secret", "~\ufffc/file", "IMG.\ufffcJPG",
+                         "x\0\ufffc", "x" * 16384 + "\ufffc", b"binary"]:
+                self.append(text, chats=chats, cache_has_attachments=1, attributedBody=STREAMS[0])
+            for archive in [b"", b"unsupported", STREAMS[27][:-1], STREAMS[29] + b"!", b"x" * 16385,
+                            *STREAMS[31:33]]:
+                self.append(None, chats=chats, attachment=True, attributedBody=archive)
+            self.append("caption", chats=chats, attachment=True, attributedBody=b"x" * 16385)
+            self.append(None, chats=chats)
+            key = self.append("bad utf8", chats=chats, attachment=True)
+            self.db.execute("UPDATE message SET text=CAST(x'ff' AS TEXT) WHERE guid=?", (key,))
+            self.db.commit()
+        self.tick("ready")
+        self.assertFalse(self.records())
+
+    def test_attachments_do_not_bypass_eligibility(self):
+        self.approve(GROUP)
+        chat = self.group_chat()
+        self.activate()
+        for chats in [(1,), chat]:
+            for fields in [dict(is_from_me=1), dict(date_edited=1), dict(date_retracted=1),
+                           dict(associated_message_type=2001), dict(is_system_message=1),
+                           dict(cache_has_attachments="invalid"), dict(is_audio_message=1)]:
+                self.append(chats=chats, attachment=True, **fields)
+        self.append(chats=(3,), attachment=True)
+        self.append(chats=self.group_chat((1, 2, 99)), cache_has_attachments=1)
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+
     def test_summary_and_attributed_reply(self):
         self.activate()
         one = self.append("Plain reply", message_summary_info=b"opaque")
         two = self.append(None, attributedBody=STREAMS[4], message_summary_info=b"inline")
         three = self.append(None, attributedBody=STREAMS[5])
-        self.append(None, attributedBody=STREAMS[6])
-        self.append("unflagged transfer", attributedBody=STREAMS[6])
+        four = self.append(None, attributedBody=STREAMS[6])
+        five = self.append("unflagged transfer", attributedBody=STREAMS[6])
         self.append(None, attributedBody=STREAMS[5].replace(b"NSString", b"BadClass"))
         self.append(None, attributedBody=STREAMS[4][:-1])
         for fields in [dict(date_edited=1), dict(date_retracted=1), dict(associated_message_type=1),
-                       dict(payload_data=b"payload"), dict(cache_has_attachments=1), dict(attachment=True)]:
+                       dict(payload_data=b"payload")]:
             self.append(message_summary_info=b"opaque", **fields)
         self.tick("ready")
         self.assertEqual({k: v["text"] for k, v in self.records().items()},
-                         {one: "Plain reply", two: "Read the link", three: "Read the link"})
+                         {one: "Plain reply", two: "Read the link", three: "Read the link",
+                          four: "Read the link", five: "unflagged transfer"})
 
     def test_small_clock_skew_defers_the_row(self):
         self.activate()
@@ -821,7 +903,7 @@ class Intake(unittest.TestCase):
             expected[self.append(None, attributedBody=stream)] = text
         self.assertEqual(len(expected), 4)
         for stream in STREAMS[11:13]:
-            self.append(None, attributedBody=stream)  # File transfer in the second run.
+            expected[self.append(None, attributedBody=stream)] = "Remind me tomorrow at 5pm"
         for stream in STREAMS[7:9]:
             self.assertEqual(stream[-3:], b"\x01\x05\x86")
             for tail in [b"\x01\x04\x86", b"\x01\x06\x86", b"\x03\x05\x86", b"\x01\x00\x86", b""]:
@@ -921,7 +1003,7 @@ class Intake(unittest.TestCase):
                     stream.replace(b"NSObject", b"BadClass"), stream.replace(b"Eau", b"\xffau"),
                     stream.replace(b"NSDictionary", b"OtherPayload"), b"x" * 20000]:
             self.append(None, attributedBody=bad)
-        for bad in ["", " \t\n", "a\0b", "image\ufffc", "IMG 0001.JPG", "/fake/file",
+        for bad in ["", " \t\n", "a\0b", "im\ufffcage.jpg", "IMG 0001.JPG", "/fake/file",
                     "file:///foo.txt", "~/file", "x" * 16385, b"binary"]:
             self.append(bad, attributedBody=stream)
         self.tick("ready")

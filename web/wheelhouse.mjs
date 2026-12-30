@@ -8,7 +8,7 @@ import { askPreview, fillAskOpening } from './ask-preview.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { forYouWords } from './for-you-row.mjs';
 import { foldInMotion } from './fold-motion.mjs';
-import { splitInlineSentence, wireCodeWords } from './message-format.mjs';
+import { inlineWords, splitInlineSentence, wireCodeWords } from './message-format.mjs';
 import { topicQuestion } from './wheelhouse-question.mjs';
 import { paintComingUp, readComingUp } from './wheelhouse-coming-up.mjs';
 import { glyph } from './glyphs.mjs';
@@ -419,6 +419,28 @@ function cardFor(doc, data, context) {
     const preview = !choice?.group_chat && content &&
       askPreview(doc, { body: content, truncated: projected?.partial ?? item.preview }, prompt || null);
     const description = waitingQuestion(doc, ask, prompt, item?.revision, !rich && !workspaceId, preview);
+    // Tab can reach a link past line three. Show its whole excerpt until
+    // focus leaves, letting a press on the next link finish before refolding.
+    if (preview?.repeated) {
+      description.addEventListener('focusin', event => {
+        if (!context.pressHold?.down && event.target.matches(':focus-visible'))
+          event.target.closest('.ask-excerpt')?.classList.add('wh-revealed');
+      });
+      description.addEventListener('focusout', event => {
+        const excerpt = event.target.closest('.ask-excerpt.wh-revealed');
+        if (!excerpt) return;
+        // A tap can blur the old link during the compatibility mouse
+        // events after pointerup. Let its click land before the next paint.
+        requestAnimationFrame(async () => {
+          await context.pressHold?.over();
+          if (excerpt.matches(':focus-within')) return;
+          excerpt.classList.remove('wh-revealed');
+          // Chromium can restore the old scroll offset when the first
+          // Tab went straight to a link below the clamp.
+          excerpt.scrollTop = 0;
+        });
+      });
+    }
     const plainWords = description.querySelector('.ask-prompt')?.textContent ?? description.textContent;
     // The space beside the question follows its link. Leave authored links,
     // text selection, the disclosure and all answer controls to their owners.
@@ -568,7 +590,8 @@ function cardFor(doc, data, context) {
       if (step.source === 'wait') {
         row.classList.add('wh-step-wait');
         const who = step.waits_on === viewer ? 'you' : nameOf(step.waits_on);
-        text.append(node('span', '', `waits on ${who}: ${step.next}`));
+        // The entire Course row already links to the dossier.
+        text.append(node('span', '', `waits on ${who}: ${inlineWords(step.next)}`));
       } else text.append(step.next);
       row.append(text);
       card.append(row);

@@ -5,6 +5,14 @@ import assert from 'node:assert/strict';
 // These are lifecycle/scroll-owner checks, not native phone/keyboard evidence.
 import {viewport991 as fixture} from './fixtures/reply_viewport_991.mjs';
 
+test('2121 the short viewport follows the keyboard through rotation and dismissal',()=>fixture({},f=>{
+ const short=()=>f.doc.documentElement.hasAttribute('data-short-viewport');
+ assert.equal(short(),false);
+ f.emit('resize',{width:667,height:185});assert.equal(short(),true);
+ f.emit('scroll',{offsetTop:52});assert.equal(short(),true);
+ f.emit('resize',{width:390,height:390});assert.equal(short(),false);
+}));
+
 test('991 resize waits for layout, then reveals footer and Send with an8px gap',()=>fixture({},f=>{
  f.focus();f.emit('resize',{height:430});assert.deepEqual(f.moves,[],'no pre-layout scroll');
  f.state.boxBottom=770;f.state.sendBottom=814;f.pump();assert.equal(f.state.sendBottom,422);assert.deepEqual(f.moves,[{who:'window',by:392}]);

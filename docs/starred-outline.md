@@ -53,9 +53,20 @@ The client then requests the remaining visible topics. An older server uses
 the original scoped views for visible rows.
 
 Rows join the outline's single Tab stop and native arrow navigation as children
-of their topic. Return, a click or a phone tap opens the canonical root in its
-actual topic. This landing reads at most 30 messages, including the root and
-the newest visible members of its dossier. Core follows indexed reply and join
+of their topic. Return, a click or a phone tap on the title or unread badge
+opens the reader's waiting Ask in that dossier, then the oldest unread
+message if no Ask waits, then the newest visible message if all are read.
+The root still identifies the dossier for copied links and new windows.
+The page checks the reader's waits on demand when the parent topic can
+have open questions. While the star refreshes or a live change to the
+sidebar or open topic is pending, the page checks for a waiting Ask again,
+even from another topic when the row shows none. A row kept through a
+topic switch needs this check until the new sidebar refresh completes.
+If no Ask waits, `dossier_oldest_unread` confirms the current unread
+destination before the page chooses the newest message.
+A current, fully loaded dossier on the page uses its highest message
+sequence. A partial, stale or absent dossier requests the root and newest
+reply with `topic_messages`. Core follows indexed reply and join
 links within the dossier. The feed retains its separate topic paging ranges.
 A filled marker names a starred dossier when a reply carries the star, and
 the first message's toggle keeps its own meaning. The dossier is revealed
@@ -131,3 +142,40 @@ a name. A removed message leaves only a removal placeholder. The list follows
 dossiers and Notebook pages. A click opens the picture page. Option-click
 opens or raises the picture window without changing pages on a wide screen.
 On phones, hold the row for its menu.
+
+## Desktop jump sheet
+
+On desktop, Command K (Control K off Mac) opens a temporary search sheet.
+In an editor this key still inserts a link. Add Shift to open the sheet from
+an editor. Escape backs out of an agent before closing and returning focus.
+The search field stays in place as results change. The list grows below it
+until the sheet fills 70% of the window height, then the list scrolls.
+Message choices use the existing dossier landing route at the selected ID.
+
+The sheet reads `stars` in star order with `jump: true` for the canonical
+`dossier_id` and `dossier_title` on each visible message. A star on the
+opener represents the dossier. A starred reply also shows its own excerpt.
+This option is for the cross-topic list. Other star responses are unchanged.
+
+`jump_today` takes an IANA `time_zone`, optional `limit` and the preceding
+page's opaque `cursor`. Core chooses the current local date and seeks only
+that day's timed publications. Each visible exchange has a message ID,
+sent time, sequence, current words, topic and dossier, a direction relative
+to the reader and a list of agent peers. Direct replies and named recipients
+count once per peer, including agents added by an edit. A private exchange
+belongs only to its two participants.
+An unaddressed Conversation item goes to the coordinator. Merely sharing a
+topic does not count. Removed messages are excluded. The sheet groups the
+pages by agent, counts sent and received messages separately, and orders
+messages by sent time then sequence. The sheet retains no cross-session index.
+
+Pages carry the first 1,024 characters of current text. When any text is
+longer, the sheet also asks for a case-insensitive match against the complete
+current text with the optional `search` argument (up to 256 characters).
+That request returns the same permitted rows with a match flag. Changing
+the query cancels the previous search. Closing the sheet cancels all reads.
+When a result is removed, the list keeps the current search and level.
+If the selected result disappears, the next result takes its place, or the
+previous result at the end. A gap in updates, a removed dossier title or
+a removal during a read clears stale results and reloads them in place.
+If the refresh fails, the sheet closes and restores focus to the opener.

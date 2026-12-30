@@ -4,10 +4,14 @@ import SQLite3
 
 // Test build only. Deny even preparing a body read on a metadata-only pass.
 func installSyntheticGuard(_ db: OpaquePointer) throws {
-    guard getenv("METADATA_ONLY") != nil else { return }
     let code = sqlite3_set_authorizer(db, { _, action, table, column, _, _ in
-        if action == SQLITE_READ, let table, let column, String(cString: table) == "message",
-           ["text", "attributedbody"].contains(String(cString: column).lowercased()) {
+        guard action == SQLITE_READ, let table, let column else { return SQLITE_OK }
+        let name = String(cString: table).lowercased(), field = String(cString: column).lowercased()
+        // Only existence by message_id is needed, never a file or its identifier.
+        if name == "attachment" || (name == "message_attachment_join" && field == "attachment_id") {
+            return SQLITE_DENY
+        }
+        if name == "message", ["text", "attributedbody"].contains(field), getenv("METADATA_ONLY") != nil {
             return SQLITE_DENY
         }
         return SQLITE_OK
