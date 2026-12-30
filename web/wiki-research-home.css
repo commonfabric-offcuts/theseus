@@ -1,17 +1,3 @@
-.wiki-page-body[data-research-overview] {
-  max-inline-size: 610px;
-}
-
-.wiki-page-body[data-research-overview] > .knowledge-small-caps {
-  color: var(--knowledge-ink);
-}
-
-.wiki-page-body[data-research-overview] > .wiki-overview-header > .wiki-page-title {
-  margin-block: .45rem 0;
-  color: var(--knowledge-muted);
-  font: 600 17px / 1.4 var(--knowledge-serif);
-}
-
 .research-home {
   margin-block-start: .35rem;
   color: var(--knowledge-ink);
