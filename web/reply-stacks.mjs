@@ -29,7 +29,7 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 // the earlier ones, which shows them as rows for this visit (item 476): a way
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
-import { chatItem, chatWindow, paintChatReplies } from './dossier-chat.mjs';
+import { chatItem, chatParentQuote, chatWindow, paintChatReplies } from './dossier-chat.mjs';
 import { revealDossierFrame } from './fold-motion.mjs';
 import { afterPaint, onLayout, swipeLanding } from './after-paint.mjs';
 import { archiveOrder, closedStarOrder, lastSentBeforeReplies, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, arrivalSnapshot, includeLatePins, staysForReader, messagePinned, starredOrPinned } from './stack-order.mjs';
@@ -748,7 +748,14 @@ export function foldedClick(list, entry, event) {
   if (!entry || event?.target?.closest?.('.message-window-header')) return false;
   const state = stackState(list), id = entry.dataset.id, floating = 'floatingEntry' in entry.dataset;
   if (onEarlierRow(entry, event?.target) && state.earlierRows.has(id)) { state.whole.add(id); state.again(); return true; }
-  if (cardIn(entry).dataset.folded !== 'true' || (!floating && !state.folded.has(id))) return false;
+  const card = cardIn(entry);
+  if (card.dataset.folded !== 'true' || (!floating && !state.folded.has(id))) return false;
+  // A folded Chat bubble still shows the run's byline. Leave its agent
+  // card and color controls to the message's own click handler.
+  if (card.dataset.chatBubble && event?.target?.closest?.('.author-name, .delegated-for')?.closest('.message-author')) return false;
+  // A personal Chat fold can sit inside a between-others fold. When the
+  // full reply needs a card, one press must get past both layers.
+  if (card.dataset.chatBubble) opened(entry);
   if (!floating && (state.contextRows.has(id) || state.recordRows.has(id))) { state.peeked.add(id); state.again(); return true; }
   state.on?.unfold?.(id);
   return true;
@@ -1209,10 +1216,10 @@ function paintReplyEcho(section, entry, previous, { state, messages, nameOf, col
     section.scrollIntoView({ block: 'nearest' });
     section.focus({ preventScroll: true });
   };
-  card.dataset.replyEcho = '';
   // Cards condense repeated references to an inline time. Every Chat bubble
   // needs its own words-only link, even when another reply quoted this parent.
   if (parents?.has(id)) {
+    card.dataset.replyEcho = '';
     const button = marker ?? element(doc, 'button', 'reply-echo-marker');
     button.type = 'button';
     button.dataset.words = time ? `↩ ${shownTime(sent, sent)}` : '↩';
@@ -1226,7 +1233,10 @@ function paintReplyEcho(section, entry, previous, { state, messages, nameOf, col
   replyMarkers.delete(card);
 
   const withdrawn = Boolean(parent?.withdrawal || item.reply_to_withdrawn || removal);
-  const words = withdrawn ? '' : messagePreview(parent ?? { body: item.reply_to_excerpt, preview: true });
+  const quote = !parents && !withdrawn && chatParentQuote(item, parent);
+  const cited = quote && messagePreview({ body: quote });
+  const words = withdrawn ? '' : cited || messagePreview(parent ?? { body: item.reply_to_excerpt, preview: true });
+  card.dataset.replyEcho = cited ? 'quote' : '';
   const echo = line(section, `reply-echo:${item.id}`, () => makeEchoButton(doc));
   const parts = echoParts.get(echo);
   parts.parent = parent ?? { author_id: item.reply_to_author, author_kind: item.reply_to_author_kind };
@@ -2614,7 +2624,7 @@ function paintStack(section, stack, byId, context) {
   const focusedSentAsk = active?.parentElement === section && active.dataset.pendingQuestion === sent;
   const coordination = state.coordination.has(stack.id);
   const drawnOpen = !single && level === 'open';
-  // In a feed dossier drawn open, a message that names the reader stays whole
+  // In an open feed dossier, messages to the reader and their own replies stay whole
   // until the reader folds it (stayingIn): in its folded runs, under a folded
   // exchange's row and beside the arrival Record. Every other level, the center
   // view and the dossiers beside it draw as they did.
@@ -2874,8 +2884,11 @@ function paintStack(section, stack, byId, context) {
     // Keep its reading anchor for this window, without growing the recent tail.
     const count = state.on?.chatCount?.() ?? 7;
     const anchor = !previouslyChat ? state.heldReply : p.chatWindow?.count === count ? p.chatWindow.anchor : null;
+    // Own replies outside the recent tail stay visible without taking a
+    // spot from that tail. Other authors keep Chat's existing paging rules.
     const visibleTail = chatWindow(replies, count, earlierReplies?.cursor, p.chatWindow,
-      item => item.id !== anchor && !state.kept.has(item.id) && canFold(item) && !unread(item) && !state.landingPeeks.has(item.id) &&
+      item => item.id !== anchor && !(item.author_id === state.viewer && staying.has(item.id)) &&
+        !state.kept.has(item.id) && canFold(item) && !unread(item) && !state.landingPeeks.has(item.id) &&
         !byId.get(item.id)?.dataset.windowReference);
     p.chatWindow = { count, floor: visibleTail.floor, anchor };
     const hidden = new Set(visibleTail.hidden);
@@ -3144,6 +3157,8 @@ function paintStack(section, stack, byId, context) {
   if (answerPeek) paintReplyEcho(section, answerPeek, null, replyContext, false, echoParents);
   let previous = headVisible ? head : null;
   const withEchoes = [], openedQuestions = [];
+  const chatRows = chat && !record ? [] : null;
+  let lastChatSent;
   for (const entry of desired) {
     const id = entry.dataset.id, heldOpen = heldQuestion(id);
     if (pendingPair && id === pending.id && !heldOpen) entry.hidden = true;
@@ -3155,6 +3170,24 @@ function paintStack(section, stack, byId, context) {
       if (revision) openedQuestions.push(revision);
       if (entry === pendingPeek) openedQuestions.push(pendingPair);
       continue;
+    }
+    if (chatRows) {
+      // The opening card and non-message lines never start the clock.
+      // Feed the divider to the run painter, but keep the echo with its reply.
+      if (item && !entry.hidden && !('exchangePlaceholder' in entry.dataset) && (!state.only || state.only(item))) {
+        const sent = item.sent_ms;
+        if (Number.isSafeInteger(sent) && Number.isSafeInteger(lastChatSent) && sent - lastChatSent >= 3600000) {
+          const divider = line(section, `chat-time:${id}:${sent}`, () => {
+            const time = spokenNode(sent, 'chatBreak', doc);
+            time.className = 'chat-time-break';
+            return time;
+          });
+          withEchoes.push(divider);
+          chatRows.push(divider);
+        }
+        lastChatSent = sent;
+      }
+      chatRows.push(entry);
     }
     if (entry.dataset.id && !Object.hasOwn(entry.dataset, 'exchangePlaceholder')) {
       if (!grouped) delete entry.dataset.dossierExchange;
@@ -3185,7 +3218,7 @@ function paintStack(section, stack, byId, context) {
     // Reconcile runs from the rows actually shown, including Only new,
     // edits and arrivals. The opening message and Record keep their faces.
     paintChatReplies([head, answerPeek, ...openedQuestions], context, false);
-    paintChatReplies(desired, context, chat && !record, stack.head.id);
+    paintChatReplies(chatRows ?? desired, context, chat && !record, stack.head.id);
   }
   const recordEdits = record && coverRecord
     ? paintRecordRevisions(section, stack, [stack.head, ...stack.replies], context) : null;

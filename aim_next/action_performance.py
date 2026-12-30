@@ -14,7 +14,9 @@ MAX_PHASES = 32
 MAX_BYTES = 4096
 PREFIX = "tab_performance:"
 COMPLETION_SAMPLE_KINDS = {"agents_open", "wiki_open", "fold", "star", "choose"}
-KINDS = {"thumb", "send", "reply_open", "idle"} | COMPLETION_SAMPLE_KINDS
+EDIT_KINDS = {"edit_open", "edit_save"}
+EDIT_CALLS = {"message.edit", "message.edit_open", "message.edit_draft", "message.edit_close"}
+KINDS = {"thumb", "send", "reply_open", "idle"} | COMPLETION_SAMPLE_KINDS | EDIT_KINDS
 OUTCOMES = {"running", "complete", "failed", "incomplete"}
 FAILURES = {None, "transport", "storage", "refused", "retired", "timeout", "unsupported", "cancelled", "unknown"}
 PHASES = {"input", "session_queue", "journal_queue", "journal_put", "journal_transaction", "api_queue",
@@ -23,7 +25,9 @@ PHASES = {"input", "session_queue", "journal_queue", "journal_put", "journal_tra
           "send_pending_dom", "send_canonical_dom", "composer_settled",
           "send_pending_busy", "send_persist", "send_center", "send_projected", "send_page", "send_resident", "send_fold",
           "reply_focused", "frame1", "frame2", "followup_read", "action_end", "idle_gap", "resource_stall",
-          "module_load", "agents_grid_dom", "wiki_content_dom", "fold_dom"}
+          "module_load", "agents_grid_dom", "wiki_content_dom", "fold_dom",
+          "edit_focused", "edit_prior_draft", "edit_draft_wait", "edit_shown", "edit_confirmed", "edit_closed", "edit_read",
+          "edit_card_dom", "edit_reader_dom"}
 REQUEST_PHASES = {"followup_read", "fetch_dispatch", "response_headers", "server_admission",
                   "server_store", "response_decoded", "resource_stall"}
 CALL = re.compile(r"[a-z][a-z0-9_.-]{0,63}\Z")
@@ -37,7 +41,8 @@ def require(ok):
 
 
 def number(value, maximum=HOUR, optional=False):
-    return optional and value is None or type(value) in (int, float) and math.isfinite(value) and 0 <= value <= maximum
+    # Bound JSON integers before isfinite tries to convert them to a float.
+    return optional and value is None or type(value) in (int, float) and 0 <= value <= maximum and math.isfinite(value)
 
 
 def identity(value, optional=False):
@@ -61,7 +66,7 @@ def validate(row):
     require(len(set(row["operations"])) == len(row["operations"]) and identity(row["submission"], optional=True))
     # These actions correlate requests within the observation, never with a
     # saved operation, submission, message or choice.
-    private_action = row["kind"] in ("star", "choose")
+    private_action = row["kind"] in ("star", "choose") or row["kind"] in EDIT_KINDS
     if private_action:
         require(not row["operations"] and row["submission"] is None)
     burden = row["burden"]
@@ -77,6 +82,7 @@ def validate(row):
     require(type(idle) is dict and set(idle) == {"samples", "maximum_gap_ms"} and type(idle["samples"]) is int and 0 <= idle["samples"] <= 10000000 and number(idle["maximum_gap_ms"], optional=True))
     require(type(row["phases"]) is list and len(row["phases"]) <= MAX_PHASES)
     phase_fields = {"name", "at_ms", "duration_ms", "request", "operation", "clock"}
+    shown = False
     for phase in row["phases"]:
         require(type(phase) is dict and phase_fields <= phase.keys() <= phase_fields | {"call"})
         require(type(phase["name"]) is str and phase["name"] in PHASES and phase["clock"] in ("browser", "server"))
@@ -84,9 +90,15 @@ def validate(row):
         require(identity(phase["request"], optional=True) and identity(phase["operation"], optional=True))
         if private_action:
             require(phase["operation"] is None)
+        if phase["name"] == "edit_shown":
+            require(not shown and row["kind"] == "edit_save" and phase["clock"] == "browser" and
+                    phase["request"] is None and phase["duration_ms"] is None)
+            shown = True
         if "call" in phase:
             require(phase["name"] in REQUEST_PHASES and phase["request"] is not None and
                     type(phase["call"]) is str and CALL.fullmatch(phase["call"]) is not None)
+            if row["kind"] in EDIT_KINDS:
+                require(phase["name"] == "fetch_dispatch" and phase["call"] in EDIT_CALLS)
     require(len(_json(row).encode("utf-8")) <= MAX_BYTES)
     return json.loads(_json(row))
 
@@ -114,17 +126,20 @@ def health(db, actor, now):
         tab = tabs.setdefault(row["tab"], {"lost_records": 0, "report_failures": 0})
         for key in tab:
             tab[key] = max(tab[key], row[key])
-    sends = (r for r in rows if r["kind"] == "send" and r["outcome"] == "complete")
-    latest_sends = {}
-    for row in sorted(sends, key=lambda r: (-r["started_ms"], -r["received_ms"], r["tab"], r["id"])):
-        latest_sends.setdefault(row["build"], row)
+    completed = (r for r in rows if r["outcome"] == "complete" and (r["kind"] == "send" or r["kind"] in EDIT_KINDS))
+    latest_sends, latest_edits = {}, {}
+    for row in sorted(completed, key=lambda r: (-r["started_ms"], -r["received_ms"], r["tab"], r["id"])):
+        if row["kind"] == "send":
+            latest_sends.setdefault(row["build"], row)
+        else:
+            latest_edits.setdefault((row["kind"], row["build"]), row)
     return dict(local_lost=sum(v["lost_records"] for v in tabs.values()), report_failures=sum(v["report_failures"] for v in tabs.values()),
                 by_kind={kind: sum(r["kind"] == kind for r in rows) for kind in sorted(KINDS)}, counts=counts, retained=len(rows), cap_dropped=value["cap_dropped"], expired=value["expired"],
                 window_start_ms=min((r["received_ms"] for r in rows), default=None), window_end_ms=now,
                 retention_ms=HOUR, record_limit=MAX_RECORDS, source="own-tab observations",
                 slowest=sorted((r for r in rows if r["kind"] != "idle"),
                                key=lambda r: (-r["elapsed_ms"], r["tab"], r["id"]))[:5],
-                latest_sends=list(latest_sends.values()),
+                latest_sends=list(latest_sends.values()), latest_edits=list(latest_edits.values()),
                 unfinished=sorted((r for r in rows if r["outcome"] in ("running", "incomplete")), key=lambda r: -r["received_ms"])[:5])
 
 

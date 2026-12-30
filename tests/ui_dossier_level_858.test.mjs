@@ -8,6 +8,7 @@ import { TopicViews } from '../web/topic-views.mjs';
 import { arrangeStacks, drawn, stackState, levelOf, reveal, setLevel } from '../web/reply-stacks.mjs';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
 import { withReaderArchive } from './fixtures/reader_archive.mjs';
+import { paintAwaiting } from '../web/card-reading.mjs';
 
 // The existing small renderer fixture supplies nodes/selectors, not layout,
 // native input or timing. These adapters match ui_dossier_renderer_799.
@@ -304,6 +305,77 @@ test('858 writing outside the newest seven and in quiet coordination stays whole
   assert.equal(replies[0].acts.folded, true, 'writing presentation does not change Core message fold');
 });
 
+test('2112 own Chat Asks stay in order with recipients, the real waiting control and no duplicate on redraw', () => {
+  const { doc, list, messages, cards, state } = renderer('open', 1);
+  const ask = messages.get('r3'), card = cards.get('r3');
+  Object.assign(messages.get('r2'), { author_id: 'reader', body: '## Checklist\n\n- One\n- Two' });
+  Object.assign(ask, { author_id: 'reader', intent: 'ask', question: {}, addressees: ['ann', 'bob'],
+    awaiting_ask_reply: true, awaiting_reply: false });
+  const draw = view => {
+    for (const item of messages.values()) item.stack_position.view = view;
+    arrangeStacks(list, messages, { doc, viewer: 'reader', nameOf: id => ({ ann: 'Ann', bob: 'Bob' })[id] ?? id,
+      headerUnread: () => false, on: { paintAwaiting } });
+  };
+  draw('chat');
+  assert.equal(cards.get('r2').dataset.chatBubble, 'own');
+  assert.equal(card.dataset.chatBubble, 'own');
+  assert.equal(card.hidden, false);
+  assert.equal(card.parentElement, cards.get('r2').parentElement);
+  const dots = card.querySelector('.waiting-silence');
+  assert.equal(dots.getAttribute('aria-label'), 'Waiting for a reply');
+  assert.equal(card.querySelector('.chat-ask-to').textContent, 'Asks Ann, Bob');
+  draw('chat');
+  assert.equal(card.querySelector('.waiting-silence'), dots);
+  assert.equal(card.querySelectorAll('.chat-ask-to').length, 1);
+  ask.awaiting_reply = true;
+  for (let i = 0; i < 2; i++) {
+    draw('cards');
+    assert.equal(card.querySelector('.chat-ask-to'), null);
+    assert.equal(card.querySelectorAll('.waiting-silence').length, 1, 'Cards keeps the general wait immediately');
+    draw('chat');
+    assert.equal(card.querySelector('.chat-ask-to').textContent, 'Asks Ann, Bob');
+    assert.equal(card.querySelectorAll('.waiting-silence').length, 1);
+  }
+  ask.acts = { folded: true, fold_revision: 1 };
+  draw('chat');
+  assert.equal(state.folded.has(ask.id), true);
+  assert.equal(card.dataset.chatBubble, 'own');
+  assert.equal(card.dataset.chatAsk, undefined);
+  assert.equal(card.querySelector('.chat-ask-to'), null);
+  ask.acts = { folded: false, fold_revision: 2 };
+  draw('chat');
+  assert.equal(state.folded.has(ask.id), false);
+  assert.equal(card.querySelector('.chat-ask-to').textContent, 'Asks Ann, Bob');
+  assert.equal(card.querySelectorAll('.waiting-silence').length, 1);
+  ask.awaiting_reply = false;
+  ask.added_edit_asks = ['cal'];
+  draw('chat');
+  assert.equal(card.dataset.chatRun, 'last');
+  assert.equal(card.querySelector('.chat-ask-to').textContent, 'Asks Ann, Bob · asks cal (added in an edit)');
+  ask.intent = 'tell';
+  draw('chat');
+  assert.equal(card.querySelector('.chat-ask-to').textContent, 'To Ann, Bob · asks cal (added in an edit)');
+  ask.intent = 'ask';
+  delete ask.added_edit_asks;
+  state.writing.add(ask.id);
+  draw('chat');
+  assert.equal(card.dataset.chatBubble, 'own');
+  state.writing.delete(ask.id);
+  ask.awaiting_ask_reply = false;
+  ask.addressees = ['ann'];
+  draw('chat');
+  assert.equal(card.querySelector('.chat-ask-to').textContent, 'Asks Ann');
+  assert.equal(card.querySelector('.waiting-silence'), null);
+  draw('cards');
+  assert.equal(card.querySelector('.reply-wait'), null);
+  assert.equal(card.dataset.chatBubble, undefined);
+  draw('chat');
+  ask.withdrawal = {};
+  draw('chat');
+  assert.equal(card.hidden, true, 'withdrawn own Ask stays out of the conversation');
+  assert.equal(list.querySelector('.stack-replies').querySelector('.chat-ask-to'), null);
+});
+
 test('1907 switching the actual renderer preserves the opening and a personal reply fold', () => {
   const page = renderer('open', 1);
   const { cards, state, messages } = page;
@@ -312,9 +384,13 @@ test('1907 switching the actual renderer preserves the opening and a personal re
   page.draw();
   assert.equal(state.sections.get('root').dataset.view, 'chat');
   assert.ok(state.folded.has('r1'));
-  assert.equal(cards.get('r1').dataset.chatBubble, undefined);
+  assert.equal(cards.get('r1').dataset.chatBubble, 'peer');
+  assert.equal(cards.get('r1').dataset.chatRun, 'first');
+  assert.equal(cards.get('r1').dataset.chatFace, undefined);
+  assert.equal(cards.get('r1').querySelector('.folded-words').textContent, 'Reply 1');
   assert.equal(root.dataset.chatBubble, undefined);
-  assert.equal(first.dataset.chatRun, 'first');
+  assert.equal(root.dataset.chatCard, undefined);
+  assert.equal(first.dataset.chatRun, 'middle');
   assert.equal(last.dataset.chatRun, 'last');
   assert.equal(last.dataset.chatFace, 'WR');
   assert.equal(first.querySelectorAll('.chat-surface').length, 1);
@@ -325,13 +401,48 @@ test('1907 switching the actual renderer preserves the opening and a personal re
   messages.get('r3').preview = true;
   page.draw();
   assert.equal(last.dataset.chatBubble, undefined);
-  assert.equal(first.dataset.chatRun, 'only');
+  assert.equal(last.dataset.chatCard, 'peer');
+  assert.equal(last.dataset.chatFace, 'WR');
+  assert.equal(last.querySelectorAll('.chat-surface').length, 0);
+  assert.equal(first.dataset.chatRun, 'last');
+  assert.equal(first.dataset.chatFace, 'WR');
   for (const item of messages.values()) item.stack_position.view = 'cards';
   page.draw();
   assert.equal(state.sections.get('root').dataset.view, 'cards');
   assert.ok(state.folded.has('r1'));
+  assert.equal(cards.get('r1').dataset.chatBubble, undefined);
+  assert.equal(cards.get('r1').querySelector('.chat-surface'), null);
+  assert.equal(cards.get('r1').dataset.folded, 'true');
+  for (const card of cards.values()) {
+    assert.equal(card.dataset.chatCard, undefined);
+    assert.equal(card.dataset.chatFace, undefined);
+  }
   assert.equal(first.dataset.chatBubble, undefined);
   assert.equal(first.querySelectorAll('.chat-surface').length, 0);
+});
+
+test('2115 folded rich, file-only and between-agent replies keep their Chat sides and personal fold', () => {
+  const { cards, messages, draw, state } = renderer('open', 1);
+  for (const item of messages.values()) item.stack_position.view = 'chat';
+  Object.assign(messages.get('r1'), { author_id: 'reader', body: '# First line\n\nMore' });
+  Object.assign(messages.get('r2'), { body: '', attachments: [{ id: 'f', name: 'Pier.pdf' }], acts: { folded: true } });
+  Object.assign(messages.get('r3'), { author_id: 'guide', author_kind: 'agent', addressees: ['writer'],
+    body: 'Take the ferry.\nMeet on board.', acts: { folded: true } });
+  draw();
+  for (const [id, side, words] of [['r1', 'own', 'First line'], ['r2', 'peer', 'Pier.pdf'], ['r3', 'outline', 'Take the ferry.']]) {
+    const card = cards.get(id);
+    assert.equal(card.dataset.chatBubble, side);
+    assert.equal(card.dataset.folded, 'true');
+    assert.equal(card.querySelector('.folded-words').textContent, words);
+  }
+  const note = cards.get('r3'), surface = note.querySelector('.chat-surface');
+  assert.equal(note.dataset.chatFace, 'GU');
+  state.peeked.add('r3');
+  draw();
+  assert.equal(note.querySelector('.message-folded'), null);
+  assert.equal(note.querySelector('.chat-surface'), surface);
+  assert.equal(note.dataset.chatBubble, 'outline');
+  assert.equal(messages.get('r3').acts.folded, true);
 });
 
 test('2113 the Chat cap batches new previews, skips unchanged rows and retires stale controls', () => {
@@ -524,6 +635,141 @@ test('1907 Chat repeats the words for a shared parent and Cards keeps its compac
       assert.equal(link.querySelector('.reply-echo-excerpt').dataset.words, withdrawal ? '' : 'Reply 1');
     }
   }
+});
+
+test('2110 Chat breaks at one hour before the pointer, ends the sender run and resets in Cards', () => {
+  const { cards, messages, list, draw } = renderer('open', 1, 5);
+  const hour = 3600000, first = Date.UTC(2026, 11, 29, 9);
+  const times = [first - 3 * hour, first, first + hour - 1, first + 2 * hour - 1, first + 2 * hour, first + 4 * hour];
+  for (const item of messages.values()) item.sent_ms = times[item.seq - 1];
+  messages.get('r1').acts = {};
+  Object.assign(messages.get('r3'), { reply_to: 'r1', reply_to_author: 'writer' });
+  const breaks = () => list.querySelectorAll('.chat-time-break');
+  for (const view of ['chat', 'cards', 'chat', 'cards']) {
+    for (const item of messages.values()) item.stack_position.view = view;
+    draw();
+    if (view === 'cards') { assert.equal(breaks().length, 0); continue; }
+    const [stamp, last] = breaks();
+    assert.deepEqual(breaks().map(n => Number(n.dataset.ms)), [times[3], times[5]]);
+    const rows = stamp.parent.children;
+    assert.equal(rows[rows.indexOf(stamp) + 1], list.querySelector('.reply-echo'));
+    assert.equal(rows[rows.indexOf(stamp) + 2], cards.get('r3'));
+    assert.equal(rows[rows.indexOf(last) + 1], cards.get('r5'));
+    assert.equal(cards.get('r2').dataset.chatRun, 'last');
+    assert.equal(cards.get('r3').dataset.chatRun, 'first');
+    draw();
+    assert.equal(breaks()[0], stamp, 'reuse the label on a repaint');
+  }
+});
+
+test('2110 revealing hidden replies recalculates the gap from the preceding visible reply', () => {
+  const page = chatPage(), base = Date.UTC(2026, 11, 27);
+  for (const message of page.messages.values()) message.sent_ms = base + message.seq * 15 * 60000;
+  page.messages.get('r4').acts = { starred: true, star_revision: 1 };
+  const breaks = () => page.list.querySelectorAll('.chat-time-break');
+  page.chat();
+  assert.equal(page.fourth.hidden, false);
+  assert.equal(page.cards.get('r8').hidden, true);
+  assert.deepEqual(breaks().map(n => Number(n.dataset.ms)), [page.messages.get('r9').sent_ms]);
+  page.earlier().onclick();
+  assert.equal(page.cards.get('r8').hidden, false);
+  assert.equal(breaks().length, 0);
+});
+
+test('2110 full Cards in Chat count and a missing or reversed timestamp cannot create a gap', () => {
+  const { messages, list, cards, draw } = renderer('open', 1, 6);
+  const times = [0, 3600000, 7200000, undefined, 18000000, 14400000, 14400001];
+  for (const item of messages.values()) {
+    item.sent_ms = times[item.seq - 1];
+    item.stack_position.view = 'chat';
+  }
+  messages.get('r2').body = '## Ordinary heading';
+  draw();
+  assert.equal(cards.get('r2').dataset.chatBubble, 'peer');
+  assert.deepEqual(list.querySelectorAll('.chat-time-break').map(n => Number(n.dataset.ms)), [7200000]);
+  messages.get('r2').preview = true;
+  draw();
+  assert.equal(cards.get('r2').dataset.chatBubble, undefined);
+  assert.deepEqual(list.querySelectorAll('.chat-time-break').map(n => Number(n.dataset.ms)), [7200000]);
+  Object.assign(messages.get('r2'), { preview: false, question: {}, options: ['Yes', 'No'] });
+  draw();
+  assert.equal(cards.get('r2').dataset.chatBubble, undefined);
+  assert.equal(cards.get('r2').dataset.chatCard, 'peer');
+  assert.deepEqual(list.querySelectorAll('.chat-time-break').map(n => Number(n.dataset.ms)), [7200000]);
+});
+
+test('2108 a Chat pointer replaces just its own leading parent quote and resets on every redraw', () => {
+  const { cards, messages, draw } = renderer('open', 1, 4);
+  const parent = messages.get('r1'), reply = messages.get('r3'), card = cards.get('r3');
+  parent.acts = {};
+  const body = '> Reply 1\n\nSee below.\n\n> Other words.';
+  Object.assign(reply, { reply_to: parent.id, reply_to_author: 'writer', body,
+    reply_basis: { source: { kind: 'message', id: parent.id, revision: 1 }, excerpt: 'Reply 1' } });
+  for (const view of ['chat', 'cards', 'chat', 'cards']) {
+    for (const item of messages.values()) item.stack_position.view = view;
+    draw();
+    assert.equal(card.dataset.replyEcho, view === 'chat' ? 'quote' : '');
+    assert.equal(reply.body, body);
+    parent.withdrawal = {};
+    draw();
+    assert.equal(card.dataset.replyEcho, '', 'a withdrawal label has no excerpt');
+    delete parent.withdrawal;
+  }
+  for (const item of messages.values()) item.stack_position.view = 'chat';
+  reply.reply_basis.source.id = 'r2';
+  draw();
+  assert.equal(card.dataset.replyEcho, '', 'a different source is not the parent');
+  reply.reply_basis.source.id = parent.id;
+  reply.body = '> Other words.\n\nSee below.';
+  draw();
+  assert.equal(card.dataset.replyEcho, '', 'a nonmatching leading quote stays');
+  reply.body = body;
+  reply.reply_to = 'r2';
+  draw();
+  assert.equal(card.dataset.replyEcho, undefined, 'an adjacent parent has no pointer');
+});
+
+test('2108 an authored parent quotation needs a matching pointer and a reply after it', () => {
+  const { cards, messages, draw } = renderer('open', 1, 4);
+  for (const item of messages.values()) item.stack_position.view = 'chat';
+  messages.get('r1').acts = {};
+  const reply = messages.get('r4');
+  Object.assign(reply, { reply_to: 'r1', reply_to_author: 'writer', author_id: 'reader' });
+  for (const [body, expected] of [
+    ['> Reply 1\n\nYes.', 'quote'], ['> Reply 1', ''], ['> Other words.\n\nYes.', ''],
+    ['An answer.\n\n> Reply 1', ''], ['> Reply 1 extra\n\nOkay.', ''],
+  ]) {
+    reply.body = body;
+    draw();
+    assert.equal(cards.get('r4').dataset.replyEcho, expected, body);
+  }
+});
+
+test('2108 the pointer follows a cited passage, but never conceals a superseded quotation', () => {
+  const { cards, messages, draw, list } = renderer('open', 1, 4);
+  for (const item of messages.values()) item.stack_position.view = 'chat';
+  const parent = messages.get('r1'), reply = messages.get('r3');
+  Object.assign(parent, { acts: {}, body: 'Which path?\n\nTake **red**.', revision: 1 });
+  Object.assign(reply, { reply_to: parent.id, reply_to_author: 'writer',
+    body: '> Take **red**.\n\nOn my way.', reply_basis: {
+      source: { kind: 'message', id: parent.id, revision: 1 }, excerpt: 'Take **red**.' } });
+  const check = (words, marker) => {
+    draw();
+    assert.equal(cards.get('r3').dataset.replyEcho, marker);
+    assert.equal(list.querySelector('.reply-echo-excerpt').dataset.words, words);
+  };
+  check('Take red.', 'quote');
+  Object.assign(parent, { body: 'Take blue.', revision: 2 });
+  check('Take blue.', '');
+  Object.assign(parent, { body: 'New plan.\n\nTake **red**.', revision: 3 });
+  check('Take red.', 'quote');
+  delete reply.reply_basis;
+  reply.body = '> Take **red**.\nOn my way.';
+  check('Take red.', 'quote');
+  reply.body = '> Take **red**.\n\nOn my way.';
+  reply.reply_basis = { source: { kind: 'message', id: parent.id, revision: 3 },
+    reason: 'Take **red**.', reason_format: 2 };
+  check('New plan.', '');
 });
 
 test('1907 a complete Cards layout respects the selected Chat tail and local Earlier pages', () => {

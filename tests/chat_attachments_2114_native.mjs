@@ -136,7 +136,7 @@ async function scene({ url, ids }, width, look, colorScheme) {
       const row = card(name);
       await row.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
       if (name !== 'files') {
-        await row.locator('.card-images img.image-thumb').evaluate(image => image.decode());
+        await row.locator('.card-images img.image-thumb[src]').evaluate(image => image.decode());
         if (['own', 'peer', 'picture'].includes(name)) await row.locator('.card-image[data-picture-loaded]').waitFor();
       }
       await settle();
