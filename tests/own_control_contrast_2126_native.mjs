@@ -34,12 +34,15 @@ async function seed({ origin, actor, agent }, topic_id, view) {
 }
 
 // WebKit can leave the last touch target hovered across a layout switch.
-// Hit-test the gutter so the neutral tap cannot press a message or a tool.
+// Stay at the outer edge of the 16px gutter. Chromium can redirect a tap
+// at x=8 to the nearby stack header, folding the replies being measured.
 async function clearTouch(page) {
   const point = await page.evaluate(() => {
     const y = Math.floor(innerHeight / 2);
-    for (const x of [8, innerWidth - 8, 2, innerWidth - 2]) {
-      if (document.elementFromPoint(x, y)?.matches('html, body, #main, #messages')) return { x, y };
+    for (const x of [1, innerWidth - 1]) {
+      const inset = x === 1 ? 13 : innerWidth - 13;
+      if ([x, inset].every(i => document.elementFromPoint(i, y)?.matches('html, body, #main, #messages')))
+        return { x, y };
     }
   });
   assert.ok(point, 'no empty gutter for a neutral tap');
