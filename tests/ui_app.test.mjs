@@ -1338,12 +1338,26 @@ test('without admission capability cleanup stalled transport aborts after budget
   let aborted = false, sourceReads = 0, rescued = false;
   f.registry.runtime.readTimeoutMs = 100;
   f.transport.bootstrap = async options => {
-    const answer = await bootstrap(options); entered.resolve();
-    if (!options?.signal) return answer; // baseline reports the missing abort below rather than hanging its fixture
-    return new Promise((resolve, reject) => {
-      const rescue = setTimeout(() => { rescued = true; resolve(answer); }, 250);
-      options.signal.addEventListener('abort', () => { clearTimeout(rescue); aborted = true; reject(Error('fixture response aborted')); }, { once: true });
-    });
+    // Cleanup's budget is already running. Start the foreground drain and
+    // observe abort at transport entry, even if HTTP takes the whole budget.
+    entered.resolve();
+    const signal = options?.signal;
+    if (!signal) return bootstrap(options); // the missing abort must still fail below
+    const stalled = deferred();
+    const abort = () => { aborted = true; stalled.resolve(); };
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+    let rescue;
+    try {
+      const answer = await bootstrap(options);
+      rescue = setTimeout(() => { rescued = true; stalled.resolve(); }, 250);
+      await stalled.promise;
+      if (aborted) throw Error('fixture response aborted');
+      return answer;
+    } finally {
+      clearTimeout(rescue);
+      signal.removeEventListener('abort', abort);
+    }
   };
   f.transport.view = (...args) => { if (args[0] === 'source') ++sourceReads; return f.read(...args); };
   const cleaning = f.registry.cleanup.own(f.session); await entered.promise;
