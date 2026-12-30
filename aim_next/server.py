@@ -1230,7 +1230,7 @@ class Handler(BaseHTTPRequestHandler):
         packed = self.server.build.gzip_asset(name, query)
         encoded = packed is not None and web_build.accepts_gzip(self.headers.get_all("Accept-Encoding", []))
         self._send(200, packed if encoded else body, mimetypes.guess_type(name)[0] or "application/octet-stream",
-                   static=True, immutable=name.startswith(web_build.PREFIX + self.server.build.stamp + '/'),
+                   static=True, immutable=self.server.build.immutable(name),
                    gzip_variant=packed is not None, encoded=encoded)
 
     def _live_handshake(self):
@@ -1655,6 +1655,9 @@ class PeopleHandler(Handler):
             return self._public_file(path, page_bearer=bearer(self.server.people_bearer_key, person.session_id))
         if path == '/setup':
             return self._auth_page('passkey-setup')
+        # Unknown content URLs are public asset misses, even without a session.
+        if path.startswith(web_build.CONTENT_PREFIX):
+            return self._public_file(path)
         name = self.server.build.asset_name(path, urlsplit(self.path).query)
         if name is not None and Path(name).suffix in web_build.PUBLIC:
             return self._public_file(path)

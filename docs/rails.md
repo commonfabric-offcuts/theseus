@@ -1003,6 +1003,12 @@ move to another build is a load.
   whole, below: an inline script after a stylesheet would hold the page's
   parsing until the stylesheet came. The page's Content-Security-Policy allows
   those two inline scripts by their hashes.
+- The server also accepts `/c/<stem>.<hash>.mjs` and `.js` paths, preserving
+  subdirectories. The hash is the first 12 hex digits of SHA-256 over the
+  current build’s uncompressed module bytes, including any startup archive
+  replacements and chunks. Both listeners serve the same immutable bytes
+  and gzip variants as the stamped path. Unknown or unhashed paths under
+  `/c/` return 404. The page still uses stamped URLs.
 - An address under another build is refused (404), and so is a module asked
   for with a query outside a build: the run of a page opened before builds
   were stamped. A module asked for plainly outside a build is still the file
