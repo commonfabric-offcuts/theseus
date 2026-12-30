@@ -54,7 +54,16 @@ async function traceDossiers(page, act) {
 // stopped. A draft is opened on Knowledge and stays open back on the Feed.
 async function checkDraftSplit(page) {
   const rail = page.locator('#things');
+  const layout = page.locator('.workspace-layout');
+  async function checkSurface(docked) {
+    assert.equal(await rail.isVisible(), !docked, 'the draft replaces the rail only while docked');
+    // At 1279px the rail is visible even if a stale dock flag still hides
+    // the background joining it to the Feed. Check the painted rule too.
+    const joined = await layout.evaluate(node => getComputedStyle(node, '::before').content !== 'none');
+    assert.equal(joined, !docked, 'the Feed joins the rail whenever the draft leaves the split');
+  }
   await rail.waitFor();
+  await checkSurface(false);
   await page.getByRole('tab', { name: /^Knowledge/ }).click();
   await page.locator('#topic-knowledge .knowledge-add').click();
   await page.getByRole('menuitem', { name: 'New page', exact: true }).click();
@@ -66,11 +75,11 @@ async function checkDraftSplit(page) {
     await page.setViewportSize({ width, height: 900 });
     const docked = width === 1280;
     await page.locator('.notebook-draft-sheet[open]' + (docked ? '.notebook-docked' : ':modal')).waitFor();
-    assert.equal(await rail.isVisible(), !docked, 'the draft replaces the rail only while docked');
+    await checkSurface(docked);
   }
   await draft.getByRole('button', { name: 'Close, keeping your writing' }).click();
   await draft.waitFor({ state: 'detached' });
-  await rail.waitFor();
+  await checkSurface(false);
 }
 
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -104,6 +113,7 @@ try {
     const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce',
       isMobile: width === 390, hasTouch: width === 390 });
     page.on('pageerror', error => pageErrors.push(error.message));
+    if (width === 1280) await page.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
     await page.goto(origin + '/?topic=' + topic);
     await page.locator('body[data-ready=true]').waitFor();
     const stacks = page.locator('#messages > .reply-stack[data-stack]');
