@@ -40,6 +40,9 @@ async function stored(page, action, label, expected = null) {
   assert.ok(saved, label + ' stored');
   assert.deepEqual(saved.startup, posted.startup);
   assert.equal(saved.opening, 'cold');
+  // Recording the first paint does not finish the document's other reads.
+  // Drain them before the next reload, tab close or fixture server stop.
+  await page.waitForLoadState('networkidle');
   const graph = await page.evaluate(pageGraph);
   assert.equal(graph.build, saved.build);
   const raw = await page.evaluate(({ imports }) => {
