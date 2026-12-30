@@ -727,3 +727,28 @@ test('1989 an ordinary Notebook command still owns a global check without a writ
   assert.equal(host.children.length, 1);
   assert.equal(api.commandChecks.pending.get(edit.operation_id).button.textContent, 'Check again');
 });
+
+test('1877 the journaled edit checks its receipt beside an unrelated notice without sending twice', async () => {
+  const edit = request('message.edit'), other = request('message.star', 'other');
+  const { api, host, calls } = fixture(data => data.kind ? missing() : response(unknown(edit)));
+  const line = api.commandChecks.waiting(other).line;
+  host.append = () => assert.fail('the editor already owns recovery');
+  await assert.rejects(api.command(edit, { messageEditSave: true }), error => error.checkedUnknown === true);
+  assert.deepEqual(calls, [edit, { name: 'operation', args: { operation_id: edit.operation_id } }]);
+  assert.deepEqual([...api.commandChecks.pending.keys()], ['other']);
+  assert.deepEqual(host.children, [line]);
+});
+
+test('1877 the edit writer receives a recovered receipt and ordinary edits retain their global check', async () => {
+  const edit = request('message.edit'), answer = receipt(edit);
+  const { api, host, calls } = fixture(data => data.kind ? missing() : response(answer));
+  assert.deepEqual(await api.command(edit, { messageEditSave: true }), answer);
+  assert.deepEqual(calls, [edit, { name: 'operation', args: { operation_id: edit.operation_id } }]);
+  assert.equal(host.children.length, 0);
+  assert.equal(api.commandChecks.pending.size, 0);
+  const ordinary = request('message.edit', 'ordinary');
+  const f = fixture(data => data.kind ? missing() : response(unknown(ordinary)));
+  await assert.rejects(f.api.command(ordinary), error => error.checking);
+  assert.equal(f.host.children.length, 1);
+  assert.equal(f.api.commandChecks.pending.get(ordinary.operation_id).button.textContent, 'Check again');
+});

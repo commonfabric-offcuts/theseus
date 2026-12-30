@@ -16,7 +16,12 @@ test('what counts as naming the reader', () => {
   assert.equal(staysForReader(tell(), viewer), true);
   assert.equal(staysForReader(msg('a1', 2, 'agent-a', []), viewer), false, 'no addressees: a message to everyone');
   assert.equal(staysForReader(msg('a1', 2, 'agent-a', ['agent-b']), viewer), false);
-  assert.equal(staysForReader(msg('a1', 2, viewer, [viewer]), viewer), false, 'the reader\'s own message');
+  assert.equal(staysForReader(msg('a1', 2, viewer, [viewer]), viewer), true, 'own reply');
+  assert.equal(staysForReader(msg('a1', 2, viewer, null), viewer), true, 'no recipient needed for own reply');
+  assert.equal(staysForReader(msg('head', 1, viewer, [viewer], { reply_to: null }), viewer), false, 'own root');
+  for (const extra of [{ acts: { folded: true } }, { withdrawal: {} }, { removal: {} }, { withheld: true }]) {
+    assert.equal(staysForReader(msg('a1', 2, viewer, [], extra), viewer), false);
+  }
   assert.equal(staysForReader(tell({ acts: { folded: true } }), viewer), false, 'the reader folded it');
   assert.equal(staysForReader(tell({ acts: { starred: true } }), viewer), true, 'a star is not a fold');
   for (const gone of ['withdrawal', 'removal', 'withheld']) assert.equal(staysForReader(tell({ [gone]: true }), viewer), false, gone);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bubbleReply, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
+import { bubbleReply, chatParentQuote, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
 import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier } from '../web/dossier-fill.mjs';
 import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault, readingSettings, receiveDefault, settingsRequest } from '../web/dossier-settings.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
@@ -12,13 +12,15 @@ test('1907 classify by the current words and content, never by pixel width', () 
   const item = { author_id: 'me', body: '🟢'.repeat(600) };
   assert.ok(bubbleReply(item, 'me'));
   item.body += 'x';
-  assert.equal(bubbleReply(item, 'me'), false);
+  assert.ok(bubbleReply(item, 'me'));
+  assert.equal(bubbleReply(item), false);
   assert.ok(bubbleReply(item, 'other'));
   item.body = '> **quoted**\n\nA [link](https://example.com) and a word.';
   assert.ok(bubbleReply(item, 'me'));
   for (const body of ['# Title', '- bullet\n- another', '1. numbered\n2. list', '> - nested',
     '~~~js\nlet a\n~~~', '| Key | Value |\n| --- | --- |\n| a | 1 |', 'Long text '.repeat(200)]) {
-    assert.equal(bubbleReply({ ...item, body }, 'me'), false, body);
+    assert.equal(bubbleReply({ ...item, body }, 'me'), true, body);
+    assert.equal(bubbleReply({ ...item, body }), false, body);
     assert.equal(bubbleReply({ ...item, body }, 'other'), true, body);
   }
   for (const extra of [{ attachments: [{}] }, { record: {} }, { record_card: true }, { design: {} },
@@ -26,6 +28,33 @@ test('1907 classify by the current words and content, never by pixel width', () 
     { removal: {} }, { withheld: true }])
     assert.equal(bubbleReply({ ...item, ...extra }, 'other'), false);
   assert.equal(bubbleReply(Object.assign(item, { attachments: [{}] })), false);
+});
+
+test('2113 rich bubbles do not need a cached quote, and edits recheck the cited words', () => {
+  const item = { author_id: 'peer', body: '# Title' }, parent = { body: 'Before and after' };
+  for (const body of ['# Title', 'x'.repeat(601), 'x'.repeat(1201)]) {
+    item.body = body;
+    assert.ok(bubbleReply(item, 'me'));
+    assert.equal(chatParentQuote(item, parent), null);
+  }
+  item.body = '> Before\n\nMy reply';
+  assert.equal(chatParentQuote(item, parent), 'Before');
+  item.body = '> Before\n\n# Heading';
+  assert.equal(chatParentQuote(item, parent), null);
+  item.body = '> Unrelated\n\nMy reply';
+  assert.equal(chatParentQuote(item, parent), null);
+});
+
+test('2112 own replies keep rich content, files and questions without exposing unavailable messages', () => {
+  const mine = { author_id: 'me', body: '# Heading' };
+  for (const extra of [{}, { body: 'x'.repeat(3000) }, { preview: true },
+    { attachments: [{}], body: '' }, { intent: 'ask', question: {}, options: ['Yes'] }]) {
+    assert.ok(bubbleReply({ ...mine, ...extra }, 'me'));
+  }
+  for (const extra of [{ record: {} }, { record_card: {} }, { removal: {} }, { withdrawal: {} }, { withheld: true }])
+    assert.equal(bubbleReply({ ...mine, ...extra }, 'me'), false);
+  for (const viewer of ['someone', undefined])
+    assert.equal(bubbleReply({ ...mine, question: {} }, viewer), false);
 });
 
 test('1907 addresses, quoted parent and viewer decide the side independently of the speaker run', () => {
@@ -60,6 +89,32 @@ test('1907 keeping an editor open preserves the outgoing bubble and source on re
   assert.equal(card.dataset.chatBubble, undefined);
 });
 
+test('a pending edit splits and rejoins Chat runs without changing the saved source', () => {
+  const item = { id: 'own', author_id: 'me', body: 'Meet at ten.' };
+  let preview;
+  const state = { viewer: 'me', recordRows: new Set(), earlierRows: new Set(), folded: new Set(),
+    writing: new Set(['own']), on: { editPreview: id => id === 'own' && preview } };
+  const context = { state, messages: new Map([['own', item]]), nameOf: id => id };
+  const card = { dataset: { id: 'own' }, ownerDocument: { createElement: () => ({ setAttribute() {}, remove() {} }) },
+    append(child) { child.parentElement = this; } };
+  const expect = (edit, side) => {
+    preview = edit;
+    paintChatReplies([card], context, true);
+    assert.equal(card.dataset.chatBubble, side);
+  };
+  expect(null, 'own');
+  expect({ body: '- Bring lunch.' }, 'own');
+  expect({ body: 'Meet at noon.', attachments: [{}] }, 'own');
+  assert.equal(item.body, 'Meet at ten.');
+  expect(null, 'own');
+  item.body = '- Bring lunch.';
+  expect({ body: 'Meet at noon.' }, 'own');
+  assert.equal(item.body, '- Bring lunch.');
+  expect(null, 'own');
+  item.withheld = true;
+  expect({ body: 'Meet at noon.' }, undefined);
+});
+
 test('2097 a handoff starts a new byline without changing whose side the reply is on', () => {
   const direct = { author_id: 'me' };
   const a = { ...direct, writer_id: 'guide' }, b = { ...direct, writer_id: 'navigator' };
@@ -88,6 +143,42 @@ test('2097 only other speakers keep a face when a reused Chat row changes sides'
   state.viewer = 'someone';
   paintChatReplies([card], context, true);
   assert.equal(card.dataset.chatFace, 'ME');
+});
+
+test('2111 structured replies keep their card, take the owner’s side and clear stale Chat decoration', () => {
+  const item = { id: 'r', author_id: 'peer', body: 'Our agenda', attachments: [{}] };
+  const state = { viewer: 'me', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set() };
+  const context = { state, messages: new Map([[item.id, item]]), nameOf: () => 'Mira Ellis' };
+  const card = { dataset: { id: item.id },
+    ownerDocument: { createElement: () => ({ setAttribute() {}, remove() { delete card.surface; } }) },
+    append(child) { child.parentElement = this; this.surface = child; } };
+  function check(expected, active = true) {
+    paintChatReplies([card], context, active);
+    assert.deepEqual(card.dataset, { id: item.id, ...expected });
+    assert.equal(Boolean(card.surface), Boolean(expected.chatBubble));
+  }
+  const peer = { chatCard: 'peer', chatFace: 'ME' };
+  check(peer);
+  item.attachments = [];
+  check({ chatBubble: 'peer', chatRun: 'only', chatFace: 'ME' });
+  item.body = 'x'.repeat(601);
+  check({ chatBubble: 'peer', chatRun: 'only', chatFace: 'ME' });
+  item.preview = true;
+  check(peer);
+  state.viewer = 'peer';
+  item.writer_id = 'delegate';
+  check({ chatBubble: 'own', chatRun: 'only' });
+  check({}, false);
+  state.viewer = 'me';
+  for (const rows of [state.recordRows, state.earlierRows]) {
+    check(peer);
+    rows.add(item.id);
+    check({});
+    rows.clear();
+  }
+  check(peer);
+  card.hidden = true;
+  check({});
 });
 
 test('1907 six kinds of changes match a fresh walk after every paint and do no redundant writes', () => {
@@ -134,7 +225,12 @@ test('1907 six kinds of changes match a fresh walk after every paint and do no r
     if (open) for (const row of rows) {
       const item = messages.get(row.dataset.id);
       if (state.only && !item.fresh) continue;
-      if (state.folded.has(item.id) || (item.author_id === state.viewer && item.body !== 'hello')) { flush(); continue; }
+      if (state.folded.has(item.id)) {
+        flush();
+        expected.set(item.id, item.author_id === state.viewer ? { chatCard: 'own' } :
+          { chatCard: 'peer', chatFace: item.author_id.slice(0, 2).toUpperCase() });
+        continue;
+      }
       if (group.length && group[0].author_id !== item.author_id) flush();
       group.push(item);
     }
@@ -499,9 +595,11 @@ test('1907 menu switches one dossier and a late fold receipt cannot reset its vi
   const requests = [];
   for (const view of ['cards', 'chat']) {
     const { first, last } = stackMenuItems({ head: true, view }, (...args) => requests.push(args));
-    const choice = [...first, ...last].find(row => row.key === 'dossier-view');
-    assert.equal(choice.dossierView, view === 'cards' ? 'chat' : 'cards');
-    choice.act();
+    const choices = [...first, ...last].filter(row => row.dossierView);
+    assert.deepEqual(choices.map(row => [row.dossierView, row.checked]), [
+      ['cards', view === 'cards'], ['chat', view === 'chat'],
+    ]);
+    for (const choice of choices) choice.act();
   }
   assert.deepEqual(requests, [['dossier-view', 'chat'], ['dossier-view', 'cards']]);
   const known = { level: 'open', view: 'chat', level_revision: 5 };

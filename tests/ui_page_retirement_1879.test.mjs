@@ -14,14 +14,14 @@ function section(first, next) {
 }
 
 test('the page runs all 41 retirement steps plus cleanup of the outgoing feed pictures', () => {
-  const calls = [], ports = { messageEdit: {} };
+  const reply = {}, calls = [], ports = { isolatedChatReply: reply, messageEdit: {} };
   const expected = [
-    'personPage.dispose', 'document.body.removeAttribute', 'topicPins.dispose', 'stopForYouActivation',
+    'finishIsolatedChatReply', 'personPage.dispose', 'document.body.removeAttribute', 'topicPins.dispose', 'stopForYouActivation',
     'forYouWindow.dispose', 'closeTopicKnowledge', 'wikiFiling.close', 'dossierLift.close', 'desktopTopicBar.dispose',
     'participantsPanel.clearTopicUndo', 'stopImageUpdates', 'imageWindows.dispose', 'closeWindowAgentCard',
     'closeTopicAgents', 'teamRefresh.dispose', 'stopPeopleAdminSessionCheck', 'peopleAdminPage.leave',
     'dossierTags.close', 'actionTimings.dispose', 'anchorWatch.stop', 'roomy', 'clearPendingSends',
-    'desktopJump.dispose', 'clearConnectionRows', 'leaveEdit', 'dropCardDocuments', 'retireFeedPictures', 'olderFeed.dispose', 'openDossiers.dispose',
+    'desktopJump.dispose', 'clearConnectionRows', 'leaveEdit', 'dropCardDocuments', 'retireFeedPictures', 'olderFeed.dispose', 'railSetting.dispose', 'openDossiers.dispose',
     'singleDossier.wheelhouse.clear', 'mentionNotices.dispose', 'notebookWindows.dispose', 'notebookSheet.retire',
     'outcomeColorPicker.dispose', 'conversationMenu.close', 'outcomeTitle.dispose', 'outcomeReferences.dispose',
     'outcomeWheelhouse.clear', 'outcomePageLayout.dispose', 'outcomePencil.dispose', 'paragraphSwitch.dispose',
@@ -45,7 +45,7 @@ test('the page runs all 41 retirement steps plus cleanup of the outgoing feed pi
   };
   const state = run(...Object.values(ports))(ids);
   assert.deepEqual(calls.map(call => call.name), expected);
-  assert.equal(calls.length, 42); // The original 41 calls plus the Reading controls.
+  assert.deepEqual(calls[0].args, [reply, false], 'retirement cannot restore an outgoing reading position');
   assert.equal(calls.find(call => call.name === 'retireFeedPictures').args[0], ids);
   assert.equal(state.retired, ids);
   assert.equal(state.roomy, null);
