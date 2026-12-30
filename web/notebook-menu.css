@@ -19,7 +19,7 @@
 .notebook-start-line{padding:.5rem;border:1px solid var(--line);border-radius:.4rem;background:var(--panel);color:var(--ink)}
 .notebook-start-line input{width:100%;box-sizing:border-box}.notebook-start-line button{min-height:2rem}
 @media(pointer:coarse){.notebook-palette .notebook-menu-marks>button,.notebook-palette .notebook-menu-view>button,.notebook-palette .notebook-menu-start>button,.notebook-palette .notebook-menu-keys>button,.notebook-palette>button{min-width:44px;min-height:44px}}
-@media(max-width:760px){.message-menu-list.notebook-palette.menu-sheet{width:calc(100% - 16px);max-height:calc(100dvh - 24px)}.notebook-palette .notebook-menu-marks>button{width:44px;min-height:44px}}
+@media(max-width:760px){.message-menu-list.notebook-palette.menu-sheet{width:calc(100% - 16px)}.notebook-palette .notebook-menu-marks>button{width:44px;min-height:44px}}
 
 
 /* Notebook page menus use the same material as their sheet. */

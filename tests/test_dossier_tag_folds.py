@@ -21,6 +21,15 @@ class DossierTagFoldsTest(ReaderCase):
         return self.committed(self.command("stack.tag", {"name": name, "applied": True},
                                            {"message_id": root}, {"tag_revision": 0}))
 
+    def test_tagged_title_ignores_the_readers_own_withdrawn_opening(self):
+        root = self.committed(self.command("message.post", {"body": "Is the track open?", "intent": "ask",
+                                                             "addressees": ["agent-a"]}, {"topic_id": "t1"}))["message_id"]
+        self.committed(self.command("message.post", {"body": "Saturday hours", "reply_to": root}, {"topic_id": "t1"}))
+        self.tag(root, "Schedule")
+        self.committed(self.command("message.withdraw", target={"message_id": root}))
+        row, = self.read("dossier_tagged", name="Schedule")["items"]
+        self.assertEqual((row["message_id"], row["title"], row["excerpt"]), (root, "Dossier", ""))
+
     def test_archive_heads_and_more_keep_one_bounded_personal_order(self):
         roots = [self.opening["id"], self.post("The second dossier")]
         with patch("aim_next.dossier_tags._now_ms", side_effect=range(100, 131)):

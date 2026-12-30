@@ -1,7 +1,7 @@
 import { dossierExchangeRows } from './dossier-exchange-rows.mjs';
 import { animateRecordFolds, captureRecordFolds, recordFoldAnchor, recordToggle } from './fold-motion.mjs';
 import { holdInteraction, interactionTarget } from './interaction-anchor.mjs';
-import { foldReadOnArrival } from './stack-order.mjs';
+import { foldReadOnArrival, staysForReader } from './stack-order.mjs';
 
 function placeRows(host, rows, fixed) {
   const movable = fixed ? rows.filter(row => !fixed.has(row)) : rows;
@@ -109,6 +109,11 @@ export class DossierWindowRecord {
     this.reading();
   }
 
+  keepsAddressed(item) {
+    // Only incoming messages naming the reader change the window's selection.
+    return item.author_id !== this.viewer && staysForReader(item, this.viewer);
+  }
+
   paint(rows, arrivals) {
     this.rows = rows;
     const cards = rows.filter(({ entry }) => entry.hasAttribute('data-floating-entry'));
@@ -132,6 +137,8 @@ export class DossierWindowRecord {
     });
     this.ids = new Set(items.filter(item => {
       if (!this.record.hidden && prior.has(item.id) && held(item)) return true;
+      // Apply to the initial read set, loaded history and every arrival.
+      if (this.keepsAddressed(item)) return false;
       return (this.earlier(item) || (next ?? prior).has(item.id) && !this.unread(item)) && !held(item);
     }).map(item => item.id));
     const folding = new Set([...this.ids].filter(id => !prior.has(id)));

@@ -907,6 +907,23 @@ is waiting on you. While visible it includes the topic's other waits and
 unread answers in the count. The rail still opens the full list, including
 Checking, due comment deadlines, action results and future entries.
 
+For you and the phone sheet put hand-written Asks first. **From schedules**
+follows them, before Answers and Coming up. Its count includes waiting
+scheduled Asks. Done and failed action notices follow them inside the fold
+and never contribute to a wait count. Closing the fold remembers the choice
+on this device and shows a short list of sources and a result count.
+
+Both `for_you.items[].wait` and a dossier cover’s `waiting[]` can carry
+`scheduled` with `kind` (action, wiki, research or missed), `source_title`,
+`source_target`, `what_ran` and `changes_target`. Core identifies the Ask
+by its schedule receipt after selecting readable waits. It never infers
+a schedule from the question or its options. The source names the topic
+and either a Wiki or a dossier and action. A completed Wiki run adds its
+Ask ID and run time to the changes link. A missed run links to the Wiki.
+`scheduled_count`, when present, covers the selected waits across pages.
+With an answer topic, `scheduled_topic_count` counts its scheduled waits.
+The usual waiting totals and choice controls still apply.
+
 The Web window and phone sheet share a **Coming up** fold. It keeps the
 reader's saved fold preference and shows the first 50 entries from the
 [reader projection](dossier-covers.md#coming-up), with its full count.
