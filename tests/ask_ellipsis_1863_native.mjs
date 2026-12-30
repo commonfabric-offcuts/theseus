@@ -47,10 +47,11 @@ try {
   for (const width of [1280, 390]) {
     const phone = width === 390;
     const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 960 },
-      hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
+      hasTouch: phone, isMobile: phone, reducedMotion: 'reduce',
+      storageState: { cookies: [], origins: [{ origin: new URL(origin).origin,
+        localStorage: [{ name: 'theseus-look', value: theme }] }] } });
     context.setDefaultTimeout(6500);
     context.on('weberror', error => failures.push(error.error().message));
-    await context.addInitScript(look => localStorage.setItem('theseus-look', look), theme);
     await context.route(map, route => route.fulfill({ contentType: 'text/plain', body: 'Survey map' }));
     const page = await context.newPage();
     const press = target => phone ? target.tap() : target.click();
