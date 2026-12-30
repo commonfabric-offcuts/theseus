@@ -46,6 +46,34 @@ export function compareType(system, selected) {
   }
 }
 
+// Form controls reset word spacing even when they use the page font.
+// Preserve the fixed columns in text tables and the spacing in display faces.
+export async function checkWordSpacing(page, selected) {
+  const { root, controls, exempt, size } = await page.evaluate(() => {
+    const host = document.createElement('div');
+    host.hidden = true;
+    document.body.append(host);
+    const sample = (tag, className = '') => {
+      const el = document.createElement(tag);
+      el.className = className;
+      host.append(el);
+      return parseFloat(getComputedStyle(el).wordSpacing) || 0;
+    };
+    try {
+      return {
+        root: sample('span'),
+        size: parseFloat(getComputedStyle(document.documentElement).fontSize),
+        controls: ['button', 'input', 'select', 'textarea'].map(tag => sample(tag)),
+        exempt: ['md-pre', 'md-code', 'md-table', 'design-poster-word', 'research-home-answer']
+          .map(name => sample('span', name)),
+      };
+    } finally { host.remove(); }
+  });
+  const expected = selected ? size * .06 : 0;
+  for (const value of [root, ...controls]) assert.ok(Math.abs(value - expected) < .02, JSON.stringify({ value, expected }));
+  for (const value of exempt) assert.equal(value, 0);
+}
+
 // Optional fonts can finish downloading without ever replacing the fallback.
 // Check glyph widths in the selected family against its actual fallback stack.
 export function paintedFamily() {

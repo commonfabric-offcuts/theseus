@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { compareType, freshOpening, paintedFamily, typeGrid, typeSamples } from './fixtures/instrument_sans.mjs';
+import { checkWordSpacing, compareType, freshOpening, paintedFamily, typeGrid, typeSamples } from './fixtures/instrument_sans.mjs';
 
 const [output, engine = 'chromium', mode = 'candidate'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine));
@@ -147,6 +147,7 @@ try {
         await choice.waitFor();
         const ledeType = await typography(lede);
         const choiceType = await typography(choice);
+        await checkWordSpacing(page, type === 'Instrument Sans');
         if (type === 'System') {
           systemChoice = choiceType;
           systemSamples = { ...await typeSamples(page), lede: ledeType, choice: choiceType, subject: await typography(subject) };
@@ -270,6 +271,7 @@ try {
         await cold('System-return', 1);
         assert.equal(await page.locator('html').getAttribute('data-type'), null);
         assert.equal(await page.evaluate(() => localStorage.getItem('theseus-type')), null);
+        await checkWordSpacing(page, false);
         await go('topic=choices');
         const cover = page.locator('#messages .dossier-cover').filter({ hasText: 'field team' }).first();
         assert.deepEqual({ ...await typeSamples(page), lede: await typography(cover.locator('[data-cover-stands-title]')),

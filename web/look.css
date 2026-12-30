@@ -522,6 +522,42 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 /* Keep each system stack intact as the fallback when this setting is off. */
 :root[data-type=instrument-sans] {
   --look-ui: "Instrument Sans", system-ui, sans-serif;
+  /* The narrow spaces otherwise close up in short labels such as “1 for you”. */
+  word-spacing: .06em;
+
+  /* Native form controls reset word spacing independently of font. */
+  :where(button, input, textarea, select) { word-spacing: inherit; }
+
+  /* Keep fixed columns in code and text diagrams, and the spacing of faces
+     that deliberately use their own metrics rather than the UI family. */
+  :where(code, pre, kbd, samp, .md-code, .md-pre, .md-table, .invite-prompt-text,
+    .message-edit-asks, .message-edit-bar, .agent-creation-paste, .knowledge-source,
+    .release-day-expected, .release-day-slow, .release-day-status, .release-day-timeline text,
+    .release-day-number, .reply-echo-marker, .stack-run-detail time, .stack-exchange-counts,
+    .stack-edit-marker time, .cover-delivery-kind, .cover-decision-credit, .dossier-cover time,
+    [data-cover-shape=timeline] tbody tr:not(.cover-evidence-row) > td:first-child,
+    .window-agent-output-kind, .image-window footer button, .image-window-percent,
+    .notebook-menu-keys > button, #keyboard-shortcuts dt, .person-activity time,
+    .agent-calendar-range, .agent-calendar-day, .agent-card-duration, .agent-output-grid .file-date,
+    .agent-wheelhouse-note, .agent-wheelhouse-retry, .agent-wheelhouse-total, .agent-output-attribution,
+    .wh-byline time, .wh-axis, .wh-next, .wh-checks) { word-spacing: normal; }
+
+  :where(.broadsheet, .design-poster-word, .design-editorial-headline, .design-editorial .design-family-copy,
+    .design-swiss-date, .design-swiss-headline, .design-night-headline, .designed-night .designed-edition-words,
+    .design-riso-headline, .designed-telegram, .cover-schedule-heading strong, .standing-info,
+    .things-opening, .outcome-page-opening, .knowledge-fact-words, .knowledge-card-words,
+    .wiki-filing h2, .wiki-filing-value, .knowledge-form h2, .new-wiki-title, .wiki-new-title,
+    .wiki-chart-title, .wiki-link-notice h2, .wiki-page-title, .wiki-page-subtitle, .wiki-figure-value,
+    .wiki-prose-paragraph, .wiki-fact-words, .wiki-timeline-fact, .wiki-comment-deadline-title,
+    .wiki-picture-title, .wiki-header-form-title, .wiki-question-answer, .wiki-record-list-title,
+    .wiki-table-page, .wiki-table-offer-option h4, .wiki-fields-value .wiki-value-words,
+    .wiki-fields-value button.wiki-fact-name-link, .wiki-section-facts > .wiki-inline-offers,
+    .wiki-notes-placed-list > .wiki-inline-offers, .wiki-header-field :is(input, select, textarea, .wiki-description-measure),
+    .research-home-headline, .research-home-details, .research-home-question, .research-home-answer,
+    .research-home-page) { word-spacing: normal; }
+  :where(.broadsheet-edition, .broadsheet-rule, .broadsheet-link) { word-spacing: .06em; }
+  &[data-look=paper] :where(.notebook-sheet-title, .deck-opening, .deck-words, .deck-editor,
+    #inline-composer[data-kind=note-card] textarea, .paper-ghost) { word-spacing: normal; }
 }
 
 :root[data-type=terminal] {
