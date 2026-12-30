@@ -414,6 +414,22 @@ Run `land.py FOLDER --preflight` to check admission before merging. A successful
 check writes `JUDGED-PREFLIGHT.json` in the landing folder. The deploy's `--train` and judgment fields are described in
 [the deploy reference](tools.md#deploy-toolsdeploypy).
 
+For a direct judged PR, the launcher authenticates the open PR, producer run
+and protected Verdict again before each merge attempt, even with no approved
+work waiting. It saves their responses in `PREMERGE-<sha256>.json` beside
+`TRAIN.json`. It adds a `Theseus-Premerge` trailer to a generated copy of the
+merge body and keeps every attempt's file. The actual merge commit identifies
+the winning file. Leave the original `MERGE-BODY.txt` unchanged.
+
+To resume deployment from a new folder, copy `TRAIN.json` and the matching
+`PREMERGE-<sha256>.json` together. Each admission rereads the file and GitHub.
+Only when both live PR association lists are explicitly empty after merge can
+the saved associations supply that link. A missing record, changed attempt or
+disagreement with the merged PR stops deployment. The release records the
+file and individual response digests in `measurements.train.admission.premerge`.
+Dev failures remain recorded as failures. Ordinary and protected lookahead
+landings keep their existing evidence paths.
+
 ## Check admission before full CI
 
 Run the landing kit's admission preflight before every full candidate run

@@ -446,7 +446,8 @@ class Landing(Seat):
             "    print(json.dumps({'items': [{'release': 1, 'commit': os.environ['FIXTURE_BASE']}]}))\n"
             "elif 'item' in sys.argv:\n"
             "    stage = 'checks' if combined.exists() else 'wait'\n"
-            "    print(json.dumps({'item': {'piece': {'id': 'p', 'topic': {'id': 't'}}, "
+            "    print(json.dumps({'item': {'piece': {'id': 'p', 'topic': {'id': 't'}, 'kind': 'piece', 'items': [1300], "
+            "'freeze': {'head_commit': os.environ['FIXTURE_HEAD'], 'at_ms': 1}, 'approval': {'at_ms': 2}}, "
             "'release_merge_pending': bool(os.environ.get('FIXTURE_PENDING_GROUP')), "
             "'stage': {'stage_id': stage}}}))\n"
             "elif 'combine' in sys.argv:\n"
@@ -529,7 +530,11 @@ class Landing(Seat):
             "release_check = SimpleNamespace(chrome_path=chrome_path)\n"
             "def runner_policy(config, source):\n"
             "    return {'kind': os.environ.get('FIXTURE_RUNNER_POLICY', 'keep'), 'reason': 'fixture'}\n"
-            "def admit(config, source, *, producer=None, github=None):\n"
+            "class Refused(Exception): pass\n"
+            "def admit(config, source, *, producer=None, github=None, capture=None):\n"
+            "    if (Path(os.environ['FIXTURE_FOLDER']) / 'late-merge').exists():\n"
+            "        raise Refused('PR merged during retry capture')\n"
+            "    capture.update(pr={'number': 1}, run={'id': 11}, verdict={'id': 12})\n"
             "    assert producer == {'pr': 1, 'run': 11, 'check': 12} and github is not None\n"
             "    folder = Path(os.environ['FIXTURE_FOLDER'])\n"
             "    assert source == json.loads((folder / 'PRE-MERGE.json').read_text())['candidate']\n"
@@ -690,6 +695,8 @@ class Landing(Seat):
                 (folder / 'PRE-MERGE.json').unlink()
         self.env['FIXTURE_RUNNER_POLICY'] = 'keep'
         receipt = json.loads((folder / 'JUDGED-PREFLIGHT.json').read_text())
+        snapshot, = folder.glob('PREMERGE-*.json')
+        self.assertEqual(json.loads(snapshot.read_bytes()), {'pr': {'number': 1}, 'run': {'id': 11}, 'verdict': {'id': 12}})
         self.assertEqual(receipt['judgment']['head'], head)
         self.assertEqual(receipt['judgment']['verdict_checks'], [{'conclusion': 'failure'}])
         self.assertEqual(receipt['admission'], {'judged': True})
@@ -709,26 +716,57 @@ class Landing(Seat):
             'def ensure(path): return "fixture visible"\n'
             'hold = nullcontext\n'
         )
+        # The first request times out and reports OPEN. It lands before the
+        # retry captures evidence. Keep the real merge_pull, Git reads and TRAIN writer.
+        self.env['FIXTURE_REMOTE'] = str(remote)
         with (self.kit / 'github_commands.py').open('a') as module:
             module.write(
                 '\nimport json, os\nfrom pathlib import Path\n'
-                'def merge_pull(*args, **kwargs):\n'
-                '    pre = Path(os.environ["FIXTURE_FOLDER"]) / "PRE-MERGE.json"\n'
-                '    return {"mergeCommit": {"oid": json.loads(pre.read_text())["candidate"]}}\n'
+                '_run = run\n'
+                'def run(argv):\n'
+                '    folder = Path(os.environ["FIXTURE_FOLDER"])\n'
+                '    late = folder / "late-merge"\n'
+                '    pending = folder / "first-merge"\n'
+                '    base, head = os.environ["FIXTURE_BASE"], os.environ["FIXTURE_HEAD"]\n'
+                '    if argv[:3] == ["gh", "pr", "merge"]:\n'
+                '        assert not pending.exists() and not late.exists()\n'
+                '        body = Path(argv[argv.index("--body-file") + 1]).read_text()\n'
+                '        cmd = ["git", "-C", os.environ["FIXTURE_LIVE"]]\n'
+                '        oid = _run(cmd + ["commit-tree", os.environ["FIXTURE_TREE"], "-p", base,\n'
+                '                          "-p", head, "-m", "Fixture\\n\\n" + body]).strip()\n'
+                '        _run(cmd + ["push", "-q", os.environ["FIXTURE_REMOTE"], oid + ":refs/heads/b"])\n'
+                '        pending.write_text(oid)\n'
+                '        raise CommandFailed(argv, subprocess.CompletedProcess(argv, 1, "", "HTTP 502"))\n'
+                '    if argv[:3] == ["gh", "pr", "view"] and (pending.exists() or late.exists()):\n'
+                '        pull = dict(number=1, headRefOid=head, baseRefName="b", baseRefOid=base, state="OPEN")\n'
+                '        if pending.exists(): pending.rename(late)\n'
+                '        else: pull.update(state="MERGED", mergeCommit={"oid": late.read_text()})\n'
+                '        return json.dumps(pull)\n'
+                '    return _run(argv)\n'
             )
         (self.kit / 'landing_path_reading.py').write_text(
             "import json, os, sys\nfrom pathlib import Path\n"
-            "assert sys.argv[1:] == ['refresh']\n"
-            "landing = Path(os.environ['FIXTURE_FOLDER'])\n"
-            "assert json.loads((landing / 'DEPLOY-END.json').read_text())['exit'] == 0\n"
-            "print('fixture refresh refused', file=sys.stderr)\n"
-            "sys.exit(7)\n"
+            "def _atomic_write(target, data): target.write_bytes(data)\n"
+            "if __name__ == '__main__':\n"
+            "    assert sys.argv[1:] == ['refresh']\n"
+            "    landing = Path(os.environ['FIXTURE_FOLDER'])\n"
+            "    assert json.loads((landing / 'DEPLOY-END.json').read_text())['exit'] == 0\n"
+            "    print('fixture refresh refused', file=sys.stderr)\n"
+            "    sys.exit(7)\n"
         )
         launch = self.run_kit('land_detached.py', folder)
         self.assertEqual(launch.returncode, 0, launch.stdout + launch.stderr)
         log, = folder.glob('landing-*.log')
         self.assertEqual(self.wait_for_landing_file(log.with_suffix('.exit')).strip(), '0', log.read_text())
         self.assertFalse((folder / 'CARRY-WORK-COPY.json').exists())
+        saved, = folder.glob('PREMERGE-*.json')
+        digest = hashlib.sha256(saved.read_bytes()).hexdigest()
+        merge = json.loads((folder / 'TRAIN.json').read_text())['merge_commit']
+        self.assertEqual(merge, (folder / 'late-merge').read_text())
+        self.assertTrue((folder / 'ITEM-STAGE-PRERETRY.json').is_file())
+        self.assertEqual(git(live, 'show', '-s', '--format=%(trailers:key=Theseus-Premerge,valueonly)', merge), digest)
+        self.assertEqual(git(live, 'show', '-s', '--format=%(trailers:key=Pipeline,valueonly)', merge), '1300')
+        self.assertEqual((folder / 'MERGE-BODY.txt').read_text(), 'Fixture\n\nPipeline: 1300\n')
         policy_at_deploy = json.loads((folder / 'fixture-deploy.json').read_text())
         self.assertEqual(policy_at_deploy['kind'], 'restart')
         receipt = json.loads((folder / 'SCALE-REHEARSAL.json').read_text())
