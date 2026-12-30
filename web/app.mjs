@@ -6547,14 +6547,20 @@ async function landOnTopicWait(message, serial = ++landingSerial, {
         inWindow = messageWindows?.landCoverWait(root, source);
         return Boolean(inWindow);
       };
-      const waitLine = () => dossierSection(root)?.querySelector(
-        `:scope > .dossier-cover [data-cover-wait-source="${CSS.escape(source)}"]`);
-      const focusWait = line => {
+      const waitLines = () => dossierSection(root)?.querySelectorAll(
+        `:scope > .dossier-cover [data-cover-wait-source="${CSS.escape(source)}"]`) ?? [];
+      const focusWait = (line, unique = false) => {
         line.tabIndex = -1;
         line.focus({ preventScroll: true });
         if (line !== inWindow) {
           line.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-          rememberListAnchor(true, line, waitLine);
+          // A single cover act can write several manual waits with the same source.
+          // Follow a repaint only if both covers identify one unchanged line.
+          const words = line.textContent;
+          rememberListAnchor(true, line, unique ? () => {
+            const matches = waitLines();
+            return matches.length === 1 && matches[0].textContent === words ? matches[0] : null;
+          } : null);
         }
         lightWaitingCard(line);
         return true;
@@ -6581,9 +6587,10 @@ async function landOnTopicWait(message, serial = ++landingSerial, {
         : await landAtDossierHeader(root, null, null, { current, reveal: true, snoozed: preview, landWindow });
       if (landed) {
         if (!current()) return false;
-        const line = inWindow ?? waitLine();
+        const lines = inWindow ? [inWindow] : waitLines();
+        const line = lines[0];
         if (!inWindow) revealCoverDetails(line);
-        if (line?.getClientRects().length) return focusWait(line);
+        if (line?.getClientRects().length) return focusWait(line, lines.length === 1);
       }
     }
   } catch (error) {

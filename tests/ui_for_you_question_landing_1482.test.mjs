@@ -223,7 +223,7 @@ test('1869 a confirmed position cannot revive a withdrawn Ask on the cover or su
 
 // Use the real landing, highlight, feed settlement and short-page room code.
 // Model a whole-pixel scroll port with fractional card positions.
-async function railPlace({ waiting = true, height = 720, landing = 'rail', directoryRead = null } = {}) {
+async function railPlace({ waiting = true, height = 720, landing = 'rail', directoryRead = null, shared = false } = {}) {
   const { env, card, calls } = fixture({ row: false, visible: landing !== 'folded' });
   const scrolls = [], properties = new Map(), classes = new Set();
   const style = { getPropertyValue: key => properties.get(key) ?? '', getPropertyPriority: () => '',
@@ -251,12 +251,15 @@ async function railPlace({ waiting = true, height = 720, landing = 'rail', direc
   const title = { ...card, getClientRects: () => [{}] };
   if (landing === 'folded') card.getBoundingClientRect = () => ({ height: 0 });
   const section = env.dossierSection('root');
-  const waitLine = () => ({
-    ...card, scrollIntoView() { window.scrollY = 100; },
+  const waitLine = (textContent = 'Wait A') => ({
+    ...card, textContent, scrollIntoView() { window.scrollY = 100; },
     getBoundingClientRect: () => ({ top: top() + 580, height: 44 }),
   });
   if (landing === 'wait') {
     state.line = waitLine();
+    state.other = shared ? waitLine('Wait B') : null;
+    section.querySelectorAll = selector => selector === ':scope > .dossier-cover [data-cover-wait-source="ask"]'
+      ? [state.line, state.other].filter(Boolean) : [];
     const cover = { querySelector: selector => selector === '[data-cover-wait-source="ask"]' ? state.line : null };
     section.querySelector = selector => selector === ':scope > .dossier-cover' ? cover :
       selector.startsWith(':scope > .dossier-cover ') ? cover.querySelector(selector.slice(':scope > .dossier-cover '.length)) : null;
@@ -360,6 +363,24 @@ test('1871 a focused wait takes over after its own scroll and follows only the s
   f.settle();
   assert.equal(f.watch.waitingLanding, null);
   assert.deepEqual(f.scrolls, [44, 44]);
+});
+
+test('1871 replacing one manual wait cannot transfer the hold to another from the same message', async () => {
+  for (const scenario of ['shared initially', 'shared later', 'changed words']) {
+    const f = await railPlace({ landing: 'wait', height: 1900, shared: scenario === 'shared initially' });
+    assert.equal(f.watch.waitingLanding.card, f.state.line);
+    if (scenario === 'shared initially') {
+      f.state.line = f.state.other;
+      f.state.other = null;
+    } else {
+      f.state.line = f.waitLine(scenario === 'changed words' ? 'Wait B' : 'Wait A');
+      if (scenario === 'shared later') f.state.other = f.waitLine('Wait B');
+    }
+    f.state.growth += 44;
+    f.settle();
+    assert.equal(f.watch.waitingLanding, null, scenario);
+    assert.deepEqual(f.scrolls, [], scenario);
+  }
 });
 
 test('1871 scrolling during a pending correction releases the header even if the reader scrolls back', async () => {
