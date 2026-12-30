@@ -4262,6 +4262,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   // pressed until the focus leaves the pane, so what lies past the pane's ends (the rail's foot under a deck, item
   // 628) is reached through it, as a person's arrows reach it.
   const arrowClosure = async (p, scope, start, skip = null, through = null) => {
+    const resized = [];
     const nodes = await p.evaluate(`(()=>{const root=document.querySelector(${JSON.stringify(scope)}),skip=${JSON.stringify(skip)};
       const shown=e=>e.checkVisibility({visibilityProperty:true})&&!e.disabled&&!e.closest('[inert],[aria-hidden=true]')&&e.getBoundingClientRect().width>0;
       const all=[...root.querySelectorAll('a[href],button,summary,input:not([type=hidden]),select,textarea,[tabindex]')].filter(e=>(e.tabIndex>=0||e.getAttribute('role')==='treeitem')&&shown(e)&&!(skip&&e.closest(skip)));
@@ -4337,6 +4338,26 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         let ok = await press();
         if (!ok && node.via && await reachAgain(node)) ok = await press();
         if (!ok) { skipped.add(node.id); continue; }
+        // The Reader's side grips resize both edges around the centre. A
+        // horizontal press must keep focus on the grip, even at a width limit.
+        if (scope === '#reader' && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+          const grip = await p.evaluate(`(e=>e.matches('#reader > .composer-edge') && ({
+            side:e.dataset.edge, width:e.parentElement.getBoundingClientRect().width,
+            min:Number(e.getAttribute('aria-valuemin')), max:Number(e.getAttribute('aria-valuemax'))
+          }))(document.activeElement)`);
+          if (grip) {
+            await arrowPress(p, key);
+            const to = await landed();
+            edges.push({ from: node.id, key, to });
+            assert.equal(to, node.id, `${key} keeps focus on the ${grip.side} resize grip`);
+            resized.push(grip.side + ' ' + key);
+            const inward = grip.side === 'left' ? key === 'ArrowRight' : key === 'ArrowLeft';
+            const expected = Math.max(grip.min, Math.min(grip.max, grip.width + (inward ? -32 : 32)));
+            const width = await p.evaluate("document.getElementById('reader').getBoundingClientRect().width");
+            assert.ok(Math.abs(width - expected) <= 1, `${grip.side} grip ${key} resized Reader to ${width}, expected ${expected}`);
+            continue;
+          }
+        }
         // While the next control is out of sight the arrow scrolls toward it; pressed on, it lands there.
         let to = node.id;
         const before = await p.evaluate(ACTED);
@@ -4350,6 +4371,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         if (to === node.id && await p.evaluate(ACTED) === before) { const lies = await p.evaluate(LIES(key)); if (lies.length) dead.push(`${label(node.id)} ${key} stays; lies that way: ${lies.join(' | ')}`); }
       }
     }
+    if (scope === '#reader') assert.deepEqual(resized.sort(), [
+      'left ArrowLeft', 'left ArrowRight', 'right ArrowLeft', 'right ArrowRight'
+    ], 'both Reader grips receive both horizontal keys');
     if (through) for (const key of ['ArrowUp', 'ArrowDown']) {
       via = null;
       const on = await p.evaluate(`(e=>{e?.focus();return Boolean(e)&&document.activeElement===e})(document.querySelector(${JSON.stringify(through)}))`);
