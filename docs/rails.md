@@ -148,9 +148,9 @@ to the restored row unless you moved focus while it was working.
 Left-rail destinations live in `data-href` so hovering or focusing a row does
 not put a URL preview over the rail. The tree keeps one Tab stop and arrow
 navigation. Standalone rows have the link role and their own Tab stop.
-Enter follows the row’s normal click path. Middle-click opens its current
-address in a new tab, including the private topic once two people have a
-thread. Message text and the cards on the outcome page keep ordinary links.
+Enter follows the row’s normal click path when the row shows its focus ring.
+Middle-click opens its current address in a new tab, including the private
+topic once two people have a thread. Message text and the cards on the outcome page keep ordinary links.
 
 Choose **Open in new tab** from a topic, outcome, Conversation balloon or
 starred dossier in the left rail, or from the topic header. The new tab
@@ -173,9 +173,10 @@ The left rail shows activity on topics, folded folders and outcomes.
   small monogram tile uses an outlined number with the same tooltip wording.
   The Ask takes precedence over a gray count. Screen readers announce both.
 
-Press a topic to open its oldest unread message when there is one. Press
-its Ask pill to reach the oldest waiting question. Reading an Ask leaves
-the pill in place. Answering, snoozing or withdrawing the last Ask clears
+Press a topic title, its pip or its Ask pill to reach a question waiting
+on you. With no wait, the row opens the oldest unread message, then the
+newest message if everything has been read. Return follows the same rule.
+Reading an Ask leaves the pill in place. Answering, snoozing or withdrawing the last Ask clears
 the pill. A remaining direct reply then shows its gray count. The rail
 uses the existing page counts and applies live attention updates to the
 current row, including inside folders. The two header chips still count
@@ -518,8 +519,9 @@ every state of the rail in the move.
 The outline tucks the reader's starred dossier titles under each loaded topic,
 with a star and the theme's distinct readable warning-text color. Equal names
 keep their real dossier identities. The empty name uses the feed's first-message
-preview. A title opens that dossier in its parent topic through the writing
-guard; arrow Down visits these children and Left returns to their topic. Folded
+preview. The title and unread badge both open a waiting Ask, the oldest
+unread message or the newest message within that dossier, in that order.
+The writing guard still applies. Down visits these children and Left returns to their topic. Folded
 or unloaded parents have no orphan titles. See [starred-outline.md](starred-outline.md)
 for scoped paging, updates, access failures and the native checks (item 715).
 
@@ -975,6 +977,14 @@ move to another build is a load.
   builds. A verified tab outline snapshot
   keeps the desktop rail's scroll offset with its rows, so the restored rail
   can draw at the same position before it reads again.
+- The launcher prepares the index in the background from the startup
+  snapshot after listener checks and the readiness announcement. Servers
+  started directly with `serve_forever()` prepare it on the first page
+  request unless the caller opts in with `warm_index=True`. A page
+  request during preparation waits for that same document. Short session
+  checks can proceed. The local and people listeners insert the current session
+  token before applying gzip for clients that accept it. The response varies
+  by `Accept-Encoding`, stays `no-store` and keeps the same script hashes.
 - The startup archive groups the page's static imports into a shared module
   and keeps each original module URL available with the same exports. The
   server checks the source hash and module names against `web/` and limits
@@ -997,6 +1007,12 @@ move to another build is a load.
   whole, below: an inline script after a stylesheet would hold the page's
   parsing until the stylesheet came. The page's Content-Security-Policy allows
   those two inline scripts by their hashes.
+- The server also accepts `/c/<stem>.<hash>.mjs` and `.js` paths, preserving
+  subdirectories. The hash is the first 12 hex digits of SHA-256 over the
+  current build’s uncompressed module bytes, including any startup archive
+  replacements and chunks. Both listeners serve the same immutable bytes
+  and gzip variants as the stamped path. Unknown or unhashed paths under
+  `/c/` return 404. The page still uses stamped URLs.
 - An address under another build is refused (404), and so is a module asked
   for with a query outside a build: the run of a page opened before builds
   were stamped. A module asked for plainly outside a build is still the file
@@ -1050,6 +1066,14 @@ move to another build is a load.
   The visible page can fetch that build's immutable startup assets at low
   priority while the notice is open. Reload continues to use the ordinary
   browser navigation if the background fetch is unavailable or incomplete.
+  Reload and a cross-build topic click both snapshot the two startup
+  chunks' prefetch status before leaving. On actual departure the tab
+  stores the target build, status, time and departing Navigation API
+  entry ID in session storage. The next document removes this record on
+  read. It uses it only within a minute of navigation start, for the
+  matching build and previous entry. A restored page clears any leftover
+  record on departure and cannot hand off the same build twice. A copied
+  tab, unavailable storage or missing history gives an unknown result. See [opening observations](health.md#topic-opening-observations).
   Reload goes through the browser's own ask while the guard holds, and the
   box reopens with its latest unsaved text on this device, or with the
   saved writing if there is no local edit. An active tab keeps ownership

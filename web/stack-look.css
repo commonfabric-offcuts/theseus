@@ -305,7 +305,9 @@
 .reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-tools > [data-card-tool=pop] { display:none; }
 .reply-stack[data-unframed=true] .message-card > .message-reactions > [data-react=thumb][data-thumb-chip] { display:none; }
 #main[data-hide-unwatched] :is(#messages, #message-windows > .message-window:not([data-cross-topic-window]))
-  .reply-wait[data-unwatched=true] { display:none; }
+  .reply-wait[data-unwatched=true] {
+    &:not([data-ask-to]), & > .item-tag-group { display:none; }
+  }
 .reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-tools:has(>[data-card-tool=pop]):not(:has(>button:not([hidden],[data-card-tool=pop]))) { display:none; }
 /* When those hidden tools are the entire row, adding them after paint
    must not introduce the reaction row's top margin. */
@@ -853,7 +855,8 @@
 /* Keep the badge's 44px hit area below the title controls. The details can
    use the space under the chevron when the tools leave a narrow tab. */
 @media (pointer:coarse){
-  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action){
+  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action),
+  #feed-wheelhouse[data-fixed-feed-summary] ~ #messages .reply-stack[data-stack-new-room]:not([data-compact=true],[data-unframed=true]){
     --stack-tab-h:calc(var(--stack-name-lh) + .7rem + 44px);--stack-tab-pad:.4rem .4rem 0}
   .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){
     flex-basis:44px;align-items:center;margin-top:.3rem}
@@ -880,7 +883,8 @@
     & .stack-tab-details>.stack-meta>.stack-count{
       box-sizing:border-box;min-width:44px;min-height:44px;padding-block:calc((44px - var(--stack-meta-lh)) / 2)}
   }
-  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action){
+  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action),
+  #feed-wheelhouse[data-fixed-feed-summary] ~ #messages .reply-stack[data-stack-new-room]:not([data-compact=true],[data-unframed=true]){
     --stack-tab-h:calc(var(--stack-name-lh) + .7rem + var(--stack-details-height,var(--stack-meta-lh)) + 44px + var(--stack-tools-row,0px))}
   .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){flex-basis:var(--stack-details-height,var(--stack-meta-lh))}
   .reply-stack:not([data-compact=true]) .stack-tab-details .stack-new-action{
@@ -2584,10 +2588,26 @@ body:has(#new-message-sheet[open]) #messages .message-card[data-tall-dossier-end
   .cover-window-new-label{--highlight-text:var(--highlight-text-light);--highlight-soft:var(--highlight-soft-light)}
 }
 .cover-window-message-footer{padding:.24rem .4rem}
+/* Card controls sit on the card tint, unlike the single-message window's
+   black footer. Grey agent cards keep their dark surface on light Paper. */
+@media(prefers-color-scheme:light){
+  :root:not([data-look=black]) .message-window .cover-window-message-footer{
+    .reaction-ungiven-emoji:not([data-agent-cards=grey] .agent-card *){filter:grayscale(1) brightness(.6)}
+    :is(.message-window-reply,.reaction-first[data-thumb-chip]){border-color:var(--muted)}
+    :is(.message-window-reply,.reaction-first[data-thumb-chip],.emoji-add):is(:hover,:active){
+      background:color-mix(in srgb,currentColor 10%,transparent)
+    }
+  }
+}
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)>.message-reactions
   >:is([data-thumb-chip],.reaction-pending,.message-emoji),
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)
   >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-reply-slot,.message-emoji))){display:none}
+/* Keep the card ink even in Terminal, which normally mutes reaction counts. */
+.message-window:is([data-window-cover],[data-window-dossier]) .cover-window-message-footer button.reaction-count:is([data-thumb-chip],.emoji-chip){
+  color:var(--ink);
+  &:hover{background:color-mix(in srgb,currentColor 10%,transparent)}
+}
 .cover-window-popped-out{border:1px dashed var(--line);border-radius:.35rem}
 .message-window-jump.cover-window-popped-out{
   padding:.15rem .4rem;border-color:#5f6e72;
@@ -3929,15 +3949,35 @@ dialog.ask-snooze-menu .snooze-submit, .snoozed-row button {
   background:transparent; color:var(--ink); font-size:.83rem; font-weight:600;
 }
 dialog.ask-snooze-menu .snooze-cancel { display:none; }
-.for-you-snoozed { border-block-start:1px solid var(--line); }
-.for-you-snoozed .for-you-group { padding:0; }
-.for-you-snoozed h3 button {
+.for-you-schedule-summary {
+  padding:.65rem .75rem; color:var(--muted); font-size:.78rem;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.scheduled-ask {
+  display:grid; grid-template-columns:14px minmax(0,1fr); align-items:center;
+  gap:.3rem .45rem; padding:.7rem .8rem; margin-bottom:.5rem; min-width:0;
+  background:color-mix(in srgb, var(--ink) 5%, transparent); border:1px solid var(--line);
+  border-radius:8px; color:var(--ink); text-align:left;
+}
+.scheduled-ask > span { grid-column:1 / -1; font-size:.78rem; color:var(--muted); }
+.scheduled-ask a {
+  display:flex; align-items:center; justify-self:start; color:inherit; overflow-wrap:anywhere;
+  text-decoration:none; font-size:1rem; font-weight:700; line-height:1.25; min-width:0;
+}
+.scheduled-ask a:hover { text-decoration:underline; }
+.scheduled-ask .scheduled-changes {
+  grid-column:1 / -1; font-size:.8rem; font-weight:600; padding:.35rem .7rem;
+  border:1px solid var(--line); border-radius:2rem; margin-top:.2rem;
+}
+.for-you-schedules, .for-you-snoozed { border-block-start:1px solid var(--line); }
+.for-you-group.for-you-fold { padding:0; }
+.for-you-fold button {
   display:block; width:100%; padding:.65rem .75rem; color:inherit; background:none; border:none;
   font:inherit; text-align:left; text-transform:inherit; letter-spacing:inherit;
 }
-.for-you-snoozed h3 button::before { content:'›'; display:inline-block; margin-right:.4rem; }
-.for-you-snoozed h3 button[aria-expanded=true]::before { transform:rotate(90deg); }
-.for-you-snoozed button:hover { background:var(--row-hover); }
+.for-you-fold button::before { content:'›'; display:inline-block; margin-right:.4rem; }
+.for-you-fold button[aria-expanded=true]::before { transform:rotate(90deg); }
+.for-you-fold button:hover, .for-you-snoozed button:hover { background:var(--row-hover); }
 .snoozed-row {
   display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; align-items:center; gap:.5rem;
   padding:.6rem .75rem; color:var(--muted); font-size:.8rem; border-block-end:1px solid var(--line);
@@ -3976,7 +4016,8 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   .snoozed-row .upcoming-more { min-width:44px; }
   .snoozed-row [data-wake] { margin-inline-end:calc(44px + .5rem); }
   .snoozed-row .upcoming-place { min-height:44px; }
-  .for-you-snoozed button, dialog.ask-snooze-menu button, .snooze-fields input { min-height:44px; }
+  .scheduled-ask a { min-width:44px; min-height:44px; }
+  .for-you-fold button, .for-you-snoozed button, dialog.ask-snooze-menu button, .snooze-fields input { min-height:44px; }
   .snooze-fields input { font-size:1rem; }
 }
 @media (max-width:760px) {
@@ -4010,37 +4051,122 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden;
 }
 
+/* WebKit preserves a trailing link after the clamp ellipsis, even when the
+   link is just a period. End the preview with an empty inline instead. */
+.wh-question :is(.ask-opening, .ask-excerpt)::after {content:""}
+
 /* A reply keeps the same card, selection, star and reaction controls in
-   both views. The title, cover, editor and structured replies stay full width. */
-.message-author > .chat-for-you { display:none; }
+   both views. Only the replies take sides in Chat. */
+.message-author > .chat-for-you, .chat-star, .chat-pin { display:none; }
+#messages .reply-stack[data-chat-reply-isolated] { z-index:70; }
+#messages .reply-stack[data-chat-reply-isolated] .message-card[data-chat-reply-focus] {
+  z-index:71;
+  pointer-events:none;
+  & > :is(.chat-surface,.message-preview,.message-author,.message-reactions,.message-reply-to,.reply-wait,.card-reply-composer) {
+    pointer-events:auto;
+  }
+}
+.chat-reply-dim,
+.chat-reply-dim:hover,
+.chat-reply-dim:active {
+  position:fixed;
+  inset:0;
+  z-index:70;
+  margin:0;
+  padding:0;
+  border:0;
+  border-radius:0;
+  background:rgb(0 0 0 / .38);
+  cursor:default;
+}
+
 #messages .reply-stack[data-view=chat] > .stack-replies {
   --chat-width:68%;
   --chat-gutter:2.25rem;
+  --chat-pointer-gap:.3rem;
   /* Leave three rem beyond the opposite face, even for a full line. */
   --chat-max:min(var(--chat-width),100% - 2 * var(--chat-gutter) - 3rem);
+}
+#messages .reply-stack[data-view=chat] .stack-replies > .chat-time-break {
+  margin:.9rem 0 .3rem;
+  color:var(--stack-meta-ink);
+  text-align:center;
+  font:600 .74rem/1.2 system-ui,sans-serif;
+  letter-spacing:.02em;
+  & + :is(.reply-echo, [data-id]) { margin-top:0; }
 }
 #messages .reply-stack[data-view=chat] .stack-replies > .reply-echo[data-chat-side] {
   align-self:flex-start;
   margin-inline:var(--chat-gutter);
   width:fit-content;
   max-width:var(--chat-max);
-  padding:.25rem .8rem;
+  padding:.3rem .75rem;
   min-height:2rem;
-  color:var(--stack-meta-ink);
-  background:transparent;
-  border:1px solid color-mix(in srgb,var(--stack-folder-ink) 45%,transparent);
-  border-radius:1.15rem;
-  &[data-chat-parent=own] { border-color:color-mix(in srgb,var(--dm-own) 60%,var(--stack-folder-ink)); }
+  color:var(--stack-folder-ink);
+  font-size:.76rem;
+  font-style:italic;
+  background:rgb(0 0 0 / .18);
+  :root[data-look=black] & { background:rgb(0 0 0 / .28); }
+  box-shadow:inset 0 1px 3px rgb(0 0 0 / .55), inset 0 -1px 0 rgb(255 255 255 / .05);
+  border-radius:.55rem;
   &[data-chat-side=own] { align-self:flex-end; margin-inline-end:0; }
   /* A withdrawal or an empty excerpt must still have a visible label. */
   &[data-echo-words] > .reply-echo-heading { display:none; }
-  &:hover { background:var(--stack-read-hover); }
+  &:is(:hover,:focus-visible) { text-decoration:underline; text-underline-offset:.15em; }
+  &:focus-visible { outline:none; text-decoration-thickness:2px; }
+  & + [data-id][data-chat-bubble], & + .message-fold { margin-top:var(--chat-pointer-gap); }
+  & + .message-fold > [data-chat-bubble] { margin-top:0; }
 }
 @media (max-width:760px) {
   #messages .reply-stack[data-view=chat] > .stack-replies { --chat-width:80%; }
 }
-#messages .reply-stack[data-view=chat] .stack-replies .message-card[data-chat-bubble] {
+#messages .reply-stack[data-view=chat] .stack-replies .message-card:is([data-chat-card],[data-chat-bubble]) {
   --chat-face:var(--agent-tag,var(--soft));
+  &[data-chat-face]::before {
+    content:attr(data-chat-face);
+    position:absolute;
+    display:grid;
+    place-items:center;
+    width:1.8rem;
+    height:1.8rem;
+    border-radius:.45rem;
+    background:var(--chat-face);
+    color:var(--ink);
+    font-size:.75rem;
+    font-weight:650;
+    line-height:1;
+  }
+}
+#messages .reply-stack[data-view=chat] .stack-replies .message-card[data-chat-card] {
+  width:var(--chat-max);
+  min-width:0;
+  margin-inline:var(--chat-gutter) auto;
+  &[data-chat-card=own] { margin-inline:auto 0; }
+  /* A folded row can't wrap. Use the full column allowance and shorten
+     the name and preview before the picture or the reaction target. */
+  &[data-folded=true] {
+    width:min(var(--chat-width),100% - var(--chat-gutter));
+    padding-inline:.8rem;
+    & > .message-folded {
+      gap:.25rem;
+      & > :is(.folded-author,.folded-words) { flex-shrink:1; }
+      /* Leave the inline reply time intact before ellipsizing the label. */
+      & > .folded-words { min-inline-size:min(5.5rem,45%); }
+      & > .fold-picture { margin-inline:0; }
+    }
+  }
+  /* Give writing tools the available row, keeping the sender's edge. */
+  &:is([data-card-edit],[data-card-reply]) {
+    width:calc(100% - var(--chat-gutter));
+    &[data-chat-card=own] { width:100%; }
+  }
+  /* Offset the card's border so the face shares the bubble gutter. */
+  &[data-chat-face]::before {
+    inset-inline-start:calc(-1 * var(--chat-gutter) - 1px);
+    bottom:-1px;
+  }
+}
+#messages .reply-stack[data-view=chat] .stack-replies .message-card[data-chat-bubble] {
   --chat-ring:transparent;
   --chat-ink:var(--dm-text);
   --muted:color-mix(in srgb,var(--chat-ink) 82%,transparent);
@@ -4054,8 +4180,8 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
      must never contribute to the width or position of the message. */
   --chat-content:fit-content(max(0px,var(--chat-max) - 1.6rem));
   grid-template-columns:var(--chat-gutter) .8rem var(--chat-content) .8rem minmax(0,1fr);
-  grid-template-rows:auto [context] auto [bubble] .5rem [words] auto [reactions] auto .5rem
-    [tools] var(--chat-tools,0px) [waiting] auto [editor] auto [composer] auto;
+  grid-template-rows:auto [context] auto [bubble] var(--chat-padding-y,.5rem) [words] auto var(--chat-extra-rows,[more] auto [pictures] auto [files] auto) [reactions] auto var(--chat-padding-y,.5rem)
+    [tools] var(--chat-tools,0px) [feedback] auto [waiting] auto [editor] auto [composer] auto;
   width:100%;
   min-width:0;
   max-width:none;
@@ -4072,7 +4198,7 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   overflow:visible;
   overflow-wrap:anywhere;
   text-align:start;
-  font-size:.98rem;
+  /* Keep controls and credits compact. The preview uses Cards leading. */
   line-height:1.38;
 
   &[hidden] { display:none; }
@@ -4082,6 +4208,28 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     --chat-ink:var(--ink);
     /* Own runs end at the outer edge occupied by a peer’s face. */
     grid-template-columns:minmax(0,1fr) .8rem var(--chat-content) .8rem;
+    /* Keep each existing control in the surface, in its own row. A file
+       can be the whole reply or accompany a question and its choices. */
+    --chat-extra-rows:[status] auto [cue] auto [choices] auto [images] auto [files] auto [answers] auto [subjects] auto;
+    & > :is(.dossier-end-status,.message-preview-cue,.message-ask-choices,.card-images,.card-documents,.message-answered-in,.message-data-subjects) {
+      grid-column:3;
+      min-width:0;
+      max-width:100%;
+    }
+    & > .dossier-end-status { grid-row:status; }
+    & > .message-preview-cue { grid-row:cue; }
+    & > .message-ask-choices { grid-row:choices; }
+    & > .card-images { grid-row:images; }
+    /* The picture layout fits the strip less one pixel. Size the track
+       independently so an image-only reply cannot shrink on each resize. */
+    & > .card-images[data-whole-pictures] {
+      contain:inline-size;
+      contain-intrinsic-inline-size:100vw;
+    }
+    &[data-chat-ask] > .message-author > .message-edit-to { display:none; }
+    & > .card-documents { grid-row:files; }
+    & > .message-answered-in { grid-row:answers; }
+    & > .message-data-subjects { grid-row:subjects; }
   }
   &[data-chat-bubble=outline] {
     --message-card-surface:transparent;
@@ -4092,16 +4240,68 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
       :root[data-agent-cards=grey]:not([data-look=black]) & { --chat-ink:var(--stack-folder-ink); }
     }
   }
-  /* The usual light Copy highlight washes out code over vivid Black folders. */
+  /* A fold uses the same grid and the original clickable row. Keep its
+     cue and attribution accessible without repeating the visible byline. */
+  &[data-folded=true] {
+    gap:0;
+    cursor:pointer;
+    /* Restore just the bubble and the run's byline over the folded-card
+       rule. The full preview and its controls must stay hidden on touch. */
+    & > .chat-surface { display:block!important; }
+    &:is([data-chat-run=only],[data-chat-run=first]) > .message-author:not([hidden]) { display:flex!important; }
+    & > .message-folded {
+      grid-column:3;
+      grid-row:words;
+      color:color-mix(in srgb,var(--chat-ink) 86%,transparent);
+      font:inherit;
+      & > :is(.folded-author,.folded-cue) {
+        position:absolute;
+        width:1px;
+        height:1px;
+        clip-path:inset(50%);
+        overflow:hidden;
+      }
+      & > .fold-picture { display:none; }
+      /* Match the reading line height and leave Editorial's font size intact. */
+      & > .folded-words { flex:1 1 auto; line-height:1.7!important; }
+    }
+    @media (pointer:coarse) {
+      &[data-chat-bubble=own] > .message-folded > .folded-words { font-size:max(16px,1em); }
+    }
+    &[data-chat-bubble=outline] {
+      --chat-padding-y:.42rem;
+      grid-template-columns:var(--chat-gutter) .85rem fit-content(max(0px,var(--chat-max) - 1.7rem)) .85rem minmax(0,1fr);
+      &::before { opacity:.62; }
+      & > .chat-surface { border-radius:1.15rem; }
+    }
+  }
+  /* Vivid Black folders need a darker tint to keep contrast on hover and Copy. */
   @media (prefers-color-scheme:light) {
-    :root[data-look=black][data-agent-colors=vivid] &[data-chat-bubble=outline] > .message-preview .md-code {
-      --reading-code-fill:rgb(0 0 0 / .12);
+    :root[data-look=black][data-agent-colors=vivid] &[data-chat-bubble=outline] {
+      --chat-hover-fill:rgb(0 0 0 / .08);
+      & > .message-preview .md-code { --reading-code-fill:rgb(0 0 0 / .12); }
     }
   }
   /* The first visible reply shares the Cards landing position. */
   & + [data-chat-bubble] { margin-top:.55rem; }
   &:is([data-chat-run=middle],[data-chat-run=last]) { margin-top:2px; }
-  &.lit:not([data-card-edit]) { --chat-tools:var(--chat-bar-space,0px); }
+  /* Span the variable-height credit and the bubble's top padding. The
+     thread sits behind the surface, inside the near edge of its grid. */
+  &[data-reply-echo]::after {
+    content:"";
+    position:absolute;
+    grid-column:2 / 5;
+    grid-row:1 / words;
+    inset-block:calc(-1 * var(--chat-pointer-gap)) 0;
+    inset-inline-start:.5rem;
+    width:1.5px;
+    background:color-mix(in srgb,var(--stack-folder-ink) 60%,transparent);
+    pointer-events:none;
+    z-index:-2;
+  }
+  &[data-reply-echo][data-chat-bubble=own]::after { inset-inline:auto .5rem; }
+  &[data-reply-echo=quote] > .message-preview > .md-quote:first-child { display:none; }
+  &.lit:not([data-card-edit],[data-folded=true]) { --chat-tools:var(--chat-bar-space,0px); }
   & > .chat-surface {
     position:absolute;
     grid-column:2 / 5;
@@ -4122,25 +4322,18 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     &:is([data-chat-run=last],[data-chat-run=middle]) > .chat-surface { border-top-right-radius:.35rem; }
   }
   &[data-chat-face]::before {
-    content:attr(data-chat-face);
-    position:absolute;
     grid-column:1;
     grid-row:bubble / tools;
     inset-inline-start:0;
     bottom:0;
-    display:grid;
-    place-items:center;
-    width:1.8rem;
-    height:1.8rem;
-    border-radius:.45rem;
-    background:var(--chat-face);
-    color:var(--ink);
-    font-size:.75rem;
-    font-weight:650;
-    line-height:1;
   }
-  &.lit > .chat-surface { box-shadow:0 0 0 2px var(--focus); }
-  & > :is(.message-author,.message-reply-to,.message-preview,.message-reactions) { grid-column:3; min-width:0; }
+  &.lit > .chat-surface {
+    background-color:var(--chat-hover-fill,color-mix(in srgb,var(--chat-ink) 4%,var(--message-card-surface)));
+  }
+  & > :is(.message-author,.message-reply-to,.message-preview,.card-images,.card-documents,.message-reactions) {
+    grid-column:3;
+    min-width:0;
+  }
   & > .message-author {
     grid-row:1;
     gap:.4rem;
@@ -4207,7 +4400,57 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
       & > .card-star { order:-1; flex:none; margin-inline:0; }
     }
   }
+  /* Keep the wide touch target within the byline. Chromium otherwise
+     redirects taps on the first line of the bubble to the adjacent star. */
+  @media (pointer:coarse) {
+    & > .message-author .card-star::after { height:1.25rem; }
+  }
   & > .message-author .message-time { color:inherit; }
+  &[data-chat-pinned] > .message-author {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+  }
+  & .chat-pin {
+    display:inline-block;
+    order:-2;
+    white-space:nowrap;
+    color:var(--stack-meta-ink);
+    font-weight:600;
+    & > .glyph { vertical-align:-2px; margin-inline-end:.15rem; }
+  }
+  /* A pin gets its own byline even inside a run. Keep its time and
+     original star control without repeating the speaker's name. */
+  &:is([data-chat-run=middle],[data-chat-run=last])[data-chat-pinned] > .message-author {
+    display:flex;
+    & > :not(.chat-pin,.message-header-tail,.message-time,.card-star),
+    & > .message-header-tail > :not(.message-time,.card-star),
+    & .message-time-separator { display:none; }
+  }
+  &[data-chat-bubble=own][data-chat-pinned] > .message-author { justify-content:flex-end; }
+  /* The badge is a mark. Only the byline star toggles the saved state. */
+  & > .chat-star {
+    position:absolute;
+    grid-column:2 / 5;
+    grid-row:bubble / tools;
+    top:-.55rem;
+    right:-.45rem;
+    display:grid;
+    place-items:center;
+    box-sizing:border-box;
+    width:1.15rem;
+    height:1.15rem;
+    font-size:.72rem;
+    line-height:1;
+    color:var(--stack-star);
+    border:1.5px solid currentColor;
+    border-radius:50%;
+    background:var(--panel);
+    pointer-events:none;
+    user-select:none;
+    z-index:1;
+  }
+  &[data-chat-bubble=own] > .chat-star { left:-.45rem; right:auto; }
   & > .message-reply-to {
     grid-row:context;
     margin:0 0 .2rem;
@@ -4225,6 +4468,10 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     color:var(--chat-ink);
   }
   & > .message-edit-in-card[data-showing-save] ~ .message-preview { display:none; }
+  & > .message-edit-in-card[data-showing-save] > .message-edit-saving-words {
+    font-size:inherit;
+    line-height:inherit;
+  }
   & > .message-preview,
   & > .message-edit-in-card[data-showing-save] > .message-edit-saving-words {
     --passage-ink:var(--chat-ink);
@@ -4240,19 +4487,53 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     overflow:visible;
     mask:none;
     overflow-wrap:anywhere;
-    font-size:inherit;
-    line-height:inherit;
-    & > :is(p,.md-p) { margin:0; color:inherit; }
+    /* Join top-level paragraphs only. Preserve line breaks inside them. */
+    & > :is(p,.md-p) { display:inline; margin:0; color:inherit; }
+    & .md-quote { color:inherit; }
     & a { color:inherit; text-decoration:underline; }
   }
   & > .message-preview :is(strong,b,h1,h2,h3,h4,.md-heading) { color:var(--chat-ink); }
+  &[data-chat-cap]:not([data-chat-cap=open]) > .message-preview {
+    max-height:12lh;
+    overflow:clip;
+  }
+  &[data-chat-cap=closed] > .message-preview {
+    mask-image:linear-gradient(#000 calc(100% - 2.2lh),transparent);
+  }
+  & > .chat-more {
+    grid-column:3;
+    grid-row:more;
+    justify-self:start;
+    margin:.25rem 0 0;
+    padding:0;
+    border:0;
+    background:none;
+    color:var(--accent);
+    font:600 .82rem/1.4 system-ui,sans-serif;
+    cursor:pointer;
+  }
+  & > .chat-more:is(:hover,:focus-visible) { text-decoration:underline; }
   /* White code needs a darker Copy affordance on the green bubble in both looks. */
   &[data-chat-bubble=own] > .message-preview .md-code {
     --reading-code-fill:rgb(0 0 0 / .12);
     &.inline-code-editable { background:rgb(0 0 0 / .08); }
   }
-  & > .message-preview > :is(p,.md-p) { margin:0; color:inherit; }
   & > .message-preview a { color:inherit; text-decoration:underline; }
+  /* Keep both sets of controls outside the text cap, on the same surface. */
+  & > .card-images {
+    grid-row:pictures;
+    & > .card-image { max-width:100%; }
+    /* Size the strip independently of the tiles that measure it. */
+    &[data-whole-pictures] { contain:inline-size; contain-intrinsic-inline-size:26rem; }
+  }
+  & > .card-documents {
+    grid-row:files;
+    margin:.5rem 0 0;
+    & .sent-file-tile { --muted:var(--sent-file-ink); }
+  }
+  /* A toolbar placed below a marked bubble must leave Unstar reachable.
+     Only the visible refusal needs this space. Touch has its own track. */
+  &.lit > .starred-fold-feedback { padding-block-start:var(--chat-feedback-space,0px); }
   & > .message-reactions {
     grid-row:reactions;
     margin:0;
@@ -4263,6 +4544,15 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   & > .message-reactions :is(.reaction-first,.message-card-tools,.message-card-reply,.message-reply-slot,.emoji-add) {
     display:none;
   }
+  /* The fold refusal belongs below the bubble, outside the face column. */
+  & > .starred-fold-feedback {
+    grid-column:1 / -1;
+    grid-row:feedback;
+    contain:inline-size;
+    --ink:var(--stack-folder-ink);
+    color:var(--ink);
+  }
+  &[data-chat-bubble=own] > .starred-fold-feedback { justify-content:end; }
   /* Leave the bubble's intrinsic width alone, even for a one-word reply. */
   & > .reply-wait {
     grid-column:1 / -1;
@@ -4272,6 +4562,13 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     color:var(--stack-meta-ink);
   }
   &[data-chat-bubble=own] > .reply-wait { justify-self:end; margin-inline-end:0; }
+  & > .reply-wait[data-ask-to] {
+    justify-content:flex-end;
+    text-align:end;
+    margin-top:.2rem;
+    font-size:.74rem;
+    color:color-mix(in srgb,var(--stack-meta-ink) 75%,var(--stack-folder-ink));
+  }
   & > .reply-wait .waiting-silence::after {
     content:attr(aria-label);
     margin-inline-start:.35rem;
@@ -4298,7 +4595,69 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     cursor:default;
   }
 }
-#messages .reply-stack[data-view=chat] .stack-replies .message-fold.lit > [data-chat-bubble] > .chat-surface {
+/* The page already follows the visual viewport as the keyboard opens,
+   pans and closes. Keep the source scrollable above the same reply editor. */
+@media (max-width:760px) {
+  .chat-reply-dim { touch-action:none; }
+  #messages .reply-stack[data-view=chat] .stack-replies .message-card[data-chat-bubble][data-chat-reply-focus] {
+    /* Reduce the gaps first when a landscape keyboard leaves little room. */
+    --reply-height:var(--vv-height,100dvh);
+    --reply-reserve:12rem;
+    --reply-space:clamp(.125rem,(var(--reply-height) - var(--reply-reserve)) / 5,.75rem);
+    --reply-inset:min(.5rem,var(--reply-space));
+    position:fixed;
+    inset-inline:.75rem;
+    top:calc(var(--vv-top,0px) + var(--reply-inset));
+    bottom:calc(100% - var(--vv-top,0px) - var(--reply-height) + var(--reply-inset));
+    width:auto;
+    margin:auto 0;
+    height:fit-content;
+    /* The ordinary inline reply removes the card height cap with !important. */
+    max-height:calc(var(--reply-height) - 2 * var(--reply-inset)) !important;
+    grid-template-rows:auto [context] auto [bubble] var(--reply-inset) [words] minmax(0,1fr)
+      [reactions] auto var(--reply-inset) [tools] 0 [waiting] auto [editor] auto [composer] auto;
+    padding:var(--reply-space) .75rem;
+    border-radius:var(--stack-r-sheet);
+    background:var(--stack-folder);
+    /* A single touch-sized reaction can take the last line of the source. */
+    & > .message-reactions { display:none; }
+    :root[data-short-viewport] & > :is(.message-author,.message-reply-to,.reply-wait) { display:none; }
+    & > .message-preview {
+      min-height:0;
+      overflow:auto;
+      overscroll-behavior:contain;
+    }
+    & > .card-reply-composer {
+      margin-top:min(.65rem,var(--reply-space));
+      padding-bottom:0;
+      & > .reply-target {
+        padding-inline-end:4rem;
+        white-space:nowrap;
+        text-overflow:ellipsis;
+        overflow:hidden;
+        line-height:2rem;
+      }
+      & > .compose-head { padding-inline-end:0; }
+      & > .card-reply-close { display:none; }
+      & > .chat-reply-back {
+        position:absolute;
+        inset-block-start:0;
+        inset-inline-end:0;
+        min-height:2.75rem;
+        padding:0 .5rem;
+        color:var(--ink);
+        background:transparent;
+        border:none;
+      }
+      & textarea {
+        /* Keep room for one line of source even as the gaps reach full size. */
+        max-height:clamp(2.75rem,min(var(--reply-height) * .3,var(--reply-height) - var(--reply-reserve)),9rem);
+      }
+    }
+  }
+}
+/* A hover can move focus even while the browser reports :focus-visible. */
+#messages:not([data-dossier-pointer]) .reply-stack[data-view=chat] .stack-replies [data-chat-bubble].lit:focus-visible > .chat-surface {
   box-shadow:0 0 0 2px var(--focus);
 }
 

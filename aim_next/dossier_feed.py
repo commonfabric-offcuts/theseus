@@ -17,6 +17,7 @@ from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .health import committed_health_light
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import held_ids, mark, reading, revision, withheld, words
+from .withdrawal import OWN_WITHDRAWN_ASK
 from .outside_agents import records_for as outside_records
 from .removal import VISIBLE as NOT_UNSENT
 from .stacks import (
@@ -722,9 +723,11 @@ def _row_members(db, actor, topic, root, groups, *, read_stars, return_after=Non
          "through": return_after})
 
 
-def dossier_title(root, revision, name, body):
+def dossier_title(root, revision, name, body, *, own_withdrawn=False):
     if name:
         return name
+    if own_withdrawn:
+        return "Dossier"
     line = next((text for part in body.splitlines() if (text := opening(part)[0])), "")
     return mark(root, revision, line)
 
@@ -737,6 +740,7 @@ def _dock_openings(db, actor, workspace, ids, acts, *, include_notices):
     return {row["id"]: row for row in db.execute(
         "WITH openings AS MATERIALIZED ("
         " SELECT m.id,m.author_id,m.sent_ms," + revision("m") + " AS revision,"
+        + OWN_WITHDRAWN_ASK + " AS own_withdrawn,"
         " CASE WHEN :include_notices AND " + NOTICE_OPENING + " THEN 1 END AS notice_author,"
         " CASE WHEN r.kind='retracted' THEN '' ELSE " + words("m", chars=1024, plain=True) + " END AS first_line,"
         " CASE WHEN r.kind IS NULL AND " + wordless_sql() +
@@ -770,8 +774,10 @@ def dossier_openings(db, actor, topic, ids, acts, *, include_notices=False):
     titles = {}
     for root, source in first.items():
         name = (acts.get(root, {}).get("name") or {}).get("text")
-        title = None if withheld(root) else dossier_title(root, source["revision"], name, source["first_line"])
-        attachments = json.loads(source["title_attachments"]) if source["title_attachments"] else []
+        title = None if withheld(root) else dossier_title(
+            root, source["revision"], name, source["first_line"], own_withdrawn=source["own_withdrawn"])
+        attachments = (json.loads(source["title_attachments"])
+                       if source["title_attachments"] and not source["own_withdrawn"] else [])
         author = source["author_id"]
         fallback = title_fields(author, source["sent_ms"], attachments,
                                 lambda: sender_label(author, sender_name(bytes.fromhex(source["sender"])), members))

@@ -49,7 +49,7 @@ async function check(browser, { origin, actor, agent }, filed, archive) {
     wait: el.hasAttribute('data-cover-waiting'), href: el.dataset.href, current: el.getAttribute('aria-current') }));
   const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   const shot = name => page.screenshot({ path: join(out, engine + '-' + key + '-' + name + '.png') });
-  const cleared = { badge: null, wait: false, href: '?topic=' + id, current: 'page' };
+  const cleared = { badge: null, wait: false, href: '?topic=' + id + '&at=latest', current: 'page' };
   const rowResponse = () => page.waitForResponse(async response => {
     if (view(response.request())?.name !== 'workspace_topics') return false;
     const item = (await response.json()).items?.find(item => item.id === id);

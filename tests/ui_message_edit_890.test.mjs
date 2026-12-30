@@ -25,7 +25,7 @@ function fixture({ author = 'person890', kind = 'human', unavailable = false, re
   const rights = { actor: 'person890', actorKind: kind, unavailable, reached }, calls = [];
   const item = { id: 'm890', topic_id: 't890', author_id: author, body: 'Exact own words' };
   let offered = true;
-  const menu = Object.assign(Object.create(MessageMenu.prototype), { doc, host, viewer: rights.actor, kind, lit: card,
+  const menu = Object.assign(Object.create(MessageMenu.prototype), { doc, host, viewer: rights.actor, kind, lit: card, returnInput: { keyboard: false },
     item: id => id === item.id ? item : null, barless: () => false, clipped: () => false, foldState: () => null, behind: new Set(), place() {},
     acted: id => calls.push(['acted', id]), claim: () => {},
     editChoice: (source, anchor) => offered && mayEdit(source, rights) ? { label: 'Edit', glyph: 'pencil', act: () => calls.push(['edit', source.id, anchor]) } : null,
@@ -56,6 +56,11 @@ test('1907 keep the touch bar in place through a press on the Chat parent link o
   echo.dataset.chatSide = 'peer';
   assert.equal(menu.ownsControls(words), true);
   assert.equal(menu.ownsControls(echo), true);
+  menu.returnInput.keyboard = true;
+  assert.equal(menu.ownsControls(words), false);
+  assert.equal(menu.ownsControls(echo), false);
+  menu.returnInput.keyboard = false;
+  assert.equal(menu.ownsControls(words), true);
   menu.touch = false;
   assert.equal(menu.ownsControls(words), false);
 });
@@ -84,27 +89,24 @@ test('1907 touch reserves the measured bar below either bubble, including at the
   assert.equal(card.style['--chat-bar-space'], undefined);
   assert.equal(menu.bar.style.top, '682px');
 
-  // Hover alone keeps the floating desktop position. The first click
-  // pins the bar below, including on a card already lit by the pointer.
+  // Keyboard focus and hover do not change the desktop click. A touch
+  // may already have focused this card by the time the click arrives.
   menu.passages = { follow() {} };
   menu.sizes = { observe() {}, disconnect() {} };
-  assert.equal(menu.pressOwnBubble(card), false);
-  MessageMenu.prototype.place.call(menu);
-  assert.equal(menu.bar.style.top, '776px');
-  assert.equal(card.style['--chat-bar-space'], '60px');
-  assert.equal(menu.pressOwnBubble(card, false), false);
-  assert.equal(menu.pressOwnBubble(card), true);
-  assert.equal(menu.lit, null);
-  assert.equal(menu.bar.hidden, true);
-  assert.equal(menu.pressOwnBubble(card), false);
-  menu.light(null);
-  menu.light(card);
-  assert.equal(menu.pressOwnBubble(card), false);
+  for (const side of ['peer', 'own', 'outline']) {
+    card.dataset.chatBubble = side;
+    menu.touch = false;
+    menu.before = null;
+    assert.equal(menu.pressBubble(card), true);
+    menu.touch = true;
+    assert.equal(menu.pressBubble(card), false);
+    assert.equal(menu.lit, card);
+    menu.before = card;
+    assert.equal(menu.pressBubble(card), true);
+  }
   card.dataset.cardEdit = '';
   menu.paintBar();
   assert.equal(menu.bar.hidden, true);
-  delete card.dataset.cardEdit;
-  assert.equal(menu.pressOwnBubble(card), false);
 });
 
 test('2107 hover and focus anchor to the same top-right edge for either author, even for a tiny bubble', () => {

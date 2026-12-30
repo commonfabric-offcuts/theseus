@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 from pathlib import Path
@@ -81,6 +82,18 @@ class TailnetHTTPTests(unittest.TestCase):
         self.assertEqual(json.loads(raw)['actor'], 'test-owner')
         self.assertEqual(json.loads(raw)['links'], {'origin': ORIGIN})
         self.assertTrue(all(call[1] == 'test-owner' for call in self.store.calls))
+
+    def test_people_listener_serves_only_matching_content_urls_without_a_session(self):
+        self.start()
+        data = (self.web / 'app.mjs').read_bytes()
+        digest = hashlib.sha256(data).hexdigest()[:12]
+        status, headers, body = self.request(self.people, f'/c/app.{digest}.mjs', token=False)
+        self.assertEqual((status, body), (200, data))
+        self.assertEqual(headers['Cache-Control'], 'public, max-age=31536000, immutable')
+        for path in ('/c/app.mjs', '/c/app.000000000000.mjs', '/c/index.html'):
+            with self.subTest(path=path):
+                self.assertEqual(self.request(self.people, path, token=False)[0], 404)
+        self.assertEqual(self.store.calls, [])
 
     def test_people_door_refuses_local_bearer_and_keeps_public_responses_token_free(self):
         self.start()

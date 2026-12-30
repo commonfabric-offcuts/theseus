@@ -101,7 +101,8 @@ export function confirmDone({ api, instanceId, authority, current, refresh, row,
     void read('source', { source_ref: { kind: 'message', id: root } }).then(page => {
       const source = checkedView(page, instanceId);
       if (source.topic_id !== topicId || source.source_ref?.id !== root) return;
-      label(source.stack_position?.name?.text || (source.dossier?.first && dossierPreview(source.dossier.first)) ||
+      label(source.stack_position?.name?.text || source.dossier?.name?.text ||
+        (source.dossier?.first && dossierPreview(source.dossier.first)) ||
         dossierPreview(source) || 'Dossier');
     }).catch(() => label('Dossier'));
   }

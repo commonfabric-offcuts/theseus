@@ -177,7 +177,7 @@ test('1238 actual dossier header keeps unread replies when its head becomes read
   const messages = new Map([['m', head], ['reply', reply]]), state = owner.stackState(list);
   Object.assign(state, { stacks: [stack], sections: new Map([['m', section]]) });
   const unread = message => !readNow(message, { viewer: 'reader' });
-  owner.paintHead(card, stack, { state, open: true, unread, nameOf: x => x, doc });
+  owner.paintHead(card, stack, section, { state, open: true, unread, nameOf: x => x, doc });
   assert.ok(card.querySelector('.stack-new'));
   messages.set('m', { ...head, reactions: value(true) });
   assert.equal(typeof owner.paintHeadReading, 'function');
