@@ -44,11 +44,11 @@ never change. Links, search and Waiting can reveal a message without removing
 the choice. Explicit Bring back clears it. A star changes where the archived
 dossier is listed while preserving the archive boundary.
 
-In a topic or Conversation feed, Command–Right Arrow closes a dossier into
-Dossiers from its chevron, a message card, or a folded message row. With a
-reply picked, it closes its containing dossier. To archive it directly, press
-Control–Command–Right Arrow on a card, cover or title. Command–Right Arrow
-on a closed row in Dossiers also archives it.
+Command–Right Arrow closes a dossier into Dossiers from its chevron, a
+message card, or a folded message row in a topic or Conversation feed.
+With a reply picked, it closes its containing dossier. Press Command–Right
+Arrow on a closed row in Dossiers to archive it. To archive directly from
+the feed, press Control–Command–Right Arrow on a card, cover or title.
 Writing, open menus, other controls and the Reader keep their keys.
 Command-Z undoes the last action from the feed or rail, including Archive,
 Trash or a move.
