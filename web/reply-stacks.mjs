@@ -748,7 +748,7 @@ export function onEarlierRow(entry, target) {
 // click does, for a stack's first message: headClick). One drawn as an
 // earlier message's row shows whole in place, for this visit, recording
 // nothing (item 476). Answers whether the click was the row's.
-export function foldedClick(list, entry, event) {
+export function foldedClick(list, entry, event, options) {
   if (!entry || event?.target?.closest?.('.message-window-header')) return false;
   const state = stackState(list), id = entry.dataset.id, floating = 'floatingEntry' in entry.dataset;
   if (onEarlierRow(entry, event?.target) && state.earlierRows.has(id)) { state.whole.add(id); state.again(); return true; }
@@ -761,7 +761,7 @@ export function foldedClick(list, entry, event) {
   // full reply needs a card, one press must get past both layers.
   if (card.dataset.chatBubble) opened(entry);
   if (!floating && (state.contextRows.has(id) || state.recordRows.has(id))) { state.peeked.add(id); state.again(); return true; }
-  state.on?.unfold?.(id);
+  state.on?.unfold?.(id, options);
   return true;
 }
 

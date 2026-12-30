@@ -1,15 +1,16 @@
-// From the checkout under test, run with OUT chromium|webkit [--before] [--smoke].
+// From the checkout under test, run with OUT chromium|webkit [--before] [--smoke] [--reader-shortcut].
 // Real pointer input and Core receipts in a disposable Chat dossier.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine, ...flags] = process.argv.slice(2);
-const before = flags.includes('--before');
-const engines = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const before = flags.includes('--before'), shortcut = flags.includes('--reader-shortcut');
+const engines = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['message-menu.mjs', 'reply-stacks.mjs', 'dossier-chat.mjs', 'stack-feed.mjs', 'stack-look.css']);
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person', '--agent-colors']);
@@ -31,8 +32,12 @@ async function seed({ origin, actor, agent }, topic_id) {
     read: true, whole_topic: true, post_args });
   const root = await post(agent, 'What changed overnight?', { divergence_reason: 'Morning report.' });
   const parent = await post(peer, 'Can you share the timetable?', { reply_to: root });
-  const own = await post(actor, 'I checked the train times.\nI will check again at noon.', { reply_to: root });
-  const other = await post(peer, 'Our tickets arrived.\nWe leave on Saturday.', { reply_to: root });
+  const paragraph = shortcut ? '\n\n' : '\n';
+  const own = await post(actor, 'I checked the train times.' + paragraph + 'I will check again at noon.', { reply_to: root });
+  const weekend = shortcut
+    ? 'The whole group leaves on Saturday morning. We can meet at the station before the train arrives.'
+    : 'We leave on Saturday.';
+  const other = await post(peer, 'Our tickets arrived.' + paragraph + weekend, { reply_to: root });
   const linked = await post(actor, 'Here is the [timetable](https://example.org/times).', { reply_to: parent });
   const starred = await post(peer, 'Remember to pack a lunch.\nThe cafe is closed.', { reply_to: root });
   const note = await post(helper, 'The bridge is open.\nThe buses are running.', {
@@ -42,19 +47,31 @@ async function seed({ origin, actor, agent }, topic_id) {
   return { url: origin + '/?topic=' + topic_id, root, parent, own, other, linked, starred, note };
 }
 
-async function scene(facts, width, look, colorScheme) {
-  const key = [engine, width, look, colorScheme].join('-'), phone = width === 390;
+async function scene(facts, width, look, colorScheme, motion = 'reduce') {
+  const key = [engine, width, look, colorScheme, motion].join('-'), phone = width === 390;
   const data = await seed(facts, key);
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
-    isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', colorScheme });
+    isMobile: phone, hasTouch: phone, reducedMotion: motion, colorScheme });
   const report = { key, errors: [], writes: [], pins: [], paddingHits: [], steps: [] };
   reports.push(report);
   const { writes, steps } = report;
+  const sourceReads = [], sends = [];
+  const origin = new URL(data.url).origin;
+  const postsTo = (request, path) => {
+    const url = new URL(request.url());
+    return request.method() === 'POST' && url.origin === origin && url.pathname === path;
+  };
   page.on('pageerror', e => report.errors.push(e.message));
   let phase = 'loading';
   page.on('request', request => {
-    if (!request.url().endsWith('/api/command')) return;
+    if (postsTo(request, '/api/view')) {
+      const view = request.postDataJSON();
+      const ref = view?.args?.source_ref ?? view?.args;
+      if (view?.name === 'source' && ref?.kind === 'message') sourceReads.push(ref.id);
+    }
+    if (!postsTo(request, '/api/command')) return;
     const cmd = request.postDataJSON();
+    if (cmd.kind === 'message.post') sends.push(cmd.target);
     if (cmd.kind === 'topic_pin.set') report.pins.push({ phase, id: cmd.target.message_id });
     if (['message.fold', 'message.star', 'message.fold_through'].includes(cmd.kind))
       writes.push([cmd.kind, cmd.target.message_id]);
@@ -70,8 +87,12 @@ async function scene(facts, width, look, colorScheme) {
   const reader = page.locator('#reader[open]');
   async function receipt(kind, id, action) {
     const count = writes.length;
-    const [response] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/command') &&
-      r.request().postDataJSON()?.kind === kind), action()]);
+    const [response] = await Promise.all([page.waitForResponse(response => {
+      const request = response.request();
+      if (!postsTo(request, '/api/command')) return false;
+      const command = request.postDataJSON();
+      return command.kind === kind && command.target.message_id === id;
+    }), action()]);
     const r = await response.json();
     assert.equal(r.status, 'committed');
     assert.equal(r.result.message_id, id);
@@ -90,15 +111,36 @@ async function scene(facts, width, look, colorScheme) {
     steps.push('select');
   }
   try {
-    await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
-    await page.addInitScript(() => {
+    await page.addInitScript(({ origin, look }) => {
+      if (location.origin === origin) localStorage.setItem('theseus-look', look);
+    }, { origin, look });
+    await page.addInitScript(isShortcut => {
       window.actions = [];
+      if (isShortcut) {
+        window.chatClicks = [];
+        window.chatUpdates = [];
+        document.addEventListener('click', event => {
+          const card = event.target.closest('.message-card[data-chat-bubble]');
+          if (card) window.chatClicks.push({ id: card.dataset.id, detail: event.detail,
+            time: event.timeStamp, heard: performance.now(), scroll: window.scrollY,
+            type: event.pointerType, folded: card.dataset.folded === 'true', top: card.getBoundingClientRect().top });
+        }, true);
+        new MutationObserver(records => {
+          for (const { target, attributeName, oldValue } of records) {
+            if (target.id === 'reader' && attributeName === 'open')
+              window.chatUpdates.push({ reader: oldValue == null });
+            else if (attributeName === 'data-folded' && target.dataset.chatBubble)
+              window.chatUpdates.push({ id: target.dataset.id, folded: target.dataset.folded === 'true', time: performance.now() });
+          }
+        }).observe(document, { subtree: true, attributes: true, attributeOldValue: true,
+          attributeFilter: ['data-folded', 'open'] });
+      }
       for (const kind of ['pointerdown', 'mousedown', 'mouseup', 'click']) document.addEventListener(kind, e => {
         const c = e.target.closest('.message-card');
         const b = c?.querySelector('.chat-surface')?.getBoundingClientRect();
         window.actions.push([kind, e.target.className, c?.dataset.id, e.clientX, e.clientY, b?.y, b?.bottom, document.elementFromPoint(e.clientX,e.clientY)?.className, e.target.closest('[data-act]')?.dataset.act]);
       }, true);
-    });
+    }, shortcut);
     await page.goto(data.url);
     await page.locator('body[data-ready=true]').waitFor();
     report.served = await verifyPencilBuild(page, build);
@@ -163,7 +205,213 @@ async function scene(facts, width, look, colorScheme) {
       assert.deepEqual(report.pins, []);
       steps.push('padding hit ' + id);
     };
-    if (before) {
+    if (shortcut) {
+      const resetTrace = () => page.evaluate(() => {
+        window.chatClicks.length = 0;
+        window.chatUpdates.length = 0;
+      });
+      const trace = () => page.evaluate(() => ({ clicks: window.chatClicks, updates: window.chatUpdates }));
+      const point = async (id, surface, line = 0) => {
+        const target = surface === 'line' ? card(id).locator('.folded-words') : words(id);
+        return target.evaluate((el, { surface, line }) => {
+          const bubble = el.closest('.message-card');
+          if (surface === 'padding') {
+            const box = bubble.querySelector('.chat-surface').getBoundingClientRect();
+            for (const x of [box.left + 6, box.right - 6]) {
+              const y = box.top + box.height / 2;
+              if (document.elementFromPoint(x, y) === bubble) return { x, y };
+            }
+            throw Error('Bubble padding is covered');
+          }
+          const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          const tops = [];
+          let current;
+          while ((current = text.nextNode())) {
+            for (const word of current.textContent.matchAll(/[A-Za-z]{3,}/g)) {
+              const range = document.createRange();
+              range.setStart(current, word.index + 1);
+              range.setEnd(current, word.index + 2);
+              const box = range.getBoundingClientRect();
+              if (!box.width || tops.some(top => Math.abs(top - box.top) < 2)) continue;
+              tops.push(box.top);
+              if (tops.length === line + 1) return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+            }
+          }
+          throw Error('Missing word hit in ' + bubble.dataset.id);
+        }, { surface, line });
+      };
+      const close = async () => {
+        await press(reader.locator('#reader-close'));
+        await reader.waitFor({ state: 'hidden' });
+      };
+      // Observe beyond the fold deadline to catch a write made after click 2.
+      const pastDeadline = () => page.evaluate(() => new Promise(resolve => {
+        const until = performance.now() + 275;
+        const frame = () => performance.now() >= until ? resolve() : requestAnimationFrame(frame);
+        requestAnimationFrame(frame);
+      }));
+      const noComposer = () => stack.locator('.card-reply-composer:visible, .message-edit-in-card:visible').count();
+      if (phone) {
+        const target = card(own);
+        await center(target);
+        const x = await point(own, 'padding');
+        await select(own, () => page.touchscreen.tap(x.x, x.y));
+        await receipt('message.fold', own, () => page.touchscreen.tap(x.x, x.y));
+        await line(own).waitFor();
+        assert.equal(await reader.count(), 0, 'the second tap folds');
+        const folded = await point(own, 'line');
+        await receipt('message.fold', own, () => page.touchscreen.tap(folded.x, folded.y));
+        await words(own).waitFor();
+        await pastDeadline();
+        assert.equal(await reader.count(), 0, 'touch never opens Reader');
+        // Start the rapid tap on an unselected reply with the previous
+        // toolbar dismissed by a real tap in the edge of the page.
+        await page.touchscreen.tap(1, 420);
+        await target.and(page.locator('.lit')).waitFor({ state: 'hidden' });
+        await card(other).and(page.locator('.lit')).waitFor({ state: 'hidden' });
+        await center(card(other));
+        const tap = await point(other, 'padding');
+        await resetTrace();
+        await receipt('message.fold', other, async () => {
+          await page.touchscreen.tap(tap.x, tap.y);
+          await page.touchscreen.tap(tap.x, tap.y);
+        });
+        const taps = (await trace()).clicks;
+        assert.deepEqual(taps.map(click => click.id), [other, other], 'both rapid taps hit the peer reply');
+        assert.ok(taps[1].time - taps[0].time <= 250, 'the touch pair was rapid');
+        await line(other).waitFor();
+        assert.equal(await reader.count(), 0, 'rapid double-tap folds');
+        steps.push('touch selected, folded and unfolded');
+      } else {
+        const single = async (id, surface, expected) => {
+          await resetTrace();
+          const { x, y } = await point(id, surface);
+          const result = await receipt('message.fold', id, () => page.mouse.click(x, y));
+          assert.equal(result.folded, expected);
+          const detail = await trace();
+          report.singleClicks ??= [];
+          const change = detail.updates.find(update => update.id === id && update.folded === expected);
+          assert.ok(change, 'the bubble paints the fold');
+          const elapsed = change.time - detail.clicks[0].time;
+          report.singleClicks.push({ id, surface, elapsed });
+          assert.ok(elapsed >= 0 && elapsed <= 250 + 1000 / 60, 'single click painted within 250 ms plus one frame: ' + elapsed);
+        };
+        const doubleOpens = async (id, surface, folded, draft, held = false) => {
+          await center(card(id));
+          await resetTrace();
+          const count = writes.length, commands = sends.length, reads = sourceReads.length;
+          const { x, y } = await point(id, surface);
+          if (held) {
+            await page.mouse.click(x, y);
+            await page.mouse.down({ clickCount: 2 });
+            await pastDeadline();
+            assert.equal(await card(id).getAttribute('data-folded') === 'true', folded, 'a held second press keeps the same row');
+            await page.mouse.up({ clickCount: 2 });
+          } else await page.mouse.dblclick(x, y, { delay: 35 });
+          const detail = await trace();
+          assert.deepEqual(detail.clicks.map(click => [click.id, click.detail, click.folded]),
+            [[id, 1, folded], [id, 2, folded]], 'both native clicks hit the original bubble before a fold can move it');
+          const [{ scroll, top }, second] = detail.clicks;
+          const start = { scroll, top };
+          assert.ok(Math.abs(top - second.top) <= 1 && Math.abs(scroll - second.scroll) <= 1,
+            'the bubble and scroll hold their place between clicks');
+          await reader.waitFor();
+          const expected = id === own ? 'I checked the train times.' : 'Our tickets arrived.';
+          assert.ok((await reader.locator('#source-body').innerText()).includes(expected), 'Reader shows the original words');
+          assert.ok(sourceReads.slice(reads).includes(id), 'Reader read the exact source');
+          assert.equal(await noComposer(), 0);
+          if (draft) {
+            const field = reader.locator('#writing-body:not([readonly])');
+            await field.waitFor();
+            if (draft.write) await field.fill(draft.text);
+            else assert.equal(await field.inputValue(), draft.text, 'Reader restores its own draft');
+          }
+          await pastDeadline();
+          const updated = await trace();
+          assert.deepEqual(updated.updates.filter(update => update.reader), [{ reader: true }], 'Reader opens once');
+          assert.deepEqual(updated.updates.filter(update => update.id === id && update.folded !== folded), [], 'no partial fold frame');
+          assert.deepEqual(writes.slice(count), [], 'double-click writes no fold');
+          assert.equal(sends.length, commands, 'double-click sends no reply');
+          await close();
+          const actual = await card(id).evaluate(el => ({ folded: el.dataset.folded === 'true',
+            scroll: scrollY, top: el.getBoundingClientRect().top }));
+          report.readerReturns ??= [];
+          report.readerReturns.push({ id, surface, start, actual });
+          assert.equal(actual.folded, folded);
+          assert.ok(Math.abs(actual.scroll - start.scroll) <= 1 && Math.abs(actual.top - start.top) <= 1,
+            'Reader close restores the scroll position and bubble');
+          steps.push(surface + ' opened ' + id);
+        };
+        await doubleOpens(own, 'padding', false);
+        await doubleOpens(other, 'padding', false);
+        await doubleOpens(other, 'padding', false, null, true);
+        for (const id of [own, other]) {
+          await center(words(id));
+          await single(id, 'padding', true);
+          await doubleOpens(id, 'line', true);
+          await single(id, 'line', false);
+          await words(id).waitFor();
+        }
+        // A selected word in one reply must not trap another reply's fold.
+        await center(card(own));
+        await single(own, 'padding', true);
+        for (const word of [0, 1]) {
+          await center(words(other));
+          await resetTrace();
+          const { x, y } = await point(other, 'words', word);
+          const count = writes.length;
+          await page.mouse.dblclick(x, y, { delay: 35 });
+          assert.match(await page.evaluate(() => getSelection().toString()), /^[A-Za-z]+$/, 'native word selection stays in Chat');
+          assert.equal(await words(other).evaluate(el => el.contains(getSelection().anchorNode)), true);
+          await pastDeadline();
+          assert.equal(await reader.count(), 0);
+          assert.equal(await noComposer(), 0);
+          assert.deepEqual(writes.slice(count), [], 'word selection writes no fold');
+          assert.deepEqual((await trace()).clicks.map(click => [click.id, click.detail]), [[other, 1], [other, 2]]);
+        }
+        // Leave the selection live when the next click lands.
+        await single(own, 'line', false);
+        await words(own).waitFor();
+        await center(words(other));
+        await words(other).hover();
+        await page.locator('.message-bar [data-act=reply]:visible').click();
+        await stack.locator('.card-reply-composer:visible').waitFor();
+        assert.equal(await reader.count(), 0, 'the Reply toolbar opens the Chat composer');
+        await page.keyboard.press('Escape');
+        await stack.locator('.card-reply-composer:visible').waitFor({ state: 'hidden' });
+        steps.push('Reply toolbar returned to Chat');
+        const older = await point(own, 'padding'), newer = await point(other, 'words');
+        await receipt('message.fold', own, async () => {
+          await page.mouse.click(older.x, older.y);
+          await page.mouse.move(newer.x, newer.y);
+        });
+        assert.equal(await card(other).evaluate(el => el.classList.contains('lit') && document.activeElement === el),
+          true, 'the delayed fold does not take the hovered neighbor’s focus');
+        await single(own, 'line', false);
+        await words(own).waitFor();
+        const starts = await Promise.all([point(own, 'padding'), point(other, 'padding')]);
+        const count = writes.length;
+        const both = [own, other].map(id => page.waitForResponse(response => {
+          const request = response.request();
+          if (!postsTo(request, '/api/command')) return false;
+          const command = request.postDataJSON();
+          return command.kind === 'message.fold' && command.target.message_id === id;
+        }));
+        for (const { x, y } of starts) await page.mouse.click(x, y);
+        for (const response of await Promise.all(both)) assert.equal((await response.json()).status, 'committed');
+        assert.deepEqual(writes.slice(count), [['message.fold', own], ['message.fold', other]]);
+        assert.equal(await reader.count(), 0, 'separate clicks do not open Reader');
+        steps.push('native word selection, neighboring fold, and separate clicks');
+        // Saving in Reader can restore a draft underneath its own Chat
+        // bubble. Exercise that process after the other position checks.
+        await line(own).waitFor();
+        await center(card(own));
+        await single(own, 'line', false);
+        await words(own).waitFor();
+        await doubleOpens(own, 'padding', false, { text: 'Keep this unsent draft.', write: true });
+        await doubleOpens(own, 'padding', false, { text: 'Keep this unsent draft.' });
+      }
+    } else if (before) {
       await select(own, () => press(words(own)));
       await press(words(own));
       await reader.waitFor();
@@ -281,7 +529,13 @@ async function scene(facts, width, look, colorScheme) {
     report.trace = await page.evaluate(() => window.actions);
     await shot('failure').catch(() => {});
     console.error(key, error.stack.slice(0, 585));
-  } finally { await page.close(); }
+  } finally {
+    if (shortcut) {
+      report.sourceReads = sourceReads;
+      report.chatTrace = await page.evaluate(() => ({ clicks: window.chatClicks, updates: window.chatUpdates })).catch(() => null);
+    }
+    await page.close();
+  }
 }
 
 try {
@@ -291,6 +545,8 @@ try {
     for (const scheme of ['light', 'dark']) {
       if (flags.includes('--smoke') && (look !== 'paper' || scheme !== 'light')) continue;
       await scene(facts, width, look, scheme);
+      if (shortcut && width === 1280 && look === 'paper' && scheme === 'light')
+        await scene(facts, width, look, scheme, 'no-preference');
     }
   console.log(engine, browser.version(), reports.filter(r => r.passed).length, 'of', reports.length, 'passed');
   if (!reports.length || reports.some(r => !r.passed)) process.exitCode = 1;
