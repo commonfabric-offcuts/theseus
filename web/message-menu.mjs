@@ -82,6 +82,7 @@ function pressOf(doc) {
 
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 const POP_OUT_TOOL = '[data-card-tool="pop"], .stack-tools > .message-pop-out, .cover-window-tools > .cover-pop-out';
+const FOLD_FEEDBACK_BUTTON = '.starred-fold-feedback button';
 
 // On touch screens the count can move out from under the finger, leaving
 // Update or the adjacent Archive button there. Remember only a newly
@@ -242,7 +243,6 @@ export class MessageMenu {
       // too. On a press elsewhere, growing the old bubble's touch track
       // would move the target before click. Let the new selection paint.
       if (changed && this.lit && cardIn(this.lit).dataset.chatBubble) {
-        this.pressedBubble = null;
         if (!pressed || cardIn(this.lit).contains(pressed)) this.paintBar();
       }
     };
@@ -349,6 +349,17 @@ export class MessageMenu {
     // The compatibility mouse press would focus the opening card (and
     // move the tab) before click. Let claim focus the tab on the click.
     host.addEventListener('mousedown', event => {
+      // Focusing the bubble here inserts the touch toolbar under the finger
+      // and moves Unstar away before mouseup. Leave focus to the click.
+      if (this.touch && event.button === 0 &&
+          event.target.closest?.(FOLD_FEEDBACK_BUTTON)?.closest('[data-chat-bubble]')) event.preventDefault();
+      // A touch bar under the preceding Chat bubble takes up space. If
+      // focus moves on mouse down, WebKit can release over a different
+      // reply. Let click claim focus for the folded line or its byline.
+      if (this.touch && event.button === 0 &&
+          event.target.closest?.('[data-chat-bubble][data-folded=true]') &&
+          (!event.target.closest('.message-author, button') ||
+           event.target.closest('.author-name, .delegated-for'))) event.preventDefault();
       // Focusing the dots before the touch click opens the Chat toolbar
       // directly above them, moving the button out from under the finger.
       if (this.touch && event.target.closest?.('[data-chat-ask] .waiting-silence')) event.preventDefault();
@@ -408,7 +419,7 @@ export class MessageMenu {
         if (press.selected) headClick(host, entry, { target: press.tab });
         return;
       }
-      if (event.target.closest?.('.message-changes-toggle, .message-edit-history-button, .designed-card-toggle')) return;
+      if (event.target.closest?.('.message-changes-toggle, .message-edit-history-button, .designed-card-toggle, .chat-more')) return;
       // A tap on a message is an action for its visit-only arrival mark.
       // Stack controls act on their own target; expanding preserves replies.
       if (this.touch && !event.target.closest?.('.stack-head, .fold-line, .stack-earlier')) this.acted(entry.dataset.id);
@@ -424,17 +435,6 @@ export class MessageMenu {
         return;
       }
       const card = cardIn(entry), pill = replyPill(card);
-      // The transparent hit area around the text belongs to the bubble.
-      // A press on padding can show the bar, but only words open Reader.
-      if (card.dataset.chatBubble === 'own' && event.target === card && event.detail > 0 &&
-          event.button === 0 && !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
-        const box = card.querySelector(':scope > .chat-surface')?.getBoundingClientRect();
-        if (box && event.clientX >= box.left && event.clientX <= box.right &&
-            event.clientY >= box.top && event.clientY <= box.bottom) {
-          this.pressOwnBubble(entry, false);
-          return;
-        }
-      }
       // Bubble buttons already own their action, including the excerpt link.
       if (card.classList.contains('dm-bubble') && event.target.closest?.('button')) return;
       // The Edit strip is still active. Reply requires the button itself.
@@ -459,6 +459,7 @@ export class MessageMenu {
           && !event.target.closest?.('.message-preview-cue, [data-designed-words], .inline-code-click, .inline-code-editable')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
           && !event.target.closest?.('button.wiki-done')
+          && !(card.dataset.chatBubble && event.target.closest?.(FOLD_FEEDBACK_BUTTON))
           && !event.target.closest?.('[data-open-agent]')
           && cardIn(entry).dataset.folded !== 'true') {
         this.light(entry);
@@ -671,7 +672,7 @@ export class MessageMenu {
     // gets it back once its full message shows again, as a message a dossier
     // folds and unfolds does (barless). A lit message
     // its stack folds away loses its light, and its bar with it (place).
-    const redrawTools = ['data-dossier-end', 'data-end-read', 'data-whole', 'data-full', 'data-floating-entry', 'data-folded', 'hidden'];
+    const redrawTools = ['data-dossier-end', 'data-end-read', 'data-whole', 'data-full', 'data-chat-cap', 'data-floating-entry', 'data-folded', 'hidden'];
     const refresh = new doc.defaultView.MutationObserver(changes => {
       for (const change of changes) {
         if (!redrawTools.includes(change.attributeName) ||
@@ -797,7 +798,7 @@ export class MessageMenu {
   // ends a drag selecting words leaves it, so the words stay selected.
   claim(target, selectDossier = true) {
     const at = target?.nodeType === 1 ? target : target?.parentElement, focused = this.doc.activeElement;
-    if (!at || at.closest('.message-changes-toggle, .message-edit-history-button, .message-edit-in-card, .dossier-end-status, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji, .message-card-reply, [data-card-tool]') ||
+    if (!at || at.closest('.chat-more, .message-changes-toggle, .message-edit-history-button, .message-edit-in-card, .dossier-end-status, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji, .message-card-reply, [data-card-tool]') ||
         writing(at) || writing(focused) || focused?.isContentEditable || this.doc.getSelection?.()?.isCollapsed === false) return;
     const title = selectDossier ? dossierTab(this.host, at) : null;
     const header = title ?? at.closest('.stack-toggle');
@@ -829,20 +830,15 @@ export class MessageMenu {
   get touchTools() {
     return this.doc.documentElement?.getAttribute?.('data-touch-card-tools') != null;
   }
-  // Hover and focus can light a card before its first click. Only a
-  // completed press on its own words counts toward opening the Reader.
-  pressOwnBubble(entry, words = true) {
-    if (words && this.pressedBubble === entry && this.lit === entry) {
-      this.light(null);
-      return true;
-    }
-    this.pressedBubble = entry;
+  // Focus can light the card before its click. Only a touch that began
+  // on an already selected bubble should fold it on release.
+  pressBubble(entry) {
+    const fold = !this.touch || this.before === entry;
     this.light(entry);
-    return false;
+    return fold;
   }
   light(entry, intent = true) {
     if (preparedDossierOf(entry)) entry = null;
-    if (entry !== this.pressedBubble) this.pressedBubble = null;
     // With no lit card there is nothing to place. In particular a late wakes
     // notice can resize the page during WebKit's first rail layout in Agents.
     if (entry && !this.lit) {
@@ -895,7 +891,6 @@ export class MessageMenu {
     // viewport to measure until the original card becomes visible.
     const card = cardIn(this.lit);
     if (card.dataset.cardEdit !== undefined) {
-      this.pressedBubble = null;
       if (card.closest?.('[data-center-dossier]')) paintReplyPill(card, false);
       // The touch toolbar lights the whole card. The open editor already has focus.
       if (open?.anchor === this.buttons.pin) open.close(false);
@@ -1025,13 +1020,34 @@ export class MessageMenu {
     const width = this.fitBar(view, limit), height = this.bar.offsetHeight;
     if (bubble && !panel) {
       const own = bubble === 'own';
-      if (this.touchTools || (own && this.pressedBubble === this.lit)) {
+      if (this.touchTools) {
         // Grow only the track below the tapped words. Clamping the bar to
         // the bottom of the screen would put it back over a long message.
         card.style.setProperty('--chat-bar-space', (height + 8) + 'px');
+        card.style.removeProperty('--chat-feedback-space');
         const left = own ? box.right - width : box.left;
         this.bar.style.left = Math.max(BAR_MARGIN, Math.min(left, view - width - BAR_MARGIN)) + 'px';
         this.bar.style.top = (box.bottom + 4) + 'px';
+        return;
+      }
+      // Keep desktop tools clear of the corner mark and byline controls.
+      if (card.dataset.starred === 'true' || 'chatPinned' in card.dataset) {
+        const badge = card.querySelector(':scope > .chat-star')?.getBoundingClientRect();
+        let left = (own || !badge ? box.right : badge.left - 3) - width;
+        for (const mark of card.querySelectorAll(':scope > .message-author :is(.card-star,.chat-pin)')) {
+          const rect = mark.getBoundingClientRect();
+          if (rect.width && left < rect.right && left + width > rect.left)
+            left = own ? rect.left - width - 3 : (badge?.right ?? box.right) + 3;
+        }
+        const above = box.top - height + 4;
+        const fits = above >= feedTop + 4 && left >= BAR_MARGIN && left + width <= view - BAR_MARGIN &&
+          (!own || !badge || left >= badge.right + 3);
+        const below = Math.min(box.bottom - 4, this.doc.documentElement.clientHeight - height - 4);
+        card.style.removeProperty('--chat-bar-space');
+        // The fold refusal can appear after hover has positioned this bar.
+        card.style.setProperty('--chat-feedback-space', fits ? '0px' : (height + 4) + 'px');
+        this.bar.style.left = (fits ? left : Math.max(BAR_MARGIN, Math.min(box.right - width, view - width - BAR_MARGIN))) + 'px';
+        this.bar.style.top = (fits ? above : below) + 'px';
         return;
       }
       card.style.removeProperty('--chat-bar-space');
@@ -1395,7 +1411,12 @@ export class MessageMenu {
     else if (intent.dossier) intent.dossier.querySelector('.stack-tools [data-tool="reply"]')?.click();
     else if (item && !isDismissOnlyMessage(item, this.viewer)) {
       this.acted(item.id);
-      const card = cardIn(entry), chosen = this.passages.chosen(entry);
+      const card = cardIn(entry);
+      if (card.dataset.chatBubble) {
+        if (!event.repeat) card.click();
+        return true;
+      }
+      const chosen = this.passages.chosen(entry);
       if (chosen) this.quote(item.id, card, chosen);
       else {
         const edit = this.editChoice?.(item, card);
@@ -1542,7 +1563,7 @@ export class MessageMenu {
   }
   // Passage lighting follows the same visible promise as captured Return.
   returns(at = this.doc.activeElement) {
-    if (open) return false;
+    if (open || (this.lit && cardIn(this.lit).dataset.chatBubble)) return false;
     const intent = returnIntent({ key: 'Enter', target: at }, this.doc, this.returnHost(at), shownSelected, pressOf(this.doc).keyboard !== false);
     return Boolean(intent?.entry && intent.entry === this.lit);
   }

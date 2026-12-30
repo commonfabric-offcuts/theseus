@@ -4,6 +4,7 @@ import { listen } from './in-place-navigation.mjs';
 
 export const GAP = 250;
 export const DONE_GAP = 400;
+const LIFT_GAP = 50;
 const ACROSS = 80, VERTICAL = 40, SIDEWAYS_SLACK = 2;
 const RELEASE_IDLE = 600, FLICK_TAIL = 4;
 const CONTROL = 'a,button,input,textarea,select,summary,[contenteditable],[role=button]:not(.message-card),.reader-end';
@@ -15,9 +16,11 @@ function sideways(target, surface) {
 }
 
 // A gesture can outlive its original card, or cross the Dock and Reader.
-// Only a full quiet interval after the *last* event starts another swipe.
+// Keep the document guard even during a possible return to the folded row.
 const bursts = new WeakMap();
 const watching = new WeakSet();
+const lastFold = new WeakMap();
+const samples = new WeakMap();
 export function continuingWheelSwipe(doc, event) {
   const burst = bursts.get(doc);
   return Boolean(burst?.done && event.timeStamp - burst.last < burst.gap);
@@ -28,6 +31,12 @@ export function consumeTail(doc, event) {
   if (!continuingWheelSwipe(doc, event)) {
     bursts.delete(doc);
     return false;
+  }
+  // Capture sees the same event before the surface. Save its original gap
+  // and interrupt any partial return if this event goes elsewhere.
+  if (burst.fold && !samples.has(event)) {
+    samples.set(event, { gap: event.timeStamp - burst.last, pull: burst.pull });
+    burst.pull = null;
   }
   burst.last = Math.max(burst.last, event.timeStamp);
   if (!event.defaultPrevented && event.deltaX && Math.abs(event.deltaX) >= Math.abs(event.deltaY)) event.preventDefault();
@@ -45,6 +54,16 @@ function consume(doc, last, committed = true) {
   watching.add(doc);
 }
 
+// Only a successful message fold opts into the short return. Keep the
+// message ID, not the card node (which the fold can replace).
+function commit(surface, act, across, option, input) {
+  const tail = bursts.get(surface.ownerDocument);
+  const result = act(across, option);
+  if (!result?.foldedMessage) return;
+  tail.fold = { ...result, input, sign: Math.sign(across) };
+  lastFold.set(surface, tail);
+}
+
 function endDrag(state, accepted = false) {
   if (!state) return;
   if (state.timer != null) clearTimeout(state.timer);
@@ -56,7 +75,7 @@ function settleWheel(doc, burst, accepted) {
   const act = burst.act;
   endDrag(burst, accepted);
   consume(doc, burst.last, accepted);
-  if (accepted) act(burst.x, burst.option);
+  if (accepted) commit(burst.surface, act, burst.x, burst.option, 'wheel');
 }
 
 // The rail can hear a physical sign of release before its idle timer.
@@ -71,13 +90,30 @@ export function finishRailWheel(surface, accept = true, caughtOnly = false) {
 }
 
 export function wheelSwipe(surface, event, prepare, accepts = () => true, {
-  release = false, strictVertical = false, allowMeta = false, commitAtThreshold = false,
+  release = false, strictVertical = false, allowMeta = false, commitAtThreshold = false, unfold,
 } = {}) {
   const doc = surface.ownerDocument;
-  if (consumeTail(doc, event)) return;
+  const blocked = consumeTail(doc, event);
+  const tail = bursts.get(doc);
+  if (blocked && (!unfold || tail !== lastFold.get(surface) || tail.fold.input !== 'wheel')) return;
   const unitX = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? surface.clientWidth : 1;
   const unitY = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? doc.defaultView.innerHeight : 1;
   const x = event.deltaX * unitX, y = event.deltaY * unitY;
+  if (blocked) {
+    const { gap, pull } = samples.get(event);
+    if (event.ctrlKey || event.metaKey || x * tail.fold.sign >= 0 || Math.abs(y) >= Math.abs(x) ||
+        gap < LIFT_GAP && !pull) return;
+    const act = unfold(event.target, tail.fold);
+    if (!act) return;
+    const dx = x + (gap < LIFT_GAP ? pull.x : 0), dy = y + (gap < LIFT_GAP ? pull.y : 0);
+    if (Math.abs(dy) >= VERTICAL) return;
+    if (Math.abs(dx) < ACROSS) tail.pull = { x: dx, y: dy };
+    else {
+      consume(doc, tail.last);
+      act();
+    }
+    return;
+  }
   let burst = bursts.get(doc);
   const caught = burst?.release && burst.ready && burst.surface === surface;
   if (burst && event.timeStamp - burst.last >= GAP && !caught) {
@@ -161,14 +197,14 @@ export function commitTouchSwipe(doc, event) {
 }
 
 // A finger previews the same threshold and invokes its action only on release.
-export function touchSwipe(surface, prepare, accepts = () => true, { suppressShortClick = false, strictVertical = false } = {}) {
+export function touchSwipe(surface, prepare, accepts = () => true, { suppressShortClick = false, strictVertical = false, unfold } = {}) {
   const doc = surface.ownerDocument;
   let finger = null;
   const otherContact = event => { if (event.touches.length !== 1) cancel(); };
   const releaseFinger = () => {
     const began = finger;
     finger = null;
-    if (began?.act?.horizontal) doc.removeEventListener('touchstart', otherContact, true);
+    if (began?.act?.horizontal || began?.returnTail) doc.removeEventListener('touchstart', otherContact, true);
     return began;
   };
   const cancel = () => endDrag(releaseFinger());
@@ -183,10 +219,14 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
     const touch = event.touches?.length === 1 ? event.touches[0] : null;
     if (!touch || doc.getSelection()?.isCollapsed === false) return;
     const blocked = consumeTail(doc, event);
+    const tail = bursts.get(doc);
+    const reverse = blocked && tail === lastFold.get(surface) && tail.fold.input === 'touch' &&
+      unfold?.(event.target, tail.fold);
     const act = blocked ? null : prepare(event.target);
     if (!blocked && !act) return;
     finger = { id: touch.identifier, x: touch.clientX, y: touch.clientY, act, drag: act?.drag, blocked };
-    if (act?.horizontal) doc.addEventListener('touchstart', otherContact, { capture: true, passive: true });
+    if (reverse) Object.assign(finger, { returnTail: tail, reverse });
+    if (act?.horizontal || reverse) doc.addEventListener('touchstart', otherContact, { capture: true, passive: true });
   }, { passive: true });
   // A finger that landed in the tail stays blocked through lift, even
   // after a long hold. Leave taps and vertical scrolling alone.
@@ -196,8 +236,21 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
       start.blocked = true;
     }
     if (!start.blocked) return false;
-    if (touch && Math.abs(touch.clientX - start.x) > Math.max(8, Math.abs(touch.clientY - start.y)))
-      event.preventDefault();
+    if (!touch) return true;
+    const dx = touch.clientX - start.x, dy = Math.abs(touch.clientY - start.y);
+    if (Math.abs(dx) > Math.max(8, dy)) event.preventDefault();
+    // A new contact can return immediately, even if it then holds past
+    // expiry. Never turn a blocked scroll or another fold into an unfold.
+    if (start.reverse) {
+      const active = bursts.get(doc);
+      if (active && active !== start.returnTail || doc.getSelection()?.isCollapsed === false ||
+          dy >= VERTICAL || Math.max(Math.abs(dx), dy) > 8 && (Math.abs(dx) <= dy || dx * start.returnTail.fold.sign >= 0))
+        start.reverse = null;
+      else if (event.type === 'touchend' && !event.touches.length && Math.abs(dx) >= ACROSS) {
+        commitTouchSwipe(doc, event);
+        start.reverse();
+      }
+    }
     return true;
   };
   surface.addEventListener('touchmove', event => {
@@ -231,7 +284,8 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
     if (blockedTouch(began, touch, event)) return;
     const across = sidewaysMotion(began, touch);
     const accepted = across !== null && accepts(across) && Math.abs(across) >= ACROSS &&
-      (began.act.accepts?.(across) ?? true) && (!began.act.horizontal || (!began.previewStopped && across > 0 && event.touches?.length === 0));
+      (began.act.accepts?.(across) ?? true) && (!began.act.horizontal ||
+        (!began.previewStopped && (across > 0 || began.act.unfold) && event.touches?.length === 0));
     if (accepted && began.act.horizontal) {
       began.drag?.modifier?.(event.metaKey, event.shiftKey);
       began.drag?.move(across, true);
@@ -243,7 +297,7 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
     if (accepted) {
       event.preventDefault();
       commitTouchSwipe(doc, event);
-      began.act(across, event.altKey);
+      commit(surface, began.act, across, event.altKey, 'touch');
     }
   }, { passive: false });
   return cancel;

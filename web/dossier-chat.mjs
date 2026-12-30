@@ -4,17 +4,29 @@ import { drawnDisplayRules, parseBlocks, rangeOf, redrawMessageWords, sourcePosi
 import { cardIn, chatFold } from './fold.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { messageWriter } from './message-attribution.mjs';
+import { glyph } from './glyphs.mjs';
+import { messagePinned } from './stack-order.mjs';
+import { watchChatWords } from './chat-disclosure.mjs';
 
 const parsed = new WeakMap();
 const surfaces = new WeakMap();
+const pins = new WeakMap();
+const stars = new WeakMap();
 const plain = blocks => blocks.every(block => block.kind === 'paragraph' ||
   (block.kind === 'quote' && block.blocks && plain(block.blocks)));
 
 export function bubbleReply(item, viewer) {
   if (!item || item.record || item.record_card || item.removal || item.withdrawal || item.withheld) return false;
   if (viewer && item.author_id === viewer) return true;
-  if (item.design || item.attachments?.length || item.preview || item.release ||
-      item.question || item.options?.length || !item.body || item.body.length > 1200) return false;
+  if (item.design || item.preview || item.release ||
+      item.question || item.options?.length) return false;
+  // File-only replies can be bubbles, but a thread pointer still needs parsed words.
+  if (item.attachments?.length) return Boolean(viewer);
+  if (!item.body) return false;
+  // Both sides can show rich words. Only the thread pointer calls without
+  // a viewer and needs the bounded plain-text parse and its matching quote.
+  if (viewer) return true;
+  if (item.body.length > 1200) return false;
   const cached = parsed.get(item);
   if (cached?.body === item.body) return cached.short;
   const blocks = Array.from(item.body).length <= 600 ? parseBlocks(item.body) : null;
@@ -22,6 +34,17 @@ export function bubbleReply(item, viewer) {
   const quote = short && blocks.length > 1 && blocks[0].kind === 'quote' ? blocks[0].words.text : null;
   parsed.set(item, { body: item.body, short, quote });
   return short;
+}
+
+// A pin has its own copy even when the feed hasn't loaded that page.
+// Prefer a newer view choice over the one stored with the copy.
+export function chatPinTarget(item, entry, savedLevels, viewer) {
+  const position = item?.stack_position;
+  if (!position?.root_id || item.id === position.root_id) return false;
+  if (cardIn(entry)?.dataset.chatBubble) return true;
+  const saved = savedLevels.get(position.root_id);
+  const view = !saved || position.level_revision > saved.revision ? position.view : saved.view;
+  return view === 'chat' && bubbleReply(item, viewer);
 }
 
 // Use the same parsed first block as the bubble. A saved passage can
@@ -100,9 +123,60 @@ export function chatItem(entry, item, state) {
 }
 
 function eligible(entry, item, state) {
-  return !state.recordRows.has(item.id) && !state.folded.has(item.id) && !state.earlierRows.has(item.id) &&
-    (!state.writing.has(item.id) || item.author_id === state.viewer ||
-      cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item, state.viewer);
+  if (state.recordRows.has(item.id) || state.earlierRows.has(item.id)) return false;
+  // A personal fold shows the existing one-line preview, even when the
+  // open reply needs a full card. Keep its place in the speaker's run.
+  if (state.folded.has(item.id)) return !item.record && !item.record_card &&
+    !item.removal && !item.withdrawal && !item.withheld;
+  return (!state.writing.has(item.id) || item.author_id === state.viewer ||
+    cardIn(entry).getAttribute('data-card-edit') === null) && bubbleReply(item, state.viewer);
+}
+
+function paintPin(card, pinned) {
+  let label = pins.get(card);
+  if (!pinned) {
+    if (label) {
+      label.remove();
+      pins.delete(card);
+      delete card.dataset.chatPinned;
+    }
+    return;
+  }
+  const author = card.querySelector(':scope > .message-author');
+  if (!author) return;
+  if (!label) {
+    label = card.ownerDocument.createElement('span');
+    label.className = 'chat-pin';
+    label.append(glyph('pin', card.ownerDocument, 14), 'Pinned ·');
+    pins.set(card, label);
+    card.dataset.chatPinned = '';
+  }
+  if (!author.contains(label)) author.append(label);
+}
+
+// Keep both layers outside the words, actions and byline.
+function paintLayer(card, layers, active, className) {
+  let layer = layers.get(card);
+  if (!active) {
+    if (layer) {
+      layer.remove();
+      layers.delete(card);
+    }
+    return;
+  }
+  if (!layer || layer.parentElement !== card) {
+    layer = card.ownerDocument.createElement('span');
+    layer.className = className;
+    layer.setAttribute('aria-hidden', 'true');
+    if (layers === stars) {
+      layer.textContent = '★';
+      layer.setAttribute('role', 'img');
+      layer.setAttribute('aria-label', 'Starred');
+    }
+    card.append(layer);
+    layers.set(card, layer);
+  }
+  return layer;
 }
 
 // Own plain Cards have one literal text node. Only this representation
@@ -142,18 +216,14 @@ function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide)
   const card = cardIn(entry);
   if (!run && !cardSide && !card.dataset.chatBubble && !card.dataset.chatCard) return;
   const switchView = Boolean(run) !== Boolean(card.dataset.chatBubble);
-  // The row and its words stay in place. A grid layer behind the content
-  // supplies a tight box for the fill and the toolbar's one geometry read.
-  let surface = surfaces.get(card);
-  if (!run) {
-    surface?.remove();
-    surfaces.delete(card);
-  } else if (!surface || surface.parentElement !== card) {
-    surface = card.ownerDocument.createElement('span');
-    surface.className = 'chat-surface';
-    surface.setAttribute('aria-hidden', 'true');
-    card.append(surface);
-    surfaces.set(card, surface);
+  const pinned = run && messagePinned(item, state.messagePins);
+  paintPin(card, pinned);
+  paintLayer(card, surfaces, run, 'chat-surface');
+  const badge = paintLayer(card, stars, run && item.acts?.starred, 'chat-star');
+  // Announce the mark when the repeated byline and its toggle are hidden.
+  if (badge) {
+    const hidden = String(run.start || !!pinned);
+    if (badge.getAttribute('aria-hidden') !== hidden) badge.setAttribute('aria-hidden', hidden);
   }
   // Hide only the prefix supplied by Core for a reply to the opening.
   // Keep authored blockquotes and context for replies to other messages.
@@ -165,7 +235,7 @@ function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide)
   mark(card, 'chatBubble', run?.side);
   // The reading pass can run before a view switch. Reconcile the same wait
   // row here too, including when this card goes back to Cards or folds.
-  const ask = run?.side === 'own' ? askLabel(item, nameOf) : null;
+  const ask = run?.side === 'own' && !state.folded.has(item.id) ? askLabel(item, nameOf) : null;
   if (state && (ask || card.dataset.chatAsk)) {
     mark(card, 'chatAsk', ask);
     state.on?.paintAwaiting?.(card, item ?? messages.get(entry.dataset.id) ?? {});
@@ -176,6 +246,7 @@ function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide)
     if (words?.classList?.contains('edit-plain-flow')) redrawPlain(words);
     else if (words?.childNodes?.length > 1) spaceChatParagraphs(words, Boolean(run));
   }
+  watchChatWords(card, run && run.side !== 'own' && !state.folded.has(item.id) ? item : null);
   mark(card, 'chatRun', run && (run.start ? run.end ? 'only' : 'first' : run.end ? 'last' : 'middle'));
   const face = cardSide === 'peer' || (run?.end && run.side !== 'own');
   mark(card, 'chatFace', face ? initials(nameOf(item.author_id) || item.author_id) : null);
