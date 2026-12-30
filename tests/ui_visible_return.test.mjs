@@ -148,6 +148,33 @@ test('2117 the first touch activates Unstar on an unselected Chat bubble but sti
   }
 });
 
+test('2107 a tap keeps its tools through the first move, then hover or a key refreshes even the same Chat bubble', () => {
+  const { a, b, menu, pointerDown, move, press, doc } = fixture();
+  a.dataset.chatBubble = 'peer';
+  b.dataset.chatBubble = 'peer';
+  const paints = [];
+  menu.paintBar = () => paints.push([menu.lit.dataset.id, doc.documentElement.getAttribute('data-touch-card-tools') != null]);
+  const tap = target => { pointerDown(target, 'touch'); menu.light(target); };
+  tap(a);
+  move(a);
+  assert.deepEqual(paints.at(-1), ['A', true]);
+  move(a);
+  assert.deepEqual(paints.at(-1), ['A', false]);
+  tap(a);
+  move(b);
+  assert.deepEqual(paints.at(-1), ['A', true]);
+  move(b);
+  assert.deepEqual(paints.at(-1), ['B', false]);
+  tap(b);
+  b.focus();
+  paints.length = 0;
+  press({ key: 'Tab' });
+  assert.deepEqual(paints[0], ['B', false]);
+  paints.length = 0;
+  pointerDown(a, 'touch');
+  assert.deepEqual(paints, [], 'do not grow the earlier bubble under a pending tap elsewhere');
+});
+
 for (const landing of ['title', 'author', 'metadata', 'section']) {
   test('1907 all capture listeners keep Chat selected for fold and reopen after a tap lands on ' + landing, () => {
     const { doc, section, h, make, menu, pointerDown, clickCapture, focusIn } = fixture();
@@ -548,6 +575,19 @@ test('2025 tapping a separate control or the opening message keeps its own actio
   }
 });
 
+test('2113 Show more owns Return even after a pointer click and a tall expansion', () => {
+  const f = fixture(), button = f.make('button', 'chat-more', f.a);
+  f.menu.light(f.a);
+  f.pointerDown(button);
+  f.focusIn(button);
+  assert.deepEqual(f.captureClick(button), [false, false]);
+  button.box.top = 4000;
+  button.box.bottom = 4020;
+  f.press();
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.native(), 1);
+});
+
 test('784 current outlined message wins over stale focus, including a suppressed rail focus ring', () => {
   for (const focus of ['head', 'a', 'link', 'toggle']) {
     const f = fixture(); f.menu.light(f.b); f.doc.activeElement = f[focus];
@@ -722,4 +762,25 @@ test('1557 the visible outcome link keeps Return following a pointer press', () 
   assert.equal(f.press().defaultPrevented, false);
   assert.equal(f.native(), 1);
   assert.deepEqual(f.calls, []);
+});
+
+test('2116 Return activates the selected Chat bubble once while Cards keep passage replies', () => {
+  const { a, b, menu, calls, press } = fixture();
+  const passage = { start: 0, end: 3, text: 'Yes' };
+  menu.passages.chosen = () => passage;
+  a.click = () => calls.push(['open', a.dataset.id]);
+  for (const side of ['own', 'peer', 'outline']) {
+    a.dataset.chatBubble = side;
+    a.focus();
+    menu.light(a);
+    assert.equal(menu.returns(), false, 'the pointer must not promise a passage quote');
+    assert.ok(press().defaultPrevented);
+    press({ repeat: true });
+    assert.deepEqual(calls.splice(0), [['open', 'A']]);
+  }
+  b.focus();
+  menu.light(b);
+  assert.equal(menu.returns(), true);
+  press();
+  assert.deepEqual(calls, [['quote', 'B', 'B', passage]]);
 });

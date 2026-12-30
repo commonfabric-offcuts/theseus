@@ -256,6 +256,8 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
   border-color: #000;
 }
 .message-card.own-message:hover { --message-card-surface: #000; border-color: var(--ink); }
+/* The delegated credit uses the card's ink, so keep its fill on the same surface. */
+.message-card.own-message:not([data-chat-bubble]) .delegated-for { background: var(--message-card-surface); }
 /* Any other card under a pointer that can hover: a neutral ring, the quiet text color, on all four sides, as your own card's border changes; never a colored edge. */
 @media (hover:hover){.message-card:not(.own-message):hover{border-color:var(--muted)}}
 /* On a wide screen the rail scrolls on its own, so nothing it shows can move the conversation, and the conversation cannot move it. Scrolling past its end moves the page, which brings the rail's last rows below the header into view. */
