@@ -36,7 +36,7 @@ function nearBottom(withWindow = false) {
   };
   const main = { append() {}, hasAttribute: () => false, querySelector: () => null, style: style() };
   const context = vm.createContext({
-    desktopChatReply: null, preparedDossierOf, singleDossier: null,
+    isolatedChatReply: null, preparedDossierOf, singleDossier: null,
     window, document, desktopTopicBar: null, innerHeight: 900, topic: { id: 'topic' }, topicAgents: null, topicKnowledgeHost: null, views: { messages: new Map([[id, item]]) },
     messageEntries: new Map([[id, card]]), bootstrap: { actor: 'reader' },
     retired: false, topicUnavailable: false, authorityReviewPending: () => false, typingField: () => false,
