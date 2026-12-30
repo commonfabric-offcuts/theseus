@@ -25,7 +25,7 @@ function fixture({ author = 'person890', kind = 'human', unavailable = false, re
   const rights = { actor: 'person890', actorKind: kind, unavailable, reached }, calls = [];
   const item = { id: 'm890', topic_id: 't890', author_id: author, body: 'Exact own words' };
   let offered = true;
-  const menu = Object.assign(Object.create(MessageMenu.prototype), { doc, host, viewer: rights.actor, kind, lit: card,
+  const menu = Object.assign(Object.create(MessageMenu.prototype), { doc, host, viewer: rights.actor, kind, lit: card, returnInput: { keyboard: false },
     item: id => id === item.id ? item : null, barless: () => false, clipped: () => false, foldState: () => null, behind: new Set(), place() {},
     acted: id => calls.push(['acted', id]), claim: () => {},
     editChoice: (source, anchor) => offered && mayEdit(source, rights) ? { label: 'Edit', glyph: 'pencil', act: () => calls.push(['edit', source.id, anchor]) } : null,
@@ -56,6 +56,11 @@ test('1907 keep the touch bar in place through a press on the Chat parent link o
   echo.dataset.chatSide = 'peer';
   assert.equal(menu.ownsControls(words), true);
   assert.equal(menu.ownsControls(echo), true);
+  menu.returnInput.keyboard = true;
+  assert.equal(menu.ownsControls(words), false);
+  assert.equal(menu.ownsControls(echo), false);
+  menu.returnInput.keyboard = false;
+  assert.equal(menu.ownsControls(words), true);
   menu.touch = false;
   assert.equal(menu.ownsControls(words), false);
 });

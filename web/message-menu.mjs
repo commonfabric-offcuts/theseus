@@ -29,7 +29,7 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // their shape. The bar never covers the reply arrow beside a card's time.
 import { cardIn } from './fold.mjs';
 import { dismissPopoverOnPress } from './dismiss.mjs';
-import { archiveDossierKey, fileDossierKey, readerMessageKey, pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection, focusedDossier } from './pane-keys.mjs';
+import { archiveDossierKey, fileDossierKey, readerMessageKey, pageItself, writing, readingMovement, plainReturn, returnInput, returnIntent, visibleFeedSelection, focusedDossier } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, ungivenThumb, answerOf, ANSWER_WORDS } from './reactions.mjs';
@@ -218,6 +218,7 @@ export class MessageMenu {
   constructor({ host, cardLayer = null, feedTop = () => 0, messages, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, foldMessage, editChoice = () => null, updateChoice = () => null, pinChoices, expand = () => {}, copy = () => {},
     clipped = () => false, showFull = async () => {}, keepChoice, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, emoji = null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
     Object.assign(this, { host, cardLayer, feedTop, messages, viewer, kind, reply, inlineReply, quote, thumb, answer, more, foldMessage, editChoice, updateChoice, pinChoices, expand, copy, clipped, showFull, keepChoice, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
+    this.returnInput = returnInput(doc);
     this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     this.bar = this.buildBar();
     keepWindowOverlayScroll(this.bar, true);
@@ -317,7 +318,6 @@ export class MessageMenu {
       touchPopPress = this.touch && Boolean(event.target.closest?.(POP_OUT_TOOL));
       if (touchPopPress) event.preventDefault();
       cardToolInput(this.touch, event.target);
-      pressOf(doc).keyboard = false;
       // A click can leave the very same header focused, even :focus-visible.
       // Keep the keys' destination and change only how the folder is painted.
       host.toggleAttribute('data-dossier-pointer', true);
@@ -549,7 +549,6 @@ export class MessageMenu {
       }
       // Resolve Return before stale DOM focus can restore another pane’s light.
       if (plainReturn(event)) { this.returnKey(event); return; }
-      if (!event.isComposing && !['Enter', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) pressOf(doc).keyboard = true;
       if (event.isComposing || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab', 'Enter', ' '].includes(event.key)) return;
       reverseTab = event.key === 'Tab' && event.shiftKey && !event.ctrlKey && !event.metaKey ? event : null;
       const at = doc.activeElement, entry = this.entryOf(at);
@@ -599,7 +598,7 @@ export class MessageMenu {
       if (event.target.matches?.('.message-card')) this.refreshReadingFade(event.target);
     }, { passive: true, capture: true });
     host.addEventListener('focusin', event => {
-      const focused = event.target, press = pressOf(doc);
+      const focused = event.target, press = this.returnInput;
       // A pointer press needs the target to stay under it until release.
       if (!press.keyboard || !focused.closest?.('[data-reading-fade]')) return;
       const card = focused.closest('.message-card');
@@ -743,7 +742,7 @@ export class MessageMenu {
     // A Chat excerpt sits between cards. Removing the preceding touch bar
     // on pointerup or focusin shifts the excerpt away from the pending
     // native click. Let the link hand focus to its original first.
-    if (this.touch && !pressOf(this.doc).keyboard && target?.closest?.('.reply-echo[data-chat-side]')) return true;
+    if (this.touch && !this.returnInput.keyboard && target?.closest?.('.reply-echo[data-chat-side]')) return true;
     return this.bar.contains(target) || Boolean(target?.closest?.('.message-menu-list, .stack-tools, .notice-actions, .emoji-picker'));
   }
   // The entries on show, in the page's order; a stack's folded replies are not.
@@ -1401,7 +1400,7 @@ export class MessageMenu {
     // Engines can turn :focus-visible on as Enter begins. A pointer-opened
     // drawer's stale focus had no ring before that key; it cannot acquire
     // ownership from the very Return being resolved. Tab/arrows still do.
-    const intent = returnIntent(event, this.doc, this.returnHost(event.target), shownSelected, pressOf(this.doc).keyboard !== false);
+    const intent = returnIntent(event, this.doc, this.returnHost(event.target), shownSelected, this.returnInput.keyboard !== false);
     if (!intent) return false;
     event.preventDefault(); event.stopPropagation();
     const entry = intent.entry, item = entry && this.item(entry.dataset.id);
@@ -1564,7 +1563,7 @@ export class MessageMenu {
   // Passage lighting follows the same visible promise as captured Return.
   returns(at = this.doc.activeElement) {
     if (open || (this.lit && cardIn(this.lit).dataset.chatBubble)) return false;
-    const intent = returnIntent({ key: 'Enter', target: at }, this.doc, this.returnHost(at), shownSelected, pressOf(this.doc).keyboard !== false);
+    const intent = returnIntent({ key: 'Enter', target: at }, this.doc, this.returnHost(at), shownSelected, this.returnInput.keyboard !== false);
     return Boolean(intent?.entry && intent.entry === this.lit);
   }
   // The bar sits at the end of the page, so the keys reach it from its card:

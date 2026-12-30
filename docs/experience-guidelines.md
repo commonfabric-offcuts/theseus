@@ -266,6 +266,12 @@ Send lets the pending or sent card receive focus without scrolling to it.
 `tests/steady_send_413_native.mjs` checks arrival and Send geometry at
 390 and 1280 pixels in Chromium and WebKit.
 
+When sending several new dossiers in succession, each visible card stays
+in place through confirmation and the next feed refresh. Measure the
+reading position before moving the Dock button into the new summary.
+`tests/rapid_sends_1987_native.mjs` checks three sends with real keystrokes
+from a visible composer, both immediately and with time to settle.
+
 - `tests/reader_compose_native.mjs` (`native-compose`): "quoting keeps your
   place: the quoted passage stays where it was on screen, …" and "quoting from
   a passage taller than what shows keeps the words quoted where they were, …",
