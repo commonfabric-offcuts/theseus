@@ -10319,7 +10319,7 @@ async function loadEarlierDossiers(focus = false, gap = null) {
   }
 }
 async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true,
-  { background = false, pin = null, stopAt = null, keepPage = false, batch = null, keepEarlier = false, keptCard = null, chatLimit = null } = {}) {
+  { background = false, pin = null, stopAt = null, keepPage = false, batch = null, keepEarlier = false, keptCard = null, windowReply = null, chatLimit = null } = {}) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
   const returning = keepPage && !background && singleDossier?.returning?.place?.root === root;
@@ -10368,6 +10368,12 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
         page.items.some(item => item.topic_id !== topic_id || batch && !batch.includes(item.id) ||
           (!background || !wanted || keptCard) && item.stack_position?.root_id !== root ||
           keptCard && wantedIds.includes(item.id) && (item.withheld || !keptCard(item))))) return false;
+    // A saved window can name a mix of still-addressed and stale replies.
+    // Validate the complete response above, then admit only current matches.
+    if (windowReply) for (const row of pages) {
+      row.page = { ...row.page, items: row.page.items.filter(item =>
+        item.id === root ? item.stack_position?.root_id === root : windowReply(item)) };
+    }
     // A restored dossier stops at the saved older boundary even if the server page extends past it.
     const admittedPages = pages.map(({ page }) => Number.isSafeInteger(stopAt) && page.items[0]?.seq < stopAt
       ? { ...page, items: page.items.filter(item => item.seq >= stopAt), next_cursor: stopAt } : page);
@@ -13926,12 +13932,12 @@ async function initialize() {
         if (!stackFeed?.actsOf(id)?.folded) stackFeed?.state.peeked.add(id);
       }, shown: id => cardIn(messageEntries.get(id)), read: noteRead,
       earlier: dossier => windowViews.dossierPaging.replies.get(dossier),
-      load: ({ id, dossier, cursor, named, namedIds, stopAt, keepPage, batch, current: stillOpen }) => {
+      load: ({ id, dossier, cursor, named, namedIds, stopAt, keepPage, batch, windowReply, current: stillOpen }) => {
         if (!current() || !stillOpen()) return;
         const before = cursor ?? windowViews.dossierPaging.replies.get(dossier);
         if (!named && before === null) return;
         return loadDossierMembers(dossier, before ?? null, named ? namedIds ?? id : null, stillOpen,
-          { background: true, pin: id, stopAt, keepPage, batch });
+          { background: true, pin: id, stopAt, keepPage, batch, windowReply });
       },
       notice: status,
       windowsChanged: () => forYouWindow?.syncPoppedOut(),

@@ -487,6 +487,13 @@ window includes those replies alongside its unread and new messages.
 Keeping a read reply visible does not mark it new. Withdrawn, removed
 and withheld messages follow the usual window rules.
 
+The saved window remembers the IDs of those replies, including new arrivals.
+After placing the window, it requests only IDs missing from the loaded pages
+in bounded batches. A reply must still belong to this dossier, be available
+and address the reader, and remain unfolded. The reader can start a reply
+while the read is pending. This does not search for older messages that the
+window never saw or advance the Earlier messages cursor.
+
 An arrival still files read cards in the same order. In an open dossier the
 Record counts only the messages it hides. Opening it puts whole addressed
 replies in their time slots under their own exchange headings, including
