@@ -107,8 +107,8 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
     doc.activeElement = target;
     for (const l of listeners.filter(l => l.type === 'focusin')) l.fn({ target });
   };
-  function pointerDown(target, pointerType = 'mouse', pointerId = 1, isPrimary = true) {
-    for (const l of listeners.filter(l => l.type === 'pointerdown')) l.fn({ target, pointerType, pointerId, isPrimary, screenX: 10, screenY: 10 });
+  function pointerDown(target, pointerType = 'mouse', pointerId = 1, isPrimary = true, point = {}) {
+    for (const l of listeners.filter(l => l.type === 'pointerdown')) l.fn({ target, pointerType, pointerId, isPrimary, screenX: 10, screenY: 10, ...point });
   }
   function pointerCancel(pointerId) {
     for (const l of listeners.filter(l => l.type === 'pointercancel')) l.fn({ pointerId, pointerType: 'touch' });
@@ -118,8 +118,8 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
     host.listeners.mousedown?.({ target, preventDefault() { prevented = true; } });
     return prevented;
   }
-  function captureClick(target, detail = 1, pointerId, pointerType) {
-    const event = { target, detail, pointerId, pointerType, defaultPrevented: false, stopped: false,
+  function captureClick(target, detail = 1, pointerId, pointerType, timeStamp = 0) {
+    const event = { target, detail, pointerId, pointerType, timeStamp, defaultPrevented: false, stopped: false,
       preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; },
       stopImmediatePropagation() { this.stopped = true; this.immediate = true; } };
     for (const fn of clickCapture) { fn(event); if (event.immediate) break; }
@@ -128,6 +128,33 @@ function fixture({ useShell = false, distinctReply = false, messages } = {}) {
   }
   return { doc, focusIn, clickCapture, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, pointerCancel, mouseDown, captureClick, make, move, native: () => native };
 }
+
+test('2107 a tap keeps its tools through the first move, then hover or a key refreshes even the same Chat bubble', () => {
+  const { a, b, menu, pointerDown, move, press, doc } = fixture();
+  a.dataset.chatBubble = 'peer';
+  b.dataset.chatBubble = 'peer';
+  const paints = [];
+  menu.paintBar = () => paints.push([menu.lit.dataset.id, doc.documentElement.getAttribute('data-touch-card-tools') != null]);
+  const tap = target => { pointerDown(target, 'touch'); menu.light(target); };
+  tap(a);
+  move(a);
+  assert.deepEqual(paints.at(-1), ['A', true]);
+  move(a);
+  assert.deepEqual(paints.at(-1), ['A', false]);
+  tap(a);
+  move(b);
+  assert.deepEqual(paints.at(-1), ['A', true]);
+  move(b);
+  assert.deepEqual(paints.at(-1), ['B', false]);
+  tap(b);
+  b.focus();
+  paints.length = 0;
+  press({ key: 'Tab' });
+  assert.deepEqual(paints[0], ['B', false]);
+  paints.length = 0;
+  pointerDown(a, 'touch');
+  assert.deepEqual(paints, [], 'do not grow the earlier bubble under a pending tap elsewhere');
+});
 
 for (const landing of ['title', 'author', 'metadata', 'section']) {
   test('1907 all capture listeners keep Chat selected for fold and reopen after a tap lands on ' + landing, () => {
@@ -327,6 +354,60 @@ function openTab(f) {
   state.on = { level: (stack, level) => levels.push([stack.id, level]) };
   return { tab, levels };
 }
+
+function phoneTools({ view = 'cards', shown = false, cancel = false } = {}) {
+  const f = fixture(), { tab, levels } = openTab(f);
+  f.section.dataset.view = view;
+  const count = f.make('span', 'stack-count', tab);
+  const tool = f.make('button', 'stack-tool', f.dossierReply.parentElement);
+  tool.dataset.tool = 'update';
+  const fired = [];
+  tool.onclick = () => fired.push(tool.dataset.tool);
+  f.section.css = { getPropertyValue: key => key === '--stack-tools-held' && !shown ? '0' : '1' };
+  const press = (target, timeStamp, clientX = 229, type = 'touch') =>
+    f.pointerDown(target, type, 7, true, { clientX, clientY: 446, timeStamp });
+  press(count, 100);
+  if (cancel) f.pointerCancel(7);
+  else f.captureClick(view === 'chat' ? f.section : count, 1, 2, 'mouse', 150);
+  f.section.css = { getPropertyValue: () => '1' };
+  return { ...f, count, levels, tool, fired, press };
+}
+
+test('2081 an ignored tool tap leaves the selected Cards count available to fold', () => {
+  const f = phoneTools();
+  f.press(f.tool, 300);
+  f.captureClick(f.tool, 1, 2, 'mouse', 310);
+  assert.deepEqual(f.levels, []);
+  f.press(f.count, 400, 138);
+  f.captureClick(f.count, 1, 2, 'mouse', 420);
+  assert.deepEqual(f.levels, [['H', 'folded']]);
+  assert.deepEqual(f.fired, []);
+});
+
+for (const view of ['cards', 'chat']) {
+  test(`2081 ${view} ignores a second touch under the count without extending the 500 ms window`, () => {
+    const f = phoneTools({ view });
+    f.press(f.tool, 300);
+    assert.deepEqual(f.captureClick(f.tool, 1, 2, 'mouse', 310), [true, true]);
+    f.tool.dataset.tool = 'archive';
+    f.press(f.tool, 649, 246);
+    assert.deepEqual(f.captureClick(f.tool, 1, 7, 'touch', 650), [true, true]);
+    assert.deepEqual(f.fired, []);
+    f.press(f.tool, 650, 246);
+    f.captureClick(f.tool, 1, 7, 'touch', 660);
+    assert.deepEqual(f.fired, ['archive']);
+  });
+}
+
+test('2081 a real mouse, keyboard, distant tool, other dossier, visible row and cancelled reveal still work', () => {
+  for (const mode of ['mouse', 'keyboard', 'far', 'other', 'shown', 'cancel']) {
+    const f = phoneTools({ shown: mode === 'shown', cancel: mode === 'cancel' });
+    if (mode === 'other') f.make('div', 'stack-tools', f.make('section', 'reply-stack', f.host)).append(f.tool);
+    if (mode !== 'keyboard') f.press(f.tool, 170, mode === 'far' ? 320 : 229, mode === 'mouse' ? 'mouse' : 'touch');
+    f.captureClick(f.tool, mode === 'keyboard' ? 0 : 1, 2, 'mouse', 180);
+    assert.deepEqual(f.fired, ['update'], mode);
+  }
+});
 
 test('2025 touches on two parts of the open tab select the dossier then fold it without lighting a card', () => {
   const f = fixture(), { tab, levels } = openTab(f);

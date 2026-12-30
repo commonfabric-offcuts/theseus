@@ -704,6 +704,7 @@ export class Reader {
     if (this.hover) this.disarm();
     const source = this.source, page = source?.source_ref?.kind === 'memory' && this.callbacks.pageImage;
     const editablePlain = Boolean(this.callbacks.editableSource?.(source));
+    const drawnEdit = source?.source_ref?.kind === 'message' ? revisionOf(source) : null;
     this.sourceBody.classList.toggle('edit-own-source', editablePlain);
     drawPassages(this.sourceBody, body, document, { editablePlain, replyBasis: source?.source_ref?.kind === 'message' ? source.reply_basis : undefined, agentReply: source?.author_kind === 'agent' && Boolean(source?.reply_to), copyFences: true, struck: source?.source_ref?.kind === 'message' ? source.struck : null,
       showChanges: source?.source_ref?.kind !== 'message' || (this.callbacks.messageChanges?.()?.shown(source.source_ref.id, revisionOf(source)) ?? true),
@@ -718,6 +719,7 @@ export class Reader {
       afterDraw: () => {
         this.callbacks.paintDesign?.(this.sourceBody, source);
         this.placeEnd();
+        if (drawnEdit) this.callbacks.editDrawn?.(source, drawnEdit);
       } });
     paintReleaseCard(this.sourceBody, source, { mount: node => {
       const parent = this.sourceBody.parentElement ?? this.sourceBody.parentNode;
@@ -730,9 +732,12 @@ export class Reader {
   placeEnd() {
     const pictures = this.sourcePictures;
     if (pictures?.childElementCount) {
-      if (pictures.parentElement !== this.sourceBody) this.sourceBody.append(pictures);
+      const host = this.editing ? this.$('message-edit') : this.sourceBody;
+      if (pictures.parentElement !== host) {
+        host.insertBefore(pictures, host.querySelector(':scope > .message-edit-bar'));
+      }
     } else pictures?.remove();
-    if (!this.pendingSource && this.narrow.matches && this.source?.source_ref?.kind === 'message') this.sourceBody.append(this.endLine);
+    if (!this.editing && !this.pendingSource && this.narrow.matches && this.source?.source_ref?.kind === 'message') this.sourceBody.append(this.endLine);
     else this.endLine?.remove();
   }
 
@@ -1738,6 +1743,7 @@ export class Reader {
     const host = this.$('message-edit');
     host.hidden = false;
     this.dialog.dataset.editing = 'true';
+    this.placeEnd();
     this.stepsBefore = ['previous-message', 'next-message'].map(id => this.$(id).disabled);
     for (const id of ['previous-message', 'next-message']) this.$(id).disabled = true;
     focusMessageEdit(editing.field, editing.point);
