@@ -1,7 +1,45 @@
 import { seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { teamBarChecks } from './team_bar_native.mjs';
+import { expectReaderMessage, readAgentMessage } from './new_line_native.mjs';
 import { pngPixels, paintedBand } from './png-bands.mjs';
+
+// WebKit blends native selection with the Pointer Light below it. Sample its
+// most frequent color on this line and verify it is an actual RGB blend.
+function webKitSelectionPaint(image, x, rect, selected, hover) {
+  const counts = new Map();
+  for (let y = Math.ceil(rect.y); y < Math.floor(rect.y + rect.height); y++) {
+    const color = image.pixel(Math.floor(x), y).join(',');
+    counts.set(color, (counts.get(color) ?? 0) + 1);
+  }
+  const [sample] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [''];
+  const actual = sample.split(',').map(Number);
+  const isBlendOf = color => {
+    const delta = color.map((value, index) => value - hover[index]);
+    const weight = delta.reduce((sum, value, index) => sum + value * (actual[index] - hover[index]), 0) /
+      delta.reduce((sum, value) => sum + value * value, 0);
+    return actual.length === 3 && weight > 0 && weight <= 1 &&
+      actual.every((value, index) => Math.abs(value - hover[index] - weight * delta[index]) <= 1);
+  };
+  assert.ok(isBlendOf(selected), `WebKit selection paint ${actual} blends ${selected} with ${hover}`);
+  assert.equal(isBlendOf([255, 0, 255]), false, 'the captured selection is not a blend of the wrong color');
+  return actual;
+}
+
+function selectionChangeBand(before, after, x, top, bottom) {
+  const columns = [0, -1, 1, -2, 2].map(offset => Math.floor(x) + offset);
+  const rows = [];
+  for (let y = Math.max(0, Math.floor(top)); y < Math.min(after.height, Math.ceil(bottom)); y++) {
+    for (const column of columns) {
+      const previous = before.pixel(column, y);
+      if (after.pixel(column, y).some((value, index) => value !== previous[index])) {
+        rows.push(y);
+        break;
+      }
+    }
+  }
+  return rows.length ? { top: rows[0], bottom: rows.at(-1) + 1, height: rows.at(-1) + 1 - rows[0] } : null;
+}
 
 export async function readingColorsCheck({ check, page, until, facts, view, control, field, shot, observations }) {
   await teamBarChecks({ check, page, until, facts, view, control, shot });
@@ -24,6 +62,39 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
         return {background:c.backgroundColor,color:c.color,border:c.borderColor,outline:c.outlineStyle,stacked,shadow:c.boxShadow,
           edge:stacked?(c.boxShadow.match(/rgba?\\([^)]*\\)/)||[c.borderColor])[0]:c.borderColor}})()`);
       const own=`#messages [data-id="${facts.sources[1].id}"]`;
+      const readOwn = async ({ touch = false } = {}) => {
+        const card = `#messages .message-card[data-id="${facts.sources[1].id}"]`;
+        await p.unfold(own);
+        const press = async selector => {
+          await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`), 'visible ' + selector);
+          await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);
+          if (!touch) {
+            await p.point(selector);
+            return;
+          }
+          // A mouse moving onto the phone cue can move the card under the
+          // pointer. Tap the visible control as a finger does on this page.
+          const point = await until(() => p.evaluate(`(() => {
+            const button = document.querySelector(${JSON.stringify(selector)});
+            const box = button?.getBoundingClientRect();
+            if (!box?.width || !box.height) return null;
+            const x = box.left + box.width / 2, y = box.top + box.height / 2;
+            return button.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+          })()`), 'the phone tap hits ' + selector);
+          await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+          await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        };
+        if (await p.evaluate(`document.querySelector(${JSON.stringify(card)})?.dataset.folded === 'true'`)) {
+          await press(card + ' > .message-folded > .folded-words');
+          await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card)})?.dataset.folded !== 'true'`), 'Source 1 unfolds');
+          await p.unfold(own);
+        }
+        const firstCall = p.calls.length;
+        await press(card + ' > .message-preview-cue');
+        await expectReaderMessage(p, until, firstCall, facts.sources[1].id, 'Source 1 exact passage.');
+        assert.equal(await p.evaluate("document.querySelector('#source-body').textContent.startsWith('Source 1 exact passage.')"), true, 'full Source 1');
+        await until(() => p.evaluate("document.getAnimations().filter(x=>x.effect?.getTiming().iterations!==Infinity).every(a=>a.playState!=='running')"), 'settled Reader');
+      };
       // The person's own long card answers their first message, so it sits in that message's reply stack, folded away under the agents' later replies.
       await until(()=>p.evaluate(`Boolean(document.querySelector(${JSON.stringify(own)}))`),'own card drawn');
       await p.unfold(own);
@@ -97,7 +168,23 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       // Sample a real space between source words: an opaque article background
       // can hide the pane's correct computed color.
       const behindWords=async()=>{
-        const point=await p.evaluate(`(()=>{const t=document.querySelector('#source-body [data-start]').firstChild,n=t.textContent.indexOf(' '),r=document.createRange();r.setStart(t,n);r.setEnd(t,n+1);const b=r.getBoundingClientRect();return {x:Math.floor(b.x+b.width/2),y:Math.floor(b.y+b.height/2)}})()`);
+        const point = await p.evaluate(`(() => {
+          const body = document.querySelector('#source-body');
+          const words = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+          for (let node; (node = words.nextNode());) {
+            if (!node.parentElement.closest('[data-start]')) continue;
+            const match = /\\S \\S/.exec(node.data);
+            if (!match) continue;
+            const range = document.createRange();
+            range.setStart(node, match.index + 1);
+            range.setEnd(node, match.index + 2);
+            const box = range.getBoundingClientRect();
+            if (box.width && box.height)
+              return { x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y + box.height / 2) };
+          }
+          return null;
+        })()`);
+        assert.ok(point, 'a visible space between words of the Reader source');
         const pixels=pngPixels(Buffer.from((await p.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
         assert.ok(point.x>=0&&point.x<pixels.width&&point.y>=0&&point.y<pixels.height,'source background sample is inside the screenshot');
         return {point,pixel:pixels.pixel(point.x,point.y)};
@@ -105,7 +192,7 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       const painted=(sample,background)=>sample.pixel.length===3&&sample.pixel.every((v,i)=>v===rgb(background)[i]);
       // An agent's message is read on its card's color under the pointer: the
       // card just pressed. Every other source is read on the neutral page.
-      await p.point(other);
+      await readAgentMessage(p, until, incoming.result.message_id, 'Other author for reading colors ' + theme + '.');
       await until(()=>p.evaluate(`document.querySelector('#reader').open&&document.querySelector('#source-body').textContent.includes('Other author for reading colors')`),'the agent message is open');
       await until(()=>p.evaluate("document.getAnimations().filter(x=>x.effect?.getTiming().iterations!==Infinity).every(animation=>animation.playState!=='running')"),'settled reader');
       const agentSource=await style('.reading-pane'),agentSample=await behindWords();
@@ -116,7 +203,7 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       await shot(p,'reading-colors-'+theme+'-agent-source');
       await p.point('#reader-close');
       await until(()=>p.evaluate('!document.querySelector("#reader").open'),'agent message Reader closed');
-      await p.open(1);
+      await readOwn();
       const hint=await endHint(),hintContrast=contrast(hint.color,hint.background);
       expect(hintContrast>=4.5,theme+': the end line\'s contrast is at least 4.5:1');
       const geometry=()=>p.evaluate(`['#source-body','#writing-body'].map(s=>{const e=document.querySelector(s),r=e.getBoundingClientRect();return {s,x:r.x,y:r.y,width:r.width,height:r.height,scrollHeight:e.scrollHeight,text:e.value??e.textContent}})`);
@@ -124,47 +211,150 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       expect(source.background===neutral[theme],theme+': the person\'s own message is read on the neutral page, not an agent\'s color');
       const {point:backgroundPoint,pixel:sourcePixel}=await behindWords();
       expect(painted({pixel:sourcePixel},neutral[theme]),theme+': painted background behind source words is the neutral page');
-      const target=await p.evaluate(`(()=>{const spans=[...document.querySelectorAll('#source-body [data-start]')];const s=spans.find(e=>e.getClientRects().length>1&&e.getBoundingClientRect().bottom<innerHeight/2)||spans[0];const range=document.createRange();range.selectNodeContents(s);const r=range.getClientRects()[0];return {start:s.dataset.start,x:r.x+2,y:r.y+r.height/2}})()`);
+      const target = await p.evaluate(`(() => {
+        const body = document.querySelector('#source-body');
+        const bounds = body.getBoundingClientRect();
+        for (const passage of body.querySelectorAll('[data-start]')) {
+          const range = document.createRange();
+          const words = document.createTreeWalker(passage, NodeFilter.SHOW_TEXT);
+          const rects = [];
+          while (words.nextNode()) {
+            range.selectNodeContents(words.currentNode);
+            rects.push(...[...range.getClientRects()].filter(rect => rect.width > 10));
+          }
+          const first = rects[0];
+          if (!first || first.top < bounds.top ||
+              !rects.some(rect => rect.top >= first.bottom - 1 && rect.bottom <= bounds.bottom)) continue;
+          return { start: passage.dataset.start, x: first.left + 2, y: first.top + first.height / 2 };
+        }
+        return null;
+      })()`);
+      assert.ok(target, 'a visible source passage wraps onto a second line');
       await p.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:target.x,y:target.y});
-      const hovered=await style('#source-body .hover-quote');
-      expect(hovered.background==='rgb(94, 97, 96)',theme+': own passage uses the same grey as the feed');
-      expect(contrast(hovered.color,hovered.background)>=4.5,theme+': passage hover text readable');
-      const coverage=await p.evaluate(`(()=>{const s=document.querySelector('#source-body .hover-quote'),range=document.createRange();range.selectNodeContents(s);const rects=r=>[...r].map(b=>({x:b.x,y:b.y,width:b.width,height:b.height}));return {text:s.textContent,span:rects(s.getClientRects()),textRange:rects(range.getClientRects()),lineHeight:getComputedStyle(s).lineHeight,paddingTop:getComputedStyle(s).paddingTop,paddingBottom:getComputedStyle(s).paddingBottom}})()`);
+      const lit = '#source-body .hover-quote[data-start="' + target.start + '"]';
+      await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(lit)}))`), 'pointer lights the wrapped passage');
+      const hovered = await style(lit);
+      // Pointer Light paints the passage's line bands as CSS gradients.
+      // Engines without the line field put the color on the passage itself.
+      const hoverBackground = await p.evaluate(`(() => {
+        const passage = document.querySelector(${JSON.stringify(lit)});
+        const boxes = [passage, ...passage.querySelectorAll('*'), passage.closest('#source-body')];
+        const paint = boxes.map(box => getComputedStyle(box).backgroundImage).join(';');
+        return paint.match(/linear-gradient\\((rgb\\([^)]*\\))/)?.[1] ?? getComputedStyle(passage).backgroundColor;
+      })()`);
+      expect(hoverBackground==='rgb(94, 97, 96)',theme+': own passage uses the same grey as the feed');
+      expect(contrast(hovered.color,hoverBackground)>=4.5,theme+': passage hover text readable');
+      const coverage=await p.evaluate(`(()=>{const s=document.querySelector(${JSON.stringify(lit)}),range=document.createRange();range.selectNodeContents(s);const rects=r=>[...r].map(b=>({x:b.x,y:b.y,width:b.width,height:b.height}));return {text:s.textContent,span:rects(s.getClientRects()),textRange:rects(range.getClientRects()),lineHeight:getComputedStyle(s).lineHeight,paddingTop:getComputedStyle(s).paddingTop,paddingBottom:getComputedStyle(s).paddingBottom}})()`);
       const hoverPixels=pngPixels(Buffer.from((await p.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
       await shot(p,'reading-colors-'+theme+'-hover');
       assert.deepEqual(await geometry(),before,'hover cannot move or rewrap source/writing');
       assert.deepEqual(await style('#writing-body'),writing,'hover cannot recolor writing');
       // Native partial drag starts inside one passage and ends inside the next.
-      const drag=await p.evaluate(`(()=>{const a=document.querySelector('#source-body .hover-quote'),b=a.nextElementSibling;const point=(s,n)=>{const r=document.createRange();r.setStart(s.firstChild,n);r.setEnd(s.firstChild,n+1);const q=r.getBoundingClientRect();return {x:q.x+1,y:q.y+q.height/2}};return {from:point(a,2),to:point(b,8)}})()`);
-      await p.send('Input.dispatchMouseEvent',{type:'mousePressed',...drag.from,button:'left',buttons:1,clickCount:1});
-      for(let n=1;n<=8;n++)await p.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:drag.from.x+(drag.to.x-drag.from.x)*n/8,y:drag.from.y+(drag.to.y-drag.from.y)*n/8,button:'left',buttons:1});
-      await p.send('Input.dispatchMouseEvent',{type:'mouseReleased',...drag.to,button:'left',buttons:0,clickCount:1});
-      const selection=await p.evaluate(`(()=>{const s=getSelection();return {text:s.toString(),rects:[...s.getRangeAt(0).getClientRects()].map(b=>({x:b.x,y:b.y,width:b.width,height:b.height}))}})()`);
-      assert.ok(selection.text.length>5,'native selection instrument selected source text');
+      const drag = await p.evaluate(`(() => {
+        const lit = document.querySelector(${JSON.stringify(lit)});
+        let next = lit.nextElementSibling;
+        while (next && !next.hasAttribute('data-start')) next = next.nextElementSibling;
+        if (!next) throw new Error('The wrapped passage has no following source passage');
+        const point = (passage, offset, end = false) => {
+          const words = document.createTreeWalker(passage, NodeFilter.SHOW_TEXT);
+          for (let node; (node = words.nextNode()); offset -= node.length) {
+            if (offset >= node.length) continue;
+            const range = document.createRange();
+            range.setStart(node, offset);
+            range.setEnd(node, offset + 1);
+            const box = range.getBoundingClientRect();
+            const x = end ? box.right - 0.25 : box.left + 0.25;
+            const y = box.top + box.height / 2;
+            const hit = document.elementFromPoint(x, y);
+            return { x, y, hit: passage.contains(hit), start: passage.dataset.start, ink: node.data.slice(offset, offset + 8) };
+          }
+          throw new Error('Selection endpoint falls outside the source passage');
+        };
+        return { from: point(lit, 2), to: point(next, 8, true), existing: getSelection()?.toString() };
+      })()`);
+      assert.ok(drag.from.hit && drag.to.hit, 'native drag endpoints hit the two source passages: ' + JSON.stringify(drag));
+      const { from, to } = drag;
+      await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y });
+      await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1 });
+      for (let n = 1; n <= 8; n++)
+        await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + (to.x - from.x) * n / 8, y: from.y + (to.y - from.y) * n / 8, button: 'left', buttons: 1 });
+      await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: to.x, y: to.y, button: 'left', buttons: 0, clickCount: 1 });
+      await p.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+      const selection = await p.evaluate(`(() => {
+        const selected = getSelection();
+        const range = selected.rangeCount ? selected.getRangeAt(0) : null;
+        const passageOf = node => (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)
+          ?.closest('[data-start]');
+        const focus = passageOf(selected.focusNode);
+        const following = range?.cloneRange();
+        if (focus && following) following.setStart(focus, 0);
+        const boxes = part => part ? [...part.getClientRects()].map(box => ({ x: box.x, y: box.y, width: box.width, height: box.height })) : [];
+        return { text: selected.toString(), anchor: passageOf(selected.anchorNode)?.dataset.start,
+          focus: focus?.dataset.start, rects: boxes(range), following: boxes(following) };
+      })()`);
+      assert.ok(selection.text.length > 5, 'native drag selected source text: ' + JSON.stringify({ drag, selection }));
+      assert.deepEqual([selection.anchor, selection.focus], [from.start, to.start], 'native selection spans the exact source passages');
       const selectionColor=await p.evaluate(`getComputedStyle(document.querySelector('#source-body [data-start]'),'::selection').backgroundColor`);
       const selectionPixels=pngPixels(Buffer.from((await p.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
-      const bands=[];
-      for(const rect of coverage.textRange.filter(r=>r.width>10)) {
+      await shot(p,'reading-colors-'+theme+'-selection');
+      const bands=[], lines=new Set();
+      const lineHeight = parseFloat(coverage.lineHeight);
+      const hoverPaint = rgb(hoverBackground), nativePaint = rgb(selectionColor);
+      const textRects = coverage.textRange.filter(rect => rect.width > 10);
+      for(const rect of textRects) {
         const shared=selection.rects.find(r=>Math.abs(r.y-rect.y)<1&&Math.min(r.x+r.width,rect.x+rect.width)-Math.max(r.x,rect.x)>10);
         if(!shared)continue;
         const x=(Math.max(shared.x,rect.x)+Math.min(shared.x+shared.width,rect.x+rect.width))/2;
         // Look beyond adjacent lines so excessive paint cannot pass merely
         // because the scan clipped it to the desired selection height.
-        const margin=2*parseFloat(coverage.lineHeight),top=rect.y-margin,bottom=rect.y+rect.height+margin;
-        const hover=paintedBand(hoverPixels,x,top,bottom,rgb(hovered.background));
-        // Chrome paints ::selection as computed; a harness whose engine paints it otherwise says what it painted.
-        const selectedPaint=p.selectionPaint?p.selectionPaint(selectionPixels,x,shared,rgb(selectionColor),rgb(hovered.background)):rgb(selectionColor);
-        const selected=paintedBand(selectionPixels,x,top,bottom,selectedPaint);
-        assert.ok(hover&&selected,'pixel instrument finds both native paint bands');
+        const margin = 2 * lineHeight, top = rect.y - margin, bottom = rect.y + rect.height + margin;
+        const hover = paintedBand(hoverPixels, x, top, bottom, hoverPaint);
+        let selectedPaint = nativePaint;
+        let selected;
+        if (p.selectionWithinHover) {
+          // Compare only columns where the drag does not paint the following
+          // passage. Scan past both edges of the wrapped passage at these columns.
+          const column = Math.floor(x);
+          assert.ok(column >= 2 && column + 2 < selectionPixels.width, 'the paint samples are inside the screenshot');
+          assert.ok(selection.following.some(box => box.width > 0) && selection.following.every(box =>
+            box.x >= column + 3 || box.x + box.width <= column - 2),
+          'the paint samples miss the selected text in the following passage');
+          selectedPaint = webKitSelectionPaint(selectionPixels, x, shared, nativePaint, hoverPaint);
+          // Any selection pixels outside the hover blend with a different
+          // background. Detect those changes without requiring the inside RGB.
+          selected = selectionChangeBand(hoverPixels, selectionPixels, x, top, bottom);
+        } else {
+          selected = paintedBand(selectionPixels, x, top, bottom, selectedPaint);
+        }
+        assert.ok(hover&&selected,'pixel instrument finds both native paint bands: '+
+          JSON.stringify({x,rect,shared,hover,selected,hoverPaint:hoverBackground,selectedPaint}));
         assert.equal(paintedBand(selectionPixels,x,top,bottom,[255,0,255]),null,'wrong-color negative control is not a selection');
+        const insideTop = rect.y + rect.height / 4, insideBottom = rect.y + rect.height * 3 / 4;
+        const hoverInterior = paintedBand(hoverPixels, x, insideTop, insideBottom, hoverPaint);
+        const selectionInterior = paintedBand(selectionPixels, x, insideTop, insideBottom, selectedPaint);
+        assert.ok(hoverInterior && selectionInterior,
+          'both screenshots paint inside the line being measured: ' + JSON.stringify({ rect, hover, selected }));
         bands.push({x,hover,selected});
-        // Chrome paints a selection over the whole line box, and the hover matches it exactly. Safari
-        // paints less on some lines (docs/device-evidence.md), so there the hover only has to cover it.
-        if(p.selectionWithinHover)expect(hover.top<=selected.top&&selected.bottom<=hover.bottom,theme+`: the hover covers all that a native selection paints (hover ${hover.top}-${hover.bottom}, selection ${selected.top}-${selected.bottom})`);
-        else expect(Math.abs(hover.top-selected.top)<=1&&Math.abs(hover.bottom-selected.bottom)<=1,theme+`: hover and native selection have the same painted vertical extent (hover ${hover.top}-${hover.bottom}, selection ${selected.top}-${selected.bottom})`);
+        lines.add(rect.y);
       }
-      assert.ok(bands.length>=2,'wrapped hover is measured on both lines');
-      await shot(p,'reading-colors-'+theme+'-selection');
+      assert.ok(lines.size>=2,'wrapped hover is measured on both lines');
+      // Pointer Light fills the full row on every wrapped line. A partial
+      // native selection can meet the first line at one x and the second at
+      // another, so combine its measured vertical bounds from both samples.
+      const selectedTop = Math.min(...bands.map(({ selected }) => selected.top));
+      const selectedBottom = Math.max(...bands.map(({ selected }) => selected.bottom));
+      const lineCenters = textRects.map(rect => rect.y + rect.height / 2);
+      const passageTop = Math.min(...lineCenters) - lineHeight / 2;
+      const passageBottom = Math.max(...lineCenters) + lineHeight / 2;
+      for (const { hover, selected } of bands) {
+        if (p.selectionWithinHover) {
+          expect(hover.top <= selected.top && selected.bottom <= hover.bottom, theme+
+            `: the hover covers native selection (hover ${hover.top}-${hover.bottom}, selection ${selected.top}-${selected.bottom})`);
+          expect(Math.abs(hover.top - passageTop) <= 1 && Math.abs(hover.bottom - passageBottom) <= 1, theme+
+            `: the hover fills just the wrapped lines (hover ${hover.top}-${hover.bottom}, lines ${passageTop}-${passageBottom})`);
+        } else expect(Math.abs(hover.top - selectedTop) <= 1 && Math.abs(hover.bottom - selectedBottom) <= 1, theme+
+          `: hover and native selection match in height across the wrapped passage (hover ${hover.top}-${hover.bottom}, selection ${selectedTop}-${selectedBottom})`);
+      }
       const previous=await field(p);await p.key('Enter');
       assert.equal(await field(p),previous+'> '+selection.text.split('\n').join('\n> ')+'\n\n','native partial selection quotes exactly');
       await p.key('z',4);assert.equal(await field(p),previous,'Undo restores the draft');
@@ -173,12 +363,15 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       await p.point('#reader-close');
       await until(()=>p.evaluate('!document.querySelector("#reader").open'),'Reader closed');
       // A Notebook page is read in the Reader at a revision (as it stands it opens in the composer, docs/decks.md).
-      const notebookItem=await p.evaluate(`document.querySelector('#memory-items .memory-card').dataset.id`);
-      const notebookRevision=(await view('memory_current',{item_id:notebookItem})).source_ref.revision;
-      await p.send('Page.navigate',{url:`${facts.origin}/?topic=t1&page=${encodeURIComponent(notebookItem)}&revision=${notebookRevision}`});
-      await until(()=>p.evaluate(`document.body.dataset.ready==='true'&&document.querySelector('#reader').open&&document.querySelector('#reader-origin').textContent.includes('Notebook')`),'Notebook source open');
+      const notebook = await view('memory_current', { item_id: 'fixture-notebook' });
+      assert.equal(notebook.source_ref.id, 'fixture-notebook', 'the seeded Notebook page');
+      await p.send('Page.navigate', { url: `${facts.origin}/?topic=t1&page=${encodeURIComponent(notebook.source_ref.id)}&revision=${notebook.source_ref.revision}` });
+      await until(() => p.evaluate(`document.body.dataset.ready === 'true' && document.querySelector('#reader').open &&
+        document.querySelector('#reader-title').textContent === 'Image Notebook' &&
+        document.querySelector('#source-body').textContent.includes('Notebook passage to quote.')`), 'the seeded Notebook revision is open');
       expect((await style('.reading-pane')).background===neutral[theme],theme+': a Notebook page is read on the neutral page');
-      assert.match(await p.evaluate(`document.querySelector('#reader-origin').textContent`),/Notebook · revision/,'Notebook provenance intact');
+      assert.match(await p.evaluate("document.querySelector('#reader-origin').textContent"),
+        new RegExp(`Notebook · revision ${notebook.source_ref.revision}(?!\\d)`), 'the requested Notebook revision is shown');
       await p.point('#reader-close');
       await until(()=>p.evaluate('!document.querySelector("#reader").open'),'Notebook Reader closed');
       await p.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
@@ -187,7 +380,7 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       expect((await style(own)).background==='rgb(0, 0, 0)'&&(await style(other)).background!=='rgb(0, 0, 0)',theme+': phone cards distinguish authors');
       assert.equal(await p.evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'phone cards do not overflow horizontally');
       await shot(p,'reading-colors-'+theme+'-phone-cards');
-      await p.open(1);
+      await readOwn({ touch: true });
       expect((await style('.reading-pane')).background===neutral[theme],theme+': phone Reader keeps the neutral page for the person\'s own message');
       // The laptop steps above usually leave an unsent copy of this reply on this
       // device (unless its idle save went through before the page moved on).
