@@ -3145,6 +3145,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       return false;
     })()`).catch(() => false), 'land on ' + q.body + ' in ' + q.topic);
     if (surface === 'reader') {
+      // The source can paint before the Reader has recovered its editor.
+      await until(() => p.evaluate("!!document.querySelector('#reader[open]:not([data-editor-pending]) #save-state[data-save=saved]')"),
+        q.body + ' is ready to close');
       if (phone) await tap(p, '#reader-close');
       else await p.key('Escape');
       await until(() => p.evaluate("!document.querySelector('#reader[open]')"), 'the Reader closes');
@@ -3277,15 +3280,13 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       document.body?.dataset.ready === 'true' && !document.documentElement.hasAttribute('data-rails-reading') &&
       !document.querySelector('#reader[open]') && document.querySelector(${JSON.stringify(card(b))})?.checkVisibility()`).catch(() => false), label);
     const back = async (p, q, reload) => {
-      // A newly drawn landing can precede the draft registry. Back during
-      // that opening is refused by the navigation guard even on an empty topic.
+      // The topic can paint its question while writing is still opening.
+      // Let the highlight finish before leaving the newly opened feed.
       await until(() => p.evaluate(`document.body?.dataset.ready === 'true' &&
         new URL(location.href).searchParams.get('topic') === ${JSON.stringify(q.topic)} &&
-        document.querySelector('#inline-save-state[data-save=saved]') !== null &&
-        !document.querySelector('#reader[open]')`).catch(() => false), q.body + ' and its draft are ready before Back');
-      // Let the landing paint and the page restore its writing before leaving.
-      await p.evaluate(`new Promise(resolve => requestAnimationFrame(() =>
-        requestAnimationFrame(() => resolve(true))))`);
+        document.querySelector('#inline-composer:not([inert]) #inline-save-state[data-save=saved]') !== null &&
+        !document.querySelector('#reader[open], #messages[aria-busy=true], #messages .waiting-landing')`).catch(() => false),
+        q.body + ' and its draft are ready before Back');
       await p.evaluate('history.back()');
       await returned(p, 'Back from ' + q.body + ' returns to the outcome with its topic cards');
       if (!reload) return;
@@ -3314,12 +3315,13 @@ export async function railChecks({ check, page, until, control, view, facts, sho
           'the tab keeps the outcome position separately from the topic cards');
         await back(o, q, q === second || q === fourth);
       }
+      assert.deepEqual(o.errors, []);
     } finally {
       await o.evaluate(spacing == null ? "localStorage.removeItem('theseus-rail-spacing')" :
         `localStorage.setItem('theseus-rail-spacing', ${JSON.stringify(spacing)})`);
+      await o.close();
     }
     assert.deepEqual(await waitingIds(), ids, 'cycling through all four and wrapping answered none');
-    assert.deepEqual(o.errors, []); await o.close();
 
     // The Conversation card cycles independently, then a waiting topic card names its exact question.
     const t = await open(oid + '-cards', '/' + home);
