@@ -2982,9 +2982,16 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         await tap(p,'#rail-open');};
       await showRail();
       await p.evaluate(`document.querySelector(${JSON.stringify(name)}).scrollIntoView({block:'center'})`);
-      await press(name);
+      if (size === 'phone') {
+        const expanded = (await outline(p)).outcomes[oid].open;
+        await press(name);
+        await until(async()=>(await outline(p)).outcomes[oid].open === !expanded, 'the drawer name toggles in place');
+        assert.equal((await drawer(p)).open, true);
+        if (expanded) await press(name);
+        await press(`#outline .ol-outcome[data-workspace-id="${oid}"] .ol-conversation-control`);
+      } else await press(name);
       await until(async()=>(await outline(p)).outcomes[oid]?.current==='page' && (await outline(p)).outcomes[oid]?.open,
-        'the name opens the Conversation and unfolds its topics');
+        'the Conversation opens with topics unfolded');
       await showRail();
       for (const open of [false, true, false]) {
         await press(name);

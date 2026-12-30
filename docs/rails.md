@@ -55,12 +55,15 @@ the same type sizes as on desktop with 44 px rows for outcomes, folders,
 topics and stars. Roomy keeps its second line for status and actions on phones.
 
 By default, each outcome has a disclosure chevron, a name and a speech balloon
-beside the name. Pressing the name opens the same page as the balloon and unfolds
-the topics. On that page, pressing the name folds or unfolds the topics in place.
-On a phone, navigation closes the rail and folding leaves it open. The chevron
-always toggles the topics in place. The balloon opens the Conversation, or the
-existing page for a legacy outcome. On a phone it has a 44 px target and
-stays beside the shortened name.
+beside the name. In the drawer, pressing a name or chevron folds or unfolds
+that outcome in place. Folder names and badge menus also leave the drawer
+open. Following a topic, dossier, badge or balloon closes it. In the desktop
+rail, pressing the name opens the page and unfolds the topics, or toggles
+them on the current page. The chevron always toggles the topics in place.
+The balloon opens the Conversation, or the existing page for a legacy
+outcome. On a phone it has a 44 px target and stays beside the shortened
+name. With initials showing, use the initials to choose which trees appear.
+Pressing a name in that drawer leaves the selection in place.
 
 A folded outcome shows its full Ask count beside the name. When the outcome
 is open, the balloon counts only Asks that no visible topic row shows. That

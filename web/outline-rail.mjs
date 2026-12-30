@@ -10,8 +10,8 @@ import { OutlineMenus } from './outline-menus.mjs';
 import { displayRead } from './read-notices.mjs';
 // The outline on the left of a topic (pipeline
 // items 272 and 902; docs/rails.md): every outcome, with its own remembered
-// disclosure. The chevron always toggles topics. The name opens the page
-// and unfolds its topics, or toggles them if the page is already open.
+// disclosure. The chevron always toggles topics. The name toggles them in
+// the drawer or on the current page. Otherwise it opens the page and topics.
 // Folded, it carries the count of everything new inside it; open, it has no unread
 // badge (item 1164). Each topic row shows its own; Build topics and their
 // counts belong to the right rail. The topic rows are today's
@@ -1364,19 +1364,13 @@ export class OutlineRail {
       const choice = ++this.badgeChoice, unread = landsOnUnread(event.target);
       if (!unread) {
         if (!this.handles) return event.stopPropagation();
-        if (!this.onOutcomePage(outcome)) {
+        if (!name.closest('.rail.open') && !this.onOutcomePage(outcome)) {
           const target = this.conversationTarget(outcome);
           this.setOpen(outcome, true);
           return this.open(target, outcome.item.title);
         }
-        if (!this.isOpen(outcome.id)) {
-          // This link expanded in place: the drawer must stay open.
-          event.stopPropagation();
-          this.setOpen(outcome, true);
-          return;
-        }
         event.stopPropagation();
-        this.setOpen(outcome, false);
+        this.setOpen(outcome, !this.isOpen(id));
         return;
       }
       const rail = this.handles ? this.ownRail(outcome) : outcome.rail;

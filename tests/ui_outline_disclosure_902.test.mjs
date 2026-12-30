@@ -548,7 +548,30 @@ test('902 disclosure arrows, Command arrows and Return on a phone name act in pl
   assert.equal(second.topics.hidden, false); assert.deepEqual(f.moves, []);
 });
 
-test('1284 name opens a different outcome and leaves its topics open for both click and Return', async t => {
+test('2048 the open drawer toggles another outcome twice without sending its name to the link handler', async t => {
+  const f = await fixture(t, { phone: true, outcomes: [item('w1'), item('w2', { conversation_id: 'c2' })] });
+  const rail = f.doc.getElementById('rail'), other = f.outcome('w2');
+  const links = [];
+  rail.classList.add('open');
+  rail.addEventListener('click', event => links.push(event.target));
+  for (const detail of [1, 0]) {
+    for (const open of [true, false]) {
+      const press = f.click(other.title, { detail });
+      await f.flush();
+      assert.equal(press.defaultPrevented, true);
+      assert.equal(press.stopped, true);
+      assert.equal(other.disclosure.getAttribute('aria-expanded'), String(open));
+      assert.equal(other.topics.hidden, !open);
+      assert.deepEqual(f.moves, []);
+      assert.deepEqual(links, []);
+    }
+  }
+  f.click(other.balloon);
+  assert.deepEqual(f.moves, [[{ kind: 'topic', id: 'c2' }, 'Outcome w2']]);
+  assert.equal(links[0], other.balloon);
+});
+
+test('1284 outside the open drawer a different outcome opens and leaves its topics open for click and Return', async t => {
   const f = await fixture(t, { phone: true, outcomes: [item('w1'), item('w2', { conversation_id: 'c2' })] });
   const other = f.outcome('w2');
   assert.equal(other.name.dataset.href, '?topic=c2');
