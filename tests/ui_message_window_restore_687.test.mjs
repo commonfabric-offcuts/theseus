@@ -28,6 +28,28 @@ function surface(overrides = {}) {
   return { view, messages, opened, admit };
 }
 
+test('2091 an open dossier window repaints the withdrawn opening only for its author', () => {
+  const { view, messages } = surface({
+    viewer: 'owner', messageStarred: () => false, paintDossierNewest() {}, paintWindowReading() {},
+    paintHeader() {}, size() {}, scheduleReading() {},
+  });
+  const item = { id: 'q', body: 'Track open?', intent: 'ask', author_id: 'owner', stack_position: {} };
+  messages.set(item.id, item);
+  const panel = { dataset: {}, setAttribute(key, value) { this[key] = value; } };
+  const index = { panel, id: item.id, first: true, folded: true, coverReplies: [{}], byline: {}, preview: {},
+    body: {}, footer: {}, title: { setAttribute() {} }, star: { setAttribute() {} } };
+  const title = () => { view.paint(index); return panel['aria-label']; };
+  assert.equal(title(), 'Dossier: Track open?');
+  item.withdrawal = { by: 'owner' };
+  assert.equal(title(), 'Dossier: Dossier');
+  view.viewer = 'other';
+  assert.equal(title(), 'Dossier: Track open?');
+  item.stack_position.name = { text: 'Track schedule' };
+  assert.equal(title(), 'Dossier: Track schedule');
+  view.viewer = 'owner';
+  assert.equal(title(), 'Dossier: Track schedule');
+});
+
 test('Three non-resident window histories start together and restore in saved order', async () => {
   const saved = [record('a'), record('b', 'b', { x: 415, folded: true }), record('c', 'c', { y: 200 })];
   const loads = new Map();

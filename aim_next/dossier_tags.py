@@ -4,7 +4,7 @@ import unicodedata
 
 from .contract import READABLE, Refusal, _json, _revision
 from .delivery import _now_ms
-from .message_edit import words
+from .withdrawal import dossier_excerpt_sql
 from .whispers import VISIBLE
 
 
@@ -325,7 +325,7 @@ class DossierTags:
             f" AND {VISIBLE} AND {READABLE} ORDER BY g.target_seq DESC,g.target_id LIMIT :limit),"
             " page AS MATERIALIZED (SELECT * FROM tagged ORDER BY target_seq DESC,target_id LIMIT :page_size)"
             " SELECT t.target_id AS id,t.target_seq AS seq,m.author_id,a.kind AS author_kind,"
-            + words("m", chars=160) + " AS excerpt,"
+            + dossier_excerpt_sql() + " AS excerpt,"
             " coalesce((SELECT json_extract(n.value,'$.name') FROM message_acts n"
             " WHERE n.message_id=m.id AND n.kind='name' AND n.owner='' ORDER BY n.revision DESC LIMIT 1),'') AS name,"
             " (SELECT count(*) FROM tagged) AS sampled"

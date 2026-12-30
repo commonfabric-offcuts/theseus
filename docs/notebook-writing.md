@@ -79,13 +79,37 @@ ends card writing and its image picker cleanly.
 The writer checks a lost reply beside the writing, without adding a notice
 above the Outcomes list. **Check again** reads the original operation. If
 Core has no record of that operation, **Try again** sends the exact retained
-request. Reloading checks the receipt and leaves an absent save for the
-writer to retry. Closing the sheet keeps the journal and removes the
+request. Reopening a journal first checks the receipt. Only an exact
+“not recorded” answer for this instance and operation permits one automatic
+retry of an intact save with the same page, authority and revision. The
+writer commits the attempted operation ID to the journal before sending.
+If that write fails, nothing is sent. The retry makes one network attempt,
+even if Core is busy or the connection drops. Further reloads can check the
+receipt but leave an absent save for **Try again**. During the check and retry,
+Cards and Text show the latest local writing, including edits made after the
+original save started. Editing resumes after recovery. A busy answer stays
+with that operation across a reload until the next explicit attempt. A lost
+reply alone never counts as a busy answer. A refusal or a conflict
+also requires the writer’s attention, even if a later read can merge the
+words without a conflict. Closing the sheet keeps the journal and removes the
 visible recovery controls with the page. Refreshing or closing may check
 the receipt without retrying a failed save. Leaving a title unchanged or
 finishing an edit without changing the words cannot retry it either.
+
+If Core confirms the save is absent and only the authority epoch changed
+after a restore, the writer retires the old request and keeps the latest
+local words. Further edits and reloads leave those words on the device.
+**Try again** reads the restored page and uses a fresh operation ID, its
+current revision and the new epoch. After another restore the writer
+reads that copy afresh, even if the kept words matched the previous
+backup. A subsequent conflicting edit still
+needs the writer’s choice. An uncertain receipt or damaged request stays
+on **Check again**.
+
 In the Note composer, **Retry adding card** can check and retry its own
-missing save even when the Notebook sheet is closed. If Core refused the
+missing save even when the Notebook sheet is closed. If opening the
+destination already tried that save, the same click cannot send it again.
+A new refusal or failure waits for another click. If Core refused the
 save, the journal keeps its operation ID with the reason. After closing
 the destination window, the same Note can make a fresh attempt. A different
 Note or an older journal without that ID needs the page’s **Try again**.

@@ -416,6 +416,17 @@ export function setLevel(state, stack, level, { save = false } = {}) {
   }
   state.openRuns.delete(stack.id);
   state.recordOpen?.delete(stack.id);
+  if (save && level === 'folded') {
+    // A deferred snapshot can replace the visible one after the reader scrolls away.
+    for (const folds of [state.arrivalFolds, state.deferredArrivalFolds]) {
+      const fold = folds?.get(stack.id);
+      if (fold?.headFocus !== 'held') continue;
+      fold.headFocus = 'released';
+      fold.outside.delete(stack.id);
+      fold.archive.add(stack.id);
+      fold.ids.add(stack.id);
+    }
+  }
   state.peeked.delete(stack.id);
   state.unreadKept.delete(stack.id);
   state.landingPeeks?.delete(stack.id);
@@ -1581,7 +1592,7 @@ const replies = n => (n === 1 ? 'reply' : 'replies');
 // image, the reader's own note and saved reply: marks.mjs, item 127), how many
 // replied and who, and what is new. The 646 star toggles its actual first message.
 const headDetails = new WeakMap();
-function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = false, moreReplies = false, totalReplies = null, hasRecord = false }) {
+function paintHead(card, stack, section, { open, state, unread, nameOf, doc, separate = false, moreReplies = false, totalReplies = null, hasRecord = false }) {
   let row = headRows.get(card);
   if (!row) { row = element(doc, 'span', 'stack-head'); headRows.set(card, row); }
   if (card.firstElementChild !== row) card.prepend(row);
@@ -1723,6 +1734,9 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   };
   const fresh = checking?.kind === 'fresh' || (!checking && (forYou ?? head.fresh))
     ? newMark('stack-fresh', checking ? '✓' : forYou === null ? ' · ' + head.fresh + ' new' : ' · ' + forYou + ' for you') : null;
+  // Reading New can remove the badge before the next touch. Keep the room
+  // the badge occupied on this head for the rest of the phone Feed visit.
+  if (fresh) section.dataset.stackNewRoom = '';
   detailChildren(meta, [count, ...(repliers ? [repliers] : []), ...(fresh ? [fresh] : [])]);
   const minted = head.mintedBy ? piece('minted', () => element(doc, 'span', 'stack-named')) : null;
   if (minted) {
@@ -1834,7 +1848,7 @@ export function paintHeadReading(card, messages, unread, nameOf) {
   const current = { ...stack, head: messages.get(stack.head.id) ?? stack.head,
     replies: stack.replies.map(item => messages.get(item.id) ?? item) };
   const host = row.parentElement;
-  paintHead(host, current, { state, unread, nameOf, doc: card.ownerDocument,
+  paintHead(host, current, section, { state, unread, nameOf, doc: card.ownerDocument,
     open: Boolean(row.querySelector('.stack-hide')), separate: host.classList.contains('stack-frame-head'),
     hasRecord: hasDossierRecord(state, current) });
 }
@@ -2456,23 +2470,27 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   const selection = arrivals && doc.getSelection?.();
   const ranges = selection && !selection.isCollapsed
     ? Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index)) : [];
-  const held = item => {
+  const held = (item, ignoreReadingHold = false) => {
     // A folded visit keeps its replies in view after reading and through later arrivals.
     if (folded && (folded.sent === item.id || state.unreadKept.has(item.id) || state.explicitReplyFolds.has(item.id))) return true;
     const entry = byId.get(item.id);
     return item.id === stack.id && keepOpening ||
-      item.id === state.heldReply || state.writing.has(item.id) || state.on?.writingSource?.(item.id) || entry?.dataset.windowReference !== undefined ||
+      !ignoreReadingHold && item.id === state.heldReply ||
+      state.writing.has(item.id) || state.on?.writingSource?.(item.id) || entry?.dataset.windowReference !== undefined ||
       item.yours?.note === true || item.acts?.starred === true;
   };
   // An Ask can be on the cover or arrive while the dossier is open.
   // Its wait is temporary in either case, independent of the folded rows.
   const waiting = item => item !== stack.head && waitingForReader(item, state.viewer);
+  // A live paint also reports the focused card as heldReply, the list's scroll anchor.
+  const focusedHead = arrivals && byId.get(stack.id)?.contains(doc.activeElement);
   const options = {
     viewer: state.viewer, waiting, unread: item => state.headerUnread(item) ||
       arrivals?.has(item.id) && !item.addressees?.length,
     inUse: item => {
       const entry = byId.get(item.id);
-      return held(item) || Boolean(entry && (entry.contains(doc.activeElement) || ranges.some(range => range.intersectsNode(entry))));
+      return held(item, item === stack.head && focusedHead) || Boolean(entry && (
+        item !== stack.head && entry.contains(doc.activeElement) || ranges.some(range => range.intersectsNode(entry))));
     },
   };
   const snapshot = arrivals && arrivalSnapshot(stack, arrivals, options);
@@ -2480,12 +2498,13 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   // or the card stays for the reader and is drawn whole (lifted), or the card
   // is unread, held or opened by a link and leaves the archive for good (gone).
   // A lifted card is still archived: a dossier closed later files it again.
-  const sorted = (archive, peeked, pins) => {
+  const sorted = (archive, peeked, pins, releaseHeadFocus = false) => {
     const items = [], lifted = new Set(), gone = [];
     let pinned = false;
     for (const item of [stack.head, ...stack.replies]) {
       if (!archive.has(item.id) || waiting(item)) continue;
-      if (state.headerUnread(item) || held(item) || peeked(item)) gone.push(item.id);
+      const released = releaseHeadFocus && item === stack.head;
+      if (state.headerUnread(item) || held(item, released) || peeked(item)) gone.push(item.id);
       // Keep a pin beside the Record like a star, but retain its original
       // archive membership so unpinning can restore the row and count.
       else if (messagePinned(item, pins)) pinned = true;
@@ -2496,7 +2515,10 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   };
   if (snapshot) {
     const ids = snapshot.archive;
-    const fold = { ...snapshot, ids: new Set(ids), shown: new Set() };
+    // Only focus can be released by a manual fold. Let the other rules decide first.
+    const headFocus = focusedHead && ids.delete(stack.id) ? 'held' : null;
+    if (headFocus) snapshot.outside.add(stack.id);
+    const fold = { ...snapshot, ids: new Set(ids), shown: new Set(), headFocus };
     for (const item of stack.replies) if (waiting(item)) fold.ids.delete(item.id);
     // The page may place this arrival by a layout that staying cards changed.
     // A reply sent later leaves such a dossier open (staysOpenAfterSend).
@@ -2510,11 +2532,47 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
     // a card while drawing it and must not change what unpinning restores.
     const now = staying.size && !state.arrivalFolds.has(stack.id)
       ? sorted(ids, item => state.peeked.has(item.id) && state.landingPeeks.has(item.id)) : null;
-    if (state.deferredArrivalFolds.has(stack.id)) state.deferredArrivalFolds.set(stack.id, fold);
-    else if (!now?.lifted.size || now.items.length) {
+    // Keeping just the focused message out of the archive is not enough:
+    // switching to Record also replaces the opening and expanded run above
+    // it. Save the arrival snapshot before that switch can discard the run.
+    const pending = state.deferredArrivalFolds.get(stack.id);
+    // When all addressed cards stay visible there is no new Record to
+    // defer or release. Retire any older reading hold on the same run.
+    if (now?.lifted.size && !now.items.length && (!pending || pending.readingId)) {
+      if (pending) state.deferredArrivalFolds.delete(stack.id);
+      return { skippedArchive: ids };
+    }
+    if (level === 'open' && state.replyPlaces.has(stack.id) && (!pending || pending.readingId)) {
+      // Match the feed's reading anchor at the moving end of a selection.
+      // Dragging text need not leave keyboard focus on either reply.
+      const visibleReply = node => node && stack.replies.find(item => {
+        const entry = byId.get(item.id);
+        return entry?.contains(node) && inViewport(entry, doc);
+      });
+      const selected = ranges.length && (visibleReply(selection.focusNode) || visibleReply(selection.anchorNode));
+      const reading = selected || visibleReply(doc.activeElement);
+      if (reading) {
+        fold.readingId = reading.id;
+        fold.fromSelection = Boolean(selected);
+      }
+    }
+    // A second arrival can beat the idle release while the reader selects
+    // text elsewhere in the run. Keep the new snapshot waiting too.
+    if (pending?.readingId && !fold.readingId && ranges.length) {
+      const section = state.sections.get(stack.id);
+      if (section && ranges.some(range => range.intersectsNode(section))) {
+        fold.readingId = pending.readingId;
+        fold.fromSelection = true;
+      }
+    }
+    if (fold.readingId || pending && !pending.readingId) state.deferredArrivalFolds.set(stack.id, fold);
+    else {
+      // Focus can leave just before a second arrival, ahead of the idle
+      // release. Apply the new snapshot instead of stranding the first one.
+      if (pending) state.deferredArrivalFolds.delete(stack.id);
       for (const id of fold.ids) if (!state.landingPeeks.has(id)) state.peeked.delete(id);
       state.arrivalFolds.set(stack.id, fold);
-    } else return { skippedArchive: ids };
+    }
   }
   // The pin can be removed before the page releases a deferred fold.
   includeLatePins(stack, state.deferredArrivalFolds.get(stack.id), state.messagePins, options);
@@ -2522,7 +2580,8 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   if (!fold) return null;
   includeLatePins(stack, fold, state.messagePins, options);
   const archive = fold.archive ?? fold.ids;
-  const { items, lifted, gone, pinned } = sorted(archive, item => state.peeked.has(item.id), state.messagePins);
+  const { items, lifted, gone, pinned } = sorted(archive, item => state.peeked.has(item.id),
+    state.messagePins, fold.headFocus === 'released');
   for (const id of gone) {
     archive.delete(id);
     fold.outside?.add(id);
@@ -2846,7 +2905,7 @@ function paintStack(section, stack, byId, context) {
   // closed Chat header must not describe hidden resident replies as shown.
   const totalReplies = chatClosed && Number.isSafeInteger(earlierReplies?.remaining)
     ? earlierReplies.remaining + stack.replies.filter(item => item.seq >= earlierReplies.cursor).length : null;
-  const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: (arrival ? whole : open) && !separate, state, unread, nameOf, doc, separate,
+  const shown = paintHead(separate ? p.header : cardIn(head), stack, section, { open: (arrival ? whole : open) && !separate, state, unread, nameOf, doc, separate,
     moreReplies: Boolean(earlierReplies) && totalReplies == null, totalReplies, hasRecord });
   const coverContext = { viewer: state.viewer, nameOf, topicId: stack.head.topic_id, rootId,
     namer: shown.typed?.by, dossierName: shown.name,
@@ -2895,9 +2954,15 @@ function paintStack(section, stack, byId, context) {
   };
   const desired = [];
   const reading = readingReply(state, sent, kept);
+  // The selection endpoint can be the page's temporary reading anchor.
+  // It is already visible inside the expanded run. Promoting it to a
+  // standalone reply would put a Fold button inside the selected text.
+  const inHeldRun = runView && state.deferredArrivalFolds.get(stack.id)?.readingId &&
+    runView.opened.has(state.heldReply) ? state.heldReply : null;
   const rowOptions = { level: repliesLevel, pins: state.messagePins, kept: state.only ? kept : item => state.kept.has(item.id),
     writing: item => state.writing.has(item.id), unread, newReply: retainedReply,
-    reading: item => reading(item) || folded?.readAfterAsk.has(item.id), revealed: item => !sent && state.revealedFilled.has(item.id),
+    reading: item => item.id !== inHeldRun && reading(item) || folded?.readAfterAsk.has(item.id),
+    revealed: item => !sent && state.revealedFilled.has(item.id),
     peeked: item => state.peeked.has(item.id) || Boolean(byId.get(item.id)?.dataset.windowReference),
     landed: item => state.landingPeeks.has(item.id), earlier: earlierOpen, held, headWhole: open, record };
   const withJoin = row => stack.joins.has(row.item.id)

@@ -1066,9 +1066,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       return false;
     })(document.querySelector(${JSON.stringify(selector)}))`), `${selector} is on screen and receives the press`);
   };
-  // Archive and Bring back belong to the dossier, even when the visible reply is a child.
-  // Both are on the first menu on phones. Close and Mark done have different effects.
-  const chooseDossierPosition = async (p, device, root, label = 'Archive') => {
+  const openDossierMenu = async (p, device, root) => {
     const folder = `#messages > .reply-stack[data-stack="${root}"][data-dossier="${root}"]`;
     const who = folder + ' .stack-head .stack-who';
     const more = folder + ' > .stack-tools > [data-tool=menu]';
@@ -1092,6 +1090,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await until(shown, 'the dossier More button is visible and receives the press');
     if (device === 'phone') await tap(p, more, 'centre');
     else await p.point(more);
+    return more;
+  };
+  // Archive and Bring back belong to the dossier, even when the visible reply is a child.
+  // Both are on the first menu on phones. Close and Mark done have different effects.
+  const chooseDossierPosition = async (p, device, root, label = 'Archive') => {
+    await openDossierMenu(p, device, root);
     const choice = '.message-menu-list[role=menu][aria-label="This dossier"] button[data-menu-key=aside]';
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(choice)}))`), 'the dossier menu offers a position action');
     assert.deepEqual(await p.evaluate(`[...document.querySelectorAll(${JSON.stringify(choice)})].map(b=>b.dataset.menuLabel)`),
@@ -6607,7 +6611,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // 377) folded it. At latest and unread the head shows only its row, the dossier's title, and x there does nothing.
   await check('reading stacks x folds a dossier\'s original message to its own row under the head row and x again unfolds it, after x or the person\'s reply folded it, as on any message; at latest and unread x on the title row does nothing', async () => {
     const topic = 'stack-fold-key-head';
-    const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'The original message.', read: true }],
+    // Older dossiers leave room to take the entire test dossier out of view.
+    const older = Array.from({ length: 10 }, (_, n) => [`older${n}`, { sender: other, join: true, addressees: [facts.actor],
+      body: `Read project update ${n}. The workshop dates and guest list are confirmed. `.repeat(6), read: true }]);
+    const ids = await seed(topic, [...older, ['root', { sender: other, join: true, addressees: [facts.actor], body: 'The original message.', read: true }],
       ['one', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'Reply one.', read: true }],
       ['two', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'Reply two.', read: true }]]);
     const toggle = `#messages .reply-stack[data-stack="${ids.root}"] > .stack-toggle`;
@@ -6628,11 +6635,15 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     assert.equal(await foldsSent(p), sent + 2, 'one fold sent for each x');
     assert.equal(await focusedOn(p), ids.root, 'the keys still on it');
     // The person's reply to it folds it (item 377); x on its row unfolds it.
+    assert.equal(await p.evaluate(`document.activeElement === document.querySelector(${JSON.stringify(card(ids.root))})`),
+      true, 'the original holds keyboard focus as the reply arrives');
     ids.mine = (await control({ method: 'agent_message', operation_id: topic + '-mine', topic_id: topic, source: 'topic', sender: facts.actor,
       reply_to: ids.root, addressees: [other], body: 'My answer to the original.' })).result.message_id;
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.mine))})) && window.fetchesOut === 0`), 'my reply is drawn');
     await until(async () => await foldOf(topic, ids.root), 'my reply folds the original message, in Core');
     await becomes(async () => (await folded(p, ids.root)).row, true, 'the page shows it as its row');
+    assert.deepEqual(await head(), ['open', 'true', false], 'the focused original stays visible on arrival');
+    await shot(p, '1976-arrival');
     await keyTo(p, ids.root);
     await typeX(p);
     await until(async () => !await foldOf(topic, ids.root), 'x unfolds what my reply folded, in Core');
@@ -6641,8 +6652,19 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await typeX(p);
     await until(async () => await foldOf(topic, ids.root), 'x folds it once more');
     await centre(p, toggle); await press(p, 'laptop', toggle);
+    // Capture both sides at the same point. During the fold a fading copy still covers the title.
+    const closedAt = Date.now();
+    await until(() => Date.now() - closedAt >= 500 && p.evaluate(`!document.querySelector('.fold-ghost') &&
+      document.getAnimations().every(a => a.effect?.getTiming().iterations === Infinity || a.playState !== 'running')`),
+      'settled fold with the title visible');
+    observations.push({ name: '1976 settled fold', elapsedMs: Date.now() - closedAt, state: await head() });
+    await shot(p, '1976-folded');
     await becomes(head, ['folded', 'false', false], 'the dossier at latest and unread, its head one row');
-    await keyTo(p, ids.root);
+    // The compact card precedes its chevron in keyboard order.
+    if (await p.evaluate(`document.activeElement === document.querySelector(${JSON.stringify(toggle)})`)) await p.key('ArrowUp');
+    else await keyTo(p, ids.root);
+    assert.equal(await p.evaluate(`document.activeElement === document.querySelector(${JSON.stringify(card(ids.root))}) &&
+      document.activeElement.closest('.reply-stack')?.dataset.headOpen === 'false'`), true, 'the compact card itself holds focus');
     await until(() => p.evaluate('window.fetchesOut === 0'), 'nothing is out');
     const before = await foldsSent(p);
     await typeX(p); await twoFrames(p);
@@ -6650,6 +6672,23 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     assert.equal(await foldsSent(p), before, 'x on the title row sends nothing');
     assert.equal(await foldOf(topic, ids.root), true, 'and the first message stays folded, in Core');
     assert.deepEqual(await head(), ['folded', 'false', false], 'and the dossier stays at latest and unread');
+    // Feed holds settle after 150 ms at rest. Check the actual stack stays off screen through that interval.
+    await p.evaluate('scrollTo({top:document.documentElement.scrollHeight,behavior:"instant"})');
+    let awaySince;
+    await until(async () => {
+      const above = await p.evaluate(`((r) => r.height > 0 && r.bottom <= 0)(
+        document.querySelector(${JSON.stringify(toggle)}).parentElement.getBoundingClientRect())`);
+      if (!above) { awaySince = null; return false; }
+      awaySince ??= Date.now();
+      return Date.now() - awaySince >= 200;
+    }, 'the whole dossier leaves the screen long enough to release a deferred fold');
+    await centre(p, toggle);
+    await atRest(p, toggle);
+    assert.equal(await p.evaluate(`((r) => r.height > 0 && r.top >= 0 && r.bottom <= innerHeight)(
+      document.querySelector(${JSON.stringify(toggle)}).getBoundingClientRect())`),
+      true, 'back on the dossier');
+    assert.deepEqual(await head(), ['folded', 'false', false], 'the original stays compact on return');
+    await shot(p, '1976-return');
     assert.deepEqual(p.errors, []); await p.close();
   });
 
@@ -7834,17 +7873,38 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       observations.push({name:'item1101 initially revealed head',engine,device,theme,acts:initialActs,shape:await shape()});
       await capture(`item-1101-${device}-${theme}-revealed`);
       await until(async () => (await shape()).whole, '1101 first message shows whole after earlier messages open');
-      await light(p, device, ids.root);
+      const showPreview = async () => {
+        const preview = card(ids.root) + ' > .message-preview';
+        await centre(p, preview);
+        await until(() => p.evaluate(`(e => {
+          const r = e?.getBoundingClientRect();
+          return Boolean(r?.width && r.height && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)));
+        })(document.querySelector(${JSON.stringify(preview)}))`), '1101 the revealed first message is visible at its centre');
+      };
+      await showPreview();
       const expected = on => ({ level:'open',head:'true',folded:on,earlier:false,whole:!on,row:on,sideways:false });
       await becomes(shape, expected(false), '1101 drawn head shows its whole message');
       const before = (await actsOf(topic, ids.root))?.fold_revision ?? 0;
       await capture(`item-1101-${device}-${theme}-whole`);
-      await press(p, device, '.message-bar [data-act=more]');
-      await until(() => p.evaluate(`Boolean(document.querySelector('.message-menu-list [data-menu-label="Fold"]'))`),
-        '1101 the menu offers Fold while the head is shown');
-      await press(p, device, '.message-menu-list [data-menu-key=fold]');
+      // The message toolbar only offers message actions. Fold belongs to the dossier title.
+      const more = await openDossierMenu(p, device, ids.root);
+      const fold = '.message-menu-list[role=menu][aria-label="This dossier"] button[data-menu-key=fold]';
+      await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(fold)}))`), '1101 the dossier menu offers a fold action');
+      await aimAtCorner(p, fold);
+      const menu = await p.evaluate(`({
+        owner: document.querySelector(${JSON.stringify(more + '[aria-expanded=true]')})?.closest('.reply-stack')?.dataset.dossier,
+        actions: [...document.querySelectorAll(${JSON.stringify(fold)})].map(b => ({
+          label: b.dataset.menuLabel, enabled: !b.disabled && b.getAttribute('aria-disabled') !== 'true'
+        }))
+      })`);
+      assert.deepEqual(menu, { owner: ids.root, actions: [{ label: 'Fold', enabled: true }] },
+        '1101 the root dossier offers exactly one enabled Fold');
+      await press(p, device, fold);
       await until(async () => (await actsOf(topic, ids.root))?.folded === true, '1101 native Fold is kept in Core');
+      const folded = await actsOf(topic, ids.root);
+      assert.equal(folded.fold_revision, before + 1, '1101 Fold adds one revision on the first message');
       await becomes(shape, expected(true), '1101 saved fold is a row without the message bar');
+      observations.push({name:'item1101 dossier Fold',engine,device,theme,root:ids.root,menu,before,folded,shape:await shape()});
       await capture(`item-1101-${device}-${theme}-folded`);
       const row = card(ids.root) + ' > .message-folded > .folded-words';
       await centre(p, row);
@@ -7863,8 +7923,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const kept = await actsOf(topic, ids.root), origin = await p.evaluate('performance.timeOrigin');
       await p.send('Page.reload');
       await until(() => p.evaluate(`performance.timeOrigin!==${origin}&&document.body?.dataset.ready==='true'&&Boolean(document.querySelector(${JSON.stringify(card(ids.root))}))`).catch(() => false), '1101 reload is a new ready document');
-      await showHead(); await light(p, device, ids.root);
+      await showHead();
       await becomes(shape, expected(false), '1101 fresh document reads the saved unfold without a temporary head row');
+      await showPreview();
       assert.equal((await actsOf(topic, ids.root)).fold_revision, kept.fold_revision, 'reload/open/read adds no personal fold');
       assert.equal(await readerOn(p), null, 'no fold action opens the Reader');
       await capture(`item-1101-${device}-${theme}-reloaded`);

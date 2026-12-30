@@ -82,8 +82,10 @@ test('2121 only the current phone Send follows the posted card through a late re
     assert.equal(mark.id, 'sent');
     assert.equal(mark.top, f.get('sent').getBoundingClientRect().top);
     assert.equal(mark.sent, true);
-    const touch = f.events.find(([kind, type]) => kind === 'document-handler' && type === 'touchstart');
-    touch[2]({});
+    // A real touch reaches every registered document handler.
+    for (const [kind, type, handler] of f.events) {
+      if (kind === 'document-handler' && type === 'touchstart') handler({});
+    }
     assert.equal(f.runObservation('listActAnchor'), null);
   }
 });
