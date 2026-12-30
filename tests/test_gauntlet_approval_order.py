@@ -83,6 +83,53 @@ class ApprovalOrder(base987.Admission987):
         self.assertEqual(words, TODAY % 'p-42 (items 42)')
         self.assertNotIn('p-43', words)
 
+    def test_approval_order_mixed_refusal_reaches_the_recorder(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from tools.landing import admission_preflight, landing_path_reading as recorder
+
+        proposed = self.proposed_merge(self.base, self.head, 987)
+        self.publish([self.own(), self.waiter(41, OWN - 1), self.waiter(42, OWN + 1)])
+        report = admission_preflight.preflight(deploy, self.config, self.repo, proposed, [987])
+        self.assertEqual(report['status'], 'refused')
+        self.assertEqual(report['refusal'], TODAY % 'p-41 (items 41)')
+        self.assertEqual([row['piece_id'] for row in report['observed_waiters']], ['p-41', 'p-42'])
+
+        # Let the real recorder consume the failed preflight through its JSON boundary.
+        # Stop at the command write and inspect both the arguments and the saved report.
+        result = SimpleNamespace(returncode=1, stdout=recorder._json_bytes(report))
+        original = recorder._run
+
+        def run(command):
+            return original(command) if command[0] == 'git' else result
+
+        writer = Mock(settings={'live': str(self.repo), 'guard': 'installed'}, coordinator=self.root)
+        writer.path_state.return_value = {'observation': {'pipeline': 1}}
+        with patch.object(recorder, '_run', run):
+            recorder.Recorder._record(writer, None, 'p-987', proposed, self.repo, [987])
+        args = writer._write.call_args.args[3]
+        self.assertEqual((args['path'], args['refusal']), ('uncertain', report['refusal']))
+        self.assertEqual(args['blocking_waiters'], [41])
+        self.assertEqual(writer._write.call_args.kwargs['guard_report'], result.stdout)
+        self.assertEqual(report['passed_waiters'], self.PASSED)
+
+    def test_approval_order_no_passes_across_pipeline_revisions(self):
+        from unittest.mock import patch
+        from tools.landing import admission_preflight, landing_path_reading
+
+        proposed = self.proposed_merge(self.base, self.head, 987)
+        for early in ([], [self.waiter(41, OWN - 1)]):
+            with self.subTest(mixed=bool(early)):
+                pieces = [self.own(), self.waiter(42, OWN + 1)] + early
+                updated = [self.own(), self.waiter(42, OWN - 1)]
+                with patch.object(gauntlet_admission, 'approved', side_effect=[
+                        (pieces, {987, 41, 42}, 1), (updated, {987, 42}, 2)]):
+                    report = admission_preflight.preflight(deploy, self.config, self.repo, proposed, [987])
+                self.assertEqual(report['status'], 'refused')
+                self.assertEqual(report['pipeline_revision'], 2)
+                self.assertFalse(report.get('passed_waiters'))
+                self.assertEqual(landing_path_reading.reading(report, self.base, proposed, {})['blocking_waiters'], [42])
+
     def test_approval_order_equal_time_refuses(self):
         self.publish([self.own(), self.waiter(42, OWN)])
         self.assertEqual(self.refused(), TODAY % 'p-42 (items 42)')
@@ -203,6 +250,15 @@ class ApprovalOrder(base987.Admission987):
         self.assertEqual(landing_path_reading.reading(plain, live, proposed, {})['blocking_waiters'], [43])
         del plain['passed_waiters']
         self.assertEqual(landing_path_reading.reading(plain, live, proposed, {})['blocking_waiters'], [42, 43])
+
+        self.publish([self.own(), self.waiter(41, OWN - 1), self.waiter(42, OWN + 1)])
+        for options in (freeze, verify):
+            refused = read(**options)
+            self.assertEqual(refused['status'], 'refused')
+            self.assertFalse(refused.get('passed_waiters'))
+            self.assertEqual(landing_path_reading.reading(refused, live, proposed, {})['blocking_waiters'], [41, 42])
+            self.assertNotIn('freeze_input', refused)
+            self.assertNotIn('freeze_matches', refused)
 
     # Binding of the candidate to the approved frozen source (review of the first draft, item 2167).
 

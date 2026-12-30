@@ -1190,8 +1190,10 @@ After Combine, the release must name the same source and carry its exact
 freeze. The source version can advance when the piece leaves Wait.
 Bundles and protected lookahead keep their existing rules. Neither freezing
 nor verifying a protected lookahead can pass waiters by approval order.
-Plain preflight records the passed waiters alongside all observed waiters.
-The landing path lists only those still blocking the candidate.
+Plain preflight records the passed waiters alongside all observed waiters,
+including when another waiter blocks the candidate. The landing path lists
+only the remaining blockers. If the pipeline revision changes between the
+two reads, preflight refuses and keeps all newly observed blockers.
 
 With producer evidence and at least one blocker, the guard can waive
 the success requirement only on Dev. Every blocker must qualify by

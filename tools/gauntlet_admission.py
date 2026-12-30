@@ -19,7 +19,9 @@ LOOKAHEAD_CHECK_INPUTS = ('.github/workflows/checks.yml', '.github/check-baselin
 
 
 class Refused(Exception):
-    pass
+    def __init__(self, reason, *, waiter_decision=None):
+        super().__init__(reason)
+        self.waiter_decision = waiter_decision
 
 
 def require(holds, words):
@@ -682,7 +684,8 @@ def admit(config, candidate, run, *, started_landing=False, producer=None, githu
         names = '; '.join('%s (items %s%s)' % (p['piece_id'], ', '.join(map(str, p['items'])),
                          ', classification missing' if p['unclassified'] else '') for p in blocked)
         raise Refused('Approved, unshipped work is waiting: %s. Land ordinary heads first (classify unknown freezes), '
-                      'then carry and rerun the judged head on live; nothing else waits on its gauntlet.' % names)
+                      'then carry and rerun the judged head on live; nothing else waits on its gauntlet.' % names,
+                      waiter_decision={'pipeline_revision': version, 'passed_waiters': passed})
     return {'judged': True, 'base_commit': base, 'head_commit': candidate, 'guarded_paths': guarded,
             'items': sorted(items), 'pipeline_revision': version, 'blocked': [],
             'sources': sources, 'producer': context, 'passed_waiters': passed}
