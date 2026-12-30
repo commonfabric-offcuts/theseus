@@ -1,3 +1,4 @@
+import { selectedBuild } from './served_modules.mjs';
 // Reply stacks on the topic page (docs/reply-stacks.md), pressed as a person
 // presses them: a pointer and keys at 1280 wide, and a finger at 390 wide.
 // Each check seeds a topic of its own through the fixture's real commands and
@@ -419,7 +420,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         let p;
         try {
           p = await open(key + '-' + phase, device, topic, ids.root, 'window.holdReads=true', '/?conversation=w1');
-          assert.equal(await p.evaluate(`document.querySelector('script[type="module"][src]').src.includes('/b/${receipt.stamp}/')`), true, 'the document runs the selected immutable source build');
+          assert.equal(await p.evaluate(selectedBuild(receipt.stamp)), true, 'the document runs the selected immutable source build');
           await item645ConversationReady(p, head ? Object.values(ids) : [ids.root, ids.a, ids.b]);
           if (!head) await dossierOpen(p, input, ids.root);
           await dossierTheme(p, theme);
@@ -3880,7 +3881,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         try {
           p = await open(key + '-original', device, topic, ids.a, '', query);
           await dossierTheme(p, theme);
-          assert.equal(await p.evaluate(`document.querySelector('script[type="module"][src]').src.includes('/b/${original.stamp}/')`), true, 'the browser actually runs the unmodified LIVE94 Build');
+          assert.equal(await p.evaluate(selectedBuild(original.stamp)), true, 'the browser actually runs the unmodified LIVE94 Build');
           await becomes(order, [ids.a, ids.b], 'A above B before arrival');
           await away(p); await shot(p, key + '-original-before');
           await post('b2', 'b');

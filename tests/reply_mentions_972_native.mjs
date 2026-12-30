@@ -179,8 +179,7 @@ try {
       // Capture the real topic controller on its next online signal. Hold its
       // scheduler still to exercise each transient state across real keypresses.
       const live = await page.evaluateHandle(async () => {
-        const app = document.querySelector('script[src$="/app.mjs"]').src;
-        const { Freshness } = await import(new URL('./freshness.mjs', app));
+        const { Freshness } = await import('/freshness.mjs');
         const request = Freshness.prototype.request;
         let topic;
         try {

@@ -20,6 +20,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aim_next import web_build  # noqa: E402
+from served_modules import page_imports, served_path  # noqa: E402
 from aim_next.server import create_server  # noqa: E402
 
 REPO_WEB = Path(__file__).resolve().parents[1] / "web"
@@ -90,12 +91,18 @@ class WebBuildTests(unittest.TestCase):
         for build in (first, second):
             self.assertEqual(build.asset(path), data)
             self.assertIsNone(build.asset("/c/app.mjs"), "a plain file must not shadow the content namespace")
-            self.assertNotIn(b"/c/", build.index)
-            self.assertIn(("/b/%s/app.mjs" % build.stamp).encode(), build.index)
+            imports = page_imports(build.index, build.stamp)
+            self.assertEqual(imports["/nested/entry.min.js"], path)
+            self.assertEqual(imports["/c/nested/entry.min.js"], path)
+            self.assertEqual(imports["/c/app.mjs"], imports["/app.mjs"], "a decoy must not shadow relative imports")
+            self.assertEqual(build.asset(imports["/app.mjs"]), build.files["app.mjs"])
             for name, body in build.files.items():
                 stem, ext = name.rsplit(".", 1)
                 url = f"/c/{stem}.{hashlib.sha256(body).hexdigest()[:12]}.{ext}"
                 self.assertEqual(build.asset(url), body if ext in ("js", "mjs") else None, name)
+        self.assertEqual(served_path(first, "app.mjs"), served_path(second, "app.mjs"))
+        self.assertEqual(served_path(first, "lines.mjs"), old)
+        self.assertNotEqual(served_path(second, "lines.mjs"), old)
         self.assertEqual(first.asset(old), first.files["lines.mjs"])
         self.assertIsNone(second.asset(old))
         self.assertIsNone(second.gzip_asset(old))
@@ -126,12 +133,12 @@ class WebBuildTests(unittest.TestCase):
         index = build.index.decode()
         hints = re.findall(r'<link rel="modulepreload" href="([^"]+)">', index)
         self.assertCountEqual(hints, [
-            "/b/%s/%s" % (build.stamp, file) for file in
+            served_path(build, file) for file in
             ("lines.mjs", "side.mjs", "lib/reexport.mjs", "cycle.mjs", "appearance.mjs")
         ])
         self.assertLess(index.index('type="importmap"'), index.index('rel="modulepreload"'))
         self.assertLess(index.index('rel="modulepreload"'), index.index('type="module"'))
-        self.assertIn('src="/b/%s/look.mjs"' % build.stamp, index)
+        self.assertIn('src="%s"' % served_path(build, "look.mjs"), index)
         self.assertNotIn('src="/look.mjs"', index)
 
     def test_stamped_startup_bundle_uses_the_same_graph_and_falls_back_after_source_changes(self):
@@ -162,8 +169,8 @@ class WebBuildTests(unittest.TestCase):
         source_url = "/c/app.%s.mjs" % hashlib.sha256(raw.files["app.mjs"]).hexdigest()[:12]
         self.assertIsNone(bundled.asset(source_url))
         self.assertEqual(gzip.decompress(bundled.gzip_asset(stamped + "startup-app.mjs")), chunk.encode())
-        self.assertIn(('rel="modulepreload" href="%sstartup-app.mjs"' % stamped).encode(), bundled.index)
-        self.assertNotIn(('rel="modulepreload" href="%slines.mjs"' % stamped).encode(), bundled.index)
+        self.assertIn(('rel="modulepreload" href="%s"' % served_path(bundled, "startup-app.mjs")).encode(), bundled.index)
+        self.assertNotIn(('rel="modulepreload" href="%s"' % served_path(bundled, "lines.mjs")).encode(), bundled.index)
 
         (self.web / "lines.mjs").write_text("export const ready = false;\n")
         changed = web_build.load(self.web)
@@ -207,11 +214,16 @@ class WebBuildTests(unittest.TestCase):
         build = web_build.load(self.web)
         index = build.index.decode()
         self.assertNotIn('src="/app.mjs"', index, "the entry is no longer outside a build")
-        self.assertIn('<script type="module" src="/b/%s/app.mjs"></script>' % build.stamp, index)
+        self.assertIn('<script type="module" src="%s"></script>' % served_path(build, "app.mjs"), index)
         found = re.search(r'<script type="importmap">(.*?)</script>', index)
         self.assertIsNotNone(found)
         self.assertLess(index.index("importmap"), index.index('type="module"'), "the import map comes before any module")
-        self.assertEqual(json.loads(found.group(1)), {"imports": {"/": "/b/%s/" % build.stamp, "/b/": "/b/"}})
+        imports = page_imports(build.index, build.stamp)
+        for path, name in build.content_modules.items():
+            self.assertEqual(imports["/" + name], path)
+            self.assertEqual(imports["/c/" + name], path)
+        self.assertEqual(imports["/"], "/b/%s/" % build.stamp)
+        self.assertEqual(imports["/c/"], "/c/")
         # The boot is written inline, word for word, where index.html names it, before the stylesheets (an inline script
         # after one would hold the parsing until it came), the import map and the entry: it needs no request of its own.
         self.assertIn("<script>%s</script>\n<link" % BOOT, index)
@@ -257,7 +269,7 @@ class WebBuildTests(unittest.TestCase):
             build = web_build.load(REPO_WEB)
         except ValueError as refusal:
             self.fail("the real page is refused: %s" % refusal)
-        self.assertIn(("/b/%s/app.mjs" % build.stamp).encode(), build.index)
+        self.assertIn(served_path(build, "app.mjs").encode(), build.index)
         boot = b"<script>" + (REPO_WEB / "boot.js").read_bytes() + b"</script>"
         self.assertIn(boot, build.index, "the real boot, inline")
         self.assertLess(build.index.index(boot), build.index.index(b'<link rel="stylesheet"'), "before every stylesheet, so the page's parsing never waits on it")
@@ -275,9 +287,9 @@ class WebBuildTests(unittest.TestCase):
         build = web_build.load(REPO_WEB)
         self.assertIn("startup-app.mjs", build.startup_modules,
                       "The server rejected the repository bundle. Check the expanded size and source digest.")
-        self.assertTrue(build.asset("/b/%s/startup-app.mjs" % build.stamp))
+        self.assertTrue(build.asset(served_path(build, "startup-app.mjs")))
         preloads = re.findall(rb'<link rel="modulepreload" href="([^"]+)">', build.index)
-        self.assertIn(("/b/%s/startup-app.mjs" % build.stamp).encode(), preloads)
+        self.assertIn(served_path(build, "startup-app.mjs").encode(), preloads)
         self.assertLess(len(preloads), 8)
 
     def test_lazy_index_and_gzip_skip_work_at_load_and_cache_each_result(self):
@@ -387,7 +399,7 @@ class WebBuildTests(unittest.TestCase):
             self.assertIsNotNone(first)
             self.assertEqual(build.index, first)
             self.assertEqual(preloads.call_count, 1)
-            self.assertIn(("/b/%s/startup-app.mjs" % build.stamp).encode(), first)
+            self.assertIn(served_path(build, "startup-app.mjs").encode(), first)
             mine = "/b/%s/" % build.stamp
             startup_gz = build.gzip_asset(mine + "startup-app.mjs")
             self.assertIsNotNone(startup_gz)
@@ -557,7 +569,7 @@ class ServedBuildTests(_ServedBuildCase):
                 self.assertEqual(fields["Cache-Control"], "no-store")
 
     def test_static_gzip_negotiates_without_changing_immutable_assets(self):
-        path = "/b/%s/large.mjs" % self.server.build.stamp
+        path = served_path(self.server.build, "large.mjs")
         for accept in ("gzip", "br, GZip;q=0.5", "*;q=0.4"):
             with self.subTest(accept=accept):
                 status, headers, raw = self.get(path, {"Accept-Encoding": accept})
@@ -603,11 +615,12 @@ class ServedBuildTests(_ServedBuildCase):
         self.assertEqual(headers["Cache-Control"], "no-store")
         status, headers, raw = self.get("/")
         self.assertEqual(status, 200)
-        self.assertIn(('src="/b/%s/app.mjs"' % stamp).encode(), raw)
+        entry = page_imports(raw, stamp)["/app.mjs"]
+        self.assertIn(('src="%s"' % entry).encode(), raw)
         self.assertIn(b'content="test-session"', raw)
         self.assertIn("script-src 'self' '%s' '%s';" % self.server.build.script_hashes, headers["Content-Security-Policy"])
         self.assertIn(("<script>%s</script>" % BOOT).encode(), raw, "the boot the policy allows is the page's")
-        status, headers, raw = self.get("/b/%s/app.mjs?place=2" % stamp)
+        status, headers, raw = self.get(entry + "?place=2")
         self.assertEqual((status, raw), (200, b"export const ready = true;\n"))
         self.assertIn("javascript", headers["Content-Type"])
         for path in ("/b/0123456789abcdef0123/app.mjs", "/b/0123456789abcdef0123/app.mjs?place=2", "/app.mjs?place=2"):

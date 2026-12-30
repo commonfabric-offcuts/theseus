@@ -1,3 +1,4 @@
+import { loadedAsset } from './served_modules.mjs';
 // Real scratch Core/HTTP and native pointer/preference input. No live records.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -68,7 +69,7 @@ try{
   const check=async(name,fn)=>{try{await fn();row.checks.push({name,passed:true});}catch(error){row.checks.push({name,passed:false,error:error.stack});}};
   try{
    await page.goto(origin+'/?topic='+topic);await page.locator('body[data-ready=true]').waitFor();for(const id of Object.values(ids))await page.locator(`#messages .message-card[data-id="${id}"]`).waitFor();
-   for(const file of files.filter(f=>f.startsWith('web/')&&f!=='web/index.html')){const url=await page.evaluate(file=>performance.getEntriesByType('resource').find(e=>new URL(e.name).pathname.endsWith('/'+file.split('/').at(-1)))?.name,file);assert.ok(url,'loaded '+file);row.served[file]=sha(await(await page.request.get(url)).body());assert.equal(row.served[file],hashes[file]);}
+   for(const file of files.filter(f=>f.startsWith('web/')&&f!=='web/index.html')){const url=await loadedAsset(page, file.split('/').at(-1));assert.ok(url,'loaded '+file);row.served[file]=sha(await(await page.request.get(url)).body());assert.equal(row.served[file],hashes[file]);}
    for(const intensity of ['quiet','vivid'])for(const choice of ['','lighter','darker']){
     await choose('agentColors',intensity==='quiet'?'':intensity);await choose('lightColour',choice);
     const state=intensity+'-'+(choice||'Middle'),paints={};row.paints[state]=paints;

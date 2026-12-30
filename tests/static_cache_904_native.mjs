@@ -1,3 +1,4 @@
+import { pageGraph } from './served_modules.mjs';
 // Actual HTTP adapter/build graph, isolated stores and Chrome for Testing.
 // Usage: node FILE CHROME PLAYWRIGHT BEFORE_SOURCE AFTER_SOURCE OUTPUT
 import assert from 'node:assert/strict';
@@ -69,7 +70,10 @@ try {
         if (phase === 'changed') {
           const old = results.find(r => r.name === 'after' && r.phase === 'cold');
           assert.notEqual(answer.stamp, old.stamp);
-          assert.ok(assets.every(r => r.path.startsWith(`/b/${answer.stamp}/`)), 'new graph has new URLs');
+          const graph = await page.evaluate(pageGraph);
+          assert.equal(graph.build, answer.stamp);
+          assert.ok(assets.every(r => r.path.startsWith(graph.imports['/']) && r.path.endsWith('.css')),
+            'a CSS-only release keeps every unchanged module cached');
           assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--cache-904-revision').trim()), 'second');
         }
         await page.close();

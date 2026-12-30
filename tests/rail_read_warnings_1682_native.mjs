@@ -52,9 +52,8 @@ try {
     // Use the running page's actual registrations and built exports. Only
     // the response to this extra Api instance is controlled by the probe.
     await page.evaluate(async () => {
-      const entry = document.querySelector('script[type=module][src$="/app.mjs"]').src;
-      const { Api } = await import(new URL('api.mjs', entry));
-      const { showLine } = await import(new URL('lines.mjs', entry));
+      const { Api } = await import('/api.mjs');
+      const { showLine } = await import('/lines.mjs');
       window.probe = async ({ id, name, status, code, action }) => {
         const line = document.getElementById(id);
         if (!status) return showLine(line, '');
@@ -75,8 +74,7 @@ try {
     });
     const probe = data => page.evaluate(data => window.probe(data), data);
     await page.waitForFunction(async () => {
-      const entry = document.querySelector('script[type=module][src$="/app.mjs"]').src;
-      return (await import(new URL('api.mjs', entry))).contact.live;
+      return (await import('/api.mjs')).contact.live;
     });
     for (const [id, name, status, code, subject] of [
       ['app-status', 'pipeline', 500, 'REQUEST_UNCONFIRMED', 'the pipeline'],

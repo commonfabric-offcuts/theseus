@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
@@ -39,7 +40,7 @@ try {
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (path === '/api/view') reads.push(request.postDataJSON().name);
-    if (path.endsWith('/wiki-header-actions.mjs')) modules.push(path);
+    if (modulePattern('wiki-header-actions.mjs').test(path)) modules.push(path);
   });
   await page.addInitScript(look => {
     localStorage.setItem('theseus-look', look);

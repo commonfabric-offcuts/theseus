@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 // Reply height and completion through isolated Core and real browser input.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -48,7 +49,8 @@ try {
     await context.addInitScript(look=>localStorage.setItem('theseus-look',look),look);
     const page=await context.newPage();activePage=page;page.setDefaultTimeout(6000);
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
-    const served={},servedJobs=[];page.on('response',response=>{const path='web/'+new URL(response.url()).pathname.split('/').at(-1);if(Object.hasOwn(hashes,path))servedJobs.push(response.body().then(bytes=>{served[path]=createHash('sha256').update(bytes).digest('hex');}));});
+    const assetName = await servedNames(origin);
+    const served={},servedJobs=[];page.on('response',response=>{const path='web/'+assetName(new URL(response.url()).pathname);if(Object.hasOwn(hashes,path))servedJobs.push(response.body().then(bytes=>{served[path]=createHash('sha256').update(bytes).digest('hex');}));});
     const result={key,errors};let releaseSend;
     if(quoteOnly)result.parentSource=await control({method:'agent_view',actor:facts.actor,name:'source',args:{source_ref:{kind:'message',id}}});
     try {

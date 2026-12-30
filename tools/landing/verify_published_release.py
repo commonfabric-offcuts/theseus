@@ -78,11 +78,24 @@ def current_service(settings, recorder, record, live):
     build = json.loads(get_local(port, '/api/build', 4096))['build']
     require(build == expected.stamp, 'The local server build stamp differs from the released checkout')
     page = get_local(port, '/', 2 * 1024 * 1024)
-    entry = '/b/%s/app.mjs' % build
-    require(entry.encode() in page, 'The activated page does not use the served build')
+    # Check the served graph against the released bytes before making any
+    # request derived from the page. The session marker varies by listener.
+    maps = re.findall(rb'<script type="importmap">(.*?)</script>', page, re.S)
+    require(len(maps) == 1 and maps == re.findall(rb'<script type="importmap">(.*?)</script>', expected.index, re.S),
+            'The served import map differs from the released build')
+    imports = json.loads(maps[0])['imports']
+    entry = imports['/app.mjs']
+    require(('<meta name="aim-next-build" content="%s">' % build).encode() in page
+            and ('<script type="module" src="%s"></script>' % entry).encode() in page,
+            'The activated page does not use the served build')
     assets = {}
     for name in sorted(expected.files.keys() | expected.startup_modules.keys()):
-        path = '/b/%s/%s' % (build, name)
+        if name.endswith(('.mjs', '.js')):
+            path = imports.get('/' + name)
+            require(expected.content_modules.get(path) == name and imports.get('/c/' + name) == path,
+                    'The served module address differs for %s' % name)
+        else:
+            path = '/b/%s/%s' % (build, name)
         source = expected.asset(path)
         if source is None:
             continue

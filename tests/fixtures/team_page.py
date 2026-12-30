@@ -570,8 +570,16 @@ def main():
                         css = web / "aim.css"
                         with css.open("ab") as changed:
                             changed.write(b"\n:root{--team-fixture-release:new}\n")
+                        if request.get("change_views"):
+                            # A style change alone keeps the old module URLs valid.
+                            for name in ("team-agent-cards.js", "team-agent-day.js", "agent-creation.mjs"):
+                                with (web / name).open("ab") as changed:
+                                    changed.write(b"\n// New lazy view for the release fixture.\n")
                     before = server.build.stamp
                     server.build = load_web_build(web)
+                    prefix, rest = server.csp.split("script-src ", 1)
+                    scripts = " ".join(["'self'"] + ["'%s'" % h for h in server.build.script_hashes])
+                    server.csp = prefix + "script-src " + scripts + ";" + rest.split(";", 1)[1]
                     assert before != server.build.stamp
                     answer = {"before": before, "after": server.build.stamp}
                 elif request["method"] == "agent-day":

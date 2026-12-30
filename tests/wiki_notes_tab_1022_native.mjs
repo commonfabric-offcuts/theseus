@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -33,7 +34,7 @@ try {
     page.on('request', request => {
       const { pathname } = new URL(request.url());
       if (pathname === '/api/view') reads.push(request.postDataJSON().name);
-      if (pathname.endsWith('/wiki-notes-tab.mjs')) modules.push(pathname);
+      if (modulePattern('wiki-notes-tab.mjs').test(pathname)) modules.push(pathname);
     });
     page.setDefaultTimeout(10000);
     await page.goto(origin + '/?topic=t1');

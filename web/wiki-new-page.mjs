@@ -1,3 +1,4 @@
+import { styleUrl } from './page-modules.mjs';
 import { checkPendingChange } from './pending-change.mjs';
 import { imageLine } from './deck.mjs';
 import { listenForFileDrop } from './file-picker.mjs';
@@ -29,7 +30,7 @@ const styles = new WeakMap();
 export function loadWikiNewPageStyle(doc) {
   if (styles.has(doc)) return styles.get(doc);
   const link = Object.assign(doc.createElement('link'), {
-    rel: 'stylesheet', href: new URL('./wiki-new-page.css', import.meta.url).href,
+    rel: 'stylesheet', href: styleUrl(doc, './wiki-new-page.css', import.meta.url),
   });
   const ready = new Promise((resolve, reject) => {
     link.onload = resolve;

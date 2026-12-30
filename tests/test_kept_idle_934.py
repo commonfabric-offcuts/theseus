@@ -21,7 +21,7 @@ class KeptIdleCase(unittest.TestCase):
         return conn
 
     def static(self, conn):
-        conn.request('GET', '/b/%s/app.mjs' % self.server.build.stamp)
+        conn.request('GET', fixtures.served_path(self.server.build, 'app.mjs'))
         response = conn.getresponse()
         body = response.read()
         self.assertEqual(response.status, 200)
@@ -106,7 +106,7 @@ class KeptIdleCase(unittest.TestCase):
             self.static(conn)
             self.assertIs(conn.sock, sock)
 
-        conn.request('GET', '/b/%s/large.mjs' % self.server.build.stamp)
+        conn.request('GET', fixtures.served_path(self.server.build, 'large.mjs'))
         response = conn.getresponse()
         self.assertEqual(response.status, 200)
         self.assertEqual(response.getheader('Content-Length'), str(len(self.compressible)))
@@ -117,7 +117,7 @@ class KeptIdleCase(unittest.TestCase):
     def test_a_failed_asset_write_closes_before_the_next_response(self):
         for failure in (BrokenPipeError, socket.timeout, OSError):
             with self.subTest(failure=failure.__name__):
-                path = ('/b/%s/large.mjs' % self.server.build.stamp).encode()
+                path = (fixtures.served_path(self.server.build, 'large.mjs')).encode()
                 sock = self.raw()
                 prefix = self.compressible[:29]
                 write_headers = Handler._headers

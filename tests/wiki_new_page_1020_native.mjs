@@ -1,3 +1,4 @@
+import { modulePattern } from './served_modules.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -19,8 +20,7 @@ const finishReads = async page => {
   // The driver leaves the document below. Use the app's departure handling so
   // that its background reads cannot start during WebKit's navigation.
   await page.evaluate(async () => {
-    const app = document.querySelector('script[type=module][src$="/app.mjs"]');
-    const { depart } = await import(new URL('./api.mjs', app.src).href);
+    const { depart } = await import('/api.mjs');
     depart();
   });
   const reads = pageReads.get(page);
@@ -74,7 +74,7 @@ try {
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (path === '/api/view') reads.push(request.postDataJSON().name);
-    if (path.endsWith('/wiki-new-page.mjs')) modules.push(path);
+    if (modulePattern('wiki-new-page.mjs').test(path)) modules.push(path);
   });
   report.commands = [];
   page.on('response', async response => {

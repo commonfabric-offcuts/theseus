@@ -1,3 +1,4 @@
+import { servedNames } from './served_modules.mjs';
 // Actual Notebook creation/Rename fields, computed contrast and native controls in scratch Core.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -36,7 +37,8 @@ try {
   const result={key,errors:[],fields:[],contrastFailures:[]},context=await browser.newContext({viewport:{width,height:900},hasTouch:width<=760,isMobile:width<=760,colorScheme:scheme});
   await context.addInitScript(({look,density})=>{localStorage.setItem('theseus-look',look);localStorage.setItem('theseus-rail-roomy',density==='roomy'?'1':'0');},{look,density});
   const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',error=>result.errors.push(error.stack));const served={},jobs=[];
-  page.on('response',response=>{const path='web/'+new URL(response.url()).pathname.split('/').at(-1);if(Object.hasOwn(hashes,path)){const job=response.body().then(bytes=>{served[path]=createHash('sha256').update(bytes).digest('hex');});job.catch(()=>{});jobs.push(job);}});
+  const assetName = await servedNames(origin);
+  page.on('response',response=>{const path='web/'+assetName(new URL(response.url()).pathname);if(Object.hasOwn(hashes,path)){const job=response.body().then(bytes=>{served[path]=createHash('sha256').update(bytes).digest('hex');});job.catch(()=>{});jobs.push(job);}});
   const press=async target=>{if(width<=760)await target.tap();else await target.click();};
   const measure=async(field,phase,placeholder=false)=>{const detail=await inspectField(field);result.fields.push({phase,...detail});if(detail.textContrast<4.5)result.contrastFailures.push({phase,kind:'text',ratio:detail.textContrast});if(placeholder&&detail.placeholderContrast<4.5)result.contrastFailures.push({phase,kind:'placeholder',ratio:detail.placeholderContrast});assert.ok(detail.bounds.x>=-.5&&detail.bounds.right<=width+.5,phase+' stays in viewport');return detail;};
   try{

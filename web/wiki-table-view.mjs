@@ -1,3 +1,4 @@
+import { styleUrl } from './page-modules.mjs';
 import { factGroup, wikiFactControl, wikiFactParts } from './wiki-fact-words.mjs';
 
 const statusStyles = new Map([
@@ -17,7 +18,7 @@ export function preparePreview(doc) {
   if (styled.has(doc)) return styled.get(doc);
   const link = doc.createElement('link');
   link.rel = 'stylesheet';
-  link.href = new URL('./wiki-table-view.css', import.meta.url).href;
+  link.href = styleUrl(doc, './wiki-table-view.css', import.meta.url);
   const ready = new Promise(resolve => {
     link.onload = resolve;
     link.onerror = () => { link.remove(); styled.delete(doc); resolve(); };
