@@ -126,9 +126,9 @@ export function clearChatReply(entry) {
   decorate(entry, null, null);
 }
 
-function decorate(entry, item, run, nameOf, root) {
+function decorate(entry, item, run, nameOf, root, cardSide) {
   const card = cardIn(entry);
-  if (!run && !card.dataset.chatBubble) return;
+  if (!run && !cardSide && !card.dataset.chatBubble && !card.dataset.chatCard) return;
   const switchView = Boolean(run) !== Boolean(card.dataset.chatBubble);
   // The row and its words stay in place. A grid layer behind the content
   // supplies a tight box for the fill and the toolbar's one geometry read.
@@ -151,13 +151,15 @@ function decorate(entry, item, run, nameOf, root) {
   const hidePrefix = ownWords && ownWords !== item.body;
   mark(card, 'chatOpening', opening ? (hidePrefix ? 'prefix' : 'plain') : null);
   mark(card, 'chatBubble', run?.side);
+  mark(card, 'chatCard', cardSide);
   if (switchView) {
     const words = card.querySelector?.(':scope > .message-preview');
     if (words?.classList?.contains('edit-plain-flow')) redrawPlain(words);
     else if (words?.childNodes?.length > 1) spaceChatParagraphs(words, Boolean(run));
   }
   mark(card, 'chatRun', run && (run.start ? run.end ? 'only' : 'first' : run.end ? 'last' : 'middle'));
-  mark(card, 'chatFace', run?.end && run.side !== 'own' ? initials(nameOf(item.author_id) || item.author_id) : null);
+  const face = cardSide === 'peer' || (run?.end && run.side !== 'own');
+  mark(card, 'chatFace', face ? initials(nameOf(item.author_id) || item.author_id) : null);
   if (entry !== card) chatFold(entry, Boolean(run));
 }
 
@@ -167,14 +169,18 @@ export function paintChatReplies(entries, { state, messages, nameOf }, active, r
     const id = entry?.dataset.id;
     const item = id && active && !entry.hidden && !('exchangePlaceholder' in entry.dataset) &&
       (!state.only || state.only(messages.get(id))) && messages.get(id);
-    if (!item) {
-      if (id) decorate(entry, null, null, nameOf);
-      if (active && entry && !entry.hidden && !id) { rows.push(null); items.push(null); }
+    const shown = chatPresentation(item, state);
+    if (shown && eligible(entry, shown, state)) {
+      rows.push(entry);
+      items.push(shown);
       continue;
     }
-    rows.push(entry);
-    const shown = chatPresentation(item, state);
-    items.push(eligible(entry, shown, state) ? shown : null);
+    // Each visible card has its own sender and separates adjacent bubble runs.
+    // Record and Earlier summaries are navigation rows, not reply cards.
+    const reply = item && !state.recordRows.has(id) && !state.earlierRows.has(id);
+    const side = reply ? (item.author_id === state.viewer ? 'own' : 'peer') : null;
+    if (id) decorate(entry, item, null, nameOf, root, side);
+    if (item || (active && entry && !entry.hidden && !id)) { rows.push(null); items.push(null); }
   }
   const runs = chatRuns(items, state.viewer);
   for (let i = 0; i < rows.length; i++) if (rows[i]) decorate(rows[i], items[i], runs[i], nameOf, root);

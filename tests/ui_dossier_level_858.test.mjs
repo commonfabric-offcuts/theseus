@@ -311,7 +311,10 @@ test('1907 switching the actual renderer preserves the opening and a personal re
   assert.equal(state.sections.get('root').dataset.view, 'chat');
   assert.ok(state.folded.has('r1'));
   assert.equal(cards.get('r1').dataset.chatBubble, undefined);
+  assert.equal(cards.get('r1').dataset.chatCard, 'peer');
+  assert.equal(cards.get('r1').dataset.chatFace, 'WR');
   assert.equal(root.dataset.chatBubble, undefined);
+  assert.equal(root.dataset.chatCard, undefined);
   assert.equal(first.dataset.chatRun, 'first');
   assert.equal(last.dataset.chatRun, 'last');
   assert.equal(last.dataset.chatFace, 'WR');
@@ -319,11 +322,19 @@ test('1907 switching the actual renderer preserves the opening and a personal re
   messages.get('r3').body = 'p'.repeat(601);
   page.draw();
   assert.equal(last.dataset.chatBubble, undefined);
+  assert.equal(last.dataset.chatCard, 'peer');
+  assert.equal(last.dataset.chatFace, 'WR');
+  assert.equal(last.querySelectorAll('.chat-surface').length, 0);
   assert.equal(first.dataset.chatRun, 'only');
+  assert.equal(first.dataset.chatFace, 'WR');
   for (const item of messages.values()) item.stack_position.view = 'cards';
   page.draw();
   assert.equal(state.sections.get('root').dataset.view, 'cards');
   assert.ok(state.folded.has('r1'));
+  for (const card of cards.values()) {
+    assert.equal(card.dataset.chatCard, undefined);
+    assert.equal(card.dataset.chatFace, undefined);
+  }
   assert.equal(first.dataset.chatBubble, undefined);
   assert.equal(first.querySelectorAll('.chat-surface').length, 0);
 });

@@ -4011,8 +4011,30 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 }
 
 /* A reply keeps the same card, selection, star and reaction controls in
-   both views. The title, cover, editor and structured replies stay full width. */
+   both views. Only the replies take sides in Chat. */
 .message-author > .chat-for-you { display:none; }
+#messages .reply-stack[data-chat-reply-isolated] { z-index:70; }
+#messages .reply-stack[data-chat-reply-isolated] .message-card[data-chat-reply-focus] {
+  z-index:71;
+  pointer-events:none;
+  & > :is(.chat-surface,.message-preview,.message-author,.message-reactions,.message-reply-to,.reply-wait,.card-reply-composer) {
+    pointer-events:auto;
+  }
+}
+.chat-reply-dim,
+.chat-reply-dim:hover,
+.chat-reply-dim:active {
+  position:fixed;
+  inset:0;
+  z-index:70;
+  margin:0;
+  padding:0;
+  border:0;
+  border-radius:0;
+  background:rgb(0 0 0 / .38);
+  cursor:default;
+}
+
 #messages .reply-stack[data-view=chat] > .stack-replies {
   --chat-width:68%;
   --chat-gutter:2.25rem;
@@ -4045,8 +4067,53 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 @media (max-width:760px) {
   #messages .reply-stack[data-view=chat] > .stack-replies { --chat-width:80%; }
 }
-#messages .reply-stack[data-view=chat] .stack-replies .message-card[data-chat-bubble] {
+#messages .reply-stack[data-view=chat] .stack-replies .message-card:is([data-chat-card],[data-chat-bubble]) {
   --chat-face:var(--agent-tag,var(--soft));
+  &[data-chat-face]::before {
+    content:attr(data-chat-face);
+    position:absolute;
+    display:grid;
+    place-items:center;
+    width:1.8rem;
+    height:1.8rem;
+    border-radius:.45rem;
+    background:var(--chat-face);
+    color:var(--ink);
+    font-size:.75rem;
+    font-weight:650;
+    line-height:1;
+  }
+}
+#messages .reply-stack[data-view=chat] .stack-replies .message-card[data-chat-card] {
+  width:var(--chat-max);
+  min-width:0;
+  margin-inline:var(--chat-gutter) auto;
+  &[data-chat-card=own] { margin-inline:auto 0; }
+  /* A folded row can't wrap. Use the full column allowance and shorten
+     the name and preview before the picture or the reaction target. */
+  &[data-folded=true] {
+    width:min(var(--chat-width),100% - var(--chat-gutter));
+    padding-inline:.8rem;
+    & > .message-folded {
+      gap:.25rem;
+      & > :is(.folded-author,.folded-words) { flex-shrink:1; }
+      /* Leave the inline reply time intact before ellipsizing the label. */
+      & > .folded-words { min-inline-size:min(5.5rem,45%); }
+      & > .fold-picture { margin-inline:0; }
+    }
+  }
+  /* Give writing tools the available row, keeping the sender's edge. */
+  &:is([data-card-edit],[data-card-reply]) {
+    width:calc(100% - var(--chat-gutter));
+    &[data-chat-card=own] { width:100%; }
+  }
+  /* Offset the card's border so the face shares the bubble gutter. */
+  &[data-chat-face]::before {
+    inset-inline-start:calc(-1 * var(--chat-gutter) - 1px);
+    bottom:-1px;
+  }
+}
+#messages .reply-stack[data-view=chat] .stack-replies .message-card[data-chat-bubble] {
   --chat-ring:transparent;
   --chat-ink:var(--dm-text);
   --muted:color-mix(in srgb,var(--chat-ink) 82%,transparent);
@@ -4145,22 +4212,10 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     &:is([data-chat-run=last],[data-chat-run=middle]) > .chat-surface { border-top-right-radius:.35rem; }
   }
   &[data-chat-face]::before {
-    content:attr(data-chat-face);
-    position:absolute;
     grid-column:1;
     grid-row:bubble / tools;
     inset-inline-start:0;
     bottom:0;
-    display:grid;
-    place-items:center;
-    width:1.8rem;
-    height:1.8rem;
-    border-radius:.45rem;
-    background:var(--chat-face);
-    color:var(--ink);
-    font-size:.75rem;
-    font-weight:650;
-    line-height:1;
   }
   &.lit > .chat-surface {
     background-color:var(--chat-hover-fill,color-mix(in srgb,var(--chat-ink) 4%,var(--message-card-surface)));
