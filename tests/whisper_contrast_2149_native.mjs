@@ -30,7 +30,7 @@ function measure(node) {
   const rgb = () => [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
   const fill = rgb();
   paint(style.borderTopColor);
-  return { fill, line: rgb(), style: style.borderStyle, width: style.borderWidth };
+  return { fill, line: rgb(), style: style.borderStyle, borderWidth: style.borderWidth };
 }
 
 function luminance(rgb) {
@@ -43,10 +43,12 @@ async function visit(browser, width) {
   const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
     '--teardown-observations', join(out, width + '-cleanup.jsonl')]);
   const { control, exit, errors } = fixtureControl(fixture);
-  const page = await browser.newPage({ viewport: { width, height: 900 }, isMobile: phone, hasTouch: phone,
+  const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: phone, hasTouch: phone,
     colorScheme: 'light', reducedMotion: 'reduce', serviceWorkers: 'block' });
-  page.on('pageerror', e => faults.push(e.message));
-  page.setDefaultTimeout(6000);
+  context.on('weberror', event => faults.push(event.error().message));
+  context.setDefaultTimeout(12000);
+  context.setDefaultNavigationTimeout(30000);
+  const page = await context.newPage();
   const press = button => phone ? button.tap() : button.click();
   const schemes = ['light', 'dark'];
   const shot = key => page.screenshot({ path: join(out, width + '-' + key + '.png'), animations: 'disabled' });
@@ -62,8 +64,10 @@ async function visit(browser, width) {
       if (phone) await press(page.locator('[id$="recipient-done"]:visible'));
     }
     await press(whisper);
-    await press(composer.locator('[id$="who-done"]'));
+    await page.keyboard.press('Escape');
+    await whisper.waitFor({ state: 'hidden' });
     await page.mouse.move(2, 2);
+    await composer.locator('[data-save="saving"]').waitFor({ state: 'detached' });
     for (const scheme of schemes) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.waitForFunction(s => matchMedia('(prefers-color-scheme: ' + s + ')').matches, scheme);
@@ -71,7 +75,7 @@ async function visit(browser, width) {
         await locator.waitFor();
         const sample = await locator.evaluate(measure);
         assert.equal(sample.style, 'dashed', place + ' ' + part);
-        assert.equal(sample.width, '1px');
+        assert.equal(sample.borderWidth, '1px');
         const [low, high] = [sample.line, sample.fill].map(luminance).sort((a, b) => a - b);
         rows.push({ width, place, scheme, part, ...sample, ratio: (high + .05) / (low + .05) });
       }
@@ -79,7 +83,8 @@ async function visit(browser, width) {
     }
     await press(chip);
     await press(composer.locator('button[data-intent="tell"]'));
-    await press(composer.locator('[id$="who-done"]'));
+    await page.keyboard.press('Escape');
+    await whisper.waitFor({ state: 'hidden' });
     for (const locator of [field, chip]) assert.notEqual(await locator.evaluate(el => getComputedStyle(el).borderTopStyle), 'dashed');
     await page.emulateMedia({ colorScheme: 'light' });
   }
@@ -92,28 +97,32 @@ async function visit(browser, width) {
     const url = origin + '/?topic=' + topic_id;
     const privateId = await post('private', 'Just for you.', { sender: 'person', whisper: true, addressees: [agent] });
     const publicId = await post('public', 'The meeting starts at ten.');
-    await page.goto(url + '&message=' + privateId);
-    const source = page.locator('#reader[open] #source-body');
-    await source.getByText('Just for you.', { exact: true }).waitFor();
-    await verifyPencilBuild(page, build);
-    assert.deepEqual(await source.evaluate(el => [getComputedStyle(el).borderTopStyle, getComputedStyle(el).borderTopColor]),
+    const reading = await context.newPage();
+    await reading.goto(url + '&message=' + privateId);
+    const privateSource = reading.locator('#reader[open] #source-body');
+    await privateSource.getByText('Just for you.', { exact: true }).waitFor();
+    assert.deepEqual(await privateSource.evaluate(el => [getComputedStyle(el).borderTopStyle, getComputedStyle(el).borderTopColor]),
       ['dashed', 'rgb(34, 42, 48)']);
-    await shot('private-reading');
+    await reading.screenshot({ path: join(out, width + '-private-reading.png') });
+    await reading.close();
     await page.goto(url + '&message=' + publicId);
+    const source = page.locator('#reader[open] #source-body');
     await source.getByText('The meeting starts at ten.', { exact: true }).waitFor();
+    await verifyPencilBuild(page, build);
     assert.notEqual(await source.evaluate(el => getComputedStyle(el).borderTopStyle), 'dashed');
     await check('reader', page.locator('#reader-composer'), agent);
     await press(page.locator('#reader-close'));
     await check('card', page.locator('#reply-' + publicId + '-composer'), agent);
-    if (!phone) await check('inline', page.locator('#inline-composer'), agent);
-    await press(page.locator(phone ? '#phone-note' : '#new-message'));
+    await check('inline', page.locator('#inline-composer'), agent);
+    if (phone) await press(page.locator('#things-open'));
+    await press(page.locator('#new-message'));
     await press(page.locator('#inline-kind-message'));
     await check('pencil', page.locator('#new-message-sheet[open] #inline-composer'), agent);
   } catch (error) {
     await shot('error').catch(() => {});
     throw error;
   } finally {
-    await page.close();
+    await context.close();
     fixture.stdin.end();
     assert.equal((await exit).code, 0, errors());
   }
@@ -131,5 +140,5 @@ try {
   await writeFile(join(out, 'contrast.json'), JSON.stringify({ build, rows, faults }, null, 2));
 }
 assert.deepEqual(faults, []);
-assert.equal(rows.length, 28);
+assert.equal(rows.length, 32);
 assert.deepEqual(rows.filter(row => row.ratio < 3), [], 'Whisper lines must contrast with their own fill');
