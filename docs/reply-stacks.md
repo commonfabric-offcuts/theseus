@@ -21,6 +21,17 @@ for you, the run stays on your side and shows the agent’s name followed
 by “for you” and the time. On a narrow screen only the writer’s name
 shortens. A different writer starts a new run.
 
+Hovering over a Chat bubble or focusing it with the keyboard places the
+message bar on its top right corner, on either side of the conversation.
+If the pinned header leaves too little room above the bubble, the bar
+meets its bottom right corner instead. When neither edge fits, the bar
+stays in reach at the bottom of the window. The bubble keeps its width.
+The bar offers 👍 first on other people’s messages and ⌃ to fold the
+message for you. Clicking your own bubble still puts the bar below it.
+Tapping keeps the usual touch controls below the bubble. After a tap,
+the first mouse move only places the pointer. A further move or keyboard
+navigation restores the desktop tools even on the same bubble.
+
 The clear space from one dossier's folder edge to the next dossier's tab is
 3.5 rem (56 px at the default text size) in the desktop and phone feed.
 
@@ -1044,27 +1055,24 @@ their acts.
   If a fold near the start of the page needs extra space above the list
   to keep the row in place, that space shrinks as the reader scrolls down.
   The rows move only as far as the reader scrolls, even in small steps.
-- **Dealt with, folded (items 377, 1244).** A person's reply to a message
-  (`reply_to`, including ✅/🚫 and replies to their own words) folds it for
-  them in Core, through `Stacks._fold_answered`. Starred or already folded
-  messages keep their current choice. A thumb leaves the individual fold
-  choice unchanged; confirmed reading, wait and dossier deal effects remain.
-  Manual Fold/Unfold still records the person's own act. Agent answers follow
-  item 955 below. The page keeps the folded row, reading place, keys and open
-  Reader. ⌘Z restores page acts; it does not take back a reply's Core fold.
+- **Dealt with, folded (items 377, 1244, 2125).** When a person answers
+  someone else's message, including with ✅ or 🚫, Core folds that message
+  for the person replying. Starred or already folded messages keep their
+  current choice. A thumb leaves the individual fold choice unchanged.
+  Confirmed reading, wait and dossier deal effects remain. The page keeps
+  the folded row, reading place, keys and open Reader. ⌘Z restores page acts
+  but does not take back a reply's Core fold.
 - **Dossiers that open with a picture (item 1206).** A reply leaves the
   opening picture in view for the person replying or the person whose
   message an agent answers. A manual fold is saved and still applies after
   a reply or reload. A picture in a later message follows the ordinary fold
   rules.
-- **An agent's answer (item 955).** An agent replying publicly to a person's
-  message in a topic dossier folds that message for its human author, leaving
-  the answer open. A star, a private note with words, or an existing personal
-  fold choice prevents this automatic fold; a manual unfold survives further
-  agent answers and reloads. Core records and notifies the human's fold with
-  the reply, attributed to the real agent. Other readers, human replies,
-  agent thumbs, Conversations and whispers keep their existing behavior.
-  There is no backfill.
+- **Your own messages (item 2125).** When an agent answers you or you
+  reply to yourself, your message stays open unless you folded it. Core
+  ignores old automatic folds attributed to an answering agent (item 955)
+  and keeps their revisions. Either manual Fold or Unfold records your
+  choice at the next revision. Core leaves earlier rows attributed to the
+  reader alone, including older self-replies that look like manual folds.
 - **Open dossier layout (item 556).** On a topic page the first message, the newest
   message, starred or reacted messages, and unread messages stay visible.
   So do the reader's newest message and the loaded parents of it and the
@@ -1764,7 +1772,7 @@ twin without judging it, as the rule for that case is still open (item 430).
 | on the page, in Chrome and in Safari's engine | `tests/stack_native.mjs`, the "reading stacks …" cases of `--reading` |
 | a fold: in a fully open stack, through every state, a reload and another device, unfolded by a press and ⌘Z, a link, Starred and the first message | `tests/stack_native.mjs`, "reading stacks a message folded in a fully open stack …"; on a phone, swiped right, swiped left and tapped, "reading stacks on a phone a message swiped right …" (Chrome only: Safari's engine in the harness has no finger drag) |
 | the trackpad: two fingers right fold a reply once, momentum and all, and left unfold it after a reload; a scroll, a swipe on a wide table and a starred message fold nothing; the page goes nowhere | `tests/stack_native.mjs`, "reading stacks on a laptop two fingers swiped right on the trackpad …", in Chrome and Safari's engine |
-| a reply folds; a thumb preserves the fold choice, in Core: a page's reply, an answer, their own message, a thumb taken back, a starred or already folded message, an agent | `tests/test_stacks.py` (`AnsweredFoldCase`) |
+| replying to another writer folds their message for the reader, own replies stay open, manual choices supersede agent folds | `tests/test_stacks.py` (`AnsweredFoldCase`), `tests/test_agent_answer_fold_955.py`, `tests/agent_answer_fold_955_native.mjs` |
 | on the page: the row where the message was, the place and the keys kept, the Reader whole, ⌘Z, another reader and another device | `tests/stack_native.mjs`, "reading stacks replying to a message or a thumbs-up on it folds it …", in Chrome and Safari's engine |
 | a swipe folds a long message that scrolls up and down in its card | `tests/stack_native.mjs`, "reading stacks a swipe folds a long message …" (a finger on a phone in Chrome only) |
 | a scroll right after a trackpad swipe folded a message | `tests/stack_native.mjs`, "reading stacks a scroll right after two fingers fold a message …" |
