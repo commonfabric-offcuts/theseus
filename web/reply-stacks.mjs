@@ -29,7 +29,7 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 // the earlier ones, which shows them as rows for this visit (item 476): a way
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
-import { chatItem, chatWindow, paintChatReplies } from './dossier-chat.mjs';
+import { chatItem, chatParentQuote, chatWindow, paintChatReplies } from './dossier-chat.mjs';
 import { revealDossierFrame } from './fold-motion.mjs';
 import { afterPaint, onLayout, swipeLanding } from './after-paint.mjs';
 import { archiveOrder, closedStarOrder, lastSentBeforeReplies, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, arrivalSnapshot, includeLatePins, staysForReader, messagePinned, starredOrPinned } from './stack-order.mjs';
@@ -1209,10 +1209,10 @@ function paintReplyEcho(section, entry, previous, { state, messages, nameOf, col
     section.scrollIntoView({ block: 'nearest' });
     section.focus({ preventScroll: true });
   };
-  card.dataset.replyEcho = '';
   // Cards condense repeated references to an inline time. Every Chat bubble
   // needs its own words-only link, even when another reply quoted this parent.
   if (parents?.has(id)) {
+    card.dataset.replyEcho = '';
     const button = marker ?? element(doc, 'button', 'reply-echo-marker');
     button.type = 'button';
     button.dataset.words = time ? `↩ ${shownTime(sent, sent)}` : '↩';
@@ -1226,7 +1226,10 @@ function paintReplyEcho(section, entry, previous, { state, messages, nameOf, col
   replyMarkers.delete(card);
 
   const withdrawn = Boolean(parent?.withdrawal || item.reply_to_withdrawn || removal);
-  const words = withdrawn ? '' : messagePreview(parent ?? { body: item.reply_to_excerpt, preview: true });
+  const quote = !parents && !withdrawn && chatParentQuote(item, parent);
+  const cited = quote && messagePreview({ body: quote });
+  const words = withdrawn ? '' : cited || messagePreview(parent ?? { body: item.reply_to_excerpt, preview: true });
+  card.dataset.replyEcho = cited ? 'quote' : '';
   const echo = line(section, `reply-echo:${item.id}`, () => makeEchoButton(doc));
   const parts = echoParts.get(echo);
   parts.parent = parent ?? { author_id: item.reply_to_author, author_kind: item.reply_to_author_kind };
@@ -2614,7 +2617,7 @@ function paintStack(section, stack, byId, context) {
   const focusedSentAsk = active?.parentElement === section && active.dataset.pendingQuestion === sent;
   const coordination = state.coordination.has(stack.id);
   const drawnOpen = !single && level === 'open';
-  // In a feed dossier drawn open, a message that names the reader stays whole
+  // In an open feed dossier, messages to the reader and their own replies stay whole
   // until the reader folds it (stayingIn): in its folded runs, under a folded
   // exchange's row and beside the arrival Record. Every other level, the center
   // view and the dossiers beside it draw as they did.
@@ -2874,8 +2877,11 @@ function paintStack(section, stack, byId, context) {
     // Keep its reading anchor for this window, without growing the recent tail.
     const count = state.on?.chatCount?.() ?? 7;
     const anchor = !previouslyChat ? state.heldReply : p.chatWindow?.count === count ? p.chatWindow.anchor : null;
+    // Own replies outside the recent tail stay visible without taking a
+    // spot from that tail. Other authors keep Chat's existing paging rules.
     const visibleTail = chatWindow(replies, count, earlierReplies?.cursor, p.chatWindow,
-      item => item.id !== anchor && !state.kept.has(item.id) && canFold(item) && !unread(item) && !state.landingPeeks.has(item.id) &&
+      item => item.id !== anchor && !(item.author_id === state.viewer && staying.has(item.id)) &&
+        !state.kept.has(item.id) && canFold(item) && !unread(item) && !state.landingPeeks.has(item.id) &&
         !byId.get(item.id)?.dataset.windowReference);
     p.chatWindow = { count, floor: visibleTail.floor, anchor };
     const hidden = new Set(visibleTail.hidden);

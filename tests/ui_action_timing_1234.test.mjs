@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { ActionTimings, TopicOpeningTiming, actionReporter, finishPaint, timingCall } from '../web/action-timing.mjs';
 import { Api, AttemptError } from '../web/api.mjs';
@@ -15,6 +17,7 @@ import { WikiFirstTabPreviews } from '../web/wiki-first-tab-previews.mjs';
 import { WikiPageDocuments } from '../web/wiki-page-documents.mjs';
 import { TopicKnowledge } from '../web/topic-knowledge.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
+import { visibleInViewport } from '../web/pane-keys.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const flush = async () => { for (let n = 0; n < 12; n++) await Promise.resolve(); };
@@ -30,6 +33,38 @@ function fixture(extra = {}) {
     burden: () => ({ loaded_messages: 30, retained_messages: 300, rendered_cards: 24, window_limit: 300 }), ...extra });
   return { owner, timers, frames, sent, advance: ms => { clock += ms; }, frame: () => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(fn => fn()); } };
 }
+
+test('1875 document departure retires a pending edit and a completed action without starting an upload', async () => {
+  for (const running of [false, true]) {
+    const f = fixture();
+    f.owner.observe();
+    const action = f.owner.begin('edit_save');
+    if (running) action.endpoint('edit_card_dom');
+    else action.finish('failed', 'refused');
+    f.owner.dispose({ departing: true });
+    f.owner.dispose();
+    await flush();
+    assert.equal(f.owner.begin('send'), null);
+    assert.equal(action.row.outcome, running ? 'incomplete' : 'failed');
+    assert.equal(f.timers.size, 0);
+    assert.equal(f.frames.size, 0);
+    assert.deepEqual(f.sent, []);
+  }
+});
+
+test('1875 an in-place switch reports once before the departing page listener runs', async () => {
+  const f = fixture();
+  f.owner.begin('edit_save');
+  f.owner.dispose();
+  f.owner.dispose({ departing: true });
+  await flush();
+  assert.equal(f.sent.length, 1);
+  const [row] = f.sent[0].records;
+  assert.equal(row.kind, 'edit_save');
+  assert.equal(row.outcome, 'incomplete');
+  assert.equal(row.failure, 'retired');
+  assert.equal(f.timers.size, 0);
+});
 
 test('overlapping actions retain their operations, DOM endpoints and two later frame callbacks', async () => {
   const f = fixture(), a = f.owner.begin('thumb'), b = f.owner.begin('send');
@@ -1279,5 +1314,438 @@ test('1830 only a fully saved dossier Unstar with a matching draw survives a pos
       assert.equal(rows[0].failure, 'retired', mode);
       assert.ok(!rows[0].phases.some(p => p.name === 'star_confirmed_dom'));
     }
+  }
+});
+
+test('Edit ends at focus and Done at the confirmed card, excluding writing time and reporting only private request IDs', async () => {
+  const f = fixture(), calls = [];
+  const api = new Api('fixture-token', async (url, options) => {
+    calls.push([url, JSON.parse(options.body).kind]);
+    f.advance(12);
+    return new Response(JSON.stringify({ status: 'committed', recorded: true }), {
+      headers: { 'Server-Timing': 'aim_admission;dur=2, aim_store;dur=8' },
+    });
+  });
+  const send = (kind, timing) => api.command({ kind, operation_id: 'private-operation', target: { message_id: 'private-message' },
+    args: { body: 'private writing', holder: 'private-holder' } }, { timing });
+  const open = f.owner.begin('edit_open');
+  await send('message.edit_open', open);
+  f.advance(5); finishPaint(open, 'edit_focused');
+  f.advance(16); f.frame(); f.advance(16); f.frame();
+  f.advance(120000);
+  const save = f.owner.begin('edit_save');
+  save.link('private-operation', 'private-submission');
+  save.observedMark('fetch_dispatch', save.start - 19, { request: 'prior', call: 'message.edit_draft' });
+  const waited = save.span('edit_draft_wait');
+  f.advance(17); waited();
+  save.observedMark('response_headers', save.start + 17, { request: 'prior', duration_ms: 36 });
+  await send('message.edit', save);
+  save.mark('edit_confirmed');
+  f.advance(21); save.mark('edit_closed');
+  f.advance(69); const read = save.span('edit_read');
+  f.advance(33); read();
+  f.advance(31); finishPaint(save, 'edit_card_dom');
+  f.advance(16); f.frame(); f.advance(16); f.frame();
+  const unfinished = f.owner.begin('edit_save');
+  f.owner.begin('send').finish();
+  await f.owner.flush();
+  const rows = f.sent[0].records;
+  assert.deepEqual(rows.map(row => row.kind), ['edit_open', 'edit_save', 'send']);
+  assert.deepEqual(rows.slice(0, 2).map(row => row.elapsed_ms), [17, 183]);
+  assert.doesNotMatch(JSON.stringify(rows), /private-|private writing/);
+  assert.deepEqual(calls, [['/api/command', 'message.edit_open'], ['/api/command', 'message.edit']]);
+  assert.deepEqual(rows[1].phases.filter(p => p.name === 'fetch_dispatch').map(p => p.call), ['message.edit']);
+  assert.ok(rows[1].phases.some(p => p.name === 'edit_prior_draft' && p.request === 'prior'));
+  unfinished.retire();
+  await f.owner.flush();
+  assert.equal(f.sent[1].records[0].outcome, 'incomplete');
+  const now = 1000000;
+  const lines = healthLines({ runner: {}, agents: [], tab_performance: {
+    retained: 4, record_limit: 256, retention_ms: 3600000, window_start_ms: now, window_end_ms: now,
+    counts: { complete: 3, failed: 0, incomplete: 1, running: 0 }, cap_dropped: 0, expired: 0, local_lost: 0,
+    report_failures: 0, slowest: f.sent[1].records, latest_edits: rows.slice(0, 2), unfinished: f.sent[1].records,
+  } }, { now }).find(line => line.key === 'action-timing').details.join('\n');
+  assert.match(lines, /Edit to focus 17 ms/);
+  assert.match(lines, /Done to card 183 ms .*draft wait 17 ms .*confirmed at 29 ms .*editor closed at 50 ms/);
+  assert.match(lines, /until read 90 ms .*read 33 ms .*redraw 31 ms/);
+  assert.match(lines, /draft already in flight, admission unavailable, store unavailable, to headers 36 ms/);
+  assert.match(lines, /message.edit dispatched at 17 ms, admission 2 ms, store 8 ms, headers at 29 ms/);
+  assert.match(lines, /Done to card unavailable .*incomplete/);
+});
+
+test('the first frame with submitted words is independent of confirmation, redraw and save failure', async () => {
+  const f = fixture(), save = f.owner.begin('edit_save');
+  f.advance(8); save.mark('edit_shown');
+  f.advance(5); save.mark('edit_shown');
+  assert.equal(save.row.outcome, 'running');
+  assert.equal(await f.owner.flush(), false);
+  f.advance(16); save.mark('edit_confirmed');
+  f.advance(90); const read = save.span('edit_read');
+  f.advance(33); read();
+  f.advance(31); finishPaint(save, 'edit_card_dom'); f.frame(); f.frame();
+  const failed = f.owner.begin('edit_save');
+  f.advance(9); failed.mark('edit_shown'); failed.finish('failed', 'unknown');
+  const early = f.owner.begin('edit_save');
+  early.finish('incomplete', 'retired'); early.mark('edit_shown');
+  await f.owner.flush();
+  const rows = f.sent[0].records;
+  assert.equal(rows[0].elapsed_ms, 183);
+  assert.deepEqual(rows[0].phases.filter(p => p.name === 'edit_shown').map(p => p.at_ms), [8]);
+  assert.equal(rows[2].phases.some(p => p.name === 'edit_shown'), false);
+  const lines = healthLines({ runner: {}, agents: [], tab_performance: {
+    retained: 3, record_limit: 256, retention_ms: 3600000, window_start_ms: null, window_end_ms: 1000000,
+    counts: { complete: 1, failed: 1, incomplete: 1, running: 0 }, cap_dropped: 0, expired: 0, local_lost: 0,
+    report_failures: 0, slowest: rows, unfinished: [rows[2]],
+  } }, { now: 1000000 }).find(line => line.key === 'action-timing').details.join('\n');
+  assert.match(lines, /Done to words 8 ms · confirmed at 29 ms · card updated at 183 ms · complete/);
+  assert.match(lines, /until read 90 ms · read 33 ms · redraw 31 ms/);
+  assert.match(lines, /Done to words 9 ms · confirmation unavailable · redraw time unavailable · unconfirmed/);
+  assert.match(lines, /Done to card unavailable · incomplete/);
+});
+
+test('final recorder cost cannot push a fitted row over 4096 bytes, even across a retry', async () => {
+  let t = 0;
+  const tries = [];
+  const f = fixture({ now: () => t, report: async (records, operation_id) => {
+    tries.push(structuredClone({ records, operation_id }));
+    if (tries.length === 1) throw Error('offline');
+    return { instance_id: 'instance', operation_id, kind: 'performance.record', recorded: true, status: 'committed' };
+  } });
+  const trace = f.owner.begin('edit_save');
+  for (let n = 0; n < 20; n++) trace.mark('api_queue');
+  trace.mark('edit_shown');
+  trace.mark('fetch_dispatch', { call: 'message.edit', request: 'edit' });
+  trace.mark('server_admission', { clock: 'server', duration_ms: 1, request: 'edit' });
+  trace.mark('edit_confirmed'); trace.mark('edit_closed');
+  finishPaint(trace, 'edit_card_dom'); f.frame(); f.frame();
+  const bytes = row => Buffer.byteLength(JSON.stringify(row));
+  for (const p of trace.row.phases.filter(p => p.name === 'api_queue')) {
+    const left = 4096 - bytes(trace.row);
+    if (left <= 0) break;
+    p.request = 'q'.repeat(Math.min(left + 2, 100)); // replaces null with a quoted identifier
+  }
+  const raw = structuredClone(trace.row);
+  assert.equal(bytes(trace.snapshot()), 4096);
+  const snapshot = trace.snapshot.bind(trace);
+  trace.snapshot = () => { const row = snapshot(); t += 0.123456789; return row; };
+  assert.equal(await f.owner.flush(), false);
+  assert.equal(await f.owner.flush(), true);
+  assert.deepEqual(tries[1], tries[0]);
+  const [record] = tries[0].records;
+  assert.ok(bytes(record) <= 4096);
+  assert.ok(record.overhead_ms > 0 && record.dropped_phases > 0);
+  for (const name of ['server_admission', 'edit_shown', 'edit_confirmed', 'edit_closed', 'edit_card_dom'])
+    assert.ok(record.phases.some(p => p.name === name), name);
+  assert.deepEqual(trace.row, raw);
+});
+
+// Load the real app callbacks without initializing a tab or starting the live stream.
+function editTimingFixture() {
+  const source = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const helpers = source.indexOf('const pendingEditDraws = new Map();');
+  const cardStart = source.indexOf('async function editMessageInCard(', helpers);
+  const refresh = source.indexOf('async function messageEdited(');
+  const end = source.indexOf('\n}', refresh);
+  assert.ok(helpers >= 0 && cardStart > helpers && refresh > cardStart && end > refresh);
+  const f = fixture(), listeners = new Set();
+  const words = { revision: 1, isConnected: true, closest: () => null, getClientRects: () => [{}],
+    getBoundingClientRect: () => ({ left: 0, right: 100, top: 10, bottom: 30 }) };
+  const opener = { isConnected: true, hasAttribute: () => false, querySelector: () => words, closest: () => null };
+  const session = { id: 'private-message', opener, writing: { dirty: true, base: { body: 'Old words' } } };
+  const document = { hidden: false, addEventListener: (_, fn) => listeners.add(fn),
+    removeEventListener: (_, fn) => listeners.delete(fn),
+    defaultView: { innerWidth: 390, innerHeight: 620, getComputedStyle: () => ({ display: 'block', opacity: '1' }) } };
+  const state = vm.createContext({
+    // The save and its observer share a Promise constructor in the browser.
+    Promise,
+    document, window: {}, messageEdit: session, views: {}, reader: { dialog: { open: false } }, registry: { generation: 1 },
+    afterPaint: (_, job) => { const frame = f.owner.frame(job); return () => f.owner.cancelFrame(frame); },
+    retired: false, topicUnavailable: false, listAccessEpoch: 1, authorityReviewPending: () => false,
+    beginTiming: kind => f.owner.begin(kind), timingCall, finishPaint, visibleInViewport, drawnRevision: node => node.revision,
+    revisionOf: source => source.revision, refreshDossierHeads() {},
+  });
+  vm.runInContext(source.slice(helpers, cardStart) + source.slice(refresh, end + 2) +
+    '\nthis.pending = pendingEditDraws;', state);
+  const confirmed = async (body = session.writing.base.body) => {
+    let trace;
+    const receipt = Promise.resolve({ status: 'committed' });
+    assert.equal(state.submitEdit(session, clock => {
+      trace = clock;
+      f.advance(29); trace.mark('edit_confirmed');
+      session.writing.result = { revision: 2, body };
+      return receipt;
+    }), receipt);
+    await receipt;
+    return trace;
+  };
+  return { ...f, session, state, listeners, words, confirmed };
+}
+
+test('the matching read retains its shared promise and the original card must actually contain the confirmed revision', async () => {
+  const f = editTimingFixture(), { state, session, words } = f;
+  const trace = await f.confirmed(), pending = state.pending.get(session.id);
+  f.advance(21); session.editorClosed();
+  assert.equal(trace.hasEndpoint('edit_card_dom'), false);
+  const request = deferred(), args = { topic_id: 'private-topic', message_ids: [session.id] };
+  let calls = 0;
+  state.views.refresh = async (key, version, read) => {
+    const result = read('topic_messages', args);
+    assert.equal(result, request.promise);
+    await result;
+    return false;
+  };
+  f.advance(69);
+  const refresh = state.messageEdited('edit:' + session.id, 2, (...params) => {
+    calls++;
+    assert.deepEqual(params, ['topic_messages', args]);
+    return request.promise;
+  }, () => true);
+  f.advance(33); request.resolve({ items: [{ id: session.id, topic_id: args.topic_id, revision: 2 }] }); await refresh;
+  assert.equal(calls, 1);
+  const span = trace.row.phases.find(p => p.name === 'edit_read');
+  assert.deepEqual([span.at_ms, span.duration_ms], [119, 33]);
+  words.revision = 3; pending.drawn(session.opener);
+  words.revision = 2; pending.drawn({ ...session.opener });
+  session.opener.isConnected = false; pending.drawn(session.opener);
+  assert.equal(trace.hasEndpoint('edit_card_dom'), false);
+  session.opener.isConnected = true; f.advance(31); pending.drawn(session.opener); pending.drawn(session.opener);
+  assert.deepEqual(trace.row.phases.filter(p => p.name === 'edit_card_dom').map(p => p.at_ms), [183]);
+  f.frame(); f.frame();
+  assert.equal(trace.row.outcome, 'complete');
+  assert.equal(state.pending.size, 0); assert.equal(f.listeners.size, 0);
+  assert.doesNotMatch(JSON.stringify(trace.row), /private-/);
+});
+
+test('a refresh that wins before close needs no second read, and only the current Reader can finish a Reader edit', async () => {
+  const card = editTimingFixture(), trace = await card.confirmed();
+  card.words.revision = 2;
+  card.state.pending.get(card.session.id).drawn(card.session.opener);
+  assert.equal(trace.hasEndpoint('edit_card_dom'), false);
+  card.session.editorClosed();
+  assert.equal(trace.hasEndpoint('edit_card_dom'), true);
+  assert.equal(trace.row.phases.some(p => p.name === 'edit_read'), false);
+  const f = editTimingFixture(), { session, state } = f;
+  session.presentation = { source: { revision: 2 } };
+  state.registry.isSourceCurrent = p => p === session.presentation;
+  state.reader = { dialog: { open: true }, source: session.presentation.source, sourceBody: { isConnected: true } };
+  const reader = await f.confirmed(), pending = state.pending.get(session.id);
+  session.editorClosed();
+  pending.drawn(session.opener); pending.drawn(null, 1);
+  assert.equal(reader.hasEndpoint('edit_reader_dom'), false);
+  pending.drawn(null, 2); f.frame(); f.frame();
+  assert.equal(reader.hasEndpoint('edit_reader_dom'), true);
+  assert.equal(reader.hasEndpoint('edit_card_dom'), false);
+  assert.equal(reader.row.outcome, 'complete');
+});
+
+test('only a current read returning the confirmed edit can explain its redraw', async () => {
+  const f = editTimingFixture(), { session, state } = f;
+  const trace = await f.confirmed();
+  session.editorClosed();
+  const item = { id: session.id, topic_id: 't1', revision: 2 };
+  const args = { topic_id: 't1', message_ids: [session.id] };
+  state.views.refresh = async (key, version, read) => { await read('topic_messages', args); return false; };
+  for (const items of [[], [{ ...item, revision: 1 }], [{ ...item, topic_id: 't2' }], [{ ...item, id: 'other' }]]) {
+    await state.messageEdited('edit:' + session.id, 2, async () => ({ items }), () => true);
+  }
+  await state.messageEdited('edit:' + session.id, 2, async () => ({ items: [item] }), () => false);
+  assert.equal(trace.row.phases.some(p => p.name === 'edit_read'), false);
+  f.advance(40);
+  await state.messageEdited('edit:' + session.id, 2, async () => ({ items: [item] }), () => true);
+  assert.deepEqual(trace.row.phases.filter(p => p.name === 'edit_read').map(p => p.at_ms), [69]);
+});
+
+test('leaving after the card changed cannot lose the endpoint while waiting for frames', async () => {
+  const f = editTimingFixture(), trace = await f.confirmed();
+  f.words.revision = 2;
+  f.session.editorClosed();
+  f.advance(50);
+  f.state.document.hidden = true;
+  for (const callback of f.listeners) callback();
+  assert.equal(trace.row.outcome, 'complete');
+  assert.equal(trace.row.elapsed_ms, 29);
+  assert.equal(f.frames.size, 0);
+  assert.equal(f.listeners.size, 0);
+  assert.equal(f.state.pending.size, 0);
+});
+
+test('the first visible edited words do not require a receipt and are omitted when they move away before paint', async () => {
+  for (const beforePaint of ['visible', 'switched', 'offscreen']) {
+    const f = editTimingFixture(), { state, session, words } = f;
+    const answer = deferred();
+    let trace;
+    state.submitEdit(session, clock => {
+      trace = clock;
+      session.writing.pending = { args: { body: 'New words' } };
+      return answer.promise;
+    });
+    const pending = state.pending.get(session.id);
+    const preview = { ...words, isConnected: true };
+    pending.preview(session, preview, 'New words');
+    pending.preview(session, preview, 'New words');
+    assert.equal(trace.row.phases.some(phase => phase.name === 'edit_shown'), false);
+    if (beforePaint === 'switched') state.views = {};
+    if (beforePaint === 'offscreen') preview.getBoundingClientRect = () => ({ left: 0, right: 100, top: 621, bottom: 650 });
+    f.advance(12); f.frame();
+    session.writing.state = 'uncertain';
+    answer.resolve(null);
+    await answer.promise;
+    assert.deepEqual(trace.row.phases.filter(phase => phase.name === 'edit_shown').map(phase => phase.at_ms),
+      beforePaint === 'visible' ? [12] : []);
+    assert.equal(trace.row.outcome, 'failed');
+    assert.equal(trace.row.phases.some(phase => phase.name === 'edit_confirmed'), false);
+  }
+});
+
+test('a confirmed card can supply the first visible words without changing the confirmed endpoint', async () => {
+  const f = editTimingFixture(), trace = await f.confirmed('New words');
+  f.words.revision = 2;
+  f.session.editorClosed();
+  assert.equal(trace.hasEndpoint('edit_card_dom'), true);
+  assert.equal(trace.row.phases.some(phase => phase.name === 'edit_shown'), false);
+  f.advance(9); f.frame(); f.frame();
+  assert.deepEqual(trace.row.phases.filter(phase => phase.name === 'edit_shown').map(phase => phase.at_ms), [38]);
+  assert.equal(trace.row.outcome, 'complete');
+});
+
+test('a named read overtaken by a live redraw cannot be charged to that redraw', async () => {
+  const f = editTimingFixture(), { session, state } = f;
+  const trace = await f.confirmed(), answer = deferred();
+  session.editorClosed();
+  state.views.refresh = async (key, version, read) => {
+    await read('topic_messages', { topic_id: 't1', message_ids: [session.id] });
+    return false;
+  };
+  const refresh = state.messageEdited('edit:' + session.id, 2, () => answer.promise, () => true);
+  f.words.revision = 2;
+  state.pending.get(session.id).drawn(session.opener);
+  answer.resolve({ items: [{ id: session.id, topic_id: 't1', revision: 2 }] });
+  await refresh;
+  f.frame(); f.frame();
+  assert.equal(trace.row.outcome, 'complete');
+  assert.equal(trace.row.phases.some(p => p.name === 'edit_read'), false);
+});
+
+test('hidden, superseded and navigated edits never acquire a late success', async () => {
+  for (const reason of ['hidden', 'superseded', 'navigated']) {
+    const f = editTimingFixture(), { session, state } = f;
+    const trace = await f.confirmed(), pending = state.pending.get(session.id);
+    session.editorClosed();
+    if (reason === 'hidden') {
+      state.document.hidden = true; for (const callback of f.listeners) callback();
+      state.document.hidden = false;
+    } else if (reason === 'superseded') state.retirePreviousEdit(session.id);
+    else state.registry.generation++;
+    f.words.revision = 2; pending.drawn(session.opener);
+    assert.equal(trace.hasEndpoint('edit_card_dom'), false);
+    if (reason === 'navigated') f.timers.get(trace.timeout).fn();
+    assert.equal(trace.row.outcome, 'incomplete');
+    assert.equal(state.pending.size, 0); assert.equal(f.listeners.size, 0);
+  }
+});
+
+// Exercise the actual receipt, source refresh and attachment handlers. Only
+// picture bytes and surrounding app services are outside this fixture.
+async function readerImageSave(delayed) {
+  const f = editTimingFixture(), { session, state } = f;
+  const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const install = app.indexOf('function sourceAttachments(');
+  const finish = app.indexOf('function restoreEditPlace(');
+  const refresh = app.indexOf('async function messageEdited(');
+  assert.ok(install >= 0 && finish > install && refresh > finish);
+  vm.runInContext(app.slice(install, app.indexOf('\n}', install) + 2) + '\n' + app.slice(finish, refresh), state);
+  const dom = miniDocument(), sourceBody = dom.byId('source-body'), sourcePictures = dom.createElement('div');
+  const editor = dom.byId('message-edit'), placement = [];
+  Object.defineProperty(sourcePictures, 'parentElement', { get() { return this.parent; } });
+  const readerSource = readFileSync(new URL('../web/reader.mjs', import.meta.url), 'utf8');
+  const method = name => {
+    const start = readerSource.indexOf('\n  ' + name + '() {');
+    const end = readerSource.indexOf('\n  }', start);
+    assert.ok(start >= 0 && end > start, name);
+    return new Function('return ({' + readerSource.slice(start, end + 4) + '}).' + name)();
+  };
+  const placeEnd = method('placeEnd'), stopEdit = method('stopEdit');
+  const body = 'Unchanged', image = { id: 'private-picture', content_type: 'image/png' };
+  const source = { source_ref: { kind: 'message', id: session.id }, topic_id: 'private-topic', revision: 1, body, attachments: [] };
+  session.topicId = source.topic_id;
+  const p = session.presentation = { source }, requests = [];
+  session.writing.base = { body, revision: 1, attachments: [] };
+  state.registry.current = p;
+  state.registry.isSourceCurrent = owner => owner === state.registry.current;
+  Object.assign(state, {
+    topic: null, attention: null, $: dom.byId, messagePictures: () => [],
+    isPictureAttachment: item => item.content_type === 'image/png',
+    readerPicture: item => Object.assign(dom.createElement('div'), { id: item.id }),
+    shell: { messageEdited() {} }, freshness: { invalidate() {}, request() { requests.push('refresh'); } },
+    leaveEdit() { state.messageEdit = null; stopEdit.call(state.reader); },
+    deferFencePaint: () => false, deferReleaseCard: () => false,
+    reader: {
+      source, sourceBody, sourcePictures, dialog: { open: true, dataset: {} }, editing: true,
+      $: dom.byId, narrow: { matches: false },
+      paintOrigin() {}, paintReplyTarget() {},
+      placeEnd() {
+        placeEnd.call(this);
+        if (sourcePictures.parent === editor) placement.push('editing');
+        if (sourcePictures.parent === sourceBody) placement.push('reading');
+      },
+      redrawSource() { state.pending.get(session.id)?.readerDrawn(source, source.revision); },
+    },
+  });
+  state.views.messages = new Map();
+  state.views.refresh = async () => true;
+  sourceBody.hidden = true;
+  const trace = await f.confirmed();
+  Object.assign(session.writing.result, { body, imagesAdded: true, addedImageIds: [image.id], attachments: delayed ? null : [image] });
+  state.finishEdit(session, 'saved');
+  const project = async () => state.messageEdited('edit:' + session.id, 2, async name => {
+    requests.push(name);
+    return { ...source, revision: 2, attachments: [image] };
+  }, () => true);
+  return { ...f, p, trace, requests, image, project, placement };
+}
+
+test('image-only Reader timing follows the installed picture, immediately or on the existing source read', async () => {
+  for (const delayed of [false, true]) {
+    const f = await readerImageSave(delayed), { state, trace, p, image } = f;
+    assert.equal(trace.hasEndpoint('edit_reader_dom'), !delayed);
+    if (delayed) {
+      assert.equal(state.reader.sourcePictures.isConnected, false);
+      f.advance(43);
+      await f.project();
+    }
+    assert.deepEqual(f.placement, delayed ? ['reading'] : ['editing', 'reading']);
+    if (!delayed) {
+      await f.project();
+      assert.deepEqual(f.placement, ['editing', 'reading'], 'identical reread keeps the installed strip');
+    }
+    assert.deepEqual(f.requests, ['refresh', 'source']);
+    assert.equal(state.reader.sourcePictures.isConnected, true);
+    assert.equal(state.reader.sourcePictures.children[0].id, image.id);
+    assert.equal(trace.hasEndpoint('edit_reader_dom'), true);
+    state.sourceAttachments(p);
+    f.frame(); f.frame();
+    const count = name => trace.row.phases.filter(phase => phase.name === name).length;
+    assert.equal(count('edit_confirmed'), 1);
+    assert.equal(count('edit_reader_dom'), 1);
+    assert.equal(count('edit_shown'), 0);
+    assert.equal(count('edit_card_dom'), 0);
+    assert.equal(trace.row.outcome, 'complete');
+    assert.doesNotMatch(JSON.stringify(trace.row), /private-|Unchanged/);
+  }
+});
+
+test('text alone, stale ownership and missing or detached pictures cannot complete an image-only Reader save', async () => {
+  for (const kind of ['text', 'older', 'other picture', 'detached', 'unavailable', 'switched', 'retired']) {
+    const { state, p, image, trace, session } = await readerImageSave(true);
+    Object.assign(p.source, { revision: kind === 'older' ? 1 : 2, attachments: [kind === 'other picture' ? { ...image, id: 'other' } : image] });
+    if (kind === 'detached') state.reader.placeEnd = () => {};
+    if (kind === 'unavailable') p.availabilityUnconfirmed = true;
+    if (kind === 'switched') state.registry.current = { source: p.source };
+    if (kind === 'retired') state.registry.generation++;
+    if (kind === 'text') state.reader.redrawSource();
+    else state.sourceAttachments(p);
+    assert.equal(trace.hasEndpoint('edit_reader_dom'), false, kind);
+    state.retirePreviousEdit(session.id);
+    assert.equal(trace.row.outcome, 'incomplete');
   }
 });

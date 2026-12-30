@@ -56,6 +56,32 @@ test('1907 keeping an editor open preserves the outgoing bubble and source on re
   assert.equal(card.dataset.chatBubble, undefined);
 });
 
+test('a pending edit splits and rejoins Chat runs without changing the saved source', () => {
+  const item = { id: 'own', author_id: 'me', body: 'Meet at ten.' };
+  let preview;
+  const state = { viewer: 'me', recordRows: new Set(), earlierRows: new Set(), folded: new Set(),
+    writing: new Set(['own']), on: { editPreview: id => id === 'own' && preview } };
+  const context = { state, messages: new Map([['own', item]]), nameOf: id => id };
+  const card = { dataset: { id: 'own' }, ownerDocument: { createElement: () => ({ setAttribute() {}, remove() {} }) },
+    append(child) { child.parentElement = this; } };
+  const expect = (edit, side) => {
+    preview = edit;
+    paintChatReplies([card], context, true);
+    assert.equal(card.dataset.chatBubble, side);
+  };
+  expect(null, 'own');
+  expect({ body: '- Bring lunch.' }, undefined);
+  expect({ body: 'Meet at noon.', attachments: [{}] }, undefined);
+  assert.equal(item.body, 'Meet at ten.');
+  expect(null, 'own');
+  item.body = '- Bring lunch.';
+  expect({ body: 'Meet at noon.' }, 'own');
+  assert.equal(item.body, '- Bring lunch.');
+  expect(null, undefined);
+  item.withheld = true;
+  expect({ body: 'Meet at noon.' }, undefined);
+});
+
 test('2097 a handoff starts a new byline without changing whose side the reply is on', () => {
   const direct = { author_id: 'me' };
   const a = { ...direct, writer_id: 'guide' }, b = { ...direct, writer_id: 'navigator' };
@@ -84,6 +110,40 @@ test('2097 only other speakers keep a face when a reused Chat row changes sides'
   state.viewer = 'someone';
   paintChatReplies([card], context, true);
   assert.equal(card.dataset.chatFace, 'ME');
+});
+
+test('2111 structured replies keep their card, take the owner’s side and clear stale Chat decoration', () => {
+  const item = { id: 'r', author_id: 'peer', body: 'Our agenda', attachments: [{}] };
+  const state = { viewer: 'me', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set() };
+  const context = { state, messages: new Map([[item.id, item]]), nameOf: () => 'Mira Ellis' };
+  const card = { dataset: { id: item.id },
+    ownerDocument: { createElement: () => ({ setAttribute() {}, remove() { delete card.surface; } }) },
+    append(child) { child.parentElement = this; this.surface = child; } };
+  function check(expected, active = true) {
+    paintChatReplies([card], context, active);
+    assert.deepEqual(card.dataset, { id: item.id, ...expected });
+    assert.equal(Boolean(card.surface), Boolean(expected.chatBubble));
+  }
+  const peer = { chatCard: 'peer', chatFace: 'ME' };
+  check(peer);
+  item.attachments = [];
+  check({ chatBubble: 'peer', chatRun: 'only', chatFace: 'ME' });
+  item.body = 'x'.repeat(601);
+  check(peer);
+  state.viewer = 'peer';
+  item.writer_id = 'delegate';
+  check({ chatCard: 'own' });
+  check({}, false);
+  state.viewer = 'me';
+  for (const rows of [state.recordRows, state.earlierRows]) {
+    check(peer);
+    rows.add(item.id);
+    check({});
+    rows.clear();
+  }
+  check(peer);
+  card.hidden = true;
+  check({});
 });
 
 test('1907 six kinds of changes match a fresh walk after every paint and do no redundant writes', () => {
@@ -130,7 +190,12 @@ test('1907 six kinds of changes match a fresh walk after every paint and do no r
     if (open) for (const row of rows) {
       const item = messages.get(row.dataset.id);
       if (state.only && !item.fresh) continue;
-      if (state.folded.has(item.id) || item.body !== 'hello') { flush(); continue; }
+      if (state.folded.has(item.id) || item.body !== 'hello') {
+        flush();
+        expected.set(item.id, item.author_id === state.viewer ? { chatCard: 'own' } :
+          { chatCard: 'peer', chatFace: item.author_id.slice(0, 2).toUpperCase() });
+        continue;
+      }
       if (group.length && group[0].author_id !== item.author_id) flush();
       group.push(item);
     }
@@ -495,9 +560,11 @@ test('1907 menu switches one dossier and a late fold receipt cannot reset its vi
   const requests = [];
   for (const view of ['cards', 'chat']) {
     const { first, last } = stackMenuItems({ head: true, view }, (...args) => requests.push(args));
-    const choice = [...first, ...last].find(row => row.key === 'dossier-view');
-    assert.equal(choice.dossierView, view === 'cards' ? 'chat' : 'cards');
-    choice.act();
+    const choices = [...first, ...last].filter(row => row.dossierView);
+    assert.deepEqual(choices.map(row => [row.dossierView, row.checked]), [
+      ['cards', view === 'cards'], ['chat', view === 'chat'],
+    ]);
+    for (const choice of choices) choice.act();
   }
   assert.deepEqual(requests, [['dossier-view', 'chat'], ['dossier-view', 'cards']]);
   const known = { level: 'open', view: 'chat', level_revision: 5 };

@@ -16,13 +16,49 @@ previous visible reply. The opening card, hidden replies and the Earlier
 control do not count. A time break starts a new sender run and sits above
 any reply pointer. The first visible reply has no time break.
 
-In Chat, your own replies have no face or name. The first bubble in each
+In Chat, your own replies and their editor use the same black background
+and light text as your cards. Your direct messages stay green.
+Replies that stay as cards in Chat line up with the bubbles. Each other
+sender’s card has their initials beside it. Your cards sit on the right
+without a face. Each card ends the preceding run of bubbles. Editing or
+replying expands the card into the available space until you close the field.
+Your own Chat bubbles have no face or name. The first bubble in each
 run shows the time above its right edge. The bubbles use the space that a
 face occupies on the other side. Other speakers keep their name above
 the first bubble and their initials beside the last. When an agent writes
 for you, the run stays on your side and shows the agent’s name followed
 by “for you” and the time. On a narrow screen only the writer’s name
 shortens. A different writer starts a new run.
+
+In Chat, a reply to an earlier message can have a recessed, italic pointer
+above it. Select the pointer to return to the parent. A slim thread joins
+the pointer to the reply inside the bubble column, clear of names and faces.
+When a leading quote still matches the parent, the pointer shows the cited
+passage on one line and the bubble omits the duplicate. Otherwise the pointer
+shows the parent’s first line and the original quote stays in the bubble.
+Other quotes and quote-only replies stay intact. Cards keeps the quote.
+
+Chat bubbles use the same text size and line spacing as Cards. Adjacent
+paragraphs run together with a space between them. Single line breaks
+and quoted blocks keep their own lines. Hover tints just the bubble. Return and Copy
+apply to the whole message unless you select words or use Shift to choose
+a passage. Keyboard focus keeps its outline.
+
+Hovering over a Chat bubble or focusing it with the keyboard places the
+message bar on its top right corner, on either side of the conversation.
+If the pinned header leaves too little room above the bubble, the bar
+meets its bottom right corner instead. When neither edge fits, the bar
+stays in reach at the bottom of the window. The bubble keeps its width.
+The bar offers 👍 first on other people’s messages and ⌃ to fold the
+message for you. Clicking your own bubble still puts the bar below it.
+Tapping keeps the usual touch controls below the bubble. After a tap,
+the first mouse move only places the pointer. A further move or keyboard
+navigation restores the desktop tools even on the same bubble.
+
+On desktop, Reply from the Chat message bar raises the bubble and its
+reply box over a single dim layer. Escape or a click outside keeps the
+draft and returns to the same reading line. The new-message button shows
+replies that arrived while writing.
 
 The clear space from one dossier's folder edge to the next dossier's tab is
 3.5 rem (56 px at the default text size) in the desktop and phone feed.
@@ -458,18 +494,17 @@ Its Record opens in the window, groups named exchanges and keeps a visible
 reading anchor in the window's scroller. A popped-out message window keeps
 its own Earlier replies control.
 
-In an open feed dossier, a message addressed to the reader stays whole until
-the reader folds it, individually or with Fold through. Reading, marking
-read, reacting and replying leave it whole. Messages by the reader, messages
-to everyone or to others, and withdrawn, removed or withheld messages keep
-their usual treatment. Folding the message returns it to the ordinary rules
-for runs, one-line rows and the Record.
+In an open feed dossier, replies you write and messages addressed to you
+stay whole until you fold them individually or with Fold through. Reading,
+marking read, reacting and replying leave them whole. Your own opening
+message, other people’s messages to everyone or to someone else, and
+withdrawn, removed or withheld messages keep their usual treatment.
 
-The feed checks the current addressees and personal folds on each draw. It
-keeps these cards out of folded runs and shows them even under a settled
-exchange. They do not enter the set of cards kept for the visit just because
-they address the reader. The rule is limited to paged topic and conversation
-feeds that supply `headerUnread`. Closing the dossier, viewing Only new,
+The feed checks the author, addressees and personal folds on each draw.
+In Cards it keeps these messages out of folded runs and shows them even
+under a settled exchange. Chat also shows your own replies before its
+recent window without displacing other bubbles. The rule applies to paged
+topic and conversation feeds that supply `headerUnread`. Closing the dossier, viewing Only new,
 centering a dossier or using a separate dossier window turns the rule off.
 Dossiers beside the centered one also use their ordinary selection.
 
@@ -1048,27 +1083,24 @@ their acts.
   If a fold near the start of the page needs extra space above the list
   to keep the row in place, that space shrinks as the reader scrolls down.
   The rows move only as far as the reader scrolls, even in small steps.
-- **Dealt with, folded (items 377, 1244).** A person's reply to a message
-  (`reply_to`, including ✅/🚫 and replies to their own words) folds it for
-  them in Core, through `Stacks._fold_answered`. Starred or already folded
-  messages keep their current choice. A thumb leaves the individual fold
-  choice unchanged; confirmed reading, wait and dossier deal effects remain.
-  Manual Fold/Unfold still records the person's own act. Agent answers follow
-  item 955 below. The page keeps the folded row, reading place, keys and open
-  Reader. ⌘Z restores page acts; it does not take back a reply's Core fold.
+- **Dealt with, folded (items 377, 1244, 2125).** When a person answers
+  someone else's message, including with ✅ or 🚫, Core folds that message
+  for the person replying. Starred or already folded messages keep their
+  current choice. A thumb leaves the individual fold choice unchanged.
+  Confirmed reading, wait and dossier deal effects remain. The page keeps
+  the folded row, reading place, keys and open Reader. ⌘Z restores page acts
+  but does not take back a reply's Core fold.
 - **Dossiers that open with a picture (item 1206).** A reply leaves the
   opening picture in view for the person replying or the person whose
   message an agent answers. A manual fold is saved and still applies after
   a reply or reload. A picture in a later message follows the ordinary fold
   rules.
-- **An agent's answer (item 955).** An agent replying publicly to a person's
-  message in a topic dossier folds that message for its human author, leaving
-  the answer open. A star, a private note with words, or an existing personal
-  fold choice prevents this automatic fold; a manual unfold survives further
-  agent answers and reloads. Core records and notifies the human's fold with
-  the reply, attributed to the real agent. Other readers, human replies,
-  agent thumbs, Conversations and whispers keep their existing behavior.
-  There is no backfill.
+- **Your own messages (item 2125).** When an agent answers you or you
+  reply to yourself, your message stays open unless you folded it. Core
+  ignores old automatic folds attributed to an answering agent (item 955)
+  and keeps their revisions. Either manual Fold or Unfold records your
+  choice at the next revision. Core leaves earlier rows attributed to the
+  reader alone, including older self-replies that look like manual folds.
 - **Open dossier layout (item 556).** On a topic page the first message, the newest
   message, starred or reacted messages, and unread messages stay visible.
   So do the reader's newest message and the loaded parents of it and the
@@ -1768,7 +1800,7 @@ twin without judging it, as the rule for that case is still open (item 430).
 | on the page, in Chrome and in Safari's engine | `tests/stack_native.mjs`, the "reading stacks …" cases of `--reading` |
 | a fold: in a fully open stack, through every state, a reload and another device, unfolded by a press and ⌘Z, a link, Starred and the first message | `tests/stack_native.mjs`, "reading stacks a message folded in a fully open stack …"; on a phone, swiped right, swiped left and tapped, "reading stacks on a phone a message swiped right …" (Chrome only: Safari's engine in the harness has no finger drag) |
 | the trackpad: two fingers right fold a reply once, momentum and all, and left unfold it after a reload; a scroll, a swipe on a wide table and a starred message fold nothing; the page goes nowhere | `tests/stack_native.mjs`, "reading stacks on a laptop two fingers swiped right on the trackpad …", in Chrome and Safari's engine |
-| a reply folds; a thumb preserves the fold choice, in Core: a page's reply, an answer, their own message, a thumb taken back, a starred or already folded message, an agent | `tests/test_stacks.py` (`AnsweredFoldCase`) |
+| replying to another writer folds their message for the reader, own replies stay open, manual choices supersede agent folds | `tests/test_stacks.py` (`AnsweredFoldCase`), `tests/test_agent_answer_fold_955.py`, `tests/agent_answer_fold_955_native.mjs` |
 | on the page: the row where the message was, the place and the keys kept, the Reader whole, ⌘Z, another reader and another device | `tests/stack_native.mjs`, "reading stacks replying to a message or a thumbs-up on it folds it …", in Chrome and Safari's engine |
 | a swipe folds a long message that scrolls up and down in its card | `tests/stack_native.mjs`, "reading stacks a swipe folds a long message …" (a finger on a phone in Chrome only) |
 | a scroll right after a trackpad swipe folded a message | `tests/stack_native.mjs`, "reading stacks a scroll right after two fingers fold a message …" |
@@ -2162,10 +2194,24 @@ When the message predates saved send times, ordinary and tagged Dock rows
 omit the field and Calendar groups the row under “Date unavailable.”
 Calendar orders the loaded Dock rows by this date while continuing to load
 pages on demand with the ordinary Dock cursor. Sticky groups and row dates
-use the reader's local calendar. The browser remembers the reader's Calendar
-choice separately for each topic. A topic starts in Calendar when its Dock
-count reaches 20 before the reader makes a choice. This does not move
-dossiers in the feed or change their saved places.
+use the reader's local calendar. Settings › Side rail › Dossiers view
+selects a personal default for all topics and devices. Automatic switches
+to Calendar once the Dock count reaches 20. Calendar and List force the
+corresponding default at every count. The Calendar button in the Dock and
+popup remembers an override per instance, reader, topic and browser. Choosing
+the effective default again clears that override. A change in Settings leaves
+explicit overrides alone, even if they now coincide with the default.
+This does not move dossiers in the feed or change their saved places.
+
+For a person, capabilities and bootstrap include `dossier_rail_view` with
+`revision` and `view`. Missing metadata means revision 0 and `automatic`.
+The person-only command `dossier_rail_view.set` takes an empty target,
+expected `rail_view_revision` and one argument, `view` (`automatic`,
+`calendar` or `list`). It returns the two fields plus `changed`. A changed
+choice increments the revision in `dossier-rail-view:<reader>`. The browser
+uses the bootstrap value before first paint and repaints the open Dock and
+popup on confirmation. Other devices pick up the change on reload. Resetting
+device preferences leaves this choice alone.
 
 `topic_files_by_tag`, `topic_pages_by_tag` and `topic_links_by_tag` take
 `topic_id`, `name` and optional `limit` and `cursor`. The first page
