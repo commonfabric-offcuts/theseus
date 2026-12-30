@@ -4,6 +4,7 @@ from __future__ import annotations
 named by a stamp; every module is served under that build, and an address under another build is refused."""
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import gzip
 import http.client
@@ -73,6 +74,32 @@ class WebBuildTests(unittest.TestCase):
         self.assertEqual(build.asset("/"), build.index)
         self.assertEqual(build.asset("/index.html"), build.index)
 
+    def test_content_names_follow_module_bytes_across_builds(self):
+        directory = self.web / "nested"
+        directory.mkdir()
+        data = b"export const stable = 1;"
+        (directory / "entry.min.js").write_bytes(data)
+        path = "/c/nested/entry.min.%s.js" % hashlib.sha256(data).hexdigest()[:12]
+        (self.web / "c").mkdir()
+        (self.web / "c/app.mjs").write_text("export const decoy = true;")
+        first = web_build.load(self.web)
+        old = "/c/lines.%s.mjs" % hashlib.sha256(first.files["lines.mjs"]).hexdigest()[:12]
+        (self.web / "lines.mjs").write_text("export const ready = false;")
+        second = web_build.load(self.web)
+        self.assertNotEqual(first.stamp, second.stamp)
+        for build in (first, second):
+            self.assertEqual(build.asset(path), data)
+            self.assertIsNone(build.asset("/c/app.mjs"), "a plain file must not shadow the content namespace")
+            self.assertNotIn(b"/c/", build.index)
+            self.assertIn(("/b/%s/app.mjs" % build.stamp).encode(), build.index)
+            for name, body in build.files.items():
+                stem, ext = name.rsplit(".", 1)
+                url = f"/c/{stem}.{hashlib.sha256(body).hexdigest()[:12]}.{ext}"
+                self.assertEqual(build.asset(url), body if ext in ("js", "mjs") else None, name)
+        self.assertEqual(first.asset(old), first.files["lines.mjs"])
+        self.assertIsNone(second.asset(old))
+        self.assertIsNone(second.gzip_asset(old))
+
     def test_modulepreloads_cover_static_imports_and_reexports_once(self):
         (self.web / "app.mjs").write_text(
             "import { ready,\n marker as m } from './lines.mjs';\n"
@@ -128,6 +155,12 @@ class WebBuildTests(unittest.TestCase):
         self.assertEqual(bundled.asset("/app.mjs"), raw.files["app.mjs"])
         self.assertIsNone(bundled.asset("/startup-app.mjs"))
         self.assertIsNone(bundled.asset("/" + web_build.STARTUP_ARCHIVE))
+        for name, data in bundled.startup_modules.items():
+            url = "/c/%s.%s.mjs" % (name[:-4], hashlib.sha256(data).hexdigest()[:12])
+            self.assertEqual(bundled.asset(url), data)
+            self.assertIs(bundled.gzip_asset(url), bundled.gzip_asset(stamped + name))
+        source_url = "/c/app.%s.mjs" % hashlib.sha256(raw.files["app.mjs"]).hexdigest()[:12]
+        self.assertIsNone(bundled.asset(source_url))
         self.assertEqual(gzip.decompress(bundled.gzip_asset(stamped + "startup-app.mjs")), chunk.encode())
         self.assertIn(('rel="modulepreload" href="%sstartup-app.mjs"' % stamped).encode(), bundled.index)
         self.assertNotIn(('rel="modulepreload" href="%slines.mjs"' % stamped).encode(), bundled.index)
@@ -135,8 +168,40 @@ class WebBuildTests(unittest.TestCase):
         (self.web / "lines.mjs").write_text("export const ready = false;\n")
         changed = web_build.load(self.web)
         self.assertFalse(changed.startup_modules)
+        self.assertEqual(changed.asset(source_url), raw.files["app.mjs"])
         self.assertIsNone(changed.asset(stamped + "app.mjs"))
         self.assertEqual(changed.asset("/b/%s/app.mjs" % changed.stamp), raw.files["app.mjs"])
+
+    def test_startup_limit_counts_expanded_bytes_and_preserves_source_fallback(self):
+        raw = web_build.load(self.web)
+        digest = hashlib.sha256()
+        modules = {name: data for name, data in raw.files.items() if name.endswith(".mjs")}
+        web_build._hash_files(digest, modules)
+        files = {name: data.decode() for name, data in modules.items()}
+        files["startup-app.mjs"] = "export const bundled = true;"
+        packed = json.dumps({"version": 1, "source": digest.hexdigest(), "files": files}).encode()
+        # Trailing JSON whitespace makes both payloads valid and highly compressible.
+        limit = 16 * 1024 * 1024
+        archive = self.web / web_build.STARTUP_ARCHIVE
+        for size in (limit, limit + 1):
+            with self.subTest(size=size):
+                archive.write_bytes(gzip.compress(packed.ljust(size), compresslevel=1))
+                build = web_build.load(self.web)
+                path = "/b/%s/" % build.stamp
+                if size == limit:
+                    self.assertEqual(build.asset(path + "startup-app.mjs"), files["startup-app.mjs"].encode())
+                else:
+                    self.assertFalse(build.startup_modules)
+                    self.assertEqual(build.stamp, raw.stamp)
+                    self.assertEqual(build.asset(path + "app.mjs"), raw.files["app.mjs"])
+
+    def test_startup_decompression_reads_at_most_one_byte_past_the_limit(self):
+        (self.web / web_build.STARTUP_ARCHIVE).touch()
+        with mock.patch.object(web_build.gzip, "open") as opened:
+            stream = opened.return_value.__enter__.return_value
+            stream.read.return_value = b"invalid"
+            self.assertFalse(web_build.load(self.web).startup_modules)
+            stream.read.assert_called_once_with(web_build.STARTUP_ARCHIVE_LIMIT + 1)
 
     def test_the_page_names_its_entry_under_its_build_after_its_boot_and_an_import_map_whose_hashes_the_policy_allows(self):
         build = web_build.load(self.web)
@@ -209,7 +274,8 @@ class WebBuildTests(unittest.TestCase):
     def test_repository_startup_bundle_matches_its_sources(self):
         build = web_build.load(REPO_WEB)
         self.assertIn("startup-app.mjs", build.startup_modules,
-                      "Run npm ci and npm run build in tools/web-bundle after changing a module.")
+                      "The server rejected the repository bundle. Check the expanded size and source digest.")
+        self.assertTrue(build.asset("/b/%s/startup-app.mjs" % build.stamp))
         preloads = re.findall(rb'<link rel="modulepreload" href="([^"]+)">', build.index)
         self.assertIn(("/b/%s/startup-app.mjs" % build.stamp).encode(), preloads)
         self.assertLess(len(preloads), 8)
@@ -335,8 +401,8 @@ class WebBuildTests(unittest.TestCase):
             self.assertEqual(compress.call_count, 2)
 
 
-class ServedBuildTests(unittest.TestCase):
-    def setUp(self):
+class _ServedBuildCase(unittest.TestCase):
+    def start(self, **serve_options):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.web = Path(self.tmp.name)
@@ -346,7 +412,8 @@ class ServedBuildTests(unittest.TestCase):
         self.compressible = b"export const repetitions = '" + b"Workshop " * 80000 + b"';\n"
         (self.web / "large.mjs").write_bytes(self.compressible)
         self.server = create_server(lambda: None, "new-test", "test-owner", self.web, token="test-session")
-        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever,
+                                       kwargs={"poll_interval": .01, **serve_options}, daemon=True)
         self.thread.start()
         self.addCleanup(self.stop)
 
@@ -364,16 +431,130 @@ class ServedBuildTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_open_page_renews_its_session_without_building_the_cold_html(self):
-        for mode in ("active", "passive"):
-            status, headers, body = self.get("/", {"X-AIM-Session-Check": mode})
-            self.assertEqual(status, 200)
-            self.assertEqual(headers["Cache-Control"], "no-store")
-            self.assertIn(b'<meta name="aim-next-session" content="test-session">', body)
-            self.assertNotIn(b"app.mjs", body)
+
+class IndexWarmupTests(_ServedBuildCase):
+    def test_default_server_leaves_the_index_cold_until_a_page_request(self):
+        with mock.patch("aim_next.server.AIMHTTPServer.start_index_warmup") as warm:
+            self.start()
+            self.assertTrue(self.server.owns_index)
+            # A successful API read proves the server passed its startup hook.
+            self.assertEqual(self.get("/api/build")[0], 200)
+            warm.assert_not_called()
             self.assertFalse(self.server.build._index_cache)
+            self.assertIn(b"app.mjs", self.get("/")[2])
+            self.assertTrue(self.server.build._index_cache)
+
+    def test_server_without_an_index_skips_the_warmup_thread(self):
+        with tempfile.TemporaryDirectory() as root:
+            with create_server(lambda: None, "new-test", "test-owner", Path(root)) as server:
+                with mock.patch("aim_next.server.ThreadingHTTPServer.serve_forever"), \
+                        mock.patch("aim_next.server.threading.Thread") as thread:
+                    server.serve_forever(warm_index=True)
+                    thread.assert_not_called()
+
+    def test_racing_request_shares_the_build_while_probes_remain_responsive(self):
+        building, requested, release = threading.Event(), threading.Event(), threading.Event()
+        preloads, asset = web_build.modulepreloads, web_build.Build.asset
+
+        def hold(*args):
+            building.set()
+            if not release.wait(10):
+                raise TimeoutError("test did not release the index build")
+            return preloads(*args)
+
+        def observe(build, path, query):
+            requested.set()
+            return asset(build, path, query)
+
+        with mock.patch.object(web_build, "modulepreloads", side_effect=hold) as build, \
+                mock.patch.object(web_build.Build, "asset", observe), ThreadPoolExecutor(1) as pool:
+            self.start(warm_index=True)
+            try:
+                self.assertTrue(building.wait(3), "the server starts building before the first request")
+                self.assertEqual(self.get("/api/build")[0], 200)
+                status, _, probe = self.get("/", {"X-AIM-Session-Check": "passive"})
+                self.assertEqual(status, 200)
+                self.assertIn(b'content="test-session"', probe)
+                self.assertFalse(requested.is_set())
+                page = pool.submit(self.get, "/", {"Accept-Encoding": "gzip"})
+                self.assertTrue(requested.wait(3), "the handler reached the shared index during warmup")
+                self.assertFalse(page.done())
+                self.assertFalse(self.server.build._index_cache)
+            finally:
+                release.set()
+            status, headers, packed = page.result(timeout=3)
+            self.assertEqual((status, headers["Content-Encoding"]), (200, "gzip"))
+            self.assertIn(b"app.mjs", gzip.decompress(packed))
+            self.assertEqual(self.get("/")[2], gzip.decompress(packed))
+            self.assertTrue(self.server.build._index_cache)
+            build.assert_called_once()
+
+    def test_first_document_uses_the_finished_background_build(self):
+        started = threading.Event()
+        worker = []
+        preloads = web_build.modulepreloads
+
+        def observe(*args):
+            worker.append(threading.current_thread())
+            started.set()
+            return preloads(*args)
+
+        with mock.patch.object(web_build, "modulepreloads", side_effect=observe) as build:
+            self.start(warm_index=True)
+            self.assertTrue(started.wait(3))
+            worker[0].join(3)
+            self.assertFalse(worker[0].is_alive())
+            self.assertTrue(self.server.build._index_cache)
+            self.assertIn(b"app.mjs", self.get("/index.html")[2])
+            build.assert_called_once()
+
+    def test_failed_warmup_leaves_the_request_path_free_to_retry(self):
+        failed = threading.Event()
+        with mock.patch.object(web_build, "modulepreloads", side_effect=[ValueError("transient"), ""]) as build, \
+                mock.patch("aim_next.server._stderr", side_effect=lambda event: failed.set()):
+            self.start(warm_index=True)
+            self.assertTrue(failed.wait(3))
+            self.assertEqual(self.get("/api/build")[0], 200)
+            self.assertIn(b"app.mjs", self.get("/")[2])
+            self.assertEqual(build.call_count, 2)
+
+
+class ServedBuildTests(_ServedBuildCase):
+    setUp = _ServedBuildCase.start
+
+    def test_open_page_renews_its_session_without_building_the_cold_html(self):
+        with mock.patch.object(web_build.Build, "asset") as asset:
+            for mode in ("active", "passive"):
+                status, headers, body = self.get("/", {"X-AIM-Session-Check": mode, "Accept-Encoding": "gzip"})
+                self.assertEqual(status, 200)
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertNotIn("Content-Encoding", headers)
+                self.assertIn(b'<meta name="aim-next-session" content="test-session">', body)
+                self.assertNotIn(b"app.mjs", body)
+            asset.assert_not_called()
         self.assertIn(b"app.mjs", self.get("/")[2])
         self.assertTrue(self.server.build._index_cache)
+
+    def test_content_url_serves_the_same_plain_and_gzip_responses_as_the_stamped_module(self):
+        digest = hashlib.sha256(self.compressible).hexdigest()[:12]
+        url = f"/c/large.{digest}.mjs"
+        stamped = "/b/%s/large.mjs" % self.server.build.stamp
+        for accept in ("identity", "gzip", "gzip;q=0"):
+            with self.subTest(accept=accept):
+                headers = {"Accept-Encoding": accept}
+                status, fields, body = self.get(url, headers)
+                self.assertEqual(status, 200)
+                self.assertEqual(fields["Cache-Control"], "public, max-age=31536000, immutable")
+                self.assertEqual(fields["Vary"], "Accept-Encoding")
+                self.assertIn("javascript", fields["Content-Type"])
+                self.assertEqual(fields.get("Content-Encoding"), "gzip" if accept == "gzip" else None)
+                self.assertEqual(gzip.decompress(body) if accept == "gzip" else body, self.compressible)
+                self.assertEqual(body, self.get(stamped, headers)[2])
+        for path in ("/c/large.mjs", "/c/large.000000000000.mjs", f"/c/app.{digest}.mjs", "/c/index.html"):
+            with self.subTest(path=path):
+                status, fields, _ = self.get(path, {"Accept-Encoding": "gzip"})
+                self.assertEqual(status, 404)
+                self.assertEqual(fields["Cache-Control"], "no-store")
 
     def test_static_gzip_negotiates_without_changing_immutable_assets(self):
         path = "/b/%s/large.mjs" % self.server.build.stamp
@@ -393,10 +574,27 @@ class ServedBuildTests(unittest.TestCase):
                 self.assertEqual((status, raw), (200, self.compressible))
                 self.assertNotIn("Content-Encoding", headers)
                 self.assertEqual(headers["Vary"], "Accept-Encoding")
-        status, headers, raw = self.get("/", {"Accept-Encoding": "gzip"})
+
+    def test_index_gzip_matches_the_rendered_document_and_its_script_policy(self):
+        status, plain, html = self.get("/")
         self.assertEqual(status, 200)
-        self.assertNotIn("Content-Encoding", headers)
-        self.assertIn(b'content="test-session"', raw)
+        self.assertNotIn("Content-Encoding", plain)
+        self.assertIn(b'content="test-session"', html)
+        self.assertNotIn(b"__AIM_SESSION_TOKEN__", html)
+        self.assertIn("script-src 'self' '%s' '%s';" % self.server.build.script_hashes, plain["Content-Security-Policy"])
+        for path in ("/", "/index.html?topic=example"):
+            for accept, encoded in (("gzip", True), ("br, GZip;q=0.5", True), ("identity", False),
+                                    ("gzip;q=0, *;q=1", False), ("gzip;q=.1, identity;q=.9", False)):
+                with self.subTest(path=path, accept=accept):
+                    status, headers, raw = self.get(path, {"Accept-Encoding": accept})
+                    self.assertEqual(status, 200)
+                    self.assertEqual(headers.get("Content-Encoding"), "gzip" if encoded else None)
+                    self.assertEqual(headers["Vary"], "Accept-Encoding")
+                    self.assertEqual(headers["Cache-Control"], "no-store")
+                    self.assertEqual(headers["Connection"], "close")
+                    self.assertEqual(headers["Content-Security-Policy"], plain["Content-Security-Policy"])
+                    self.assertEqual(int(headers["Content-Length"]), len(raw))
+                    self.assertEqual(gzip.decompress(raw) if encoded else raw, html)
 
     def test_the_server_says_its_build_serves_under_it_and_refuses_another(self):
         stamp = self.server.build.stamp

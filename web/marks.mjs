@@ -22,12 +22,25 @@ const PAGE = 50;
 const pairOf = authority => ({ authority_id: authority?.authority_id, authority_epoch: authority?.authority_epoch });
 const revision = value => Number.isSafeInteger(value) && value >= 0;
 
+function validPage(page, instance, topicId, cursor) {
+  if (!page || page.error || page.instance_id !== instance || page.topic_id !== topicId || !Array.isArray(page.items) ||
+      !(page.next_cursor === null || Number.isSafeInteger(page.next_cursor))) return false;
+  let previous = cursor ?? 0;
+  for (const item of page.items) {
+    if (typeof item?.message_id !== 'string' || !item.message_id || !Number.isSafeInteger(item.seq) || item.seq <= previous ||
+        !revision(item.mark_revision) || item.mark_revision % 2 !== 1) return false;
+    previous = item.seq;
+  }
+  return page.next_cursor === null || (page.items.length > 0 && page.next_cursor === previous);
+}
+
 export class Marks {
   constructor({ api, instanceId, authority, doc = globalThis.document, win = globalThis, cancelOpen = () => false,
-    recorded = () => {}, id = () => crypto.randomUUID() }) {
+    recorded = () => {}, id = () => crypto.randomUUID(), openingPage = null }) {
     if (!instanceId || typeof authority !== 'function') throw Error('Marks need a confirmed instance and its authority.');
     Object.assign(this, { api, instanceId, authority, doc, win, cancelOpen, recorded, id });
     this.known = new Map(); this.envelopes = new Map(); this.sending = new Map(); this.loads = new Map();
+    this.openingPage = openingPage;
     this.listeners = new Set(); this.epoch = 0; this.deferred = null; this.authorityKey = null;
     const resume = () => this.resume();
     doc?.addEventListener?.('visibilitychange', resume); win?.addEventListener?.('focus', resume);
@@ -41,6 +54,10 @@ export class Marks {
     return known ? { marked: known.revision % 2 === 1, mark_revision: known.revision } : null;
   }
   busy(messageId) { return (this.sending.get(messageId) ?? 0) > 0; }
+  isMarkedIn(topicId, messageId) {
+    const known = this.known.get(messageId);
+    return known !== undefined && known.topicId === topicId && known.revision % 2 === 1;
+  }
   // The person's marked messages in a topic, oldest first.
   marked(topicId) {
     return [...this.known].filter(([, k]) => k.topicId === topicId && k.revision % 2 === 1)
@@ -62,32 +79,39 @@ export class Marks {
   // so it is at least one revision on; one learned while the read ran is left
   // as it is. A load asked for while one runs runs once more after it.
   // Settles true when the marks were read, false when they were not.
-  load(topicId, read) {
+  load(topicId, read, initial = false) {
+    // Even a refresh that beats the first draw retires the snapshot. An
+    // older empty page must never clear a mark already learned here.
+    const opening = this.openingPage;
+    this.openingPage = null;
     const running = this.loads.get(topicId);
     if (running) { running.again = true; return running.done; }
     const load = { again: false };
     load.done = (async () => {
       let read_ = false;
-      do { load.again = false; read_ = await this.readAll(topicId, read).then(() => true, () => false); } while (load.again);
+      let first = initial && !this.known.size ? opening?.() : null;
+      do {
+        load.again = false;
+        read_ = await this.readAll(topicId, read, first).then(() => true, () => false);
+        first = null;
+      } while (load.again);
       return read_;
     })().finally(() => this.loads.delete(topicId));
     this.loads.set(topicId, load);
     return load.done;
   }
-  async readAll(topicId, read) {
+  async readAll(topicId, read, first) {
     const start = ++this.epoch, listed = new Map();
     let cursor = null;
     do {
-      const page = await read({ topic_id: topicId, limit: PAGE, ...(cursor === null ? {} : { cursor }) });
-      let previous = cursor ?? 0;
-      if (page?.instance_id !== this.instanceId || page.topic_id !== topicId || !Array.isArray(page.items) ||
-          !(page.next_cursor === null || Number.isSafeInteger(page.next_cursor))) throw Error('The marks page could not be confirmed.');
-      for (const item of page.items) {
-        if (typeof item?.message_id !== 'string' || !item.message_id || !Number.isSafeInteger(item.seq) || item.seq <= previous ||
-            !revision(item.mark_revision) || item.mark_revision % 2 !== 1) throw Error('The marks page could not be confirmed.');
-        previous = item.seq; listed.set(item.message_id, item);
+      // Match the ordinary read's asynchronous delivery. The dossier must
+      // take its landing position before the marks strip changes the layout.
+      let page = cursor === null && first ? await first : null;
+      if (!validPage(page, this.instanceId, topicId, cursor) || page.items.length > PAGE) {
+        page = await read({ topic_id: topicId, limit: PAGE, ...(cursor === null ? {} : { cursor }) });
+        if (!validPage(page, this.instanceId, topicId, cursor)) throw Error('The marks page could not be confirmed.');
       }
-      if (page.next_cursor !== null && (!page.items.length || page.next_cursor !== previous)) throw Error('The marks page could not be confirmed.');
+      for (const item of page.items) listed.set(item.message_id, item);
       cursor = page.next_cursor;
     } while (cursor !== null);
     let changed = false;
@@ -230,8 +254,16 @@ export function carriesNode(doc, carries, marks = carryMarks(carries)) {
 export function paintAuthor(author, name, sent, marked, edited = false, carries = null, changes = null, principal = null) {
   const marks = carryMarks(carries);
   const revisedAt = cardRevisionTime(changes?.item);
+  // A previous revision already has its own time and history. Leave a
+  // changes toggle at its natural width so its press target stays intact.
+  const reserve = !edited && Boolean(changes?.reserveRevision);
+  if (reserve) author.dataset.editReservation = 'first';
+  else if (changes?.reserveRevision && !changes.struck) {
+    // An older edit without a timestamp has no Changes button yet.
+    author.dataset.editReservation = revisedAt === null ? 'untimed' : 'revised';
+  } else if (author.dataset.editReservation) delete author.dataset.editReservation;
   const shows = JSON.stringify([marks, name, principal, sent, sent === null ? null : shownTime(sent),
-    marked, edited, changes?.struck, changes?.shown(), revisedAt]);
+    marked, edited, changes?.struck, changes?.shown(), revisedAt, reserve]);
   if (author.dataset.shows === shows) {
     paintCardEditHistory(author, changes?.item, changes?.read);
     return;
@@ -244,7 +276,16 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   const named = document.createElement('span');
   named.className = 'author-name'; named.append(name);
   content.append(named);
-  if (principal) content.append(' ', delegatePill(document, principal));
+  if (principal) {
+    author.dataset.delegated = 'true';
+    // Keep the named principal intact when this card moves in and out of Chat.
+    const forYou = document.createElement('span');
+    forYou.className = 'chat-for-you';
+    forYou.textContent = 'for you';
+    content.append(delegatePill(document, principal), forYou);
+  } else if (author.dataset.delegated) {
+    delete author.dataset.delegated;
+  }
   const unread = [];
   if (marked) {
     const pill = document.createElement('span'), spoken = document.createElement('span');
@@ -257,9 +298,14 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   if (sent !== null) {
     const at = document.createElement('span'), time = timeNode(sent, document);
     at.className = 'message-time';
-    at.append(...unread);
-    if (held) { const together = document.createElement('span'); together.className = 'together'; together.append(time, held); at.append(' · ', together); }
-    else at.append(' · ', time);
+    // Chat can hide the outgoing name and its separator without replacing
+    // the timestamp or the marks that share this line.
+    const separator = document.createElement('span');
+    separator.className = 'message-time-separator';
+    separator.textContent = ' · ';
+    at.append(...unread, separator);
+    if (held) { const together = document.createElement('span'); together.className = 'together'; together.append(time, held); at.append(together); }
+    else at.append(time);
     content.append(at);
   } else {
     content.append(...unread);
@@ -267,6 +313,14 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   }
   const edit = editChangeMark(document, edited, { ...changes, revisedAt }, '·\u00a0');
   if (edit) content.append(edit);
+  else if (reserve) {
+    // Give paintStar the same unbreakable group as the eventual revision,
+    // even when this message has no sent time. No text or control is saved.
+    const space = document.createElement('span');
+    space.className = 'message-edit-revision-space';
+    space.setAttribute('aria-hidden', 'true');
+    content.append(space);
+  }
   // Keep the live press target when a floating header repaints during a press.
   const pills = children.filter(child => child.dataset?.windowAgentTrigger !== undefined);
   const core = [...content.children].map(child => pills.find(pill => pill.className === child.className &&
@@ -277,6 +331,9 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
     : [...core.slice(0, at), ...kept(['whisper-label', 'asks-you']), ...core.slice(at), ...kept(['message-retracted', 'whisper-wait'])];
   const historyControl = children.find(child => child.classList.contains('message-edit-history-button'));
   if (historyControl) desired.push(historyControl);
+  // Time and revision updates can repaint a byline between Chat layouts.
+  const chatPin = children.find(child => child.classList.contains('chat-pin'));
+  if (chatPin) desired.push(chatPin);
   const windowNew = children.find(child => child.classList.contains('cover-window-new-label'));
   if (windowNew) desired.push(windowNew);
   const windowControls = children.find(child => child.classList.contains('message-window-controls'));
@@ -290,7 +347,11 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
 export function paintNoteCorner(card, item, open, doc = document) {
   let corner = card.querySelector(':scope > .note-corner');
   if (item?.yours?.note !== true) { corner?.remove(); return; }
-  if (corner) { if (card.lastElementChild !== corner) card.append(corner); return; }
+  const reply = card.querySelector(':scope > .card-reply-composer');
+  if (corner) {
+    if (corner.nextElementSibling !== reply) card.insertBefore(corner, reply);
+    return;
+  }
   corner = doc.createElement('span'); corner.className = 'note-corner';
   corner.setAttribute('role', 'button'); corner.tabIndex = 0;
   corner.setAttribute('aria-label', 'Open your private note');
@@ -301,5 +362,5 @@ export function paintNoteCorner(card, item, open, doc = document) {
   corner.onkeydown = event => {
     if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); press(); }
   };
-  card.append(corner);
+  card.insertBefore(corner, reply);
 }

@@ -108,11 +108,18 @@ the usual marks and waits. Follow restores the global counts immediately.
   and their bar, or focusing another pane, clears the feed's light. Its last
   message is still remembered for returning with the keys. A rail's old DOM
   focus never draws a second ring while the pointer selects a message;
-  using the rail keys gives the light back to that rail. A click on a lit message opens
-  it in the Reader.
+  using the rail keys gives the light back to that rail. In Cards, press another
+  sender’s message text to open an inline reply. Press again to open the Reader.
+  Chat bubbles show the selection ring alone. Click to fold or unfold. On a
+  phone the first tap selects an open bubble and the second folds it. Tap a
+  folded bubble once to open it. Space, Enter and ⋯ → Open in Reader open
+  the message in the Reader.
+  The excerpt link opens the full message in the Reader. Links and controls
+  keep their own actions. Card padding and gaps between Ask
+  buttons or reactions leave the reply closed.
   In the message foot, Reply sits between the reaction chips and the tools.
-  Press the pill, its surrounding strip, the Reply tool, or R with focus in
-  the card to open the inline reply. Escape and × fold it and keep drafts.
+  Press the pill, the Reply tool, or R with focus in the card to open the
+  inline reply. Escape and × fold it and keep drafts.
   A closed draft shows as Draft and the add panel offers Clear reply.
   In Single Dossier the centered card’s pill and strip offer the same
   pencil and Edit action as ⋯ when you can edit your message.
@@ -123,7 +130,7 @@ the usual marks and waits. Follow restores the global counts immediately.
   other messages keep their own inline editor.
   On a phone the lit card shows the touch-sized pill. Reduced motion opens
   and folds the reply immediately.
-  On a lit message the passage under the pointer lights too, as in the Reader,
+  On a lit card outside Chat bubbles the passage under the pointer lights too,
   on a topic's card and a dossier's alike: a sentence of a paragraph, or a
   heading, a list item, a quote, a code block or a table, read as the Reader
   reads them (`passageSpans` in `web/message-format.mjs`). The empty space
@@ -194,11 +201,11 @@ the usual marks and waits. Follow restores the global counts immediately.
   the phone's drawer opening on the topic being read, keep their own ways.
   (`web/reveal.mjs`, `shownSelected` in `web/reply-stacks.mjs`)
 - **Return** follows the strong outline already drawn on a message or
-  dossier, whether lit by keys or the pointer. With no passage selected or
-  lit, it opens the same shared reply bar as that message's Reply arrow; a
-  compact dossier uses its current title-bar Reply, answering the newest loaded message (907). Selected words, or a lit passage,
-  still open the Reader with those exact words quoted. A card click keeps
-  its existing Reader behavior. Return never starts dossier Rename.
+  dossier, whether lit by keys or the pointer. On a Chat bubble it opens the
+  Reader. On a card it opens the reply bar, or the Reader with the selected
+  or highlighted passage quoted. A compact dossier uses its title-bar
+  Reply, answering the newest loaded message (907). Return never starts
+  dossier Rename.
   With nothing visibly outlined, Return opens the pencil's New message sheet
   on the current page, without navigating. Hovering a rail topic is not
   selecting it; hidden, clipped or unringed focus takes no Return. A button

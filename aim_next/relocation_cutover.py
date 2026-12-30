@@ -174,13 +174,15 @@ def _published(claim):
     return True
 
 
-def _current_destination(claim):
+def _current_destination(claim, *, published):
     request = claim['request']['stage_request']; db, _, media = stage._paths(request)
     require(io.identity(io.checked(db)) == claim['stage']['identities']['database']
             and io.identity(io.checked(media, True)) == claim['stage']['media_identity'], 'CUTOVER_IDENTITY_CHANGED')
     for path, pair in claim['stage']['parents'].items():
         require(io.identity(io.checked(Path(path), True)) == pair, 'CUTOVER_IDENTITY_CHANGED')
-    metadata = io.read_metadata(db, policy='live')
+    # Until publication, keep the staged database sealed. A normal WAL
+    # read here creates sidecars and invalidates a retry after retirement.
+    metadata = io.read_metadata(db, policy='live' if published else 'staged')
     require(all(metadata[k] == v for k, v in claim['stage']['metadata'].items() if k not in ('commit_seq', 'commit_id')),
             'CUTOVER_DESTINATION_CHANGED')
     return metadata
@@ -238,7 +240,7 @@ def _finish_publication(claim, root):
     for path in (root/'claim.json', root/'intent.lock'): io.flush_path(path)
     io.flush_path(root, True); io.flush_path(root.parent, True)
     require(_source_state(claim) == 'retired' and _published(claim), 'CUTOVER_UNCONFIRMED')
-    return _current_destination(claim)
+    return _current_destination(claim, published=True)
 
 
 def _result(request, root, status, metadata=None, confirmed=False, claim=None):
@@ -261,7 +263,7 @@ def _phase(claim, root, confirm=False):
         source = _source_state(claim)
         if _published(claim):
             require(source == 'retired', 'CUTOVER_SPLIT_BRAIN')
-            metadata = _current_destination(claim)
+            metadata = _current_destination(claim, published=True)
             if confirm: metadata = _finish_publication(claim, root)
             return _result(claim['request'], root, 'published' if confirm else 'published_observed',
                            metadata, confirm, claim)
@@ -337,7 +339,7 @@ def _run(value, create):
                     require(not _published(claim), 'CUTOVER_DESTINATION_CHANGED')
                     if state == 'active': _fresh_source(claim)
                     require(_fixed(claim) == fixed, 'CUTOVER_STAGE_CHANGED')
-                    _current_destination(claim)
+                    _current_destination(claim, published=False)
                     _retire(claim, root)
                     require(_source_state(claim) == 'retired', 'CUTOVER_SOURCE_CHANGED')
                     _install(claim)

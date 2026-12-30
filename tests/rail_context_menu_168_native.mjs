@@ -22,7 +22,7 @@ const rows = [
 async function start(context, facts) {
   const { instance_id, actor, origin } = facts;
   await context.addInitScript(({ instance, actor }) => {
-    localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`, JSON.stringify({ w1: true }));
+    sessionStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`, JSON.stringify({ w1: true }));
     window.contextEvents = [];
     window.addEventListener('contextmenu', event => {
       const selected = String(document.getSelection());

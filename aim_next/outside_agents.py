@@ -9,6 +9,7 @@ import secrets
 from .contract import LIMITS, Refusal, _body, _identifier, _json, _revision
 from .delivery import _now_ms
 from .invite import NAME_MAX, agent_id, name_key
+from .whispers import VISIBLE
 
 
 PREFIX = "outside_agent:"
@@ -29,7 +30,8 @@ def records_for(db, agents):
     if not keys:
         return {}
     return {key[len(PREFIX):]: json.loads(value) for key, value in db.execute(
-        "SELECT key,value FROM metadata WHERE key IN (SELECT value FROM json_each(?))", (_json(keys),))}
+        "SELECT m.key,m.value FROM json_each(?) k CROSS JOIN metadata m INDEXED BY sqlite_autoindex_metadata_1 "
+        "ON m.key=k.value", (_json(keys),))}
 
 
 def card(record):
@@ -306,12 +308,12 @@ class OutsideAgents:
                     (_json(addressees), topic)).fetchone():
                 raise _outside_forbidden()
             for ref in quotes:
-                _message_in_topic(db, topic, _message_source(ref.get("source") if isinstance(ref, dict) else None))
+                _message_in_topic(db, actor, topic, _message_source(ref.get("source") if isinstance(ref, dict) else None))
             if "reply_passage" in args:
                 passage = args["reply_passage"]
-                _message_in_topic(db, topic, _message_source(passage.get("source") if isinstance(passage, dict) else None))
+                _message_in_topic(db, actor, topic, _message_source(passage.get("source") if isinstance(passage, dict) else None))
         elif kind == "message.thumb":
-            _message_in_topic(db, topic, target.get("message_id"))
+            _message_in_topic(db, actor, topic, target.get("message_id"))
         elif kind == "delivery.ack":
             _delivery_in_topic(db, actor, topic, target.get("delivery_id"))
 
@@ -324,9 +326,9 @@ class OutsideAgents:
         if name in TOPIC_VIEWS and args.get("topic_id") != topic:
             raise _outside_forbidden()
         if name in ("source", "media"):
-            _message_in_topic(db, topic, _message_source(args.get("source_ref")))
+            _message_in_topic(db, actor, topic, _message_source(args.get("source_ref")))
         elif name in ("dossier_cover", "reactions"):
-            _message_in_topic(db, topic, args.get("message_id"))
+            _message_in_topic(db, actor, topic, args.get("message_id"))
         elif name == "delivery":
             _delivery_in_topic(db, actor, topic, args.get("delivery_id"))
 
@@ -349,9 +351,10 @@ def _message_source(ref):
     return ref.get("id")
 
 
-def _message_in_topic(db, topic, message):
-    if not isinstance(message, str) or not db.execute("SELECT 1 FROM messages WHERE id=? AND topic_id=?",
-                                                      (message, topic)).fetchone():
+def _message_in_topic(db, actor, topic, message):
+    if not isinstance(message, str) or not db.execute(
+            "SELECT 1 FROM messages m WHERE m.id=:id AND m.topic_id=:topic AND " + VISIBLE,
+            {"id": message, "topic": topic, "actor": actor}).fetchone():
         raise _outside_forbidden()
 
 

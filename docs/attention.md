@@ -117,6 +117,41 @@ wait someone explicitly set still belongs to the whole topic. The dossier's
 cover and the Ask's answer state keep their recorded waits, and other readers
 keep their own views of them.
 
+The optional `browser_versions.for_you` on Live is the last content commit
+that might have changed For you. Core keeps it across private drafts, stars,
+unread marks, simple Tells that start a new thread and routine agent
+acknowledgments. A concurrent notice or timer settlement always invalidates
+it. Replies, edits, changes of authority and unclassified work invalidate it
+even if the total stayed the same. The reader's own `reading` stamp remains
+independent. Reading a linked Tell on another device can settle a manual
+wait. The window checks reading changes even when a later star shares the
+frame and the For you stamp stays fixed. A missing stamp or a new connection
+restores broad refresh.
+
+A browser can opt into `X-AIM-Draft-Echo: 1` for a private message reply
+save. Only the fresh response can include a top-level `reply_commit_seq`.
+It identifies an edit of the same nonempty text draft, in the same generation
+at the expected revision, with only the draft and its existing writing
+indicator affected. The number stays out of operation history and the
+browser journal. Only the writing tab can match the very next Live commit
+against that response on an uninterrupted connection. Reading and For you
+must both be unchanged. An unmatched announcement waits at most 150 ms
+for the response. Later edits, another tab, a gap, an intervening notice
+or a reconnect follow normal refresh rules. Saving and the Saved indicator
+still use the receipt. During continuous typing the device keeps its
+recovery copy until a pause allows the usual cleanup checks to finish.
+
+When the device is busy, consecutive keystrokes that only append text to
+the same message reply can share a queued recovery write. The editor still
+waits for that strict transaction before showing that the text is on this
+device. No write in progress changes. A deletion, a change of recipient,
+a different session or an intervening journal operation starts a separate
+write. The save ticket and its acknowledgement keep their own writes.
+
+The drawer preview and private question total can reuse a successful read
+within the same live version and reader. The directory still reads its own
+badges, and only the open drawer reads previews.
+
 For you shows a yellow drop when a new wait enters the existing list after
 the first read. Already counted dossiers, the reader's own acts, and release
 notices do not create drops. The drop lands on the counter or the folded
@@ -129,11 +164,16 @@ effect uses one overlay with up to three reusable marks, and its visual count
 steps on contact. A wait that arrives after a fall begins goes into the next
 batch. The animation makes no additional reads and does not move the feed.
 
-On desktop, press the For you title to fold or reopen the window. The corner
-button and Escape minimize an open window and close a folded bar. After the
-last answer is saved, the window folds or the phone sheet closes in about
-600 ms. A new ask or an open reply keeps it open. The phone sheet still has
-its own Close button.
+On desktop, press the For you title to fold or reopen the window. Drag the
+header to move it or the strip above the header to resize from the top.
+The bottom edge stays put. Focus the strip and use Up or Down for 24 px
+steps. Double-click to use the available height or return to the previous
+height, even after a reload. The strip and corner grip share the height
+saved on this device.
+The corner button and Escape minimize an open window and close a folded
+bar. After the last answer is saved, the window folds or the phone sheet
+closes in about 600 ms. A new ask or an open reply keeps it open. The
+phone sheet still has its own Close button.
 
 In the For you window and phone sheet, each wait shows up to three distinct
 links, then up to three pictures, a count of any additional pictures, and
@@ -162,6 +202,21 @@ reader is found by its key and counted row by row, so that part of every
 count follows the number of pending messages that name the reader.
 `latest_addressed` reads the newest five of them in index order, passing over
 any in archived topics of outcomes the reader owns or belongs to.
+
+Topic rows, folder rollups and outcome counts include `rail_badges`. Its
+`asks` is the sum of the row's current `wait_counts`. Its `replies` counts
+pending direct replies to the reader's own messages, excluding Asks already
+counted, individually snoozed cards and replies at or before a current
+archive or snooze boundary for that reader.
+`oldest_reply_id` and `oldest_reply_topic_id` name the first eligible reply
+in message order, or are both null. The original topic `asks` records,
+`unread`, `addressed` and `needs_you` keep their meanings.
+
+The outline paints the Ask count in yellow, or the direct reply count in gray
+when there is no Ask. The gray badge opens the oldest matching reply. An
+unread item without an Ask or a direct reply shows the left half-dot alone.
+The additional read uses the pending group and topic index and resolves
+dossier roots only for candidate direct replies.
 
 Each waiting row keeps a copy of its topic's state time and archive flag, so
 what waits on a reader is read from one index on (reader, archived, state
@@ -361,7 +416,7 @@ is theirs alone, durable, and counted as one unread message; it changes no
 delivery, schedule or wake, so it never sends a notification or wakes anyone.
 
 Core keeps one row per person and message in `message_marks`: the message's
-topic and sequence, copied from the message (which never changes), and a
+topic and sequence, which follow the message when its dossier moves, and a
 `revision`. The revision is the whole state: an odd revision means marked, an
 even one means not marked, and no row means revision 0. Every change adds to
 it and rows are never deleted, so a revision is never reused. Schema version
@@ -666,7 +721,10 @@ Page-made and personal scrolls become the new reading place immediately;
 the sheet, Reader and composer never trigger arrival compensation.
 
 A message arriving above the window leaves a solid, shadowed "New above ↑"
-pill centred over the message column, 12px below the window's top edge.
+pill centred over the message column. It sits 8px below the phone header
+tabs as they scroll and pin. On desktop the gap is 12px from the pinned
+bar or the top of the window. Browsers without CSS anchors measure
+the phone tabs in the existing layout and scroll handler.
 Pressing it scrolls to the new message. The pill goes away once the
 reader reaches it, or scrolls up past it. It offers arrivals from others,
 not the reader's own sends or older messages loaded with More. Opening a
@@ -690,15 +748,31 @@ top in the same way; the next hold gives it back and keeps only what it needs.
 
 ## In the browser
 
-The page reads `attention` in the foreground on opening, on reconnect and
-when it becomes visible again. Changes to content or reading request a
-background read. Each page keeps at most one read in progress and one
-pending refresh for attention, and independently for the open topic's
-personal `marks`. Background refreshes for each start at least one second
-apart. A busy or failed attempt keeps the last result and retries on the
-same timer. A foreground request can interrupt the background read and
-takes the next turn immediately. A pending change still counts even when
-the totals stay the same, since the people or messages can change.
+The page reads `attention` in the foreground on opening, reconnect and
+return to visibility. Each live commit carries the reader's unread,
+addressed, waiting topic and waiting outcome counts, the newest pending
+direct delivery number (`after`) and two opaque markers. One covers visible
+waits and the first five blocking asks. The other covers the five visible
+Sent rows, including topic access, title and message revision. A change to
+any of these requests a background read, even if a replacement leaves the
+count unchanged. Older feeds without usable hints still refresh on content
+or reading changes. Only the authorized view can raise a notification or
+advance the page's delivery number.
+
+Each page keeps at most one read in progress and one pending refresh for
+attention, and independently for the open topic's personal `marks`.
+Background refreshes for each start at least one second apart. A busy or
+failed attempt keeps the last result and retries on the same timer. A
+foreground request can interrupt a background read and takes the next
+turn immediately.
+
+In an open topic, private mark changes identify their topic while the reader
+can open it. A move of a marked dossier invalidates both lists for the owner
+of the mark. If a clear and move arrive together, the original topic also
+checks the changed message against its local marks. That lets it drop the
+mark even if the change now names a different topic or hides the destination.
+Unrelated message actions and delivery changes leave marks alone.
+Full reads still recover missing baselines and interrupted change windows.
 
 The tab title carries the unread total, and each topic and
 outcome row shows its count, marked when part of it names the reader; the open
@@ -714,20 +788,23 @@ first, followed by Done and then Build topics in the right rail's order.
 Clicking the rest of the row opens the outcome home. Return on a row with a
 count follows the unread shortcut.
 
-A topic row's count leads to what it counts (item 613). A press on the count,
-in the outline, the outcome page's topic list or the right rail's Build rows,
-opens the topic at the oldest message still unread for the reader
-(`?topic=T&at=unread`, docs/links.md). In the outline and the outcome page's
-topic list, pressing the rest of a row with an unread count makes that same
-landing (item 1174); without a count its opening behavior is unchanged. The
-right rail's pointer row keeps its existing opening behavior. The page reads
+In the left outline, the topic title, unread dot, Ask pill and Return open
+what is waiting on the reader first. Otherwise they open the oldest unread
+message or, if all messages are read, the newest one. Starred rows use the
+same order within the selected dossier. A direct-reply count still takes
+the reader to that reply (item 2047, [rails](rails.md)).
+
+The outcome page's topic list and the right rail's Build rows still open
+the oldest unread message when the reader presses the unread count
+(`?topic=T&at=unread`, docs/links.md). In the outcome page's topic list,
+pressing the rest of a row with unread messages makes that same landing
+(item 1174). The page reads
 older topic pages as needed to reach the message and its dossier. In an open
 dossier the landing expands the earlier row as far as the message. In a closed
 dossier the landing shows just the target among the hidden messages and keeps
 the chevron and saved level closed (item 802, docs/reply-stacks.md, "Earlier
 messages"). The target comes into view whole with the keys on it. On a phone
-the drawer closes first. Return on a topic row with an unread count makes
-the same landing in either rail. The "More new below" button follows the same
+the drawer closes first. The "More new below" button follows the same
 disclosure rules.
 These explicit reading acts capture the message's unread-mark revision before
 loading its older pages and clear only that revision once the card is shown,
@@ -824,6 +901,10 @@ and uses its payload title for `line`. Both plain and release-aware
 windows include this list, including paged Answers. Only `release_only`
 reads omit it. The earliest previews that fit the remaining response
 budget are included. The count covers every visible snooze.
+
+The topic header shows **For you** for waiting items, unread answers,
+Checking, due comment deadlines and completed or failed actions in this
+outcome. Future schedules and snoozes alone leave the header clear.
 
 For you and the phone sheet put hand-written Asks first. **From schedules**
 follows them, before Answers and Coming up. Its count includes waiting

@@ -1,6 +1,8 @@
+import { checkPendingChange } from './pending-change.mjs';
 import { imageLine } from './deck.mjs';
 import { listenForFileDrop } from './file-picker.mjs';
 import { notebookStore } from './notebook-writing.mjs';
+import { openWikiDraft, closeWikiDraft, sendWikiDraft } from './wiki-draft-requests.mjs';
 import { imageTypes } from './upload-state.mjs';
 import { fileDigest } from './uploads.mjs';
 import { namedPastedImage, pasteImages } from './writing-helpers.mjs';
@@ -43,8 +45,8 @@ export function loadWikiNewPageStyle(doc) {
 }
 
 export class WikiNewPage {
-  constructor({ host, opener, fallbackOpener, wiki, keeperName, workspaceId, read, envelope, api, bootstrap, made, openExisting, reopen, closed }) {
-    Object.assign(this, { host, opener, fallbackOpener, wiki, workspaceId, read, envelope, api, bootstrap, made, openExisting, reopen, closed });
+  constructor({ host, opener, fallbackOpener, wiki, keeperName, workspaceId, read, envelope, api, bootstrap, made, openExisting, reopen, closed, current = () => true }) {
+    Object.assign(this, { host, opener, fallbackOpener, wiki, workspaceId, read, envelope, api, bootstrap, made, openExisting, reopen, closed, current });
     this.doc = host.ownerDocument;
     this.abort = new AbortController();
     this.images = [];
@@ -160,6 +162,8 @@ export class WikiNewPage {
     this.paintCreate();
   }
 
+  active() { return !this.abort.signal.aborted && !this.api.signedOut && this.current(); }
+
   node(tag, classes = '', words = '') {
     const node = this.doc.createElement(tag);
     node.className = classes;
@@ -181,11 +185,11 @@ export class WikiNewPage {
   }
 
   async show(initialName = '') {
-    const store = await notebookStore(this.binding, this.doc.defaultView);
-    if (this.abort.signal.aborted) { await store.close(); return; }
+    const store = await openWikiDraft(this.binding, this.doc.defaultView);
+    if (!this.active()) { await store.close(); return; }
     this.store = store;
     const saved = await store.get();
-    if (this.abort.signal.aborted) return;
+    if (!this.active()) return;
     this.restore(saved);
     if (!saved && initialName) {
       this.name.value = initialName;
@@ -194,8 +198,14 @@ export class WikiNewPage {
     this.host.append(this.dialog);
     this.dialog.showModal();
     (this.pending ? this.create : this.name).focus();
+    void this.loadDetails().catch(error => {
+      if (this.active()) this.status.textContent = error.message;
+    });
+  }
+
+  async loadDetails() {
     const args = { workspace_id: this.workspaceId }, signal = this.abort.signal;
-    const current = () => !signal.aborted;
+    const current = () => this.active();
     const loads = await Promise.allSettled([
       this.read('knowledge_page_kinds', args, signal, current),
       this.read('workspace', args, signal, current),
@@ -323,6 +333,10 @@ export class WikiNewPage {
     }
   }
 
+  get awaitingReceipt() {
+    return this.pending || this.images.some(image => image.begin && !image.published);
+  }
+
   paintCreate() {
     const locked = this.busy || this.pending || this.parked;
     this.name.readOnly = this.instructions.readOnly = this.other.readOnly = Boolean(locked);
@@ -333,13 +347,12 @@ export class WikiNewPage {
       this.duplicateChoice.textContent = this.allowDuplicate ? '✓ Making another' : 'Make another anyway';
       this.duplicateChoice.setAttribute('aria-pressed', String(this.allowDuplicate));
     }
-    this.cancel.disabled = this.busy;
-    this.cancel.textContent = this.pending ? 'Close' : this.parked ? 'Discard saved draft' : 'Cancel';
+    this.cancel.textContent = this.awaitingReceipt || this.busy ? 'Close' : this.parked ? 'Discard saved draft' : 'Cancel';
     this.setAside.hidden = !this.unresolved;
     this.setAside.disabled = this.busy;
     this.create.disabled = Boolean(this.busy || (!this.pending && (!clean(this.name.value) ||
       this.parked || (this.custom && !clean(this.other.value)) || !this.dupes || (this.dupes.length && !this.allowDuplicate))));
-    const label = this.pending && !this.busy ? 'Check Create page' : 'Create page';
+    const label = this.awaitingReceipt && !this.busy ? 'Check page' : 'Create page';
     this.create.replaceChildren(label, this.shortcut);
   }
 
@@ -374,7 +387,7 @@ export class WikiNewPage {
     this.paintImages();
     this.paintCreate();
     if (this.parked) this.status.textContent = 'Theseus changed while this draft was saved. The earlier writing is kept on this device.';
-    else if (pending) this.status.textContent = 'The earlier Create is saved on this device. Check it to learn whether the page was made.';
+    else if (this.awaitingReceipt) this.status.textContent = checkPendingChange;
   }
 
   save() {
@@ -474,23 +487,37 @@ export class WikiNewPage {
     return this.envelope({ kind, target, args, expected, operation_id });
   }
 
+  receipt(request, send = command => this.api.command(command)) {
+    return sendWikiDraft(this.bootstrap, request, command => wikiReceipt(send, command), () => this.active());
+  }
+
   async upload(image) {
     const { file, id } = image;
     if (!image.begin) {
       const target = { media_id: id }, publishId = crypto.randomUUID();
+      const sha256 = await fileDigest(file);
+      if (!this.active()) return;
       image.begin = this.request('media.begin', target, {
         name: file.name, content_type: file.type, size_bytes: file.size,
-        sha256: await fileDigest(file), publish_operation_id: publishId,
+        sha256, publish_operation_id: publishId,
       }, { media_revision: 0 });
       image.publish = this.request('media.publish', target, {}, { media_revision: 1 }, publishId);
       await this.save();
     }
-    const begun = image.begun ??= await wikiReceipt(command => this.api.command(command), image.begin);
+    if (!this.active()) return;
+    const begun = image.begun ?? await this.receipt(image.begin);
     if (begun?.media_id !== id || begun.media_revision !== 1 || begun.state !== 'pending') {
       throw Error('The prepared image did not match the selected file.');
     }
-    if (this.abort.signal.aborted) return;
-    const ready = image.published ??= await wikiReceipt(command => this.api.upload(command, file), image.publish);
+    if (!this.active()) return;
+    // Closing during publish must not repeat media.begin on the next try.
+    if (!image.begun) {
+      image.begun = begun;
+      await this.save();
+      if (!this.active()) return;
+    }
+    const ready = image.published ??= await this.receipt(image.publish, command => this.api.upload(command, file));
+    if (!this.active()) return;
     if (ready?.media_id !== id || ready.media_revision !== 2 || ready.state !== 'ready' ||
         ready.content_type !== file.type || ready.size_bytes !== file.size || ready.sha256 !== image.begin.args.sha256) {
       throw Error('The uploaded image did not match the selected file.');
@@ -499,7 +526,7 @@ export class WikiNewPage {
   }
 
   async submit() {
-    if (this.create.disabled || this.abort.signal.aborted) return;
+    if (this.create.disabled || !this.active()) return;
     const form = { name: clean(this.name.value), kind: this.custom ? clean(this.other.value) : this.kind ?? 'Other',
       instructions: this.instructions.value, allow_duplicate: this.allowDuplicate, photo_ref: this.photoEntry?.id ?? null };
     const images = [...this.images];
@@ -510,10 +537,10 @@ export class WikiNewPage {
       if (!this.pending) {
         await this.save();
         for (const image of images) {
-          if (this.abort.signal.aborted) return;
+          if (!this.active()) return;
           await this.upload(image);
         }
-        if (this.abort.signal.aborted) return;
+        if (!this.active()) return;
         const screenshots = images.filter(image => image.id !== form.photo_ref)
           .map(image => imageLine(image.file.name, image.id));
         this.pending = this.request('knowledge.wiki_page_create', { wiki_id: this.wiki.id }, {
@@ -522,12 +549,13 @@ export class WikiNewPage {
         });
       }
       await this.save();
-      if (this.abort.signal.aborted) return;
+      if (!this.active()) return;
       const request = this.pending;
       let result;
       if (this.parked) {
         const answer = await this.read('operation', { operation_id: request.operation_id },
-          this.abort.signal, () => !this.abort.signal.aborted);
+          this.abort.signal, () => this.active());
+        if (!this.active()) return;
         if (answer.instance_id === request.instance_id && answer.operation_id === request.operation_id &&
             answer.status === 'unknown' && answer.recorded === false) {
           this.unresolved = answer;
@@ -536,13 +564,14 @@ export class WikiNewPage {
         }
         result = await wikiReceipt(() => answer, request);
       } else {
-        result = await wikiReceipt(command => this.api.command(command), request);
+        result = await this.receipt(request);
       }
       if (result?.wiki_id !== this.wiki.id || typeof result.page_id !== 'string' || typeof result.notes_page_id !== 'string') {
         throw Error('The created page could not be verified. Retry to check the same request.');
       }
-      if (!this.abort.signal.aborted) {
+      if (this.active()) {
         await this.store.delete();
+        if (!this.active()) return;
         this.pending = null;
         this.dispose();
         void this.made(result, request.operation_id);
@@ -551,36 +580,40 @@ export class WikiNewPage {
       if (error.recorded) {
         this.pending = null;
         this.unresolved = null;
-        if (!this.abort.signal.aborted) await this.save().catch(() => {});
+        if (this.active()) await this.save().catch(() => {});
       }
-      if (this.abort.signal.aborted) return;
+      if (!this.active()) return;
       this.status.textContent = error.message;
       if (error.code === 'DUPLICATE_PAGE' || (error.recorded && !this.dupes)) this.nameChanged();
     } finally {
       this.busy = false;
-      if (!this.abort.signal.aborted) this.paintCreate();
+      if (this.active()) this.paintCreate();
     }
   }
 
   async parkCreate() {
-    if (this.busy || !this.unresolved || !this.pending || this.abort.signal.aborted) return;
+    if (this.busy || !this.unresolved || !this.pending || !this.active()) return;
     this.busy = true;
     this.paintCreate();
     let archive;
     try {
       archive = await notebookStore({ ...this.binding, parked_operation_id: this.pending.operation_id }, this.doc.defaultView);
+      if (!this.active()) return;
       const saved = await this.store.get();
+      if (!this.active()) return;
       if (saved?.pending?.operation_id !== this.pending.operation_id) throw Error('The saved Create could not be verified.');
       await archive.put({ ...saved, readback: this.unresolved });
+      if (!this.active()) return;
       await this.store.delete();
+      if (!this.active()) return;
       this.dispose();
       this.focusOpener();
     } catch (error) {
-      this.status.textContent = error.message;
+      if (this.active()) this.status.textContent = error.message;
     } finally {
       await archive?.close();
       this.busy = false;
-      if (!this.abort.signal.aborted) this.paintCreate();
+      if (this.active()) this.paintCreate();
     }
   }
 
@@ -590,8 +623,9 @@ export class WikiNewPage {
   }
 
   async dismiss(openPage) {
-    if (this.busy) return;
-    if (this.pending) {
+    if (this.abort.signal.aborted) return;
+    if (!this.active()) return this.dispose();
+    if (this.busy || this.awaitingReceipt) {
       this.dispose();
       this.focusOpener();
       return;
@@ -606,14 +640,16 @@ export class WikiNewPage {
         this.images.length || this.picked || this.allowDuplicate;
       if (hasEdits) draft = await this.save();
       else await this.writes.catch(() => {});
+      if (this.abort.signal.aborted) return;
       await this.store.delete();
+      if (this.abort.signal.aborted) return;
     } catch (error) {
       this.status.textContent = error.message;
       this.busy = false;
       this.paintCreate();
       return;
     }
-    await this.dispose();
+    this.dispose();
     this.focusOpener();
     const navigation = openPage?.();
     if (draft) offerWikiDraftUndo(this.doc, this.binding, draft, this.reopen, navigation);
@@ -627,7 +663,7 @@ export class WikiNewPage {
     this.abort.abort();
     clearTimeout(this.timer);
     clearTimeout(this.saveTimer);
-    this.closedStore = this.writes.catch(() => {}).then(() => this.store?.close());
+    this.closedStore = closeWikiDraft(this.binding, this.writes, this.store);
     for (const image of this.images) URL.revokeObjectURL(image.url);
     this.dialog.close();
     this.dialog.remove();

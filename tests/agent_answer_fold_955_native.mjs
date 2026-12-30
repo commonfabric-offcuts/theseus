@@ -1,4 +1,5 @@
-// Real reply arrival and native unfold in an isolated HTTP/Core instance.
+// Run from the chosen checkout with AIM_ENGINE, AIM_CHROME, AIM_PLAYWRIGHT_CORE (index.mjs).
+// Set AIM_955_BASELINE=1 only on the pre-2125 control that still writes the automatic fold.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, writeFile, rm, access } from 'node:fs/promises';
@@ -7,7 +8,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE), engine = process.env.AIM_ENGINE ?? 'chromium';
 const evidence = process.argv[2], baseline = process.env.AIM_955_BASELINE === '1';
 await mkdir(evidence, { recursive: true });
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness']);
+const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const ps = () => execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' }).trim().split('\n').map(line => {
   const [, pid, ppid, command] = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/); return { pid: +pid, ppid: +ppid, command };
@@ -28,76 +29,130 @@ const snapshot = (page, id) => page.evaluate(id => {
 try {
   const facts = await control({ method: 'ready' }); origin = facts.origin;
   const committed = value => { assert.equal(value.status, 'committed', JSON.stringify(value.error)); return value.result; };
-  const view = async (id) => {
-    const answer = await control({ method: 'agent_view', actor: facts.actor, name: 'topic_messages', args: { topic_id: 't1', direction: 'before', limit: 100 } });
-    const item = answer.items.find(item => item.id === id); assert.ok(item, 'the actual message remains readable'); return item;
+  const view = async (topic_id, id) => {
+    const answer = await control({ method: 'agent_view', actor: facts.actor, name: 'topic_messages',
+      args: { topic_id, message_ids: [id] } });
+    assert.equal(answer.items[0].id, id);
+    return answer.items[0].acts;
   };
   profile = await mkdtemp(`${evidence}/${engine}-profile-`);
   const persistent = await playwright[engine].launchPersistentContext(profile, { headless: true,
     ...(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {}) });
   browser = persistent.browser(); for (const p of ps()) if (p.command.includes(profile)) owned.add(p.pid); retainChildren(); assert.ok(owned.size);
-  for (const mode of baseline ? ['plain'] : ['plain', 'star', 'note'])
-    for (const width of baseline ? [1280] : [1280, 390]) for (const colorScheme of baseline ? ['light'] : ['light', 'dark']) {
-      const key = `${engine}-${mode}-${width}-${colorScheme}`;
-      const parent = committed(await control({ method: 'agent_message', operation_id: `${key}-parent`, sender: 'person', whole_topic: true,
-        body: `My ${key} question for the agent.`, post_args: { addressees: [facts.agent], intent: 'tell' } })).message_id;
-      if (mode === 'star') committed(await control({ method: 'stack_act', operation_id: `${key}-star`, kind: 'message.star',
-        sender: facts.actor, message_id: parent, args: { starred: true } }));
-      if (mode === 'note') committed(await control({ method: 'private_writing', operation_id: `${key}-note`, kind: 'note',
-        sender: 'person', message_id: parent, body: 'A private955 note that keeps this message open.' }));
-      const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width === 390,
-        isMobile: width === 390, colorScheme });
-      const page = await context.newPage(), pageErrors = [];
-      page.on('pageerror', error => pageErrors.push(error.message));
-      let error, answer, before, after, opened, unfolded, afterReload;
-      try {
-        await page.goto(`${origin}/?topic=t1`); await page.locator('body[data-ready=true]').waitFor();
-        const card = page.locator(`.message-card[data-id="${parent}"]`);
-        await card.waitFor({ state: 'visible' }); before = await snapshot(page, parent);
-        assert.equal(before.cardShown, true, 'no agent answer: the person’s message stays open'); assert.equal(before.bodyShown, true);
-        const reply = async suffix => committed(await control({ method: 'agent_message', operation_id: `${key}-${suffix}`, sender: facts.agent, join: true,
-          reply_to: parent, addressees: [facts.actor], body: `The ${key} answer ${suffix}.`,
-          reply_without_quote: 'The isolated955 check answers the whole question.' })).message_id;
-        answer = await reply('answer');
-        await page.locator(`.message-card[data-id="${answer}"]`).waitFor({ state: 'visible' });
-        if (mode === 'plain') {
-          await page.waitForFunction(id => {
-            const card = document.querySelector(`.message-card[data-id="${id}"]`);
-            const line = card?.querySelector(':scope > .message-folded'), body = card?.querySelector(':scope > .message-preview');
-            return card?.dataset.folded === 'true' && !body?.getBoundingClientRect().height && Boolean(line?.getBoundingClientRect().height);
-          }, parent, { timeout: 5000 });
-          after = await snapshot(page, parent); const folded = await view(parent);
-          assert.equal(folded.acts.folded, true); assert.equal(folded.acts.fold_revision, 1);
-          // Opening the dossier and unfolding its message are separate acts.
-          // Touch has no preceding hover that opens the compact head.
-          const stack = page.locator(`.reply-stack[data-stack="${parent}"]`);
-          if (await stack.getAttribute('data-fold') !== 'open') {
-            const toggle = stack.locator(':scope > .stack-toggle');
-            if (width === 390) await toggle.tap(); else await toggle.click();
-            await page.waitForFunction(id => document.querySelector(`.reply-stack[data-stack="${id}"]`)?.dataset.fold === 'open', parent);
-          }
-          opened = await snapshot(page, parent); assert.equal(opened.folded, true);
-          assert.equal((await view(parent)).acts.fold_revision, 1, 'opening the dossier does not change the personal fold');
-          const receipt = page.waitForResponse(response => response.url().endsWith('/api/command') && response.request().postDataJSON()?.kind === 'message.fold', { timeout: 5000 });
-          const line = card.locator(':scope > .message-folded');
-          // Tap the row's leading words, clear of the bar which focus shows.
-          if (width === 390) await line.tap({ position: { x: 8, y: (await line.boundingBox()).height / 2 } }); else await line.click();
-          assert.equal((await (await receipt).json()).status, 'committed');
-          await card.waitFor({ state: 'visible' });
-          const another = await reply('again'); await page.locator(`.message-card[data-id="${another}"]`).waitFor({ state: 'visible' });
-          unfolded = await snapshot(page, parent); assert.equal(unfolded.cardShown, true); assert.equal(unfolded.folded, false); assert.equal(unfolded.bodyShown, true);
-          const manual = await view(parent); assert.equal(manual.acts.folded, false); assert.equal(manual.acts.fold_revision, 2);
-        } else {
-          after = await snapshot(page, parent); assert.equal(after.cardShown, true); assert.equal(after.folded, false); assert.equal(after.bodyShown, true);
-          assert.equal((await view(parent)).acts.folded, false, 'star/note blocks the Core automatic fold');
+  for (const layout of ['cards', 'chat']) for (const mode of ['plain', 'star', 'note'])
+    for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
+      const key = [engine, layout, mode, width, colorScheme].join('-'), topic_id = 'walk-' + key;
+      await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Orchard walk', participants: [facts.agent] }] });
+      const post = async (suffix, sender, body, post_args = {}) => committed(await control({
+        method: 'agent_message', operation_id: key + '-' + suffix, topic_id, sender, whole_topic: true, body, post_args,
+      })).message_id;
+      const root = await post('root', 'person', 'Let’s plan a walk.');
+      const parent = await post('parent', 'person', 'Can we take the path along the stream?', { reply_to: root });
+      const reply = suffix => post(suffix, facts.agent, 'The path is clear. ' + suffix, {
+        reply_to: parent, reply_without_quote: 'The answer concerns the whole route.', addressees: [facts.actor], intent: 'tell',
+      });
+      const act = async (kind, message_id, args) => committed(await control({ method: 'stack_act', operation_id: key + '-' + kind,
+        sender: facts.actor, kind, message_id, args }));
+      await act('stack.level', root, { level: 'open', view: layout });
+      if (mode === 'star') await act('message.star', parent, { starred: true });
+      if (mode === 'note') committed(await control({ method: 'private_writing', operation_id: key + '-note', kind: 'note',
+        sender: 'person', topic_id, message_id: parent, body: 'I want to revisit this route.' }));
+      const phone = width === 390;
+      const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: phone,
+        isMobile: phone, colorScheme, reducedMotion: 'reduce' });
+      const page = await context.newPage(), pageErrors = [], cancelledReads = [], steps = [];
+      page.setDefaultTimeout(8000);
+      // WebKit can cancel a fixture read as the old document leaves. Record
+      // only this origin's view error up to navigation commit, never a write.
+      const viewError = origin + '/api/view due to access control checks.';
+      let reloading = false;
+      page.on('pageerror', error => {
+        const message = error.message.replace(/^Fetch API cannot load /, '');
+        if (engine === 'webkit' && reloading && (message === viewError || message === viewError.slice('http:/'.length)))
+          cancelledReads.push(error.message);
+        else pageErrors.push(error.message);
+      });
+      const stack = page.locator(`#messages .reply-stack[data-stack="${root}"]`);
+      const card = stack.locator(`.message-card[data-id="${parent}"]`);
+      const words = card.locator(':scope > .message-preview'), line = card.locator(':scope > .message-folded');
+      const check = async (step, folded, revision) => {
+        const acts = await view(topic_id, parent);
+        const state = { step, folded: acts.folded, revision: acts.fold_revision };
+        steps.push(state);
+        assert.deepEqual([state.folded, state.revision], [folded, revision], step);
+        await (folded ? line : words).waitFor({ state: 'visible' });
+        state.page = await snapshot(page, parent);
+        assert.equal(await stack.getAttribute('data-view'), layout);
+        assert.equal(await stack.getAttribute('data-fold'), 'open');
+        assert.equal(state.page.folded, folded);
+        assert.equal(state.page.bodyShown, !folded);
+        if (!folded) {
+          assert.match(await words.innerText(), /path along the stream/);
+          if (layout === 'chat') assert.equal(await card.getAttribute('data-chat-bubble'), 'own');
         }
-        await page.reload(); await page.locator('body[data-ready=true]').waitFor(); await card.waitFor({ state: 'visible' });
-        afterReload = await snapshot(page, parent); assert.equal(afterReload.cardShown, true); assert.equal(afterReload.folded, false); assert.equal(afterReload.bodyShown, true);
+      };
+      const manual = async folded => {
+        const pending = page.waitForResponse(response => {
+          if (!response.url().endsWith('/api/command')) return false;
+          const command = response.request().postDataJSON();
+          return command.kind === 'message.fold' && command.target.message_id === parent && command.args.folded === folded;
+        });
+        const press = async () => {
+          if (folded) {
+            // The message-only menu has no Fold entry. Use the card shortcut.
+            await card.focus();
+            await page.keyboard.press('x');
+          } else if (phone) {
+            await line.tap({ position: { x: 8, y: (await line.boundingBox()).height / 2 } });
+          } else await line.click();
+        };
+        const [response] = await Promise.all([pending, press()]);
+        assert.equal(committed(await response.json()).folded, folded);
+      };
+      let error;
+      try {
+        await page.goto(origin + '/?topic=' + topic_id);
+        await page.locator('body[data-ready=true]').waitFor();
+        await check('before', false, 0);
+        const arrival = async suffix => {
+          const answer = await reply(suffix);
+          await stack.locator(`.message-card[data-id="${answer}"]`).waitFor({ state: 'visible' });
+        };
+        await arrival('answer');
+        const automatic = baseline && mode === 'plain';
+        await check('answered', automatic, automatic ? 1 : 0);
+        if (mode === 'plain') {
+          await page.screenshot({ path: `${evidence}/${key}.png` });
+          if (automatic) {
+            await manual(false);
+            await check('control-unfold', false, 2);
+          }
+          const start = automatic ? 2 : 0;
+          await manual(true);
+          await check('manual-fold', true, start + 1);
+          await arrival('again');
+          await check('fold-preserved', true, start + 1);
+          await manual(false);
+          await check('manual-unfold', false, start + 2);
+          await arrival('last');
+          await check('unfold-preserved', false, start + 2);
+        }
+        reloading = true;
+        try { await page.reload({ waitUntil: 'commit' }); } finally { reloading = false; }
+        await page.locator('body[data-ready=true]').waitFor();
+        await check('reload', false, mode === 'plain' ? (automatic ? 4 : 2) : 0);
         assert.deepEqual(pageErrors, []);
-      } catch (caught) { error = caught.stack; after ??= await snapshot(page, parent).catch(() => null); }
-      results.push({ key, parent, answer, before, after, opened, unfolded, afterReload, core: await view(parent), pageErrors, error: error ?? null });
-      if (error || width === 1280 && colorScheme === 'light') await page.screenshot({ path: `${evidence}/${key}.png` });
-      await context.close(); await writeFile(`${evidence}/observations.json`, JSON.stringify(results, null, 2));
+      } catch (caught) {
+        error = caught.stack;
+        console.error(key, error);
+        await page.screenshot({ path: `${evidence}/${key}-error.png` }).catch(() => {});
+        if (steps.length) steps.at(-1).failure = await snapshot(page, parent).catch(() => null);
+        throw caught;
+      } finally {
+        results.push({ key, root, parent, steps, pageErrors, cancelledReads, error: error ?? null });
+        await context.close();
+        await writeFile(`${evidence}/observations.json`, JSON.stringify(results, null, 2));
+      }
     }
 } catch (caught) { failure = caught; }
 finally {
@@ -118,5 +173,6 @@ finally {
 assert.equal(cleanup.fixtureExit.code, 0); assert.equal(cleanup.fixtureAbsent, true); assert.equal(cleanup.portClosed, true);
 if (failure) throw failure;
 assert.equal(cleanup.browserClosed, true); assert.deepEqual(cleanup.remainingOwned, []); assert.deepEqual(cleanup.profileProcesses, []);
-assert.ok(results.length && results.every(result => !result.error), 'agent reply fold and protected/manual controls pass; inspect evidence');
+assert.equal(results.length, 24);
+assert.ok(results.every(result => !result.error), 'agent replies and protected/manual controls pass in Chat and Cards');
 console.log(JSON.stringify({ passed: results.length, cleanup }));

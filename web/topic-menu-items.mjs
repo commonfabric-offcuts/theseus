@@ -9,6 +9,7 @@ export function topicMenuItems(topic, { actor, act, includeUnavailable = false, 
     ...(includeUnavailable || topic.reader_may_say ? [item('state', topic.state === 'done' ? 'Back to Active' : 'Mark Done', topic.state === 'done' ? 'back' : 'kept')] : []),
     ...(includeUnavailable || manages ? [item('archive', topic.archived ? 'Bring back' : 'Archive', topic.archived ? 'back' : 'archive')] : []),
     item('read', 'Mark all read', 'read'),
+    ...(readingMode && !topic.archived ? [item('dossier-defaults', 'Dossier views…', 'all')] : []),
     ...(includeUnavailable || manages ? [item('rename', 'Rename', 'pencil')] : []),
     ...(readingMode && !topic.archived && (includeUnavailable || manages)
       ? [item('wiki-reading', 'Wiki reading mode…', 'topic')] : []),

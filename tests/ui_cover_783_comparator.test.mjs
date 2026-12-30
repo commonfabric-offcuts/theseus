@@ -2,14 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assertLook783 } from './cover_783_oracle.mjs';
 import { assertBuild783, assertFailure783 } from './cover_783_comparator.mjs';
-export const good783 = { first:true, visible:true, background:'rgb(233, 229, 218)', folderBackground:'rgb(233, 229, 218)',
-  shadow:'rgba(70, 60, 40, 0.16) 0px 1px 3px inset, rgba(255, 255, 255, 0.55) 0px -1px 0px inset',
+export const good783 = { first:true, visible:true, background:'rgb(9, 11, 11)', folderBackground:'rgb(233, 229, 218)',
+  backgroundImage:'none',shadow:'none',borders:Array(4).fill('1px solid rgb(37, 45, 44)'),
   cover:{top:60,bottom:150,left:8,right:300,width:292,height:90},tab:{bottom:60},folder:{left:0,right:310},faces:[{top:151}],overflow:0 };
 test('783 comparator accepts specific real oracle failures and restored pass',()=>{
-  for(const phase of ['original','flat','wrong-order','wrong-background','outer-shadow']) {
+  for(const phase of ['original','flat','wrong-order','wrong-background','wrong-border','outer-shadow']) {
     const at=structuredClone(good783);
     if(['original','wrong-order'].includes(phase))at.first=false;
-    if(['flat','outer-shadow'].includes(phase))at.shadow='none';
+    if(phase==='flat')at.background=at.folderBackground;
+    if(phase==='outer-shadow')at.shadow='rgba(0, 0, 0, 0.533) 0px 8px 12px 0px';
+    if(phase==='wrong-border')at.borders.fill('2px solid rgb(37, 45, 44)');
     if(phase==='wrong-background')at.background='rgb(255, 255, 255)';
     const receipt=assertBuild783(at,phase);console.log(JSON.stringify({phase,receipt}));
   }
@@ -24,11 +26,15 @@ test('783 comparator rejects no throw, unrelated error, wrong oracle and wrong s
   // Message formatting is deliberately irrelevant.
   intended.message += '\nNode diagnostic suffix may vary';
   assertFailure783(intended,'original',good783);
-  for(const [key,value] of [['oracle783','783.inset-pair'],['actual',1],['expected',false],['operator','=='],['code','OTHER']]) {
+  for(const [key,value] of [['oracle783','783.shadow'],['actual',1],['expected',false],['operator','=='],['code','OTHER']]) {
     const old=intended[key];intended[key]=value;
     assert.throws(()=>assertFailure783(intended,'original',good783),key);intended[key]=old;
   }
   assert.throws(()=>assertBuild783({...good783,first:false},'restored'));
+  assert.throws(()=>assertBuild783({...good783,background:good783.folderBackground},'wrong-background'));
+  assert.throws(()=>assertBuild783({...good783,background:undefined,folderBackground:undefined},'flat'));
+  assert.throws(()=>assertBuild783({...good783,shadow:'inset 0px 8px 12px black'},'outer-shadow'));
+  assert.throws(()=>assertBuild783({...good783,borders:[]},'wrong-border'));
   assert.throws(()=>assertBuild783({...good783,first:false},'unknown'));
 });
 

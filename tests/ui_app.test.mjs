@@ -573,6 +573,43 @@ test('stepping uses reader eligibility and enables the final neighbor even witho
   assert.equal((await f.api.view('topic_messages', reads.find(call => call.args.direction === 'after').args)).next_cursor, null);
 });
 
+test('archived Reader opening and freshness never request topic-wide history', async t => {
+  const f = await fixture(t), p = await f.registry.open(f.facts.sources[0], { topicId: f.facts.topic_id, inspectArchive: true });
+  assert.ok(p.inspectArchive);
+  const none = { previous: null, next: null };
+  assert.deepEqual(await f.registry.neighbors(p), none);
+  assert.deepEqual(await f.registry.neighbors(p, { read: () => assert.fail('freshness history') }), none);
+  assert.deepEqual(f.calls.filter(call => call.name === 'topic_messages'), []);
+});
+
+test('an archived step checks placement after the slow reply and keeps the Reader on refusal or Escape', async t => {
+  const f = await fixture(t), root = await f.open(), source = deferred(), release = deferred(), read = f.transport.view;
+  const next = confirmStep => f.registry.open(f.facts.sources[1], { topicId: f.facts.topic_id, inspectArchive: true, confirmStep });
+  t.after(() => release.resolve());
+  f.transport.view = async (name, args, options) => {
+    const answer = await read(name, args, options);
+    if (name === 'source') { source.resolve(); await release.promise; }
+    return answer;
+  };
+  let checks = 0;
+  const attempt = next(async () => { checks++; throw Error('Trash'); });
+  await source.promise;
+  assert.equal(checks, 0);
+  release.resolve();
+  await assert.rejects(attempt, /Trash/);
+  assert.equal(checks, 1);
+  assert.equal(f.registry.current, root);
+  const started = deferred(), confirmed = deferred();
+  t.after(() => confirmed.resolve());
+  const late = next(async () => { started.resolve(); await confirmed.promise; });
+  await started.promise;
+  f.registry.cancelOpen();
+  confirmed.resolve();
+  assert.equal(await late, null);
+  assert.deepEqual(f.shown, [root]);
+  assert.ok(f.registry.isCurrent(root));
+});
+
 test('freshness neighbors read sequentially and discard an older answer after a newer request', async t => {
   const f = await fixture(t), p = await f.open(0), entered = deferred(), release = deferred(), calls = [];
   t.after(() => release.resolve());
@@ -1117,14 +1154,24 @@ test('cleanup held canonical read cannot retire newer writing or a newer exact s
   assert.equal(await f.journal.own(f.editor.key), undefined);
 });
 
-test('cleanup deletion failure preserves acknowledged outcome and reports separate cleanup status', async t => {
-  const f = await retainedAcknowledgement(t);
+test('cleanup deletion failure keeps the copy quiet and reconnect retires it', async t => {
+  const f = await retainedAcknowledgement(t, 'reply', true);
+  assert.equal(f.editor.submissions[0].status, 'confirmed');
+  const remove = f.backend.removeExact;
   f.backend.removeExact = async () => { throw Error('strict cleanup transaction aborted'); };
   await f.registry.cleanup.own(f.session);
   assert.deepEqual(await f.journal.own(f.editor.key), f.row);
   assert.equal(f.editor.dirty, false); assert.equal(f.editor.journalError, null);
-  assert.match(f.registry.status(f.editor), /cleanup.*could not finish/i);
+  assert.equal(f.registry.status(f.editor), 'Saved to Theseus');
   assert.equal(f.session.acknowledgedSnapshot ?? null, null);
+  f.editor.journalError = 'A new draft could not be saved on this device';
+  assert.deepEqual(f.registry.saveSign(f.editor),
+    { state: 'attention', text: 'Recovery copy unavailable — keep this page open' });
+  f.editor.journalError = null;
+  f.backend.removeExact = remove;
+  f.registry.cleanup.reconnected();
+  await cleanupSettled(f, f.editor);
+  assert.equal(await f.journal.own(f.editor.key), undefined);
 });
 
 test('cleanup newer unpersisted edit and same-snapshot newer stamp each defeat captured retirement', async t => {
@@ -1291,12 +1338,26 @@ test('without admission capability cleanup stalled transport aborts after budget
   let aborted = false, sourceReads = 0, rescued = false;
   f.registry.runtime.readTimeoutMs = 100;
   f.transport.bootstrap = async options => {
-    const answer = await bootstrap(options); entered.resolve();
-    if (!options?.signal) return answer; // baseline reports the missing abort below rather than hanging its fixture
-    return new Promise((resolve, reject) => {
-      const rescue = setTimeout(() => { rescued = true; resolve(answer); }, 250);
-      options.signal.addEventListener('abort', () => { clearTimeout(rescue); aborted = true; reject(Error('fixture response aborted')); }, { once: true });
-    });
+    // Cleanup's budget is already running. Start the foreground drain and
+    // observe abort at transport entry, even if HTTP takes the whole budget.
+    entered.resolve();
+    const signal = options?.signal;
+    if (!signal) return bootstrap(options); // the missing abort must still fail below
+    const stalled = deferred();
+    const abort = () => { aborted = true; stalled.resolve(); };
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+    let rescue;
+    try {
+      const answer = await bootstrap(options);
+      rescue = setTimeout(() => { rescued = true; stalled.resolve(); }, 250);
+      await stalled.promise;
+      if (aborted) throw Error('fixture response aborted');
+      return answer;
+    } finally {
+      clearTimeout(rescue);
+      signal.removeEventListener('abort', abort);
+    }
   };
   f.transport.view = (...args) => { if (args[0] === 'source') ++sourceReads; return f.read(...args); };
   const cleaning = f.registry.cleanup.own(f.session); await entered.promise;
@@ -1312,6 +1373,7 @@ test('without admission capability cleanup stalled transport aborts after budget
   assert.equal((await f.journal.own(f.editor.key)).snapshot.draft.body, f.row.snapshot.draft.body);
   f.transport.bootstrap = bootstrap; f.registry.runtime.readTimeoutMs = 5000;
   assert.deepEqual((await f.open(0)).source.source_ref, f.facts.sources[0]);
+  assert.equal(sourceReads, 1, 'only the fresh opening dispatches a source read');
 });
 
 test('cleanup serializes actual transport across reply and note editors', async t => {

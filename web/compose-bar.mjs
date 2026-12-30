@@ -140,6 +140,15 @@ function revealWithin(body, element, control) {
 // ancestor stops the search so revealing a dialog never moves its background.
 function revealWriting(field, win, onlyUp = false) {
   if (!field?.isConnected || field.readOnly || field.disabled) return;
+  // The phone DM dock tracks the visual viewport itself. A second reveal
+  // here would pull the transcript back after each keyboard resize.
+  if (field.id === 'inline-writing-body' && field.closest('.dm-dock')) {
+    if (field.scrollHeight > field.clientHeight) {
+      if (field.selectionStart === field.value.length) field.scrollTop = field.scrollHeight;
+      else revealFieldCaret(field);
+    }
+    return;
+  }
   if (isNotebookChild(field)) {
     revealSelection(field, { viewport: win.visualViewport });
     return;
@@ -206,6 +215,8 @@ function trackKeyboard(win, doc) {
     if (typing && full - vv.height > KEYBOARD_MIN) root.style.setProperty('--keyboard', `${Math.round(full - vv.height)}px`);
     root.style.setProperty('--vv-height', `${Math.round(vv.height)}px`);
     root.style.setProperty('--vv-top', `${Math.round(vv.offsetTop)}px`);
+    // The keyboard can shorten the visual viewport without changing media queries.
+    root.toggleAttribute('data-short-viewport', vv.height < 360);
     if (typing && !widthChanged && vv.height < last) reduced = true;
     if (vv.height >= full) reduced = false;
     // Normal opening still reveals the card. Keyboard settling waits for a
@@ -686,6 +697,10 @@ export class ComposeBar {
     twin.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;overflow:hidden;height:0;max-height:none';
     twin.style.width = `${field.getBoundingClientRect().width}px`;
     twin.value = field.value;
-    return twin.scrollHeight;
+    const height = twin.scrollHeight;
+    // The sheet can fold into a narrower row without another measurement.
+    // Keep the old width out of the page until cssText resets it next time.
+    twin.style.display = 'none';
+    return height;
   }
 }

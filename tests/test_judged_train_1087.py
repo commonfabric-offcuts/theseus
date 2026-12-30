@@ -299,6 +299,7 @@ class CoreTrain1087(Freeze987):
         self.committed(self.freeze(first)); self.wait(first)
         before = self.sql('SELECT * FROM pipeline_facts')
         self.rejected(self.combine([first, second]), 'PIECE_NOT_APPROVED')
+        self.close_judged_window()
         self.wait(second)
         self.rejected(self.combine([first, second]), 'FREEZE_REQUIRED')
         self.committed(self.command('pipeline.stage_enter', {'stage_id': 'review', 'left_outcome': 'held'},

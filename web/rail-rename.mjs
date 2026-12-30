@@ -84,6 +84,14 @@ export function railRenameOverlay(host, row, titleSelector, form) {
   position();
   return {
     position,
+    retarget(next) {
+      size?.unobserve(row);
+      delete row.dataset.railRenaming;
+      row = next;
+      row.dataset.railRenaming = '';
+      size?.observe(row);
+      position();
+    },
     close() {
       size?.disconnect();
       delete row.dataset.railRenaming;

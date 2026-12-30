@@ -2,7 +2,7 @@ import { withReaderArchive } from './fixtures/reader_archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
-import { arrangeStacks, repaintStackReading, stackState, setLevel, levelOf, foldedClick, drawn, headClick, firstCoverReading, reveal } from '../web/reply-stacks.mjs';
+import { arrangeStacks, repaintStackReading, stackState, setLevel, levelOf, foldedClick, foldableClosedReply, drawn, headClick, firstCoverReading, reveal } from '../web/reply-stacks.mjs';
 const query = Element.prototype.querySelectorAll;
 Element.prototype.querySelectorAll = function(selector) {
   if (selector === '*') return [...this.descendants()];
@@ -406,6 +406,78 @@ test('716 landing on a loaded reply opens its Record and leaves cover history av
 });
 
 const waiting = (...readers) => ({ state: 'waiting', waiting_on: readers });
+
+for (const covered of [false, true]) {
+  test(`1757 an explicit fold retains a reply's row under a closed dossier (cover=${covered})`, () => {
+    const items = [message(1), message(2, 'm1', { acts: { folded: true } }),
+      message(3, 'm1', { acts: { folded: true }, question: waiting('reader') }),
+      message(4, 'm1', { acts: { folded: true }, yours: { note: true } }),
+      message(5, 'm1', { acts: { starred: true, folded: true } }), message(6, 'm1')];
+    if (covered) items[0].acts.cover = { stands: 'Survey in progress.' };
+    const fresh = new Set(['m2', 'm3', 'm4', 'm5', 'm6']);
+    let held;
+    const f = fixture(items, [], { heldReply: () => held }, { headerUnread: item => fresh.has(item.id) });
+    f.state.levels.set('m1', 'folded');
+    held = 'm2';
+    f.draw();
+    assert.equal(foldableClosedReply(f.list, 'm2'), true, 'a passive reading hold does not veto the gesture');
+    for (const id of ['m1', 'm3', 'm4', 'm5']) assert.equal(foldableClosedReply(f.list, id), false, id);
+    f.state.explicitReplyFolds.set('m2', {});
+    const section = f.state.sections.get('m1');
+    const rows = section.querySelector('.stack-replies');
+    const card = f.cards.get('m2');
+    const check = folded => {
+      assert.ok(rows.children.includes(card));
+      assert.equal(card.hidden, false);
+      assert.equal(drawn(f.list, 'm2'), true);
+      assert.equal(card.dataset.folded, String(folded));
+      for (const id of ['m3', 'm4', 'm5', 'm6']) assert.notEqual(f.cards.get(id).dataset.folded, 'true', id);
+      assert.equal(section.querySelector('.stack-toggle').getAttribute('aria-expanded'), 'false');
+    };
+    f.draw();
+    check(true);
+    assert.equal(foldableClosedReply(f.list, 'm2'), false);
+    fresh.clear();
+    f.draw();
+    check(true);
+    items[1].acts.folded = false;
+    f.draw();
+    check(false);
+  });
+}
+
+test('1761 folding the last active reply keeps its row ahead of older stars', () => {
+  const items = [message(1), message(2, 'm1', { acts: { starred: true, folded: true } }),
+    message(3, 'm1', { acts: { folded: true } }), message(4, 'm1')];
+  const f = fixture(items, [], {}, { headerUnread: item => item.id === 'm3' });
+  f.state.levels.set('m1', 'folded');
+  f.draw();
+  const rows = f.state.sections.get('m1').querySelector('.stack-replies');
+  const visibleIds = () => rows.children.filter(row => row.dataset.id && !row.hidden).map(row => row.dataset.id);
+  assert.deepEqual(visibleIds(), ['m3', 'm2', 'm4']);
+  f.state.explicitReplyFolds.set('m3', {});
+  f.draw();
+  assert.equal(f.cards.get('m3').dataset.folded, 'true');
+  assert.notEqual(f.cards.get('m2').dataset.folded, 'true');
+  assert.deepEqual(visibleIds(), ['m3', 'm2', 'm4']);
+});
+
+test('1757 an older peeked reply can fold in place under a closed Record', () => {
+  const items = [message(1, null, { acts: { cover: { stands: 'Survey in progress.' } } }),
+    message(2, 'm1', { acts: { folded: true } }), message(3, 'm1')];
+  const f = fixture(items, [], {}, { headerUnread: () => false });
+  f.state.levels.set('m1', 'folded');
+  f.state.peeked.add('m2');
+  f.draw();
+  assert.equal(foldableClosedReply(f.list, 'm2'), true);
+  f.state.explicitReplyFolds.set('m2', {});
+  f.state.peeked.delete('m2');
+  f.draw();
+  assert.equal(drawn(f.list, 'm2'), true);
+  assert.equal(f.cards.get('m2').dataset.folded, 'true');
+  const section = f.state.sections.get('m1');
+  assert.equal(section.querySelector('.stack-record-toggle').getAttribute('aria-expanded'), 'false');
+});
 
 for (const mode of ['feed', 'quiet', 'center']) for (const covered of [false, true]) {
   test(`1541 ${mode} folded replies, cover=${covered}, keep unread and waiting rows in order`, () => {
@@ -868,3 +940,144 @@ for (const center of [false, true]) for (const count of [1, 2]) {
     if (count === 2) check('m4', true);
   });
 }
+
+function closedAfterSend(count, { covered = false, extra = {}, on = {}, options = {} } = {}) {
+  const items = [message(1), message(2, 'm1', { author_id: 'reader' }), message(3, 'm2', { author_id: 'reader' })];
+  if (covered) items[0].acts.cover = { stands: 'Updates.' };
+  const fresh = new Set();
+  for (let seq = 4; seq < 4 + count; ++seq) {
+    fresh.add('m' + seq);
+    items.push(message(seq, 'm' + (seq - 1), extra[seq]));
+  }
+  const f = fixture(items, [...fresh], on, { headerUnread: item => fresh.has(item.id), ...options });
+  f.state.levels.set('m1', 'folded');
+  f.draw();
+  const section = f.state.sections.get('m1');
+  const rows = section.querySelector('.stack-replies');
+  const visible = () => rows.children.filter(node => !node.hidden && (node.dataset.id || node.classList.contains('stack-more-new')))
+    .map(node => node.dataset.id ?? node.textContent);
+  return { ...f, fresh, visible, more: () => section.querySelector('.stack-more-new') };
+}
+
+for (const covered of [false, true]) {
+  test(`2046 a fresh closed page keeps my last row and opens the first new reply (cover=${covered})`, () => {
+    const landed = [];
+    const f = closedAfterSend(4, { covered, on: { landReply: id => landed.push(id) } });
+    assert.equal(f.state.sentRows.size, 0, 'no visit receipt on reload');
+    for (let turn = 0; turn < 2; turn++) {
+      f.draw();
+      assert.deepEqual(f.visible(), ['m3', '··· 1 more new', 'm5', 'm6', 'm7']);
+      assert.equal(f.cards.get('m3').dataset.folded, 'true');
+      assert.equal(drawn(f.list, 'm4'), false, 'a hidden parent is not a navigation target');
+      for (const id of ['m5', 'm6', 'm7']) {
+        assert.equal(drawn(f.list, id), true);
+        assert.notEqual(f.cards.get(id).dataset.folded, 'true');
+      }
+      assert.equal(f.more().tagName, 'BUTTON');
+      f.more().onclick();
+      assert.equal(levelOf(f.state, 'm1'), 'open');
+      assert.equal(f.more(), null);
+      assert.equal(drawn(f.list, 'm4'), true);
+      assert.notEqual(f.cards.get('m3').dataset.folded, 'true');
+      setLevel(f.state, f.state.stacks[0], 'folded');
+    }
+    assert.deepEqual(landed, ['m4', 'm4']);
+  });
+}
+
+for (const withdrawn of [true, false]) {
+  test(`2046 a reply takes the sent row at the head only after my withdrawn Ask (withdrawn=${withdrawn})`, () => {
+    const position = { root_id: 'm1', at: { messages: 6, acts: 1 }, level: 'folded', level_revision: 1 };
+    const items = [message(2, 'm1', { author_id: 'reader', stack_position: position })];
+    if (withdrawn) items.unshift(message(1, null, { author_id: 'reader', intent: 'ask',
+      withdrawal: { note: 'Withdrawn' }, stack_position: position }));
+    const fresh = ['m3', 'm4', 'm5', 'm6'], landed = [];
+    for (let seq = 3; seq <= 6; seq++) items.push(message(seq, 'm2', { stack_position: position }));
+    const f = fixture(items, fresh, { landReply: id => landed.push(id) }, { headerUnread: item => fresh.includes(item.id) });
+    f.draw();
+    assert.equal(levelOf(f.state, 'm2'), 'folded');
+    if (withdrawn) assert.equal(f.cards.get('m1').hidden, true);
+    assert.equal(drawn(f.list, 'm2'), true);
+    assert.equal(f.cards.get('m2').dataset.folded === 'true', withdrawn);
+    const rows = f.state.sections.get('m2').querySelector('.stack-replies');
+    const more = rows.querySelector('.stack-more-new');
+    if (!withdrawn) {
+      assert.equal(more, null);
+      assert.equal(drawn(f.list, 'm3'), true);
+      return;
+    }
+    assert.deepEqual(rows.children.filter(node => !node.hidden).map(node => node.dataset.id ?? node.textContent),
+      ['··· 1 more new', 'm4', 'm5', 'm6']);
+    for (const id of fresh.slice(1)) assert.notEqual(f.cards.get(id).dataset.folded, 'true');
+    more.onclick();
+    assert.deepEqual(landed, ['m3']);
+    assert.equal(drawn(f.list, 'm3'), true);
+    assert.equal(f.cards.get('m1').hidden, true);
+  });
+}
+
+test('2046 automatic receipts for visible replies do not move the hidden reply into view', () => {
+  const f = closedAfterSend(4);
+  for (const id of ['m5', 'm6', 'm7']) {
+    f.fresh.delete(id);
+    f.draw();
+    assert.deepEqual(f.visible(), ['m3', '··· 1 more new', 'm5', 'm6', 'm7']);
+  }
+});
+
+test('2046 three or fewer new replies leave no more row, even after reading', () => {
+  for (const n of [1, 2, 3]) {
+    const f = closedAfterSend(n);
+    assert.deepEqual(f.visible(), ['m3', ...f.fresh]);
+    f.read();
+    f.fresh.clear();
+    setLevel(f.state, f.state.stacks[0], 'folded');
+    f.draw();
+    assert.equal(f.cards.get('m3').dataset.folded, 'true');
+    assert.equal(drawn(f.list, 'm3'), true);
+    assert.equal(f.more(), null);
+  }
+});
+
+test('2046 earlier new replies keep stars, notes and waiting questions outside the hidden count', () => {
+  const f = closedAfterSend(8, { extra: { 4: { acts: { starred: true } }, 5: { yours: { note: true } },
+    6: { question: waiting('reader') } } });
+  assert.deepEqual(f.visible(), ['m3', '··· 2 more new', 'm4', 'm5', 'm6', 'm9', 'm10', 'm11']);
+  for (const id of ['m4', 'm5', 'm6']) assert.notEqual(f.cards.get(id).dataset.folded, 'true');
+});
+
+test('2046 an arriving reply cannot file the sent row in the Record', () => {
+  const arrivals = new Set(['m7']);
+  const f = closedAfterSend(4, { options: { arrivals } });
+  assert.deepEqual(f.visible(), ['m3', '··· 1 more new', 'm5', 'm6', 'm7']);
+  assert.equal(f.cards.get('m3').dataset.folded, 'true');
+  assert.equal(f.state.arrivalFolds.get('m1').ids.has('m3'), false);
+});
+
+test('2046 the sparse count includes missing replies without counting later arrivals twice', () => {
+  const landed = [];
+  const snapshot = { sent_id: 'm3', count: 12, first_id: 'm4', through: 15 };
+  const items = [message(1), message(3, 'm1', { author_id: 'reader' }),
+    ...[4, 5, 13, 14, 15, 16].map(n => message(n, 'm1', { unread: true }))];
+  const f = fixture(items, [], { earlierReplies: () => ({ cursor: 14, newAfterSent: snapshot }),
+    landReply: id => landed.push(id) }, { headerUnread: item => item.unread });
+  f.state.levels.set('m1', 'folded');
+  f.draw();
+  const section = f.state.sections.get('m1');
+  const more = section.querySelector('.stack-more-new');
+  assert.equal(more.textContent, '··· 10 more new');
+  assert.deepEqual(items.filter(item => drawn(f.list, item.id)).map(item => item.id), ['m1', 'm3', 'm14', 'm15', 'm16']);
+  more.onclick();
+  assert.deepEqual(landed, ['m4']);
+});
+
+test('2046 a later reader send resets the boundary and ignores a prior sparse count', () => {
+  const f = closedAfterSend(5, { extra: { 7: { author_id: 'reader' } },
+    on: { earlierReplies: () => ({ cursor: 7, newAfterSent: { sent_id: 'm3', count: 20, first_id: 'm4', through: 6 } }) } });
+  f.fresh.delete('m7');
+  setLevel(f.state, f.state.stacks[0], 'folded');
+  f.draw();
+  assert.equal(f.cards.get('m7').dataset.folded, 'true');
+  assert.equal(f.more(), null);
+  assert.equal(drawn(f.list, 'm8'), true);
+});

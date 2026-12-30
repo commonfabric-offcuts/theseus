@@ -18,7 +18,7 @@ function environment(t) {
   return values;
 }
 
-async function mounted({ feed = true, outcome = false, asks = [], offline = false, opening = false,
+async function mounted({ feed = true, outcome = false, asks = [], step, offline = false, opening = false,
   viewer = 'reader', id = 'trail', pause, empty = false, writer = 'r' } = {}) {
   const doc = miniDocument(), host = doc.byId('feed'), make = doc.createElement;
   doc.createElement = tag => {
@@ -51,7 +51,7 @@ async function mounted({ feed = true, outcome = false, asks = [], offline = fals
       if (name === 'workspace_topics') return { items: [{ id: 'east', kind: 'topic', workspace_id: id, title: 'East ridge' }] };
       return { ...args, asks, heartbeat: { cadence: 'hand', can_change: true, writer_id: writer },
         pulse: empty ? null : { writer_id: 'r', written_ms: Date.now(), headline: 'Trail work', moves: [{ ...(outcome ? { topic_id: 'east' } : {}), root_id: 'map', words: 'Surveyed' }] },
-        course: [{ ...(outcome ? { topic_id: 'east' } : {}), title: 'Survey', next: 'Publish', root_id: 'map' }],
+        course: [{ ...(outcome ? { topic_id: 'east' } : {}), title: 'Survey', next: 'Publish', root_id: 'map', ...step }],
         activity: { start_ms: 0, end_ms: 86400000, buckets: Array(24).fill(0), dossier_births_ms: [] } };
     },
   });
@@ -122,6 +122,23 @@ test('topic Feed expands with topic-only Course, Log, worker and bounded open co
   assert.equal(doc.activeElement, host.querySelector('.wh-depth'));
   assert.ok(host.querySelector('.wh-moving'));
   assert.ok((await mounted()).host.querySelector('.wh-topic'));
+});
+
+for (const outcome of [false, true]) test(`Course in the ${outcome ? 'outcome' : 'topic'} keeps a formatted Ask inside one dossier link`, async t => {
+  environment(t);
+  const step = { source: 'wait', waits_on: outcome ? 'reader' : 'r',
+    next: 'Use [the map](https://example.test/map) for **visitors** or `raw_*_data`?' };
+  const { host, calls, toggle, opened } = await mounted({ outcome, step });
+  if (!outcome) await toggle();
+  const row = host.querySelector('.wh-step-wait');
+  assert.equal(row.tagName, 'A');
+  assert.equal(row.text, `Survey · waits on ${outcome ? 'you' : 'Lee'}: Use the map for visitors or raw_*_data?`);
+  assert.equal(row.querySelector('a'), null);
+  assert.match(row.href, outcome ? /topic=east.*message=map/ : /topic=trail.*message=map/);
+  row.onclick({ button: 0, preventDefault() {} });
+  assert.deepEqual(opened, [outcome ? { kind: 'topic', id: 'east', message: 'map' } : 'map']);
+  assert.deepEqual(calls, outcome ? ['outcome_pulse', 'workspace_topics', 'releases']
+    : ['topic_pulse', 'dock', 'topic_pulse', 'releases', 'dock']);
 });
 
 test('depth changes preserve the scroll position at paint even if replacing the focused card scrolls', async t => {
@@ -213,6 +230,22 @@ test('a superseded expansion cannot repaint the old host or remember an unseen c
   await turn();
   assert.equal(host.childElementCount, 0);
   assert.equal(values.size, 0);
+});
+
+test('a withheld outcome Ask keeps its topic link without fetching or linking the question', async t => {
+  environment(t);
+  const asks = [{ actor_id: 'reader', topic_id: 'east', message_id: 'private', root_id: 'q', withheld: true, by: 'r' }];
+  const { host, calls, opened } = await mounted({ outcome: true, asks });
+  const row = host.querySelector('.wh-wait');
+  assert.match(row.text, /Question unavailable/);
+  assert.match(row.text, /East ridge · asked by Lee/);
+  assert.equal(calls.includes('topic_messages'), false);
+  assert.equal(row.querySelector('.wh-ask'), null);
+  assert.equal(row.querySelector('.wh-open'), null);
+  const topic = row.querySelector('.wh-topic-link');
+  assert.equal(topic.href, '?topic=east');
+  topic.onclick({ button: 0, preventDefault() {} });
+  assert.deepEqual(opened, [{ kind: 'topic', id: 'east' }]);
 });
 
 test('One-Dossier and Feed share topic depth and keep questions in both cards', async t => {

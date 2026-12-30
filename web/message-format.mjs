@@ -1,7 +1,9 @@
 import { pairFeedFence } from './feed-fence-copy.mjs';
+import { refreshChatWords } from './chat-disclosure.mjs';
+import { onLayout } from './after-paint.mjs';
 import { detailParts, detailRanges, stripDetails } from './card-details.mjs';
 import { applyTextDisplayRules } from './text-display-rules.mjs';
-import { replyBasisPresentation, replyBasisMark } from './reply-basis.mjs';
+import { replyBasisPresentation, replyBasisMark, replyWords } from './reply-basis.mjs';
 // A message's words as they were written to be read: headings, lists and task
 // lists, tables (with a dash row, as an agent types them without one, or drawn
 // in box lines), quotes holding blocks, code and rules, with bold, italics,
@@ -16,7 +18,7 @@ import { replyBasisPresentation, replyBasisMark } from './reply-basis.mjs';
 // (sourcePosition). Reading is linear in the message's length: each pass
 // moves forward, and every search for where a mark or code closes remembers
 // where it stopped.
-import { addressAt, addressStarts, bareIds, lastWords, linkNode, wordNodes, writtenLink } from './links.mjs';
+import { addressAt, addressStarts, bareIds, lastWords, cardLinkNode, linkNode, wordNodes, writtenLink } from './links.mjs';
 import { deferFencePaint, fenceCopyButton, placeLinkedCopy, wireInlineCode } from './fence-copy.mjs';
 import { fenceEnd, fenceOpen } from './fences.mjs';
 import { charAt, charBefore, isEscapable, isPunctuation, isSpace } from './characters.mjs';
@@ -79,6 +81,16 @@ class Mapped {
   // Where the boundary before character k falls in the message.
   at(k) { return k <= 0 ? this.left : this.pos(Math.min(k, this.text.length) - 1) + 1; }
   end() { return this.at(this.text.length); }
+
+  // The first character at or beyond a position in the original message.
+  indexAt(position) {
+    let lo = 0, hi = this.text.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.pos(mid) < position) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  }
 
   slice(a, b = this.text.length) {
     a = Math.max(0, Math.min(a, this.text.length)); b = Math.max(a, Math.min(b, this.text.length));
@@ -719,6 +731,13 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   return spans;
 }
 
+// Automatically named destinations in prose, excluding code and the words
+// and destinations of links the author explicitly named.
+export function automaticLinks(text, { partial = false } = {}) {
+  return readInlineSpans(Mapped.of(text), { partial })
+    .filter(span => span?.link && !span.inner).map(span => span.link);
+}
+
 // A literal excerpt (for example the original message above a reply)
 // keeps its marks. Only link IDs that the formatted card would read.
 export function proseIdOffsets(text, { partial = false } = {}) {
@@ -788,10 +807,13 @@ function readLine(m, { doc = globalThis.document, partial = false, meter, spans 
     if (kind === 'code') { const node = element('code', 'md-code', start, end); node.append(textNode(codeWords(inner))); return node; }
     if (kind in TAGS) { const node = element(TAGS[kind], '', start, end); for (const child of words(inner)) node.append(child); return node; }
     if (!inner) return renderLink(doc, text.slice(start, end), link, (node, previous) => {
-      if (node.nodeType === 3) return placed(node, { words: m.slice(start, end), bareId: link.bare });
       // A card can acquire a heading offset between drawing and resolution.
-      const current = SOURCE.get(previous)?.words;
-      return placed(node, { start: current?.left ?? m.at(start), end: current?.end() ?? m.at(end), link: true,
+      const old = SOURCE.get(previous);
+      if (node.nodeType === 3) {
+        const words = old?.link ? new Mapped(node.data, [[0, old.start]], old.start) : m.slice(start, end);
+        return placed(node, { words, bareId: link.bare });
+      }
+      return placed(node, { start: old?.words?.left ?? old?.start ?? m.at(start), end: old?.words?.end() ?? old?.end ?? m.at(end), link: true,
         ...(link.href && link.route?.kind !== 'topic' && { splitLink: link }) });
     });
     // A [named](link) shows other words than the message's, so it is quoted
@@ -861,20 +883,97 @@ export function inlineLinkNodes(input, { limit, ...options }) {
   return nodes;
 }
 
-// The reply classifier needs the authored words with paired emphasis removed.
-// Leave other markup, including the literal contents of code spans, intact.
-export function withoutInlineEmphasis(text) {
-  if (!/[*_]/u.test(text)) return text;
+// Code displays each newline as one space. Preserve all other whitespace
+// and literal @names there before a caller processes individual prose lines.
+function joinInlineCodeLines(text) {
+  if (!text.includes('\n') || !text.includes('`')) return text;
   const source = Mapped.of(text);
-  if (!/^ {0,3}(?:`{3}|~{3})/m.test(text)) return stripInlineMarks(source, true);
+  const chars = source.text.split('');
+  for (const span of readInlineSpans(source)) if (span?.kind === 'code') {
+    for (let i = span.start; i < span.end; i++) if (chars[i] === '\n') chars[i] = ' ';
+  }
+  return chars.join('');
+}
+
+// Use the same complete source block for the card's emphasis and its
+// decision to omit a redundant choice heading. Offsets include reply context.
+const leadingAddresses = /^\s*(?:@[\p{L}\p{N}_.-]+[,:]?(?:\s+|$))+/u;
+export function matchingAskBlock(ask, row) {
+  if (!row?.text || !ask?.body) return null;
+  const body = replyWords(ask.body, ask.reply_basis, ask.author_kind === 'agent' && Boolean(ask.reply_to));
+  const offset = ask.body.length - body.length;
+  const range = block => ({ start: offset + block.start, end: offset + block.end });
+  const prompt = row.text.trim();
+  const partial = ask.preview === true;
+  if (!partial && body.trim() === prompt) return { start: offset, end: ask.body.length };
+  // Never discard a destination only the heading supplies, even when
+  // the label matches the body's words.
+  const question = withoutInlineEmphasis(prompt);
+  const matches = words => withoutInlineEmphasis(words) === question ||
+    words.includes('](') && withoutInlineEmphasis(words, { linkLabels: true }) === question;
+  // aim_next.cli._ask_wait_text joins adjacent lines, even a heading
+  // and its details. Only the first block needs emphasis in that case.
+  const lines = [];
+  let first, from, to, end = 0;
+  const finishParagraph = () => {
+    let match = null;
+    if (lines.length && matches(lines.join(' '))) {
+      match = first.kind === 'heading' ? range(first)
+        : { start: offset + first.words.at(from), end: offset + first.words.at(to) };
+    }
+    lines.length = 0;
+    return match;
+  };
+  for (const block of parseBlocks(body, { partial })) {
+    if (block.kind !== 'paragraph' && block.kind !== 'heading') continue;
+    if (!/^\r?\n$/.test(body.slice(end, block.start))) {
+      const match = finishParagraph();
+      if (match) return match;
+    }
+    // The last line can be cut even when the visible prefix matches.
+    if (partial && block.end === body.length) return null;
+    end = block.end;
+    const raw = body.slice(block.start, end).trim();
+    if (matches(block.words.text.trim()) || block.kind === 'heading' && matches(raw)) return range(block);
+    // An address-only line splits CLI paragraphs inside one Markdown
+    // paragraph. Save the bounds in the same CRLF-normalized words that
+    // we draw. Joining a code newline replaces one character with one space.
+    let at = 0;
+    const source = block.kind === 'heading' ? raw : block.words.text;
+    for (const line of joinInlineCodeLines(source).split('\n')) {
+      const trimmed = line.trimEnd();
+      const words = trimmed.trimStart().replace(leadingAddresses, '');
+      if (words && !words.startsWith('>')) {
+        if (!lines.length) {
+          first = block;
+          from = at + trimmed.length - words.length;
+        }
+        if (block === first) to = at + trimmed.length;
+        lines.push(words);
+      } else {
+        const match = finishParagraph();
+        if (match) return match;
+      }
+      at += line.length + 1;
+    }
+  }
+  return finishParagraph();
+}
+
+// The reply classifier keeps links verbatim. A card's accessible question
+// can use the labels of accepted links. Code stays literal in either case.
+export function withoutInlineEmphasis(text, { linkLabels = false } = {}) {
+  if (!/[*_]/u.test(text) && !(linkLabels && text?.includes(']('))) return text;
+  const source = Mapped.of(text);
+  if (!/^ {0,3}(?:`{3}|~{3})/m.test(text)) return stripInlineMarks(source, true, linkLabels);
   // Tilde fences may contain literal emphasis delimiters. Leave the entire
   // fenced region intact so the title and its Copy control agree.
   let at = 0, result = '';
   for (const block of parseBlocks(source.text)) if (block.fenced) {
-    result += stripInlineMarks(source.slice(at, block.start), true) + source.text.slice(block.start, block.end);
+    result += stripInlineMarks(source.slice(at, block.start), true, linkLabels) + source.text.slice(block.start, block.end);
     at = block.end;
   }
-  return result + stripInlineMarks(source.slice(at), true);
+  return result + stripInlineMarks(source.slice(at), true, linkLabels);
 }
 
 // Drop paired delimiters, never the literal marks inside code or bare URLs.
@@ -883,16 +982,51 @@ export function inlineWords(input) {
   return stripInlineMarks(input instanceof Mapped ? input : Mapped.of(String(input ?? '')), false);
 }
 
-function stripInlineMarks(source, emphasisOnly) {
+function inlineMarks(source, spans, emphasisOnly, linkLabels = false) {
   const marks = new Uint8Array(source.text.length);
-  for (const span of readInlineSpans(source, { labelsOnly: !emphasisOnly })) {
-    if (!span || (emphasisOnly && span.kind !== 'em' && span.kind !== 'strong')) continue;
+  for (const span of spans) {
+    if (!span || (emphasisOnly && span.kind !== 'em' && span.kind !== 'strong' && !(linkLabels && span.inner && span.link?.href))) continue;
     if (span.kind === 'escape') marks[span.start] = 1;
     if (!span.inner) continue;
     marks.fill(1, span.start, span.inner[0]);
     marks.fill(1, span.inner[1], span.end);
   }
+  return marks;
+}
+
+function stripInlineMarks(source, emphasisOnly, linkLabels = false) {
+  const marks = inlineMarks(source, readInlineSpans(source, { labelsOnly: !emphasisOnly }), emphasisOnly, linkLabels);
   return source.text.split('').filter((_, index) => !marks[index]).join('');
+}
+
+// Map a phrase in inlineWords (trimmed, with whitespace folded) back to
+// the Markdown. Keep surrounding marks and take fully selected pairs with
+// their contents, including a marked first or last word of the phrase.
+export function inlineWordRange(text, from, to) {
+  const source = Mapped.of(text);
+  const spans = readInlineSpans(source, { labelsOnly: true });
+  const marks = inlineMarks(source, spans, false);
+  let start, end, length = 0, space = false;
+  for (let i = 0; i < source.text.length; i++) {
+    if (marks[i]) continue;
+    if (/\s/u.test(source.text[i])) {
+      space = length > 0;
+      continue;
+    }
+    if (space) length++;
+    space = false;
+    if (length === from) start = i;
+    if (++length === to) { end = i + 1; break; }
+  }
+  if (start === undefined || end === undefined) return null;
+  for (let i = end - 1; i >= 0; i--) {
+    const span = spans[i];
+    if (span?.kind === 'escape' && start === i + 1) start = i;
+    if (!span?.inner || span.inner[0] < start || span.inner[1] > end) continue;
+    start = Math.min(start, span.start);
+    end = Math.max(end, span.end);
+  }
+  return [source.at(start), source.at(end)];
 }
 
 export function firstSentenceEnd(text) {
@@ -1025,21 +1159,41 @@ function el(doc, tag, className, children = [], span = null) {
 // phone, which hides scrollbars, shows that a table goes on. It is repainted
 // when the box scrolls and when it or what it holds changes size.
 let sizes = null;
+const firstEdges = new WeakSet();
 export function paintEdges(box) {
+  measureEdges(box)();
+}
+function measureEdges(box) {
   const more = box.scrollWidth - box.clientWidth;
-  box.classList.toggle('md-more-left', more > 1 && box.scrollLeft > 1);
-  box.classList.toggle('md-more-right', more > 1 && box.scrollLeft < more - 1);
+  const left = box.scrollLeft;
+  return () => {
+    box.classList.toggle('md-more-left', more > 1 && left > 1);
+    box.classList.toggle('md-more-right', more > 1 && left < more - 1);
+  };
 }
 function edgeFades(box, held) {
   box.addEventListener('scroll', () => paintEdges(box), { passive: true });
   if (typeof globalThis.ResizeObserver !== 'function') return;
   sizes ??= new globalThis.ResizeObserver(entries => {
+    const boxes = new Set();
     for (const { target } of entries) {
       if (!target.isConnected) { sizes.unobserve(target); continue; }
-      paintEdges(target.classList.contains('md-scrolls') ? target : target.parentNode);
+      const wrap = target.classList.contains('md-scrolls') ? target : target.parentNode;
+      if (!firstEdges.has(wrap)) boxes.add(wrap);
     }
+    for (const paint of Array.from(boxes, measureEdges)) paint();
   });
   box.classList.add('md-scrolls');
+  // Read new tables alongside Copy and card clips, before other observers
+  // write their styles. The persistent observer owns subsequent resizes.
+  const win = box.ownerDocument?.defaultView;
+  if (win?.requestAnimationFrame) {
+    firstEdges.add(box);
+    onLayout(win, () => {
+      const paint = box.isConnected && measureEdges(box);
+      return () => { firstEdges.delete(box); if (paint) paint(); };
+    });
+  }
   sizes.observe(box);
   if (held) sizes.observe(held);
 }
@@ -1057,7 +1211,8 @@ function sentencePart(node, block) {
 // as a block, but for a table, which needs its own elements. cut: the block
 // ends an excerpt, so its last words may be cut.
 function blockNode(block, doc, cut, meter, copyFences = false, html = false, linkLabelRanges = false) {
-  const inline = (words, last = cut) => inlineNodes(words, { doc, partial: last, meter, linkLabelRanges });
+  const renderLink = copyFences === 'feed' ? cardLinkNode : linkNode;
+  const inline = (words, last = cut) => inlineNodes(words, { doc, partial: last, meter, linkLabelRanges, renderLink });
   const span = { start: block.start, end: block.end };
   if (block.kind === 'heading') return el(doc, 'span', `md-block md-heading md-h${Math.min(block.level, 4)}`, inline(block.words), span);
   if (block.kind === 'rule') return el(doc, 'span', 'md-block md-rule', [], span);
@@ -1103,8 +1258,26 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
       return row;
     }), span);
   }
-  if (block.kind === 'table') return tableNode(block, doc, meter, true, linkLabelRanges);
-  return sentencePart(el(doc, 'span', 'md-block md-p', inline(block.words), span), block);
+  if (block.kind === 'table') return tableNode(block, doc, meter, true, linkLabelRanges, renderLink);
+  let children;
+  if (block.askQuestion) {
+    // Split the mapped source before formatting so links and code keep
+    // their original offsets. The address stays at normal body weight.
+    // Display rules can split the paragraph into several mapped sentences.
+    // Intersect the source range with this fragment before reading its links.
+    const { start, end } = block.askQuestion;
+    const to = end < block.end ? block.words.indexAt(end) : block.words.text.length;
+    // An @name on a continuation belongs to the question.
+    const address = start === block.start ? leadingAddresses.exec(block.words.text)?.[0].length ?? 0 : 0;
+    const prefix = Math.min(to, start > block.start ? block.words.indexAt(start) : address);
+    const question = block.words.slice(prefix, to);
+    children = prefix ? inline(block.words.slice(0, prefix), false) : [];
+    const words = inline(question, cut && to === block.words.text.length);
+    if (words.length === 1 && words[0].tagName === 'STRONG') children.push(words[0]);
+    else if (words.length) children.push(el(doc, 'strong', 'ask-body-question', words, { start: question.left, end: question.end() }));
+    if (to < block.words.text.length) children.push(...inline(block.words.slice(to)));
+  } else children = inline(block.words);
+  return sentencePart(el(doc, 'span', 'md-block md-p', children, span), block);
 }
 
 export function tableSourceSpan(node) { return SOURCE.get(node); }
@@ -1123,13 +1296,13 @@ export function replaceListMarker(doc, marker, glyph) {
 // A row draws the cells it was written with, and a row with fewer than the
 // widest one cell more, empty, across the rest: what a table draws grows with
 // what was written, never with its rows times its columns.
-function tableNode(block, doc, meter, scrolling = true, linkLabelRanges = false) {
+function tableNode(block, doc, meter, scrolling = true, linkLabelRanges = false, renderLink = linkNode) {
   const width = block.rows.reduce((most, row) => Math.max(most, row.cells.length), block.head.cells.length);
   const cell = (tag, line, n) => {
     const words = line.cells[n];
     // Each cell's words keep their width up to a measure, so a wide table scrolls rather than crushing to a word a line.
     const cellSpan = words ? { start: words.left, end: words.end() } : { start: line.end, end: line.end };
-    const node = el(doc, tag, '', [el(doc, 'span', 'md-cell', words ? inlineNodes(words, { doc, meter, linkLabelRanges }) : [], cellSpan)], cellSpan);
+    const node = el(doc, tag, '', [el(doc, 'span', 'md-cell', words ? inlineNodes(words, { doc, meter, linkLabelRanges, renderLink }) : [], cellSpan)], cellSpan);
     if (block.aligns[n]) node.style.textAlign = block.aligns[n];
     return node;
   };
@@ -1214,12 +1387,16 @@ function basisMark(presentation, doc) {
   decorate(mark); return mark;
 }
 
-export function formatNodes(text, { doc = globalThis.document, partial = false, meter, copyFences = false, displayRules = [], interactiveHTML: html = false, replyBasis, agentReply = false, linkLabelRanges = false } = {}) {
+export function formatNodes(text, { doc = globalThis.document, partial = false, meter, copyFences = false, displayRules = [], interactiveHTML: html = false, replyBasis, agentReply = false, linkLabelRanges = false, askBlock } = {}) {
   const basis = replyBasisPresentation(text, { replyBasis, agentReply });
   const parsed = basis?.headingEnd ? blocksOf(Mapped.of(String(text)).slice(basis.headingEnd), partial, 0, meter) : parseBlocks(text, { partial, meter });
   const blocks = displayBlocks(parsed, displayRules, { partial, meter });
   if (!blocks.length) return wordNodes(String(text ?? ''), { doc, partial });
-  const nodes = blocks.map((block, n) => blockNode(block, doc, partial && n === blocks.length - 1, meter, copyFences, html ? { source: String(text ?? '') } : false, linkLabelRanges));
+  const nodes = blocks.map((block, n) => {
+    if (askBlock && block.kind === 'paragraph' && block.start < askBlock.end && block.end > askBlock.start)
+      block = { ...block, askQuestion: askBlock };
+    return blockNode(block, doc, partial && n === blocks.length - 1, meter, copyFences, html ? { source: String(text ?? '') } : false, linkLabelRanges);
+  });
   return basis ? [basisMark(basis, doc), ...nodes] : nodes;
 }
 
@@ -1256,19 +1433,11 @@ function designWords(doc, ranges) {
         part.left = words.pos(from);
         parts.push(placed(doc.createTextNode(part.text), { words: part }));
       };
-      const indexAt = position => {
-        let lo = 0, hi = words.text.length;
-        while (lo < hi) {
-          const mid = (lo + hi) >> 1;
-          if (words.pos(mid) < position) lo = mid + 1; else hi = mid;
-        }
-        return lo;
-      };
       let from = 0;
       for (let i = first(words.pos(0)); i < ranges.length && ranges[i][0] < words.end(); i++) {
         const [start, end] = ranges[i];
-        keep(from, indexAt(start));
-        from = indexAt(end);
+        keep(from, words.indexAt(start));
+        from = words.indexAt(end);
       }
       keep(from, words.text.length);
       return parts;
@@ -1485,12 +1654,52 @@ export function placeInlineReplyMarker(preview, marker) {
   if (line.firstChild !== marker) line.prepend(marker);
 }
 
+// Separate a card's plain title only where the first line already ends in
+// literal text. Never cut across a link, emphasis or another Markdown span.
+// Keep the body's mapped text and inline nodes at their original offsets.
+function separateCardTitle(doc, nodes, text) {
+  const first = nodes[0], span = SOURCE.get(first);
+  const newline = text.indexOf('\n');
+  if (newline <= 0 || span?.start !== 0 || !first.classList?.contains('md-p')) return false;
+  const end = text[newline - 1] === '\r' ? newline - 1 : newline;
+  if (!end || span.end < end) return false;
+  if (span.end === end) return true;
+  const [lead, ...tail] = first.childNodes;
+  const words = SOURCE.get(lead)?.words;
+  if (!words || words.text.indexOf('\n') !== end || words.text.slice(0, end) !== text.slice(0, end)) return false;
+  if (words.text.length > end + 1) tail.unshift(sliceFormattedText(doc, lead, end + 1));
+  nodes.splice(0, 1,
+    el(doc, 'span', 'md-block md-p', [sliceFormattedText(doc, lead, 0, end)], {start: 0, end}),
+    el(doc, 'span', 'md-block md-p', tail, {start: newline + 1, end: span.end}));
+  return true;
+}
+
+// Inline Chat paragraphs need a selectable space. Map its two edges to
+// the original break so a quote still points into the authored words.
+export function spaceChatParagraphs(host, active) {
+  let previous;
+  for (const node of Array.from(host.childNodes)) {
+    const span = SOURCE.get(node);
+    if (!active) {
+      if (span?.chatGap) node.remove();
+      continue;
+    }
+    const paragraph = node.classList?.contains('md-p') && span;
+    if (previous && paragraph && previous.end < span.start) {
+      node.before(placed(host.ownerDocument.createTextNode(' '),
+        { start: previous.end, end: span.start, chatGap: true }));
+    }
+    previous = paragraph;
+  }
+}
+
 export function formatWords(host, text, options = {}) {
   if (deferFencePaint(host, () => formatWords(host, text, options))) return host;
   // The card's leading context button is outside the message's source words.
   const marker = host.classList.contains('message-preview') && host.querySelector?.('.reply-echo-marker');
   const doc = host.ownerDocument ?? globalThis.document;
   const nodes = formatNodes(text, { doc, ...options });
+  if (options.cardTitleLine) host.classList.toggle('deck-title-line', separateCardTitle(doc, nodes, text));
   // A textarea preserves literal blank lines. Use those same breaks for a
   // message's unformatted own paragraphs, retaining their source offsets.
   const plainFlow = options.editablePlain === true && !options.displayRules?.length && nodes.length > 0 &&
@@ -1502,7 +1711,24 @@ export function formatWords(host, text, options = {}) {
     return node.textContent === text.slice(start, end);
   });
   host.classList.toggle('edit-plain-flow', plainFlow);
-  host.replaceChildren(...(plainFlow ? [literalTextAt(doc, text, 0)] : nodes));
+  const keepParagraphBreaks = options.preservePlainBreaks === true;
+  if (keepParagraphBreaks) {
+    // The two block lines already provide the first newline. Give the
+    // remaining blank rows their written height without flattening paragraphs.
+    for (let index = 1; index < nodes.length; index++) {
+      const previous = nodes[index - 1], next = nodes[index];
+      if (!previous.classList?.contains('md-p') || !next.classList?.contains('md-p')) continue;
+      const between = text.slice(SOURCE.get(previous).end, SOURCE.get(next).start);
+      const blankRows = between.split('\n').length - 2;
+      if (blankRows > 0 && !between.trim()) next.style.setProperty('margin-block-start', `${blankRows}lh`);
+    }
+  }
+  const chat = host.parentElement?.dataset?.chatBubble && host.classList.contains('message-preview');
+  host.replaceChildren(...(plainFlow && !chat ? [literalTextAt(doc, text, 0)] : nodes));
+  if (chat) {
+    spaceChatParagraphs(host, true);
+    refreshChatWords(host);
+  }
   if (options.copyFences) wireCodeWords(host, { doc, editable: options.editableCode ?? options.editablePlain, external: options.copyFences === 'feed' });
   if (options.broadcastWords) paintBroadcastWords(host, text, doc);
   if (marker) placeInlineReplyMarker(host, marker);
@@ -1526,15 +1752,15 @@ const MESSAGE_DRAWINGS = new WeakMap();
 // a held fence press still defers their redraw.
 const DISPLAY_RULES = new WeakMap();
 export const hasTextDisplayRules = host => Boolean(DISPLAY_RULES.get(host)?.length);
-// Copy a selected ID from its source span, including a partial selection
-// of the displayed name. Leave unrelated native selections alone.
-export function needsSourceCopy(host, range) {
-  if (hasTextDisplayRules(host)) return true;
-  for (const link of host.querySelectorAll?.('a[data-bare-id]') ?? []) {
+// Any part of an automatically substituted name stands for its whole
+// source. Leave authored links and unrelated native selections alone.
+export function selectsSourceLabel(host, range) {
+  for (const link of host.querySelectorAll?.('[data-source-label]') ?? []) {
     if (range.intersectsNode(link)) return true;
   }
   return false;
 }
+export const needsSourceCopy = (host, range) => hasTextDisplayRules(host) || selectsSourceLabel(host, range);
 export const drawnDisplayRules = host => DISPLAY_RULES.get(host) ?? [];
 // Redraw an opted-in message only, retaining its exact revision, strike and
 // excerpt options. No fetch, read mark or writing lifecycle is involved.
@@ -1569,24 +1795,28 @@ export function literalTextAt(doc, text, offset) {
   return placed(doc.createTextNode(text), { words: new Mapped(text, [[0, offset]], offset) });
 }
 
-// Literal labels keep their marks and links. Compact Ask titles can show
-// inline code. Notebook display titles can also show a complete fence.
+// Literal labels keep their marks and links by default. Ask titles opt into
+// inline code and, on message cards, explicitly named links.
 export function literalWords(host, text, revision, {
   doc = host.ownerDocument ?? globalThis.document, fences = false, copyCode = false, inlineCode = copyCode, partial = false,
-  showFenceMarkers = true,
+  showFenceMarkers = true, namedLinks = false,
 } = {}) {
   const source = String(text), words = Mapped.of(source);
   const literal=(from,to)=>placed(doc.createTextNode(words.text.slice(from,to)),{words:words.slice(from,to)});
   const nodes=[];
-  if (fences || inlineCode && (words.text.includes('`') || copyCode && words.text.includes('~~~'))) {
+  const showCode = fences || inlineCode && (words.text.includes('`') || copyCode && words.text.includes('~~~'));
+  if (showCode || namedLinks && words.text.includes('](')) {
     const blocks = fences || /^ {0,3}(?:`{3}|~{3})/m.test(words.text) ? parseBlocks(words.text, { partial }) : [];
     if (fences && blocks.length === 1 && blocks[0].fenced && blocks[0].complete && fenceOpen(words.text)?.end >= 0) {
       nodes.push(blockNode(blocks[0],doc,false,undefined,false,false));
     } else {
       let at = 0;
-      const drawCode = (from, to) => {
+      const drawInline = (from, to) => {
         for (const span of readInlineSpans(words.slice(from, to))) {
-          if (span?.kind !== 'code' || from + span.start < at) continue;
+          // Only explicitly named destinations use the link renderer here.
+          // A bare ID must never initiate a lookup from a choice label.
+          if (!span || from + span.start < at) continue;
+          if (!(showCode && span.kind === 'code') && !(namedLinks && span.inner && span.link?.href)) continue;
           const start = from + span.start, end = from + span.end;
           if (start > at) nodes.push(literal(at, start));
           nodes.push(...inlineNodes(words.slice(start, end), { doc }));
@@ -1597,7 +1827,7 @@ export function literalWords(host, text, revision, {
       // open or close a code span in the prose on either side.
       let from = 0;
       if (!fences) for (const block of blocks) if (block.fenced) {
-        drawCode(from, block.start);
+        drawInline(from, block.start);
         if (copyCode && block.words.text) {
           if (at < block.start) nodes.push(literal(at, block.start));
           nodes.push(askFence(doc, words, block, showFenceMarkers));
@@ -1605,7 +1835,7 @@ export function literalWords(host, text, revision, {
         }
         from = block.end;
       }
-      drawCode(from, words.text.length);
+      drawInline(from, words.text.length);
       if (at < words.text.length || !nodes.length) nodes.push(literal(at, words.text.length));
     }
     if(fences) host.classList.add('formatted');

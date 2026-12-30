@@ -70,16 +70,12 @@ release, and a repaint held for a press (`press-hold.mjs`) runs at that
 release, so a press on either while the page read something was lost there
 (item 635).
 
-Beside the star, an archive glyph with a number is Move below More for the
-message's whole dossier (item 378): the same act as the card's ⋯ Move below
-More (`StackFeed.setAside`), and the number is how many messages move below
-More with it, the message itself included. The act moves the whole dossier,
-which the page draws as one stack whether or not it has loaded its first
-message (item 550), with any older message of it More messages showed where
-its button was as a card of its own, so the count is of every stack the page
-draws of the dossier ("Move below More: 3
-messages" by name and as its tooltip). Once the dossier is below More it shows
-pressed and brings it back ("Bring back above More: 3 messages"), as ⋯ does.
+The archive glyph beside the star moves the message's whole dossier (item 378),
+as does the dossier's ⋯ menu. The button says "Archive dossier" without a count.
+Below More the button is pressed and brings the dossier back. The label uses
+the visible member count Core already read when available ("Bring back: 3
+messages"), and otherwise says "Bring back dossier". Only messages the
+current reader can see count toward the total.
 The Reader stays open on the message and the focus stays on the button; the
 page behind it changes as after ⋯'s item, and ⌘Z on the page puts it back. It
 shows for a message the page's stacks hold whose dossier Core placed, and
@@ -182,7 +178,10 @@ A press or Tab into the field makes it the composer:
   written, the field says it too ("Reply to build-master in the conversation…").
 - **The save status** sits beside the chip: Saved, or what is wrong. The chip
   is as wide as its words, short of the room "Saved to Theseus" needs, and
-  never moves as the status changes. While an image uploads, Send or
+  never moves as the status changes. Long notices have their own line below
+  the controls. Once Theseus has a safe copy, recovery-copy cleanup retries
+  quietly in the background and on reconnection. Draft and file warnings
+  still give the reader a way to check recovery. While an image uploads, Send or
   Cmd-Return shows “Sending…” and sends the reply once all selected images
   are ready. Editing the reply, changing the selection, switching to a note,
   stepping to another message or closing the Reader cancels that send. An image

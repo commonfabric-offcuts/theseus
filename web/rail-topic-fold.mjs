@@ -1,6 +1,6 @@
 // The outline's topic fold (item 828): seven visible rows chosen so nothing
 // needing the reader folds, followed by an explicit "＋ N more topics" /
-// "− Show fewer" button remembered per outcome on this device.
+// "− Show fewer" button remembered per outcome in this tab.
 import { revealTopicGroup, topicFoldIndex } from './topic-navigation.mjs';
 
 export const TOPICS_AT_REST = 7;
