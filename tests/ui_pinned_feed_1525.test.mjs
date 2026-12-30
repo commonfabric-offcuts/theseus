@@ -31,6 +31,36 @@ async function panel(t, kind = 'message') {
 }
 const message = { id: 'a', author_id: 'writer', seq: 1, revision: 1, body: 'Port plan', attachments: [{ id: 'map' }] };
 
+test('2118 the live message copy follows a Chat bubble, preserving selection, links and Cards', async t => {
+  const { row, draw, painted, pins } = await panel(t);
+  const jumps = [];
+  pins.openMessage = (id, card, current) => jumps.push([id, current()]);
+  draw(message);
+  const { card } = painted[0];
+  const click = (target = card, extra = {}) => card.onclick({ target, ...extra });
+  click();
+  pins.isChatBubble = item => item === message;
+  click(card, { metaKey: true });
+  const link = card.ownerDocument.createElement('a'), button = card.ownerDocument.createElement('button');
+  card.append(link, button);
+  click(link);
+  click(button);
+  card.ownerDocument.getSelection = () => ({ isCollapsed: false });
+  click();
+  assert.deepEqual(jumps, []);
+  card.ownerDocument.getSelection = () => ({ isCollapsed: true });
+  click();
+  click();
+  // A change of view can reuse the same DOM copy without a revision bump.
+  draw({ ...message, stack_position: { view: 'cards' } });
+  assert.equal(painted.length, 1);
+  click();
+  draw(message);
+  pins.close(row);
+  click();
+  assert.deepEqual(jumps, [['a', true], ['a', true]]);
+});
+
 test('pins share the feed painter without taking the feed entry or repainting unchanged pictures', async t => {
   const { row, draw, painted, dropped, pins } = await panel(t);
   draw(message);
