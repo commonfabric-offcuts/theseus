@@ -631,6 +631,35 @@ def _executable(value):
         raise RouteUnavailable("invalid_executable") from error
 
 
+def _check_fields(wake):
+    from .checks_watch import CONCLUSIONS, MAX_ACTIVE, RESULT_FIELDS, valid_identity
+
+    fields = set()
+    primary = wake["kind"] == "checks"
+    extra = wake.get("additional_checks", [])
+    if "additional_checks" in wake:
+        if (type(extra) is not list or not 1 <= len(extra) <= MAX_ACTIVE - int(primary)
+                or any(type(row) is not dict or set(row) != set(RESULT_FIELDS) for row in extra)):
+            raise RouteUnavailable("invalid_claim")
+        fields.add("additional_checks")
+    if primary:
+        if wake.get("item") is not None:
+            raise RouteUnavailable("invalid_claim")
+        fields.update(RESULT_FIELDS)
+        if not extra and "run_attempt" not in wake:
+            # Older single-result claims predate the attempt in the notice.
+            fields.remove("run_attempt")
+    seen = set()
+    for check in ([wake] if primary else []) + extra:
+        attempt = check.get("run_attempt", 1)
+        if (not valid_identity(check.get("run_id"), check.get("head"))
+                or check["run_id"] in seen or check.get("conclusion") not in CONCLUSIONS
+                or type(attempt) is not int or not 1 <= attempt < 2**31):
+            raise RouteUnavailable("invalid_claim")
+        seen.add(check["run_id"])
+    return fields
+
+
 def _claim(value):
     # Core's claims also carry handed_seq, which only a hosted route reads.
     if not isinstance(value, dict) or set(value) - {"handed_seq", "queue_item", "builder_wake"} != CLAIM_FIELDS:
@@ -640,12 +669,8 @@ def _claim(value):
     if "builder_wake" in value:
         wake = value["builder_wake"]
         fields = {"kind", "item", "topic", "release", "with_deliveries"}
-        if type(wake) is dict and wake.get("kind") == "checks":
-            from .checks_watch import CONCLUSIONS, valid_identity
-            if (not valid_identity(wake.get("run_id"), wake.get("head"))
-                    or wake.get("conclusion") not in CONCLUSIONS or wake.get("item") is not None):
-                raise RouteUnavailable("invalid_claim")
-            fields.update(("run_id", "head", "conclusion"))
+        if type(wake) is dict and wake.get("kind") in ("checks", "restart"):
+            fields.update(_check_fields(wake))
         if type(wake) is dict and wake.get("kind") == "restart":
             fields.add("source")
         if type(wake) is dict and wake.get("kind") == "idle" and "reason" in wake:

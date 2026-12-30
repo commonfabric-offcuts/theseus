@@ -2,20 +2,20 @@ import { glyph } from './glyphs.mjs';
 
 // Store only the viewer's choice. Temporarily hiding the rail or filtering
 // out Trash must not overwrite it.
-function preference(doc, key, fallback) {
+function preference(doc, storage, key, fallback) {
   let value = fallback;
-  try { value = doc.defaultView?.localStorage.getItem(key) ?? fallback; } catch { /* storage unavailable */ }
+  try { value = doc.defaultView?.[storage].getItem(key) ?? fallback; } catch { /* storage unavailable */ }
   return {
     get value() { return value; },
     set value(next) {
       value = next;
-      try { doc.defaultView?.localStorage.setItem(key, next); } catch { /* keep it for this page */ }
+      try { doc.defaultView?.[storage].setItem(key, next); } catch { /* keep it for this page */ }
     },
   };
 }
 
 export function shelfFold(doc, name, icon, panel, changed) {
-  const choice = preference(doc, 'theseus-shelf-' + icon, 'closed');
+  const choice = preference(doc, 'sessionStorage', 'theseus-shelf-' + icon, 'closed');
   const button = doc.createElement('button'), count = doc.createElement('span');
   button.type = 'button';
   button.className = 'ol-footer-control shelf-' + icon + '-toggle';
@@ -63,7 +63,7 @@ export const AUTO_LIST = 18;
 const choices = [['auto', 'Auto'], ['grid', 'Grid'], ['list', 'List']];
 
 export function archivedView(doc, head, changed, defaultView = () => 'auto') {
-  const choice = preference(doc, 'theseus-archive-view', null);
+  const choice = preference(doc, 'localStorage', 'theseus-archive-view', null);
   const trigger = doc.createElement('button');
   trigger.className = 'ol-footer-control archive-view';
   trigger.type = 'button';

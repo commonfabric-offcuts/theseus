@@ -100,14 +100,28 @@ export const AWAITING_WORDS = 'Waiting for a reply';
 export function paintAwaiting(card, item, doc = card.ownerDocument) {
   const row = card.querySelector(':scope > .reply-wait');
   const unwatched = item.no_agent_notified === true;
+  const ask = card.dataset.chatAsk;
+  // A reply elsewhere in the dossier can end the general wait before
+  // this particular question has an answer.
+  const waiting = item.awaiting_reply === true || Boolean(ask && item.awaiting_ask_reply === true);
   const key = item.id ?? card;
-  if (item.awaiting_reply !== true || unwatched) waitingEnded(doc, key);
-  if (item.awaiting_reply !== true && !unwatched) { row?.remove(); return; }
-  if (row?.dataset.unwatched === String(unwatched)) return;
+  // Cards may hide the control while the same direct Ask still waits in Chat.
+  if ((!waiting && item.awaiting_ask_reply !== true) || unwatched) waitingEnded(doc, key);
+  if (!waiting && !unwatched && !ask) { row?.remove(); return; }
+  if (row?.dataset.unwatched === String(unwatched) && row.dataset.waiting === String(waiting) &&
+      row.dataset.askTo === ask) return;
   row?.remove();
   const host = doc.createElement('span'); host.className = 'item-tags reply-wait';
-  const group = doc.createElement('span'); group.className = 'item-tag-group';
   host.dataset.unwatched = String(unwatched);
+  host.dataset.waiting = String(waiting);
+  if (ask) {
+    const label = doc.createElement('span'); label.className = 'chat-ask-to';
+    label.textContent = ask;
+    host.dataset.askTo = ask;
+    host.append(label);
+  }
+  if (!waiting && !unwatched) { card.append(host); return; }
+  const group = doc.createElement('span'); group.className = 'item-tag-group';
   if (unwatched) {
     const mark = doc.createElement('span'); mark.className = 'no-agent-notified';
     mark.textContent = 'No agent notified';
@@ -154,8 +168,12 @@ function placeReplyTip(arrow) {
 // the arrow is a part of it that the card's own click handler sends to go; a
 // screen reader hears the words with the card's.
 export function paintReading(card, item, { read, quiet, go }) {
-  if (read) card.dataset.read = ''; else delete card.dataset.read;
-  if (quiet) card.dataset.talk = 'agents'; else delete card.dataset.talk;
+  if (read) {
+    if (card.dataset.read !== '') card.dataset.read = '';
+  } else if (Object.hasOwn(card.dataset, 'read')) delete card.dataset.read;
+  if (quiet) {
+    if (card.dataset.talk !== 'agents') card.dataset.talk = 'agents';
+  } else if (Object.hasOwn(card.dataset, 'talk')) delete card.dataset.talk;
   let arrow = card.querySelector('.replied-mark');
   if (!item.replied) { arrow?.remove(); return; }
   if (!arrow) {
@@ -173,7 +191,7 @@ export function paintReading(card, item, { read, quiet, go }) {
     line.insertBefore(arrow, update);
   }
   const sent = item.replied.sent_ms ?? null, words = repliedWords(sent);
-  arrow.dataset.reply = item.replied.id;
+  if (arrow.dataset.reply !== item.replied.id) arrow.dataset.reply = item.replied.id;
   const shown = arrow.querySelector('.replied-words');
   if (shown.textContent !== words) shown.textContent = words;
   arrow.onpointerdown = event => { arrow.dataset.pointer = event.pointerType; };

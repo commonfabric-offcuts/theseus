@@ -13,6 +13,7 @@
 import { shippedUnwatched } from './fixtures/shipped_unwatched_865.mjs';
 
 export const GLYPH_OF = Object.freeze({
+  'Show as': 'all',
   Snooze: 'clock',
   'Copy text':'copy', 'Copy selected text':'copy', 'Copy selected cards':'copy', 'Copy to…':'moveto', 'Copy link':'link', 'Set color':'palette',
   'Open as a full page':'openpage', Done:'pencil', 'Show as text':'text', 'Show as cards':'stack', 'Private Draft':'draft', 'Choose dossier…':'dossier', 'Add image…':'image', 'Side by side':'layout', Star:'star', Delete:'drop', 'Undo delete':'undo',
@@ -30,6 +31,7 @@ export const GLYPH_OF = Object.freeze({
   // Item 601: an archive act shows the Reader's archive tray, in every menu.
   'Archive': 'archive', 'Bring back': 'back',
   'Close': 'close', 'Close · it stays in the Dock': 'close',
+  'Close · or swipe right': 'close', 'Put away · or swipe right': 'close',
   'Move its stack up': 'up', 'Move its stack down': 'down', 'Fold its stack': 'chevron', 'Open its stack': 'chevdown',
   'Join the stack above': 'joinup', 'Join the stack below': 'joindown', 'Let new replies move it': 'unpin', 'Reset position': 'unpin', Undo: 'undo',
   'Move or join…': 'move', 'Quote selection': 'quote', 'Start a topic from this': 'topic', 'Add to pipeline': 'pipeline',
@@ -38,7 +40,12 @@ export const GLYPH_OF = Object.freeze({
   'People settings': 'settings', 'Agent settings': 'settings',
 });
 // Items whose words carry a number or a section's name.
-const NAMED = [[/^Awaiting .+’s new cover$/, 'refresh'], [/^Copy Link to Revision \d+$/, 'link'], [/^Move to \S.*$/, 'moveto'], [/^Set aside to \S.*…$/, 'moveto']];
+const NAMED = [
+  [/^Archive dossier$/, 'archive'],
+  [/^Bring back(?: dossier|: (?:1 message|(?:[2-9]|[1-9]\d+) messages))$/, 'back'],
+  [/^Awaiting .+’s new cover$/, 'refresh'], [/^Copy Link to Revision \d+$/, 'link'],
+  [/^Move to \S.*$/, 'moveto'], [/^Set aside to \S.*…$/, 'moveto'],
+];
 
 // The glyph the item with these words carries, or null for words no menu offers.
 export const glyphOf = label => (Object.hasOwn(GLYPH_OF, label) ? GLYPH_OF[label] : NAMED.find(([words]) => words.test(label))?.[1] ?? null);
@@ -252,7 +259,7 @@ export const misplaced = rows => rows.flatMap(row => {
     const name=row.key==='Copy Link'?'Copy link':row.label+(row.keys?' '+row.keys:'');
     if(row.ariaLabel!==name||row.title!==name)wrong.push('missing mark name or key');
     if(row.key!=='Copy Link'){
-      const on=String(['Unstar','Mark read','Bring back'].includes(row.label));
+      const on=String(['Unstar','Mark read','Bring back'].includes(row.label)||row.key==='aside'&&expectedGlyph(row)==='back');
       if(row.pressed!==on||row.checked!==on)wrong.push('incorrect offered mark state');
     }
     if(row.coarse&&r.height<44)wrong.push('undersized coarse mark');

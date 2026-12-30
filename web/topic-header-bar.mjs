@@ -201,6 +201,7 @@ export class TopicHeaderBar {
     // The title scrolls away. The bar's sticky containing block is the full page.
     this.header.after(this.pinEdge, this.bar);
     this.pinObserver = new this.win.IntersectionObserver(entries => {
+      if (!this.active) return;
       const entry = entries.at(-1);
       this.setPinned(this.visible && entry.boundingClientRect.top < 0);
     }, { threshold: 1 });
@@ -466,9 +467,9 @@ export class TopicHeaderBar {
     this.knowledgeBadge.hidden = value == null;
   }
 
-  setAnswerCount(value, snoozed = false) {
+  setAnswerCount(value, hasHeaderItems = false) {
     this.answerCount = value;
-    this.hasSnoozed = snoozed;
+    this.hasHeaderItems = hasHeaderItems;
   }
 
   setKnowledgeUnread(value) {
@@ -508,9 +509,9 @@ export class TopicHeaderBar {
     const waitingByAuthor = attention?.waiting_by_author;
     this.coverWaits = waitingByAuthor ? Object.values(waitingByAuthor).map(wait => wait.first_message_id).filter(Boolean) : [];
     const answers = this.answerCount ?? 0;
-    const snoozedOnly = !waiting && !answers && this.hasSnoozed;
-    const answerWords = snoozedOnly ? 'For you' : answerCountWords(answers, waiting);
-    const waitHidden = !waiting && !answers && !snoozedOnly;
+    const liveOnly = !waiting && !answers && this.hasHeaderItems;
+    const answerWords = liveOnly ? 'For you' : answerCountWords(answers, waiting);
+    const waitHidden = !waiting && !answers && !this.hasHeaderItems;
     const waitingText = String(waiting);
     const waitWordsText = waiting ? `${waitingText} for you${answerWords}` : answerWords;
     const reviewHidden = topic.state !== 'review' || !canDone;
@@ -659,7 +660,16 @@ export class TopicHeaderBar {
   }
 
   pickerChanged(open) {
-    if (open) this.closeMore(false);
+    if (open) {
+      this.closeMore(false);
+      // Add person can come from the Agents shelf below the sticky tabs.
+      // Reveal the picker before PeoplePanel focuses its field, even if the
+      // pin observer hasn't delivered the latest scroll yet.
+      if (this.bar.hasAttribute('data-pinned') || this.pinEdge.getBoundingClientRect().top < 0) {
+        this.header.scrollIntoView({ block: 'start', behavior: 'instant' });
+        this.setPinned(false);
+      }
+    }
     // Opening or closing the picker adds or removes the pill's remove button.
     this.heldWidths = null;
     this.needsLayout = true;
@@ -906,7 +916,7 @@ export class TopicHeaderBar {
     if (focus) this.more?.focus({ preventScroll: true });
   }
 
-  dispose() {
+  dispose({ retiring = false } = {}) {
     this.phoneQuery.removeEventListener?.('change', this.switchMedia);
     this.desktopQuery.removeEventListener?.('change', this.switchMedia);
     if (!this.bar) return;
@@ -916,11 +926,12 @@ export class TopicHeaderBar {
     this.cancelRosterMotion();
     this.stopOutside?.();
     this.pinObserver?.disconnect();
-    this.cancelFitProbes();
+    if (retiring) this.fitProbes = null; // disconnect below releases the probes along with the tray.
+    else this.cancelFitProbes();
     this.resize.disconnect();
     this.typeObserver.disconnect();
     this.doc.fonts?.removeEventListener('loadingdone', this.invalidateTypeFit);
-    if (this.header.isConnected) {
+    if (!retiring && this.header.isConnected) {
       this.mount(false);
       this.peopleHome.remove();
       this.pinEdge.remove();

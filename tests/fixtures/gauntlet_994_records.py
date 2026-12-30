@@ -5,6 +5,7 @@ import sys
 
 source = Path(sys.argv[1]).resolve()
 sys.path[:0] = [str(source), str(source / 'tests')]
+import aim_next  # Select the binding before the unit helper imports SQLite.
 from test_gauntlet_987 import Freeze987
 
 records = {}

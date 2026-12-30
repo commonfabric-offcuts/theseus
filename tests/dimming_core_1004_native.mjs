@@ -40,7 +40,7 @@ try{
       const context=await browser.newContext({viewport:{width:phone?width:1280,height:1000},hasTouch:phone,isMobile:phone,colorScheme});contexts.push(context);
       await context.addInitScript(({instance,actor,look,legacy})=>{
         const opened=`aim-next.outline-open.${JSON.stringify([instance,actor])}`;
-        localStorage.setItem(opened,JSON.stringify({w1:true,w1004:true}));
+        sessionStorage.setItem(opened,JSON.stringify({w1:true,w1004:true}));
         if(look==='paper')localStorage.setItem('theseus-look','paper');
         if(legacy){const key=`aim-next.rail-dimming.v1:${JSON.stringify([instance,actor])}`;if(localStorage.getItem(key)===null)localStorage.setItem(key,JSON.stringify({version:1,selected:1,sets:[{focus:null,outcomes:[['w1004',true],['w1004-unreadable',true]],topics:[['w1','t1004a',true],['w1','t1004-unreadable',true]]},{focus:null,outcomes:[],topics:[]}]}));}
       },{instance:facts.instance_id,actor:facts.actor,look,legacy});

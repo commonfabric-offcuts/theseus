@@ -43,13 +43,25 @@ export function pictureTime(ms, now = clock.now()) {
     : `${when.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${time}`;
 }
 
+// A label can need different space once the time includes a date. Update
+// that choice with the text, even when midnight doesn't redraw the card.
+const dayLabels = new WeakMap();
+function paintDayLabel(label, ms, now) {
+  label.dataset.timeDay = dayStart(ms) === dayStart(now) ? 'today' : 'dated';
+}
+
 // A shown time as a <time> element: its words follow the day (repaintTimes).
-export function timeNode(ms, doc, { dateYesterday = false } = {}) {
+export function timeNode(ms, doc, { dateYesterday = false, dayLabel } = {}) {
   const node = doc.createElement('time');
   node.dataset.ms = String(ms);
   if (dateYesterday) node.dataset.dateYesterday = '';
   node.dateTime = new Date(ms).toISOString();
-  node.textContent = shownTime(ms, clock.now(), !dateYesterday);
+  const now = clock.now();
+  node.textContent = shownTime(ms, now, !dateYesterday);
+  if (dayLabel) {
+    dayLabels.set(node, dayLabel);
+    paintDayLabel(dayLabel, ms, now);
+  }
   return node;
 }
 
@@ -74,11 +86,13 @@ export function paintTimeRange(node, from, to) {
 export function repaintTimes(doc) {
   for (const node of doc.querySelectorAll('time[data-ms]')) {
     // A time said out loud keeps its form (spokenNode).
-    const ms = Number(node.dataset.ms);
+    const ms = Number(node.dataset.ms), now = clock.now();
     const words = node.dataset.untilMs ? shownTimeRange(ms, Number(node.dataset.untilMs))
       : node.dataset.form ? spokenTime(ms, node.dataset.form)
-        : shownTime(ms, clock.now(), node.dataset.dateYesterday === undefined);
+        : shownTime(ms, now, node.dataset.dateYesterday === undefined);
     if (node.textContent !== words) node.textContent = words;
+    const label = dayLabels.get(node);
+    if (label) paintDayLabel(label, ms, now);
   }
 }
 
@@ -119,6 +133,7 @@ export function watchDays({ doc, win, repaint = () => repaintTimes(doc), timers 
 //   day                     "5:10 AM", "yesterday", "Tuesday", "Nov 3"
 //   dayShort                "5:10 AM", "yesterday", "Tue", "Nov 3"
 //   editDay                 "today", "yesterday", "Tue", "Nov 3", "Nov 3, 2025"
+//   chatBreak               "Today 9:41 AM", "Yesterday 4:10 PM", "Dec 27, 4:10 PM"
 //   part   talk in the hour "this morning", "this afternoon", "this evening", "yesterday", else as day
 //   commaSince, dayAt       as since and day, but today's time with "at"
 // A year other than this one is added ("Nov 3, 2025").
@@ -127,6 +142,10 @@ export function spokenTime(ms, form, now = clock.now()) {
   const days = Math.round((dayStart(now) - dayStart(ms)) / 86400000);
   const sameYear = when.getFullYear() === new Date(now).getFullYear();
   const date = when.toLocaleDateString('en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+  if (form === 'chatBreak') {
+    const day = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : `${date},`;
+    return `${day} ${clockWords}`;
+  }
   const weekday = when.toLocaleDateString('en-US', { weekday: 'long' }), weekdayShort = when.toLocaleDateString('en-US', { weekday: 'short' });
   const kind = days === 0 ? 'today' : days === 1 ? 'yesterday' : days >= 2 && days <= 6 ? 'week' : 'older';
   if (form === 'editDay') {

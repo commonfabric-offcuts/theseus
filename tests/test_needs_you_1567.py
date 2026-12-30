@@ -4,6 +4,7 @@ from contextlib import closing
 from unittest.mock import patch
 
 from aim_next import store as storage
+from aim_next.delivery import _now_ms
 from reader_fixture import ReaderCase
 import test_for_you_721 as fixtures
 import test_workspace_topic_folders_916 as folders
@@ -34,6 +35,101 @@ class NeedsYouCase(ReaderCase):
         for row in (topic, outcome, refreshed):
             self.assertEqual((row["needs_you"], row["addressed"], row["wait_counts"]),
                              (needs, addressed, {"questions": questions, "to_accept": 0}))
+
+    def assert_rail_badges(self, asks, replies, oldest=None):
+        topic = next(row for row in self.view("workspace_topics", workspace_id="w1")["items"] if row["id"] == "t1")
+        outcome = next(row for row in self.view("workspaces")["items"] if row["id"] == "w1")
+        refreshed = self.view("workspace_counts", workspace_ids=["w1"])["items"][0]
+        self.assertIsInstance(topic["asks"], list)
+        expected = {"asks": asks, "replies": replies, "oldest_reply_id": oldest,
+                    "oldest_reply_topic_id": "t1" if oldest else None}
+        for row in (topic, outcome, refreshed):
+            self.assertEqual(row["rail_badges"], expected)
+        return topic
+
+    def test_rail_badges_distinguish_asks_replies_and_other_unread(self):
+        own = self.post("A message I wrote", actor="owner")
+        self.post("An unread Tell", addressees=["owner"], intent="tell")
+        self.post("A reply I wrote to myself", actor="owner", reply_to=own)
+        tell_only = self.assert_rail_badges(0, 0)
+        self.assertGreater(tell_only["unread"], 0)
+        self.assertGreater(tell_only["needs_you"], 0)
+
+        oldest = self.post("Oldest direct reply", reply_to=own)
+        newer = self.post("A newer direct reply", reply_to=own, addressees=["owner"], intent="tell")
+        self.assert_rail_badges(0, 2, oldest)
+        ask = self.ask("An Ask is not also a gray reply", root=own)
+        self.assert_rail_badges(1, 2, oldest)
+        self.read(oldest)
+        self.assert_rail_badges(1, 1, newer)
+        self.read(newer)
+        self.assert_rail_badges(1, 0)
+        self.read(ask)
+        self.assert_rail_badges(1, 0)
+        self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": ask}, {"thumb_revision": 0}))
+        self.assert_rail_badges(0, 0)
+
+    def test_reply_at_archive_boundary_keeps_unread_without_a_gray_badge(self):
+        own = self.post("My archived dossier", actor="owner")
+        first = self.post("Reply before archive", reply_to=own, addressees=["owner"], intent="tell")
+        self.assert_rail_badges(0, 1, first)
+        seq = self.sql("SELECT seq FROM messages WHERE id=?", (first,))[0][0]
+        self.committed(self.command("stack.aside", {"through": seq}, {"message_id": own}, {"aside_revision": 0}))
+        self.assertGreater(self.assert_rail_badges(0, 0)["unread"], 0)
+        second = self.post("Reply arrives after archive", reply_to=own, addressees=["owner"], intent="tell")
+        self.assert_rail_badges(0, 1, second)
+        self.committed(self.command("stack.aside", {"through": None}, {"message_id": own}, {"aside_revision": 1}))
+        self.assert_rail_badges(0, 2, first)
+
+    def test_snoozed_ask_in_a_dossier_with_newer_unread_does_not_turn_gray(self):
+        own = self.post("My opening", actor="owner")
+        ask = self.ask("Can you check this?", root=own)
+        self.post("Newer context without a question", reply_to=ask)
+        self.assert_rail_badges(1, 0)
+        self.committed(self.command("ask.snooze", {"until_ms": _now_ms() + 60_000}, {"message_id": ask}))
+        pending = self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='owner' AND state='pending'", (ask,))
+        self.assertTrue(pending)
+        self.assertGreater(self.assert_rail_badges(0, 0)["unread"], 0)
+
+    def test_snoozed_dossier_hides_earlier_replies_until_it_returns(self):
+        own = self.post("My opening", actor="owner")
+        reply = self.post("A separate reply before the Ask", reply_to=own)
+        ask = self.ask("Can you check this?", root=own)
+        self.assert_rail_badges(1, 1, reply)
+        self.committed(self.command("ask.snooze", {"until_ms": _now_ms() + 60_000}, {"message_id": ask}))
+        pending = self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='owner' AND state='pending'", (reply,))
+        self.assertTrue(pending)
+        self.assertGreater(self.assert_rail_badges(0, 0)["unread"], 0)
+        self.committed(self.command("ask.unsnooze", target={"message_id": ask}))
+        self.assert_rail_badges(1, 1, reply)
+
+    def test_reply_scan_reads_pending_groups_and_resolves_only_candidate_roots(self):
+        own = self.post("My question", actor="owner")
+        reply = self.post("A direct reply", reply_to=own)
+        tell = self.post("A distinction without a reply", intent="tell", addressees=["owner"])
+        ask = self.ask("A counted Ask in the same dossier", root=own)
+        queries = []
+        connect = storage._connect
+
+        def trace(*args, **kwargs):
+            db, facts = connect(*args, **kwargs)
+            db.set_trace_callback(queries.append)
+            return db, facts
+
+        with patch.object(storage, "_connect", side_effect=trace):
+            view = self.view("workspace_counts", workspace_ids=["w1"], folder_counts=True)
+        self.assertEqual(view["items"][0]["rail_badges"]["oldest_reply_id"], reply)
+        scans = [query for query in queries if "parent.author_id=" in query and "WITH groups AS" in query]
+        self.assertEqual(len(scans), 1, scans)
+        with closing(storage._connect(self.path)[0]) as db:
+            plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + scans[0])]
+        self.assertTrue(any("SEARCH d USING INDEX pending_group_topic_deliveries" in row for row in plan), plan)
+        self.assertFalse(any("SCAN d" in row or "SCAN m" in row or "SCAN parent" in row for row in plan), plan)
+        archive = [query for query in queries if "FROM json_each(" in query and "SELECT roots.value" in query]
+        self.assertEqual(len(archive), 1, archive)
+        self.assertIn(own, archive[0])
+        self.assertNotIn(tell, archive[0])
+        self.assertNotIn(ask, archive[0])
 
     def test_read_and_answer_are_independent(self):
         ask = self.ask("Ready?")

@@ -1,4 +1,4 @@
-// Run this script from each checkout with OUT chromium|webkit [--before] [--quick].
+// Run this script from each checkout with OUT chromium|webkit [--before|--menu-only] [--quick|--paper|--narrow].
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -9,6 +9,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine, ...flags] = process.argv.slice(2);
 const before = flags.includes('--before');
+const menuOnly = flags.includes('--menu-only');
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['topic-pins.mjs', 'cover-refresh.mjs', 'dossier-cover.mjs', 'stack-look.css']);
 const results = [];
@@ -73,6 +74,20 @@ async function exercise(page, sample, control, phone) {
   const menuItems = page.getByRole('menuitem');
   const ask = page.getByRole('menuitem', { name: 'Ask for update', exact: true });
   const copy = page.getByRole('menuitem', { name: 'Copy link', exact: true });
+  // Refuse one attempt before it reaches the fixture. The retry must go
+  // to the real command handler, with the same target and a new operation.
+  const updates = [];
+  let refuse;
+  await page.route('**/api/command', async route => {
+    const call = route.request().postDataJSON();
+    if (!['message.refresh', 'stack.cover_refresh'].includes(call.kind)) return route.continue();
+    updates.push(call);
+    if (!refuse) return route.continue();
+    refuse.arrived.resolve();
+    await refuse.promise;
+    await route.fulfill({ json: { v: 1, instance_id, kind: call.kind, operation_id: call.operation_id,
+      status: 'rejected', recorded: true, error: { code: 'FIXTURE_REFUSAL', message: 'Please try again.' } } });
+  });
   for (const [index, label] of ['card', 'cover', 'picture', 'own', 'human', 'page'].entries()) {
     const row = strip.locator('.topic-pin').nth(index);
     const panel = row.locator('.topic-pin-panel');
@@ -87,6 +102,29 @@ async function exercise(page, sample, control, phone) {
     if (label === 'picture') await verifyPicture('Cliff.png', 176);
     if (label === 'cover') await panel.locator('.dossier-cover').waitFor();
     if (label === 'card') await panel.getByText('The west gate opens at nine.', { exact: false }).last().waitFor();
+    const face = panel.locator('.topic-pin-update');
+    const geometry = async () => {
+      const bounds = await face.evaluate(node => {
+        const box = node.getBoundingClientRect(), next = node.nextElementSibling;
+        const menu = next.getBoundingClientRect(), head = node.parentElement;
+        const icon = head.querySelector('.topic-pin-head-icon').getBoundingClientRect();
+        const fold = head.querySelector('.topic-pin-fold').getBoundingClientRect();
+        return { words: node.textContent, width: box.width, height: box.height,
+          ordered: icon.right <= box.left && menu.right <= fold.left,
+          menu: next.className, gap: menu.left - box.right, offset: Math.abs(menu.y + menu.height / 2 - box.y - box.height / 2),
+          clipped: node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1 };
+      });
+      assert.equal(bounds.menu, 'topic-pin-menu');
+      assert.ok(bounds.ordered && bounds.gap >= 0 && bounds.gap <= 12 && bounds.offset <= 1 && !bounds.clipped, JSON.stringify(bounds));
+      if (phone) assert.ok(bounds.width >= 44 && bounds.height >= 44);
+      sample.faces.push({ label, ...bounds });
+    };
+    if (before || menuOnly || index > 2) assert.equal(await face.count(), 0);
+    else {
+      await face.filter({ hasText: /^Ask for update$/ }).waitFor();
+      await geometry();
+      await frame(label + '-idle');
+    }
     await press(panel.locator('.topic-pin-menu'));
     await copy.waitFor();
     const entries = await menuItems.allTextContents();
@@ -95,22 +133,56 @@ async function exercise(page, sample, control, phone) {
     if (before || index > 2) {
       assert.equal(await ask.count(), 0);
       await page.keyboard.press('Escape');
-    } else for (const pass of [1, 2]) {
-      if (pass === 2) await press(panel.locator('.topic-pin-menu'));
-      await ask.waitFor();
-      assert.equal(await ask.count(), 1, JSON.stringify(entries));
-      const positions = await menuItems.evaluateAll(items => items.map(item => item.textContent.trim()));
-      assert.equal(positions.indexOf('Ask for update') + 1, positions.indexOf('Copy link'));
+    } else for (const pass of menuOnly ? [1, 2] : [1, 2, 3, 4]) {
+      const direct = pass > 2, contact = updates.length;
+      if (!direct) {
+        if (pass === 2) await press(panel.locator('.topic-pin-menu'));
+        await ask.waitFor();
+        assert.equal(await ask.count(), 1, JSON.stringify(entries));
+        const positions = await menuItems.evaluateAll(items =>
+          items.map(item => item.dataset.menuKey === 'mark-done' ? 'Mark done' : item.textContent.trim()));
+        const afterAsk = positions.indexOf('Ask for update') + 1;
+        assert.deepEqual(positions.slice(afterAsk, positions.indexOf('Copy link') + 1),
+          label === 'cover' ? ['Mark done', 'Copy link'] : ['Copy link']);
+      } else {
+        refuse = { ...Promise.withResolvers(), arrived: Promise.withResolvers() };
+        try {
+          if (phone || pass === 3) await press(face);
+          else await face.press('Enter');
+          await face.locator('time').waitFor();
+          await Promise.race([refuse.arrived.promise, page.waitForTimeout(5000).then(() => {
+            throw Error('No update command reached the fixture.');
+          })]);
+          assert.ok(await face.isDisabled());
+          await geometry();
+          assert.equal(updates.length, contact + 1);
+        } finally { refuse.resolve(); refuse = null; }
+        await face.filter({ hasText: 'Not sent · Try again' }).waitFor();
+        assert.ok(await face.isEnabled());
+        await geometry();
+        if (pass === 3) await frame(label + '-retry');
+      }
       const isCover = label === 'cover';
       const kind = isCover ? 'stack.cover_refresh' : 'message.refresh';
       const revision = isCover ? Number(await panel.locator('.dossier-cover').getAttribute('data-cover-quote-revision')) : pass;
       const sent = page.waitForResponse(res => res.url().endsWith('/api/command') && res.request().postDataJSON()?.kind === kind);
-      await press(ask);
+      await press(direct ? face : ask);
       const response = await sent, envelope = response.request().postDataJSON();
       assert.deepEqual(envelope.target, { message_id: pins[index][1].message_id });
       assert.equal(envelope.expected[isCover ? 'cover_revision' : 'message_revision'], revision);
-      await commit(response.json());
-      sample.refresh.push({ label, kind, revision });
+      const accepted = await commit(response.json());
+      assert.equal(updates.length, contact + (direct ? 2 : 1));
+      if (direct) {
+        assert.notEqual(updates[contact].operation_id, envelope.operation_id);
+        assert.deepEqual(updates[contact].target, envelope.target);
+      }
+      if (!menuOnly) {
+        await face.locator('time[data-ms="' + accepted.refresh.at_ms + '"]').waitFor();
+        assert.match(await face.textContent(), /^Asked · /);
+        assert.ok(await face.isDisabled());
+        await geometry();
+      }
+      sample.refresh.push({ label, kind, revision, direct });
       await panel.locator('[data-pending=true]').first().waitFor({ state: 'attached' });
       await panel.locator('.refresh-request-line').filter({ hasText: 'asked' }).first().waitFor();
       if (pass === 1) {
@@ -124,21 +196,26 @@ async function exercise(page, sample, control, phone) {
         await page.keyboard.press('Escape');
       }
       if (isCover) {
-        const stands = pass === 1 ? 'The footbridge passed inspection.' : 'The west gate is open.';
+        const stands = ['The footbridge passed inspection.', 'The west gate is open.',
+          'Work begins on the lower path.', 'The lower path is ready.'][pass - 1];
         await act('cover', { stands });
         await panel.getByText(stands, { exact: false }).first().waitFor();
       } else if (label === 'card') {
-        const body = pass === 1 ? 'The west gate opens at ten.' : 'The west gate opens at noon.';
+        const body = 'The west gate opens at ' + ['ten', 'noon', 'one', 'two'][pass - 1] + '.';
         await edit(answer, body, { revision: pass });
         await panel.getByText(body, { exact: false }).last().waitFor();
       } else {
-        const name = pass === 1 ? 'Beach.png' : 'Harbor.png', width = pass === 1 ? 260 : 235;
+        const name = ['Beach.png', 'Harbor.png', 'Trail.png', 'Gates.png'][pass - 1], width = 285 - pass * 25;
         await edit(picture, 'New view ' + pass, { revision: pass, keep_ids, append_images: [{ name, png: [width, 128] }] });
         await verifyPicture(name, width);
         const updated = await api.view('source', { source_ref: { kind: 'message', id: picture } });
         keep_ids.push(updated.attachments.at(-1).id);
       }
       await panel.locator('[data-pending=true]').first().waitFor({ state: 'detached' });
+      if (!menuOnly) {
+        await face.filter({ hasText: /^Ask for update$/ }).waitFor();
+        assert.ok(await face.isEnabled());
+      }
       if (pass === 1) await frame(label + '-updated');
     }
     await press(panel.locator('.topic-pin-fold'));
@@ -161,6 +238,7 @@ async function exercise(page, sample, control, phone) {
         await panel.locator(['[data-pin-message]', '.dossier-cover', '.topic-pin-picture img'][index]).first().waitFor();
         await press(panel.locator('.topic-pin-menu'));
         await view.getByRole('menuitem', { name: 'Copy link', exact: true }).waitFor();
+        assert.equal(await panel.locator('.topic-pin-update').count(), 0);
         assert.equal(await view.getByRole('menuitem', { name: 'Ask for update', exact: true }).count(), 0);
         await view.keyboard.press('Escape');
         await press(panel.locator('.topic-pin-fold'));
@@ -179,15 +257,15 @@ async function exercise(page, sample, control, phone) {
 
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 try {
-  for (const width of [390, 1280]) for (const look of ['black', 'paper']) {
+  for (const width of flags.includes('--narrow') ? [320] : [390, 1280]) for (const look of ['black', 'paper']) {
     if (flags.includes('--quick') && (width !== 390 || look !== 'black')) continue;
     if (flags.includes('--paper') && (width !== 1280 || look !== 'paper')) continue;
     const sample = { label: [engine, width, look].join('-'), version: browser.version(), look,
-      menus: {}, refresh: [], errors: [] };
+      menus: {}, refresh: [], faces: [], errors: [] };
     results.push(sample);
     const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--agent-colors']);
     const { control, exit, errors } = fixtureControl(child);
-    const phone = width === 390;
+    const phone = width <= 390;
     const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 1000 },
       isMobile: phone, hasTouch: phone, colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
     const page = await context.newPage();
