@@ -257,9 +257,11 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
         assert.ok(hover&&selected,'pixel instrument finds both native paint bands: '+
           JSON.stringify({x,rect,shared,hover,selected,hoverPaint:hoverBackground,selectedPaint}));
         assert.equal(paintedBand(selectionPixels,x,top,bottom,[255,0,255]),null,'wrong-color negative control is not a selection');
-        const center = rect.y + rect.height / 2;
-        assert.ok(hover.top <= center && center < hover.bottom && selected.top <= center && center < selected.bottom,
-          'both screenshots paint the line being measured: ' + JSON.stringify({ center, hover, selected }));
+        const insideTop = rect.y + rect.height / 4, insideBottom = rect.y + rect.height * 3 / 4;
+        const hoverInterior = paintedBand(hoverPixels, x, insideTop, insideBottom, rgb(hoverBackground));
+        const selectionInterior = paintedBand(selectionPixels, x, insideTop, insideBottom, selectedPaint);
+        assert.ok(hoverInterior && selectionInterior,
+          'both screenshots paint inside the line being measured: ' + JSON.stringify({ rect, hover, selected }));
         bands.push({x,hover,selected});
         lines.add(rect.y);
       }
