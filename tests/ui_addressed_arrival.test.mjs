@@ -1475,10 +1475,10 @@ test('2045 unpinning preserves independent reasons to show the message', () => {
   }
 });
 
-function closedChat2119(count, extra, fresh, hooks = {}) {
+function closedChat2119(count, extra, fresh, hooks = {}, header = fresh) {
   const landings = [], saved = [];
   const unread = item => fresh.has(item.id);
-  const page = dossier(count, 'folded', extra, { unread, headerUnread: unread,
+  const page = dossier(count, 'folded', extra, { unread, headerUnread: item => header.has(item.id),
     on: { level: (_, level) => saved.push(level), landReply: id => landings.push(id), ...hooks } });
   page.state.savedLevels.set('m1', { view: 'chat', level: 'folded' });
   page.draw();
@@ -1509,6 +1509,19 @@ test('2119 closed Chat keeps all new and starred replies whole and opens at the 
     assert.equal(page.saved[pass], 'open');
     page.setTo('folded');
   }
+});
+
+test('2119 Open targets the first new bubble even when a sighting already reduced the header count', () => {
+  const fresh = new Set(['m16', 'm18', 'm19']);
+  const header = new Set(fresh);
+  const page = closedChat2119(38, { 4: { acts: { starred: true } } }, fresh, {}, header);
+  // Scrolling to the bottom can settle a receipt for the first visible
+  // bubble. Its new styling stays on the page for this visit.
+  header.delete('m16');
+  page.draw();
+  assert.deepEqual(page.visible(), ['m4', 'm16', 'm18', 'm19']);
+  page.control().onclick();
+  assert.deepEqual(page.landings, ['m16']);
 });
 
 test('2119 the label follows the open Chat window, including an older own reply and excluding unloaded history', () => {

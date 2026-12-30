@@ -34,7 +34,8 @@ once. Active editors and navigation targets keep their places. Read messages,
 including your own replies, go behind **N more in this chat · Open**.
 The count includes a hidden opening message if Open restores it. Replies
 still behind Earlier have their own count. Opening the chat takes you to
-the first new message. When there are no hidden messages to show, the
+the first message still shown as new, even if scrolling down to Open
+has reduced the header count. When there are no hidden messages to show, the
 disclosure disappears. Cards keeps its own closed view.
 
 The clear space from one dossier's folder edge to the next dossier's tab is

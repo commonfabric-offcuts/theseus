@@ -2593,7 +2593,11 @@ function openChatLine(section, stack, retained, count, wholeReply, { state, unre
   button.textContent = count + ' more in this chat · Open';
   button.onclick = () => {
     const visible = [stack.head, ...retained];
-    const first = visible.find(state.headerUnread ?? unread) ?? visible.find(item => state.unreadKept.has(item.id));
+    // Scrolling down to Open can settle the header count while the first
+    // bubble still reads as new for this visit. Follow the drawn messages.
+    const held = item => state.unreadKept.has(item.id);
+    const fresh = state.headerUnread ?? unread;
+    const first = visible.find(item => fresh(item) || held(item) && unread(item)) ?? visible.find(held);
     const peeks = visible.filter(item => state.peeked.has(item.id) ||
       state.landingPeeks.has(item.id) || wholeReply(item) && item.acts?.folded);
     setLevel(state, stack, 'open', { save: true });

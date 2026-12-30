@@ -150,10 +150,15 @@ async function scene(facts, width, look, colorScheme, view) {
       if (phone) await button.tap();
       else await button.click();
       await page.locator('.reply-stack[data-fold=open][data-stack="' + ids[0] + '"]').waitFor();
-      if (!quietRun) await page.waitForFunction(id => document.activeElement?.closest('.message-card')?.dataset.id === id, ids[firstNew]);
-      if (!quietRun) await page.waitForFunction(root => [...document.querySelectorAll('.reply-stack[data-stack="' + root + '"] .message-card')]
-        .filter(el => el.getClientRects().length).length >= 9, ids[0]);
-      result.open = await inspectNow();
+      // Poll from the driver. The page's CSP disallows the dynamic
+      // function evaluation used by some versions of waitForFunction.
+      const until = Date.now() + 8000;
+      const expected = result.closed.rows.length + Number.parseInt(result.closed.label, 10);
+      do {
+        result.open = await inspectNow();
+        if ((quietRun || result.open.focused === firstNew) && result.open.rows.length >= expected) break;
+        await page.waitForTimeout(50);
+      } while (Date.now() < until);
       await shot('open');
       assert.equal(result.closed.width, 0);
       assert.equal(result.open.width, 0);
