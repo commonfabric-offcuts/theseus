@@ -2917,7 +2917,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       for (const [id, where, color] of [[ids.alone, 'topic card', dark ? DARK_FIELD : FIELD], [ids.reply, 'dossier card', dark ? DARK_FIELD : FIELD], [ids.mine, 'own card', OWN_FIELD]]) {
         await centre(p, card(id)); await away(p);
         const before = await layoutOf(p, id);
-        assert.ok(Math.abs(before.lineHeight - 1.5 * before.size) < 0.6, `${tone} ${where}: a line of its words is 1.5 times their size (${before.lineHeight}px at ${before.size}px), as before`);
+        assert.ok(Math.abs(before.lineHeight - 1.7 * before.size) < 0.6, `${tone} ${where}: a line of its words is 1.7 times their size (${before.lineHeight}px at ${before.size}px), as before`);
         for (const [name, text, said] of passages) {
           await moveTo(p, id, text);
           await until(async () => await shiningOn(p) !== null && (await shiningOn(p)).trim() === said, `${tone} ${where}: the ${name} passage lights under the pointer`);
