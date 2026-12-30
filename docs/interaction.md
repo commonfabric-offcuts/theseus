@@ -859,9 +859,9 @@ page painted. Its checks, by rule:
   the containing picker row's words still choose it. "reading #img in the topic's composer and in the Reader …" picks
   with ↓ and Return and with a tap, narrows by name, shows each thumbnail and
   takes the #img words out as one edit ⌘Z puts back; "reading Paste image: …"
-  opens + and reads the button there, presses it, presses Choose file beside it
-  and pastes with ⌘V in Chrome, and in Safari's engine, which tells a page nothing of the
-  clipboard, reads Add image. A paste into the Reader and a row's thumbnail:
+  opens +, checks Add file, and uses the picker, Paste image and ⌘V in Chrome.
+  In Safari’s engine, which does not disclose clipboard contents here, only
+  Add file appears. A paste into the Reader and a row's thumbnail:
   `tests/reader_images_native.mjs`.
 - ⌥↑ and ⌥↓: "reading ⌥↑ and ⌥↓ move the line …", in the composer and the
   Reader, and "notebook while a card is written, option-Up and option-Down …"

@@ -2780,12 +2780,20 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       assert.equal(await copy(), true, 'the page takes ⌘C on the lit message');
       const short = await written(ids.short);
       await becomes(copied, [short], 'the lit message\'s words, as written, are on the clipboard');
-      // The keys move the light from under the resting pointer: the message they light is the one ⌘C copies, as Return answers it.
-      await p.key('ArrowUp');
-      await until(async () => (await lit(p)).join() === ids.long, 'the keys light the cut-off message above');
-      assert.equal(await copy(), true, 'the page takes ⌘C on it');
+      // Keep the read ahead pending. If it already failed, focus could retry
+      // it in the foreground and fill the cache before ⌘C needs its own read.
       const whole = await written(ids.long);
-      await becomes(copied, [short, whole], 'the whole message is on the clipboard, not its excerpt, though the background lane is busy');
+      const since = (await control({ method: 'admission_events', after: Number.MAX_SAFE_INTEGER })).next;
+      const hold = topic + '-read-ahead';
+      await control({ method: 'read_hold', hold_id: hold, name: 'source', phase: 'callback', read_class: 'background', count: 1 });
+      try {
+        await p.key('ArrowUp');
+        await until(async () => (await lit(p)).join() === ids.long, 'the keys light the cut-off message above');
+        await until(async () => (await control({ method: 'admission_events', after: since })).events.some(e => e.event === 'hold-enter' && e.hold_id === hold),
+          'the server holds the background read for the lit card');
+        assert.equal(await copy(), true, 'the page takes ⌘C on it');
+        await becomes(copied, [short, whole], 'the whole message is on the clipboard, not its excerpt, though the background lane is busy');
+      } finally { await control({ method: 'read_release', hold_id: hold }); }
       assert.equal(await p.evaluate(`document.querySelector('#app-status').textContent.includes('Could not copy')`), false, 'nothing says the copy was refused');
       // The Reader's ⇧⌘C gives the same words.
       await openReadingTools(p, 'laptop', ids.long, 'Line 0');
