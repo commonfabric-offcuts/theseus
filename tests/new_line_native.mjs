@@ -290,7 +290,7 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
       await p.evaluate(`document.querySelector(${JSON.stringify(card(ids[0]))}).scrollIntoView({block:'start'})`);
       await frames(p);
       const opened = await placeOf(p, ids[0]);
-      assert.ok(opened.reach > 0 && opened.scroll > 0, label + ': the oldest card at the top, the view reaches into the room: ' + JSON.stringify(opened));
+      assert.ok(opened.reach > 0 && opened.scroll > 0 && parseFloat(opened.room['--line-room']) > 0, label + ': the oldest card at the top, the view reaches into the room: ' + JSON.stringify(opened));
       await readAgentMessage(p, until, ids[0], `Agent message 0 in ${id}.`, { inPlace: true });
       await until(() => p.evaluate("document.querySelector('#reader').open"), label + ': the Reader is open on the oldest message');
       await until(async () => { const now = await inspectLine(); return now.count === 1 && now.kind === 'new' && now.after === ids[0] && now.inert && now.read && now.opacity === '0'; }, label + ': opened, the line fades');
@@ -321,18 +321,23 @@ export async function newLineStaysChecks({ check, open, until, view, control, sh
       await p.evaluate(`document.querySelector(${JSON.stringify(card(ids[0]))}).scrollIntoView({block:'start'})`);
       await frames(p);
       const reading = await placeOf(p, ids[0]);
-      assert.ok(reading.reach > 0 && reading.scroll > 0, label + ': the older card at the top again, the view reaches into the room: ' + JSON.stringify(reading));
+      assert.ok(reading.reach > 0 && reading.scroll > 0 && parseFloat(reading.room['--line-room']) > 0, label + ': the older card at the top again, the view reaches into the room: ' + JSON.stringify(reading));
       // What moved, in order, for a failure's message: each scroll, room set and change in the list, with where the card was.
       await p.evaluate(`(()=>{const c=()=>document.querySelector(${JSON.stringify(card(ids[0]))}),m=document.querySelector('main'),t=window.roomTrail=[];
         const note=what=>t.push([what,Math.round(scrollY),Math.round(c().getBoundingClientRect().top),m.style.getPropertyValue('--line-room'),document.scrollingElement.scrollHeight]);
         addEventListener('scroll',()=>note('scroll'));new MutationObserver(()=>note('room')).observe(m,{attributes:true,attributeFilter:['style']});
         new MutationObserver(()=>note('list')).observe(document.querySelector('#messages'),{childList:true,subtree:true,attributes:true,attributeFilter:['class']});note('start')})()`);
       await readAgentMessage(p, until, ids[0], `Agent message 0 in ${id}.`, { inPlace: true });
-      await until(() => p.evaluate("document.querySelector('#reader').open && !document.querySelector('#mark-unread').hidden"), label + ': the Reader is open on the older message with its mark button');
+      const pressReaderMark = async action => {
+        await p.point('#reader[open] #reader-menu');
+        const mark = '.message-menu-list button[data-menu-label="' + action + '"]:enabled:not([aria-disabled=true])';
+        await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(mark)})?.getClientRects().length)`), label + ': the exact Reader offers ' + action);
+        await p.point(mark);
+      };
       await until(async () => (await unread(topic))?.id === ids[1], label + ': opening it read it; the newer one is still unread');
-      await p.point('#mark-unread');
+      await pressReaderMark('Mark unread');
       await until(async () => (await unread(topic))?.id === ids[0], label + ': marked unread here');
-      await p.point('#mark-unread');
+      await pressReaderMark('Mark read');
       await until(async () => { const now = await inspectLine(); return !now.read && now.after === ids[1]; }, label + ': Mark read here places the line afresh, up under the newer message');
       await p.point('#reader-close');
       await until(() => p.evaluate("!document.querySelector('#reader').open"), label + ': the Reader closed again');
