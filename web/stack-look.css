@@ -3274,7 +3274,7 @@ button.ask-review-trigger.ask-review-fresh{display:grid;place-items:center;paddi
 }
 .image-window footer>button{min-width:1.65rem;font-size:1rem}
 .image-window-percent{min-width:4.5em;border-inline:0}
-.image-window-sizes button:where(:not(:first-child)){border-inline-start:0}
+footer>.image-window-sizes>button:where(:not(:first-child)){border-inline-start:0}
 .image-window footer button:enabled:hover{background:#253132}
 .image-window footer button[aria-pressed=true]:enabled{background:#e8eded;color:#000}
 .image-window footer button:disabled{opacity:.5}

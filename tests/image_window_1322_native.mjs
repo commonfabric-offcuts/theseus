@@ -121,6 +121,9 @@ try {
     await thumbs.first().click();
     await image.waitFor();
     assert.equal(await panel.locator('footer').getByText('2160 × 1500 · 2×').count(), 1);
+    assert.deepEqual(await panel.locator('footer .image-window-sizes > button').evaluateAll(buttons =>
+      buttons.map(button => getComputedStyle(button).borderInlineStartWidth)),
+    ['1px', '0px'], 'Fit and Screen size share a single divider');
     await check('59%', fit);
     assert.deepEqual(await panel.locator('header .floating-window-action').evaluateAll(items =>
       items.map(el => el.getAttribute('aria-label'))),
