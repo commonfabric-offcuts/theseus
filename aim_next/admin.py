@@ -220,7 +220,7 @@ def main(argv=None, *, stdout=None, stderr=None):
                 getattr(options, "record", "/"), getattr(options, "seed", "/"),
                 getattr(options, "bundle", "/"), getattr(options, "roster", "/"),
                 getattr(options, "destination", "/"), getattr(options, "instance_dir", "/"),
-                getattr(options, "rules", "/"), getattr(options, "sqlite_build", None) or "/"))):
+                getattr(options, "rules", "/"), getattr(options, "sqlite_build", None) or "/")):
             raise ValueError("absolute paths")
     except ValueError:
         stderr.write("usage: aim-next-admin bootstrap [--sqlite-build /abs/output] --roster /abs/team.json --destination /abs/new-instance --origin HTTPS_ORIGIN [--codex-executable /abs/codex --template NAME=/abs/home]\n"
