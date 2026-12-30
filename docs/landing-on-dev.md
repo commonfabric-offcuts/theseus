@@ -68,6 +68,36 @@
    If deployment succeeded and publication failed, resume with
    `tools/landing/publish.sh ITEM ATTEMPT`.
 
+### Spacing local test runs
+
+Seats and the landing kit share three run slots. By default, they admit
+one new run every 25 seconds. Group source comparisons, the combined check
+and separately admitted bisect probes follow this rule. An existing run
+can continue. A waiting caller holds no slot or landing lock during the
+cooldown or while waiting for fewer runnable processes. A pending landing
+can drain active runs immediately. Service startup still requires a slot
+and waits for landings, but skips the test delays.
+
+The host operator can set `run-admission.json` in the shared lock directory
+(`~/.local/share/theseus/locks` by default, or `THESEUS_LOCK_DIR`). For example,
+
+```json
+{"spacing_ms": 25000, "max_runnable": 14}
+```
+
+Use an integer number of milliseconds. Zero disables spacing. The optional
+positive `max_runnable` limits processes whose `/bin/ps -A -o state=` begins
+with R, including the sampler. Omit it to skip sampling. A failed sample
+or invalid configuration stops the run before it takes a slot. Replace
+the file atomically so waiting callers see a complete policy. The
+`run-last-admission` file holds the shared clock and its lock. Leave it
+in place.
+
+After publication, refresh the landing kit’s `../lane_lock.py` between
+attempts and compare its SHA-256 with Live’s `tools/lane_lock.py`.
+Both copies must use the same lock directory. The kit records the helper
+in `INPUTS.json`. Review any changed inputs before recording a new manifest.
+
 ### Ordinary carries with an archive conflict
 
 When `web/startup-modules.json.gz` is the sole conflict, the carry tool

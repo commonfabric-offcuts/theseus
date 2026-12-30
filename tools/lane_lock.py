@@ -9,6 +9,10 @@ The command and its descendants run at nice 15 or inherit a lower CPU priority.
 Normal runs inherit the wrapper priority. The active slot and
 run-priorities.jsonl in the lock directory record the command priority.
 
+Run admissions are spaced 25 seconds apart across all seats and the landing kit.
+The lock directory may contain run-admission.json with integer spacing_ms (0 disables
+spacing) and optional max_runnable (maximum number of runnable processes).
+Waits for either condition hold no slot or landing locks. Landings and service boot jobs are exempt.
 A run waits while a landing is pending or running, then takes one of the run slots.
 A landing first marks itself pending, so no new run starts, then waits for the runs
 already started to end. Every lock is a kernel flock on an open file, and the wrapped command
@@ -31,13 +35,14 @@ import signal
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from functools import partial
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aim_next.host_work import lock_dir, test_environment  # noqa: E402
 
 SLOTS = 3
+SPACING_MS = 25_000
 WAIT_LOG = 'run-slot-waits.jsonl'
 PRIORITY_LOG = 'run-priorities.jsonl'
 BACKGROUND_NICE = 15
@@ -166,27 +171,70 @@ def record_run_priority(directory, label, nice, background):
         pass
 
 
-def take_slot(directory, label, slots, waits, poll=1.0):
-    """Wait for a free run slot. flock cannot wait on any one of several files, so a
-    run with every slot taken tries them all again each second."""
-    started = None
+def admission_policy(directory):
     try:
-        while True:
-            for index in range(slots):
-                try:
-                    slot = Held(directory / 'run-slot-{}'.format(index), fcntl.LOCK_EX, blocking=False)
-                except BlockingIOError:
-                    continue
-                slot.name(label)
-                return slot
-            if started is None:
-                started = (time.time_ns() // 1000000, time.monotonic_ns())
-                say('all {} run slots are in use; waiting'.format(slots))
-            time.sleep(poll)
-    finally:
-        if started is not None:
-            started_ms, started_ns = started
-            waits.append((started_ms, time.monotonic_ns() - started_ns))
+        settings = json.loads((directory / 'run-admission.json').read_text())
+    except FileNotFoundError:
+        return SPACING_MS, None
+    if not isinstance(settings, dict) or settings.keys() - {'spacing_ms', 'max_runnable'}:
+        raise ValueError('run-admission.json accepts only spacing_ms and max_runnable')
+    spacing = settings.get('spacing_ms', SPACING_MS)
+    limit = settings.get('max_runnable')
+    if type(spacing) is not int or spacing < 0:
+        raise ValueError('spacing_ms must be a nonnegative integer')
+    if limit is not None and (type(limit) is not int or limit < 1):
+        raise ValueError('max_runnable must be a positive integer')
+    return spacing, limit
+
+
+def runnable_count():
+    # ps includes flags after the process state (for example, R+).
+    states = subprocess.check_output(['/bin/ps', '-A', '-o', 'state='], timeout=2).split()
+    if not states:
+        raise ValueError('no process states returned by ps')
+    return sum(state.startswith(b'R') for state in states)
+
+
+def host_time_ns():
+    # On this Mac, Python 3.9's monotonic_ns() is relative to each process.
+    return time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+
+
+@contextmanager
+def admission_window(directory):
+    """Serialize the eligibility check through the successful reservation, never a wait."""
+    reported = None
+    while True:
+        clock = Held(directory / 'run-last-admission', fcntl.LOCK_EX)
+        try:
+            spacing, limit = admission_policy(directory)
+            previous = os.pread(clock.fd, 32, 0)
+            elapsed = host_time_ns() - int(previous) if previous else -1
+            # A later timestamp belongs to the previous boot.
+            if 0 <= elapsed < spacing * 1_000_000:
+                delay = min(1_000_000_000, spacing * 1_000_000 - elapsed) / 1_000_000_000
+                reason = 'waiting for run spacing'
+            elif limit is not None and runnable_count() > limit:
+                delay = 1.0
+                reason = f'waiting for at most {limit} runnable processes'
+            else:
+                yield clock
+                return
+        finally:
+            clock.release()
+        if reason != reported:
+            say(reason)
+            reported = reason
+        time.sleep(delay)
+
+
+def available_slot(directory, slots):
+    for index in range(slots):
+        try:
+            return Held(directory / f'run-slot-{index}', fcntl.LOCK_EX, blocking=False)
+        except BlockingIOError:
+            pass
+    return None
 
 
 def run_child(command, held, *, env=None, descriptors=(), set_nice=None):
@@ -203,30 +251,66 @@ def run_child(command, held, *, env=None, descriptors=(), set_nice=None):
     return child.wait()
 
 
-def admit(directory, label, slots, waits):
-    """A slot and the shared running lock, taken only while no landing is pending. A run waiting
-    for capacity holds no landing lock, so it cannot keep a pending landing from draining."""
-    while True:
-        slot = take_slot(directory, label, slots, waits)
+def claim_run(directory, label, slot, clock):
+    """Keep both locks and advance the shared clock only if no landing is pending."""
+    with ExitStack() as cleanup:
+        cleanup.callback(slot.release)
         try:
             gate = Held(directory / 'landing-pending', fcntl.LOCK_SH, blocking=False)
         except BlockingIOError:
-            slot.release()
-            pending = holder(directory / 'landing-pending')
-            say('a landing is pending ({}); waiting for it to end'.format((pending or {}).get('label')))
-            # Passing through the pending lock means that landing has ended.
-            Held(directory / 'landing-pending', fcntl.LOCK_SH).release()
-            continue
+            return None
         try:
-            # With the pending lock held shared, no landing is pending or running, so this does not wait.
-            return slot, Held(directory / 'landing-running', fcntl.LOCK_SH)
+            running = Held(directory / 'landing-running', fcntl.LOCK_SH)
+            cleanup.callback(running.release)
+            slot.name(label)
+            # Fixed width allows one write on the same flock inode, even after reboot.
+            if clock is not None:
+                stamp = f'{host_time_ns():020d}\n'.encode()
+                if os.pwrite(clock.fd, stamp, 0) != len(stamp):
+                    raise OSError('incomplete run admission timestamp')
+            cleanup.pop_all()
+            return slot, running
         finally:
             gate.release()
+
+
+def admit(directory, label, slots, waits, *, boot=False):
+    """Check again after any wait. Only time with all slots busy is a slot wait."""
+    full = False
+    while True:
+        with (nullcontext() if boot else admission_window(directory)) as clock:
+            slot = available_slot(directory, slots)
+            if slot is not None:
+                admitted = claim_run(directory, label, slot, clock)
+                if admitted is not None:
+                    return admitted
+        if slot is None:
+            started_ms, started_ns = time.time_ns() // 1_000_000, time.monotonic_ns()
+            try:
+                if not full:
+                    say('all {} run slots are in use; waiting'.format(slots))
+                time.sleep(1.0)
+            finally:
+                waits.append((started_ms, time.monotonic_ns() - started_ns))
+            full = True
+        else:
+            full = False
+            pending = holder(directory / 'landing-pending')
+            say('a landing is pending ({}); waiting for it to end'.format((pending or {}).get('label')))
+            Held(directory / 'landing-pending', fcntl.LOCK_SH).release()
 
 
 class AdmissionInterrupted(BaseException):
     def __init__(self, signum):
         self.signum = signum
+
+
+def service_boot(command):
+    """Match the installed setup_instance login and boot jobs, independent of labels."""
+    return (len(command) == 9 and command[1] == '-I' and command[3] == '--config'
+            and command[5] == 'boot' and command[6] in ('server', 'runner')
+            and command[7] == '--binding'
+            and Path(command[2]).resolve() == Path(__file__).resolve().with_name('setup_instance.py'))
 
 
 def run(label, command, slots=SLOTS, *, background=False):
@@ -242,7 +326,7 @@ def run(label, command, slots=SLOTS, *, background=False):
             previous[signum] = signal.signal(signum, interrupt)
     try:
         try:
-            slot, running = admit(directory, label, slots, waits)
+            slot, running = admit(directory, label, slots, waits, boot=service_boot(command))
         finally:
             for signum, handler in previous.items():
                 signal.signal(signum, handler)

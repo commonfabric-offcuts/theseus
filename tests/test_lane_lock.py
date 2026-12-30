@@ -6,16 +6,20 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / 'tools' / 'lane_lock.py'
 WAIT = 10.0
+sys.path.insert(0, str(ROOT))
+from tools import lane_lock  # noqa: E402
 
 
 def held_command(marker, release, code=0, *, signal_marker=None, log_stderr=False):
@@ -41,6 +45,14 @@ class LaneLockTest(unittest.TestCase):
         self.dir = Path(self.tmp.name)
         self.env = dict(os.environ, THESEUS_LOCK_DIR=str(self.dir / 'locks'))
         self.procs = []
+        self.locks = Path(self.env['THESEUS_LOCK_DIR'])
+        self.locks.mkdir()
+        self.configure(spacing_ms=0)  # Existing capacity and signal tests do not exercise spacing.
+
+    def configure(self, **settings):
+        temporary = self.locks / 'new.json'
+        temporary.write_text(json.dumps(settings))
+        temporary.replace(self.locks / 'run-admission.json')
 
     def tearDown(self):
         for proc in self.procs:
@@ -52,20 +64,26 @@ class LaneLockTest(unittest.TestCase):
         # A held child outlives a wrapper killed with SIGKILL; end it by the pid it wrote.
         for marker in self.dir.glob('*.started'):
             try:
-                os.kill(int(marker.read_text() or 0), signal.SIGKILL)
+                os.kill(int(marker.read_text()), signal.SIGKILL)
             except (ValueError, ProcessLookupError):
                 pass
         self.tmp.cleanup()
 
     def start(self, action, label, name, code=0, cwd=None, *, background=False, stderr=subprocess.PIPE,
-              signal_marker=None):
+              signal_marker=None, kit=None):
         marker, release = self.dir / (name + '.started'), self.dir / (name + '.release')
         mode = ['--background'] if background else []
         command = held_command(marker, release, code, signal_marker=signal_marker)
-        proc = subprocess.Popen(
-            [sys.executable, str(TOOL), action, *mode, '--label', label, '--', *command],
-            env=self.env, cwd=cwd, stderr=stderr, text=True,
-        )
+        wrapper = [sys.executable, str(TOOL), action, *mode, '--label', label, '--', *command]
+        if kit:
+            self.assertEqual((action, background), ('run', False))
+            # Launch the installed copy through the real group's command builder.
+            (kit / 'hold.py').write_text(command[2])
+            wrapper = [sys.executable, '-I', '-c',
+                       'import os, sys; sys.path.insert(0, sys.argv[1]); import release_group; '
+                       'cmd = release_group.lane_command(sys.argv[2], "hold.py", *sys.argv[3:]); '
+                       'os.execv(cmd[0], cmd)', str(kit), label, *command[3:]]
+        proc = subprocess.Popen(wrapper, env=self.env, cwd=cwd, stderr=stderr, text=True)
         self.procs.append(proc)
         return proc, marker, release
 
@@ -96,6 +114,141 @@ class LaneLockTest(unittest.TestCase):
 
     def status(self):
         return subprocess.run([sys.executable, str(TOOL), 'status'], env=self.env, capture_output=True, text=True, check=True).stdout
+
+    def install_kit(self):
+        root = self.dir / 'disposable'
+        kit = root / 'tools' / 'landing'
+        shutil.copytree(TOOL.parent / 'landing', kit, ignore=shutil.ignore_patterns('__pycache__'))
+        shutil.copy(TOOL, kit.parent)
+        (root / 'aim_next').mkdir()
+        shutil.copy(ROOT / 'aim_next' / 'host_work.py', root / 'aim_next')
+        return kit
+
+    def assert_free(self, *names):
+        with ExitStack() as stack:
+            for name in names:
+                handle = stack.enter_context((self.locks / name).open('a+'))
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_seats_and_group_comparison_space_concurrent_starts_across_kit_copies(self):
+        kit = self.install_kit()
+        self.configure(spacing_ms=600)
+        runs = [self.start('run', 'seat one', 'first', background=True),
+                self.start('run', 'release source', 'kit', kit=kit),
+                self.start('run', 'seat two', 'second', background=True)]
+        for proc, marker, _ in runs:
+            self.until(lambda: marker.exists() or proc.poll() is not None, 'each caller starts')
+            self.assertIsNone(proc.poll(), self.stderr_so_far(proc))
+        rows = [json.loads(line) for line in (self.locks / 'run-priorities.jsonl').read_text().splitlines()]
+        self.assertCountEqual([row['label'] for row in rows], ['seat one', 'seat two', 'release source'])
+        for row in rows:
+            background = row['label'] != 'release source'
+            self.assertEqual(row['background'], background)
+            inherited = os.getpriority(os.PRIO_PROCESS, 0)
+            self.assertEqual(row['nice'], max(inherited, 15) if background else inherited)
+        # The log follows the reservation and includes setup jitter.
+        for first, second in zip(rows, rows[1:]):
+            self.assertGreaterEqual(second['admitted_ms'] - first['admitted_ms'], 500, rows)
+        self.assertFalse((self.locks / 'run-slot-waits.jsonl').exists())
+        for proc, _, release in runs:
+            release.touch()
+            self.assertEqual(proc.wait(WAIT), 0)
+
+    def test_landing_drains_during_default_spacing_and_waiter_rechecks_pending(self):
+        kit = self.install_kit()
+        (self.locks / 'run-admission.json').unlink()
+        run, started, finish = self.start('run', 'seat', 'seat')
+        self.until(started.exists, 'the first seat starts immediately')
+        stamp = self.locks / 'run-last-admission'
+        first = stamp.read_bytes()
+        waiting, next_start, next_finish = self.start('run', 'group', 'group', kit=kit)
+        self.until(lambda: 'waiting for run spacing' in self.stderr_so_far(waiting), 'the kit waits')
+        self.assert_free('run-slot-1', 'run-slot-2', 'landing-pending', 'run-last-admission')
+        land, landing, publish = self.start('landing', 'publish', 'landing')
+        self.until(lambda: 'publish' in self.status(), 'the landing is pending')
+        finish.touch()
+        self.assertEqual(run.wait(WAIT), 0)
+        self.until(landing.exists, 'the landing drains before cooldown ends')
+        self.assert_free('run-slot-0', 'run-slot-1', 'run-slot-2')
+        self.configure(spacing_ms=0)
+        self.until(lambda: 'landing is pending' in self.stderr_so_far(waiting), 'the kit rechecks the landing')
+        self.assertFalse(next_start.exists())
+        self.assertEqual(stamp.read_bytes(), first)
+        publish.touch()
+        self.assertEqual(land.wait(WAIT), 0)
+        self.until(next_start.exists, 'the kit proceeds after publication')
+        self.assertNotEqual(stamp.read_bytes(), first)
+        next_finish.touch()
+        self.assertEqual(waiting.wait(WAIT), 0)
+
+    def test_service_startup_keeps_landing_priority_without_waiting_for_test_spacing(self):
+        tools = self.install_kit().parent
+        # The login jobs use the same gate. Exercise their argv without starting any service.
+        (tools / 'setup_instance.py').write_text(
+            'from pathlib import Path\nimport sys\nPath(sys.argv[2]).touch()\n')
+        self.configure(spacing_ms=25_000)
+        seat, started, finish = self.start('run', 'seat', 'seat')
+        self.until(started.exists, 'the seat starts')
+        finish.touch()
+        self.assertEqual(seat.wait(WAIT), 0)
+        stamp = self.locks / 'run-last-admission'
+        first = stamp.read_bytes()
+        land, landing, publish = self.start('landing', 'publishing', 'landing')
+        self.until(landing.exists, 'the landing starts')
+        for kind in ('server', 'runner'):
+            marker = self.dir / kind
+            args = [sys.executable, '-I', str(tools / 'lane_lock.py'), 'run', '--label', kind, '--',
+                    sys.executable, '-I', str(tools / 'setup_instance.py'), '--config', str(marker),
+                    'boot', kind, '--binding', 'a' * 64]
+            proc = subprocess.Popen(args, env=self.env, stderr=subprocess.PIPE, text=True)
+            self.procs.append(proc)
+            if kind == 'server':
+                self.until(lambda: 'landing is pending' in self.stderr_so_far(proc), 'boot waits on landing')
+                self.assertFalse(marker.exists())
+                publish.touch()
+                self.assertEqual(land.wait(WAIT), 0)
+            self.assertEqual(proc.wait(WAIT), 0)
+            self.assertTrue(marker.exists())
+            self.assertEqual(stamp.read_bytes(), first)
+        # The label alone cannot bypass normal admission.
+        waiting, marker, _ = self.start('run', 'server', 'ordinary')
+        self.until(lambda: 'waiting for run spacing' in self.stderr_so_far(waiting), 'ordinary run waits')
+        waiting.terminate()
+        self.assertEqual(waiting.wait(WAIT), -signal.SIGTERM)
+        self.assertFalse(marker.exists())
+        self.assertEqual(stamp.read_bytes(), first)
+        self.assertFalse((self.locks / 'run-slot-waits.jsonl').exists())
+
+    def test_live_runnable_guard_rechecks_without_holding_locks(self):
+        self.configure(spacing_ms=0, max_runnable=2)
+        waits = []
+        def verify_wait(delay):
+            self.assertGreater(delay, 0)
+            self.assert_free('run-last-admission', 'landing-pending', 'landing-running',
+                             'run-slot-0', 'run-slot-1', 'run-slot-2')
+            self.assertFalse((self.locks / 'run-last-admission').read_bytes())
+        with patch.object(lane_lock.subprocess, 'check_output',
+                          side_effect=[b' R+\nR\nSs\nR<\n', b'R\nS\nR+\n']) as sample, \
+                patch.object(lane_lock.time, 'sleep', side_effect=verify_wait) as sleep:
+            slot, running = lane_lock.admit(self.locks, 'guarded', 3, waits)
+            try:
+                self.assertEqual(sample.call_count, 2)
+                sleep.assert_called_once()
+                self.assertFalse(waits)
+            finally:
+                slot.release()
+                running.release()
+
+    def test_shared_policy_defaults_and_invalid_settings(self):
+        (self.locks / 'run-admission.json').unlink()
+        self.assertEqual(lane_lock.admission_policy(self.locks), (25_000, None))
+        for settings in ({'spacing_ms': -1}, {'spacing_ms': True}, {'max_runnable': 0},
+                         {'max_runnable': '4'}, {'interval': 12}):
+            with self.subTest(settings=settings):
+                self.configure(**settings)
+                with self.assertRaises(ValueError):
+                    lane_lock.admit(self.locks, 'invalid', 3, [])
+                self.assert_free('run-last-admission', 'landing-pending', 'landing-running', 'run-slot-0')
 
     def test_a_run_returns_its_command_exit_code_and_shows_in_status_while_it_runs(self):
         proc, marker, release = self.start('run', '1174 green', 'one', code=3)
@@ -226,7 +379,6 @@ class LaneLockTest(unittest.TestCase):
             self.skipTest('the wrapper priority must be able to decrease')
         queued_nice = max(inherited + 1, 17)
         directory = Path(self.env['THESEUS_LOCK_DIR'])
-        directory.mkdir()
         for background in (False, True):
             with self.subTest(background=background), ExitStack() as held:
                 slots = [held.enter_context((directory / f'run-slot-{index}').open('a+')) for index in range(3)]
