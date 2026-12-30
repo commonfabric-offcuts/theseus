@@ -29,7 +29,7 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 // the earlier ones, which shows them as rows for this visit (item 476): a way
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
-import { chatItem, chatParentQuote, chatWindow, paintChatReplies } from './dossier-chat.mjs';
+import { chatBreak, chatDivider, chatItem, chatParentQuote, chatWindow, paintChatReplies, refreshPendingChat } from './dossier-chat.mjs';
 import { revealDossierFrame } from './fold-motion.mjs';
 import { afterPaint, onLayout, swipeLanding } from './after-paint.mjs';
 import { archiveOrder, closedStarOrder, lastSentBeforeReplies, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, arrivalSnapshot, includeLatePins, staysForReader, messagePinned, starredOrPinned } from './stack-order.mjs';
@@ -3239,12 +3239,8 @@ function paintStack(section, stack, byId, context) {
       // Feed the divider to the run painter, but keep the echo with its reply.
       if (item && !entry.hidden && !('exchangePlaceholder' in entry.dataset) && (!state.only || state.only(item))) {
         const sent = item.sent_ms;
-        if (Number.isSafeInteger(sent) && Number.isSafeInteger(lastChatSent) && sent - lastChatSent >= 3600000) {
-          const divider = line(section, `chat-time:${id}:${sent}`, () => {
-            const time = spokenNode(sent, 'chatBreak', doc);
-            time.className = 'chat-time-break';
-            return time;
-          });
+        if (chatBreak(lastChatSent, sent)) {
+          const divider = line(section, `chat-time:${id}:${sent}`, () => chatDivider(sent, doc));
           withEchoes.push(divider);
           chatRows.push(divider);
         }
@@ -3281,7 +3277,7 @@ function paintStack(section, stack, byId, context) {
     // Reconcile runs from the rows actually shown, including Only new,
     // edits and arrivals. The opening message and Record keep their faces.
     paintChatReplies([head, answerPeek, ...openedQuestions], context, false);
-    paintChatReplies(chatRows ?? desired, context, chat && !record, stack.head.id);
+    paintChatReplies(chatRows ?? desired, context, chat && !record, stack.head.id, p.replies, lastChatSent);
   }
   const recordEdits = record && coverRecord
     ? paintRecordRevisions(section, stack, [stack.head, ...stack.replies], context) : null;
@@ -3404,6 +3400,7 @@ function paintStack(section, stack, byId, context) {
   section.dataset.fullLatest = latest;
   section.setAttribute('aria-label', `Dossier: ${shown.name}`);
   section.toggleAttribute('data-center-dossier', center && !prepareCenter);
+  if (chat || previouslyChat) refreshPendingChat(p.replies);
   if (framing && !prepareCenter) revealDossierFrame([p.header.querySelector('.stack-head'), cardIn(head).querySelector(':scope > .stack-head'),
     p.toggle, coverSlot, p.replies]);
 }

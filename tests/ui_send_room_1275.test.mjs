@@ -298,6 +298,25 @@ function pageSendRoom({ offset = 0, current = true } = {}) {
   };
 }
 
+test('2155 a pending Chat bubble uses the natural page top before adoption, while Cards still hold room', () => {
+  for (const chat of [true, false]) {
+    const f = fixture({ y: 17, cardTop: 650 });
+    const place = { port: f.win, room: f.list, item: { id: 'A', status: 'preparing' },
+      top: 730, startRoom: 0, endRoom: 0 };
+    if (chat) f.card.dataset.chatBubble = 'own';
+    Object.defineProperty(f.win, 'scrollTop', { get: () => f.win.scrollY });
+    Object.assign(f.win, { scrollHeight: 1400, clientHeight: 900 });
+    Object.assign(f.c, {
+      releasedWritingRooms: new Map(), activeWritingPlace: () => place, pendingSendCard: () => f.card,
+    });
+    for (const name of ['setWritingRoom', 'pageSendPlaced', 'writtenMessageId', 'settleWritingPlace'])
+      vm.runInContext(actual(name), f.c, { filename: 'actual-app:' + name });
+    f.call('settleWritingPlace');
+    assert.equal(f.style.getPropertyValue('--sent-room-start'), chat ? '' : '63px');
+    assert.equal(f.win.scrollTop, 0);
+  }
+});
+
 test('838 a later canonical paint releases room after failed foreground placement', () => {
   const f = pageSendRoom();
   f.call('settleWritingPlace');

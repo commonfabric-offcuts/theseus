@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as pending from '../web/pending-sends.mjs';
+import * as chatView from '../web/dossier-chat.mjs';
 import * as imageOwner from '../web/card-images.mjs';
 import { Uploads } from '../web/uploads.mjs';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
@@ -138,6 +139,195 @@ for (const separateEditor of [false,true]) test(`1249 two root submissions repai
   }
   assert.deepEqual({second,draft:f.editor.draft,nextDraft:next.draft},before);
   assert.equal(b.querySelector('strong').text,'Frozen B');
+});
+
+function pendingDossier(f) {
+  const section = f.doc.createElement('section'), replies = f.doc.createElement('div');
+  section.className = 'reply-stack';
+  Object.assign(section.dataset, { stack: 'root', view: 'chat' });
+  replies.className = 'stack-replies';
+  section.append(replies);
+  f.host.append(section);
+  f.item.snapshot.reply_to = 'root';
+  return { section, replies, draw: options => f.paint({ target: () => replies, ...options }) };
+}
+
+test('2155 pending Chat words and their one surface survive receipt and adoption', t => {
+  const f = fixture(t), { replies, draw } = pendingDossier(f);
+  draw();
+  const card = f.card(), surface = card.querySelector('.chat-surface'), link = card.querySelector('a');
+  assert.equal(card.parentElement, replies);
+  assert.equal(card.dataset.chatBubble, 'own');
+  assert.equal(card.dataset.chatOpening, 'plain');
+  assert.equal(card.dataset.chatRun, 'only');
+  assert.ok(surface && link);
+  assert.equal(card.dataset.id, undefined);
+  const state = card.querySelector('.pending-send-state');
+  assert.equal(state.parentElement, card);
+  assert.equal(state.textContent, 'Sending…');
+  link.focus();
+  const sent = { ...confirm(f), reply_to: 'root' };
+  draw();
+  assert.equal(card.querySelector('.chat-surface'), surface);
+  const adopted = pending.adoptPendingSend(f.host, [f.editor], sent, { topicId: 't' });
+  assert.equal(adopted.card, card);
+  assert.equal(state.isConnected, false);
+  assert.equal(card.querySelector('.message-author').dataset.pendingTime, undefined);
+  card.dataset.id = sent.id;
+  content.paintCardWords(card, sent, content.cardWordOptions(sent, { revision: 1, copyFences: 'feed' }));
+  chatView.paintChatReplies([card], { messages: new Map([[sent.id, sent]]),
+    state: { viewer: 'person', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set() } }, true, 'root');
+  assert.deepEqual(card.querySelectorAll('.chat-surface'), [surface]);
+  assert.equal(card.querySelector('a'), link);
+  assert.equal(f.doc.activeElement, link);
+});
+
+for (const minutes of [1, 60, 61]) test(`2155 pending and saved Chat runs agree after ${minutes} minutes`, t => {
+  const f = fixture(t), { replies, draw } = pendingDossier(f);
+  const now = f.item.attemptedMs = Date.now();
+  const earlier = { id: 'earlier', author_id: 'person', sent_ms: now - minutes * 60000, body: 'Earlier' };
+  const previous = f.doc.createElement('div'), hidden = f.doc.createElement('div');
+  previous.dataset.id = earlier.id;
+  hidden.hidden = true;
+  replies.append(previous, hidden);
+  const context = { messages: new Map([[earlier.id, earlier]]),
+    state: { viewer: 'person', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set() } };
+  chatView.paintChatReplies([previous, hidden], context, true, 'root', replies, earlier.sent_ms);
+  draw();
+  const card = f.card(), run = card.dataset.chatRun;
+  const neighbor = previous.dataset.chatRun;
+  const divider = replies.querySelector('.chat-time-break');
+  assert.equal(run, minutes < 60 ? 'last' : 'only');
+  assert.equal(neighbor, minutes < 60 ? 'first' : 'only');
+  assert.equal(Boolean(divider), minutes >= 60);
+  if (divider) assert.equal(divider.nextElementSibling, card);
+  const sent = { ...confirm(f), sent_ms: now, reply_to: 'root' };
+  draw();
+  assert.equal(replies.querySelector('.chat-time-break'), divider);
+  pending.adoptPendingSend(f.host, [f.editor], sent, { topicId: 't' });
+  assert.equal(replies.querySelector('.chat-time-break'), null);
+  card.dataset.id = sent.id;
+  context.messages.set(sent.id, sent);
+  const rows = [previous, hidden];
+  if (chatView.chatBreak(earlier.sent_ms, sent.sent_ms)) rows.push(chatView.chatDivider(now, f.doc));
+  chatView.paintChatReplies([...rows, card], context, true, 'root', replies, now);
+  assert.equal(card.dataset.chatRun, run);
+  assert.equal(previous.dataset.chatRun, neighbor);
+});
+
+test('2155 moving a pending reply restores only its own saved neighbor', t => {
+  const f = fixture(t), { replies, draw } = pendingDossier(f);
+  const items = ['a', 'b', 'c'].map(id => ({ id, author_id: 'person', body: id, sent_ms: Date.now() }));
+  const cards = items.map(item => {
+    const card = f.doc.createElement('div');
+    card.dataset.id = item.id;
+    return card;
+  });
+  const context = { messages: new Map(items.map(item => [item.id, item])),
+    state: { viewer: 'person', recordRows: new Set(), earlierRows: new Set(), folded: new Set(), writing: new Set() } };
+  const runs = () => cards.map(card => card.dataset.chatRun);
+  replies.append(cards[0], cards[1]);
+  chatView.paintChatReplies(cards.slice(0, 2), context, true, 'root', replies, items[1].sent_ms);
+  draw();
+  assert.equal(cards[1].dataset.chatRun, 'middle');
+  const floating = f.doc.createElement('div');
+  f.doc.body.append(floating);
+  draw({ windowTarget: () => floating });
+  assert.equal(cards[1].dataset.chatRun, 'last');
+  draw();
+  replies.insertBefore(cards[2], f.card());
+  chatView.paintChatReplies(cards, context, true, 'root', replies, items[2].sent_ms);
+  chatView.refreshPendingChat(replies);
+  assert.deepEqual(runs(), ['first', 'middle', 'middle']);
+  pending.clearPendingSends(f.host);
+  assert.deepEqual(runs(), ['first', 'middle', 'last']);
+});
+
+test('2155 local time dividers leave with cleared or detached sends', t => {
+  const f = fixture(t), { replies, draw } = pendingDossier(f);
+  f.item.attemptedMs = Date.now() - 3660000;
+  const second = { ...f.item, id: 'second', sendOperationId: 'send-B', attemptedMs: Date.now() };
+  f.editor.submissions.push(second);
+  draw();
+  const divider = replies.querySelector('.chat-time-break');
+  assert.ok(divider);
+  draw();
+  assert.deepEqual(replies.querySelectorAll('.chat-time-break'), [divider]);
+  assert.deepEqual(replies.querySelectorAll('[data-pending-send]').map(c => c.dataset.chatRun), ['only', 'only']);
+  second.detached = true;
+  draw();
+  assert.equal(divider.isConnected, false);
+  second.detached = false;
+  draw();
+  assert.ok(replies.querySelector('.chat-time-break'));
+  pending.clearPendingSends(f.host);
+  assert.equal(replies.childElementCount, 0);
+});
+
+test('2155 a retained refusal follows the resolved list, including switches without a send repaint', t => {
+  const f = fixture(t), { section, replies, draw } = pendingDossier(f);
+  f.item.status = 'refused';
+  const options = { failureReason: () => 'Choose a smaller file.' };
+  draw(options);
+  const card = f.card(), status = card.querySelector('.pending-send-state');
+  const check = chat => {
+    assert.equal(card.dataset.chatBubble, chat ? 'own' : undefined);
+    assert.equal(card.querySelectorAll('.chat-surface').length, Number(chat));
+    assert.equal(status.parentElement, chat ? card : card.querySelector('.message-author'));
+    assert.match(status.textContent, /Not sent/);
+    assert.equal(card.querySelector('.pending-send-reason').textContent, 'Choose a smaller file.');
+  };
+  check(true);
+  const ghost = f.doc.createElement('div');
+  ghost.className = 'fold-ghost';
+  ghost.inert = true;
+  replies.append(ghost);
+  section.dataset.view = 'cards';
+  chatView.refreshPendingChat(replies);
+  check(false);
+  section.dataset.view = 'chat';
+  chatView.refreshPendingChat(replies);
+  check(true);
+  ghost.remove();
+  const record = f.doc.createElement('button');
+  record.className = 'stack-record-toggle';
+  record.setAttribute('aria-expanded', 'true');
+  section.append(record);
+  draw(options);
+  check(false);
+  record.remove();
+  draw(options);
+  check(true);
+  const floating = f.doc.createElement('div');
+  f.doc.body.append(floating);
+  draw({ ...options, windowTarget: () => floating });
+  assert.equal(card.parentElement, floating);
+  check(false);
+  draw(options);
+  check(true);
+  draw({ ...options, target: () => null });
+  check(false);
+});
+
+test('2155 consecutive local Chat replies keep their runs and placement action below the words', t => {
+  const f = fixture(t), { draw } = pendingDossier(f);
+  const second = { ...f.item, id: 'second', sendOperationId: 'send-B', snapshot: { body: 'Second', reply_to: 'root' } };
+  f.editor.submissions.push(second);
+  confirm(f);
+  let checked;
+  draw({ underway: (_editor, item) => item === second, check: (_editor, item) => { checked = item; } });
+  const [first, next] = f.host.querySelectorAll('[data-pending-send]');
+  assert.deepEqual([first.dataset.chatRun, next.dataset.chatRun], ['first', 'last']);
+  const action = first.querySelector('.pending-send-check');
+  assert.equal(action.parentElement, first);
+  assert.equal(action.hidden, false);
+  action.onclick();
+  assert.equal(checked, f.item);
+  assert.equal(next.querySelector('.pending-send-check').hidden, true);
+  f.item.detached = true;
+  draw();
+  assert.equal(f.card(), next);
+  assert.equal(next.dataset.chatRun, 'only');
 });
 
 test('1249 receipt alone keeps the local card; matching canonical admission adopts the same node once',t=>{

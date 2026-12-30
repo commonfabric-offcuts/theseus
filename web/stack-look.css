@@ -4226,6 +4226,13 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
        rule. The full preview and its controls must stay hidden on touch. */
     & > .chat-surface { display:block!important; }
     &:is([data-chat-run=only],[data-chat-run=first]) > .message-author:not([hidden]) { display:flex!important; }
+    /* A peer's time may already wrap before Send. Keep the same line
+       breaks when the saved reply folds its source on touch screens. */
+    @media (pointer:coarse) {
+      &[data-chat-bubble=peer]:not([data-chat-pinned]):is([data-chat-run=only],[data-chat-run=first]) > .message-author:not([hidden]) {
+        display:block!important;
+      }
+    }
     & > .message-folded {
       grid-column:3;
       grid-row:words;
@@ -4355,6 +4362,9 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     gap:0 .3em;
     justify-self:end;
     text-align:end;
+    /* The receipt adds a reply arrow to the previous speaker. Its icon
+       baseline must not increase the line height above the new bubble. */
+    & > .replied-mark { align-self:center; }
     /* An agent writing for you still needs both parts of the credit. */
     & > .delegated-for { display:none; }
     & > .chat-for-you { display:inline; font-weight:400; }
@@ -4381,6 +4391,12 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
      redirects taps on the first line of the bubble to the adjacent star. */
   @media (pointer:coarse) {
     & > .message-author .card-star::after { height:1.25rem; }
+    /* The peer bubble leaves a gutter plus 3rem on the far side.
+       Use that space for the arrow and the 1rem touch overhang of
+       the star. Neither should wrap the time when the receipt arrives. */
+    &[data-chat-bubble=peer]:not([data-chat-pinned]) > .message-author > .replied-mark:last-child {
+      margin-inline:1rem -3.75rem;
+    }
   }
   & > .message-author .message-time { color:inherit; }
   &[data-chat-pinned] > .message-author {
@@ -4539,6 +4555,27 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
     color:var(--stack-meta-ink);
   }
   &[data-chat-bubble=own] > .reply-wait { justify-self:end; margin-inline-end:0; }
+  /* Reserve the sent byline's time and star without announcing a receipt.
+     The local status and recovery controls must never size the bubble. */
+  &.pending-send > .message-author[data-pending-time]::after {
+    content:attr(data-pending-time);
+    visibility:hidden;
+    font-weight:400;
+    padding-inline-start:1.3em;
+  }
+  &.pending-send > :is(.pending-send-state,.pending-send-reason,.pending-send-check) {
+    grid-column:1 / -1;
+    justify-self:end;
+    max-width:100%;
+    margin:.2rem 0 0;
+    text-align:end;
+    color:var(--stack-folder-ink);
+    font-size:.78rem;
+    opacity:1;
+  }
+  &.pending-send > .pending-send-state { grid-row:waiting; }
+  &.pending-send > .pending-send-reason { grid-row:editor; }
+  &.pending-send > .pending-send-check { grid-row:composer; }
   & > .reply-wait[data-ask-to] {
     justify-content:flex-end;
     text-align:end;

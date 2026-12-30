@@ -7,6 +7,7 @@ import { messageWriter } from './message-attribution.mjs';
 import { glyph } from './glyphs.mjs';
 import { messagePinned } from './stack-order.mjs';
 import { watchChatWords } from './chat-disclosure.mjs';
+import { shownTime, spokenNode } from './times.mjs';
 
 const parsed = new WeakMap();
 const surfaces = new WeakMap();
@@ -196,6 +197,108 @@ function redrawPlain(words) {
   selection.setBaseAndExtent(...(backward ? b : a), ...(backward ? a : b));
 }
 
+function paintSurface(card, side) {
+  const switchView = Boolean(side) !== Boolean(card.dataset.chatBubble);
+  paintLayer(card, surfaces, side, 'chat-surface');
+  mark(card, 'chatBubble', side);
+  if (switchView) {
+    const words = card.querySelector?.(':scope > .message-preview');
+    if (words?.classList?.contains('edit-plain-flow')) redrawPlain(words);
+    else if (words?.childNodes?.length > 1) spaceChatParagraphs(words, Boolean(side));
+  }
+}
+
+export const chatBreak = (previous, sent) =>
+  Number.isSafeInteger(previous) && Number.isSafeInteger(sent) && sent - previous >= 3600000;
+
+export function chatDivider(sent, doc) {
+  const time = spokenNode(sent, 'chatBreak', doc);
+  time.className = 'chat-time-break';
+  return time;
+}
+
+// Local replies have no message id. Keep their presentation separate from
+// the saved list, but continue its last visible speaker and clock.
+const pending = new WeakMap(), tails = new WeakMap();
+export function rememberPendingReply(card, parent, attempted) {
+  if (!pending.has(card)) pending.set(card, { parent, attempted: attempted ?? Date.now() });
+}
+
+// Join both corners immediately. A new canonical pass owns its own run,
+// so a late detach must never restore a now-obsolete corner.
+function extendRun(local, tail) {
+  const old = local.tail;
+  if (old === tail) return;
+  if (old && old.follower === local && tails.get(old.container) === old && old.container.contains(old.card)) {
+    mark(old.card, 'chatRun', old.run);
+    old.follower = null;
+  }
+  local.tail = tail;
+  if (tail) {
+    tail.follower = local;
+    mark(tail.card, 'chatRun', tail.run === 'only' ? 'first' : 'middle');
+  }
+}
+
+export function releasePendingReply(card) {
+  const local = pending.get(card);
+  if (!local) return;
+  extendRun(local, null);
+  local.divider?.remove();
+  pending.delete(card);
+  const heading = card.querySelector(':scope > .message-author');
+  if (heading) delete heading.dataset.pendingTime;
+}
+
+// Advance the insertion cursor past both nodes on an unchanged repaint.
+export function pendingReplyStart(card) {
+  const divider = pending.get(card)?.divider;
+  return divider?.nextElementSibling === card ? divider : card;
+}
+
+export function refreshPendingChat(container, cards) {
+  if (!cards) {
+    // A view switch can precede the next submission update. Local replies
+    // occupy the tail of the list, outside the canonical message set.
+    cards = [];
+    for (let node = container.lastElementChild; node; node = node.previousElementSibling) {
+      if (node.classList.contains('fold-ghost')) continue;
+      if (!pending.has(node)) break;
+      cards.push(node);
+      node = pendingReplyStart(node);
+    }
+    if (!cards.length) return;
+    cards.reverse();
+  }
+  const section = container.classList.contains('stack-replies') ? container.parentElement : null;
+  const chat = section?.dataset?.view === 'chat' &&
+    !section.querySelector(':scope > .stack-record-toggle[aria-expanded="true"]');
+  const tail = tails.get(container);
+  for (const [index, card] of cards.entries()) {
+    const local = pending.get(card);
+    if (!local || (!chat && !card.dataset.chatBubble)) continue;
+    const heading = card.querySelector(':scope > .message-author');
+    const status = card.querySelector('.pending-send-state');
+    const owner = chat ? card : heading;
+    if (status && status.parentElement !== owner) owner.append(status);
+    const before = pending.get(cards[index - 1]), after = pending.get(cards[index + 1]);
+    const gap = chat && chatBreak(before?.attempted ?? tail?.sent, local.attempted);
+    if (gap) {
+      const divider = local.divider ??= chatDivider(local.attempted, card.ownerDocument);
+      if (divider.nextElementSibling !== card) container.insertBefore(divider, card);
+    } else local.divider?.remove();
+    const followsOwn = !gap && (before || tail?.card);
+    extendRun(local, chat && !before && followsOwn ? tail : null);
+    const more = after && !chatBreak(local.attempted, after.attempted);
+    const run = followsOwn ? (more ? 'middle' : 'last') : (more ? 'first' : 'only');
+    mark(card, 'chatRun', chat ? run : null);
+    mark(card, 'chatOpening', chat && local.parent === section.dataset.stack ? 'plain' : null);
+    mark(card, 'replyParentVisible', chat && !before && local.parent === tail?.id ? '' : null);
+    mark(heading, 'pendingTime', chat ? shownTime(local.attempted) : null);
+    paintSurface(card, chat ? 'own' : null);
+  }
+}
+
 // A pop-out takes the original node out of the stack and uses Cards.
 export function clearChatReply(entry) {
   decorate(entry, null, null, {});
@@ -215,10 +318,9 @@ function askLabel(item, nameOf) {
 function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide) {
   const card = cardIn(entry);
   if (!run && !cardSide && !card.dataset.chatBubble && !card.dataset.chatCard) return;
-  const switchView = Boolean(run) !== Boolean(card.dataset.chatBubble);
   const pinned = run && messagePinned(item, state.messagePins);
   paintPin(card, pinned);
-  paintLayer(card, surfaces, run, 'chat-surface');
+  paintSurface(card, run?.side);
   const badge = paintLayer(card, stars, run && item.acts?.starred, 'chat-star');
   // Announce the mark when the repeated byline and its toggle are hidden.
   if (badge) {
@@ -232,7 +334,6 @@ function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide)
   const ownWords = opening && (basis?.reason || basis?.excerpt) && replyWords(item.body, basis, true);
   const hidePrefix = ownWords && ownWords !== item.body;
   mark(card, 'chatOpening', opening ? (hidePrefix ? 'prefix' : 'plain') : null);
-  mark(card, 'chatBubble', run?.side);
   // The reading pass can run before a view switch. Reconcile the same wait
   // row here too, including when this card goes back to Cards or folds.
   const ask = run?.side === 'own' && !state.folded.has(item.id) ? askLabel(item, nameOf) : null;
@@ -241,11 +342,6 @@ function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide)
     state.on?.paintAwaiting?.(card, item ?? messages.get(entry.dataset.id) ?? {});
   }
   mark(card, 'chatCard', cardSide);
-  if (switchView) {
-    const words = card.querySelector?.(':scope > .message-preview');
-    if (words?.classList?.contains('edit-plain-flow')) redrawPlain(words);
-    else if (words?.childNodes?.length > 1) spaceChatParagraphs(words, Boolean(run));
-  }
   watchChatWords(card, run && run.side !== 'own' && !state.folded.has(item.id) ? item : null);
   mark(card, 'chatRun', run && (run.start ? run.end ? 'only' : 'first' : run.end ? 'last' : 'middle'));
   const face = cardSide === 'peer' || (run?.end && run.side !== 'own');
@@ -253,7 +349,7 @@ function decorate(entry, item, run, { nameOf, state, messages }, root, cardSide)
   if (entry !== card) chatFold(entry, Boolean(run));
 }
 
-export function paintChatReplies(entries, context, active, root) {
+export function paintChatReplies(entries, context, active, root, container, lastSent) {
   const { state, messages } = context;
   const items = [], rows = [];
   for (const entry of entries) {
@@ -275,4 +371,10 @@ export function paintChatReplies(entries, context, active, root) {
   }
   const runs = chatRuns(items, state.viewer);
   for (let i = 0; i < rows.length; i++) if (rows[i]) decorate(rows[i], items[i], runs[i], context, root);
+  if (container) {
+    const last = items.at(-1);
+    const card = sameSpeaker({ author_id: state.viewer }, last) ? cardIn(rows.at(-1)) : null;
+    if (active) tails.set(container, { container, sent: lastSent, id: last?.id, card, run: card?.dataset.chatRun });
+    else tails.delete(container);
+  }
 }
