@@ -5,9 +5,9 @@ import { teamBarChecks } from './team_bar_native.mjs';
 
 // Whispers in the real browser against the real server (docs/whispers.md):
 // the choice in the who panel by keys and by pointer, the dashed line as you write
-// and on the card, an answer arriving as a whisper, a second name making a
-// Tell, the Reader that starts no topic from a whisper, New message, a phone's
-// width, and light and dark.
+// and on the card, an answer arriving as a whisper, a second name blocking
+// private sending, the Reader's topic action, New message, a phone's width,
+// and light and dark.
 export async function whispersChecks({ check, page, until, control, view, facts, replace, shot }) {
   await teamBarChecks({ check, page, until, shot, control, view, facts, prefix: 'whispers', onlySpelling: true });
   const agent = facts.agent;
@@ -52,7 +52,10 @@ export async function whispersChecks({ check, page, until, control, view, facts,
       const rect = words.getBoundingClientRect();
       const top = Math.max(rect.top, 0), bottom = Math.min(rect.bottom, innerHeight);
       const x = rect.left + rect.width / 2, y = (top + bottom) / 2;
-      return bottom > top && words.contains(document.elementFromPoint(x, y)) && { x, y };
+      if (bottom > top && words.contains(document.elementFromPoint(x, y))) return { x, y };
+      // A live reply can shift the preview after reveal() centered it.
+      words.scrollIntoView({ block: 'center', behavior: 'instant' });
+      return false;
     })(${JSON.stringify(selector)})`), 'the message words can receive the pointer');
   const reveal = async (p, id) => {
     const target = `#messages .message-card[data-id="${id}"]`;
@@ -286,7 +289,9 @@ export async function whispersChecks({ check, page, until, control, view, facts,
   await check('whispers a second name pauses sending while the choice stays private', async () => {
     const second = 'fixture-planning-agent';
     await seedMessage(control, { method: 'agent_message', operation_id: 'whispers-second-joins', body: 'Joining to plan.', sender: second, join: true, whole_topic: true });
-    const p = await page('whispers-second', null, true); await p.open(1);
+    await keepSourceAsExcerpt('whispers-second-after-excerpt');
+    const p = await page('whispers-second', null, true);
+    await openOriginal(p);
     await replace(p, 'Who has the launch copy?');
     await addressTo(p, agent);
     assert.equal((await choice(p)).ask, 'checked', 'an Ask by default');
@@ -317,9 +322,10 @@ export async function whispersChecks({ check, page, until, control, view, facts,
   });
 
   await check('whispers at a phone\'s width the choice and its line fit, Send stays in view, and nothing scrolls sideways', async () => {
+    await keepSourceAsExcerpt('whispers-phone-after-excerpt');
     const p = await page('whispers-phone', null, true);
     await p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    await p.open(1);
+    await openOriginal(p);
     await replace(p, 'Quick one: is it firm?');
     await addressTo(p, agent);
     await chooseWhisper(p);
@@ -337,11 +343,12 @@ export async function whispersChecks({ check, page, until, control, view, facts,
   });
 
   await check('whispers the dashed line shows in light and in dark', async () => {
+    await keepSourceAsExcerpt('whispers-schemes-after-excerpt');
     const p = await page('whispers-schemes', null, true);
     const contrast = async () => p.evaluate(`(()=>{const lum=c=>{const [r,g,b]=c.match(/[\\d.]+/g).slice(0,3).map(n=>{n/=255;return n<=0.03928?n/12.92:((n+0.055)/1.055)**2.4});return 0.2126*r+0.7152*g+0.0722*b};
       const f=document.querySelector('#writing-body'),s=getComputedStyle(f);let bg=s.backgroundColor,e=f;while(/rgba\\(.*, 0\\)|transparent/.test(bg)&&e.parentElement){e=e.parentElement;bg=getComputedStyle(e).backgroundColor;}
       const [a,b]=[lum(s.borderTopColor),lum(bg)].sort((x,y)=>y-x);return {style:s.borderTopStyle,ratio:(a+0.05)/(b+0.05)}})()`);
-    await p.open(1);
+    await openOriginal(p);
     await replace(p, 'Light or dark?');
     await addressTo(p, agent);
     await chooseWhisper(p);
@@ -356,8 +363,8 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     assert.deepEqual(p.errors, []);
   });
 
-  // Item 307: the selected topic's Ask badge and unread pip have separate
-  // destinations. An unrelated unread reply can keep a badge after the Ask clears.
+  // An Ask takes precedence on the outline row, even with an unread pip.
+  // An unrelated unread reply can keep a badge after the Ask clears.
   const row = '#outline .ol-outcome[data-workspace-id="w1"] a.nav-item[data-topic-id="t1"][aria-current="page"]';
   const drawer = async (p, width, open) => {
     if (!width) return;
@@ -379,11 +386,17 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     };
     const link = links[0];
     if (links.length !== 1 || link.closest('[hidden],[inert]') || !shown(link)) return null;
+    const header = document.querySelector('#topic-description');
+    if (!header) return null;
+    const mark = header.querySelector('.topic-state');
     const marks = selector => [...link.querySelectorAll(':scope > ' + selector)];
     return {
+      header: mark && { state: mark.dataset.state, mine: mark.classList.contains('mine'),
+        waitingOnYou: /^Waiting on you\\b/.test(mark.textContent) },
       waiting: link.hasAttribute('data-cover-waiting'), href: link.dataset.href,
       badges: marks(':is(.rail-need,.rail-reply)').map(b => ({
         visible: shown(b), role: b.getAttribute('role'), text: b.textContent, label: b.getAttribute('aria-label'),
+        title: b.title,
         lands: b.dataset.lands ?? null, ask: b.classList.contains('rail-need')
       })),
       pips: marks('.rail-pip').map(b => ({ visible: shown(b), hidden: b.getAttribute('aria-hidden'), lands: b.dataset.lands ?? null })),
@@ -406,17 +419,21 @@ export async function whispersChecks({ check, page, until, control, view, facts,
       const replyWords = replies && `${replies} ${replies === 1 ? 'reply' : 'replies'} to you`;
       const label = [asks && '1 Ask waiting on you', replyWords].filter(Boolean).join(' · ');
       const unreadWords = `, ${unread} unread` + (addressed ? `, ${addressed} sent to you by name` : '');
-      expected = {
+      const marks = {
         waiting,
+        header: waiting ? { state: 'waiting', mine: true, waitingOnYou: true } : null,
         badges: asks || replies ? [{ visible: true, role: 'img', text: asks ? 'Ask' : String(replies),
+          title: asks ? '1 Ask waiting on you' : 'Show the oldest unread reply to you',
           label, lands: asks ? 'waiting' : 'reply', ask: waiting }] : [],
         pips: asks || replies || unread ? [{ visible: true, hidden: 'true', lands: unread ? 'unread' : null }] : [],
         words: unread ? [unreadWords] : []
       };
+      // A retained summary may carry the wait count without the Ask id.
+      const destinations = waiting ? [`?topic=t1&message=${ask}&land=waiting`, '?topic=t1&at=waiting']
+        : [unread ? '?topic=t1&at=unread' : '?topic=t1&at=latest'];
+      expected = destinations.map(href => ({ ...marks, href }));
       seen = await railMarks(p);
-      const destinations = unread ? ['?topic=t1&at=unread'] : waiting ?
-        ['?topic=t1&at=waiting', `?topic=t1&message=${ask}&land=waiting`] : ['?topic=t1'];
-      return seen && destinations.includes(seen.href) && isDeepStrictEqual(seen, { ...expected, href: seen.href });
+      return expected.some(row => isDeepStrictEqual(seen, row));
     };
     try { await until(matches, 'the selected row shows the reader’s Ask, reply and unread counts'); }
     catch (error) { throw new Error(`${error.message}. Expected ${JSON.stringify(expected)}, saw ${JSON.stringify(seen)}`, { cause: error }); }
