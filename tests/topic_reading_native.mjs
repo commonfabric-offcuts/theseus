@@ -768,14 +768,15 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     const layoutTolerancePx = 1;
     for (const shape of ['B1-root', 'B2-covered']) {
       const name = `item 649 ${size} ${theme} ${shape}`;
+      const replyReason = 'Responding to the entire message.';
       const setup = async branch => {
         const topic = `note-649-${size}-${theme}-${shape}-${branch}`;
         // A reply to the immediately previous card keeps the two faces adjacent.
         const lastReplySource = shape === 'B2-covered' ? 'covered' : 'root';
         const ids = await seed(topic, [
           ['root', {sender:'aim-core', join:true, addressees:[facts.actor], body:'Root words belong to this first card.'}],
-          ['covered', {sender:'aim-core', reply_to:'root', addressees:[facts.actor], body:'Earlier reply words stay readable and selectable.'}],
-          ['last', {sender:'aim-core', reply_to:lastReplySource, addressees:[facts.actor], body:'Last reply has its own different private writing.'}],
+          ['covered', {sender:'aim-core', reply_to:'root', reply_without_quote:replyReason, addressees:[facts.actor], body:'Earlier reply words stay readable and selectable.'}],
+          ['last', {sender:'aim-core', reply_to:lastReplySource, reply_without_quote:replyReason, addressees:[facts.actor], body:'Last reply has its own different private writing.'}],
           ['absent', {sender:'aim-core', addressees:[facts.actor], body:'No note was saved on this separate card.'}]
         ]);
         const notes = {root:'Root private words — exactly.\nTwo  spaces.', covered:'Earlier reply private words — distinct.\nKeep  this.', last:'Last reply private words — different.\nOnly  here.'};
@@ -842,7 +843,10 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       };
       const shown = async (s, key=s.key, unavailable=false) => {
         await until(()=>s.p.evaluate(`document.querySelector('#reader').open&&document.querySelector('#writing-label').textContent==='Private note'&&document.querySelector('#writing-body').value===${JSON.stringify(s.notes[key])}`),'exact distinct private note opens');
-        assert.equal(await readerOn(s.p),unavailable?'':key==='root'?'Root words belong to this first card.':key==='covered'?'Earlier reply words stay readable and selectable.':'Last reply has its own different private writing.');
+        // Reader renders the reason and reply as adjacent blocks in source-body.
+        const source = key === 'root' ? 'Root words belong to this first card.' :
+          replyReason + (key === 'covered' ? 'Earlier reply words stay readable and selectable.' : 'Last reply has its own different private writing.');
+        assert.equal(await readerOn(s.p), unavailable ? '' : source);
         assert.equal(await s.p.evaluate("document.querySelector('#destination-label').hidden"),true);
         assert.equal(await s.p.evaluate("window.sent.includes('message.send')"),false,'opening private writing sends no message');
       };
@@ -927,6 +931,11 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       });
       for(const branch of ['busy','error','unavailable'])await check(`reading ${name} ${branch} whole target keeps exact writing and recovery`,async()=>{
         const s=await setup(branch),{p}=s;
+        // Restoring the saved draft above the target can move it between
+        // touchstart and click. Finish restoring before measuring or arming.
+        const fields = Object.keys(s.drafts).map(key => [card(s.ids[key])+' > .card-reply-composer textarea', s.drafts[key]]);
+        await until(() => p.evaluate(`${JSON.stringify(fields)}.every(([selector, draft]) =>
+          document.querySelector(selector)?.value === draft)`), 'all three saved replies are restored before the corner press');
         await armNoteFault(s, branch);
         await pressOwn(s,s.key,true);
         await until(()=>p.evaluate('window.noteReads>0'),'native corner starts foreground read');
