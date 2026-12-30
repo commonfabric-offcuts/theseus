@@ -36,6 +36,13 @@ async function centerDossier({ origin, token, instance_id }) {
 
 function observeSend(button, text) {
   const frames = [];
+  // Confirmation can light the saved card. Resolve both own colors once
+  // using this engine's serialization of the 4% Chat highlight.
+  const sampleColor = document.createElement('span');
+  sampleColor.style.cssText = 'display:none;color:#000;background-color:color-mix(in srgb,#e0e8e5 4%,#000)';
+  document.body.append(sampleColor);
+  const { color: resting, backgroundColor: highlighted } = getComputedStyle(sampleColor);
+  sampleColor.remove();
   let first, tick;
   window.finishPendingTrace = () => { cancelAnimationFrame(tick); return frames; };
   function sample() {
@@ -51,6 +58,8 @@ function observeSend(button, text) {
       const list = card.parentElement, author = card.querySelector(':scope > .message-author');
       const previous = [...list.querySelectorAll(':scope > [data-id][data-chat-bubble]')].filter(el => el !== card).at(-1);
       const neighbor = previous?.querySelector(':scope > .chat-surface');
+      const previousAuthor = previous?.querySelector(':scope > .message-author');
+      const lit = card.classList.contains('lit');
       first ??= { card, surface, words };
       const details = [...card.querySelectorAll('.pending-send-state,.pending-send-reason,.pending-send-check')]
         .filter(node => node.getClientRects().length && node.textContent);
@@ -61,7 +70,12 @@ function observeSend(button, text) {
         run: card.dataset.chatRun, byline: Boolean(author?.getClientRects().length),
         neighbor: previous?.dataset.chatRun, neighborRadius: neighbor && getComputedStyle(neighbor).borderBottomRightRadius,
         dividers: list.querySelectorAll(':scope > .chat-time-break').length,
-        listTop: box?.top - list.getBoundingClientRect().top, statusShown: details.includes(status),
+        viewportTop: box?.top, listTop: box?.top - list.getBoundingClientRect().top,
+        previousCredit: previousAuthor?.getBoundingClientRect().height,
+        creditLine: previousAuthor && parseFloat(getComputedStyle(previousAuthor).lineHeight),
+        gap: box?.top - previous?.getBoundingClientRect().bottom,
+        lit, baseFill: style?.getPropertyValue('--message-card-surface').trim(),
+        expectedFill: lit ? highlighted : resting, statusShown: details.includes(status),
         status: status?.textContent, below: details.every(node => node.getBoundingClientRect().top >= box?.bottom - 0.5),
         width: box?.width, height: box?.height, edge: row.right - box?.right,
         top: box?.top - row.top, right: box?.right, fill: style?.backgroundColor, radius: style?.borderRadius,
@@ -72,7 +86,7 @@ function observeSend(button, text) {
   button.addEventListener('pointerdown', () => { tick = requestAnimationFrame(sample); }, { once: true });
 }
 
-function checkTrace(frames, refused, prior) {
+function checkTrace(frames, refused, prior, phone) {
   assert.ok(frames.filter(f => f.pending && f.statusShown && f.status === 'Sending…').length >= 2, 'held the visible Sending line');
   const last = frames.at(-1);
   if (refused) assert.match(last.status, /^Not sent/);
@@ -80,14 +94,21 @@ function checkTrace(frames, refused, prior) {
   for (const frame of frames) {
     assert.ok(frame.count === 1 && frame.side === 'own' && frame.surfaces === 1 && frame.same, JSON.stringify(frame));
     assert.ok(frame.below && frame.width > 0 && frame.height > 0 && Math.abs(frame.edge) <= 1, JSON.stringify(frame));
-    assert.ok(frame.fill && frame.fill !== 'rgba(0, 0, 0, 0)' && frame.radius !== '0px');
-    assert.deepEqual([frame.fill, frame.radius, frame.run, frame.dividers, frame.byline],
-      [last.fill, last.radius, prior === 'recent' ? 'last' : 'only', Number(prior === 'hour'), prior !== 'recent']);
+    assert.ok(frame.baseFill && frame.fill && frame.fill !== 'rgba(0, 0, 0, 0)' && frame.radius !== '0px');
+    assert.equal(frame.fill, frame.expectedFill, JSON.stringify(frame));
+    assert.deepEqual([frame.baseFill, frame.radius, frame.run, frame.dividers, frame.byline],
+      [last.baseFill, last.radius, prior === 'recent' ? 'last' : 'only', Number(prior === 'hour'), prior !== 'recent']);
     if (prior === 'recent' || prior === 'hour') {
       assert.ok(frame.neighborRadius);
       assert.deepEqual([frame.neighbor, frame.neighborRadius], [prior === 'recent' ? 'first' : 'only', last.neighborRadius]);
     }
-    for (const key of ['width', 'height', 'right', 'top', 'listTop']) {
+    // On a phone, closing the pencil can unwrap the previous author's
+    // credit. Account for only that line and still check the gap directly.
+    const shift = frame.listTop - last.listTop;
+    const credit = frame.previousCredit - last.previousCredit;
+    const wrapped = phone && Math.abs(Math.abs(credit) - frame.creditLine) <= 1;
+    assert.ok(Math.abs(shift - (wrapped ? credit : 0)) <= 1, 'list offset shifted ' + JSON.stringify([frame, last]));
+    for (const key of ['width', 'height', 'right', 'top', 'gap']) {
       assert.ok(Math.abs(frame[key] - last[key]) <= 1, key + ' shifted ' + JSON.stringify([frame, last]));
     }
   }
@@ -261,7 +282,7 @@ async function scene(facts, look, scheme, width, prior = 'peer') {
       await shot(refused ? 'refused' : 'sent');
       const frames = await page.evaluate(() => window.finishPendingTrace());
       report.attempts.push({ refused, frames });
-      checkTrace(frames, refused, prior);
+      checkTrace(frames, refused, prior, phone);
     }
     assert.equal(report.sends, 1);
     if (retry) {
