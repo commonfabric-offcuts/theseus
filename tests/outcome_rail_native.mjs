@@ -4375,10 +4375,11 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       if (scope === '#reader' && node.label === 'source-body' &&
           await p.evaluate("!!document.querySelector('#source-body .end-step:enabled')")) {
         assert.ok(await focusNode(node.id), 'the message can take focus at its end');
-        await p.key('ArrowRight');
+        via = { from: node.id, key: 'ArrowRight' };
+        await p.key(via.key);
         assert.ok(await p.evaluate("document.activeElement === document.querySelector('#source-body .end-step:enabled')"),
           '→ reaches the first enabled step at the end of the message');
-        edges.push({ from: node.id, key: 'ArrowRight', to: await landed() });
+        edges.push({ ...via, to: await landed() });
       }
     }
     if (scope === '#reader') assert.deepEqual(resized.sort(), [
@@ -4807,8 +4808,16 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
       // A native context press on the padding avoids selecting a word or
       // invoking the double-click edit gesture in the message body.
-      await q.evaluate(`document.querySelector('${card}').scrollIntoView({block:'center'})`);
-      await still(q);
+      // Closing the editor can leave the feed scrolling. Check the card
+      // itself across polls. Moving its anchor dismisses the context menu.
+      await q.evaluate(`document.querySelector('${card}').scrollIntoView({block:'center',behavior:'instant'})`);
+      let last;
+      await until(async () => {
+        const box = await q.box(card);
+        const stable = box && last && ['x', 'y', 'width', 'height'].every(key => box[key] === last[key]);
+        last = box;
+        return stable;
+      }, size + ': the selected card holds its place');
       const { x, y } = await until(() => q.evaluate(`(()=>{const c=document.querySelector('${card}'),r=c.getBoundingClientRect();
         const x=r.left+10,y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2;
         return c.contains(document.elementFromPoint(x,y)) && {x,y}})()`), size + ': the selected card owns the press');
@@ -4850,7 +4859,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.equal(await focusAt(q), 'dialog:source-body', size + ': ← from the link comes back to the words');
       // ↓ from the top of a long message reads it a step at a time to its end, then goes on to the reply below.
       const end = await q.evaluate("(b=>{b.scrollTop=0;b.focus();return b.scrollHeight-b.clientHeight})(document.getElementById('source-body'))");
-      const through = await walk(q, 'ArrowDown', 80);
+      const through = await walk(q, 'ArrowDown', 80, at => size === '390' && at === 'dialog:writing-body');
       assert.ok(through.every(at => at.startsWith('dialog:')), size + ': ↓ stays inside Reader');
       // On the phone, entering the one-line reply field unfolds
       // the composer and places the recipient directly above the field.
@@ -4862,6 +4871,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         assert.ok(end > 0 && readTo >= end - 1, '↓ read to the end before the reply expanded');
         assert.ok(await q.evaluate("document.querySelector('#source-body .end-step:enabled')?.getClientRects().length"),
           'the phone offers a step to the other message');
+        assert.equal(await focusAt(q), 'dialog:writing-body', 'the phone reply field has focus before ↑');
         await q.key('ArrowUp');
         assert.equal(await focusAt(q), 'dialog:who-chip', '↑ reaches the recipient of the expanded phone reply');
       }
