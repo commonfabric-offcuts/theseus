@@ -718,7 +718,8 @@ Press a heading’s chevron to fold or open a section, or use Return when
 the chevron has the keyboard focus ring. → opens a folded section or
 moves through the heading’s controls to its first row. Plain ← from the
 heading goes straight to the messages, even when the section is open.
-It closes the rail first when the rail overlays the page.
+It closes the rail first when the rail overlays the page. With nothing
+outlined, Return opens New message on the same page.
 
 Archiving a dossier from the feed uses a short flight into its replica in
 the visible right rail. A swipe starts that flight from the released tab.
