@@ -393,7 +393,89 @@ function holdsFrame(f, selected, border = true) {
   }
 }
 
+// Use the colors actually resolved by the browser. The author's card has
+// light ink even when the folder tab nested inside it has a light surface.
+function contrast704(stroke, fill) {
+  const luminance = color => {
+    const rgb = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(color);
+    assert.ok(rgb, `704 expected an opaque sRGB color, got ${color}`);
+    const [r, g, b] = rgb.slice(1).map(channel => {
+      const v = Number(channel) / 255;
+      return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+    });
+    return r * .2126 + g * .7152 + b * .0722;
+  };
+  const a = luminance(stroke), b = luminance(fill);
+  return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+}
+
+async function headerContrast704({ until, control, facts, shot, engine, observations }, h) {
+  const failures = [];
+  for (const device of widths) for (const theme of themes) for (const look of ['', 'paper', 'black']) {
+    const label = `${device}-${theme}-${look || 'bookends'}`;
+    const topic = `tab704-${engine}-${label}`;
+    const ids = await h.seed(topic, [
+      ['public', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'A public note.' }],
+      ['root', { sender: 'person', whisper: true, addressees: ['aim-core'], body: 'Private question.' }],
+      ['reply', { sender: 'aim-core', whisper: true, reply_to: 'root', addressees: [facts.actor], body: 'Private answer.' }],
+    ]);
+    const folded = await control({ method: 'stack_act', sender: facts.actor, kind: 'stack.level',
+      message_id: ids.root, operation_id: topic + '-fold', args: { level: 'folded' } });
+    assert.equal(folded.status, 'committed');
+    const p = await h.open(topic, device, topic, ids.public, `localStorage.setItem('theseus-look', ${q(look)})`,
+      '/?topic=' + topic, pg => pg.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] }));
+    try {
+      assert.equal(digest(await p.evaluate('fetch("/aim.css").then(r=>r.text())')), digest(await readFile(cssFile)));
+      assert.equal(await p.evaluate("document.documentElement.dataset.look || ''"), look);
+      assert.ok(await p.evaluate(`matchMedia('(prefers-color-scheme: ${theme})').matches`));
+      const folder = `#messages .reply-stack[data-stack="${ids.root}"][data-head-open=false]`;
+      const tab = folder + ' .stack-head-card.own-message.whisper > .stack-head';
+      await until(() => p.evaluate(`!!document.querySelector(${q(tab)})`), '704 own whisper has a folded tab');
+      await h.centre(p, h.words(ids.public));
+      await p.point(h.words(ids.public), 'move');
+      for (const selected of [false, true]) {
+        const state = selected ? 'selected' : 'rest';
+        const focused = () => p.evaluate(`document.activeElement.matches(${q(folder + ' > .stack-toggle:focus-visible')})`);
+        if (selected) {
+          await p.evaluate(`document.querySelector(${q(card(ids.root))}).focus({preventScroll:true})`);
+          await p.key('ArrowDown');
+          await until(focused, '704 Down moved keyboard focus to the chevron');
+        }
+        await until(() => p.evaluate(`(async () => {
+          const e = document.querySelector(${q(tab)});
+          e.closest('.reply-stack').scrollIntoView({block:'center', behavior:'instant'});
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const b = e.getBoundingClientRect();
+          return b.top >= 2 && b.bottom <= innerHeight - 2 && e.contains(document.elementFromPoint(b.left + b.width/2, b.top + 1));
+        })()`), '704 the tab edge is clear of the phone bar');
+        const paint = await p.evaluate(`(() => {
+          const e = document.querySelector(${q(tab)}), s = getComputedStyle(e), page = getComputedStyle(document.querySelector('main#main'));
+          return { width: innerWidth, style: s.outlineStyle, ring: parseFloat(s.outlineWidth), stroke: s.outlineColor,
+            cardInk: getComputedStyle(e.parentElement).color, tabInk: s.color, fill: s.backgroundColor,
+            background: page.backgroundColor, gradient: page.backgroundImage };
+        })()`);
+        // Bookends has a gently graded page. Check both ends of the gradient.
+        const page = paint.gradient === 'none' ? [paint.background] : paint.gradient.match(/rgba?\([^)]+\)/g);
+        assert.ok(page?.length, '704 page background resolved');
+        const onTab = contrast704(paint.stroke, paint.fill);
+        const onPage = Math.min(...page.map(color => contrast704(paint.stroke, color)));
+        observations.push({ name: 'item 704 header contrast', device, theme, look: look || 'bookends', state, ...paint, onTab, onPage });
+        await shot(p, `item-704-contrast-${label}-${state}`);
+        assert.equal(await focused(), selected);
+        assert.equal((await h.lit(p)).includes(ids.root), false);
+        assert.equal(paint.style, 'dashed');
+        assert.equal(paint.ring, selected ? 2 : 1);
+        if (onTab < 3 || onPage < 3) failures.push({ label, state, onTab, onPage });
+      }
+      assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+  }
+  assert.deepEqual(failures, [], '704 whisper tab needs 3:1 contrast against both tab and page');
+}
+
 export async function whisperOutlineReading({ check, until, control, facts, shot, engine, observations }, h) {
+  await check('reading item 704 dossier-header-contrast: dashed tab at rest and with keyboard focus',
+    () => headerContrast704({ until, control, facts, shot, engine, observations }, h));
   const restart = async () => {
     await control({ method: 'server_stop' });
     const { origin, token } = await control({ method: 'server_start' });
