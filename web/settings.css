@@ -76,6 +76,10 @@
   transform: rotate(45deg);
 }
 .settings-sidebar nav { padding: 0 .4rem .8rem; }
+@media (min-width: 761px) {
+  /* Scroll the sections between Search and Reset. Leave room for at least one row. */
+  .settings-sidebar nav { min-height: 4rem; overflow-y: auto; }
+}
 #settings-dialog :is(nav, .settings-results) h3 { margin: .8rem .5rem .25rem; font-size: .66rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 #settings-dialog nav :is(button, a) {
   display: flex;

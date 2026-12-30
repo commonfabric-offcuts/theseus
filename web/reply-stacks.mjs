@@ -2617,7 +2617,7 @@ function paintStack(section, stack, byId, context) {
   const focusedSentAsk = active?.parentElement === section && active.dataset.pendingQuestion === sent;
   const coordination = state.coordination.has(stack.id);
   const drawnOpen = !single && level === 'open';
-  // In a feed dossier drawn open, a message that names the reader stays whole
+  // In an open feed dossier, messages to the reader and their own replies stay whole
   // until the reader folds it (stayingIn): in its folded runs, under a folded
   // exchange's row and beside the arrival Record. Every other level, the center
   // view and the dossiers beside it draw as they did.
@@ -2877,8 +2877,11 @@ function paintStack(section, stack, byId, context) {
     // Keep its reading anchor for this window, without growing the recent tail.
     const count = state.on?.chatCount?.() ?? 7;
     const anchor = !previouslyChat ? state.heldReply : p.chatWindow?.count === count ? p.chatWindow.anchor : null;
+    // Own replies outside the recent tail stay visible without taking a
+    // spot from that tail. Other authors keep Chat's existing paging rules.
     const visibleTail = chatWindow(replies, count, earlierReplies?.cursor, p.chatWindow,
-      item => item.id !== anchor && !state.kept.has(item.id) && canFold(item) && !unread(item) && !state.landingPeeks.has(item.id) &&
+      item => item.id !== anchor && !(item.author_id === state.viewer && staying.has(item.id)) &&
+        !state.kept.has(item.id) && canFold(item) && !unread(item) && !state.landingPeeks.has(item.id) &&
         !byId.get(item.id)?.dataset.windowReference);
     p.chatWindow = { count, floor: visibleTail.floor, anchor };
     const hidden = new Set(visibleTail.hidden);
