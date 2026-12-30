@@ -543,7 +543,7 @@ export class StackFeed {
       coordinationCount: (count, news) => this.paintCoordination(count, news),
       starAvailability: (star, root) => this.paintStarAvailability(star, root),
       star: stack => this.starDossier(stack), nextStar: (stack, ids) => this.nextStar(stack, ids),
-      split: item => this.split(item), unplace: stack => this.unplace(stack), unfold: id => this.unfoldId(id), fold: id => this.foldId(id),
+      split: item => this.split(item), unplace: stack => this.unplace(stack), unfold: (id, options) => this.unfoldId(id, options), fold: id => this.foldId(id),
       level: (stack, level) => this.setDossierLevel(stack, level),
       centerFold: (stack, level) => this.foldCenterDossier(stack, level),
       folded: (stack, was) => {
@@ -2236,16 +2236,16 @@ export class StackFeed {
     });
   }
   // A press on a folded message's row (reply-stacks.mjs).
-  unfoldId(id) {
+  unfoldId(id, options) {
     const item = this.messages().get(id);
-    if (item) this.setFold(item, false);
+    if (item) this.setFold(item, false, options);
   }
   // A click on the header of a message a dossier shows whole (reply-stacks.mjs,
   // headerClick, item 471): it folds, as x does; a starred one stays open.
-  foldId(id) {
+  foldId(id, options) {
     const item = this.messages().get(id);
     if (!item) return;
-    this.setFold(item, true);
+    this.setFold(item, true, options);
   }
   // Option held with a swipe right (item 472): the message and every message
   // before it in its dossier fold, each for the reader alone as a plain fold

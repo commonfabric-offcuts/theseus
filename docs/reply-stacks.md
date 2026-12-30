@@ -113,6 +113,14 @@ Tapping keeps the usual touch controls below the bubble. After a tap,
 the first mouse move only places the pointer. A further move or keyboard
 navigation restores the desktop tools even on the same bubble.
 
+On a desktop with a fine pointer, double-click a Chat bubble's padding or its
+folded line to open that exact message in Reader. Closing Reader returns to
+the same place and preserves the fold and any draft. A single click on the
+bubble folds or unfolds after a wait of up to 250 ms. Double-clicking the
+message's words selects a word. The first touch tap selects the bubble and
+the next folds it. A folded line can still be opened while words are selected
+elsewhere.
+
 Reply from the Chat message bar raises the bubble and its reply box over
 one dim layer. On a phone, both stay above the keyboard. The bubble hides
 reactions while you write. When space is tight, it also hides the byline,

@@ -2237,6 +2237,71 @@ function bubblePadding(card, event) {
   return box && event.clientX >= box.left && event.clientX <= box.right &&
     event.clientY >= box.top && event.clientY <= box.bottom;
 }
+const chatClickDelay = 250;
+const chatClicks = new WeakMap();
+const fineChatPointer = () => editPointer?.type === 'mouse' && window.matchMedia('(hover:hover) and (pointer:fine)').matches;
+const chatFoldedLine = (card, target) => card.dataset.folded === 'true' &&
+  target?.closest?.('.message-folded')?.parentElement === card && !editClickControl(target);
+
+function chatClickSurface(card, event) {
+  const target = event.target;
+  if (chatFoldedLine(card, target)) return 'line';
+  if (bubblePadding(card, event)) return 'padding';
+  return card.dataset.folded !== 'true' && cardEditWords(target)?.closest('.message-card') === card ? 'words' : null;
+}
+
+// Resolve a completed fine-pointer click before the bubble can move. Native
+// word selection still gets both clicks on the original text.
+function chatBubbleClick(id, card, event) {
+  const stack = chatReplyStack(card);
+  if (!stack || !fineChatPointer()) return false;
+  const surface = chatClickSurface(card, event), pending = chatClicks.get(card);
+  if (pending) {
+    window.clearTimeout(pending.timer);
+    chatClicks.delete(card);
+  }
+  if (!surface) return false;
+  if (event.defaultPrevented || !plainPointerClick(event) || card.hasAttribute('data-card-edit') || editPointer.dragged)
+    return true;
+
+  const feed = stackFeed;
+  if (feed.actsOf(id).starred) return false;
+  if (event.detail > 1) {
+    if (event.detail === 2 && pending && surface !== 'words' && surface === pending.surface &&
+        editPointer.time - pending.time <= chatClickDelay && pending.current()) run(() => openMessageReader(id, card));
+    return true;
+  }
+  const folded = card.dataset.folded === 'true';
+  if (!folded && (editPointer.hadSelection || window.getSelection()?.isCollapsed === false)) return true;
+  const source = views, access = listAccessEpoch, entry = messageEntries.get(id), list = $('messages');
+  const gesture = readingGesture, foldRevision = feed.actsOf(id).fold_revision;
+  const activeAtPress = document.activeElement, litAtPress = menu.lit;
+  const current = () => !retired && !topicUnavailable && !authorityReviewPending() && access === listAccessEpoch &&
+    views === source && stackFeed === feed && card.isConnected && !card.closest('[hidden], [inert]') &&
+    chatReplyStack(card) === stack && entry && messageEntries.get(id) === entry && cardIn(entry) === card &&
+    (card.dataset.folded === 'true') === folded && feed.actsOf(id).fold_revision === foldRevision &&
+    !feed.actsOf(id).starred && !card.hasAttribute('data-card-edit') && !document.querySelector('dialog:modal');
+  const press = { current, surface, time: event.timeStamp, timer: null };
+  press.timer = window.setTimeout(async () => {
+    // A newer press can be held over this bubble or its neighbor. Let the
+    // browser deliver that click before a fold can move the target.
+    if (pressHold.within(list)) await pressHold.over();
+    if (chatClicks.get(card) !== press) return;
+    chatClicks.delete(card);
+    if (!current() || event.defaultPrevented) return;
+    const active = document.activeElement;
+    const focus = readingGesture === gesture && (active === activeAtPress || card.contains(active)) &&
+      (menu.lit === litAtPress || menu.lit === entry);
+    if (folded) foldedClick(list, entry, event, { focus });
+    else if (window.getSelection()?.isCollapsed !== false) {
+      if (focus) menu.light(entry);
+      feed.foldId(id, { focus });
+    }
+  }, chatClickDelay);
+  chatClicks.set(card, press);
+  return true;
+}
+
 // Extend a double-click only to the card's own padding and waiting line.
 // Sibling tools, folded headers and nested replies have their own actions.
 function editCardPadding(target) {
@@ -2330,7 +2395,7 @@ document.addEventListener('pointerdown', event => {
   // The link form closes on focusout, before click. That first surface
   // press dismisses it and keeps the selected words in place.
   const dismissingLink = messageEdit?.view?.marks?.form.hidden === false;
-  editPointer = { type: event.pointerType, id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false,
+  editPointer = { type: event.pointerType, id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp, dragged: false,
     editSurface: !dismissingLink && messageEditSurface(activeMessageField(), event.target),
     hadSelection: window.getSelection?.()?.isCollapsed === false };
   if (event.pointerType !== 'touch') editBodyClick = null;
@@ -4306,13 +4371,15 @@ const messageCards = {
       card.onclick = (event, timing) => {
         if (event?.target?.closest?.('#reader, .card-reply-composer')) return;
         if (event?.target?.closest?.('.message-pop-out')) return;
-        if (event?.detail > 0 && sourcePress?.dragged) return;
         if (card.dataset.chatBubble) {
           // Space and Return activate the card, including a one-line bubble.
           if (event?.detail === 0 && event.target === card) return run(() => openMessageReader(item.id, card));
-          if (event?.detail > 0 && (editPointer?.dragged || editPointer?.hadSelection ||
-              window.getSelection()?.isCollapsed === false)) return;
+          if (event?.detail > 0) {
+            if (chatBubbleClick(item.id, card, event) || editPointer?.dragged || editPointer?.hadSelection ||
+                window.getSelection()?.isCollapsed === false) return;
+          }
         }
+        if (event?.detail > 0 && sourcePress?.dragged) return;
         // A stack's head row shows or hides its full message, or renames it (reply-stacks.mjs).
         if (headClick($('messages'), messageEntries.get(item.id), event)) return;
         // A message the reader folded is one row: a press on it unfolds it (stack-feed.mjs).
