@@ -6,6 +6,8 @@ export function missingReplies(replies, cursor, count, earlier) {
   return Math.max(0, Math.min(earlier ?? count, count - recent));
 }
 
+export const CHECK_UNREAD = Symbol('all preview slots taken by Asks');
+
 // Core can send just the first and newest unread replies after a send.
 // The six extra preview slots go to waiting Asks, then oldest unread rows.
 // Fill only toward that gap, in ordinary earlier-page increments. A lone
@@ -14,6 +16,7 @@ function unreadFloor(replies, cursor, snapshot, fresh, waiting = []) {
   const asks = new Set(waiting.map(([id]) => id));
   const sparse = replies.filter(item => item.seq < cursor && (fresh(item) || asks.has(item.id)));
   const oldestNew = sparse.filter(item => fresh(item) && !asks.has(item.id));
+  if (sparse.length >= 6 && !oldestNew.length) return CHECK_UNREAD;
   let floor = sparse.length >= 6 && oldestNew.length ? Math.max(...oldestNew.map(item => item.seq)) : cursor;
   if (snapshot) {
     const first = replies.find(item => item.id === snapshot.first_id);
@@ -40,14 +43,25 @@ export function rememberUnreadPreviews(paging, page, fresh) {
     const replies = groups.get(row.root_id);
     if (!replies) continue;
     const floor = unreadFloor(replies, row.message_cursor, row.new_after_sent, fresh, paging.waitingAsks?.get(row.root_id));
-    if (floor < row.message_cursor) (paging.unreadFloors ??= new Map()).set(row.root_id, floor);
+    if (floor === CHECK_UNREAD || floor < row.message_cursor) (paging.unreadFloors ??= new Map()).set(row.root_id, floor);
     else paging.unreadFloors?.delete(row.root_id);
   }
 }
 
 export function unreadGap(paging, root, cursor) {
   const floor = paging.unreadFloors?.get(root);
+  if (floor === CHECK_UNREAD) return floor;
   return floor && cursor > floor ? Math.min(12, cursor - floor) : 0;
+}
+
+// Ask the same reader-scoped view as the unread badge only when the
+// preview gives us no unread boundary. Ignore late results after a switch.
+export async function resolveUnreadFloor(paging, root, current, read) {
+  const oldest = await read(paging.topicId, root, current);
+  if (!current() || paging.unreadFloors?.get(root) !== CHECK_UNREAD) return false;
+  if (oldest) paging.unreadFloors.set(root, oldest.seq);
+  else paging.unreadFloors.delete(root);
+  return true;
 }
 
 // A count belongs to the cursor in the same snapshot. Arrivals after that
@@ -155,7 +169,7 @@ export class DossierFill {
   }
   pending(root, cursor, limit) {
     const last = this.attempts.get(root);
-    return limit > 0 && !(last?.exhausted && last.cursor === cursor && last.limit === limit);
+    return Boolean(limit) && !(last?.exhausted && last.cursor === cursor && last.limit === limit);
   }
   async fill(root, job) {
     const valid = () => this.current() && !job.stale;

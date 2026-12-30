@@ -196,7 +196,8 @@ import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './im
 import { PencilResearch } from './pencil-research.mjs';
 import { newestNew, rowFolded, stackCover, stackName } from './stack-order.mjs';
 import { StackFeed, stackActEnvelope } from './stack-feed.mjs';
-import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier, rememberUnreadPreviews, unreadGap } from './dossier-fill.mjs';
+import { CHECK_UNREAD, DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier,
+  rememberUnreadPreviews, resolveUnreadFloor, unreadGap } from './dossier-fill.mjs';
 import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault,
   readingSettings, receiveDefault } from './dossier-settings.mjs';
 import { noticeChange, noticeDisabled, noticeRetry, updateNoticeControls } from './notice-actions.mjs';
@@ -10236,7 +10237,7 @@ function chatLimitFor(paging, stack, cursor, closed) {
   const tail = missingReplies(stack.replies, cursor, paging.preferences?.reply_count ?? 7, remaining);
   if (!closed) return tail;
   const gap = unreadGap(paging, stack.id, cursor);
-  return Math.max(tail, Math.min(gap, remaining ?? gap));
+  return gap === CHECK_UNREAD ? gap : Math.max(tail, Math.min(gap, remaining ?? gap));
 }
 function chatCandidates(paging) {
   const state = stackState($('messages')), jobs = new Map();
@@ -13176,9 +13177,14 @@ async function initialize() {
     dossierPaging.chatFill = new DossierFill(
       () => openDossierPage(dossierPaging, listAccessEpoch),
       () => chatCandidates(dossierPaging),
-      (root, cursor, limit, valid) => loadDossierMembers(root, cursor, null,
-        () => valid() && dossierPaging.replies.get(root) === cursor,
-        { background: true, keepEarlier: true, chatLimit: limit }),
+      async (root, cursor, limit, valid) => {
+        const current = () => valid() && dossierPaging.replies.get(root) === cursor;
+        if (limit !== CHECK_UNREAD) return loadDossierMembers(root, cursor, null, current,
+          { background: true, keepEarlier: true, chatLimit: limit });
+        if (!await resolveUnreadFloor(dossierPaging, root, current, readDossierUnread)) return false;
+        await dossierPaging.chatFill.repaint(() => keepListAnchor(() => paintViews('messages'), null, { chatChange: true }));
+        return true;
+      },
       error => status(error),
       root => {
         if (dossierSection(root)?.dataset.fold !== 'open')

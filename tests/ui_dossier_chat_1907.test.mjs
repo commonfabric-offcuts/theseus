@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bubbleReply, chatItem, chatRuns, chatWindow, paintChatReplies } from '../web/dossier-chat.mjs';
-import { DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier, rememberUnreadPreviews, unreadGap } from '../web/dossier-fill.mjs';
+import { CHECK_UNREAD, DossierFill, EVICTED, chatPlace, missingReplies, rememberEarlier,
+  rememberUnreadPreviews, resolveUnreadFloor, unreadGap } from '../web/dossier-fill.mjs';
 import { applyReadingSettings, defaultChoices, defaultRequest, learnDefaults, matchesDefault, readingSettings, receiveDefault, settingsRequest } from '../web/dossier-settings.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
@@ -204,6 +205,30 @@ test('2119 a closed Chat keeps the unread boundary as a sparse Ask enters the lo
     preview([2, 3, 4, 5, 6, 23, 29, 30], null, readAsk);
     assert.deepEqual([gap(29), gap(17), gap(6)], [12, 11, 0]);
   }
+});
+
+test('2119 six waiting Asks can displace every new preview, including the first new reply', async () => {
+  const asks = [18, 19, 20, 21, 22, 23];
+  const paging = { topicId: 'topic', replies: new Map([['root', 29]]),
+    waitingAsks: new Map([['root', asks.map(n => ['m' + n, 1])]]) };
+  const preview = () => rememberUnreadPreviews(paging, {
+    dossiers: [{ root_id: 'root', message_cursor: 29 }],
+    items: [...asks, 29, 30].map(seq => ({ seq, id: 'm' + seq, stack_position: { root_id: 'root' } })),
+  }, () => false);
+  const gap = cursor => unreadGap(paging, 'root', cursor);
+  preview();
+  assert.equal(gap(29), CHECK_UNREAD);
+  const read = async (topic, root) => {
+    assert.deepEqual([topic, root], ['topic', 'root']);
+    return { id: 'm2', seq: 2 };
+  };
+  assert.equal(await resolveUnreadFloor(paging, 'root', () => false, read), false);
+  assert.equal(gap(29), CHECK_UNREAD);
+  assert.equal(await resolveUnreadFloor(paging, 'root', () => true, read), true);
+  assert.deepEqual([gap(29), gap(17), gap(5), gap(2)], [12, 12, 3, 0]);
+  preview();
+  assert.equal(await resolveUnreadFloor(paging, 'root', () => true, async () => null), true);
+  assert.equal(gap(29), 0);
 });
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
